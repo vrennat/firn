@@ -17,7 +17,7 @@ pub enum Msg {
     Run(u64, String),
     Frame(Frame),
     Mark(u64, Arc<std::sync::OnceLock<(String, String)>>),
-    Save(Box<Note>, mpsc::SyncSender<bool>),
+    Save(Box<Note>, Option<mpsc::SyncSender<bool>>),
     Flush(mpsc::SyncSender<()>),
     End(u64),
 }
@@ -123,19 +123,20 @@ fn directory(path: &Path) -> bool {
 }
 
 fn prune(root: &Path, limit: u64) {
-    let bytes = match fs::read(root.join("notes.log")) {
+    let path = root.join("notes.log");
+    if path.is_symlink() {
+        return;
+    }
+    let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::NotFound && !root.join("notes.log").is_symlink() =>
-        {
-            Vec::new()
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(_) => return,
     };
     let notes = String::from_utf8_lossy(&bytes);
     let protected: std::collections::HashSet<_> = notes
         .lines()
         .rev()
+        .filter(|l| l.split_whitespace().nth(1) == Some("note"))
         .take(200)
         .flat_map(|l| l.split(" text=").next().unwrap().split_whitespace())
         .filter_map(|w| w.split_once('=')?.1.rsplit('/').next())
@@ -170,6 +171,28 @@ fn prune(root: &Path, limit: u64) {
         }
         let _ = fs::remove_file(file);
     }
+}
+
+fn append(path: &Path, line: &str) -> std::io::Result<()> {
+    if path.is_symlink() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    // Roll back only our own partial row. A retry must start on a fresh line.
+    file.lock()?;
+    let start = file.metadata()?.len();
+    if let Err(error) = file
+        .write_all(line.as_bytes())
+        .and_then(|_| file.sync_data())
+    {
+        let _ = file.set_len(start);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn picture(
@@ -212,15 +235,20 @@ fn write_session(
     }
     let running = dir.join("running");
     let session = format!("session-{unix}-{}.log", std::process::id());
-    let mut file = File::create(dir.join(&session)).ok();
+    let mut file = directory(&dir)
+        .then(|| File::create_new(dir.join(&session)).ok())
+        .flatten();
     let mut out = format!(
         "0 session unix_ms={unix} version={} {header}\n",
         env!("CARGO_PKG_VERSION")
     );
-    if running.exists() {
+    let marker = directory(&dir) && !running.is_symlink();
+    if marker && running.exists() {
         out.push_str("0 prev_session status=unclean\n");
     }
-    let _ = fs::write(&running, &session);
+    if marker {
+        let _ = fs::write(&running, &session);
+    }
     prune(&root, RUN_BYTES);
     let mut left = 20_000_000usize;
     let mut tracker = Tracker::default();
@@ -272,18 +300,13 @@ fn write_session(
                 // A retry may follow another mark or a new run.
                 let (run, before) = note.context.get().expect("mark precedes save");
                 let line = note.line(&session, run, before);
-                let saved = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(root.join("notes.log"))
-                    .and_then(|mut f| {
-                        f.write_all(line.as_bytes())?;
-                        f.sync_data()
-                    });
-                let _ = ack.send(saved.is_ok());
+                let saved = append(&root.join("notes.log"), &line);
+                let closing = ack.is_none_or(|ack| ack.send(saved.is_ok()).is_err());
                 if saved.is_err() {
                     let _ = writeln!(out, "{} error source=notes", note.ms);
-                } else {
+                }
+                // Keep a last copy in the session if there is no UI left for retry.
+                if saved.is_ok() || closing {
                     out.push_str(&line);
                     if note.tick.is_some()
                         && run != "none"
@@ -333,7 +356,13 @@ fn write_session(
         }
         out.clear();
         if clean {
-            let _ = fs::remove_file(running);
+            prune(&root, RUN_BYTES);
+            if marker
+                && directory(&dir)
+                && fs::read_to_string(&running).as_deref().ok() == Some(session.as_str())
+            {
+                let _ = fs::remove_file(running);
+            }
             break;
         }
     }
@@ -381,6 +410,7 @@ fn retention_handles_bad_notes_links_and_the_byte_limit() {
         b"1 note run=run-100.csv text=\"\xff\"\n2 note run=run-102.csv\n",
     )
     .unwrap();
+    append(&notes, &"bad row\n".repeat(200)).unwrap();
     prune(&root, 48);
     assert!(run(100).exists() && !run(101).exists());
     prune(&root, 44);
@@ -394,6 +424,18 @@ fn retention_handles_bad_notes_links_and_the_byte_limit() {
         fs::write(run(100), "").unwrap();
         prune(&root, 0);
         assert!(run(100).exists());
+        let other = root.join("other");
+        let marker = other.join("running");
+        fs::write(&marker, "outside").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("sessions")).unwrap();
+        write_session(
+            root.clone(),
+            1,
+            String::new(),
+            std::iter::once(Msg::End(0)),
+            Arc::default(),
+        );
+        assert_eq!(fs::read_to_string(marker).unwrap(), "outside");
     }
     fs::remove_dir_all(root).unwrap();
 }

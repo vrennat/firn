@@ -342,6 +342,12 @@ impl Logbook {
         if let Some(worker) = self.writer.take() {
             #[cfg(target_os = "macos")]
             self.poll.take();
+            // A failed append may still be waiting for the next input pass.
+            while let Some((note, rx)) = self.saved.pop_front() {
+                if rx.recv_timeout(std::time::Duration::from_secs(2)) == Ok(false) {
+                    self.sink.send(Msg::Save(note, None));
+                }
+            }
             self.save_note(true);
             self.sink.send(Msg::End(self.sink.ms()));
             let _ = worker.join();

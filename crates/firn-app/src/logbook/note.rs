@@ -315,11 +315,12 @@ impl Logbook {
         if let Some(note) = self.note.take()
             && (!closing || !note.text.trim().is_empty())
         {
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            if !closing {
+            let ack = (!closing).then(|| {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 self.saved.push_back((note.clone(), rx));
-            }
-            self.sink.send(Msg::Save(note, tx));
+                tx
+            });
+            self.sink.send(Msg::Save(note, ack));
         }
     }
 }
