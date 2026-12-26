@@ -424,9 +424,7 @@ impl Budget {
         room: f64,
         c: &mut RenderSettings,
     ) {
-        if !c.dynamic {
-            *self = Self::default();
-            (c.particles, c.effects) = (1.0, 1.0);
+        if self.fixed(c) {
             return;
         }
         // A pause or a new place must not count for more than a slow frame.
@@ -493,7 +491,7 @@ impl Budget {
             self.light.min(0.0)
         };
         if self.heavy >= 0.08 {
-            if much && c.effects == f32::from(self.effects) {
+            if much {
                 self.shrink(most / ms, c);
             }
             self.heavy = 0.0;
@@ -507,6 +505,15 @@ impl Budget {
         if self.since > 100.0 {
             (self.patience, self.trust) = (GROW[0], TRUST[0]);
         }
+    }
+
+    /// Leaves out nothing of a picture whose size was chosen. Returns whether it was.
+    fn fixed(&mut self, c: &mut RenderSettings) -> bool {
+        if !c.dynamic {
+            *self = Self::default();
+            (c.particles, c.effects) = (1.0, 1.0);
+        }
+        !c.dynamic
     }
 
     fn change_rate(&mut self, room: f32, c: &mut RenderSettings) {
@@ -593,7 +600,7 @@ impl Budget {
     /// Goes by late frames alone. Browsers, and some graphics chips, do not say what a
     /// frame cost.
     pub fn adapt_blind(&mut self, dt: f64, c: &mut RenderSettings) {
-        if !c.dynamic {
+        if self.fixed(c) {
             return;
         }
         let step = (dt as f32).clamp(0.001, 0.1);
@@ -633,6 +640,8 @@ impl Budget {
         let close = self.ms.is_none_or(|ms| ms < 1.1 * self.room);
         if to < from {
             self.resize(to, c);
+        } else if self.fading {
+            // First see what that brings.
         } else if self.effects && close && !c.low {
             (self.effects, self.grew, self.heavy) = (false, false, 0.0);
         } else {
@@ -1125,10 +1134,35 @@ mod tests {
         for _ in 0..60 {
             budget.adapt_blind(0.025, &mut c);
         }
-        assert!(c.scale < 0.7 && c.particles < 0.8);
+        // The effects go before the snow.
+        assert!(c.scale < 0.7 && c.effects < 0.5 && c.particles == 1.0);
+        for _ in 0..60 {
+            budget.adapt_blind(0.025, &mut c);
+        }
+        assert!(c.effects == 0.0 && c.particles < 0.8);
+        let mut chosen = RenderSettings {
+            dynamic: false,
+            ..c
+        };
         for _ in 0..5000 {
             budget.adapt_blind(0.016, &mut c);
         }
-        assert_eq!(c.scale, 1.0);
+        assert_eq!((c.scale, c.effects, c.particles), (1.0, 1.0, 1.0));
+        budget.adapt_blind(0.025, &mut chosen);
+        assert_eq!((chosen.effects, chosen.particles), (1.0, 1.0));
+    }
+
+    /// The effects take a while to come back, and the way may get steep meanwhile.
+    #[test]
+    fn the_picture_shrinks_while_the_effects_come_back() {
+        let mut mac = Machine::new(120.0, true, FrameRate::Display);
+        mac.play(20.0, 13.0);
+        while mac.c.scale < 1.0 {
+            mac.play(0.001, 5.0);
+            assert!(mac.now < 100.0, "never grows again");
+        }
+        mac.c.effects = 0.1;
+        mac.play(0.4, 10.5);
+        assert!(mac.c.effects < 1.0 && mac.c.scale < 0.8, "{}", mac.c.scale);
     }
 }
