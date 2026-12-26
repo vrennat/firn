@@ -112,7 +112,9 @@ pub struct Pace {
     since: f64,
     /// Seconds at the lower rate before the higher one is tried again.
     patience: f64,
-    /// What the chip had to do soon after the rate fell, see [`Budget::load`].
+    /// What the chip had to do when the rate fell, see [`Budget::load`], and what that
+    /// looks like at the lower rate.
+    fell: f32,
     load: f32,
     /// When the next frame is due to start.
     due: f64,
@@ -142,6 +144,7 @@ impl Default for Pace {
             late: 0.0,
             since: 0.0,
             patience: TRY_AGAIN[0],
+            fell: 0.0,
             load: 0.0,
             due: 0.0,
             tick: 0.0,
@@ -184,7 +187,8 @@ impl Pace {
         }
         if self.behind > 0 {
             if self.since < 1.0 {
-                self.load = budget.load;
+                // Anything lower yet is not the look of it: the load is gone.
+                self.load = budget.load.max(0.75 * self.fell);
             }
             // Out of the woods, there is no need to wait for long.
             let lighter = budget.load < 0.9 * self.load;
@@ -202,6 +206,7 @@ impl Pace {
             if self.since < 6.0 {
                 self.patience = (self.patience * 2.0).min(TRY_AGAIN[1]);
             }
+            self.fell = budget.load;
             self.step(self.behind + 1);
         }
     }
@@ -316,8 +321,8 @@ const LAST: u32 = 30;
 pub struct Budget {
     /// What the chip needs for a frame of the present size, evened out, ms.
     ms: Option<f32>,
-    /// Whether that was measured at this size, or worked out from the one before.
-    told: bool,
+    /// The last three measurements, as if made at this size.
+    told: [f32; 3],
     /// What it would need for one of full size, ms.
     load: f32,
     /// What others take from the chip while it has a frame to draw, ms.
@@ -356,7 +361,7 @@ impl Default for Budget {
     fn default() -> Self {
         Self {
             ms: None,
-            told: false,
+            told: [0.0; 3],
             load: 0.0,
             taken: 0.0,
             times: [0.0; 5],
@@ -383,6 +388,12 @@ impl Default for Budget {
 fn cost(from: f32, to: f32) -> f32 {
     let [from, to] = [from, to].map(|s| FIXED + (1.0 - FIXED) * s * s);
     to / from
+}
+
+/// The middle one of a few numbers: a hitch or two among them do not count.
+fn middle<const N: usize>(mut of: [f32; N]) -> f32 {
+    of.sort_unstable_by(f32::total_cmp);
+    of[N / 2]
 }
 
 fn larger(than: f32) -> Option<f32> {
@@ -412,9 +423,13 @@ impl Budget {
         if let Some(new) = gpu_ms
             && self.since > STALE
         {
-            let last = self.ms.filter(|_| self.told).unwrap_or(new);
-            self.ms = Some(last + (new - last) * 0.4);
-            self.told = true;
+            self.told.rotate_left(1);
+            self.told[2] = new;
+            if self.told[0] > 0.0 {
+                let new = middle(self.told);
+                let last = self.ms.unwrap_or(new);
+                self.ms = Some(last + (new - last) * 0.5);
+            }
         }
         let Some(ms) = self.ms else { return };
         self.load = ms * cost(c.scale, 1.0);
@@ -493,10 +508,7 @@ impl Budget {
         let step = frame.dt as f32;
         self.times.rotate_left(1);
         self.times[4] = step * 1e3;
-        // The middle one: a hitch or two do not count.
-        let mut sorted = self.times;
-        sorted.sort_unstable_by(f32::total_cmp);
-        let all = sorted[2];
+        let all = middle(self.times);
         self.quiet = if late { 0.0 } else { self.quiet + step };
         // Frames of the size or rate before tell nothing.
         self.old = self.old.saturating_sub(1);
@@ -609,9 +621,10 @@ impl Budget {
 
     fn resize(&mut self, to: f32, c: &mut RenderSettings) {
         (self.grew, self.last) = (to > c.scale, c.scale);
-        self.ms = self.ms.map(|ms| ms * cost(c.scale, to));
+        let less = cost(c.scale, to);
+        self.ms = self.ms.map(|ms| ms * less);
+        self.told = self.told.map(|ms| ms * less);
         c.scale = to;
-        self.told = false;
         (self.heavy, self.light, self.since) = (0.0, 0.0, 0.0);
         (self.old, self.late, self.seen, self.quiet) = (4, 0, 0, 0.0);
     }
@@ -872,16 +885,42 @@ mod tests {
 
     #[test]
     fn a_busy_moment_does_not_pin_the_lower_rate() {
-        let mut mac = Machine::new(120.0, true, FrameRate::Display);
-        mac.play(10.0, 10.0);
-        let busy = mac.play(20.0, 26.0);
-        assert!(busy.rate < 75.0, "{busy:?}");
-        // Out of the woods.
-        mac.play(2.0, 10.0);
-        let after = mac.play(3.0, 10.0);
-        assert!(after.rate > 119.0, "{after:?}");
-        let after = mac.play(20.0, 10.0);
-        assert!(after.rate > 119.0 && after.size > 0.65, "{after:?}");
+        // It may end just as the full rate is tried again, or was a moment ago.
+        for part in 0..40 {
+            let mut mac = Machine::new(120.0, true, FrameRate::Display);
+            mac.play(10.0, 10.0);
+            let busy = mac.play(20.0 + 0.1 * f64::from(part), 26.0);
+            assert!(busy.rate < 75.0, "{busy:?}");
+            // Out of the woods.
+            mac.play(2.0, 10.0);
+            let after = mac.play(3.0, 10.0);
+            assert!(after.rate > 119.0, "{part}: {after:?}");
+            let after = mac.play(20.0, 10.0);
+            assert!(after.rate > 119.0 && after.size > 0.65, "{after:?}");
+        }
+    }
+
+    /// A clock can be far off once, and the first frames of a place take long.
+    #[test]
+    fn one_slow_frame_does_not_shrink_the_picture() {
+        for sync in [true, false] {
+            let limit = [FrameRate::Unlimited, FrameRate::Display][usize::from(sync)];
+            let mut mac = Machine::new(120.0, sync, limit);
+            for odd in [0, 300, 900] {
+                for i in 0..600 {
+                    let gpu_ms = i % 5 == 0;
+                    let gpu_ms = gpu_ms.then_some(if i == odd { 63.0 } else { 7.0 });
+                    let frame = Frame {
+                        dt: if i == odd { 0.063 } else { 1.0 / 120.0 },
+                        work: 0.003,
+                        waited: 0.004,
+                    };
+                    let room = mac.goal.period();
+                    (mac.budget).adapt(frame, gpu_ms, mac.goal, room, &mut mac.c);
+                    assert_eq!(mac.c.scale, 1.0, "{sync} {odd} {i}");
+                }
+            }
+        }
     }
 
     /// A smaller picture would not help there.
@@ -905,7 +944,8 @@ mod tests {
     /// size of the picture would change that.
     #[test]
     fn a_screen_slower_than_it_says_leaves_the_picture_alone() {
-        for (full, most) in [(5.0, 1), (9.0, 6)] {
+        // At 9 ms the full rate is tried three times, there and back.
+        for (full, most) in [(5.0, 0), (9.0, 6)] {
             let mut mac = Machine::new(120.0, true, FrameRate::Display);
             mac.refresh = 1.0 / 60.0;
             mac.play(30.0, full);
@@ -914,7 +954,7 @@ mod tests {
                 (went.rate - 60.0).abs() < 0.5 && went.uneven < 4,
                 "{went:?}"
             );
-            assert!(went.sizes < most && went.size == 1.0, "{full}: {went:?}");
+            assert!(went.sizes <= most && went.size == 1.0, "{full}: {went:?}");
         }
     }
 

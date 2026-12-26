@@ -280,7 +280,7 @@ impl OptionId {
             Self::ReducedMotion => "Removes camera shake, sway, motion blur and sliding menus.",
             Self::Fullscreen => "Fill the screen. F11 switches at any time.",
             Self::VSync => {
-                "Even frames in step with the screen. Off never waits, but frames come unevenly."
+                "Even frames in step with the screen. Off waits less, but frames come unevenly."
             }
             Self::FrameRate => "Screen draws one frame per refresh. 60 saves battery and noise.",
             Self::Resolution => {

@@ -200,6 +200,7 @@ impl Timer {
         g.queue.submit([enc.finish()]);
     }
     /// The time the graphics chip worked on a frame, once for every measurement.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_span_ms(&self) -> Option<f32> {
         let mut told = self.told.lock().unwrap();
         std::mem::take(&mut told.fresh)
