@@ -32,6 +32,7 @@ pub enum Tone {
 pub struct MenuItem {
     pub label: &'static str,
     pub detail: String,
+    pub group: &'static str,
     pub command: UiCommand,
     pub tone: Tone,
 }
@@ -41,6 +42,7 @@ impl MenuItem {
         Self {
             label,
             detail: String::new(),
+            group: "",
             command,
             tone,
         }
@@ -48,6 +50,11 @@ impl MenuItem {
 
     pub(super) fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = detail.into();
+        self
+    }
+
+    pub(super) fn group(mut self, group: &'static str) -> Self {
+        self.group = group;
         self
     }
 }
@@ -120,22 +127,39 @@ pub(super) fn leaving(hill: &dyn Terrain, s: &Snapshot) -> bool {
 }
 
 impl GameSession {
+    /// Index of the Custom weather entry, directly after `weather::presets()`.
+    pub fn custom_weather_index(&self) -> usize {
+        self.weather_presets.len()
+    }
+
+    /// Short active setup string shared across menus and cards.
+    pub fn setup_summary(&self) -> String {
+        let ski = self
+            .expedition
+            .as_ref()
+            .map_or(self.settings.ski, |e| e.ski);
+        format!(
+            "{}  •  {}  •  {}",
+            self.active_weather().name,
+            self.settings.time_of_day.label(),
+            ski.name(),
+        )
+    }
+
     pub fn title_items(&self) -> Vec<MenuItem> {
         let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
-        let mut start = drop.name.clone();
-        if let Some(mountain) = self.settings.mountain() {
-            start = format!("{}  •  {start}", mountain.name);
-        }
+        let place = self
+            .settings
+            .mountain()
+            .map_or_else(|| drop.name.clone(), |m| format!("{} • {}", m.name, drop.name));
         let mut items = vec![
-            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(start),
+            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(place),
             MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)
-                .detail("Choose where to ski, your drop, snow and skis"),
-            MenuItem::new("TEST HILL", UiCommand::DropTestHill, Tone::Normal)
-                .detail("Groomed, powder, ice, crust and mogul lanes"),
+                .detail("Places, drops, snow, skis and Test Hill"),
             MenuItem::new("SKIER", UiCommand::OpenWardrobe, Tone::Normal)
                 .detail("Your body, clothes, gear and colours"),
             MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
-                .detail("How to ski, on keyboard or controller"),
+                .detail("Keyboard and controller reference"),
             MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
                 .detail("Camera, controls, display and audio"),
         ];
@@ -160,13 +184,14 @@ impl GameSession {
         if let Some(e) = &self.expedition {
             let mut items = vec![
                 MenuItem::new("RESUME", UiCommand::Resume, Normal),
-                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
-                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal).group("SETUP"),
+                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal).group("SETUP"),
                 MenuItem::new(
                     "END EXPEDITION",
                     UiCommand::Ask(Confirm::QuitToTitle),
                     Danger,
-                ),
+                )
+                .group("EXIT"),
             ];
             if e.recoveries > 0 && e.outcome.is_none() {
                 items.insert(
@@ -190,46 +215,47 @@ impl GameSession {
         let mut items = vec![
             MenuItem::new("RESUME", UiCommand::Resume, Normal),
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
+            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
         ];
         if pinned {
-            items.push(MenuItem::new("REMOVE PIN", UiCommand::ClearPin, Normal));
+            items.insert(2, MenuItem::new("REMOVE PIN", UiCommand::ClearPin, Normal));
         }
         items.extend([
-            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal),
-            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
-            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
-            MenuItem::new("CLEAR TRACKS", UiCommand::Ask(Confirm::ClearTracks), Normal),
-            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal),
-            MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal),
-            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal).group("REVIEW"),
+            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal).group("REVIEW"),
+            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal).group("SETUP"),
+            MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal).group("SETUP"),
+            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal).group("SETUP"),
             MenuItem::new(
                 "QUIT TO TITLE",
                 UiCommand::Ask(Confirm::QuitToTitle),
                 Danger,
-            ),
+            )
+            .group("EXIT"),
         ]);
         if CAN_QUIT {
-            items.push(MenuItem::new(
-                "QUIT GAME",
-                UiCommand::Ask(Confirm::Quit),
-                Danger,
-            ));
+            items.push(
+                MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Danger).group("EXIT"),
+            );
         }
         items
     }
 
     fn step_conditions(&mut self, actions: MenuActions) {
+        let custom = self.custom_weather_index();
+        // Preset rows (0..custom) + Custom button + seed + 6 sliders.
+        let rows = custom + 8;
         if actions.up || actions.down {
             let current = self.settings.weather_index + self.custom_focus;
             let row = if actions.down {
-                (current + 1) % 12
+                (current + 1) % rows
             } else if current == 0 {
-                4
+                custom
             } else {
                 current - 1
             };
-            self.settings.weather_index = row.min(4);
-            self.custom_focus = row.saturating_sub(4);
+            self.settings.weather_index = row.min(custom);
+            self.custom_focus = row.saturating_sub(custom);
         } else if self.custom_focus > 0 && (actions.left || actions.right) {
             let weather = &mut self.settings.custom_weather;
             if self.custom_focus == 1 {

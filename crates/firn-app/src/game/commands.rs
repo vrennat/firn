@@ -181,7 +181,7 @@ impl GameSession {
             }
             UiCommand::SelectWeather(i) => {
                 self.custom_focus = 0;
-                self.settings.weather_index = i.min(4);
+                self.settings.weather_index = i.min(self.custom_weather_index());
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
                 self.play_ui(UiSound::Move);

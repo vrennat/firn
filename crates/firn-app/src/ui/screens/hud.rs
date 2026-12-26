@@ -51,20 +51,19 @@ pub(super) fn draw_skiing(
         expedition::hud(&fg, theme, session, e, scale);
     }
 
-    // 2. Minimal HUD (speed and slope angle) when enabled.
+    // 2. Minimal HUD (speed, slope angle and live wind/weather) when enabled.
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
-        let (speed, speed_unit) = session
-            .settings
-            .units
-            .speed(session.last_snapshot.velocity.length());
-        let surf = session
-            .ride
-            .hill
-            .surface(session.last_snapshot.com.x, session.last_snapshot.com.z);
+        let snap = &session.last_snapshot;
+        let (speed, speed_unit) = session.settings.units.speed(snap.velocity.length());
+        let surf = session.ride.hill.surface(snap.com.x, snap.com.z);
         let slope_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees().round() as i32;
+        let wind = session.ride.air().at(snap.com, snap.time);
+        let wind_speed = wind.x.hypot(wind.z);
+        let show_wind = wind_speed >= 0.5 || session.active_weather().falling_snow > 0.05;
 
         let hud_w = 216.0 * scale;
-        let hud_h = 66.0 * scale;
+        let top_h = if show_wind { 22.0 * scale } else { 0.0 };
+        let hud_h = 66.0 * scale + top_h;
         let rect = Rect::from_min_size(
             pos2(
                 screen.left() + 24.0 * scale,
@@ -88,9 +87,56 @@ pub(super) fn draw_skiing(
             Stroke::NONE,
         );
 
+        let body_top = rect.top() + top_h;
+        if show_wind {
+            let cy = rect.top() + top_h * 0.5 + 1.0 * scale;
+            let weather = session.active_weather().name.to_uppercase();
+            fg.text(
+                pos2(rect.left() + 22.0 * scale, cy),
+                Align2::LEFT_CENTER,
+                weather,
+                FontId::proportional(9.8 * scale),
+                theme.text_muted(),
+            );
+            if wind_speed >= 0.5 {
+                let speed_txt = session.settings.units.speed_text(wind_speed);
+                let text_x = rect.right() - 10.0 * scale;
+                let g = fg.layout_no_wrap(
+                    speed_txt,
+                    FontId::monospace(10.0 * scale),
+                    theme.text_primary(),
+                );
+                let tw = g.size().x;
+                fg.galley(pos2(text_x - tw, cy - g.size().y * 0.5), g, theme.text_primary());
+                // Wind arrow relative to camera view heading (up = tailwind, down = headwind).
+                let fwd = session.last_view.direction.with_y(0.0).normalize_or(DVec3::Z);
+                let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+                let wx = (wind.dot(right) / wind_speed) as f32;
+                let wy = -(wind.dot(fwd) / wind_speed) as f32;
+                let dir = vec2(wx, wy).normalized();
+                let perp = dir.rot90();
+                let center = pos2(text_x - tw - 11.0 * scale, cy);
+                let r = 5.0 * scale;
+                let tip = center + dir * r;
+                let tail = center - dir * r;
+                let head = center + dir * (r * 0.15);
+                let col = theme.accent();
+                fg.line_segment([tail, tip], Stroke::new(1.5 * scale, col));
+                fg.line_segment([tip, head + perp * (r * 0.55)], Stroke::new(1.5 * scale, col));
+                fg.line_segment([tip, head - perp * (r * 0.55)], Stroke::new(1.5 * scale, col));
+            }
+            fg.line_segment(
+                [
+                    pos2(rect.left() + 14.0 * scale, body_top),
+                    pos2(rect.right() - 8.0 * scale, body_top),
+                ],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 70)),
+            );
+        }
+
         // Speed number + label.
         fg.text(
-            pos2(rect.left() + 22.0 * scale, rect.top() + 28.0 * scale),
+            pos2(rect.left() + 22.0 * scale, body_top + 28.0 * scale),
             Align2::LEFT_CENTER,
             format!("{speed:02.0}"),
             FontId::monospace(30.0 * scale),
@@ -118,13 +164,13 @@ pub(super) fn draw_skiing(
         let div_x = rect.left() + 114.0 * scale;
         fg.line_segment(
             [
-                pos2(div_x + 4.0 * scale, rect.top() + 12.0 * scale),
+                pos2(div_x + 4.0 * scale, body_top + 12.0 * scale),
                 pos2(div_x, rect.bottom() - 12.0 * scale),
             ],
             Stroke::new(1.2, Color32::from_rgba_unmultiplied(110, 160, 220, 110)),
         );
         fg.text(
-            pos2(div_x + 16.0 * scale, rect.top() + 28.0 * scale),
+            pos2(div_x + 16.0 * scale, body_top + 28.0 * scale),
             Align2::LEFT_CENTER,
             format!("{slope_deg}°"),
             FontId::monospace(26.0 * scale),
@@ -464,14 +510,10 @@ pub(super) fn draw_skiing(
             "Restart"
         };
         if session.expedition.is_none() {
-            items.extend([
-                (PromptGlyph::HoldRestart, restart),
-                (PromptGlyph::SetPin, "Set Pin"),
-            ]);
+            items.push((PromptGlyph::HoldRestart, restart));
         }
         items.extend([
             (PromptGlyph::Camera, "Camera"),
-            (PromptGlyph::LookBack, "Look Back"),
             (PromptGlyph::Pause, "Pause"),
         ]);
         paint_prompt_bar(ctx, theme, device, session.pad_style(), &items, scale);

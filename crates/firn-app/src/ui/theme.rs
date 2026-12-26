@@ -384,12 +384,10 @@ fn draw_menu_button(
 
     let text_x = draw_rect.left() + 20.0 * scale + slant * 0.35;
     let right_pad = if focused { 28.0 } else { 12.0 } * scale;
+    let avail_w = (draw_rect.right() - right_pad - text_x).max(24.0);
     let text_clip = Rect::from_min_max(
         pos2(text_x, draw_rect.top()),
-        pos2(
-            (draw_rect.right() - right_pad).max(text_x),
-            draw_rect.bottom(),
-        ),
+        pos2(text_x + avail_w, draw_rect.bottom()),
     );
     let text_painter = ui.painter().with_clip_rect(text_clip);
     let title_col = if focused || hovered {
@@ -405,19 +403,42 @@ fn draw_menu_button(
             FontId::proportional(16.0 * scale),
             title_col,
         );
-        text_painter.text(
-            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.72),
-            egui::Align2::LEFT_CENTER,
-            sub,
-            FontId::proportional(11.5 * scale),
-            theme.text_muted(),
-        );
+        // Scale down gently so long descriptions fit cleanly instead of clipping mid-letter.
+        let mut sub_size = 11.5 * scale;
+        let measured = ui
+            .painter()
+            .layout_no_wrap(sub.to_owned(), FontId::proportional(sub_size), theme.text_muted());
+        if measured.size().x > avail_w {
+            sub_size = (sub_size * (avail_w / measured.size().x)).max(8.2 * scale);
+        }
+        let mut galley = ui
+            .painter()
+            .layout_no_wrap(sub.to_owned(), FontId::proportional(sub_size), theme.text_muted());
+        if galley.size().x > avail_w {
+            let mut trimmed = sub.to_owned();
+            while trimmed.len() > 4 {
+                trimmed.pop();
+                let candidate = format!("{}…", trimmed.trim_end());
+                let g = ui.painter().layout_no_wrap(
+                    candidate,
+                    FontId::proportional(sub_size),
+                    theme.text_muted(),
+                );
+                if g.size().x <= avail_w {
+                    galley = g;
+                    break;
+                }
+            }
+        }
+        let sub_y = draw_rect.top() + draw_rect.height() * 0.72 - galley.size().y * 0.5;
+        text_painter.galley(pos2(text_x, sub_y), galley, theme.text_muted());
     } else {
+        let title_size = (16.5 * scale).min(draw_rect.height() * 0.50);
         text_painter.text(
             pos2(text_x, draw_rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            FontId::proportional(17.0 * scale),
+            FontId::proportional(title_size),
             title_col,
         );
     }

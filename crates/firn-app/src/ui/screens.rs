@@ -223,8 +223,9 @@ fn slant_slider(
         .map(|p| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0))
 }
 
-/// Draws a vertical menu. The pointer moves the same focus as the keyboard and
-/// pad, so only one entry is ever lit. Rows shrink to fit `height`.
+/// Draws a vertical menu, inserting quiet group headers whenever `item.group`
+/// changes. The pointer moves the same focus as the keyboard and pad, so only
+/// one entry is ever lit. Rows shrink to fit `size.y`.
 fn menu_list(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -235,20 +236,70 @@ fn menu_list(
     scale: f32,
 ) -> UiCommand {
     let mut cmd = UiCommand::None;
-    let gap = (row_h * 0.17).round_ui();
-    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(20.0);
+    let mut groups = 0usize;
+    let mut prev_group = "";
+    for item in items {
+        if !item.group.is_empty() && item.group != prev_group {
+            groups += 1;
+            prev_group = item.group;
+        }
+    }
+    let has_groups = groups > 0;
+    let gap = (row_h * 0.14).round_ui();
+    let header_h = 20.0 * scale;
+    let budget = (size.y - groups as f32 * (header_h + gap)).max(items.len() as f32 * 20.0);
+    // Primary (ungrouped) items stand slightly taller than grouped utility items.
+    let weights: Vec<f32> = items
+        .iter()
+        .map(|it| if has_groups && !it.group.is_empty() { 0.84 } else { 1.0 })
+        .collect();
+    let total_w: f32 = weights.iter().sum();
+    let base_h = row_h
+        .min((budget - items.len() as f32 * gap) / total_w.max(1.0))
+        .max(22.0);
     ui.spacing_mut().item_spacing.y = gap;
     let moved = pointer_moved(ui);
+    let mut current_group = "";
     for (i, item) in items.iter().enumerate() {
+        if !item.group.is_empty() && item.group != current_group {
+            current_group = item.group;
+            let (hdr, _) =
+                ui.allocate_exact_size(vec2(size.x, header_h), egui::Sense::hover());
+            let y = hdr.bottom() - 5.0 * scale;
+            let ink = theme.text_primary().gamma_multiply(0.88);
+            let font = FontId::proportional(10.5 * scale);
+            let shadow = ui.painter().layout_no_wrap(
+                current_group.to_owned(),
+                font.clone(),
+                Color32::from_black_alpha(180),
+            );
+            let label = ui
+                .painter()
+                .layout_no_wrap(current_group.to_owned(), font, ink);
+            let lx = hdr.left() + 8.0 * scale;
+            let lw = label.size().x;
+            let at = pos2(lx, y - label.size().y * 0.5);
+            ui.painter()
+                .galley(at + vec2(1.0, 1.0) * scale, shadow, Color32::WHITE);
+            ui.painter().galley(at, label, ink);
+            ui.painter().line_segment(
+                [
+                    pos2(lx + lw + 10.0 * scale, y),
+                    pos2(hdr.right() - 8.0 * scale, y),
+                ],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 195, 240, 120)),
+            );
+        }
         let accent = match item.tone {
             Tone::Normal => theme.accent(),
             Tone::Warm => theme.accent_warm(),
             Tone::Danger => theme.accent_alert(),
         };
+        let h = (base_h * weights[i]).round_ui();
         let resp = menu_button(
             ui,
             theme,
-            vec2(size.x, row_h),
+            vec2(size.x, h),
             item.label,
             (!item.detail.is_empty()).then_some(item.detail.as_str()),
             *focus == i,
@@ -677,16 +728,7 @@ fn paint_run_card(
     painter.text(
         pos2(left, card.top() + 42.0 * scale),
         Align2::LEFT_CENTER,
-        format!(
-            "{}  •  {}  •  {}",
-            session.active_weather().name,
-            session.settings.time_of_day.label(),
-            session
-                .expedition
-                .as_ref()
-                .map_or(session.settings.ski, |e| e.ski)
-                .name()
-        ),
+        session.setup_summary(),
         FontId::proportional(11.5 * scale),
         theme.accent(),
     );
@@ -943,7 +985,7 @@ fn every_menu_fits_the_window_at_every_size() {
                 }
                 if screen == Screen::Pause && confirm.is_none() {
                     let bar = size.y - 36.0;
-                    let quit = texts.iter().find(|(t, _)| t == "QUIT GAME").unwrap();
+                    let quit = texts.iter().find(|(t, _)| t == "QUIT").unwrap();
                     assert!(quit.1.bottom() < bar, "menu runs under the prompt bar");
                 }
             }
@@ -1199,4 +1241,51 @@ fn title_and_pause_show_controller_status() {
             .iter()
             .any(|t| t == "No controller")
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn conditions_screen_works_for_any_number_of_weather_presets() {
+    use crate::controls::MenuActions;
+    use firn_sim::input::InputFrame;
+    use glam::DVec2;
+
+    for count in [2usize, 4, 7] {
+        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+        session.settings.choose_place(crate::settings::TEST_HILL);
+        let base = session.weather_presets[0].clone();
+        session.weather_presets = (0..count)
+            .map(|i| {
+                let mut p = base.clone();
+                p.name = format!("Weather {i}");
+                p
+            })
+            .collect();
+        session.apply_command(UiCommand::GoOverview);
+        session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
+        session.transition_t = 1.0;
+
+        // Selecting an index past the presets lands cleanly on Custom.
+        session.apply_command(UiCommand::SelectWeather(count + 5));
+        assert_eq!(session.settings.weather_index, count);
+        assert_eq!(session.active_weather().name, "Custom");
+
+        // Stepping down visits every custom field (seed + 6 sliders) then wraps to 0.
+        let down = MenuActions {
+            down: true,
+            ..Default::default()
+        };
+        for _ in 0..7 {
+            session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+            assert_eq!(session.settings.weather_index, count);
+        }
+        session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
+        assert_eq!(session.settings.weather_index, 0);
+
+        let ctx = egui::Context::default();
+        painted(&ctx, &mut session, vec2(1066.0, 884.0), vec![]);
+        let (texts, _) = painted(&ctx, &mut session, vec2(1066.0, 884.0), vec![]);
+        assert!(texts.iter().any(|(t, _)| t == "WEATHER 0"));
+        assert!(texts.iter().any(|(t, _)| t == "CUSTOM"));
+    }
 }

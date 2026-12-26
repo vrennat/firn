@@ -473,7 +473,7 @@ pub struct UserSettings {
     pub ski: SkiPreset,
     pub progress: crate::progression::Progress,
     pub skier_size: firn_sim::skier::SkierSize,
-    /// `0..4` for weather presets, `4` for Custom.
+    /// `0..presets().len()` for weather presets, `presets().len()` for Custom.
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
     pub time_of_day: TimeOfDay,
@@ -634,7 +634,7 @@ impl UserSettings {
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
         self.settle_place();
-        self.weather_index = self.weather_index.min(4);
+        self.weather_index = self.weather_index.min(firn_sim::weather::presets().len());
         let range = |v: f64, default: f64, min: f64, max: f64| {
             if v.is_finite() {
                 v.clamp(min, max)
