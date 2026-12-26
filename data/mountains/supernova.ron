@@ -5,7 +5,7 @@
     about: "Marathon 1.15 km extreme mashup: big-air drops into whoops, rails, chicanes, halfpipes and mega gaps",
     kind: Park,
     size: 1152,
-    heights: (1595, 1985),
+    heights: (1648, 2009),
     seed: 210,
     sun: 40,
     trees: (full: 1920, none: 2120, density: 0.75),
