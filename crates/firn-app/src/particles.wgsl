@@ -691,10 +691,19 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
 
 @fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
     let tex = textureSample(crumbs,wrap,t.tile);
+    return powder(t, .15+1.35*tex.x);
+}
+
+@fragment fn shaken_paint(t:Drift) -> @location(0) vec4f {
+    let tex = textureSample(crumbs,wrap,t.tile);
+    return powder(t, .61+.22*tex.x+.21*tex.y);
+}
+
+fn powder(t: Drift, density: f32) -> vec4f {
     let d = .06/max(t.pos.z,.00001);
     let scene = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
     let inside = saturate(1.-dot(t.uv,t.uv));
-    let alpha = t.tint.a*inside*inside*(.15+1.35*tex.x)*smoothstep(0.,.14,scene-d);
+    let alpha = t.tint.a*inside*inside*density*smoothstep(0.,.14,scene-d);
     return vec4f(t.tint.rgb,1.)*alpha;
 }
 
@@ -705,6 +714,9 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let core = sources[at];
     let age = sources[at+1u].w;
     let info = sources[at+2u];
+    if age >= info.x+.03 {
+        return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
+    }
     let k = f32(id%24u);
     let seed = fract((k+info.z)*vec3f(.7548777,.5698403,.4142136));
     let split = smoothstep(.055,.33,age);
@@ -721,7 +733,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
     let face = normalize(vec3f(axis.x,1.18,axis.y));
     let lit = openSun(p);
-    let color = snowLight(face,lit,0.,.05,.1) * (.84+.18*seed.z);
+    let color = snowLight(face,lit,0.,.05,.1) * (.76+.16*seed.z);
     let cover = smoothstep(0.,.05,age)*smoothstep(-.03,.025,info.x-age)*smoothstep(.15,.55,length(p));
     return Speck(onScreen(corner),q,air(p,color),vec3f(cover,seed.x,1.));
 }
@@ -740,11 +752,11 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
 }
 
 @vertex fn shaken(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
-    let at = arrayLength(&sources) - 6u - 3u*(id/12u+1u);
+    let at = arrayLength(&sources) - 6u - 3u*(id/3u+1u);
     let core = sources[at];
     let wind = sources[at+1u];
     let info = sources[at+2u];
-    let seed = fract((f32(id%12u)+info.z)*vec3f(.61803,.41421,.7398));
+    let seed = fract((f32(id%3u)+info.z)*vec3f(.33333,.41421,.7398));
     let age = wind.w;
     // The fines start at the same height, fall more slowly and keep
     // settling after the core has reached the ground.
@@ -753,12 +765,16 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let lift = max(0.,4.905*(flight*flight-dust*dust));
     let swept = age-dust;
     let p = core.xyz+vec3f(0.,lift,0.)+wind.xyz*(.5*swept*swept/(1.+swept))
-        + (seed.yzx-.5)*(.31+.58*age);
-    let r = (.175+.23*seed.y+.24*age)*clamp(sqrt(core.w),.6,1.5);
+        + (seed.yzx-.5)*(.22+.44*age);
+    // Limit screen area when several loads cross the lens together.
+    let r = min((.24+.11*seed.y+.17*age)*clamp(sqrt(core.w),.6,1.35),.14*length(p));
     let q = QUAD[i];
     let corner = p+r*(q.x*normalize(frame.inverse[0].xyz)+q.y*normalize(frame.inverse[1].xyz)*(1.+.64*flight));
     let lit = openSun(p);
     let color = snowLight(vec3f(0.,1.,0.),lit,0.,.92,.8)+through(p,lit)*.45;
-    let opacity = .19*smoothstep(.58,1.6,length(p))*smoothstep(0.,.13,age)*(1.-smoothstep(info.x*.86,info.x+.67,age));
-    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.02),opacity));
+    let opacity = .41*smoothstep(.65,1.7,length(p))*smoothstep(0.,.13,age)*(1.-smoothstep(info.x*.86,info.x+.67,age));
+    let roll = seed.z*6.28 + .8*age;
+    let axis = vec2f(cos(roll), sin(roll));
+    let tile = seed.xy*13. + 1.24*(axis*q.x + vec2f(-axis.y,axis.x)*q.y);
+    return Drift(onScreen(corner),q,tile,vec4f(air(p,color*1.02),opacity));
 }

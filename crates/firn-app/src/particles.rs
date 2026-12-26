@@ -296,7 +296,7 @@ impl Particles {
             rocks: Vec::new(),
             sliding: false,
             falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
-            shaken: make("shaken", "tumble_paint", &soft_lit, soft.clone(), None, 1),
+            shaken: make("shaken", "shaken_paint", &soft_lit, soft.clone(), None, 1),
             loads: 0,
             rollers: make(
                 "roller",
@@ -717,7 +717,7 @@ impl Particles {
             pass.set_pipeline(&self.falling);
             pass.draw_indexed(0..6, 0, 0..self.loads * 24);
             pass.set_pipeline(&self.shaken);
-            pass.draw_indexed(0..6, 0, 0..self.loads * 12);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 3);
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);
