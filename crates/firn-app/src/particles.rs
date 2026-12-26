@@ -36,7 +36,31 @@ const BINS: u64 = 256 * 4;
 /// Alpha of the picture behind solid spray, below 0. `post.wgsl` knows it too.
 const VEIL: f64 = 7.;
 
+const SOURCES: usize = 23 * 23;
+
+/// Threshold in m/s and the share of fines the wind can lift. The blended
+/// surface has no layer bond, so use its hardness as a proxy (weather/wind.rs).
+/// On a crest even a light wind can tease out a few unbonded crystals.
+fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
+    use firn_sim::snow::SurfaceKind::*;
+    if snow.wetness > 0.02 || snow.depth <= 0. {
+        return (0., 0.);
+    }
+    let fresh = snow.weight(Powder) + snow.weight(Hoar);
+    let crest = exposure.max(0.);
+    let threshold = (4.5 + 8.5 * snow.hardness - 3. * crest).max(1.6);
+    let packed = snow.weight(WindPack) * 0.18 + snow.weight(Groomed) * 0.065;
+    let cold = (0.6 - snow.temperature * 0.08).clamp(0., 1.);
+    (
+        (threshold + (1. - fresh) * 4.).max(1.6),
+        (fresh + packed) * cold,
+    )
+}
+
 pub struct Particles {
+    drift: RenderPipeline,
+    sources: Buffer,
+    streams: u32,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -164,6 +188,11 @@ impl Particles {
             view_dimension: TextureViewDimension::D2,
             multisampled: false,
         };
+        let sources = buffer(
+            d,
+            (1 + 2 * SOURCES) * size_of::<Vec4>(),
+            BufferUsages::STORAGE,
+        );
         let resources = layout(
             d,
             &[
@@ -173,6 +202,7 @@ impl Particles {
                 stored(true),
                 picture,
                 BindingType::Sampler(SamplerBindingType::Filtering),
+                stored(true),
             ],
         );
         let crumbs = crumb_texture(g);
@@ -194,6 +224,7 @@ impl Particles {
                 grid.as_entire_binding(),
                 BindingResource::TextureView(&crumbs),
                 BindingResource::Sampler(&sampler),
+                sources.as_entire_binding(),
             ],
         );
         let module = shader(
@@ -241,6 +272,9 @@ impl Particles {
         };
         Self {
             looks: Default::default(),
+            sources,
+            streams: 0,
+            drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
             shadow: make(
                 "puff_shadow",
@@ -332,6 +366,72 @@ impl Particles {
         self.count = (self.count + data.len()).min(CAP);
     }
 
+    /// Loose snow at fixed places around the eye. Each place feeds a short
+    /// stream downwind. The shader follows it over the lip and into the lee.
+    pub fn drift(
+        &mut self,
+        q: &Queue,
+        hill: &crate::ride::Hill,
+        eye: DVec3,
+        wind: DVec3,
+        hip: DVec3,
+        cfg: &Settings,
+    ) {
+        self.streams = 0;
+        if wind.length_squared() < 1. || cfg.spindrift <= 0. {
+            return;
+        }
+        let bearing = ((-wind.x).atan2(wind.z) / std::f64::consts::FRAC_PI_4).round() as i32 & 7;
+        let mut data = [Vec4::ZERO; 1 + SOURCES * 2];
+        data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
+        let radius = if cfg.medium { 7 } else { 11 };
+        for j in -radius..=radius {
+            for i in -radius..=radius {
+                let x = (eye.x / 3.).round() as i32 + i;
+                let z = (eye.z / 3.).round() as i32 + j;
+                let mut rng =
+                    firn_sim::math::Pcg32::new((x as u64).wrapping_mul(0x9e3779b9), z as u64);
+                let x = (x as f64 + rng.range(-0.48, 0.48)) * 3.;
+                let z = (z as f64 + rng.range(-0.48, 0.48)) * 3.;
+                let d = (x - eye.x).hypot(z - eye.z);
+                let fade = ((radius as f64 * 3. - d) / 6.).clamp(0., 1.) as f32;
+                if fade == 0. {
+                    continue;
+                }
+                let (exposure, canopy) = hill.world().map_or((0., 0.), |w| {
+                    let site = w.land(x, z);
+                    (
+                        f32::from(site.exposure[bearing as usize]) / 127.,
+                        site.tree_density,
+                    )
+                });
+                let (threshold, supply) = loose(hill.appearance(x, z), exposure);
+                if supply <= 0. {
+                    continue;
+                }
+                let at = 1 + self.streams as usize * 2;
+                data[at] = Vec4::new(
+                    (x - eye.x) as f32,
+                    (z - eye.z) as f32,
+                    threshold,
+                    supply * fade,
+                );
+                data[at + 1] = Vec4::new(
+                    exposure,
+                    rng.unit() as f32,
+                    (hill.height(x, z) - eye.y) as f32,
+                    canopy,
+                );
+                self.streams += 1;
+            }
+        }
+        q.write_buffer(
+            &self.sources,
+            0,
+            bytemuck::cast_slice(&data[..1 + self.streams as usize * 2]),
+        );
+    }
+
     /// Places every piece for this frame and lights the spray of `subject`. Run
     /// before the shadow maps.
     pub fn place(
@@ -351,9 +451,7 @@ impl Particles {
         let copies = ((COPIES as f32 * share).round() as usize).max(4);
         let weather = WEATHER as f32 * share;
         let flakes = (weather * (c.snowfall + c.storm * 0.72).clamp(0., 1.)) as usize;
-        let blown = (weather * (c.spindrift + c.storm * 0.45).clamp(0., 1.)) as usize;
-        let blown = blown.min(WEATHER - flakes);
-        let count = self.count * copies + flakes + blown;
+        let count = self.count * copies + flakes;
         let wind = spray::breeze(wind, c.wind);
         let from_eye = |p: DVec3| (p - view.eye).as_vec3();
         let data = [
@@ -457,6 +555,10 @@ impl Particles {
             ..Color::TRANSPARENT
         });
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
+        if self.streams > 0 {
+            pass.set_pipeline(&self.drift);
+            pass.draw_indexed(0..6, 0, 0..self.streams * 4);
+        }
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);
     }
@@ -504,6 +606,20 @@ mod tests {
         snow::Parcel,
         test_hill::{Lane, TestHill},
     };
+
+    #[test]
+    fn only_dry_fines_feed_the_drift() {
+        use firn_sim::snow::{SurfaceDesc, SurfaceKind::*};
+        let mut cold = SurfaceDesc::of(Powder);
+        cold.hardness = 0.05;
+        assert!(loose(cold, 1.).0 < loose(cold, 0.).0);
+        assert!(loose(cold, 0.).1 > 10. * loose(SurfaceDesc::of(Groomed), 0.).1);
+        for kind in [Rock, Ice, Crust, Wet] {
+            assert_eq!(loose(SurfaceDesc::of(kind), 1.).1, 0.);
+        }
+        cold.wetness = 0.25;
+        assert_eq!(loose(cold, 1.).1, 0.);
+    }
 
     /// What the graphics card made of a throw at `at`, seen from `eye`.
     struct Placed {

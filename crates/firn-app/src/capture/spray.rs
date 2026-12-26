@@ -272,7 +272,7 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             renderer.cfg.storm = preset.murk as f32;
             renderer.cfg.snowfall = preset.falling_snow as f32;
             renderer.cfg.wind = wind.max(0.8);
-            renderer.cfg.spindrift = ((wind - 4.) / 10.).clamp(0., 1.);
+            renderer.cfg.spindrift = 1.;
             Ok(Ride::real_mountain(world, spawn, setup, tune, snow))
         }
         Place::Hill(lane, z) => {
@@ -310,6 +310,51 @@ pub(super) fn run(
     super::daylight(&mut renderer);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let wanted = name.trim_start_matches("spray-");
+    if wanted == "ridge" {
+        let scene = scene(
+            "ridge",
+            Place::Mountain(STORM, 2100., 648.),
+            0.,
+            Plan::Glide,
+            Moment::Start,
+            (0., 0.),
+        );
+        let mut ride = start(&scene, &mut renderer)?;
+        let mut skier = ride.snapshot().clone();
+        let along = ride.air().mean.normalize_or(DVec3::X);
+        let side = DVec3::Y.cross(along);
+        let at = skier.com + along * 2. - DVec3::Y * 0.25;
+        let mut eye = at - side * 7. + along * 0.6;
+        eye.y = (at.y - 0.8).max(ride.hill.height(eye.x, eye.z) + 0.8);
+        let view = View {
+            eye,
+            direction: (at - eye).normalize(),
+            fov: 46.,
+            ..Default::default()
+        };
+        let target = texture.create_view(&Default::default());
+        for (i, t) in [0.5, 0.7, 0.9, 1.1, 3., 6.].into_iter().enumerate() {
+            skier.time = t;
+            eprintln!(
+                "t {t:.2} wind {:.2} m/s",
+                ride.air().at(skier.com, t).length()
+            );
+            renderer.draw(
+                gpu,
+                &target,
+                [texture.width(), texture.height()],
+                &mut ride,
+                &skier,
+                view,
+            );
+            save(
+                &out.join(format!("ridge-{i}.png")),
+                texture.size(),
+                &read_pixels(gpu, texture, texture.size()),
+            )?;
+        }
+        return Ok(());
+    }
     let mut found = false;
     for scene in SCENES {
         if wanted != "all" && wanted != scene.name {

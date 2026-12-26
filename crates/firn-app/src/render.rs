@@ -649,6 +649,9 @@ impl Renderer {
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
         let air = ride.air();
         let wind = air.at(s.com, s.time);
+        self.particles.drift(
+            &g.queue, &ride.hill, view.eye, air.mean, s.pelvis.p, &self.cfg,
+        );
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };

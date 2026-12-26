@@ -20,7 +20,7 @@ struct Grid {
 }
 
 const CLOD = 2.;
-const WIND = 4.;
+const SNOWFALL = 5.;
 // Width of the crumb texture on the snow, m.
 const TILE = .62;
 
@@ -336,29 +336,14 @@ struct Speck {
     var cover = f.info.x;
     var v = f.v.xyz;
     let random = f.info.z;
-    if kind <= WIND {
-        let floorY = ground(p.xz);
-        if kind == WIND {
-            // Ribbons that snake across the slope, thin at their edges.
-            let along = normalize(v.xz + vec2f(.0001, 0.));
-            let w = p.xz + frame.eye.xz;
-            let q = vec2f(dot(w, vec2f(-along.y, along.x)), dot(w, along));
-            let ribbon = noise(vec2f(q.x * .9 + 1.4 * noise(q * .22 - frame.eye.w * .3), q.y * .12 - frame.eye.w * .9));
-            cover *= smoothstep(.48, .78, ribbon);
-            p.y = floorY + .01 + f.p.y * .16 * ribbon;
-            // Follow the slope, or the streaks would cut into it.
-            let ahead = p.xz + along * .4;
-            v.y = (ground(ahead) - floorY) * 2.5 * length(v.xz);
-        } else {
-            let rest = floorY + max(.004, .4 * r);
-            let under = rest - p.y;
-            if under > 0. {
-                // Down on the snow: it stops, and quickly merges into it.
-                p.y = rest;
-                v = vec3f(0.);
-                cover *= 1. - smoothstep(.02, .30, under);
-                r *= 1. - select(0., smoothstep(.05, .45, under), clod);
-            }
+    if kind < SNOWFALL {
+        let rest = ground(p.xz) + max(.004, .4 * r);
+        let under = rest - p.y;
+        if under > 0. {
+            p.y = rest;
+            v = vec3f(0.);
+            cover *= 1. - smoothstep(.02, .30, under);
+            r *= 1. - select(0., smoothstep(.05, .45, under), clod);
         }
     }
     if cover < .03 {
@@ -382,10 +367,7 @@ struct Speck {
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
-    var trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == 5.) * f32(!clod);
-    if kind == WIND {
-        trail = min(speed * .005, .09);
-    }
+    let trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == SNOWFALL) * f32(!clod);
     let q = QUAD[i];
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
     // The body of the spray shades the grains in and behind it.
@@ -417,4 +399,90 @@ struct Speck {
         discard;
     }
     return Paint(vec4f(color, 0.), samples);
+}
+
+// Each source feeds a short train of overlapping wisps. A train travels
+// through the gust field. Its phase never depends on the instantaneous gust.
+@group(2) @binding(6) var<storage,read> sources: array<vec4f>;
+
+struct Drift {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) tile: vec2f,
+    @location(2) @interpolate(flat) tint: vec4f,
+}
+
+// The nearest sample alone steps up and down as the snow moves. Continue
+// along its tangent to the wisp, including on the coarse rings.
+fn driftHeight(p: vec2f) -> f32 {
+    let far = max(abs(p.x), abs(p.y));
+    var l = 0;
+    while l < 9 && far > 54. * frame.levels[l].z {l++;}
+    let level = frame.levels[l];
+    let texel = (frame.eye.xz + p - .025) / level.z;
+    let cell = round(texel);
+    let base = textureLoad(terrain, vec2i(cell) & vec2i(127), l, 0);
+    return base.x + level.w + dot(base.yz, (texel-cell)*level.z);
+}
+
+@vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
+    let empty = Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.));
+    let source = sources[1u + 2u*(id/4u)];
+    let site = sources[2u + 2u*(id/4u)];
+    let hip = sources[0];
+    let mean = frame.look.yz;
+    let speed = length(mean);
+    let along = mean / max(.01, speed);
+    let across = vec2f(-along.y,along.x);
+    let seed = site.y;
+    let crest = max(0.,site.x);
+    let life = 1.24 + .78*seed;
+    let age = fract(frame.eye.w/life + seed*17. - .087*f32(id%4u));
+    let distance = age*life*min(14.,speed*(.58+.34*seed));
+    let curl = sin(distance*.72 + seed*43. + frame.eye.w*1.4);
+    var xz = source.xy + along*distance + across*(curl*.24 + age*.45*sin(seed*31.));
+    let local = gust(xz);
+    let pull = speed * local * (1.+.35*site.x) * (1.-.72*site.w);
+    let teased = .18 * smoothstep(.35,.88,crest) * smoothstep(1.,1.14,local) * smoothstep(1.4,2.4,pull);
+    let lift = max(teased,smoothstep(source.z-.5,source.z+5.,pull));
+    let front = smoothstep(.72,1.4,local);
+    var density = source.w*lift*(.14+.86*front)*hip.w;
+    density *= smoothstep(0.,.14,age)*(1.-smoothstep(.58,1.,age));
+    density *= smoothstep(1.8,5.,length(xz));
+    if density < .012 {return empty;}
+    let off = xz-hip.xz;
+    let part = dot(off,across);
+    let behindSkier = dot(off,along);
+    let gap = (1.-smoothstep(.12,1.,abs(part)))*(1.-smoothstep(.2,2.6,abs(behindSkier-.36)));
+    xz += across*gap*clamp(part*6.,-1.,1.)*.78;
+    density *= 1.-.78*gap;
+    let y = driftHeight(xz);
+    // Carry some height off a lip. Fines settle slowly through the sheltered air.
+    let fall = max(0.,site.z-y-.24*distance);
+    let lee = min(2.3,fall)*(.35+.62*crest)*(1.-smoothstep(.45,1.,age));
+    let radius = .11+.16*seed + .105*lift + .34*lee;
+    let p = vec3f(xz.x,y+.06+radius*(.25+.17*curl)+lee,xz.y);
+    if straight(p).w < .5 {return empty;}
+    let right = normalize(frame.inverse[0].xyz);
+    let up = normalize(frame.inverse[1].xyz);
+    let slope = (driftHeight(xz+along*.65)-driftHeight(xz-along*.65))/1.3;
+    let v = vec3f(along.x,slope/(1.+lee),along.y);
+    let flow = vec2f(dot(v,right),dot(v,up));
+    let axis = normalize(flow+vec2f(.0001,0.));
+    let q = QUAD[i];
+    let lengthwise = radius + (1.1+.68*seed)*min(1.,length(flow));
+    let corner = p+(axis.x*right+axis.y*up)*lengthwise*q.x + (axis.x*up-axis.y*right)*radius*q.y;
+    let lit = openSun(p);
+    let color = snowLight(vec3f(0.,1.,0.),lit,0.,1.,.8)+through(p,lit);
+    let tile = vec2f(q.x*.64 + seed*37.,q.y*.7+seed*19.+curl*.09);
+    return Drift(onScreen(corner), q, tile, vec4f(air(p,color*1.29),density*.74));
+}
+
+@fragment fn drift_paint(t: Drift) -> @location(0) vec4f {
+    let tex = textureSample(crumbs,wrap,t.tile);
+    let inside = saturate(1.-dot(t.uv,t.uv));
+    let depthHere = .06/max(t.pos.z,.00001);
+    let groundDepth = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
+    let alpha = t.tint.a * inside * inside * (.14+1.45*tex.x+.38*tex.y) * smoothstep(0.,.18,groundDepth-depthHere);
+    return vec4f(t.tint.rgb,1.)*min(.8,alpha);
 }

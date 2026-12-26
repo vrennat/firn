@@ -654,7 +654,7 @@ impl GameSession {
         }
         let wind_mag = air.mean.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
-        self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
+        self.render_cfg.spindrift = 1.;
         self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));

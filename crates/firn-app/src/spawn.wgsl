@@ -66,7 +66,6 @@ const GRAIN = 0.;
 const PUFF = 1.;
 const CLOD = 2.;
 const DUST = 3.;
-const WIND = 4.;
 const SNOWFALL = 5.;
 const SIDE = vec3i(64, 32, 64);
 // Cells count optical depth for each metre, times this.
@@ -411,16 +410,6 @@ fn thrown(i: u32, copies: u32) {
     let r = random3(k);
     let time = cfg.eye.w;
     let wind = breeze();
-    if i >= counts.x * counts.y + counts.z {
-        // Snow the wind drags along the ground, in ribbons. The vertex shader
-        // puts it on the surface.
-        let speed = 1.5 + 1.1 * r.z;
-        let box = 30.;
-        var p = (fract(r + (wind * speed * time - cfg.eye.xyz) / box) - .5) * box;
-        p.y = r.y * r.y;
-        emit(Flake(vec4f(p, .0028 + .0026 * r.x), vec4f(.8, WIND, r.x, r.z), vec4f(wind * speed, .35)));
-        return;
-    }
     // Two depth layers: near sharp flakes (16 m) and mid soft flakes (36 m).
     let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.45;
     let flow = vec3f(wind.x * (.7 + .4 * sin(r.x + 1.)) + swirl.x, -1.65 - r.y * 0.9, wind.z * (.7 + .4 * cos(r.z + 1.)) + swirl.y);
