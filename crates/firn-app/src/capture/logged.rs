@@ -9,6 +9,7 @@
 //! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
+//! | `LOOK` | Who skis, as for `--capture skier` |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 //! | `HZ` | With `TIMES`: frames follow each other as in play, this many a second, in place of waiting for each |
 //! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1. Several take turns every half second, to see what a change costs |
@@ -124,6 +125,10 @@ pub(super) fn run(
     moments.sort_unstable();
     let mut eye = Eye::parse(&set("EYE").unwrap_or("0.8,-3.6,1.9".into()))?;
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
+    if let Some(name) = set("LOOK") {
+        let looks = super::skier::look(&name)?;
+        renderer.wear(looks.first().ok_or("LOOK names nobody")?);
+    }
     if let Some(name) = set("SUN") {
         daylight(&mut renderer, &name)?;
     }
