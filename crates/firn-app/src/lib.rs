@@ -558,6 +558,8 @@ mod models;
 mod net;
 mod objects;
 mod options;
+// Browsers set the pace themselves, and do not say what a frame cost.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod pace;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;

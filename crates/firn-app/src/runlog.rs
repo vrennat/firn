@@ -313,8 +313,9 @@ fn columns(out: &mut String) {
 
 /// The last columns say how the picture before this one came about: the real time it
 /// stood, which `time` evens out, the work of the processor and the graphics chip, the
-/// time there was, all in ms, and its size as a share of the width of the window.
-const FRAMES: &str = ",frame_ms,cpu_ms,gpu_ms,room_ms,size";
+/// time the game stood still until a picture was free to draw into, the time there was,
+/// all in ms, and its size as a share of the width of the window.
+const FRAMES: &str = ",frame_ms,cpu_ms,gpu_ms,wait_ms,room_ms,size";
 
 fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     let s = &game.last_snapshot;
@@ -412,11 +413,13 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
         let _ = write!(out, ",{:.3},{:.3},{:.3}", p.x, p.y, p.z);
     }
     let p = game.pacing.as_ref();
-    let [frame, cpu, gpu, room] = p.map_or([0.0; 4], |p| {
-        [p.frame, p.work[0], p.work[1], p.room].map(|t| t * 1e3)
+    let times = p.map_or([0.0; 5], |p| {
+        [p.frame, p.work[0], p.work[1], p.waited, p.room]
     });
-    let size = p.map_or(1.0, |p| p.size);
-    let _ = write!(out, ",{frame:.2},{cpu:.2},{gpu:.2},{room:.2},{size:.3}");
+    for t in times {
+        let _ = write!(out, ",{:.2}", t * 1e3);
+    }
+    let _ = write!(out, ",{:.3}", p.map_or(1.0, |p| p.size));
     out.push('\n');
 }
 
