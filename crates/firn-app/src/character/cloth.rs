@@ -75,6 +75,8 @@ pub struct Blown {
     /// Of jacket and trousers: depth of the ripples, m, how close they are, rad/m,
     /// where they have got to, rad, and how far the cloth fills with air, m.
     ripple: [Vec4; 2],
+    /// And how many ripples have passed since the start.
+    passed: Vec4,
     /// Top and lower edge of the skirt on the 1.80 m skier, size of the body
     /// against that one, and whether a pack lies on the jacket. A size of 0 leaves
     /// all cloth as the bones hold it.
@@ -148,11 +150,14 @@ pub(super) struct Cloth {
     ring: Swing<POINTS>,
     scarf: Swing<SCARF>,
     hood: Swing<2>,
-    /// How far the ripples of jacket and trousers have run, rad, and the eddies
-    /// behind the skier.
-    phase: [f64; 2],
+    /// How many ripples have run over jacket and trousers, and how many eddies have
+    /// passed behind the skier.
+    passed: [f64; 2],
     eddies: f64,
     flow: [Vec3; PARTS],
+    /// How much of the air that meets the skier is wind and not their own speed, 0 to
+    /// 1. A storm is rough, still air is not, however fast one skis through it.
+    rough: f32,
 }
 
 impl Body {
@@ -198,9 +203,10 @@ impl Cloth {
             ring: Swing::still([Vec3::ZERO; POINTS]),
             scarf: Swing::still([Vec3::ZERO; SCARF]),
             hood: Swing::still([Vec3::ZERO; 2]),
-            phase: [0.; 2],
+            passed: [0.; 2],
             eddies: 0.,
             flow: [Vec3::ZERO; PARTS],
+            rough: 0.,
         }
     }
 
@@ -317,6 +323,8 @@ impl Cloth {
                 points.chain(&mut self.hood.at).for_each(|p| *p -= slip);
             }
         }
+        let rough = wind.length() / (wind - s.velocity.as_vec3()).length().max(1.);
+        let rough = rough.min(1.);
         let before = before.filter(|last| {
             !restarted && (0. ..CUT).contains(&(s.time - last.time))
                 // The body itself is somewhere else, as when a run starts at a pin.
@@ -361,6 +369,7 @@ impl Cloth {
                     let to = wind - s.velocity.as_vec3() - moved.clamp_length_max(20.);
                     *flow += (to - *flow) * share;
                 }
+                self.rough += (rough - self.rough) * share;
             }
             Some(_) => {}
             None => {
@@ -370,6 +379,10 @@ impl Cloth {
                 self.scarf = Swing::still(body.scarf);
                 self.hood = Swing::still(body.hood);
                 self.flow = [wind - s.velocity.as_vec3(); PARTS];
+                self.rough = rough;
+                // From the time alone, so that a moment of a replay always looks the same.
+                self.passed = self.fabrics.map(|f| s.time * f64::from(f.flutter) * 0.5);
+                self.eddies = s.time * 9.;
                 for _ in 0..SETTLE {
                     self.swing(&now, &now, 1., 1., Vec3::ZERO, &floors);
                 }
@@ -392,11 +405,9 @@ impl Cloth {
         let speed = flow.length();
         let way = flow / speed.max(0.1);
         self.eddies += f64::from(speed * H) / 1.1;
-        for (phase, fabric) in self.phase.iter_mut().zip(&self.fabrics) {
+        for (passed, fabric) in self.passed.iter_mut().zip(&self.fabrics) {
             // As far as the eye can follow, however hard it blows.
-            let beats = fabric.flutter * speed / (speed + 9.);
-            // The shader multiplies it by numbers with one digit after the point.
-            *phase = (*phase + f64::from(TAU * beats * H)) % (20. * std::f64::consts::PI);
+            *passed += f64::from(fabric.flutter * speed / (speed + 9.) * H);
         }
         let [hips, neck] = [mix(a.body.hips, b.body.hips), mix(a.body.neck, b.body.neck)];
         let up = (neck - hips).normalize_or(Vec3::Y);
@@ -426,7 +437,7 @@ impl Cloth {
                     let shake = eddy(eddies - f64::from(r as f32 * 0.35), c as i32 / 2)
                         + 0.6 * eddy(eddies * 1.9, 40 + c as i32);
                     // Little of it where the wind holds the cloth against the body.
-                    let shake = 1. + 1.1 * shake * (1. - facing.max(0.));
+                    let shake = 1. + (1.1 + 1.2 * self.rough) * shake * (1. - facing.max(0.));
                     let press = inside - outside(facing);
                     // Swelling that a gale cannot tear off.
                     let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.);
@@ -649,9 +660,15 @@ impl Cloth {
                 let f = self.fabrics[i];
                 // Beats run over the cloth at about 1.5 m/s.
                 let close = TAU * f.flutter / 1.5;
-                let depth = f.loose * 0.32 / f.weight.sqrt();
-                Vec4::new(depth, close, self.phase[i] as f32, f.loose * 0.40)
+                let depth = f.loose * (0.32 + 0.20 * self.rough) / f.weight.sqrt();
+                // The shader multiplies the phase by quarters.
+                let phase = (self.passed[i] % 4.) as f32 * TAU;
+                Vec4::new(depth, close, phase, f.loose * 0.40)
             }),
+            passed: {
+                let [jacket, trousers] = self.passed.map(|p| (p % 1024.) as f32);
+                Vec4::new(jacket, trousers, 0., 0.)
+            },
             span: Vec4::new(top, hem, size, f32::from(u8::from(self.pack))),
         }
     }
