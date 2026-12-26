@@ -198,18 +198,23 @@ const RESOLUTIONS: [Resolution; 5] = [
 ];
 
 /// The choices of a frame rate, with the number of the screen where it is known. VSync
-/// waits for the screen, so there is nothing beyond it.
+/// waits for the screen, so there is nothing beyond it, and 60 is as near as whole
+/// refreshes come: 72 at 144 Hz.
 pub fn frame_rates(vsync: bool, screen_hz: Option<f64>) -> &'static [&'static str] {
     macro_rules! table {
-        ($hz:expr, $($known:literal)*) => {
+        ($hz:expr, $sixty:literal, $($known:literal)*) => {
             match $hz {
-                $($known => &[concat!("Screen (", $known, ")"), "60", "Unlimited"],)*
-                _ => &["Screen", "60", "Unlimited"],
+                $($known => &[concat!("Screen (", $known, ")"), $sixty, "Unlimited"],)*
+                _ => &["Screen", $sixty, "Unlimited"],
             }
         };
     }
     let hz = screen_hz.map_or(0, |hz| hz.round() as u32);
-    let all: &[&str] = table!(hz, 60 72 75 90 100 120 144 165 170 180 200 240 360);
+    let all: &[&str] = if vsync && !hz.is_multiple_of(60) {
+        table!(hz, "About 60", 72 75 90 100 144 165 170 200)
+    } else {
+        table!(hz, "60", 60 72 75 90 100 120 144 165 170 180 200 240 360)
+    };
     &all[..if vsync { 2 } else { 3 }]
 }
 const UI_SIZES: [UiSize; 3] = [UiSize::Small, UiSize::Normal, UiSize::Large];
@@ -501,6 +506,12 @@ mod tests {
         assert_eq!(shown, Control::Choice(&["Screen", "60"], 0));
         assert_eq!(frame_rates(true, Some(119.98)), ["Screen (120)", "60"]);
         assert_eq!(frame_rates(false, Some(59.0))[0], "Screen");
+        // Whole refreshes of these screens never come to 60.
+        assert_eq!(
+            frame_rates(true, Some(143.98)),
+            ["Screen (144)", "About 60"]
+        );
+        assert_eq!(frame_rates(false, Some(143.98))[1], "60");
     }
 
     #[test]

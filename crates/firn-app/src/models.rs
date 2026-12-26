@@ -851,8 +851,6 @@ mod tests {
         }
     }
 
-    /// A thing is put down by the snow under its middle. On a steep slope its far
-    /// side then hangs in the air, unless it goes on into the ground.
     /// Places grow thousands of these, and most of them stand hundreds of metres away.
     /// Old pines with 3304 triangles each once took 45 of 60 ms at the Sawtooth.
     #[test]
@@ -868,6 +866,8 @@ mod tests {
         }
     }
 
+    /// A thing is put down by the snow under its middle. On a steep slope its far
+    /// side then hangs in the air, unless it goes on into the ground.
     #[test]
     fn nothing_hangs_over_its_slope() {
         use Model::*;
