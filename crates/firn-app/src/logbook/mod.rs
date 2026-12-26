@@ -75,9 +75,14 @@ pub fn install_panic_hook() {
                 .filter(|f| f.starts_with("firn_"))
                 .take(16)
                 .collect::<Vec<_>>();
-            let at = info
-                .location()
-                .map(|l| format!("{}:{}", l.file().rsplit('/').next().unwrap_or(""), l.line()));
+            let at = info.location().map(|l| {
+                let path = l.file().replace('\\', "/");
+                let file = path.rsplit_once("/src/").map_or_else(
+                    || path.rsplit('/').next().unwrap_or(""),
+                    |(_, source)| source,
+                );
+                format!("{file}:{}", l.line())
+            });
             writer::event(format!("panic at={at:?} stack={frames:?}"), true);
             prev(info);
         }));
@@ -335,6 +340,7 @@ impl Logbook {
         if let Some(worker) = self.writer.take() {
             #[cfg(target_os = "macos")]
             self.poll.take();
+            self.save_note(true);
             self.sink.send(Msg::End(self.sink.ms()));
             let _ = worker.join();
         }

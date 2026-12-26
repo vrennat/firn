@@ -243,8 +243,20 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         vec![press(egui::Key::Enter)],
         Default::default(),
     );
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let draft = "too slow @ the lip 👩‍👩‍👦";
+    draw(
+        &mut next,
+        &mut game,
+        vec![egui::Event::Paste(draft.into())],
+        Default::default(),
+    );
     next.shutdown();
-    assert!(fs::read_to_string(notes).unwrap().contains("retry me"));
+    next.shutdown();
+    let saved = fs::read_to_string(notes).unwrap();
+    assert!(saved.contains("retry me"));
+    assert_eq!(saved.matches(draft).count(), 1, "{saved}");
     assert!(!root.join("sessions/running").exists());
     assert!(fs::read_dir(root.join("sessions")).unwrap().any(|f| {
         fs::read_to_string(f.unwrap().path())

@@ -29,7 +29,7 @@ pub fn private_text(text: &str) -> String {
                 .unwrap_or("");
             if addr.parse::<std::net::IpAddr>().is_ok()
                 || addr.parse::<std::net::SocketAddr>().is_ok()
-                || addr.contains('@')
+                || (addr != "@" && addr.contains('@'))
                 || addr.contains(".local")
                 || addr.starts_with("0x")
             {

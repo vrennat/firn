@@ -37,9 +37,12 @@ impl Note {
         };
         let tick = self.tick.map_or_else(|| "none".into(), |t| t.to_string());
         let run = self.tick.map_or("none", |_| run);
-        let text = private_text(self.text.trim());
+        // Debug formatting escapes the joiner inside a single emoji.
+        let text = private_text(self.text.trim())
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
         format!(
-            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} {} before_10s={before} text={text:?}\n",
+            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} {} before_10s={before} text=\"{text}\"\n",
             self.ms, self.unix, self.ms, self.facts
         )
     }
@@ -300,13 +303,24 @@ impl Logbook {
         }
         ctx.memory_mut(|m| m.surrender_focus(edit_id));
         game.note_open = false;
-        let note = self.note.take().unwrap();
-        if !cancel {
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            self.saved.push_back((note.clone(), rx));
-            self.sink.send(Msg::Save(note, tx));
+        if cancel {
+            self.note = None;
+        } else {
+            self.save_note(false);
         }
         true
+    }
+
+    pub(super) fn save_note(&mut self, closing: bool) {
+        if let Some(note) = self.note.take()
+            && (!closing || !note.text.trim().is_empty())
+        {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            if !closing {
+                self.saved.push_back((note.clone(), rx));
+            }
+            self.sink.send(Msg::Save(note, tx));
+        }
     }
 }
 
