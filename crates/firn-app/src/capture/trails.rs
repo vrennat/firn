@@ -55,11 +55,7 @@ pub(super) fn run(
         heading: drop.facing,
         speed: 6.,
     };
-    let setup = Setup {
-        ski: SkiPreset::Powder,
-        wind: crate::ride::wind_from_preset(preset),
-        seed: preset.seed,
-    };
+    let setup = Setup::in_weather(SkiPreset::Powder, preset);
     let mut ride = Ride::real_mountain(world, start, setup, Default::default(), Default::default());
     let target = texture.create_view(&Default::default());
     let extent = texture.size();

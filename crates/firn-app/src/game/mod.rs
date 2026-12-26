@@ -28,13 +28,14 @@ use crate::{
         next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
         toggle_pause as replay_toggle_pause, toggle_slow_motion,
     },
-    ride::{Ride, drop_spawn, wind_from_preset},
+    ride::{Ride, drop_spawn},
     settings::{
         CameraPreset, Settings as RenderSettings, Storage, TEST_HILL, TimeOfDay, UserSettings,
     },
     ui::prompts::PadStyle,
 };
 use firn_sim::{
+    air::Air,
     input::{Buttons, InputFrame},
     sim::Setup,
     ski::SkiPreset,
@@ -647,12 +648,11 @@ impl GameSession {
         self.render_cfg.medium = self.settings.tier.is_medium();
         self.render_cfg.storm = preset.murk as f32;
         self.render_cfg.snowfall = preset.falling_snow as f32;
-        let wind = if self.expedition.is_some() {
-            wind_from_preset(&preset)
-        } else {
-            wind_here(&self.settings, &preset)
-        };
-        let wind_mag = wind.length() as f32;
+        let mut air = Air::of(&preset);
+        if self.expedition.is_none() && still_air(&self.settings) {
+            air.mean = DVec3::ZERO;
+        }
+        let wind_mag = air.mean.length() as f32;
         self.render_cfg.wind = wind_mag.max(0.8);
         self.render_cfg.spindrift = ((wind_mag - 4.0) / 10.0).clamp(0.0, 1.0);
         self.light_wardrobe();
@@ -669,12 +669,12 @@ impl GameSession {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ride.is_recording() && self.ride.sim().is_some_and(|s| s.setup.wind != wind) {
+        if self.ride.is_recording() && self.ride.sim().is_some_and(|s| s.setup.air() != air) {
             self.ride.stop_recording();
             self.show_banner("Recording ended before settings changed", 2.0);
         }
         if let Some(sim) = self.ride.sim_mut() {
-            sim.setup.wind = wind;
+            (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
         }
     }
 
@@ -848,19 +848,16 @@ fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> 
 
 /// The wind of the weather. On a race hill the air is still: a head wind took 10 km/h
 /// off a slalom run, and times would only mean something in the same weather.
-fn wind_here(settings: &UserSettings, preset: &WeatherPreset) -> DVec3 {
-    if (settings.mountain()).is_some_and(|m| !m.courses.is_empty()) {
-        return DVec3::ZERO;
-    }
-    wind_from_preset(preset)
+fn still_air(settings: &UserSettings) -> bool {
+    (settings.mountain()).is_some_and(|m| !m.courses.is_empty())
 }
 
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
-    Setup {
-        ski: settings.ski,
-        wind: wind_here(settings, preset),
-        seed: preset.seed,
+    let mut setup = Setup::in_weather(settings.ski, preset);
+    if still_air(settings) {
+        setup.wind = DVec3::ZERO;
     }
+    setup
 }
 
 #[cfg(test)]

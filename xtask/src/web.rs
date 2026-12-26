@@ -410,6 +410,7 @@ fn build_determinism_recording(seconds: u32) -> Recording {
         ski: SkiPreset::AllMountain,
         wind: DVec3::new(-1.5, 0.0, 0.8),
         seed: 2026,
+        ..Setup::default()
     };
     let mut rec = Recording::new(spawn, setup);
     let total_ticks = seconds as usize * 1000;

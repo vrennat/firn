@@ -54,11 +54,7 @@ pub(super) fn run(
     let route: Vec<_> = std::iter::once((start.position.x, start.position.z))
         .chain(place.route(line))
         .collect();
-    let setup = Setup {
-        ski: SkiPreset::Powder,
-        wind: crate::ride::wind_from_preset(preset),
-        seed: preset.seed,
-    };
+    let setup = Setup::in_weather(SkiPreset::Powder, preset);
     let spawn = crate::ride::drop_spawn(&world, line)?;
     let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
     let target = texture.create_view(&Default::default());

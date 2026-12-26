@@ -465,11 +465,7 @@ impl GameSession {
             Choice::Line(line) => e.line = line,
         }
         let spawn = e.spawn(self.ride.hill.world().unwrap(), e.line);
-        let setup = Setup {
-            ski: e.ski,
-            wind: wind_from_preset(&weather),
-            seed: weather.seed,
-        };
+        let setup = Setup::in_weather(e.ski, &weather);
         self.skier_tune.size = self.settings.skier_size;
         self.ride.reset_sim(
             spawn,

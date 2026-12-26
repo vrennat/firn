@@ -109,11 +109,7 @@ fn start(name: &str) -> Result<(Ride, Pilot, usize), String> {
             } else {
                 glam::DQuat::from_rotation_y(trial.start) * down
             };
-            let setup = Setup {
-                wind: crate::ride::wind_from_preset(preset),
-                seed: preset.seed,
-                ..setup
-            };
+            let setup = Setup::in_weather(setup.ski, preset);
             Ride::real_mountain(world, spawn, setup, tune, snow)
         }
         _ => return Err("unknown pilot terrain".into()),

@@ -25,6 +25,9 @@ struct Frame {
     head: vec4f, // lamp origin, night flag
     beam: vec4f, // travel direction, strength
     shot: vec4f, // x: how much of the wearer the lens hides
+    // Travelling gusts: along x and z (rad/m from the eye), phase, share. See `air.rs`.
+    gusts: array<vec4f, 4>,
+    air: vec4f, // x: how hard it gusts, 0 to 1
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -35,6 +38,18 @@ struct Frame {
 fn field(p: vec2f) -> vec4f {
     let f = fract(p);
     return textureSampleLevel(grains, bilinear, (floor(p) + .5 + f * f * (3. - 2. * f)) / 512., 0.);
+}
+
+// How many times the mean wind `frame.look.yz` blows at a point, from the camera in
+// world axes. The same gusts push the skier: see `Air::at` in firn-sim. Multiply
+// distances and forces by it, never a rate that is multiplied by the time.
+fn gust(p: vec2f) -> f32 {
+    var sum = 0.;
+    for (var i = 0; i < 4; i++) {
+        let w = frame.gusts[i];
+        sum += w.w * sin(dot(w.xy, p) + w.z);
+    }
+    return 1. + frame.air.x * (sum + .5 * sum * sum);
 }
 
 // Where a point, from the camera in world axes, lands on the picture. Everything

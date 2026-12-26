@@ -405,15 +405,7 @@ fn mountain_trace(runs: usize, dir: &Path) -> Result<(), String> {
         heading: glam::DQuat::from_rotation_y(trial.start) * down,
         speed: trial.speed,
     };
-    let wind = preset.hours.last().map_or(DVec3::ZERO, |h| {
-        let speed = h.wind.max(0.);
-        DVec3::new(-h.wind_from.sin() * speed, 0., h.wind_from.cos() * speed)
-    });
-    let setup = Setup {
-        ski: SkiPreset::AllMountain,
-        seed: preset.seed,
-        wind,
-    };
+    let setup = Setup::in_weather(SkiPreset::AllMountain, preset);
     let mut trace = TickTrace::new(FRAMES * 1000 / 60, runs);
     for _ in 0..runs {
         let mut sim = Sim::new(&world, spawn, setup);

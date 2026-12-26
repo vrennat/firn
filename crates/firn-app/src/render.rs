@@ -1,7 +1,7 @@
 mod contact;
 
 use crate::{camera::View, character::Bone, ride::Ride};
-use firn_sim::snapshot::Snapshot;
+use firn_sim::{air::WAVES, snapshot::Snapshot};
 use wgpu::*;
 
 pub struct Gpu {
@@ -266,6 +266,8 @@ struct Frame {
     head: Vec4,
     beam: Vec4,
     shot: Vec4,
+    gusts: [Vec4; WAVES],
+    air: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -645,7 +647,8 @@ impl Renderer {
         // The bent picture shows more than the straight one it is made from.
         let wide = crate::camera::lens::cover(lens).recip();
         let seen = Mat4::from_scale(glam::Vec3::new(wide, wide, 1.)) * vp;
-        let wind = ride.wind();
+        let air = ride.air();
+        let wind = air.at(s.com, s.time);
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
@@ -791,14 +794,16 @@ impl Renderer {
             lens,
             look: Vec4::new(
                 offset as f32,
-                wind.x as f32,
-                wind.z as f32,
+                air.mean.x as f32,
+                air.mean.z as f32,
                 self.light.trees,
             ),
             lamps: self.objects.scenery.nearest_lamps(view.eye, storm, night),
             head,
             beam,
             shot: Vec4::ZERO,
+            gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
+            air: Vec4::new(air.gusts as f32, 0., 0., 0.),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
             groom,
             previous,

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::air::Air;
 use crate::crash::{CrashStart, Ragdoll};
 use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
@@ -16,6 +17,7 @@ use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
+use crate::weather::WeatherPreset;
 
 /// Seconds per tick.
 pub const TICK: f64 = 1.0e-3;
@@ -25,10 +27,34 @@ pub const TICK: f64 = 1.0e-3;
 #[serde(default)]
 pub struct Setup {
     pub ski: SkiPreset,
-    /// World wind, m/s.
+    /// World wind, m/s. The mean of it when it blows in gusts.
     pub wind: DVec3,
+    /// How hard it gusts, 0 to 1. See [`Air::gusts`].
+    pub gusts: f64,
     /// Seeds the crash motors. Nothing else is random.
     pub seed: u64,
+}
+
+impl Setup {
+    /// A run in this weather.
+    pub fn in_weather(ski: SkiPreset, weather: &WeatherPreset) -> Self {
+        let Air { mean, gusts, seed } = Air::of(weather);
+        Self {
+            ski,
+            wind: mean,
+            gusts,
+            seed,
+        }
+    }
+
+    /// The wind of this run, at any place and time.
+    pub fn air(&self) -> Air {
+        Air {
+            mean: self.wind,
+            gusts: self.gusts,
+            seed: self.seed,
+        }
+    }
 }
 
 /// A place to stand, and how fast to be going.
@@ -471,8 +497,8 @@ impl Sim {
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
             self.ski(terrain, input);
         }
-        self.spray
-            .step(terrain, &mut self.tiles, self.setup.wind, TICK);
+        let wind = self.wind();
+        self.spray.step(terrain, &mut self.tiles, wind, TICK);
         self.publish(terrain);
     }
 
@@ -558,7 +584,13 @@ impl Sim {
         };
     }
 
+    /// The wind on the skier now.
+    fn wind(&self) -> DVec3 {
+        self.setup.air().at(self.snapshot.com, self.snapshot.time)
+    }
+
     fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
+        let wind = self.wind();
         let mut scene = Scene {
             terrain,
             tiles: &mut self.tiles,
@@ -566,7 +598,7 @@ impl Sim {
             marks: &mut self.marks,
             snow: &self.snow,
             solver: &self.solver,
-            wind: self.setup.wind,
+            wind,
         };
         self.skier.step(input, &mut scene, TICK);
         for i in 0..2 {

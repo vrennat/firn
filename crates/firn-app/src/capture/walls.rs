@@ -54,11 +54,7 @@ pub(super) fn run(
     let world = load_or_build(place, preset, &snow)?;
     let mut spawn = crate::ride::drop_spawn(&world, drop.saturating_sub(1))?;
     spawn.speed = number("SPEED", spawn.speed)?;
-    let setup = Setup {
-        wind: crate::ride::wind_from_preset(preset),
-        seed: preset.seed,
-        ..Setup::default()
-    };
+    let setup = Setup::in_weather(Default::default(), preset);
     let mut ride = Ride::real_mountain(world, spawn, setup, SkierTuning::default(), snow);
     let mut rider = Rider::new(Keys {
         first: number("FIRST", 1.)?,

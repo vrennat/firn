@@ -4,6 +4,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use firn_sim::demo::DemoSim;
 use firn_sim::{
+    air::Air,
     input::InputFrame,
     sim::{Recording, Setup, Sim, Spawn, TICK},
     skier::SkierTuning,
@@ -11,7 +12,6 @@ use firn_sim::{
     snow::{SkiMark, SnowTiles, SnowTuning, Spray},
     terrain::Terrain,
     test_hill::{Lane, TestHill},
-    weather::WeatherPreset,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use firn_world::Mountain;
@@ -90,20 +90,6 @@ impl Driver {
             Self::Demo(d) => d.step(hill),
         }
     }
-}
-
-/// Converts a weather preset's wind at run time into a world-space wind velocity
-/// vector (m/s, +X east, +Z south). `wind_from` is the compass bearing the wind
-/// blows FROM (`0` = north, `PI/2` = east).
-pub fn wind_from_preset(preset: &WeatherPreset) -> DVec3 {
-    let Some(last) = preset.hours.last() else {
-        return DVec3::ZERO;
-    };
-    // Wind blowing FROM bearing `theta` moves TOWARD `theta + PI`.
-    // In world coordinates +X is east (`sin(bearing)`), -Z is north (`cos(bearing)`).
-    let speed = last.wind.max(0.0);
-    let from = last.wind_from;
-    DVec3::new(-from.sin() * speed, 0.0, from.cos() * speed)
 }
 
 /// Builds a [`Spawn`] at one of the mountain's drop points, facing down the
@@ -578,11 +564,13 @@ impl Ride {
         }
     }
 
-    pub fn wind(&self) -> DVec3 {
+    /// The wind of this run. Ask it for the place and time of what is drawn, which
+    /// in a replay are not those of the skier who waits.
+    pub fn air(&self) -> Air {
         match &self.sim {
-            Driver::Sim(s) => s.setup.wind,
+            Driver::Sim(s) => s.setup.air(),
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Demo(_) => DVec3::ZERO,
+            Driver::Demo(_) => Air::default(),
         }
     }
 
@@ -946,15 +934,6 @@ mod tests {
         }
         assert_eq!(ride.snapshot().tick, final_snap.tick);
         assert_eq!(ride.snapshot().pelvis, final_snap.pelvis);
-    }
-
-    #[test]
-    fn wind_from_preset_converts_compass_bearing() {
-        let presets = firn_sim::weather::presets();
-        let storm = &presets[2];
-        let w = wind_from_preset(storm);
-        assert!(w.length() > 5.0, "storm wind should be strong: {w:?}");
-        assert_eq!(w.y, 0.0);
     }
 
     #[test]

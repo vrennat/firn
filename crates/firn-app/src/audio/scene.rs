@@ -9,7 +9,7 @@ use firn_sim::{
 
 impl SoundState {
     pub(crate) fn on_hill(s: &Snapshot, ride: &Ride, view: View, murk: f32) -> Self {
-        let wind = ride.wind();
+        let wind = ride.air().at(s.com, s.time);
         let (low, high) = ride.hill.world().map_or((0., 1.), |w| w.mountain().heights);
         let mut env = Ambience {
             wind_speed: wind.length() as f32,

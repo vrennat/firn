@@ -259,8 +259,7 @@ fn start(scene: &Scene, renderer: &mut Renderer) -> Result<Ride, String> {
             if std::env::var("AGAINST").is_ok() {
                 renderer.cfg.sun = [spawn.heading.x as f32, 0.28, spawn.heading.z as f32];
             }
-            setup.wind = crate::ride::wind_from_preset(preset);
-            setup.seed = preset.seed;
+            setup = Setup::in_weather(setup.ski, preset);
             // More wind than the weather has, to see it carry snow.
             let gale = std::env::var("WIND")
                 .ok()

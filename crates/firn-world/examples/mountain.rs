@@ -403,20 +403,12 @@ fn main() {
     let mut world = World::build(place::place()).expect("mountain");
     let preset = &presets()[env("WEATHER").parse().unwrap_or(2)];
     world.apply_conditions(preset, &SnowTuning::default());
-    let setup = preset.hours.last().map_or_else(Setup::default, |h| Setup {
-        wind: DVec3::new(-h.wind_from.sin(), 0.0, h.wind_from.cos()) * h.wind.max(0.0),
-        seed: preset.seed,
-        ..Setup::default()
-    });
     let ski = env("SKI").to_lowercase();
     let ski = SkiPreset::ALL
         .into_iter()
         .find(|p| p.name().to_lowercase() == ski);
-    let setup = Setup {
-        ski: ski.unwrap_or_default(),
-        wind: setup.wind * env("WIND").parse().unwrap_or(1.0),
-        ..setup
-    };
+    let mut setup = Setup::in_weather(ski.unwrap_or_default(), preset);
+    setup.wind *= env("WIND").parse().unwrap_or(1.0);
 
     let only = env("ONLY");
     let drops: Vec<usize> = env("DROPS")
