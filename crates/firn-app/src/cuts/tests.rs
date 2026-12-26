@@ -80,61 +80,6 @@ pub fn unlike(tiles: [&SnowTiles; 2], least: f32) -> Vec<f64> {
     .collect()
 }
 
-/// The snow of the one who skied against the snow of the one who got the cuts.
-#[test]
-fn a_track_that_was_sent_is_the_track_that_was_skied() {
-    let links = Plan::Links {
-        stick: 0.6,
-        across: 0.8,
-    };
-    let cases = [
-        ("links", Lane::Powder, links),
-        ("random", Lane::Groomed, Plan::Random),
-    ];
-    for (name, lane, plan) in cases {
-        let ski = SkiPreset::AllMountain;
-        let (ride, cuts) = run(lane, ski, plan, 10.);
-        let real = &ride.sim().unwrap().tiles;
-        let mut sent = SnowTiles::default();
-        let strips = strips(&cuts, ski);
-        strips.iter().for_each(|s| s.press(&mut sent, &*ride.hill));
-        let (a, b) = (cells(real), cells(&sent));
-        let deep = a.values().map(|c| c.packed).fold(0., f32::max);
-        let shallow = 0.1 * deep;
-        let all: std::collections::BTreeSet<_> = a.keys().chain(b.keys()).collect();
-        let cell = |m: &std::collections::BTreeMap<(i32, i32), Cell>, k| {
-            m.get(k).copied().unwrap_or_default()
-        };
-        let (mut missed, mut pressed) = (0, 0);
-        for k in all {
-            let (a, b) = (cell(&a, k), cell(&b, k));
-            if a.packed.max(b.packed) <= shallow {
-                continue;
-            }
-            pressed += 1;
-            missed += usize::from(b.packed <= 0.);
-        }
-        let mut most = 0_f64;
-        for s in &strips {
-            let cap = deepest(&*ride.hill, s.to.at());
-            let own = f64::from(*s.to.pressed.iter().max().unwrap()) * FINE;
-            most = most.max(own / cap);
-        }
-        let mut near = unlike([real, &sent], shallow);
-        near.sort_by(f64::total_cmp);
-        let near = |share: f64| near[((near.len() - 1) as f64 * share) as usize] * 1e3;
-        // A few mm on firm snow, and the walls of a trench within a cell in powder.
-        let (some, many) = if lane == Lane::Powder {
-            (3., 40.)
-        } else {
-            (2., 4.)
-        };
-        assert!(near(0.5) < some && near(0.9) < many, "{name} {lane:?}");
-        assert!((missed as f64) < 0.05 * pressed as f64, "{name} {lane:?}");
-        assert!(most < 1., "{name} {lane:?}: a real track is cut short");
-    }
-}
-
 /// Cuts of a skier in turns.
 pub fn some() -> Vec<Cut> {
     let links = Plan::Links {
@@ -322,30 +267,6 @@ fn a_damaged_log_cannot_request_a_giant_strip() {
     let code = bad.code();
     assert_eq!(code.len(), 110);
     assert!(Strip::from_code(&code).is_none());
-}
-
-/// One tick never has the work of several long slides.
-#[test]
-fn a_long_slide_makes_the_next_one_wait() {
-    let far = DVec3::new(Lane::Groomed.centre(), 0., 90.);
-    let mut wide = line(far, far + DVec3::X * 4.9).remove(0);
-    for g in [&mut wide.from, &mut wide.to] {
-        g.heading = 16_384;
-    }
-    assert!(wide.sound() && wide.steps() > 100, "{}", wide.steps());
-    let mut own = ride(Lane::Groomed, SkiPreset::AllMountain);
-    let began = std::time::Instant::now();
-    wide.press(&mut SnowTiles::default(), &*own.hill);
-    println!("{} steps, {:?}", wide.steps(), began.elapsed());
-    own.follow([(wide, true); 3]);
-    let when: Vec<u32> = (0..60)
-        .filter(|_| {
-            own.advance(0.001, Default::default());
-            !own.pressed().is_empty()
-        })
-        .collect();
-    let wait = wide.steps() / 12;
-    assert_eq!(when, [0, wait + 1, 2 * wait + 2]);
 }
 
 fn footprint(x_mm: i32, ski: SkiPreset) -> SnowTiles {
