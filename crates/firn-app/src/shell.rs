@@ -1463,7 +1463,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 5. Ski: link smooth carving turns downhill on real Sim so tracks, spray and trail build up.
-    let mut log = crate::logbook::note::Scenario::new(&out, &session, size, &gpu, &mut renderer);
+    let mut log = crate::capture::feedback::Scenario::new(&out, &session, size, &gpu, &mut renderer);
     for f in 0..95 {
         let start = std::time::Instant::now();
         let phase = f as f64 / 35.0;

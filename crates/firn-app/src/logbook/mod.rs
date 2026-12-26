@@ -3,7 +3,7 @@ mod format;
 mod hitch;
 #[cfg(target_os = "macos")]
 mod macos;
-pub mod note;
+mod note;
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -26,14 +26,14 @@ use std::{
 use writer::{Msg, Sink};
 
 static TILES: AtomicU32 = AtomicU32::new(0);
-static SHADER: AtomicBool = AtomicBool::new(false);
+static SHADERS: AtomicU32 = AtomicU32::new(0);
 static RESIZED: AtomicBool = AtomicBool::new(false);
 
 pub fn note_snow_tile() {
     TILES.fetch_add(1, Relaxed);
 }
 pub fn note_shader_made() {
-    SHADER.store(true, Relaxed);
+    SHADERS.fetch_add(1, Relaxed);
 }
 pub fn note_texture_resized() {
     RESIZED.store(true, Relaxed);
@@ -133,10 +133,11 @@ impl Logbook {
         Self::open(storage.root().to_owned(), session, header)
     }
 
-    fn open(root: PathBuf, game: &GameSession, header: String) -> Self {
+    pub(crate) fn open(root: PathBuf, game: &GameSession, header: String) -> Self {
         install_panic_hook();
         #[cfg(target_os = "macos")]
         let header = header + &macos::host();
+        let header = format!("{header} startup_shaders={}", SHADERS.swap(0, Relaxed));
         let (sink, writer) = Sink::start(root, header);
         let mut book = Self {
             #[cfg(target_os = "macos")]
@@ -265,7 +266,9 @@ impl Logbook {
     }
 
     pub fn after_frame(&mut self, game: &GameSession, pad: bool, renderer: &Renderer, sim: f32) {
-        let present = self.clock.elapsed().as_secs_f32() * 1e3;
+        let present = self
+            .acquired
+            .map_or(0., |_| self.clock.elapsed().as_secs_f32() * 1e3);
         let stages = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
             [0.; 4]
         } else {
@@ -296,7 +299,6 @@ impl Logbook {
         next.tick = game.last_snapshot.tick;
         next.ticks = next.tick.saturating_sub(self.previous.tick);
         next.tiles = TILES.swap(0, Relaxed);
-        next.shader = SHADER.swap(false, Relaxed);
         next.resized = RESIZED.swap(false, Relaxed);
         if let Some(p) = game.pacing
             && p.frame > 0.

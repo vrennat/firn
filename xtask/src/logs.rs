@@ -184,7 +184,10 @@ fn detail(out: &mut String, e: Event, events: &[Event], offscreen: bool) {
     );
     for key in ["run", "tick", "events", "prev_ms"] {
         let v = field(e.line, key);
-        if !matches!(v, "" | "none" | "tiles:0,shader:false,resize:false") {
+        if !matches!(
+            v,
+            "" | "none" | "tiles:0,resize:false" | "tiles:0,shader:false,resize:false"
+        ) {
             let _ = write!(out, " {key}={v}");
         }
     }

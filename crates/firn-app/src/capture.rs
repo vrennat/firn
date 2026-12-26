@@ -1,6 +1,7 @@
 mod cloth;
 mod course;
 mod falls;
+pub mod feedback;
 mod jolts;
 mod lines;
 mod logged;

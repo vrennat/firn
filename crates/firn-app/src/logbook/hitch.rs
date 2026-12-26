@@ -17,7 +17,6 @@ pub struct Frame {
     pub present: f32,
     pub passes: Option<(&'static [&'static str], [f32; 20])>,
     pub tiles: u32,
-    pub shader: bool,
     pub resized: bool,
 }
 
@@ -211,11 +210,7 @@ impl Tracker {
             " run={run} tick={} peak_at={} frame_ms={:.2} prev_ms={a:.2},{c:.2} ticks={} sim_ms={:.2} skier_ms={skier:.2} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}",
             p.tick, p.ms, p.real, p.ticks, p.sim
         );
-        let _ = write!(
-            out,
-            " events=tiles:{},shader:{},resize:{}",
-            p.tiles, p.shader, p.resized
-        );
+        let _ = write!(out, " events=tiles:{},resize:{}", p.tiles, p.resized);
         if let Some((names, passes)) = p.passes {
             out.push_str(" passes=");
             for (name, ms) in names.iter().zip(passes) {

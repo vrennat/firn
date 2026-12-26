@@ -19,10 +19,8 @@ impl Poll {
                 let ms = sink.ms();
                 if ms >= memory {
                     memory = ms + 10000;
-                    if let Some((game, free)) = read_mac_memory() {
-                        sink.send(Msg::Line(format!(
-                            "{ms} memory game_mb={game} free_mb={free}\n"
-                        )));
+                    if let Some(game) = read_mac_memory() {
+                        sink.send(Msg::Line(format!("{ms} memory game_mb={game}\n")));
                     }
                 }
                 if !matches!(
@@ -69,14 +67,9 @@ unsafe extern "C" {
     fn CGDisplayModeRelease(mode: *mut c_void);
 }
 
-// SAFETY: Darwin task and host port declarations from mach_init and mach_port.
+// SAFETY: Darwin current task port declaration from mach_init.
 unsafe extern "C" {
     static mach_task_self_: libc::mach_port_t;
-    fn mach_host_self() -> libc::mach_port_t;
-    fn mach_port_deallocate(
-        task: libc::mach_port_t,
-        name: libc::mach_port_t,
-    ) -> libc::kern_return_t;
 }
 
 fn hardware(key: &CStr) -> String {
@@ -267,10 +260,9 @@ fn sample() -> [(&'static str, String); 7] {
         ]
     })
 }
-fn read_mac_memory() -> Option<(u64, u64)> {
-    // SAFETY: `mach_task_basic_info` and `vm_statistics64` are plain integer POD structs;
-    // `mach_task_self_` names the current task port, and the host send right from `mach_host_self()`
-    // is immediately released via `mach_port_deallocate`.
+fn read_mac_memory() -> Option<u64> {
+    // SAFETY: mach_task_self_ is our task port. basic is a plain integer
+    // structure with the size in natural_t units required by task_info.
     unsafe {
         let task = mach_task_self_;
         let mut basic: libc::mach_task_basic_info = core::mem::zeroed();
@@ -286,24 +278,6 @@ fn read_mac_memory() -> Option<(u64, u64)> {
         {
             return None;
         }
-        let mut vm: libc::vm_statistics64 = core::mem::zeroed();
-        let mut vm_count = (core::mem::size_of::<libc::vm_statistics64>()
-            / core::mem::size_of::<libc::integer_t>())
-            as libc::mach_msg_type_number_t;
-        let host = mach_host_self();
-        let kr = libc::host_statistics64(
-            host,
-            libc::HOST_VM_INFO64,
-            core::ptr::from_mut(&mut vm).cast(),
-            &mut vm_count,
-        );
-        let _ = mach_port_deallocate(task, host);
-        (kr == libc::KERN_SUCCESS).then(|| {
-            let free_pages = u64::from(vm.free_count);
-            (
-                basic.resident_size / (1024 * 1024),
-                (free_pages * libc::vm_page_size as u64) / (1024 * 1024),
-            )
-        })
+        Some(basic.resident_size / (1024 * 1024))
     }
 }
