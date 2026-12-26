@@ -178,6 +178,7 @@ impl Ragdoll {
             joints[arm] = joints[arm].slerp(q, brace);
             joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-0.45), brace);
         }
+        self.clear_targets(&mut joints);
         self.pull(&joints, h);
         if down {
             self.turn(&w, n, up, face, slide * smoothstep(0., 2., speed), h);
@@ -262,7 +263,7 @@ impl Ragdoll {
             // Boots are stiff whatever the skier does.
             let tone = if i >= SKI { 1. } else { tone };
             let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
-            let target = j.limit.project(joints[i]);
+            let target = joints[i];
             let off = a.pose.q * target * b.pose.q.conjugate();
             let off = if off.w < 0. { -off } else { off };
             let w = b.spin - a.spin;
