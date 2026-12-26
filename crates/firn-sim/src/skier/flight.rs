@@ -106,7 +106,7 @@ pub struct Flight {
     /// Which way was up at takeoff.
     from: DVec3,
     /// Slope of the ground around the landing.
-    landing: DVec3,
+    pub(super) landing: DVec3,
     look: u32,
     /// Speed the hand has taken out of this fall, m/s.
     taken: f64,

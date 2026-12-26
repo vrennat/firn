@@ -15,10 +15,14 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 | Pop | Crouch with right stick down, then flick up | Hold Space, then release |
 | Spin | Hold left stick sideways at takeoff | Hold A or D at takeoff |
 | Backflip | Pull left stick back | Press S in the air |
+| Slow a spin or flip | Ease the left stick back against the turn | Tap the opposite direction |
 | Grab | Right stick in the air | Arrow keys in the air |
 | Change camera | R1 | C |
 | Browse shuffled outfits in Skier | L2 / R2 | [ / ] |
 
+- **Air control.** Let go to open up. If you are coming around too fast,
+  briefly press against the turn. Push with it again to tuck and gain
+  speed. On Supernova, try the first jump from the top of Big Bang.
 - **Switch.** Build a little speed on open snow. Tap once and let the
   skis slide around. The steering follows travel. A 180 can also land
   backwards. Watch for SWITCH next to the speed.

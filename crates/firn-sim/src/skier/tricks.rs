@@ -374,9 +374,13 @@ pub struct Tricks {
     /// be, rad/s.
     thrown: [f64; 2],
     fast: [f64; 2],
-    /// Turning momentum of both, kg·m²/s. After the throw it stays, whatever the wind
+    /// Turning momentum of both, kg·m²/s. Between adjustments it stays, whatever the wind
     /// does to a body that flies across it.
     kept: [f64; 2],
+    /// The player can tuck again after opening out.
+    opened: [bool; 2],
+    /// Released before the throw finished, leaving little rotation to trim.
+    brief: bool,
     /// Time left in which the stick steers nothing, s.
     mute: [f64; 2],
     hands: Hands,
@@ -866,6 +870,8 @@ impl Tricks {
         }
         self.on = true;
         self.asked = [false; 2];
+        self.opened = [false; 2];
+        self.brief = false;
         self.angle = [0.0; 2];
         self.thrown = [0.0; 2];
         self.help = DVec3::ZERO;
@@ -972,10 +978,17 @@ impl Tricks {
             };
             let along = share > 0.0 && way * rate > -0.5;
             let held = if along && !on { share } else { 0.0 };
-            // What gives the turn its momentum. After that it stays as it is.
+            // What gives the turn its momentum. After that the player can trim it.
             // Still stretched out, the same momentum is less speed.
             let now = axes[i].dot(whole.inertia * axes[i]);
-            let fast = self.fast[i] * fmin(t.tight[i] / now, 1.0);
+            // Only the torso scales with skier weight. About half the moment
+            // comes from the lower body, boots and skis at full extension.
+            let mass = if air.wall.is_some() {
+                1.0
+            } else {
+                lerp(1.0, s.tune.size.torso_scale(), 0.48)
+            };
+            let fast = self.fast[i] * fmin(t.tight[i] * mass / now, 1.0);
             let short = way * miss(way * share * fast, rate, i);
             if self.thrown[i] > 0.0 {
                 help[i] = way * clamp(short, 0.0, [spins, flips][i]);
@@ -983,22 +996,70 @@ impl Tricks {
                 help[i] = clamp(miss(self.kept[i] / now, rate, i), -level, level);
             }
             let mut good = 0.0;
-            if air.left < t.before && air.time > t.before {
-                // Where it ends if nobody does anything.
-                let ends = angle + rate * air.left;
+            if i == 1 && self.thrown[i] > 0. {
+                self.brief = on;
+            }
+            let free = air.wall.is_none() && self.thrown[i] == 0.;
+            // Flight times the boots where they are now. In a flip they
+            // may be overhead. Estimate the earlier contact with legs down
+            // just for the rotation. The real boots still take the landing.
+            let n = s.control.flight.landing;
+            let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
+            let closing = fmax(4., (air.left * G) * n.y - whole.velocity.dot(n));
+            let mut left = air.left;
+            if free && self.asked[1] {
+                let rise = (feet - whole.middle).dot(n) + 0.84;
+                left = fmax(0.03, left - clamp(rise / closing, 0., 0.34) * 0.94);
+            }
+            let mut trim = 0.;
+            if free {
+                // An opposing input checks rotation only while still turning
+                // that way. Tucking again can recover part of the speed.
+                self.opened[i] |= share < 0.1;
+                let against = smoothstep(0.3, 1.2, -way * rate) * share;
+                let brake = -rate.signum() * [5.8, 4.2][i] * against;
+                let boost = if self.opened[i] && way * rate > 0.3 {
+                    way * held * clamp((fast - way * rate) * firm, 0., [4.8, 3.6][i])
+                } else {
+                    0.
+                };
+                trim = brake + boost;
+            }
+            let open = if free && !(i == 1 && self.brief) {
+                1.0 - held
+            } else {
+                0.
+            };
+            let before = lerp(t.before, 0.81, open);
+            if left < before && air.time > t.before {
+                let incline = if i == 1 && free {
+                    atan2(air.up.cross(n).dot(axes[1]), air.up.dot(n))
+                } else {
+                    0.
+                };
+                let angle = angle - incline * open;
+                let ends = angle + rate * left;
                 let step = [PI, TAU][i];
                 let aim = libm::round(ends / step) * step;
                 let [most, full, none] = match air.wall {
                     Some(wall) if i == 0 => wall.tidy,
                     _ => t.tidy[i],
                 };
+                let full = lerp(full, [0.80, 0.84][i], open);
+                let none = lerp(none, [1.20, 1.24][i], open);
                 good = 1.0 - smoothstep(full, none, fabs(ends - aim));
-                // On the way it goes, and never back.
-                let to = (aim - angle) * rate.signum() / fmax(air.left, 0.1);
-                let to = rate.signum() * fmax(to, 0.0);
+                if i == 1 && aim == 0.0 && free {
+                    good = 0.;
+                }
+                let to = (aim - angle) * rate.signum() / fmax(left, lerp(0.1, 0.225, open));
+                // Get the skis round a little early to bleed off angular
+                // speed before contact. Never turn back to reach the target.
+                let ease = fmin(fmax(to - 1.25, 0.) * 0.49, most * 0.50 * left);
+                let to = rate.signum() * fmax(to + ease * open, 0.0);
                 help[i] += clamp((to - rate) * firm, -most, most) * good;
             }
-            if self.thrown[i] > 0.0 || good > 0.0 {
+            help[i] += trim * (1.0 - 0.34 * good);
+            if self.thrown[i] > 0.0 || good > 0.0 || trim != 0. {
                 self.kept[i] = rate * now;
             }
             // Legs out for a landing that is going to work.

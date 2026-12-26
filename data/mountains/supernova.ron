@@ -99,8 +99,8 @@
             (
                 name: "Supernova", tagline: "34-degree Big Air drop straight into mega-whoops, chicanes and a colossal finale", level: Black, x: 992, half: 20, drop: 315,
                 parts: [
-                    Slope(34, 72),
-                    Jump((name: "Big Bang", lip: 9.5, air: 2.0, soft: 1.2, width: 6.5, press: Some(1.6), hollow: 3.0)),
+                    Slope(34, 56),
+                    Jump((name: "Big Bang", lip: 9.5, air: 1.65, soft: 1.12, width: 6.5, press: Some(1.6), hollow: 3.0)),
                     Slope(13, 38),
                     Rollers((name: "Shockwave", count: 4, pitch: 12.0, beat: 1.1, lift: 0.85, build: 0.6)),
                     Sweep((name: "Nova chicane right", pitch: 12.5, to: -5.0, length: 52, bank: 34, wide: Some(9.5))),

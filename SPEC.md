@@ -741,15 +741,17 @@ walls the rules are stricter, see there.
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
 chest round or over against the skis on the snow, and what that gives goes on. In the
 first 0.35 s of the flight a hidden torque adds to it, as fast as a skier would throw who
-knows how long this jump is. A flip gets all of it, also when the stick is let go sooner. After that the turning momentum stays: with the stick held
-the skier is tucked and turns faster, with the stick let go they open up and turn
-slower. **When to let go is up to the player.** Held far too long, a flip goes too far.
-With too little air it ends on the back, the head or the tails. No flip is ever stopped
-or turned back.
+knows how long this jump is. A flip gets all of it, also when the stick is let go sooner. On open jumps, holding the stick
+keeps the skier tucked. Let go to open up, press against the rotation to slow
+it or tuck again to turn faster. The correction tapers off before a reversal.
+**When to let go is up to the player.** A missed flip can land on the tails,
+back or head.
 
-Hidden help beyond the throw, and nothing else: it keeps a flip from tipping sideways and
-the wind from slowing it. In the last 0.4 s it tidies up a flip that would end within 23°
-of a landing (fading out at 32°) or a spin within 32° (out at 40°). For half a second
+The skier estimates touchdown with the boots below the hips even when
+inverted. Opening out after the throw extends the alignment window from
+0.4 to 0.81 s. Help fades out between 46° and 69° of predicted error for spins
+and 48° and 71° for flips. It aims a little early so the skier has time to
+slow the rotation. The halfpipe uses its own wall timing. For half a second
 after the touch it helps the balance, and past 34° out of balance it and the rest of the
 hidden hand let go. A 180 landed on the tails rides away in switch. Another
 odd half-turn out of switch can land forward.

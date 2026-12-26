@@ -74,8 +74,10 @@ fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
 #[test]
 fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     let (track, index) = named("Big air");
+    // Opening at 2.08 s leaves the skier between rotations. Another
+    // third of a second tucked now gives time to land the double.
     let trick = Stunt {
-        until: 2.4,
+        until: 2.08,
         pace: 1.15,
         ..stunt(0., -1.)
     };
@@ -92,6 +94,18 @@ fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     });
     assert!(told.fell && told.air > 3., "{told:?}");
     assert!(jump < 0.30, "rotated {:.1}° in one tick", jump.to_degrees());
+
+    let double = over(
+        "Big air",
+        &Stunt {
+            until: 2.4,
+            ..trick
+        },
+    );
+    assert!(!double.fell, "{double:?}");
+    let (trick, result) = double.over.expect("a double backflip");
+    assert_eq!(trick.flips, -2);
+    assert_ne!(result, Landed::Bail);
 }
 
 #[test]
