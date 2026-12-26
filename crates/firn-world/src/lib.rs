@@ -244,6 +244,19 @@ impl World {
     pub fn things(&self, x: f64, z: f64, r: f64, visit: &mut dyn FnMut(&scenery::Thing)) {
         self.props.things(x, z, r, visit)
     }
+    /// Where the thing stands that a skier touched at `p`, the middle of one of its
+    /// contacts. None for what is no scenery, such as a tree.
+    pub fn foot(&self, p: DVec3) -> Option<DVec3> {
+        let mut foot = None;
+        self.things(p.x, p.z, 6., &mut |t| {
+            t.contacts(|c| {
+                if c.axis[0].midpoint(c.axis[1]).distance_squared(p) < 1e-6 {
+                    foot = Some(t.position);
+                }
+            });
+        });
+        foot
+    }
     pub fn ropes(&self) -> &[scenery::Rope] {
         &self.props.ropes
     }

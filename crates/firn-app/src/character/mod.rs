@@ -16,7 +16,7 @@ pub mod model;
 mod plant;
 pub mod skeleton;
 mod slide;
-mod springs;
+pub(crate) mod springs;
 pub mod wear;
 
 #[cfg(test)]

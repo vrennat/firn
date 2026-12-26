@@ -647,6 +647,9 @@ fn small_contacts_follow_the_model_after_snow_changes() {
             };
             assert_eq!(expected.len(), parts);
             for c in expected {
+                // What bends for the skier is found again by any of its contacts.
+                let middle = c.axis[0].midpoint(c.axis[1]);
+                assert_eq!(w.foot(middle), Some(t.position), "{c:?}");
                 for p in c.axis {
                     let mut found = 0;
                     w.contacts(p.x, p.z, 0., 0., &mut |got| found += usize::from(got == c));

@@ -17,6 +17,11 @@ use firn_sim::walls::{Hit, Keys, Ride, Rider, ride, ride_with, spread};
 
 /// 6.7 m walls, 20 m from lip to lip, 17 degrees, 190 m.
 fn superpipe() -> Shaped {
+    pipe(8.0)
+}
+
+/// The same with a deck of another width, m.
+fn pipe(deck: f64) -> Shaped {
     let plan = Plan {
         name: "pipe".into(),
         at: (0.0, 0.0, 0.0),
@@ -35,7 +40,7 @@ fn superpipe() -> Shaped {
             ease: 1.2,
             lip: 0.16,
         },
-        deck: 8.0,
+        deck,
         ends: (18.0, 14.0),
     };
     Shaped {
@@ -326,6 +331,62 @@ fn only_the_wall_catches_a_high_air() {
     assert!(!outcome(0.0), "falls without a push");
     assert!(outcome(3.0), "stands after landing on the deck");
     assert!(outcome(-6.0), "stands after landing on the flat");
+}
+
+/// Playtest, 2026-12-25: the animations in the halfpipes "feel super janky". A spin that
+/// went out over a narrow deck was forgotten in the middle of the air, because no wall
+/// was below any more, and the skier came apart. Now it goes on until there is snow.
+#[test]
+fn a_spin_goes_on_past_the_deck() {
+    let hill = pipe(3.0);
+    // Seconds in the air past everything of the wall, and of those in the trick.
+    let outcome = |beyond: bool| {
+        let mut tune = SkierTuning::default();
+        tune.ride.beyond = beyond;
+        let mut sim = Sim::with_tuning(&hill, start(16.0, 65.0), Setup::default(), tune);
+        // A pop off the lip with the stick held over is a spin.
+        let mut rider = Rider::new(Keys {
+            pop: 1.0,
+            ..Keys::default()
+        });
+        let (mut pushed, mut past, mut turning) = (false, 0.0, 0.0);
+        for _ in 0..20_000 {
+            let s = sim.snapshot();
+            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+            let mut keys = rider.press(s, &hill);
+            if pushed {
+                // Let go before the end of the deck, or a held stick begins another
+                // spin at once and hides that the first one was lost.
+                keys = InputFrame::default();
+            }
+            if let Some(spot) = hill.spot(feet).filter(|p| !pushed && p.over > 2.5) {
+                pushed = true;
+                let k = &mut sim.skier;
+                let [a, b] = &mut k.feet;
+                for body in [&mut k.upper, &mut k.pelvis, a, b] {
+                    body.velocity += spot.out * 5.0;
+                }
+            }
+            sim.step(&hill, &keys);
+            let s = sim.snapshot();
+            if sim.fall().is_some() || pushed && s.skis.iter().any(|k| k.load > 60.0) {
+                break;
+            }
+            let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+            if pushed && hill.spot(feet).is_none_or(|p| p.top <= 0.8) {
+                past += TICK;
+                turning += if s.trick.on { TICK } else { 0.0 };
+            }
+        }
+        println!("beyond {beyond}: {past:.2} s past the deck, {turning:.2} s in the trick");
+        (past, turning)
+    };
+    let (past, turning) = outcome(true);
+    assert!(past > 0.2, "only {past} s past the deck");
+    assert!(turning > past - 0.02, "{turning} s of {past} s");
+    // What runs of that day did, and still do.
+    let (past, turning) = outcome(false);
+    assert!(turning < 0.5 * past, "{turning} s of {past} s");
 }
 
 /// The hidden help turns the skier in the air and moves the landing toward or

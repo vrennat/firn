@@ -339,6 +339,28 @@ pub struct Renderer {
     /// Decaying snow-on-lens boost from brushing snow-laden pine boughs at speed.
     branch_glass: f32,
 }
+/// Plants and poles that the skier touched since the last frame: where each stands, and
+/// how hard. Leaning ones are touched far from their foot.
+fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3, f32)> {
+    use firn_sim::snapshot::SimEvent::*;
+    let hits = s.events.iter().filter_map(|e| match *e {
+        BranchBrush {
+            position,
+            intensity,
+            ..
+        } => Some((position, intensity as f32)),
+        // Poles give way like plants, without a snow shower.
+        ObstacleHit {
+            position,
+            speed,
+            rock: false,
+        } => Some((position, (speed as f32 / 4.).clamp(0.3, 1.))),
+        _ => None,
+    });
+    let foot = |p| world.and_then(|w| w.foot(p)).unwrap_or(p);
+    hits.map(|(p, amp)| (foot(p), amp)).collect()
+}
+
 impl Renderer {
     pub fn new(g: &Gpu, format: TextureFormat) -> Self {
         let d = &g.device;
@@ -642,22 +664,13 @@ impl Renderer {
         let ground = ride.ground();
         // Their tracks are not part of a replay.
         self.grooves.others = if live { ride.take_bands() } else { vec![] };
+        let branch_hits = brushed(s, ride.hill.world());
         let (hill, live_tiles, spray) = ride.snow();
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         // Interactive tree branch powder dump, snow deposit, and lens snow flakes.
-        let mut branch_hits: Vec<(glam::DVec3, f32)> = Vec::new();
         let mut branch_shed: Vec<(f64, firn_sim::snow::Thrown)> = Vec::new();
         for ev in &s.events {
-            // Flexible poles use the same spring as plants, without a snow shower.
-            if let firn_sim::snapshot::SimEvent::ObstacleHit {
-                position,
-                speed,
-                rock: false,
-            } = *ev
-            {
-                branch_hits.push((position, (speed as f32 / 4.).clamp(0.3, 1.)));
-            }
             if let firn_sim::snapshot::SimEvent::BranchBrush {
                 position,
                 intensity,
@@ -665,7 +678,6 @@ impl Renderer {
             } = *ev
             {
                 let amp = intensity as f32;
-                branch_hits.push((position, amp));
                 // A knee-high plant can flick some snow up at the skis, but
                 // only a faceful of branches leaves snow on the lens.
                 let high = position.y >= s.pelvis.p.y;
@@ -719,7 +731,6 @@ impl Renderer {
         }
         self.particles.land(&g.queue, hill, s);
         let skier_hip = s.pelvis.p;
-        let skier_head = s.upper.p + glam::DVec3::Y * 0.42;
         self.objects.update(
             g,
             view.eye,
@@ -728,7 +739,6 @@ impl Renderer {
             hill,
             self.pose.origin,
             skier_hip,
-            skier_head,
             s.velocity,
             &branch_hits,
             wind,

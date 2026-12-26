@@ -1,7 +1,14 @@
 //! Draws what stands on the mountain besides the forest and the loose rocks:
 //! crags, huts, lifts and birds from `firn_world::scenery`. It shares the
 //! pipelines and the instance layout of `objects.rs`.
-use crate::{light::Light, models, objects::Mesh, render::*, ride::Ride, wisps::Wisps};
+use crate::{
+    light::Light,
+    models,
+    objects::{Mesh, springy},
+    render::*,
+    ride::Ride,
+    wisps::Wisps,
+};
 use firn_sim::{math::Pcg32, terrain::Terrain};
 use firn_world::scenery::{Model, Rope, Thing};
 use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
@@ -398,10 +405,10 @@ impl Scenery {
                 } else {
                     Vec4::new(-1., 0., -t.root as f32, 0.)
                 };
-                // A negative atlas index selects a mesh. -2 also allows the
-                // slope-aligned branches and marker poles to spring back.
-                if matches!(t.model, Model::Dwarf | Model::Straw | Model::Pole) {
-                    laid.x = -2.;
+                match t.model {
+                    Model::Dwarf | Model::Straw => laid.x = springy(1.),
+                    Model::Pole => laid.x = springy(1.9),
+                    _ => {}
                 }
                 let edges = models::edges(t.model)
                     .iter()

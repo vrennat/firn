@@ -16,6 +16,12 @@ fn swing_twist(q: DQuat) -> (DVec3, f64) {
     )
 }
 
+/// The most a spine bends or turns in a second, rad. A chest that the simulation throws
+/// over backward goes from the end of one side to the end of the other, and takes this
+/// long to get there.
+const QUICKEST: f64 = 12.;
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Spine {
     bend: DVec3,
     twist: f64,
@@ -48,6 +54,18 @@ impl Spine {
         }
     }
 
+    /// On the way from `last`, where it was `dt` ago.
+    pub fn after(self, last: Option<Self>, dt: f64) -> Self {
+        let Some(last) = last else {
+            return self;
+        };
+        let most = QUICKEST * dt;
+        Self {
+            bend: last.bend + (self.bend - last.bend).clamp_length_max(most),
+            twist: last.twist + (self.twist - last.twist).clamp(-most, most),
+        }
+    }
+
     /// Sample cumulative angles. Three independent Euler products would
     /// introduce extra twist when pitching and rolling at the same time.
     pub fn rotation(&self, fraction: f64) -> DQuat {
@@ -72,4 +90,39 @@ pub(super) fn socket(relative: DQuat, leg: bool, limits: JointLimits) -> DQuat {
     neutral
         * DQuat::from_scaled_axis(swing.clamp_length_max(cone))
         * DQuat::from_rotation_y(twist.clamp(-axial, axial))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Playtest, 2026-12-25: a chest that went over backward past half a turn had the
+    /// drawn back jump from bent forward to bent back, and the hands with it by 1.25 m.
+    #[test]
+    fn a_back_does_not_jump_from_one_end_to_the_other() {
+        let limits = JointLimits::default();
+        let dt = 1. / 60.;
+        let at = |angle: f64| {
+            Spine::new(
+                DQuat::from_rotation_x(angle) * DQuat::from_rotation_y(0.4),
+                DVec3::ZERO,
+                limits,
+            )
+        };
+        let turn = |a: &Spine, b: &Spine| a.rotation(1.).angle_between(b.rotation(1.));
+        let (mut last, mut raw, mut drawn) = (None, 0_f64, 0_f64);
+        for k in 0..60 {
+            // Right over in half a second, and then held.
+            let angle = 1.5 + 0.12 * f64::from(k.min(30));
+            let now = at(angle).after(last, dt);
+            if let Some(last) = &last {
+                raw = raw.max(turn(&at(angle), &at(angle - 0.12)));
+                drawn = drawn.max(turn(&now, last));
+            }
+            last = Some(now);
+        }
+        assert!(raw > 1.5, "no jump to begin with: {raw}");
+        assert!(drawn < 0.45, "{drawn} rad in a frame");
+        assert!(turn(&last.unwrap(), &at(1.5 + 0.12 * 30.)) < 1e-6);
+    }
 }

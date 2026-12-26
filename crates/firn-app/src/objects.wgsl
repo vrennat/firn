@@ -7,13 +7,19 @@
 @group(2) @binding(6) var pbrSampler: sampler;
 @group(2) @binding(7) var foliageSampler: sampler;
 
-struct BrushData {
-    hip: vec4f,
-    head: vec4f,
-    vel: vec4f,
-    slots: array<vec4f, 64>,
+// One plant that the skier touches or touched, from `branches.rs`.
+struct Bent {
+    // The foot, at the height of the skier. w: 1, or 0 at the end of the list.
+    at: vec4f,
+    // From the trunk to the skier; angle of the branches there, rad; way round, 1 or -1.
+    turn: vec4f,
+    // Where to a small plant bends, how far, rad, and how bare of snow it is.
+    lean: vec4f,
 }
-@group(2) @binding(8) var<uniform> brush: BrushData;
+@group(2) @binding(8) var<uniform> brushed: array<Bent, 32>;
+// Up to the first size, m, a plant bends over as a whole. From the second on only
+// its branches move.
+const SMALL = vec2f(2.5, 4.5);
 
 const MAT_PLAIN = 0u;
 const MAT_BARK = 1u;
@@ -87,64 +93,60 @@ fn slopeOf(packed: f32) -> vec2f {
         normalOut = toCam;
         uv = vertUv;
     } else {
-        let xz = rot * localPos.xz;
+        var xz = rot * localPos.xz;
         let gust = .75 + .14 * min(windSpeed, 18.);
         let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
             + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
         let h2 = max(0., pos.y) * max(0., pos.y);
-        // Unweighted marker poles flex most at their tips. Grass and bent firs
-        // have authored weights even when they are laid along the slope.
-        let spring = atlas.x == -2.;
-        let flex = select(vertMeta.y, max(vertMeta.y, saturate(pos.y * .52)), spring);
-        // Outer branch tips with flex_weight > 0 get extra high-frequency wind flutter.
-        let tipFlutter = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
-            * .0032 * gust * flex * max(atlas.y, 0.);
-        let sway = osc * .0045 * gust * h2 * atlas.y + tipFlutter;
-        let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
-        p = origin.xyz + vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y) * origin.w;
-        // Interactive skier-to-branch capsule arc-bending & damped spring-back whip.
-        if flex > .001 && (atlas.y > 0. || spring) {
-            // 1. Live torso-to-head capsule push with arc-preserving droop.
-            let seg = brush.head.xyz - brush.hip.xyz;
-            let segLen2 = max(dot(seg, seg), 1e-4);
-            let proj = saturate(dot(p - brush.hip.xyz, seg) / segLen2);
-            let closest = brush.hip.xyz + seg * proj;
-            let delta = p - closest;
-            let distC = length(delta);
-            let capR = brush.hip.w;
-            if distC < capR && capR > .01 && !spring {
-                let k = 1. - distC / capR;
-                let push = k * k * (3. - 2. * k);
-                let outDir = normalize(vec3f(delta.x, delta.y * .25, delta.z) + vec3f(1e-4, 0., 0.));
-                let velDir = brush.vel.xyz / max(brush.head.w, 1.);
-                let bend = (outDir * .72 + velDir * (.28 * saturate(brush.head.w / 10.))) * (push * flex * .82);
-                p += bend;
-                // Preserve approximate bough length by dipping slightly as the branch swings aside.
-                p.y -= length(bend.xz) * .18;
-            }
-            // 2. Damped harmonic spring-back + snow shedding for recently brushed trees/bushes.
-            for (var bi = 0u; bi < 32u; bi++) {
-                let sPos = brush.slots[bi * 2u];
-                if sPos.w <= 0. { break; }
-                let dTree = length(origin.xz - sPos.xz);
-                if dTree < .85 {
-                    let sInfo = brush.slots[bi * 2u + 1u];
-                    let whip = sInfo.z * flex * min(origin.w * select(.18, .58, spring), .95);
-                    p.x += sInfo.x * whip;
-                    p.z += sInfo.y * whip;
-                    p.y += abs(whip) * .12 * sin(frame.eye.w * 14. + f32(bi));
-                    shedAmt = max(shedAmt, sInfo.w * smoothstep(.15, .65, flex));
-                }
+        let flex = vertMeta.y;
+        // A branch has the length it has. Wind and skiers turn it about the trunk, most of
+        // that near the root, so that no part of it is pulled away from the rest.
+        let lever = length(xz);
+        var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
+            * .0032 * gust * flex * max(atlas.y, 0.) / max(lever, .12);
+        var over = vec3f(0.);
+        let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);
+        // Poles are as high as a skier, and plants on a slope lie along it: see `springy` in objects.rs.
+        let springs = atlas.x < -1.;
+        let whippy = select(1., -1. - atlas.x, springs);
+        if (atlas.y > 0. || springs) && (flex > .001 || small > 0.) {
+            for (var i = 0u; i < 32u; i++) {
+                let b = brushed[i];
+                if b.at.w <= 0. { break; }
+                if distance(origin.xz, b.at.xz) > .85 { continue; }
+                // Branches at the skier and ahead go along, those behind are free again.
+                let around = b.turn.w * atan2(b.turn.x * xz.y - b.turn.y * xz.x, dot(b.turn.xy, xz) + 1e-6);
+                let here = smoothstep(-.7, -.05, around) * (1. - smoothstep(.15, 1.5, around));
+                let level = 1. - smoothstep(.8, 1.8, abs(origin.y + localPos.y * origin.w - b.at.y));
+                yaw += b.turn.z * here * level * smoothstep(0., .35, flex) * (1. - small);
+                over = vec3f(b.lean.xy, b.lean.z * small);
+                shedAmt = max(shedAmt, b.lean.w * smoothstep(.15, .65, flex));
             }
         }
+        let turned = mat2x2f(cos(yaw), sin(yaw), -sin(yaw), cos(yaw));
+        xz = turned * xz;
+        let flat = turned * (rot * n.xz);
+        normalOut = vec3f(flat.x, n.y, flat.y);
+        let sway = osc * .0045 * gust * h2 * atlas.y;
+        let windLean = windVec * (.00055 * h2 * max(atlas.y, 0.));
+        var stands = vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y);
+        // A small plant goes over like a fishing rod: along an arc as long as it is high.
+        let arc = over.z * whippy * max(localPos.y, 0.);
+        if abs(arc) > 1e-4 {
+            let side = dot(over.xy, stands.xz);
+            let to = stands.y * (1. - cos(arc)) / arc + side * cos(arc);
+            stands = vec3f(stands.x + over.x * (to - side), stands.y * sin(arc) / arc - side * sin(arc), stands.z + over.y * (to - side));
+            let into = dot(over.xy, normalOut.xz);
+            let tipped = into * cos(arc) + normalOut.y * sin(arc) - into;
+            normalOut = vec3f(normalOut.x + over.x * tipped, normalOut.y * cos(arc) - into * sin(arc), normalOut.z + over.y * tipped);
+        }
+        p = origin.xyz + stands * origin.w;
         // What stands on a slope goes on below its foot as far as the snow falls away.
         if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
         // What lies there follows it. Only it has a slope and does not sway.
         if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
         // A cable is never thinner than a pixel.
         if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
-        let normal = rot * n.xz;
-        normalOut = vec3f(normal.x, n.y, normal.y);
         uv = vec2f(localPos.y * origin.w, origin.w);
     }
     let bare = saturate(max(max(atlas.z, 0.), shedAmt)) * step(.85, color.w);

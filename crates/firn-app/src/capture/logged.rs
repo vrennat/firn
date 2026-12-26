@@ -8,6 +8,7 @@
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
 //! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
+//! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
@@ -128,7 +129,7 @@ pub(super) fn run(
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
     let run = Run::parse(&text)?;
-    let mut ride = run.ride(&run.header.skier)?;
+    let mut ride = run.ride(&super::gains(&run))?;
     let tape = run.tape();
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
@@ -160,10 +161,14 @@ pub(super) fn run(
         }
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
+        let mut events = Vec::new();
         for tick in frame.clone() {
             tape.step(&mut ride, tick);
+            events.extend(ride.snapshot().events.iter().cloned());
         }
-        let s = ride.snapshot().clone();
+        // The game hands over all that happened since the last frame as well.
+        let mut s = ride.snapshot().clone();
+        s.events = events;
         let sim = ms();
         let view = eye.view(&s, &ride, TICK * frame.len() as f64);
         renderer.draw(gpu, &target, size, &mut ride, &s, view);

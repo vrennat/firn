@@ -76,9 +76,11 @@ fn held_grabs_keep_knees_in_order_and_bindings_closed_through_touchdown() {
                     "{grab:?} frame {frames}, boot {i} missed by {gap}"
                 );
                 if skiing {
+                    // Legs caught out by the snow are still on their way, for 0.1 s.
+                    let late = (1. - landed as f64 * DT / 0.1).max(0.);
                     let drift = p(boot).distance(s.boots[i].p);
                     assert!(
-                        drift < 0.01,
+                        drift < 0.01 + 0.05 * late,
                         "{grab:?} frame {frames}, boot {i} moved by {drift} on snow"
                     );
                 }
