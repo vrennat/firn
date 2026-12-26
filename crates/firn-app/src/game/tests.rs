@@ -499,6 +499,26 @@ fn paused_run() -> GameSession {
 }
 
 #[test]
+fn feedback_stops_when_leaving_a_run_for_the_menus_or_scout() {
+    let mut game = on_the_test_hill();
+    game.apply_command(UiCommand::DropTestHill);
+    assert!(game.wants_active_haptics() && !game.wants_paused_audio());
+    press(&mut game, |a| a.pause = true);
+    for cmd in [
+        UiCommand::None,
+        UiCommand::GoOverview,
+        UiCommand::OpenSettings,
+        UiCommand::Back,
+        UiCommand::ScoutDrop,
+    ] {
+        game.apply_command(cmd);
+        assert!(!game.wants_active_haptics(), "{:?}", game.screen);
+        assert!(game.wants_paused_audio(), "{:?}", game.screen);
+    }
+    assert!(game.scout_from_overview);
+}
+
+#[test]
 fn dialog_defaults_to_cancel_and_takes_all_input() {
     let mut game = paused_run();
     let last = game.pause_items().len() - 1;

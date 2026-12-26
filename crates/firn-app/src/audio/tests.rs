@@ -1038,10 +1038,15 @@ fn pause_keeps_menu_audible_and_mutes_the_world() {
     let mut m = Synth::new(SR, AudioConfig::default());
     let mut s = make_carve_state(SurfaceKind::Ice, 1., 24., 3., 0.95);
     s.volumes.wind = 1.;
+    let mut buf = vec![0.; 96000];
+    m.set_state(s);
+    m.render(&mut buf);
+    assert!(rms_range(&buf, 40000, 48000) > 0.001);
+    let at_pause = m.ski_distance_m();
     s.volumes.paused = true;
     m.set_state(s);
-    let mut buf = vec![0.; 96000];
     m.render(&mut buf);
+    assert_eq!(m.ski_distance_m(), at_pause);
     assert_eq!(rms_range(&buf, 40000, 48000), 0.);
     for sound in [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Drop] {
         m.push_event(SoundEvent::Ui(sound));
@@ -1049,6 +1054,11 @@ fn pause_keeps_menu_audible_and_mutes_the_world() {
         assert!(rms_range(&buf, 0, 2400) > 0.001);
         assert_eq!(rms_range(&buf, 40000, 48000), 0.);
     }
+    s.volumes.paused = false;
+    m.set_state(s);
+    m.render(&mut buf);
+    assert!(m.ski_distance_m()[0] > at_pause[0]);
+    assert!(rms_range(&buf, 40000, 48000) > 0.001);
 }
 
 #[test]

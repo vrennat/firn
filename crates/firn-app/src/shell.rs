@@ -206,7 +206,8 @@ impl Game {
                 AudioConfig::from_ron(crate::audio::config::DEFAULT_AUDIO_RON).unwrap_or_default(),
             );
             engine.unlock();
-            engine.set_volumes(self.session.settings.volumes.to_mix(false));
+            let paused = !self.focused || self.session.wants_paused_audio();
+            engine.set_volumes(self.session.settings.volumes.to_mix(paused));
             self.audio = Some(engine);
         }
     }
@@ -449,8 +450,8 @@ impl Game {
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
         let ui_sounds = self.session.drain_ui_sounds();
         let knocks = self.session.race.take_knocks();
+        let audio_paused = !self.focused || self.session.wants_paused_audio();
         if let Some(engine) = &mut self.audio {
-            let audio_paused = !self.focused || self.session.wants_paused_audio();
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
             for snd in ui_sounds {
                 engine.play_ui(snd);
@@ -577,6 +578,17 @@ impl Game {
         };
         self.session.render_cfg = self.renderer.cfg;
         self.session.apply_command(ui_cmd);
+        // Pointer actions arrive after the frame's audio and haptic update.
+        // Silence the device here even if loading delays the next redraw.
+        if haptics_active && !self.session.wants_active_haptics() {
+            self.haptics.set_paused(true);
+        }
+        if !audio_paused
+            && self.session.wants_paused_audio()
+            && let Some(engine) = &mut self.audio
+        {
+            engine.set_paused(true);
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         self.apply_panel_actions(panel_actions);

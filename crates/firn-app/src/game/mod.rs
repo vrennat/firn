@@ -613,28 +613,15 @@ impl GameSession {
             && (s.mode == SkierMode::Airborne || s.mode == SkierMode::Skiing && light)
     }
 
-    /// True when gameplay audio should be muted/paused (pause, loading, settings from pause).
+    /// Only a running simulation or playing replay supplies fresh world audio.
     pub fn wants_paused_audio(&self) -> bool {
-        self.replay_player
-            .as_ref()
-            .is_some_and(ReplayPlayer::is_paused)
-            || matches!(
-                self.screen,
-                Screen::Pause
-                    | Screen::Expedition
-                    | Screen::Places
-                    | Screen::LookBack
-                    | Screen::Loading { .. }
-                    | Screen::Settings {
-                        return_to: ReturnTo::Pause
-                    }
-                    | Screen::Controls {
-                        return_to: ReturnTo::Pause
-                    }
-                    | Screen::Wardrobe {
-                        return_to: ReturnTo::Pause
-                    }
-            )
+        if self.screen == Screen::Replay {
+            self.replay_player
+                .as_ref()
+                .is_none_or(ReplayPlayer::is_paused)
+        } else {
+            !self.wants_active_haptics()
+        }
     }
 
     /// Saves settings via `storage` whenever modified.

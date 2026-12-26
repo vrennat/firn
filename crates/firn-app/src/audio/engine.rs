@@ -87,6 +87,10 @@ impl AudioEngine {
 
     pub fn set_volumes(&mut self, volumes: MixVolumes) {
         self.volumes = volumes.sanitized();
+        // Never re-publish the previous carve when the next run unmutes.
+        if self.volumes.paused {
+            self.last_state = SoundState::default();
+        }
         self.last_state.volumes = self.volumes;
         self.shared
             .state

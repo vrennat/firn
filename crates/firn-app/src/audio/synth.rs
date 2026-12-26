@@ -94,6 +94,13 @@ impl Synth {
     }
 
     pub fn set_state(&mut self, state: SoundState) {
+        if self.state.volumes.paused != state.volumes.paused {
+            self.tail_echoes = TailEchoQueue::new();
+            // Queued impacts belong to the run before the menu opened.
+            if !state.volumes.paused {
+                self.impacts = Bank::new(self.sample_rate);
+            }
+        }
         // A shovel mark on the approach cannot reach a tail on the far side.
         if !self.state.airborne && state.airborne
             || self.state.skis[0].rail.is_none() && state.skis[0].rail.is_some()
@@ -135,6 +142,8 @@ impl Synth {
     fn drain_events(&mut self) {
         while let Some(ev) = self.events.pop() {
             match ev {
+                SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
+                _ if self.state.volumes.paused => continue,
                 SoundEvent::CrustBreak { ski, load } => {
                     let c = &self.config.impacts;
                     self.contact(
@@ -143,7 +152,6 @@ impl Synth {
                         c.crust * (load / c.load_n).clamp(0., 1.),
                     );
                 }
-                SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
                 SoundEvent::Rail { matter, speed, off } => {
                     self.impacts.rail(matter, speed, off, &self.config.rail)
                 }
@@ -274,7 +282,12 @@ impl Synth {
         let target_ui = self.state.volumes.ui * self.config.ui_gain;
 
         let steps = self.state.skis.map(|s| {
-            if !self.state.airborne && s.attached && s.load > 0. && s.rail.is_none() {
+            if !self.state.volumes.paused
+                && !self.state.airborne
+                && s.attached
+                && s.load > 0.
+                && s.rail.is_none()
+            {
                 f64::from(s.speed * dt)
             } else {
                 0.
@@ -282,8 +295,25 @@ impl Synth {
         });
 
         for frame in 0..frames {
+            let pause_g = self.pause_gate.step(target_pause);
+            let m_vol = self.master_vol.step(target_master);
+            let u_vol = self.ui_vol.step(target_ui);
+            let (ul, ur) = self.ui.next();
+            let ui_l = ul * u_vol;
+            let ui_r = ur * u_vol;
+            // Let the world fade out once, then only clock the menu and limiter.
+            if pause_g == 0. {
+                let (l, r) = self
+                    .master
+                    .process(ui_l * m_vol, ui_r * m_vol, &self.config.master);
+                out[frame * 2] = l;
+                out[frame * 2 + 1] = r;
+                continue;
+            }
             if self.control_countdown == 0 {
-                self.update_control();
+                if !self.state.volumes.paused {
+                    self.update_control();
+                }
                 self.control_countdown = CONTROL_BLOCK;
             }
             self.control_countdown -= 1;
@@ -292,12 +322,9 @@ impl Synth {
             self.ski_dist_m[1] += steps[1];
 
             let air_gate = self.airborne_gate.step(self.state.airborne);
-            let pause_g = self.pause_gate.step(target_pause);
-            let m_vol = self.master_vol.step(target_master);
             let s_vol = self.snow_vol.step(target_snow);
             let w_vol = self.wind_vol.step(target_wind);
             let a_vol = self.ambience_vol.step(target_amb);
-            let u_vol = self.ui_vol.step(target_ui);
 
             // Snow bus (cut within ~60 ms when airborne).
             let (ll, lr) = self.skis[0].next(&self.config);
@@ -325,11 +352,6 @@ impl Synth {
             let amb_scale = a_vol * pause_g;
             let amb_l = al * amb_scale;
             let amb_r = ar * amb_scale;
-
-            // UI bus (remains audible in pause menus unless master/ui is muted).
-            let (ul, ur) = self.ui.next();
-            let ui_l = ul * u_vol;
-            let ui_r = ur * u_vol;
 
             let sum_l = (snow_l + wind_l + amb_l + ui_l) * m_vol;
             let sum_r = (snow_r + wind_r + amb_r + ui_r) * m_vol;

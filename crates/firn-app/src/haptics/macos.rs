@@ -233,6 +233,9 @@ impl HandleEngine {
 
     fn stop(&mut self) {
         if let Some(ref player) = self.player {
+            // The engine stops asynchronously. Zero the continuous event while
+            // the player is still live so the last carve cannot keep buzzing.
+            let _ = self.send_dynamic(0., 0.);
             let mut err: *mut NSError = std::ptr::null_mut();
             // SAFETY: `player` conforms to `CHHapticPatternPlayer` and accepts `stopAtTime:error:`.
             unsafe {
@@ -277,7 +280,7 @@ enum EngineRig {
 struct Triggers {
     sides: [Retained<AnyObject>; 2],
     /// What each was told last.
-    told: [TriggerFeel; 2],
+    told: [Option<TriggerFeel>; 2],
 }
 
 impl Triggers {
@@ -307,16 +310,22 @@ impl Triggers {
         }
         Some(Self {
             sides,
-            told: [TriggerFeel::Loose; 2],
+            told: [None; 2],
         })
+    }
+
+    fn release(&mut self) {
+        // A controller can keep an effect through a reconnect or engine reset.
+        self.told = [None; 2];
+        self.set([TriggerFeel::Loose; 2]);
     }
 
     fn set(&mut self, feel: [TriggerFeel; 2]) {
         for ((side, told), feel) in self.sides.iter().zip(&mut self.told).zip(feel) {
-            if *told == feel {
+            if *told == Some(feel) {
                 continue;
             }
-            *told = feel;
+            *told = Some(feel);
             // SAFETY: `side` is a `GCDualSenseAdaptiveTrigger` that has all three, see `of`.
             // Each takes only floats from 0 to 1, and none of them returns anything.
             unsafe {
@@ -391,6 +400,11 @@ impl MacOsSink {
         // GameController owns the triggers independently of the CoreHaptics
         // engines. Keep either output working if the other is unavailable.
         self.triggers = Triggers::of(&controller);
+        if self.stopped
+            && let Some(triggers) = &mut self.triggers
+        {
+            triggers.release();
+        }
         self.rig = device_haptics(&controller).and_then(|h| build_rig(&h));
         if self.is_connected() {
             let name = crate::controls::macos::vendor_name(&controller)
@@ -441,7 +455,7 @@ impl HapticsSink for MacOsSink {
     fn stop(&mut self) {
         self.stopped = true;
         if let Some(triggers) = &mut self.triggers {
-            triggers.set([TriggerFeel::Loose; 2]);
+            triggers.release();
         }
         if let Some(ref mut rig) = self.rig {
             match rig {
