@@ -9,22 +9,21 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 target=${CARGO_TARGET_DIR:-target}
-name="Firn Freestyle"
-# This test build runs alongside Firn. Keep its saves separate even
-# when the owner renames the bundle or runs its executable directly.
-FIRN_MAC_PROFILE="$name" cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
+cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
 binary="$target/release/firn-app"
 arch=$(lipo -archs "$binary")
-dest=dist/Freestyle
-mkdir -p "$dest"
-name="$name.app"
+dest=dist
+name=Firn.app
 bundle="$dest/$name"
-archive="Firn-Freestyle-Mac-$arch.zip"
+archive="Firn-Mac-$arch.zip"
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/Firn"
 cp packaging/macos/Firn.icns "$bundle/Contents/Resources/"
 cp packaging/macos/Info.plist "$bundle/Contents/"
+# Which build it is: the day and the commit.
+plutil -replace CFBundleVersion -string "$(date +%Y.%m.%d)" "$bundle/Contents/Info.plist"
+plutil -replace FirnCommit -string "$(git rev-parse --short HEAD)" "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --deep --strict "$bundle"

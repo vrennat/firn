@@ -25,9 +25,8 @@ and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 ## Build and run
 
 On macOS, `bash packaging/macos/build.sh` builds the local ad-hoc signed
-**Firn Freestyle.app** in `dist/Freestyle` along with a ZIP and checksum.
-Copy the app to Applications. It can sit alongside Firn and uses the same
-Firn player profile.
+**Firn.app** in `dist` along with a ZIP and checksum. Copy the app to
+Applications. Its version shows the day and the commit it was built from.
 
 Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 (`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
