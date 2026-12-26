@@ -111,13 +111,14 @@ and both skis from tip to tail.
   use the same geometry or placement for drawing and collisions. Gate poles
   have their own spring response in `course::poles`.
 
-`every_scenery_model_has_a_collider` checks every model in isolation.
+`every_place_is_sound` samples solids and small props in the winter maps.
+It checks that the skier can hit them where the map puts them.
 `the_small_parts_of_the_mesh_have_contacts` checks the centres of individual
 stones, clumps of snow and branches against the shapes on the mountain. It also
 checks how closely their feet meet the snow on Mount Firn and Cinderbank.
 `hit_spans_and_spires_but_leave_space_above_and_below` skis into exposed parts
 and through the gaps around them.
-`every_place_is_sound` checks that the forest draws its solids.
+The walk over all places also compares the visible trees to the solid ones.
 
 ## Looking at it
 

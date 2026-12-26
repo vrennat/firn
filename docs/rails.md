@@ -26,8 +26,8 @@ off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
 
 Start on Sidecar in Switchyard for five boxes in a row. Third Rail links
 six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
-The tests in `crates/firn-world/tests/all/sidetrack.rs` start at the actual
-drop points so each dismount sets up the approach to the next feature.
+The tests in `crates/firn-world/tests/all/sidetrack.rs` check the last
+line’s two airs and the bank at the end of lane three.
 
 ## Writing one
 
