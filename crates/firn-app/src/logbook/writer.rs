@@ -97,10 +97,15 @@ pub fn event(message: String, panic: bool) {
 }
 
 fn names(dir: &Path, prefix: &str, suffix: &str) -> Vec<String> {
+    if !directory(dir) {
+        return Vec::new();
+    }
     let mut names: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| {
             n.strip_prefix(prefix)
                 .and_then(|n| n.strip_suffix(suffix))
@@ -111,8 +116,23 @@ fn names(dir: &Path, prefix: &str, suffix: &str) -> Vec<String> {
     names
 }
 
-fn prune(root: &Path) {
-    let notes = fs::read_to_string(root.join("notes.log")).unwrap_or_default();
+const RUN_BYTES: u64 = 512 * 1024 * 1024;
+
+fn directory(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
+fn prune(root: &Path, limit: u64) {
+    let bytes = match fs::read(root.join("notes.log")) {
+        Ok(bytes) => bytes,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound && !root.join("notes.log").is_symlink() =>
+        {
+            Vec::new()
+        }
+        Err(_) => return,
+    };
+    let notes = String::from_utf8_lossy(&bytes);
     let protected: std::collections::HashSet<_> = notes
         .lines()
         .rev()
@@ -123,7 +143,6 @@ fn prune(root: &Path) {
     for (dir, prefix, suffix, keep) in [
         ("sessions", "session-", ".log", 40),
         ("marks", "mark-", ".png", 200),
-        ("marks/runs", "run-", ".csv", 0),
     ] {
         let dir = root.join(dir);
         for old in names(&dir, prefix, suffix).into_iter().rev().skip(keep) {
@@ -131,6 +150,25 @@ fn prune(root: &Path) {
                 let _ = fs::remove_file(dir.join(old));
             }
         }
+    }
+    if !directory(&root.join("marks")) {
+        return;
+    }
+    let dir = root.join("marks/runs");
+    // Retain the newest ten even if they alone exceed the allowance.
+    let mut total = 0_u64;
+    for (i, name) in names(&dir, "run-", ".csv").into_iter().rev().enumerate() {
+        let file = dir.join(&name);
+        let Ok(meta) = file.symlink_metadata() else {
+            return;
+        };
+        if i < 10 || protected.contains(name.as_str()) {
+            total = total.saturating_add(meta.len());
+            if i < 10 || total <= limit {
+                continue;
+            }
+        }
+        let _ = fs::remove_file(file);
     }
 }
 
@@ -166,7 +204,12 @@ fn write_session(
 ) {
     let dir = root.join("sessions");
     let _ = fs::create_dir_all(&dir);
-    let _ = fs::create_dir_all(root.join("marks/runs"));
+    let marks = root.join("marks");
+    let _ = fs::create_dir_all(&marks);
+    let copies = marks.join("runs");
+    if directory(&marks) {
+        let _ = fs::create_dir(&copies);
+    }
     let running = dir.join("running");
     let session = format!("session-{unix}-{}.log", std::process::id());
     let mut file = File::create(dir.join(&session)).ok();
@@ -178,7 +221,7 @@ fn write_session(
         out.push_str("0 prev_session status=unclean\n");
     }
     let _ = fs::write(&running, &session);
-    prune(&root);
+    prune(&root, RUN_BYTES);
     let mut left = 20_000_000usize;
     let mut tracker = Tracker::default();
     let mut run = String::from("none");
@@ -242,23 +285,25 @@ fn write_session(
                     let _ = writeln!(out, "{} error source=notes", note.ms);
                 } else {
                     out.push_str(&line);
-                    if note.tick.is_some() && run != "none" {
-                        let _ = fs::hard_link(
-                            root.join("runs").join(run),
-                            root.join("marks/runs").join(run),
-                        );
+                    if note.tick.is_some()
+                        && run != "none"
+                        && directory(&marks)
+                        && directory(&copies)
+                    {
+                        let _ = fs::hard_link(root.join("runs").join(run), copies.join(run));
                     }
                     let path = root.join(note.path());
                     if let Some((gpu, tex)) = note.picture
-                        && pictures
-                            .as_ref()
-                            .unwrap()
-                            .try_send((note.ms, path, gpu, tex))
-                            .is_err()
+                        && (!directory(&marks)
+                            || pictures
+                                .as_ref()
+                                .unwrap()
+                                .try_send((note.ms, path, gpu, tex))
+                                .is_err())
                     {
                         let _ = writeln!(out, "{} error source=picture_queue", note.ms);
                     }
-                    prune(&root);
+                    prune(&root, RUN_BYTES);
                 }
             }
             Msg::Flush(ack) => {
@@ -314,4 +359,41 @@ fn errors_survive_frame_backlog() {
         sink.queue.lock().unwrap().back(),
         Some(Msg::Line(_))
     ));
+}
+
+#[test]
+fn retention_handles_bad_notes_links_and_the_byte_limit() {
+    let root = std::env::temp_dir().join(format!("firn-retain-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let runs = root.join("marks/runs");
+    fs::create_dir_all(&runs).unwrap();
+    let run = |n| runs.join(format!("run-{n}.csv"));
+    let notes = root.join("notes.log");
+    for n in 100..113 {
+        fs::write(run(n), "1234").unwrap();
+    }
+    fs::create_dir(&notes).unwrap();
+    prune(&root, 0);
+    assert!(run(100).exists());
+    fs::remove_dir(&notes).unwrap();
+    fs::write(
+        &notes,
+        b"1 note run=run-100.csv text=\"\xff\"\n2 note run=run-102.csv\n",
+    )
+    .unwrap();
+    prune(&root, 48);
+    assert!(run(100).exists() && !run(101).exists());
+    prune(&root, 44);
+    assert!(!run(100).exists() && run(102).exists());
+    prune(&root, 0);
+    assert!(!run(102).exists() && (103..113).all(|n| run(n).exists()));
+    #[cfg(unix)]
+    {
+        fs::rename(&runs, root.join("other")).unwrap();
+        std::os::unix::fs::symlink(root.join("other"), &runs).unwrap();
+        fs::write(run(100), "").unwrap();
+        prune(&root, 0);
+        assert!(run(100).exists());
+    }
+    fs::remove_dir_all(root).unwrap();
 }

@@ -275,7 +275,7 @@ fn report(root: &Path) -> std::io::Result<String> {
     let mut seen = BTreeSet::new();
     let path = root.join("notes.log");
     let saved = if path.try_exists()? {
-        fs::read_to_string(path)?
+        String::from_utf8_lossy(&fs::read(path)?).into_owned()
     } else {
         String::new()
     };
