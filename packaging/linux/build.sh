@@ -42,6 +42,8 @@ Start it with bin/firn. For an entry in the menu of the desktop, unpack it into
 The menu shows it after the next login.
 
 It needs ${glibc/_/ } or later, a driver for Vulkan, and X11 or a Wayland desktop with XWayland.
+Settings and logs are in ~/.config/firn. If something goes wrong, the newest file in its
+folder "sessions" says more.
 END
 tar -C dist --owner=0 --group=0 --sort=name -czf "dist/$name.tar.gz" firn
 cd dist
