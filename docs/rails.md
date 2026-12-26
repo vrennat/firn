@@ -21,10 +21,12 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Release Space or flick the right stick from down to up | Pop off. Load longer for a higher pop. Right stick or arrow clearly to a side as well: off to that side. The window runs from contact to 0.08 s after the end |
 | Slow down (S, Shift, left trigger) | Slow down |
 
-A turn that still goes on at the end of the rail goes on in the air and counts there as
-a spin. In a finished stance the skis line up before the end with the nearer of forward
-and backward, and from straight across with the way they last stood. After a 180 or a
-540 the skier rides away in switch.
+A stick that is still held at the end of the rail takes the turn on into the air, where
+it counts as a spin. Let go in time, or the skis may come down across the way. Without the
+stick a turn runs out into line, and a finished stance lines up before the end with the
+nearer of forward and backward, from straight across with the way it last stood. A stick
+that comes over less than about a third of a second before the end turns nothing: it may
+already steer for the snow. After a 180 or a 540 the skier rides away in switch.
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed

@@ -614,8 +614,8 @@ recovery keep control until they finish.
 the skier is eased sideways over it, and balance takes care of itself. The left stick
 turns the skis as in the air (Playtest, 2026-12-26: "you should be able to rotate fully
 during a grind"): a tap goes one stance on, a held stick turns on at an even rate
-without an end stop, and let go it runs out into the next stance. A turn that is
-running goes on over the end. The right stick held to a side steps off, a crouch
+without an end stop, and let go it runs out into the next stance. While the stick is
+held a turn goes on over the end. The right stick held to a side steps off, a crouch
 flicked up pops off, the left trigger slows. A stick held since before the rail lays
 the skis across and turns them on only after 0.3 s. Thin rails turn the skis across by
 themselves. Help acts only across the way ahead, so a rail never adds speed. Legs that
