@@ -1,8 +1,12 @@
 //! Give in the straps of a chest camera and the smaller motion left
 //! after the skier's neck takes up the same loads at the helmet.
 
-use firn_sim::{math::smoothstep, snapshot::Snapshot};
-use glam::{DVec2, DVec3};
+use super::{Camera, Mode, Rig};
+use firn_sim::{
+    math::{smoothstep, wrap_angle},
+    snapshot::{SkierMode, Snapshot},
+};
+use glam::{DQuat, DVec2, DVec3};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Mount {
@@ -11,9 +15,119 @@ pub(super) struct Mount {
     rate: DVec2,
     velocity: Option<DVec3>,
     phase: f64,
+    // The optical frame before free look. Keep the previous chest
+    // orientation to distinguish actual rotation from a change of support.
+    q: DQuat,
+    chest: Option<DQuat>,
+    look: DVec2,
+    shoulder: f64,
+}
+
+impl Camera {
+    /// A body-mounted camera. Use the upper body's rotation for the mount,
+    /// including spins and inversions. On snow the neck can look further
+    /// into a turn and level out more of the bank than a chest strap can.
+    pub(super) fn ride_along(
+        &mut self,
+        s: &Snapshot,
+        dt: f64,
+        slope: f64,
+        rig: &Rig,
+        look: DVec2,
+        tilt: DVec2,
+    ) -> (DVec3, DVec3, f64) {
+        let helmet = self.mode == Mode::Helmet;
+        let chest = s.upper.q;
+        let carrying = s.trick.on || s.mode == SkierMode::Airborne;
+        let target = if self.reduced_motion && carrying {
+            self.facing() * DQuat::from_rotation_x(-rig.tilt.to_radians())
+        } else if carrying {
+            // Keep the optical axis in the skier's frame. Euler yaw and
+            // pitch would reverse at the top of a flip.
+            chest * DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
+        } else {
+            self.mount
+                .on_snow(s, slope, rig, helmet, self.reduced_motion)
+        };
+        let offset = DVec2::new(-look.x * 1.65, look.y * 0.68);
+        if !self.ready {
+            self.mount.look = offset;
+            self.mount.q = target;
+        }
+        self.mount.look += (offset - self.mount.look) * (1. - (-dt * 18.).exp());
+        let arc = self.mount.q.angle_between(target);
+        // A ski leaving the snow for one frame on a traverse mustn't
+        // whip the camera round. Admit a faster turn only to track a
+        // matching movement of the torso.
+        let prev = self.mount.chest.replace(chest).unwrap_or(chest);
+        let step_max = if carrying && !self.reduced_motion {
+            (chest.angle_between(prev) + 2. * dt).clamp(6.4 * dt, 16. * dt)
+        } else {
+            6.4 * dt
+        };
+        let step = (1. - (-dt * rig.spring).exp()).min(step_max / arc.max(1e-8));
+        self.mount.q = self.mount.q.slerp(target, step).normalize();
+        let q = self.mount.q
+            * DQuat::from_rotation_y(self.mount.look.x)
+            * DQuat::from_rotation_x(-self.mount.look.y - tilt.x)
+            * DQuat::from_rotation_z(tilt.y);
+
+        // Keep the mount local to the skier. First-person clothing is
+        // masked in the skin pass, so the waist can't shove the eye forwards.
+        let arm = s.upper.p - s.com + s.upper.up() * rig.up - s.upper.left() * rig.side
+            + s.upper.forward() * rig.back;
+        if !self.ready || rig.carry == 0. {
+            self.drag = arm;
+        }
+        self.drag += (arm - self.drag) * (1. - (-dt * rig.carry).exp());
+        let eye = s.com + self.drag + s.upper.up() * (rig.press * tilt.x);
+        let forward = q * DVec3::Z;
+        let up = q * DVec3::Y;
+        let right = forward.cross(DVec3::Y).normalize_or(DVec3::X);
+        let roll = up.dot(right).atan2(up.dot(right.cross(forward)));
+        (eye, forward, roll)
+    }
 }
 
 impl Mount {
+    fn on_snow(&mut self, s: &Snapshot, slope: f64, rig: &Rig, helmet: bool, calm: bool) -> DQuat {
+        // The top of the spine is more upright than the hinged trunk.
+        let shoulders = s.upper.q * DQuat::from_rotation_x(-0.25);
+        let f = shoulders * DVec3::Z;
+        let left = shoulders * DVec3::X;
+        let ahead = f.with_y(0.).normalize_or(DVec3::Z);
+        let yaw = ahead.x.atan2(ahead.z);
+        let travel = s.velocity.with_y(0.);
+        let speed = travel.length();
+        let path = travel.normalize_or(ahead);
+        let angle = wrap_angle(path.x.atan2(path.z) - yaw);
+        // Look back over one shoulder when travelling tails first.
+        // Latch the side so crossing exactly backwards can't swap it.
+        if speed < 1.2 || ahead.dot(path) > -0.12 {
+            self.shoulder = 0.;
+        } else if self.shoulder == 0. && ahead.dot(path) < -0.18 {
+            self.shoulder = angle.signum();
+        }
+        let switch = smoothstep(-0.18, -0.95, ahead.dot(path));
+        let toward = if helmet { 0.41 } else { 0.08 };
+        let shoulder = self.shoulder * if helmet { 2.34 } else { 0.76 };
+        let gaze = angle.clamp(-1.25, 1.25) * toward * (1. - switch) + shoulder * switch;
+        let heading = yaw + gaze * smoothstep(0.5, 2., speed);
+        let ground = slope + rig.level * (-slope).max(0.);
+        let pitch = f.y.clamp(-1., 1.).asin();
+        let bank = left.y.atan2((shoulders * DVec3::Y).y);
+        let mixed = ground + (pitch - ground).clamp(-0.56, 0.56) * if helmet { 0.21 } else { 0.54 };
+        let mount_pitch = (mixed + rig.tilt.to_radians()).clamp(-1.35, 0.81);
+        let roll = if calm {
+            0.
+        } else {
+            bank.clamp(-1.2, 1.2) * rig.roll
+        };
+        DQuat::from_rotation_y(heading)
+            * DQuat::from_rotation_x(-mount_pitch)
+            * DQuat::from_rotation_z(roll)
+    }
+
     pub fn step(&mut self, s: &Snapshot, dt: f64, landing: f64, chest: bool) -> DVec2 {
         if dt <= 0. {
             return self.tilt;

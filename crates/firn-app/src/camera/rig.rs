@@ -28,7 +28,7 @@ pub struct Rig {
     /// How fast it catches up when the skier brakes, lands or turns hard, per
     /// second. 0 holds it to him rigidly.
     pub carry: f64,
-    /// Lean into a turn, radians, and step to the inside of it, m.
+    /// Lean into a turn in radians (fraction of body bank for a worn camera).
     pub roll: f64,
     pub inside: f64,
     /// Share of what the camera does in a long flight, see `air` in the data.

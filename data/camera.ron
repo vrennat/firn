@@ -32,15 +32,15 @@
         shake: 0.06, sway: 0.0, press: 0.3, floor: 0.28, shutter: 0.3, stops: 0.0,
     ),
     helmet: (
-        worn: true, back: 0.03, up: 0.40, side: 0.0, ahead: 0.0, tilt: -22.0, level: 0.1,
+        worn: true, back: 0.055, up: 0.29, side: 0.0, ahead: 0.0, tilt: -11.0, level: 0.1,
         lens: (fov: 96.0, widen: 6.0, bend: 0.78),
-        spring: 12.0, carry: 14.0, roll: 0.065, inside: 0.0, aloft: 0.00,
+        spring: 32.0, carry: 35.0, roll: 0.34, inside: 0.0, aloft: 0.00,
         shake: 0.008, sway: 0.0, press: 0.55, floor: 0.3, shutter: 0.27, stops: -0.04,
     ),
     chest: (
-        worn: true, back: 0.2, up: 0.04, side: 0.0, ahead: 0.0, tilt: -14.0, level: 0.12,
+        worn: true, back: 0.155, up: 0.035, side: 0.0, ahead: 0.0, tilt: -10.0, level: 0.12,
         lens: (fov: 100.0, widen: 5.0, bend: 0.84),
-        spring: 12.0, carry: 14.0, roll: 0.065, inside: 0.0, aloft: 0.00,
+        spring: 45.0, carry: 48.0, roll: 0.74, inside: 0.0, aloft: 0.00,
         shake: 0.012, sway: 0.0, press: 0.7, floor: 0.3, shutter: 0.32, stops: -0.06,
     ),
     // Low over the snow beside the tails, looking along the skis.
