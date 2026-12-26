@@ -513,7 +513,6 @@ impl Ride {
     }
 
     /// The mountain, for giving it new snow.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn world_mut(&mut self) -> Option<&mut World> {
         match &mut self.hill {
             Hill::Mountain(w) => {
