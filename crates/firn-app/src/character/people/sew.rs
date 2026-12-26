@@ -211,8 +211,9 @@ impl Piece {
         let sunk = -0.010;
         let n = path.len();
         let mut settled: Vec<(Vec3, Vec3)> = path.iter().map(|&p| settle(f, p, 0.08)).collect();
-        // A band is stiffer than the cloth: it spans the small hollows.
-        for _ in 0..2 {
+        // A band is stiffer than the cloth: it spans the small hollows, and
+        // padding also the large ones.
+        for _ in 0..if half(0.5) > 0.014 { 6 } else { 2 } {
             let old = settled.clone();
             for i in 0..n {
                 if !closed && (i == 0 || i == n - 1) {
@@ -249,7 +250,11 @@ impl Piece {
             for (k, x) in ACROSS.into_iter().enumerate() {
                 let flat = p + side * wide * x;
                 // It bends across a little. A broad one does not climb a collar.
-                let climb = if wide < 0.014 { -0.02 } else { -0.006 };
+                let climb = if wide < 0.014 || p.y < 1.40 {
+                    -0.02
+                } else {
+                    -0.008
+                };
                 let (q, m) = (flat - up * f(flat).clamp(climb, 0.02), up);
                 let low = end || k == 0 || k == 3;
                 let normal = (m + side * [-1.6, -0.35, 0.35, 1.6][k]).normalize();

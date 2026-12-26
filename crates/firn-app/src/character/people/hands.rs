@@ -104,7 +104,7 @@ pub fn make(form: &Form, detail: Detail) -> Piece {
             |_| 0,
             &[10.],
             |q, n, _| {
-                let p = form.from_hand(side, q);
+                let p = form.out_of_hand(side, q);
                 let way = form.hand[side] * Vec3::new(n.x * s, n.y, n.z);
                 let mut c = Corner::new(
                     p,

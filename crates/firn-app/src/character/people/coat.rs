@@ -232,7 +232,9 @@ impl Coat {
                 let s = self.trunk.spot(p);
                 c.cloth = Vec2::new(s.angle * self.trunk.girth, p.y);
                 // A seam changes its sign where it runs, and nowhere else.
-                c.seam = if p.y > 1.15 {
+                c.seam = if p.y > 1.47 && p.x.abs() < 0.105 {
+                    p.y - COLLAR
+                } else if p.y > 1.15 {
                     yoke(p) - p.y
                 } else {
                     p.y - hem(p) - 0.022
@@ -244,7 +246,7 @@ impl Coat {
                 c.cloth = Vec2::new(s.angle * self.collar.girth, p.y);
                 c.loose = 0.15;
                 c.second = 0.2;
-                c.seam = p.y - 1.552;
+                c.seam = if p.x.abs() < 0.105 { p.y - COLLAR } else { 0.2 };
             }
             _ => {
                 let s = self.sleeve[side].spot(p);
@@ -362,7 +364,7 @@ impl Coat {
         let z = lines(-0.27, 0.09, |_| gap);
         let mut skin = Skin::net([&x, &y, &z], &field);
         // What lies inside the coat is not seen.
-        let hidden = |p: Vec3| -self.away(p) - 0.012;
+        let hidden = |p: Vec3| -self.away(p) - 0.005;
         skin.cut(&field, &hidden);
         skin.thin(target, |_| 1.);
         skin.rest(&field);
@@ -416,6 +418,9 @@ impl Coat {
         blend(d, rim, 0.02) * 0.85
     }
 }
+
+/// Height of the seam between the coat and its collar.
+const COLLAR: f32 = 1.562;
 
 /// Height of the seam under the panel over the shoulders.
 fn yoke(p: Vec3) -> f32 {
@@ -503,7 +508,7 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         {
             let j = odd(k as u32 + 3, if s > 0. { 1 } else { 2 });
             press(fold(
-                at(s * (74. + 4. * j), 1.385 - 0.02 * k as f32),
+                at(s * (74. + 4. * j), 1.395 - 0.032 * k as f32),
                 at(s * (deg + 7. * j), y + 0.02 * j),
                 s * (0.018 + 0.012 * j),
                 (0.017, w),

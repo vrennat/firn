@@ -136,13 +136,13 @@ pub fn make(form: &Form, coat: &Coat, detail: Detail) -> Piece {
                 Vec3::new(0.165 * s, 1.115, -0.070),
                 Vec3::new(0.110 * s, 1.105, -0.150),
             ],
-            16,
+            30,
         );
         out.band(
             &away,
             &web,
             |_| 0.0095,
-            0.0026,
+            0.0055,
             false,
             |p, n, _| lying(p, n, Slot::PackTrim),
         );

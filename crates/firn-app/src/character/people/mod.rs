@@ -85,6 +85,7 @@ pub fn build(
     ];
     if dress.bare {
         work.push(Box::new(move || crown(face::head(form, detail))));
+        work.push(Box::new(move || crown(face::ears(form, detail))));
         work.push(Box::new(move || {
             crown(face::hair(form, detail, dress.ponytail))
         }));

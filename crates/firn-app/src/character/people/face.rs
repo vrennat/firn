@@ -140,6 +140,46 @@ impl Face {
         d
     }
 
+    /// What the shader needs to know about a place on the skin.
+    fn skin(&self, form: &Form, eyes: bool, p: Vec3, n: Vec3) -> Corner {
+        let turn = step(1.575, 1.640, p.y);
+        let mut c = Corner::new(p, n, Slot::Skin, form.trunk_hold(p).mix(HEAD, turn));
+        c.cloth = Vec2::new(p.x, p.y - 1.60);
+        let q = Vec3::new(p.x.abs(), p.y, p.z);
+        // The shader draws lips and brows from the cloth coordinates. It gets
+        // whose face it is, what faces forward, the line of the lashes, and
+        // the blood under cold skin.
+        let front = step(0.055, 0.070, p.z);
+        c.second = 0.2 * form.woman;
+        c.trim = 0.2 * front - 0.05;
+        c.seam = if eyes && front > 0.5 {
+            let e = Vec2::new(q.x - EYE.x, q.y - EYE.y);
+            let above = -open_eye(p);
+            if e.y > lower(e.x) + 0.002 {
+                above.abs()
+            } else {
+                above.abs() + 0.0026
+            }
+        } else {
+            0.2
+        };
+        let cheek = bump((q - Vec3::new(0.046, 1.693, 0.062)).length() / 0.034);
+        let nose = bump((q - Vec3::new(0., 1.694, 0.108)).length() / 0.022);
+        let red = step(0.070, 0.078, q.x);
+        let chin = 0.35 * bump((q - Vec3::new(0., 1.618, 0.085)).length() / 0.022);
+        c.loose = (0.75 * cheek + 0.85 * nose + 0.8 * red + chin).min(1.);
+        let mut lit = 1.;
+        let all = |p: Vec3| self.away(p).min(ear(Vec3::new(p.x.abs(), p.y, p.z)));
+        for (h, w) in [(0.004, 0.35), (0.012, 0.45), (0.030, 0.35)] {
+            lit -= w * (1. - all(p + n * h) / h).clamp(0., 1.);
+        }
+        // Under the jaw and inside the collar.
+        let neck = mix(0.45, 1., step(1.575, 1.640, p.y));
+        c.open = lit.clamp(0.12, 1.) * neck;
+        c.snow = 0.15;
+        c
+    }
+
     /// Brow, eyes, nose and mouth, added to the bone and flesh below them.
     fn features(&self, mut d: f32, q: Vec3) -> f32 {
         let w = self.w;
@@ -319,70 +359,8 @@ pub fn head(form: &Form, detail: Detail) -> Piece {
                 + bump((p.y - 1.744) / 0.012))
     });
     skin.rest(&away);
-    let skin_at = |p: Vec3, n: Vec3| {
-        let turn = step(1.575, 1.640, p.y);
-        let mut c = Corner::new(p, n, Slot::Skin, form.trunk_hold(p).mix(HEAD, turn));
-        c.cloth = Vec2::new(p.x, p.y - 1.60);
-        let q = Vec3::new(p.x.abs(), p.y, p.z);
-        // The shader draws lips and brows from the cloth coordinates. It gets
-        // whose face it is, what faces forward, the line of the lashes, and
-        // the blood under cold skin.
-        let front = step(0.055, 0.070, p.z);
-        c.second = 0.2 * form.woman;
-        c.trim = 0.2 * front - 0.05;
-        c.seam = if eyes && front > 0.5 {
-            let e = Vec2::new(q.x - EYE.x, q.y - EYE.y);
-            let above = -open_eye(p);
-            if e.y > lower(e.x) + 0.002 {
-                above.abs()
-            } else {
-                above.abs() + 0.0026
-            }
-        } else {
-            0.2
-        };
-        let cheek = bump((q - Vec3::new(0.046, 1.693, 0.062)).length() / 0.034);
-        let nose = bump((q - Vec3::new(0., 1.694, 0.108)).length() / 0.022);
-        let red = step(0.070, 0.078, q.x);
-        let chin = 0.35 * bump((q - Vec3::new(0., 1.618, 0.085)).length() / 0.022);
-        c.loose = (0.75 * cheek + 0.85 * nose + 0.8 * red + chin).min(1.);
-        let mut lit = 1.;
-        let all = |p: Vec3| away(p).min(ear(Vec3::new(p.x.abs(), p.y, p.z)));
-        for (h, w) in [(0.004, 0.35), (0.012, 0.45), (0.030, 0.35)] {
-            lit -= w * (1. - all(p + n * h) / h).clamp(0., 1.);
-        }
-        // Under the jaw and inside the collar.
-        let neck = mix(0.45, 1., step(1.575, 1.640, p.y));
-        c.open = lit.clamp(0.12, 1.) * neck;
-        c.snow = 0.15;
-        c
-    };
+    let skin_at = |p: Vec3, n: Vec3| face.skin(form, eyes, p, n);
     let mut out = Piece::from_skin(&skin, |_| 0, &[10.], |p, n, _| skin_at(p, n));
-    // The ears have a finer net of their own.
-    let (gap, target) = match detail {
-        Detail::Close => (0.0030, 230),
-        Detail::Near => (0.0036, 150),
-        Detail::Middle => (0.0056, 90),
-        Detail::Far => (0.0090, 30),
-    };
-    for s in SIDES {
-        let one = |p: Vec3| ear(Vec3::new(p.x * s, p.y, p.z));
-        let (from, to) = (0.0645f32, 0.0945f32);
-        let x = lines((from * s).min(to * s), (from * s).max(to * s), |_| {
-            gap * 0.8
-        });
-        let y = lines(1.671, 1.744, |_| gap);
-        let z = lines(-0.041, 0.016, |_| gap);
-        let mut skin = Skin::net([&x, &y, &z], &one);
-        skin.thin(target, |_| 1.);
-        skin.rest(&one);
-        out.add(Piece::from_skin(
-            &skin,
-            |_| 0,
-            &[10.],
-            |p, n, _| skin_at(p, n),
-        ));
-    }
     if eyes {
         out.rim(&skin, &open_eye, [0.0013, -0.0030], |p, n, inner| {
             let mut c = skin_at(p, n);
@@ -395,6 +373,34 @@ pub fn head(form: &Form, detail: Detail) -> Piece {
         for s in SIDES {
             ball(&mut out, s, matches!(detail, Detail::Close));
         }
+    }
+    out
+}
+
+/// The ears, on a finer net than the head.
+pub fn ears(form: &Form, detail: Detail) -> Piece {
+    let face = Face {
+        w: form.woman,
+        heavy: form.girth,
+    };
+    let (gap, target) = match detail {
+        Detail::Close => (0.0030, 230),
+        Detail::Near => (0.0036, 150),
+        Detail::Middle => (0.0056, 90),
+        Detail::Far => (0.0090, 30),
+    };
+    let mut out = Piece::default();
+    for s in SIDES {
+        let one = |p: Vec3| ear(Vec3::new(p.x * s, p.y, p.z));
+        let (from, to) = (0.0645 * s, 0.0945 * s);
+        let x = lines(f32::min(from, to), f32::max(from, to), |_| gap * 0.8);
+        let y = lines(1.671, 1.744, |_| gap);
+        let z = lines(-0.041, 0.016, |_| gap);
+        let mut skin = Skin::net([&x, &y, &z], &one);
+        skin.thin(target, |_| 1.);
+        skin.rest(&one);
+        let corner = |p: Vec3, n: Vec3, _: usize| face.skin(form, false, p, n);
+        out.add(Piece::from_skin(&skin, |_| 0, &[10.], corner));
     }
     out
 }
@@ -451,7 +457,7 @@ fn hairline(p: Vec3) -> f32 {
             (1.72, 1.7430),
             (2.05, 1.7200),
             (2.35, 1.6830),
-            (3.14, 1.6620),
+            (3.20, 1.6620),
         ],
         a,
     );
@@ -576,7 +582,9 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
                 + Vec3::new(a.sin() * flat, high, a.cos() * flat) * 0.09;
             let (root, n) = settle(&field, guess, 0.05);
             let inside = hairline(root);
-            if inside < 0.0015 || tied && root.z > 0.03 && inside < 0.008 {
+            // The quiff of short hair is one swept mass.
+            let quiff = !tied && root.z > 0.030 && root.y > 1.785;
+            if inside < 0.0015 || quiff || tied && root.z > 0.03 && inside < 0.008 {
                 continue;
             }
             let long = if tied {
@@ -593,7 +601,7 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
                 + (Vec3::new(hash(k + 90), hash(k + 170), hash(k + 260)) - 0.5)
                     * if tied { 0.10 } else { 0.13 };
             let way = (way - n * way.dot(n)).normalize_or(Vec3::NEG_Y);
-            let rise = if tied { 0.0004 } else { 0.0009 };
+            let rise = 0.0004;
             let line: Vec<(Vec3, Vec3, f32)> = (0..5)
                 .map(|i| {
                     let s = i as f32 / 4.;
@@ -602,7 +610,7 @@ pub fn hair(form: &Form, detail: Detail, tied: bool) -> Piece {
                     // The root is hidden in the hair above it.
                     let sunk = if i == 0 { 0.004 } else { 0. };
                     (
-                        q + m * (rise * (s * 2.4).sin() + 0.0008 * s * s - sunk),
+                        q + m * (rise * (s * 2.4).sin() + 0.0005 * s * s - sunk),
                         m,
                         r,
                     )

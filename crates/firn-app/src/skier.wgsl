@@ -254,7 +254,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, w: f32, away: f32) -> vec3f {
     let hole = length((vec2f(x, uv.y) - vec2f(.0062, .0842)) / vec2f(.0046, .0030));
     c *= 1. - .80 * front * smoothstep(1.25, .55, hole);
     let wing = length((vec2f(x, uv.y) - vec2f(.0182, .0905)) / vec2f(.0030, .0085));
-    c *= 1. - .28 * front * smoothstep(1.4, .4, wing);
+    c *= 1. - .16 * front * smoothstep(1.4, .4, wing);
     // Brows are hairs over skin, thinner to the outside.
     let along = (x - .0125) / .0385;
     let arch = .1402 + .0066 * sin(min(max(along, 0.) * 2.2, 1.55)) - .0045 * smoothstep(.62, 1., along) + .0014 * woman;

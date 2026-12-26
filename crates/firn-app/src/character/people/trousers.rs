@@ -40,7 +40,8 @@ impl Trousers {
             }
             d = blend(d, self.seat.away(p), 0.05);
         }
-        d
+        // Tucked in where the coat covers it.
+        d + 0.018 * step(0.900, 0.945, p.y)
     }
 
     fn beyond(&self, p: Vec3) -> f32 {

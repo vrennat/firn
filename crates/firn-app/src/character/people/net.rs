@@ -76,17 +76,44 @@ impl Skin {
                     if f((a + b) * 0.5).abs() > reach * 1.25 + 0.004 {
                         continue;
                     }
-                    for k in low[2]..=high[2] {
-                        for j in low[1]..=high[1] {
-                            for i in low[0]..=high[0] {
-                                let v = &mut value[at(i, j, k)];
-                                if v.is_nan() {
-                                    *v = f(corner([i, j, k]));
+                    // The same once more for each eighth of the block. Its
+                    // middle is a corner of the net, so nothing is wasted.
+                    for part in 0..8 {
+                        let low: [usize; 3] =
+                            std::array::from_fn(|a| low[a] + (part >> a & 1) * (BLOCK / 2));
+                        let high: [usize; 3] =
+                            std::array::from_fn(|a| (low[a] + BLOCK / 2).min(high[a]));
+                        if (0..3).any(|a| low[a] >= high[a]) {
+                            continue;
+                        }
+                        let mid: [usize; 3] = std::array::from_fn(|a| (low[a] + 1).min(high[a]));
+                        let v = &mut value[at(mid[0], mid[1], mid[2])];
+                        if v.is_nan() {
+                            *v = f(corner(mid));
+                        }
+                        let reach = (0..8)
+                            .map(|c| {
+                                let end = std::array::from_fn(|a| {
+                                    if c >> a & 1 > 0 { high[a] } else { low[a] }
+                                });
+                                corner(end).distance(corner(mid))
+                            })
+                            .fold(0f32, f32::max);
+                        if v.abs() > reach * 1.25 + 0.003 {
+                            continue;
+                        }
+                        for k in low[2]..=high[2] {
+                            for j in low[1]..=high[1] {
+                                for i in low[0]..=high[0] {
+                                    let v = &mut value[at(i, j, k)];
+                                    if v.is_nan() {
+                                        *v = f(corner([i, j, k]));
+                                    }
                                 }
                             }
                         }
+                        near.push((low, high));
                     }
-                    near.push((low, high));
                 }
             }
         }

@@ -329,7 +329,7 @@ impl Form {
     }
 
     /// From the frame of a hand: outward, along the arm, forward.
-    pub fn from_hand(&self, side: usize, q: Vec3) -> Vec3 {
+    pub fn out_of_hand(&self, side: usize, q: Vec3) -> Vec3 {
         self.wrist[side] + self.hand[side] * Vec3::new(q.x * SIDES[side], q.y, q.z)
     }
 

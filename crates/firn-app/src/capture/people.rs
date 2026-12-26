@@ -341,17 +341,23 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
             if !wanted(number) {
                 continue;
             }
+            // Each body stands in its own way.
+            let mut builds = vec![];
+            for i in 0..if number == "16" { 4 } else { 0 } {
+                let mut look = if i < 2 { man() } else { woman() };
+                look.body.build = [3, 13, 3, 12][i];
+                look.body.height = [9, 8, 5, 6][i];
+                renderer.wear(&look);
+                Scene::new("stand", &mut renderer)?;
+                builds.push(renderer.own());
+            }
+            renderer.wear(&man());
             let studio = Studio::new(gpu, [cell[0] as u32 * 5, cell[1] as u32]);
             let gap = if count == 12 { 1.9 } else { 1.55 };
             let row = count.min(6);
             renderer.others = (0..count)
                 .map(|i| {
-                    let mut other = own.clone();
-                    if number == "16" {
-                        other.look = if i < 2 { man() } else { woman() };
-                        other.look.body.build = [3, 13, 3, 12][i];
-                        other.look.body.height = [9, 8, 5, 6][i];
-                    }
+                    let mut other = builds.get(i).unwrap_or(&own).clone();
                     let right = view.direction.cross(DVec3::Y).normalize();
                     let ahead = view.direction.with_y(0.).normalize();
                     let (line, seat) = (i / row, i % row);
@@ -378,7 +384,7 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
             far.pose.origin += away;
             let mut view = view;
             view.eye += view.direction.with_y(0.) * -2.2 + DVec3::Y * 0.45;
-            view.fov = if count == 12 { 34. } else { 27. };
+            view.fov = if count == 12 { 27. } else { 20. };
             view.direction = (view.direction - DVec3::Y * 0.06).normalize();
             let extent = studio.texture.size();
             let target = studio.texture.create_view(&Default::default());
