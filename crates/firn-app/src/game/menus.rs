@@ -32,7 +32,6 @@ pub enum Tone {
 pub struct MenuItem {
     pub label: &'static str,
     pub detail: String,
-    pub group: &'static str,
     pub command: UiCommand,
     pub tone: Tone,
 }
@@ -42,7 +41,6 @@ impl MenuItem {
         Self {
             label,
             detail: String::new(),
-            group: "",
             command,
             tone,
         }
@@ -52,17 +50,13 @@ impl MenuItem {
         self.detail = detail.into();
         self
     }
-
-    pub(super) fn group(mut self, group: &'static str) -> Self {
-        self.group = group;
-        self
-    }
 }
 
 /// An action worth a second look before it happens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Quit,
+    Leave,
     QuitToTitle,
     ClearTracks,
     ResetOptions(OptionsTab),
@@ -72,6 +66,7 @@ impl Confirm {
     pub fn title(self) -> &'static str {
         match self {
             Self::Quit => "QUIT FIRN",
+            Self::Leave => "LEAVE RUN",
             Self::QuitToTitle => "END RUN",
             Self::ClearTracks => "CLEAR TRACKS",
             Self::ResetOptions(_) => "RESET",
@@ -81,6 +76,7 @@ impl Confirm {
     pub fn body(self) -> String {
         match self {
             Self::Quit => "Settings and pins are saved. The current run is not.".into(),
+            Self::Leave => "This run and its replay will not be saved.".into(),
             Self::QuitToTitle => "This run and its replay will be gone.".into(),
             Self::ClearTracks => {
                 "Smooths every track on the mountain. This cannot be undone.".into()
@@ -92,22 +88,40 @@ impl Confirm {
         }
     }
 
-    /// Label of the button that goes ahead.
-    pub fn yes(self) -> &'static str {
+    /// Buttons shown in the dialog: `(label, tone, command)`.
+    pub fn choices(self) -> Vec<(&'static str, Tone, UiCommand)> {
+        use Tone::*;
         match self {
-            Self::Quit => "QUIT",
-            Self::QuitToTitle => "END RUN",
-            Self::ClearTracks => "CLEAR",
-            Self::ResetOptions(_) => "RESET",
+            Self::Quit => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("QUIT", Danger, UiCommand::Quit),
+            ],
+            Self::Leave if CAN_QUIT => vec![
+                ("TO TITLE", Warm, UiCommand::QuitToTitle),
+                ("CANCEL", Normal, UiCommand::None),
+                ("QUIT", Danger, UiCommand::Quit),
+            ],
+            Self::Leave | Self::QuitToTitle => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("END RUN", Danger, UiCommand::QuitToTitle),
+            ],
+            Self::ClearTracks => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("CLEAR", Danger, UiCommand::ClearTracks),
+            ],
+            Self::ResetOptions(tab) => vec![
+                ("CANCEL", Normal, UiCommand::None),
+                ("RESET", Danger, UiCommand::ResetOptions(tab)),
+            ],
         }
     }
 
-    pub(super) fn command(self) -> UiCommand {
-        match self {
-            Self::Quit => UiCommand::Quit,
-            Self::QuitToTitle => UiCommand::QuitToTitle,
-            Self::ClearTracks => UiCommand::ClearTracks,
-            Self::ResetOptions(tab) => UiCommand::ResetOptions(tab),
+    /// Index of the safe default (`CANCEL`) button when the dialog opens.
+    pub fn cancel_index(self) -> usize {
+        if matches!(self, Self::Leave) && CAN_QUIT {
+            1
+        } else {
+            0
         }
     }
 }
@@ -184,14 +198,12 @@ impl GameSession {
         if let Some(e) = &self.expedition {
             let mut items = vec![
                 MenuItem::new("RESUME", UiCommand::Resume, Normal),
-                MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal).group("SETUP"),
-                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal).group("SETUP"),
+                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
                     "END EXPEDITION",
                     UiCommand::Ask(Confirm::QuitToTitle),
                     Danger,
-                )
-                .group("EXIT"),
+                ),
             ];
             if e.recoveries > 0 && e.outcome.is_none() {
                 items.insert(
@@ -206,39 +218,21 @@ impl GameSession {
             }
             return items;
         }
-        let pinned = self.ride.pin().is_some();
-        let restart = if pinned {
+        let restart = if self.ride.pin().is_some() {
             "RESTART FROM PIN"
         } else {
             "RESTART RUN"
         };
-        let mut items = vec![
+        vec![
             MenuItem::new("RESUME", UiCommand::Resume, Normal),
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
             MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
-        ];
-        if pinned {
-            items.insert(2, MenuItem::new("REMOVE PIN", UiCommand::ClearPin, Normal));
-        }
-        items.extend([
-            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal).group("REVIEW"),
-            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal).group("REVIEW"),
-            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal).group("SETUP"),
-            MenuItem::new("CONTROLS", UiCommand::OpenControls, Normal).group("SETUP"),
-            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal).group("SETUP"),
-            MenuItem::new(
-                "QUIT TO TITLE",
-                UiCommand::Ask(Confirm::QuitToTitle),
-                Danger,
-            )
-            .group("EXIT"),
-        ]);
-        if CAN_QUIT {
-            items.push(
-                MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Danger).group("EXIT"),
-            );
-        }
-        items
+            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal),
+            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
+            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal),
+            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+            MenuItem::new("QUIT", UiCommand::Ask(Confirm::Leave), Danger),
+        ]
     }
 
     fn step_conditions(&mut self, actions: MenuActions) {
@@ -452,6 +446,10 @@ impl GameSession {
             self.apply_command(UiCommand::Resume);
             return;
         }
+        if actions.action_y && self.ride.pin().is_some() && self.expedition.is_none() {
+            self.apply_command(UiCommand::ClearPin);
+            return;
+        }
         let items = self.pause_items();
         let mut focus = self.pause_focus;
         let command = self.step_list(&items, &mut focus, actions);
@@ -481,12 +479,19 @@ impl GameSession {
     }
 
     pub(super) fn step_confirm(&mut self, actions: MenuActions) {
+        let Some(confirm) = self.confirm else {
+            return;
+        };
+        let count = confirm.choices().len();
         if actions.back {
-            self.apply_command(UiCommand::Answer(false));
+            self.apply_command(UiCommand::ChooseConfirm(confirm.cancel_index()));
         } else if actions.confirm {
-            self.apply_command(UiCommand::Answer(self.confirm_yes));
-        } else if actions.left || actions.right || actions.up || actions.down {
-            self.confirm_yes = !self.confirm_yes;
+            self.apply_command(UiCommand::ChooseConfirm(self.confirm_choice));
+        } else if actions.left || actions.up {
+            self.confirm_choice = (self.confirm_choice + count - 1) % count;
+            self.play_ui(UiSound::Move);
+        } else if actions.right || actions.down {
+            self.confirm_choice = (self.confirm_choice + 1) % count;
             self.play_ui(UiSound::Move);
         }
     }
@@ -506,6 +511,10 @@ impl GameSession {
         }
         if actions.action_x {
             self.apply_command(UiCommand::Ask(Confirm::ResetOptions(self.options_tab)));
+            return;
+        }
+        if actions.action_y && self.options_tab == OptionsTab::Controls {
+            self.apply_command(UiCommand::OpenControls);
             return;
         }
         if actions.tab_prev || actions.tab_next {

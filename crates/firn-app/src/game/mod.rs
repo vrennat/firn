@@ -259,6 +259,8 @@ pub enum UiCommand {
     Ask(Confirm),
     /// Closes the open dialog, carrying out its action if `true`.
     Answer(bool),
+    /// Picks one button in the open confirmation dialog by index.
+    ChooseConfirm(usize),
     Quit,
     QuitToTitle,
     DropIn,
@@ -341,8 +343,10 @@ pub struct GameSession {
     pub options_focus: usize,
     /// Open confirmation dialog. It takes all input until answered.
     pub confirm: Option<Confirm>,
-    /// Whether the dialog's "yes" button has the focus.
-    pub confirm_yes: bool,
+    /// Focused button index in the open confirmation dialog.
+    pub confirm_choice: usize,
+    /// True when `Screen::Controls` was opened from `Screen::Settings`.
+    pub(crate) controls_from_settings: bool,
     pub stats: RunStats,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
@@ -448,7 +452,8 @@ impl GameSession {
             options_tab: OptionsTab::default(),
             options_focus: 0,
             confirm: None,
-            confirm_yes: false,
+            confirm_choice: 0,
+            controls_from_settings: false,
             race: race::RaceDay::default(),
             stats: RunStats::default(),
             wardrobe: None,

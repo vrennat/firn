@@ -101,25 +101,27 @@ pub(super) fn draw_settings(
                 if slant_tab(ui, theme, "DONE", true, scale).clicked() {
                     cmd = UiCommand::Back;
                 }
+                if tab == OptionsTab::Controls
+                    && slant_tab(ui, theme, "VIEW CONTROLS", false, scale).clicked()
+                {
+                    cmd = UiCommand::OpenControls;
+                }
                 if slant_tab(ui, theme, "RESET TO DEFAULTS", false, scale).clicked() {
                     cmd = UiCommand::Ask(Confirm::ResetOptions(tab));
                 }
             });
         });
 
-    paint_prompt_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Tabs, "Section"),
-            (PromptGlyph::Navigate, "Choose & Adjust"),
-            (PromptGlyph::ActionX, "Defaults"),
-            (PromptGlyph::Back, "Back"),
-        ],
-        scale,
-    );
+    let mut prompts = vec![
+        (PromptGlyph::Tabs, "Section"),
+        (PromptGlyph::Navigate, "Choose & Adjust"),
+        (PromptGlyph::ActionX, "Defaults"),
+    ];
+    if tab == OptionsTab::Controls {
+        prompts.push((PromptGlyph::ActionY, "View Controls"));
+    }
+    prompts.push((PromptGlyph::Back, "Back"));
+    paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
 
     cmd
 }

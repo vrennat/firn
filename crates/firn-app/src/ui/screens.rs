@@ -223,9 +223,8 @@ fn slant_slider(
         .map(|p| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0))
 }
 
-/// Draws a vertical menu, inserting quiet group headers whenever `item.group`
-/// changes. The pointer moves the same focus as the keyboard and pad, so only
-/// one entry is ever lit. Rows shrink to fit `size.y`.
+/// Draws a vertical menu. The pointer moves the same focus as the keyboard and
+/// pad, so only one entry is ever lit. Rows shrink to fit `size.y`.
 fn menu_list(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -235,73 +234,78 @@ fn menu_list(
     row_h: f32,
     scale: f32,
 ) -> UiCommand {
+    menu_list_with_side(ui, theme, items, focus, size, row_h, None, scale)
+}
+
+fn menu_list_with_side(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    items: &[MenuItem],
+    focus: &mut usize,
+    size: egui::Vec2,
+    row_h: f32,
+    side: Option<(UiCommand, &'static str, UiCommand)>,
+    scale: f32,
+) -> UiCommand {
     let mut cmd = UiCommand::None;
-    let mut groups = 0usize;
-    let mut prev_group = "";
-    for item in items {
-        if !item.group.is_empty() && item.group != prev_group {
-            groups += 1;
-            prev_group = item.group;
-        }
-    }
-    let has_groups = groups > 0;
-    let gap = (row_h * 0.14).round_ui();
-    let header_h = 20.0 * scale;
-    let budget = (size.y - groups as f32 * (header_h + gap)).max(items.len() as f32 * 20.0);
-    // Primary (ungrouped) items stand slightly taller than grouped utility items.
-    let weights: Vec<f32> = items
-        .iter()
-        .map(|it| if has_groups && !it.group.is_empty() { 0.84 } else { 1.0 })
-        .collect();
-    let total_w: f32 = weights.iter().sum();
-    let base_h = row_h
-        .min((budget - items.len() as f32 * gap) / total_w.max(1.0))
-        .max(22.0);
+    let gap = (row_h * 0.17).round_ui();
+    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(22.0);
     ui.spacing_mut().item_spacing.y = gap;
     let moved = pointer_moved(ui);
-    let mut current_group = "";
     for (i, item) in items.iter().enumerate() {
-        if !item.group.is_empty() && item.group != current_group {
-            current_group = item.group;
-            let (hdr, _) =
-                ui.allocate_exact_size(vec2(size.x, header_h), egui::Sense::hover());
-            let y = hdr.bottom() - 5.0 * scale;
-            let ink = theme.text_primary().gamma_multiply(0.88);
-            let font = FontId::proportional(10.5 * scale);
-            let shadow = ui.painter().layout_no_wrap(
-                current_group.to_owned(),
-                font.clone(),
-                Color32::from_black_alpha(180),
-            );
-            let label = ui
-                .painter()
-                .layout_no_wrap(current_group.to_owned(), font, ink);
-            let lx = hdr.left() + 8.0 * scale;
-            let lw = label.size().x;
-            let at = pos2(lx, y - label.size().y * 0.5);
-            ui.painter()
-                .galley(at + vec2(1.0, 1.0) * scale, shadow, Color32::WHITE);
-            ui.painter().galley(at, label, ink);
-            ui.painter().line_segment(
-                [
-                    pos2(lx + lw + 10.0 * scale, y),
-                    pos2(hdr.right() - 8.0 * scale, y),
-                ],
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 195, 240, 120)),
-            );
-        }
         let accent = match item.tone {
             Tone::Normal => theme.accent(),
             Tone::Warm => theme.accent_warm(),
             Tone::Danger => theme.accent_alert(),
         };
-        let h = (base_h * weights[i]).round_ui();
+        let sub = (!item.detail.is_empty()).then_some(item.detail.as_str());
+        if let Some((ref target, side_label, ref side_cmd)) = side
+            && item.command == *target
+        {
+            let side_w = 88.0 * scale;
+            let main_w = (size.x - side_w - 6.0 * scale).max(120.0 * scale);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
+                let resp = menu_button(
+                    ui,
+                    theme,
+                    vec2(main_w, row_h),
+                    item.label,
+                    sub,
+                    *focus == i,
+                    accent,
+                    scale,
+                );
+                if moved && resp.hovered() {
+                    *focus = i;
+                }
+                if resp.clicked() {
+                    *focus = i;
+                    cmd = item.command.clone();
+                }
+                if menu_button(
+                    ui,
+                    theme,
+                    vec2(side_w, row_h),
+                    side_label,
+                    None,
+                    false,
+                    theme.accent_alert(),
+                    scale,
+                )
+                .clicked()
+                {
+                    cmd = side_cmd.clone();
+                }
+            });
+            continue;
+        }
         let resp = menu_button(
             ui,
             theme,
-            vec2(size.x, h),
+            vec2(size.x, row_h),
             item.label,
-            (!item.detail.is_empty()).then_some(item.detail.as_str()),
+            sub,
             *focus == i,
             accent,
             scale,
@@ -429,6 +433,34 @@ fn draw_loading(
     UiCommand::None
 }
 
+/// Dark slanted left panel shared by Title and Pause so menus always read cleanly
+/// over bright snow. Returns the panel rectangle.
+fn paint_left_scrim(ctx: &egui::Context, id: &'static str, scale: f32) -> (Rect, egui::Painter) {
+    let screen = ctx.content_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique(id),
+    ));
+    let scrim = Rect::from_min_max(
+        screen.min,
+        pos2(
+            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
+            screen.bottom(),
+        ),
+    );
+    paint_slant_rect(
+        &painter,
+        scrim,
+        46.0 * scale,
+        Color32::from_rgba_unmultiplied(7, 16, 38, 218),
+        Stroke::new(
+            2.0 * scale,
+            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
+        ),
+    );
+    (scrim, painter)
+}
+
 fn draw_title(
     ctx: &egui::Context,
     theme: &UiTheme,
@@ -440,28 +472,7 @@ fn draw_title(
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    // Subtle left gradient vignette so the white wordmark pops against bright snow.
-    let bg_painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("title_scrim"),
-    ));
-    let scrim = Rect::from_min_max(
-        screen.min,
-        pos2(
-            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
-            screen.bottom(),
-        ),
-    );
-    paint_slant_rect(
-        &bg_painter,
-        scrim,
-        46.0 * scale,
-        Color32::from_rgba_unmultiplied(7, 16, 38, 214),
-        Stroke::new(
-            2.0 * scale,
-            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
-        ),
-    );
+    let (_, bg_painter) = paint_left_scrim(ctx, "title_scrim", scale);
 
     // Top-right active conditions badge.
     let weather = session.active_weather();
@@ -624,15 +635,11 @@ fn draw_pause(
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("pause_scrim"),
-    ));
-    bg.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 14, 30, 145));
+    let (panel, bg) = paint_left_scrim(ctx, "pause_scrim", scale);
 
-    let card_w = 340.0 * scale;
-    let left_x = screen.left() + 56.0 * scale - slide;
-    let top_y = screen.top() + 58.0 * scale;
+    let card_w = (340.0 * scale).min(panel.width() - 72.0 * scale);
+    let left_x = screen.left() + 44.0 * scale - slide;
+    let top_y = screen.top() + 52.0 * scale;
 
     paint_italic_wordmark(
         &bg,
@@ -654,33 +661,32 @@ fn draw_pause(
     );
 
     let items = session.pause_items();
+    let pinned = session.ride.pin().is_some() && session.expedition.is_none();
     let mut focus = session.pause_focus;
-    let menu_top = top_y + 72.0 * scale;
+    let menu_top = top_y + 74.0 * scale;
     let room = screen.bottom() - 48.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
             let size = vec2(card_w, room);
-            cmd = menu_list(ui, theme, &items, &mut focus, size, 42.0 * scale, scale);
+            let side = pinned.then_some((UiCommand::RestartRun, "CLEAR", UiCommand::ClearPin));
+            cmd = menu_list_with_side(ui, theme, &items, &mut focus, size, 48.0 * scale, side, scale);
         });
     session.pause_focus = focus;
 
     paint_run_card(&bg, theme, session, screen, scale);
     paint_controller_status(ctx, theme, session, screen.top() + 22.0 * scale, scale);
 
-    paint_prompt_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Navigate, "Choose"),
-            (PromptGlyph::Confirm, "Select"),
-            (PromptGlyph::Back, "Resume"),
-        ],
-        scale,
-    );
+    let mut prompts = vec![
+        (PromptGlyph::Navigate, "Choose"),
+        (PromptGlyph::Confirm, "Select"),
+    ];
+    if pinned {
+        prompts.push((PromptGlyph::ActionY, "Clear Pin"));
+    }
+    prompts.push((PromptGlyph::Back, "Resume"));
+    paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
 
     cmd
 }

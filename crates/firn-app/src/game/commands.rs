@@ -88,7 +88,11 @@ impl GameSession {
             }
             UiCommand::OpenControls => {
                 self.play_ui(UiSound::Select);
-                let return_to = self.return_to();
+                let (return_to, from_settings) = match self.screen {
+                    Screen::Settings { return_to } => (return_to, true),
+                    _ => (self.return_to(), false),
+                };
+                self.controls_from_settings = from_settings;
                 self.set_screen(Screen::Controls { return_to });
             }
             UiCommand::OpenWardrobe => {
@@ -100,14 +104,29 @@ impl GameSession {
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
-                self.confirm_yes = false;
+                self.confirm_choice = confirm.cancel_index();
             }
             UiCommand::Answer(yes) => {
-                if let Some(confirm) = self.confirm.take() {
-                    if yes {
-                        self.apply_command(confirm.command());
+                if let Some(confirm) = self.confirm {
+                    let choices = confirm.choices();
+                    let idx = if yes {
+                        choices.len() - 1
                     } else {
+                        confirm.cancel_index()
+                    };
+                    self.apply_command(UiCommand::ChooseConfirm(idx));
+                }
+            }
+            UiCommand::ChooseConfirm(idx) => {
+                if let Some(confirm) = self.confirm.take() {
+                    let choices = confirm.choices();
+                    let cmd = choices
+                        .get(idx)
+                        .map_or(UiCommand::None, |(_, _, c)| c.clone());
+                    if cmd == UiCommand::None {
                         self.play_ui(UiSound::Back);
+                    } else {
+                        self.apply_command(cmd);
                     }
                 }
             }
@@ -119,9 +138,20 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
                 }
-                Screen::Settings { return_to }
-                | Screen::Controls { return_to }
-                | Screen::Wardrobe { return_to } => {
+                Screen::Controls { return_to } => {
+                    self.play_ui(UiSound::Back);
+                    let target = if std::mem::take(&mut self.controls_from_settings) {
+                        Screen::Settings { return_to }
+                    } else {
+                        match return_to {
+                            ReturnTo::Title => Screen::Title,
+                            ReturnTo::Overview => Screen::Overview,
+                            ReturnTo::Pause => Screen::Pause,
+                        }
+                    };
+                    self.set_screen(target);
+                }
+                Screen::Settings { return_to } | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
                         ReturnTo::Title => Screen::Title,

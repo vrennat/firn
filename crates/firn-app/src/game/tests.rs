@@ -526,7 +526,7 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
     press(&mut game, |a| a.up = true);
     assert_eq!(game.pause_focus, last);
     press(&mut game, |a| a.confirm = true);
-    assert_eq!(game.confirm, Some(Confirm::Quit));
+    assert_eq!(game.confirm, Some(Confirm::Leave));
 
     // Confirming straight away is a safe no, and the menu behind stays put.
     press(&mut game, |a| a.confirm = true);
@@ -564,20 +564,19 @@ fn quitting_to_title_starts_a_fresh_attract_run() {
 }
 
 #[test]
-fn removing_the_pin_forgets_it_and_shrinks_the_menu_safely() {
+fn removing_the_pin_forgets_it_without_growing_the_pause_menu() {
     let mut game = paused_run();
     let plain = game.pause_items().len();
+    assert!(plain <= 8);
     game.apply_command(UiCommand::Resume);
     let pin = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::SET_PIN);
     game.step_frame(0.02, pin, DVec2::ZERO, MenuActions::default());
     press(&mut game, |a| a.pause = true);
-    assert_eq!(game.pause_items().len(), plain + 1);
-    game.pause_focus = plain;
-    game.apply_command(UiCommand::ClearPin);
+    assert_eq!(game.pause_items().len(), plain);
+    assert_eq!(game.pause_items()[1].label, "RESTART FROM PIN");
+    press(&mut game, |a| a.action_y = true);
     assert!(game.ride.pin().is_none() && game.settings.pins.is_empty());
-    // The focused entry no longer exists.
-    press(&mut game, |a| a.up = true);
-    assert_eq!(game.pause_focus, plain - 2);
+    assert_eq!(game.pause_items()[1].label, "RESTART RUN");
 }
 
 #[test]

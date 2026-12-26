@@ -49,16 +49,17 @@ pub(super) fn draw_confirm(
                 FontId::proportional(14.0 * scale),
                 theme.text_muted(),
             );
-            let gap = 12.0 * scale;
-            let w = (card.right() - 30.0 * scale - left - gap) * 0.5;
+            let choices = confirm.choices();
+            let gap = 10.0 * scale;
+            let n = choices.len() as f32;
+            let w = (card.right() - 30.0 * scale - left - gap * (n - 1.0)) / n;
             let moved = pointer_moved(ui);
-            for (i, (label, yes, accent)) in [
-                ("CANCEL", false, theme.accent()),
-                (confirm.yes(), true, theme.accent_alert()),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (i, (label, tone, _)) in choices.into_iter().enumerate() {
+                let accent = match tone {
+                    Tone::Normal => theme.accent(),
+                    Tone::Warm => theme.accent_warm(),
+                    Tone::Danger => theme.accent_alert(),
+                };
                 let rect = Rect::from_min_size(
                     pos2(left + (w + gap) * i as f32, card.bottom() - 70.0 * scale),
                     vec2(w, 44.0 * scale),
@@ -70,15 +71,15 @@ pub(super) fn draw_confirm(
                     rect.size(),
                     label,
                     None,
-                    session.confirm_yes == yes,
+                    session.confirm_choice == i,
                     accent,
                     scale,
                 );
                 if moved && resp.hovered() {
-                    session.confirm_yes = yes;
+                    session.confirm_choice = i;
                 }
                 if resp.clicked() {
-                    cmd = UiCommand::Answer(yes);
+                    cmd = UiCommand::ChooseConfirm(i);
                 }
             }
             paint_prompt_bar_over(
