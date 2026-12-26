@@ -121,6 +121,15 @@ pub(super) fn run(
     if let Some(name) = set("SUN") {
         daylight(&mut renderer, &name)?;
     }
+    if set("SHADE").is_some() {
+        renderer.cfg.sun = [0.1, 0.17, -0.98];
+    }
+    if let Some(lod) = set("TREE_LOD") {
+        let k = lod.parse::<usize>().map_err(|_| "TREE_LOD is 0..=3")?;
+        renderer.set_tree_lod(Some(k));
+    }
+    let step = set("STEP").map_or(Ok(TICKS), |n| n.parse::<usize>());
+    let step = step.map_err(|_| "STEP is ticks per frame")?.max(1);
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
@@ -135,7 +144,7 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
-    let last = *moments.last().ok_or("AT is empty")? + strip * TICKS;
+    let last = *moments.last().ok_or("AT is empty")? + strip * step;
     let last = last.min(tape.inputs.len());
     let first = moments[0].saturating_sub((LEAD / TICK) as usize);
     if first >= last {
@@ -154,8 +163,8 @@ pub(super) fn run(
         crate::timing::NAMES.join(",")
     );
     let mut tick = first;
-    for n in 0..(last - first).div_ceil(TICKS) {
-        let frame = tick..(tick + TICKS).min(last);
+    for n in 0..(last - first).div_ceil(step) {
+        let frame = tick..(tick + step).min(last);
         let timed = times.is_some() && n >= SETTLE;
         if timed {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
@@ -198,7 +207,7 @@ pub(super) fn run(
         let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
             continue;
         };
-        let k = (tick - at) / TICKS;
+        let k = (tick - at) / step;
         if times.is_some() || k >= strip {
             continue;
         }

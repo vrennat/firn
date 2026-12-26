@@ -95,6 +95,10 @@ pub struct Objects {
     batches_scratch: [Vec<[Vec4; 3]>; PROPS + CLOTH.len()],
     data_scratch: Vec<[Vec4; 3]>,
     pipes: [RenderPipeline; 3],
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) tree_lod: Option<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) single_tree: Option<firn_sim::terrain::Obstacle>,
 }
 impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
@@ -213,6 +217,10 @@ impl Objects {
             batches_scratch: Default::default(),
             data_scratch: Vec::new(),
             pipes,
+            #[cfg(not(target_arch = "wasm32"))]
+            tree_lod: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            single_tree: None,
         }
     }
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
@@ -268,6 +276,10 @@ impl Objects {
             b.clear();
         }
         let batches = &mut self.batches_scratch;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (forced_lod, single_mode) = (self.tree_lod, self.single_tree.is_some());
+        #[cfg(target_arch = "wasm32")]
+        let (forced_lod, single_mode): (Option<usize>, bool) = (None, false);
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
             if !o.is_whole() {
                 return;
@@ -288,7 +300,7 @@ impl Objects {
                     return;
                 }
             }
-            let near = if tree {
+            let near = if tree && !single_mode {
                 let arm = (rider - eye).as_vec3();
                 clear_of(p, arm, scale * models::RADII[shape] + 0.95, 0.68)
             } else {
@@ -298,10 +310,39 @@ impl Objects {
             // the terrain spacing exceeds their diameter, let the cliff
             // shader take over before their bases detach from the ground.
             let fade = if tree {
-                near * ((850. - dist) / 100.).clamp(0., 1.)
+                if single_mode {
+                    1.
+                } else {
+                    near * ((850. - dist) / 100.).clamp(0., 1.)
+                }
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
+            if let (true, Some(k)) = (tree, forced_lod) {
+                let k = k.min(3);
+                if fade > 0. {
+                    let yaw = (o.variant % 8192) as f32 * 2.4;
+                    let (a, layer) = if k == 3 {
+                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
+                        let (sy, cy) = yaw.sin_cos();
+                        let local_dir = glam::Vec3::new(
+                            cy * to_cam.x + sy * to_cam.z,
+                            to_cam.y.max(0.0),
+                            -sy * to_cam.x + cy * to_cam.z,
+                        );
+                        (yaw, crate::impostors::oct_layer(shape, local_dir))
+                    } else {
+                        (yaw, -1.)
+                    };
+                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
+                    batches[shape * 4 + k].push([
+                        p.extend(scale),
+                        Vec4::new(a.cos(), a.sin(), 0., fade),
+                        Vec4::new(layer, f32::from(tree), lower, upper),
+                    ]);
+                }
+                return;
+            }
             let mut low = 0.;
             for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
                 let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
@@ -330,24 +371,52 @@ impl Objects {
                 low = high;
             }
         };
-        hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
-        let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
-        if self.fringe_cell != Some(cell) {
-            self.fringe_cell = Some(cell);
-            self.fringe.clear();
-            crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(one) = self.single_tree {
+            if one.height > 0. {
+                add(&one, 1.);
+            }
+        } else {
+            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+            if self.fringe_cell != Some(cell) {
+                self.fringe_cell = Some(cell);
+                self.fringe.clear();
+                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+            }
+            self.fringe.iter().for_each(|o| add(o, 1.));
+            self.scenery.saplings(eye, &mut |t, seen| {
+                let sapling = firn_sim::terrain::Obstacle {
+                    kind: ObstacleKind::Tree,
+                    position: t.position - DVec3::Y * 0.06 * t.size,
+                    radius: 0.,
+                    height: t.size,
+                    variant: t.variant,
+                };
+                add(&sapling, seen);
+            });
         }
-        self.fringe.iter().for_each(|o| add(o, 1.));
-        self.scenery.saplings(eye, &mut |t, seen| {
-            let sapling = firn_sim::terrain::Obstacle {
-                kind: ObstacleKind::Tree,
-                position: t.position - DVec3::Y * 0.06 * t.size,
-                radius: 0.,
-                height: t.size,
-                variant: t.variant,
-            };
-            add(&sapling, seen);
-        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+            if self.fringe_cell != Some(cell) {
+                self.fringe_cell = Some(cell);
+                self.fringe.clear();
+                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+            }
+            self.fringe.iter().for_each(|o| add(o, 1.));
+            self.scenery.saplings(eye, &mut |t, seen| {
+                let sapling = firn_sim::terrain::Obstacle {
+                    kind: ObstacleKind::Tree,
+                    position: t.position - DVec3::Y * 0.06 * t.size,
+                    radius: 0.,
+                    height: t.size,
+                    variant: t.variant,
+                };
+                add(&sapling, seen);
+            });
+        }
         self.branches.step(skier_hip, skier_vel, time);
         let bent = self.branches.uniform(eye);
         g.queue
