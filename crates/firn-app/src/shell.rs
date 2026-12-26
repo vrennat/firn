@@ -352,7 +352,7 @@ impl Game {
         {
             let (budget, scale, [cpu, _]) = (&self.budget, cfg.scale, self.work);
             let fits = |room| cpu < 0.9 * room && budget.fits(room, scale);
-            self.pace.observe(dt, goal, fits);
+            self.pace.observe(time, dt, goal, fits);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
                 frame: dt,
