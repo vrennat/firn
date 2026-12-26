@@ -36,22 +36,27 @@ impl Hair {
         let links = self
             .links
             .get_or_insert([DampedSpring3::new(DVec3::NEG_Y); 3]);
-        // In switch the wind presses the hair against the coat. Most of that
-        // flow goes around the shoulders. Exposed ends feel more drag.
+        // In switch the torso shields the upper back and splits airflow around
+        // the shoulders rather than blowing hair straight upward.
         let speed = wind.length();
         let forward = world[Bone::Pelvis.idx()].q * DVec3::Z;
         let reverse = (wind.dot(forward) / speed.max(1.)).clamp(0., 1.);
-        let drag = wind * ((0.043 * speed).min(0.92) * (1. - 0.90 * reverse));
-        let pull = DVec3::NEG_Y * 9.81 + inertia * 0.32 + swing * 4.;
-        // The collar curves around the neck. When looking over a
-        // shoulder the first link can hang alongside it.
-        let side = (nape.dot(chest.q * DVec3::X).abs() / skel.scale).min(0.078);
-        let clearance = [
-            0.138 - 0.65 * side,
-            0.165 - 0.13 * side,
-            0.158 - 0.10 * side,
-        ];
-        let mut previous = back;
+        let chest_right = chest.q * DVec3::X;
+        let side_flow = chest_right * (anchor - chest.p).dot(chest_right).signum()
+            * (0.14 * speed).min(1.6)
+            * reverse;
+        let drag = wind * ((0.048 * speed).min(1.05) * (1. - 0.84 * reverse)) + side_flow;
+        // Real gravity weight dominates at rest and in switch; no constant
+        // horizontal `back * 3` push forcing the tail out like a stiff rod.
+        let pull = DVec3::NEG_Y * 9.81 + inertia * 0.34 + swing * 3.2;
+        // Bounded elliptical back/collar clearance in chest space: firm behind
+        // the jacket spine (`x ~ 0`), curving smoothly to zero at the sides of
+        // the neck/shoulders (`|x| -> rx`) so a shoulder-check in switch lets
+        // the hair drape down under gravity instead of firing sideways.
+        let girth_grow = 1. + 0.11 * skel.girth;
+        let rx = 0.21 * skel.scale * girth_grow;
+        let clearance = [0.146, 0.176, 0.172];
+        let mut previous = back * 0.45 + DVec3::NEG_Y * 0.89;
         for (i, (bone, offset)) in [
             (Bone::Hair0, skel.local_offset(Bone::Hair0, Bone::Hair1)),
             (Bone::Hair1, skel.local_offset(Bone::Hair1, Bone::Hair2)),
@@ -61,20 +66,25 @@ impl Hair {
         .enumerate()
         {
             let link = &mut links[i];
-            let force = pull + drag * [0.44, 0.78, 1.][i] + previous * [3., 4., 2.][i];
+            let force = pull + drag * [0.42, 0.78, 1.][i] + previous * [1.1, 1.4, 0.9][i];
             let wanted = force.normalize_or(DVec3::NEG_Y);
-            link.step(wanted, [19., 15., 12.][i], 0.68, dt);
+            link.step(wanted, [18., 14., 11.][i], 0.76, dt);
             let reach = offset.length();
             let mut axis = link.pos.normalize_or(wanted);
-            // Fixed length contact against the collar and back. Remove the
-            // inward velocity on contact, retaining lateral swing and sag.
-            let room = clearance[i] * skel.scale * (1. + 0.09 * skel.girth);
-            let limit = ((room - (anchor - chest.p).dot(back)) / reach).clamp(-1., 0.94);
-            let depth = axis.dot(back);
-            if depth < limit {
-                let tangent = (axis - back * depth).normalize_or(chest.q * DVec3::NEG_Y);
-                axis = tangent * (1. - limit * limit).sqrt() + back * limit;
-                link.vel -= back * link.vel.dot(back).min(0.);
+            // Elliptical depth behind chest centre at the link midpoint/tip.
+            let tip_local = chest.q.conjugate() * (anchor + axis * (reach * 0.75) - chest.p);
+            let u_x = (tip_local.x / rx).clamp(-1., 1.);
+            let u_y = ((tip_local.y / skel.scale - 0.22) / 0.14).clamp(0., 1.);
+            let dome_profile = (1. - u_x * u_x).sqrt() * (1. - 0.55 * u_y);
+            let room = clearance[i] * skel.scale * girth_grow * dome_profile;
+            if room > 0.01 {
+                let limit = ((room - (anchor - chest.p).dot(back)) / reach).clamp(-1., 0.86);
+                let depth = axis.dot(back);
+                if depth < limit {
+                    let tangent = (axis - back * depth).normalize_or(DVec3::NEG_Y);
+                    axis = tangent * (1. - limit * limit).sqrt() + back * limit;
+                    link.vel -= back * link.vel.dot(back).min(0.);
+                }
             }
             link.pos = axis;
             link.vel -= axis * link.vel.dot(axis);
