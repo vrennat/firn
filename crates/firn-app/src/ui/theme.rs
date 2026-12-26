@@ -396,42 +396,38 @@ fn draw_menu_button(
         Color32::from_rgba_unmultiplied(218, 232, 248, 235)
     };
     if let Some(sub) = subtitle {
-        text_painter.text(
-            pos2(text_x, draw_rect.top() + draw_rect.height() * 0.33),
-            egui::Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(16.0 * scale),
-            title_col,
+        let title_size = (15.5 * scale).min(draw_rect.height() * 0.36);
+        let title_galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(title_size), title_col);
+        // Wrap long subtitles to two lines instead of truncating with an ellipsis.
+        let mut sub_size = 11.2 * scale;
+        let mut sub_galley = ui.painter().layout(
+            sub.to_owned(),
+            FontId::proportional(sub_size),
+            theme.text_muted(),
+            avail_w,
         );
-        // Scale down gently so long descriptions fit cleanly instead of clipping mid-letter.
-        let mut sub_size = 11.5 * scale;
-        let measured = ui
-            .painter()
-            .layout_no_wrap(sub.to_owned(), FontId::proportional(sub_size), theme.text_muted());
-        if measured.size().x > avail_w {
-            sub_size = (sub_size * (avail_w / measured.size().x)).max(8.2 * scale);
+        let pad_y = 4.0 * scale;
+        let max_sub_h = (draw_rect.height() - title_galley.size().y - pad_y * 2.5).max(10.0 * scale);
+        while sub_galley.size().y > max_sub_h && sub_size > 8.2 * scale {
+            sub_size = (sub_size - 0.6 * scale).max(8.2 * scale);
+            sub_galley = ui.painter().layout(
+                sub.to_owned(),
+                FontId::proportional(sub_size),
+                theme.text_muted(),
+                avail_w,
+            );
         }
-        let mut galley = ui
-            .painter()
-            .layout_no_wrap(sub.to_owned(), FontId::proportional(sub_size), theme.text_muted());
-        if galley.size().x > avail_w {
-            let mut trimmed = sub.to_owned();
-            while trimmed.len() > 4 {
-                trimmed.pop();
-                let candidate = format!("{}…", trimmed.trim_end());
-                let g = ui.painter().layout_no_wrap(
-                    candidate,
-                    FontId::proportional(sub_size),
-                    theme.text_muted(),
-                );
-                if g.size().x <= avail_w {
-                    galley = g;
-                    break;
-                }
-            }
-        }
-        let sub_y = draw_rect.top() + draw_rect.height() * 0.72 - galley.size().y * 0.5;
-        text_painter.galley(pos2(text_x, sub_y), galley, theme.text_muted());
+        let gap = 2.0 * scale;
+        let total_h = title_galley.size().y + gap + sub_galley.size().y;
+        let top = draw_rect.center().y - total_h * 0.5;
+        text_painter.galley(pos2(text_x, top), title_galley, title_col);
+        text_painter.galley(
+            pos2(text_x, top + (total_h - sub_galley.size().y)),
+            sub_galley,
+            theme.text_muted(),
+        );
     } else {
         let title_size = (16.5 * scale).min(draw_rect.height() * 0.50);
         text_painter.text(

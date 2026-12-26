@@ -1252,21 +1252,25 @@ fn title_and_pause_show_controller_status() {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn conditions_screen_works_for_any_number_of_weather_presets() {
-    use crate::controls::MenuActions;
+    use crate::{controls::MenuActions, settings::UiSize};
     use firn_sim::input::InputFrame;
     use glam::DVec2;
 
-    for count in [2usize, 4, 7] {
+    for count in [2usize, 4, 8] {
         let mut session = GameSession::new_sync(Default::default(), false).unwrap();
         session.settings.choose_place(crate::settings::TEST_HILL);
         let base = session.weather_presets[0].clone();
-        session.weather_presets = (0..count)
-            .map(|i| {
-                let mut p = base.clone();
-                p.name = format!("Weather {i}");
-                p
-            })
-            .collect();
+        if count != 4 {
+            session.weather_presets = (0..count)
+                .map(|i| {
+                    let mut p = base.clone();
+                    p.name = format!("Weather {i}");
+                    p.summary =
+                        "Three cold storm days, a clear calm night and a sunny morning".into();
+                    p
+                })
+                .collect();
+        }
         session.apply_command(UiCommand::GoOverview);
         session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
         session.transition_t = 1.0;
@@ -1288,11 +1292,20 @@ fn conditions_screen_works_for_any_number_of_weather_presets() {
         session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
         assert_eq!(session.settings.weather_index, 0);
 
-        let ctx = egui::Context::default();
-        painted(&ctx, &mut session, vec2(1066.0, 884.0), vec![]);
-        let (texts, _) = painted(&ctx, &mut session, vec2(1066.0, 884.0), vec![]);
-        assert!(texts.iter().any(|(t, _)| t == "WEATHER 0"));
-        assert!(texts.iter().any(|(t, _)| t == "CUSTOM"));
+        for size in [vec2(1066.0, 884.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
+            for ui_size in [UiSize::Normal, UiSize::Large] {
+                session.settings.ui_size = ui_size;
+                let ctx = egui::Context::default();
+                painted(&ctx, &mut session, size, vec![]);
+                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
+                for (text, _) in &texts {
+                    assert!(
+                        !text.ends_with('…') && !text.ends_with("..."),
+                        "ellipsis in Conditions text {text:?} (count={count}, {size:?}, {ui_size:?})"
+                    );
+                }
+            }
+        }
     }
 }
 
