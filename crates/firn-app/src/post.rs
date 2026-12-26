@@ -69,8 +69,10 @@ pub struct Take {
     pub dof: [f32; 2],
     /// See `lens.wgsl`.
     pub lens: glam::Vec4,
-    /// Share of the time between two frames that the shutter is open.
+    /// How long the shutter is open, in times from one frame to the next.
     pub shutter: f32,
+    /// See [`crate::camera::Shot::smear`].
+    pub smear: [f32; 3],
     /// Brighter or darker than the light meter says, in stops.
     pub stops: f32,
     /// Snow on the glass, 0 to 1.
@@ -286,7 +288,7 @@ impl Post {
                 take.shutter,
                 // Faint: the ring it draws over the snow is in the way of the line.
                 if c.night { 0. } else { c.flare * 0.3 },
-                0.,
+                take.smear[2],
                 take.sun.x,
                 take.sun.y,
                 take.sun.z,
@@ -301,8 +303,8 @@ impl Post {
             bytemuck::cast_slice(&[
                 take.dof[0],
                 take.dof[1],
-                0.,
-                0.,
+                take.smear[0],
+                take.smear[1],
                 take.lens.x,
                 take.lens.y,
                 take.lens.z,
@@ -520,6 +522,7 @@ mod tests {
             dof: [0.; 2],
             lens: glam::Vec4::ZERO,
             shutter: 0.,
+            smear: [0., 1., 0.],
             stops: 0.,
             glass: 0.,
             optics: 0.,

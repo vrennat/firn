@@ -40,7 +40,7 @@ pub struct Rig {
     pub press: f64,
     /// Never closer to the snow than this, m.
     pub floor: f64,
-    /// Share of the time between two frames that the shutter is open.
+    /// How long the shutter is open, s.
     pub shutter: f64,
     /// Brighter or darker than the light meter says, in stops.
     pub stops: f64,

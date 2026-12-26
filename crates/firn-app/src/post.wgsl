@@ -271,10 +271,13 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let here = unbend(q.uv * vec2f(2, -2) + vec2f(-1, 1), cfg.lens);
     let reproject = bend(cfg.previous * vec4f(here, z, 1.), cfg.lens);
     let prev = reproject.xy / max(.001, reproject.w) * vec2f(.5, -.5) + .5;
-    // A centered exposure of at most half a display interval. The subject
-    // travels with the camera, so depth reprojection is invalid on the rig.
+    // How far the world goes on the picture while the shutter is open. The subject
+    // travels with the camera, so depth reprojection is invalid on the rig. The middle,
+    // where the skier looks, stays sharp.
     let center = textureSampleLevel(source, linear, q.uv, 0);
-    let travel = (prev - q.uv) * size * clamp(cfg.output.y, 0., .5);
+    let open = cfg.output.y * smoothstep(cfg.dof.z, cfg.dof.w, length(q.uv - .5));
+    let way = (prev - q.uv) * size * open;
+    let travel = way * min(1., cfg.output.w * size.x / max(length(way), .001));
     let span = length(travel);
     var c = center.rgb;
     let larger = cfg.more.z > 1.02;
@@ -305,13 +308,17 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             c = acc / wsum;
         }
     } else if center.a > .99 && span > .75 && reproject.w > 0. {
-        let stride = travel * min(.20, 2. / span) / size;
-        for (var k = -2; k <= 2; k++) {
-            if k != 0 {
-                let tap = textureSampleLevel(source, linear, q.uv + stride * f32(k), 0);
-                c += (tap.rgb - center.rgb) * (.20 * smear * step(.99, tap.a));
-            }
+        // One look for every other pixel of the way, or fewer of a long one. Each pixel
+        // starts a little further along than the next, or a long way would show as a
+        // row of copies.
+        let looks = ceil(clamp(span * .5, 4., 10.));
+        let first = fract(52.98292 * fract(dot(q.p.xy + 5.588 * floor(cfg.more.x * 480. % 64.), vec2f(.06711056, .00583715))));
+        var sum = vec3f(0.);
+        for (var k = 0.; k < looks; k += 1.) {
+            let tap = textureSampleLevel(source, linear, q.uv + travel / size * ((k + first) / looks - .5), 0);
+            sum += (tap.rgb - center.rgb) * step(.99, tap.a);
         }
+        c += sum * smear / looks;
     } else if cfg.picture.y > 0. {
         c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }

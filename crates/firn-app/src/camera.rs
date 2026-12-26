@@ -35,6 +35,8 @@ pub struct Settings {
     pub height_response: f64,
     /// Room kept to trees and rocks, m.
     pub clearance: f64,
+    /// See [`Shot::smear`].
+    pub smear: [f64; 3],
     pub air: flight::Tuning,
     pub action: Rig,
     pub chase: Rig,
@@ -85,8 +87,12 @@ pub struct Shot {
     pub optics: f64,
     /// See [`lens::Lens::bend`].
     pub bend: f64,
-    /// Share of the time between two frames that the shutter is open.
+    /// How long the shutter is open, s. What is on the way through the picture is drawn
+    /// as long as it goes in that time, at any frame rate.
     pub shutter: f64,
+    /// The picture is sharp this near its middle and shows all of the blur this far
+    /// from it, both with 1 for its width and its height. And the longest blur, in widths.
+    pub smear: [f64; 3],
     /// Brighter or darker than metered, in stops.
     pub stops: f64,
     /// Snow stuck to the glass, 0 to 1.
@@ -99,7 +105,8 @@ impl Default for Shot {
             worn: 0.0,
             optics: 0.0,
             bend: 0.0,
-            shutter: 0.5,
+            shutter: 1. / 120.,
+            smear: [0.0, 0.01, 0.02],
             stops: 0.0,
             glass: 0.0,
         }
@@ -545,6 +552,7 @@ impl Camera {
             optics: worn * self.curve * calm,
             bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
             shutter: rig.shutter,
+            smear: self.cfg.smear,
             stops: rig.stops,
             glass: self.glass * calm,
         };
