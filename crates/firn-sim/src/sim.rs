@@ -11,9 +11,11 @@ use crate::air::Air;
 use crate::crash::{CrashStart, Ragdoll};
 use crate::grind::Moment;
 use crate::input::{Buttons, InputFrame};
-use crate::math::{PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, sin, smoothstep, sqrt};
+use crate::math::{
+    PI, Pcg32, Pose, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt,
+};
 use crate::ski::{Ski, SkiPreset, SkiShape, SolverTuning};
-use crate::skier::{Landed, Scene, Skier, SkierTuning};
+use crate::skier::{Landed, Scene, SkateTuning, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
@@ -146,6 +148,11 @@ pub struct PushTuning {
     /// has to slow down to before the next, m/s.
     pub last: f64,
     pub again: f64,
+    /// The same three with the legs pushing as well, where one can skate.
+    pub skating: [f64; 3],
+    /// The most a skier has to give on the way up a hill, W.
+    pub power: f64,
+    pub skate: SkateTuning,
 }
 
 impl Default for PushTuning {
@@ -158,6 +165,9 @@ impl Default for PushTuning {
             fastest: 10.0,
             last: 8.5,
             again: 7.0,
+            skating: [12.5, 11.5, 10.0],
+            power: 700.0,
+            skate: SkateTuning::default(),
         }
     }
 }
@@ -611,24 +621,55 @@ impl Sim {
             // Nothing to push against. The arms are for the flight.
             self.poling = None;
         }
+        let c = &s.control;
+        let sink = 0.5 * s.skis.iter().map(|k| k.report.depth_mid).sum::<f64>();
+        let edge = fabs(c.edge);
+        // The legs push as well where the snow bears a ski, nobody turns and the hill is
+        // neither so steep that it does the work nor too steep to climb like that.
+        let k = &t.skate;
+        let past = |[from, to]: [f64; 2], x: f64| 1.0 - smoothstep(from, to, x);
+        let slope = c.sense.heading.y;
+        let skates = past(k.deep, sink)
+            * past(k.down, -slope)
+            * past(k.up, slope)
+            * past(k.steep, 1.0 - c.sense.normal.y)
+            * past(k.edge, edge)
+            * past([0.2, 0.5], fabs(input.body()));
+        let [fastest, last, again] =
+            [0, 1, 2].map(|i| lerp([t.fastest, t.last, t.again][i], t.skating[i], skates));
         let wanted = input.go() > 0.5 || self.push_again;
-        self.outrun = speed > t.last || self.outrun && wanted && speed > t.again;
-        let able = !occupied && !self.outrun && self.air < 0.05 && input.slow() < 0.5;
+        self.outrun = speed > last || self.outrun && wanted && speed > again;
+        // Nobody reaches forward with both poles in the middle of a turn, or from one
+        // to the next.
+        let turning = fmax(edge / k.edge[1], fabs(c.turn) / 0.5) > 1.0 && speed > 3.0;
+        let able = !occupied && !self.outrun && !turning && self.air < 0.05 && input.slow() < 0.5;
+        // Out of a tuck one stands up before the poles go in.
+        let starts = wanted && able;
+        let upright = s.tuck < 0.05;
+        let mut skate = s.skate;
         if self.poling.is_none() {
-            self.push_again = false;
-            if wanted && able {
+            self.push_again &= starts && !upright;
+            if starts && upright {
+                self.push_again = false;
                 self.poling = Some(0.0);
                 self.snapshot.events.push(SimEvent::PolePush);
+                skate.begin();
             }
         }
-        self.skier.poling = self.poling.is_some();
+        skate.step(k, self.poling, skates, [t.stroke, t.every], speed, TICK);
+        self.skier.skate = skate;
+        self.skier.poling = self.poling.is_some() || starts;
         self.skier.poles = match self.poling {
             Some(at) if at < t.stroke && self.air < 0.05 => {
-                let fade = 1.0 - clamp(speed / t.fastest, 0.0, 1.0);
-                let sink = self.skier.skis.iter().map(|k| k.report.depth_mid);
-                let deep = clamp(0.5 * sink.sum::<f64>() / t.deep, 0.0, 1.0);
+                let fade = 1.0 - clamp(speed / fastest, 0.0, 1.0);
+                let deep = clamp(sink / t.deep, 0.0, 1.0);
                 let force = t.force[0] + (t.force[1] - t.force[0]) * deep;
-                let push = force * sin(PI * at / t.stroke) * sqrt(fade);
+                let shape = sin(PI * at / t.stroke);
+                let push = force * shape * sqrt(fade);
+                // Averaged over a whole stroke that is this share of the most.
+                let even = 2.0 / PI * t.stroke / t.every;
+                let climbs = fmin(push, t.power / (fmax(speed, 1.0) * even) * shape);
+                let push = lerp(push, climbs, smoothstep(0.0, 0.07, slope));
                 self.skier.control.sense.heading * push
             }
             _ => DVec3::ZERO,
