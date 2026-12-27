@@ -324,6 +324,7 @@ Draft 1 stored layered columns on a 2 m grid, which both reviewers put near
   (hollows fill, convex ground is scoured) and an override (groomed, bare
   rock). That is about 4 bytes × 640,000 nodes.
 - A query blends the four surrounding nodes, so snow never changes in a step.
+- The picture draws rock from about 62°, so what looks like rock is hard (2026-12-27).
 - Snow thins from 55° and is gone by 66°, which exposes rock (45 to 55° until vrennat
   found the mountains "too much rocky and bare", 2026-12-24).
 
@@ -572,7 +573,7 @@ option only for now". Scheme B was built and removed.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5). On a rail: a tap turns the skis to the next stance, held it spins them |
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
-| Right trigger | Go. Push with both poles to 8.5 m/s and again below 7 m/s when facing forward. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
+| Right trigger | Go. On firm, gentle snow skate with legs and poles to 11.5 m/s and again below 10. In deep snow, on steep ground or crouched only the poles push, to 8.5 m/s and again below 7. No stroke begins in a turn, and uphill a push has 700 W at most. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
 | D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it, to the side the left stick is held to. In the air: a safety grab (8.5) |
@@ -963,7 +964,8 @@ chosen separately in Gameplay. Boots and skis keep their real size.
 4. **Head:** look where the skier will be in about a second, within neck
    limits.
 5. **Arms and poles:** two-bone IK to hand targets. A pole plant fires just
-   before an edge change; the tip stays pinned to the snow while planted.
+   before an edge change, but not while going for speed; the tip stays pinned to
+   the snow while planted.
    Hands go forward in a tuck, wide in powder, and flail in proportion to how
    hard the controller is working.
 6. **Flight** (`character/flight.rs`; Playtest, 2026-12-24: being in the air looked
