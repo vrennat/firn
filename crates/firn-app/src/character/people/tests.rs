@@ -16,13 +16,7 @@ use glam::{DQuat, DVec3, Quat, Vec3, Vec4};
 use std::sync::LazyLock;
 
 fn made(look: &Look, detail: Detail) -> SkinMesh {
-    build(
-        look,
-        SkiPreset::AllMountain,
-        detail,
-        true,
-        &mut Closet::default(),
-    )
+    build(look, SkiPreset::AllMountain, detail, &mut Closet::default())
 }
 
 fn with(part: Part, style: usize) -> Look {
@@ -112,7 +106,7 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
             [42_000, 28_500, 14_000, 6_600]
         };
         for (detail, most) in Detail::ALL.into_iter().zip(most) {
-            let mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
+            let mesh = build(&look, SkiPreset::AllMountain, detail, &mut closet);
             let name = format!("{name} {detail:?}");
             let triangles = mesh.indices.len() / 3;
             if !(2_000..most).contains(&triangles) || triangles * 10 > before * 9 {
@@ -156,7 +150,7 @@ fn colours_and_patterns_need_no_new_pieces() {
         choice.dyes = [Dye(3), Dye(9), Dye(20)];
     }
     look.part_mut(Part::Skis).style = 3;
-    let shape = |l: &Look| Shape::new(l, SkiPreset::AllMountain, false);
+    let shape = |l: &Look| Shape::new(l, SkiPreset::AllMountain);
     assert_eq!(shape(&Look::default()), shape(&look));
     assert_ne!(shape(&with(Part::Gloves, 1)), shape(&look));
     assert_eq!(mesh, made(&look, Detail::Far));
@@ -174,12 +168,11 @@ fn a_closet_gives_what_would_be_made() {
         Look::default(),
     ];
     for look in looks {
-        let kept = build(&look, SkiPreset::Powder, Detail::Middle, false, &mut closet);
+        let kept = build(&look, SkiPreset::Powder, Detail::Middle, &mut closet);
         let new = build(
             &look,
             SkiPreset::Powder,
             Detail::Middle,
-            false,
             &mut Closet::default(),
         );
         assert_eq!(kept, new);
@@ -680,7 +673,7 @@ fn groomed_glide_keeps_both_ends_of_the_ski_connected() {
     };
     for preset in SkiPreset::ALL {
         let top = [Detail::Near, Detail::Close].map(|detail| {
-            let mesh = build(&look, preset, detail, true, &mut Closet::default());
+            let mesh = build(&look, preset, detail, &mut Closet::default());
             mesh.vertices
                 .into_iter()
                 .filter(|v| v.slot[0] == Slot::SkiTop as u8)
@@ -769,7 +762,7 @@ fn cuffs_and_sleeves_keep_their_order() {
                 body,
                 ..with(Part::Gloves, style)
             };
-            let mut mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
+            let mut mesh = build(&look, SkiPreset::AllMountain, detail, &mut closet);
             let at = |i: u32| Vec3::from_array(mesh.vertices[i as usize].position);
             let of = |t: &[u32; 3], slot: Slot| mesh.vertices[t[0] as usize].slot[0] == slot as u8;
             let faces = mesh.indices.as_chunks::<3>().0;

@@ -15,7 +15,7 @@ async function fit(msg) {
     });
     const { Outfit } = await moduleReady;
     if (latest !== msg.serial) return;
-    const outfit = new Outfit(msg.code, msg.ski, msg.plinth, msg.detail);
+    const outfit = new Outfit(msg.code, msg.ski, msg.detail);
     try {
       while (latest === msg.serial) {
         const until = performance.now() + 1;

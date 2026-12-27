@@ -612,6 +612,9 @@ impl Game {
                 override_marks,
                 replay_tiles,
             );
+            if let Some(room) = &mut self.session.wardrobe {
+                room.worn = self.renderer.skiers.worn();
+            }
             let marks = self.session.ride.take_replay_marks();
             if self.session.screen == Screen::Skiing {
                 self.session.record_live_marks(&marks);

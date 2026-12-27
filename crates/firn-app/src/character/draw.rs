@@ -5,14 +5,11 @@ use super::cloth::Blown;
 use super::look::Look;
 use super::people::{self, Closet, Detail, Sewing, Shape, Table};
 use crate::light::{Light, layout, stages, uniform};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::mesh::SkinMesh;
-use crate::mesh::{MAX_BONES, SkinPose, SkinVertex};
+use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
 use firn_sim::ski::SkiPreset;
 use glam::{DVec3, Mat4, Quat, Vec4};
-#[cfg(not(target_arch = "wasm32"))]
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
@@ -64,8 +61,13 @@ struct Mesh {
     count: u32,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Mesh {
+    fn draw(&self, p: &mut RenderPass) {
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
+        p.draw_indexed(0..self.count, 0, 0..1);
+    }
+
     fn new(d: &Device, mesh: &SkinMesh) -> Self {
         let upload = |contents, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
@@ -99,6 +101,7 @@ struct Place {
     detail: Detail,
     /// In the camera's view, and near enough for a shadow on the snow.
     seen: bool,
+    on_plinth: bool,
     casts: std::ops::Range<usize>,
 }
 
@@ -112,6 +115,8 @@ pub struct Skiers {
     layout: BindGroupLayout,
     empty: BindGroup,
     pipes: [RenderPipeline; 3],
+    // Stepping onto the block does not call for another outfit.
+    block: Mesh,
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
@@ -175,6 +180,7 @@ impl Skiers {
             empty: bind(d, &dummy, &[]),
             layout: own,
             pipes,
+            block: Mesh::new(d, &people::plinth::make(Detail::Close)),
             places: vec![],
             count: 0,
             worker: Default::default(),
@@ -184,12 +190,18 @@ impl Skiers {
         }
     }
 
+    /// The clothes in this frame, even when a different outfit is on order.
+    pub fn worn(&self) -> Option<Look> {
+        let first = self.places.get(..self.count)?.first()?;
+        first.made.map(|(_, look)| look)
+    }
+
     /// Begin fitting the player while the first hill loads.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start(&mut self, device: &Device, look: &Look, skis: SkiPreset) {
         let worker = native::Worker::new(device.clone());
         worker.request(Some(Order {
-            shape: Shape::new(look, skis, false),
+            shape: Shape::new(look, skis),
             detail: Detail::Near,
         }));
         self.worker = Some(worker);
@@ -251,16 +263,10 @@ impl Skiers {
                 SIMPLER.iter().filter(|&&d| far > d).count()
             };
             let detail = Detail::ALL[level];
-            let shape = Shape::new(&skier.look, skier.skis, skier.on_plinth);
+            place.on_plinth = skier.on_plinth;
+            let shape = Shape::new(&skier.look, skier.skis);
             let same = place.made.is_some_and(|(s, _)| s == shape);
             let fits = same && place.meshes[level].is_some();
-            // A block of snow must never follow its owner down the hill.
-            if place
-                .made
-                .is_some_and(|(s, _)| s.on_plinth != shape.on_plinth)
-            {
-                place.clear();
-            }
             if !fits && !ordered {
                 ordered = true;
                 let order = Some(Order { shape, detail });
@@ -268,13 +274,7 @@ impl Skiers {
                 let ready = match &self.worker {
                     Some(worker) => worker.request(order),
                     None => {
-                        let mesh = people::build(
-                            &skier.look,
-                            skier.skis,
-                            detail,
-                            skier.on_plinth,
-                            &mut self.stills,
-                        );
+                        let mesh = people::build(&skier.look, skier.skis, detail, &mut self.stills);
                         Some(Mesh::new(&g.device, &mesh))
                     }
                 };
@@ -359,9 +359,10 @@ impl Skiers {
                 continue;
             };
             p.set_bind_group(2, &place.group, &[]);
-            p.set_vertex_buffer(0, mesh.vertices.slice(..));
-            p.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
-            p.draw_indexed(0..mesh.count, 0, 0..1);
+            mesh.draw(p);
+            if place.on_plinth {
+                self.block.draw(p);
+            }
         }
     }
 }
@@ -377,6 +378,7 @@ impl Place {
             data,
             detail: Detail::Near,
             seen: false,
+            on_plinth: false,
             casts: 0..0,
         }
     }

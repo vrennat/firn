@@ -472,7 +472,7 @@ fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
             let mut count = 0;
             let mut made = |closet: &mut Closet| {
                 let start = std::time::Instant::now();
-                let mesh = people::build(look, Default::default(), detail, false, closet);
+                let mesh = people::build(look, Default::default(), detail, closet);
                 count = mesh.indices.len() / 3;
                 start.elapsed().as_secs_f32() * 1000.
             };

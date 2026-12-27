@@ -2,7 +2,7 @@
 
 use super::{
     Body, Coat, Detail, Form, KINDS, Look, OnceLock, PARTS, Part, Skeleton, SkiPreset, SkiShape,
-    Wearer, plinth,
+    Wearer,
 };
 use crate::mesh::{SkinMesh, SkinVertex};
 use std::collections::VecDeque;
@@ -14,7 +14,6 @@ pub(in crate::character) struct Shape {
     body: Body,
     styles: [u8; PARTS],
     skis: SkiPreset,
-    pub on_plinth: bool,
 }
 
 impl Shape {
@@ -29,7 +28,7 @@ impl Shape {
         look
     }
 
-    pub fn new(look: &Look, skis: SkiPreset, on_plinth: bool) -> Self {
+    pub fn new(look: &Look, skis: SkiPreset) -> Self {
         let look = look.sanitized().drawn();
         let mut styles = look.parts.map(|p| p.style);
         styles[Part::Skis as usize] = 0;
@@ -37,7 +36,6 @@ impl Shape {
             body: look.body,
             styles,
             skis,
-            on_plinth,
         }
     }
 }
@@ -115,9 +113,6 @@ impl Sewing {
     pub fn step(&mut self, closet: &mut Closet) -> bool {
         let piece = self.next;
         let Some(&(needs, make)) = KINDS.iter().flat_map(|k| k.pieces).nth(piece) else {
-            if self.shape.on_plinth {
-                self.mesh.add(&plinth::make(self.detail));
-            }
             return true;
         };
         let key = Key {
@@ -160,14 +155,8 @@ impl Sewing {
 
 /// Still pictures and tests wait for all the pieces.
 #[cfg(any(test, not(target_arch = "wasm32")))]
-pub fn build(
-    look: &Look,
-    skis: SkiPreset,
-    detail: Detail,
-    on_plinth: bool,
-    closet: &mut Closet,
-) -> SkinMesh {
-    let mut work = Sewing::new(Shape::new(look, skis, on_plinth), detail);
+pub fn build(look: &Look, skis: SkiPreset, detail: Detail, closet: &mut Closet) -> SkinMesh {
+    let mut work = Sewing::new(Shape::new(look, skis), detail);
     while !work.step(closet) {}
     work.mesh
 }

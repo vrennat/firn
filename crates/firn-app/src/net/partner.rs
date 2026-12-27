@@ -615,13 +615,7 @@ mod tests {
     }
 
     fn mesh(look: &Look, detail: Detail) -> SkinMesh {
-        people::build(
-            look,
-            SkiPreset::Carver,
-            detail,
-            false,
-            &mut Closet::default(),
-        )
+        people::build(look, SkiPreset::Carver, detail, &mut Closet::default())
     }
 
     /// Every corner of a mesh, moved as in skier.wgsl.

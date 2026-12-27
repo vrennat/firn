@@ -22,14 +22,11 @@ pub struct Outfit(Sewing, Look);
 #[wasm_bindgen]
 impl Outfit {
     #[wasm_bindgen(constructor)]
-    pub fn new(code: &str, skis: usize, plinth: bool, detail: usize) -> Result<Outfit, JsValue> {
+    pub fn new(code: &str, skis: usize, detail: usize) -> Result<Outfit, JsValue> {
         let look = Look::from_code(code).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let ski = SkiPreset::ALL.get(skis).ok_or("unknown ski")?;
         let detail = Detail::ALL.get(detail).ok_or("unknown detail")?;
-        Ok(Self(
-            Sewing::new(Shape::new(&look, *ski, plinth), *detail),
-            look,
-        ))
+        Ok(Self(Sewing::new(Shape::new(&look, *ski), *detail), look))
     }
 
     pub fn piece(&mut self) -> bool {
@@ -54,7 +51,7 @@ impl Outfit {
 // write into the game's memory, even on a close-up of a whole new outfit.
 #[wasm_bindgen(inline_js = "
 let worker, parts, serial = 0;
-export function fit(code, ski, plinth, detail) {
+export function fit(code, ski, detail) {
     if (!worker) {
         worker = new Worker('./worker.js', { type: 'module' });
         worker.onmessage = ({data}) => {
@@ -65,14 +62,14 @@ export function fit(code, ski, plinth, detail) {
         worker.onerror = e => globalThis.__firnOnError(e.message);
     }
     parts = undefined;
-    worker.postMessage({type:'fit', serial:++serial, code, ski, plinth, detail});
+    worker.postMessage({type:'fit', serial:++serial, code, ski, detail});
 }
 export function size(part) { return parts?.[part].length ?? 0; }
 export function chunk(part, start, end) { return parts[part].subarray(start, end); }
 export function release() { parts = undefined; }
 ")]
 extern "C" {
-    fn fit(code: &str, ski: usize, plinth: bool, detail: usize);
+    fn fit(code: &str, ski: usize, detail: usize);
     fn size(part: usize) -> usize;
     fn chunk(part: usize, start: usize, end: usize) -> Vec<u8>;
     fn release();
@@ -88,7 +85,7 @@ impl Worker {
     pub fn cancel(&mut self) {
         if self.wanted.take().is_some() {
             self.upload = None;
-            fit("", 0, false, 0);
+            fit("", 0, 0);
         }
     }
 
@@ -104,12 +101,7 @@ impl Worker {
         if self.wanted != wanted {
             self.wanted = wanted;
             self.upload = None;
-            fit(
-                &look.code(),
-                skis as usize,
-                order.shape.on_plinth,
-                order.detail as usize,
-            );
+            fit(&look.code(), skis as usize, order.detail as usize);
             return None;
         }
         let vertices = size(0);
