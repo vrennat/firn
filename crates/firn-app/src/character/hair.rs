@@ -55,12 +55,14 @@ impl Hair {
         let broad = skel.scale * (1. + 0.11 * skel.girth);
         let egg = DVec3::new(0.20 * broad, 0.165 * skel.scale, 0.185 * broad);
         let middle = chest.point(DVec3::NEG_Z * 0.035 * skel.scale);
+        let stream = (-wind.dot(forward) / 10.).clamp(0., 1.);
         let push = |p: DVec3| {
             let q = chest.q.conjugate() * (p - middle);
             let deep = (q / egg).length();
-            // Before the middle of it is the neck, so there only the way back is free.
-            let free = -0.12 + 1.2 * q.x.abs() / broad;
-            let way = q.with_z(q.z.min(free * broad));
+            // Before the middle of it is the neck, so there only the way back is free. The
+            // wind of a run takes hair from a shoulder to the middle of the back.
+            let free = -0.12 + 1.2 * q.x.abs() / broad * (1. - stream);
+            let way = DVec3::new(q.x * (1. - 0.3 * stream), q.y, q.z.min(free * broad));
             (deep < 1.).then(|| chest.q * (way / (way / egg).length().max(0.3) - q))
         };
         let mut previous = back * 0.45 + DVec3::NEG_Y * 0.89;
