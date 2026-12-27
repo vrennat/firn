@@ -45,9 +45,12 @@ impl<T: Tailor> Orders<T> {
         self.given_up.contains(&shape)
     }
 
-    /// The outfit, once it is there. Call it in every frame that needs one.
+    /// The outfit, once it is there. Call it in every frame that needs one. If the same
+    /// outfit is being made for another distance, that comes first: it can be worn as well,
+    /// and a camera that goes back and forth would begin again and again.
     pub fn ask(&mut self, order: Order, now: f64) -> Option<(Order, T::Made)> {
-        let Some((order, until, again)) = self.out.filter(|(out, ..)| *out == order) else {
+        let Some((order, until, again)) = self.out.filter(|(out, ..)| out.shape == order.shape)
+        else {
             self.begin(order, now, false);
             return None;
         };

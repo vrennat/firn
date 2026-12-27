@@ -200,6 +200,24 @@ mod tests {
         wait(|| orders.ask(last, now).is_some_and(|(made, _)| made == last));
     }
 
+    /// Neither a camera that goes back and forth between two distances nor the first one of
+    /// a run throws away what is nearly there.
+    #[test]
+    fn another_distance_waits_for_what_is_being_made() {
+        let mut orders = Orders::new(Worker::with(|mesh| Some(mesh.indices.len())));
+        let shape = Shape::new(&tall(8), FAULTY);
+        let at = |detail| Order { shape, detail };
+        orders.ask(at(Detail::Near), 0.);
+        let mut away = false;
+        wait(|| {
+            away = !away;
+            let detail = if away { Detail::Far } else { Detail::Close };
+            let made = orders.ask(at(detail), 0.);
+            assert!(made.is_none_or(|(order, _)| order == at(Detail::Near)));
+            made.is_some()
+        });
+    }
+
     fn live(first: &Look, skis: SkiPreset) -> (Gpu, Skiers) {
         let g = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut skiers = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).skiers;
