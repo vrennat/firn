@@ -59,6 +59,9 @@ pub struct SolverTuning {
     pub ski_give: f64,
     /// Cap on snow damping, N·s/m². More is still correct but slower to solve.
     pub most_damping: f64,
+    /// Fastest the snow pushes a ski out of itself, m/s. In 23 minutes of the player's
+    /// skiing it did so at up to 4, and at 9 once as an edge caught.
+    pub push_out: f64,
 }
 
 impl Default for SolverTuning {
@@ -75,6 +78,7 @@ impl Default for SolverTuning {
             ski_damping: 2.0e-4,
             ski_give: 3.0e7,
             most_damping: 4.0e2,
+            push_out: 5.0,
         }
     }
 }
@@ -1894,11 +1898,50 @@ fn attempt(
 
     // Positions come from the solve. Velocities come from the forces it found,
     // so what the snow is reported to do is exactly what it did.
+    let mut pushed = DVec3::new(acting[0], acting[1], acting[2]) / start.mass;
+    let mut spun = DVec3::new(acting[3], acting[4], acting[5]) / start.inertia;
+    // What the snow gave, and how fast the body moves the way it was pushed.
+    // Weighted so that half the square of each is an energy.
+    let mut push = [0.0; 6];
+    let (mut given, mut away, mut astray) = (0.0, 0.0, 0.0);
+    for i in 0..6 {
+        let held: f64 = (0..6)
+            .map(|j| load.stiffness[i][j] * (d[j] - free[j]))
+            .sum();
+        push[i] = (acting[i] - applied[i] + held) * dt;
+        given += push[i] * push[i] / mass[i];
+        let moved = free[i] + acting[i] / mass[i] * dt * dt;
+        away += push[i] * moved / dt;
+        astray = fmax(astray, fabs(d[i] - moved));
+    }
+    // The law of the snow gives the force at a depth, whoever pressed it there. A
+    // ski set down deep in hard ground would be out of it within the step, at
+    // hundreds of metres a second. It comes out slowly, and the snow forgets it.
+    let over = away - sqrt(given * start.mass) * tuning.push_out;
+    // Against such a load a place metres off can pass for an answer, so the forces
+    // decide. In play the two agree to 3 mm.
+    if over > 0.0 || astray > 1.0e-2 {
+        let share = if over > 0.0 {
+            fmin(over / given, 1.0)
+        } else {
+            0.0
+        };
+        pushed -= DVec3::new(push[0], push[1], push[2]) / start.mass * (share / dt);
+        spun -= DVec3::new(push[3], push[4], push[5]) / start.inertia * (share / dt);
+        for (i, a) in to_array(pushed, spun).into_iter().enumerate() {
+            d[i] = free[i] + a * dt * dt;
+        }
+        for ski in skis.iter_mut() {
+            ski.wrench = ski.wrench.map(|w| w * (1.0 - share));
+            ski.bend = ski.bend_start;
+            for st in &mut ski.stations {
+                (st.force, st.grip) = (0.0, 0.0);
+            }
+        }
+    }
     let moved = start.pose.q * DVec3::new(d[0], d[1], d[2]);
     let q = rotate(start.pose.q, DVec3::new(d[3], d[4], d[5]));
     body.pose = Pose::new(com + moved - q * start.centre, q);
-    let pushed = DVec3::new(acting[0], acting[1], acting[2]) / start.mass;
-    let spun = DVec3::new(acting[3], acting[4], acting[5]) / start.inertia;
     body.velocity = start.velocity + start.pose.q * pushed * dt;
     body.spin = start.spin + start.pose.q * spun * dt;
 

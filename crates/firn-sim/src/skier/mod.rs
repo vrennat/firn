@@ -231,12 +231,15 @@ impl Skier {
         let left = n.cross(forward);
         let edge = crate::math::asin(clamp(q.mul_vec3(DVec3::X).dot(n), -1.0, 1.0));
         let velocity = forward * speed;
+        // Over a hollow narrower than the skis are long, they rest on its edges.
         let origin = DVec3::new(x, ground.height, z);
+        let lift = fmax(crate::way::lodged(terrain, origin, heading) - 0.03, 0.0);
+        let origin = origin + DVec3::Y * lift;
         let half = 0.5 * self.tune.stance_width[0];
         for i in 0..2 {
             let side = if i == 0 { half } else { -half };
             let mut p = origin + left * side;
-            p.y = terrain.height(p.x, p.z);
+            p.y = terrain.height(p.x, p.z) + lift;
             let drop = self.skis[i].shape.edge_drop(edge * 1.2);
             // Edge a little past plumb, as the snow needs.
             let bite = DQuat::from_rotation_z(clamp(edge * 0.2, -0.1, 0.1));
