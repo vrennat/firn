@@ -523,9 +523,12 @@ impl Coat {
         let weight = |p: Vec3| {
             let (end, way) = self.cuff[usize::from(p.x < 0.)];
             let up = (end - p).dot(way);
-            if self.gloved && p.x.abs() > 0.40 && up < 0.13 {
+            if self.gloved && p.x.abs() > 0.40 && up < 0.14 {
                 // A long triangle would come through the cuff that goes over it.
                 return 9.;
+            }
+            if !self.gloved && p.x.abs() > 0.40 && up < 0.05 {
+                return 5.;
             }
             // The back lies under the pack.
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
@@ -1385,8 +1388,14 @@ fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
             mix(
                 r,
                 mix(0.038, 0.045, up / 0.10) * thick,
-                step(0.150, 0.105, up),
+                step(0.165, 0.120, up),
             )
+        });
+    } else {
+        // An open cuff is round and stiff: the heel of the hand moves in it.
+        tube.shape(|a, _, r| {
+            let up = long - a;
+            mix(r, r.max(0.0485 * thick), step(0.055, 0.025, up))
         });
     }
     tube

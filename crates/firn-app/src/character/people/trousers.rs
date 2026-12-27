@@ -140,6 +140,31 @@ pub fn bib_over(look: &Look) -> bool {
     look.part(Part::Trousers).style == BIB && look.part(Part::Jacket).style == coat::FLEECE
 }
 
+/// The outside of the coat, or of the bib where that lies over it.
+pub fn outside(w: &Wearer, p: Vec3) -> f32 {
+    let coat = w.coat().away(p);
+    if bibbed(w) {
+        coat.min((coat - BIB_OUT - 0.002).max(bib_beyond(p)))
+    } else {
+        coat
+    }
+}
+
+fn bibbed(w: &Wearer) -> bool {
+    w.style(Part::Trousers) == BIB && w.style(Part::Jacket) == coat::FLEECE
+}
+
+/// How far the bib lies over the fleece, m.
+const BIB_OUT: f32 = 0.012;
+
+/// Above the bib, or below where it goes on in the trousers.
+fn bib_beyond(p: Vec3) -> f32 {
+    let ahead = (p.z + 0.022) / p.x.hypot(p.z + 0.022).max(1e-3);
+    let high = if ahead > 0. { 1.355 } else { 1.300 };
+    let top = mix(1.215, high, step(0.30, 0.86, ahead.abs()));
+    (p.y - top).max(0.835 - p.y)
+}
+
 const TOP: f32 = 1.12;
 /// Where the trousers end under the jacket.
 const WAIST: f32 = 1.055;
@@ -415,7 +440,11 @@ fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
             // Inside there is less room to be wide.
             let [thigh, knee, hem] = cut.room;
             let room = curve(&[(0.2, hem), (0.55, knee), (0.80, thigh), (1.0, 0.)], y);
-            r * mix(1., thick, step(0.2, 0.45, y)) + room * mix(1., 0.4, (-si).max(0.))
+            // At the fork the thighs are full, however slim the leg: the gap between
+            // them closes to a point and is no square arch.
+            let fork = step(0.56, 0.74, y) * step(0.90, 0.82, y) * (-si).max(0.);
+            let own = r * mix(1., thick, step(0.2, 0.45, y)) + room * mix(1., 0.4, (-si).max(0.));
+            mix(own, own.max(r + room.max(0.)) + 0.009, fork)
         },
     )
     .domed();
@@ -538,7 +567,7 @@ fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
 /// The upper part of a bib and its braces, over the fleece. Any other jacket hides
 /// them.
 fn bib(w: &Wearer) -> Piece {
-    if w.style(Part::Trousers) != BIB || w.style(Part::Jacket) != coat::FLEECE {
+    if !bibbed(w) {
         return Piece::default();
     }
     let (form, coat, legs) = (w.form, w.coat(), Trousers::new(w));
@@ -551,14 +580,9 @@ fn bib(w: &Wearer) -> Piece {
     // It goes on where the trousers end, and swells over what is tucked in.
     let away = |p: Vec3| {
         let over = step(0.815, 0.912, p.y);
-        mix(legs.cloth(p) - 0.0015, coat.away(p) - 0.012, over)
+        mix(legs.cloth(p) - 0.0015, coat.away(p) - BIB_OUT, over)
     };
-    let beyond = |p: Vec3| {
-        let ahead = (p.z + 0.022) / p.x.hypot(p.z + 0.022).max(1e-3);
-        let high = if ahead > 0. { 1.355 } else { 1.300 };
-        let top = mix(1.215, high, step(0.30, 0.86, ahead.abs()));
-        (p.y - top).max(0.835 - p.y)
-    };
+    let beyond = bib_beyond;
     let x = lines(-0.26, 0.26, |_| gap);
     let y = lines(0.82, 1.38, |_| gap);
     let z = lines(-0.235, 0.215, |_| gap);

@@ -7,7 +7,7 @@ use super::field::{blend, block, bump, mix, noise, step};
 use super::material::{Material, Slot, Weave, shade};
 use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer};
+use super::{Detail, Kind, Style, Wearer, trousers};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
@@ -34,8 +34,11 @@ pub const KIND: Kind = Kind {
             like: 3,
         },
     ],
-    // All that the jacket needs, on which it lies.
-    pieces: &[(coat::NEEDS, make)],
+    // All that the jacket needs, on which it lies, and the bib that goes over one.
+    pieces: &[(
+        &[Part::Jacket, Part::Pack, Part::Gloves, Part::Trousers],
+        make,
+    )],
     paint,
 };
 
@@ -167,7 +170,9 @@ impl Cut {
                 // An arch, open below, on the outside only.
                 let arch = flat(-0.10, half.x - 0.034, half.y + 0.055, 0.075);
                 let shown = q.z < 0. && foot < 0.;
-                c.trim = if shown { arch } else { 0.2 };
+                // Where it ends it keeps its sign, or a line would be drawn there.
+                let none = 0.2_f32.copysign(arch);
+                c.trim = if shown { arch } else { none };
                 c.second = foot;
                 c.seam = foot;
                 if self.on == On::Airbag {
@@ -175,7 +180,7 @@ impl Cut {
                     let flap = q.y - 0.60 * half.y + 0.25 * q.x.abs();
                     c.second = foot.max(flap);
                     c.seam = seams(&[foot, flap]);
-                    c.trim = if flap < 0. { c.trim } else { 0.2 };
+                    c.trim = if flap < 0. { c.trim } else { none };
                 }
             }
             On::Lid => {
@@ -194,10 +199,14 @@ impl Cut {
 }
 
 /// The belt keeps the foot of the pack on the small of the back and the straps
-/// its top between the shoulders. The rest is the swing of the load.
+/// its top between the shoulders. The rest is the swing of the load, which would
+/// lift the foot off a bent back.
 fn carried(form: &Form, p: Vec3) -> Hold {
     let back = form.trunk_hold(Vec3::new(0., p.y.clamp(1.13, 1.42), -0.17));
-    back.mix(Hold::one(Bone::Pack), 0.25)
+    back.mix(
+        Hold::one(Bone::Pack),
+        mix(0.05, 0.25, step(1.08, 1.34, p.y)),
+    )
 }
 
 fn make(w: &Wearer) -> Piece {
@@ -241,7 +250,7 @@ fn make(w: &Wearer) -> Piece {
             c
         },
     );
-    let away = |p: Vec3| coat.away(p);
+    let away = |p: Vec3| trousers::outside(w, p);
     let near = w.detail.small();
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
         let mut c = Corner::new(p, n, slot, coat::hold(form, p));
