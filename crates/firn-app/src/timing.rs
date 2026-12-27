@@ -58,6 +58,9 @@ pub struct Timer {
     // A browser goes by late frames alone, whatever its clock says.
     #[cfg(not(target_arch = "wasm32"))]
     silence: Silence,
+    /// Passes the log already told of that came back without a clock.
+    #[cfg(not(target_arch = "wasm32"))]
+    named: u32,
 }
 
 /// How long the clock has said nothing.
@@ -68,6 +71,8 @@ struct Silence {
     /// Seconds of drawing since the clock spoke, and how many make up the next try.
     past: f64,
     next: f64,
+    /// Tries since it spoke.
+    tries: u32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -77,6 +82,7 @@ impl Silence {
             last: now,
             past: 0.,
             next: SILENT[0],
+            tries: 0,
         }
     }
     /// Takes a frame handed over `now`. Returns whether it is time to start the clock again.
@@ -92,6 +98,7 @@ impl Silence {
         let due = self.past >= self.next;
         if due {
             self.next = self.past + self.past.clamp(SILENT[0], SILENT[1]);
+            self.tries += 1;
         }
         due
     }
@@ -114,22 +121,40 @@ struct Told {
     spoke: bool,
     passes: Option<[f32; N]>,
     /// Passes that came back without a clock the last time.
+    #[cfg(not(target_arch = "wasm32"))]
     dumb: u32,
     reading: bool,
+}
+
+/// Whether the clock of a pass came back.
+fn there(from: u64, to: u64) -> bool {
+    from != 0 && from <= to && to != u64::MAX
+}
+
+/// The passes of either frame that came back without one.
+#[cfg(not(target_arch = "wasm32"))]
+fn dumb(clocks: &Clocks, active: [u32; 2]) -> u32 {
+    let lost = |frame: usize, i: usize| {
+        let [from, to] = [0, 1].map(|end| clocks[frame][2 * i + end]);
+        active[frame] & (1 << i) != 0 && !there(from, to)
+    };
+    let all = (0..N).filter(|&i| lost(0, i) || lost(1, i));
+    all.fold(0, |all, i| all | 1 << i)
 }
 
 /// What the later of two frames added to the work of the chip, in ticks of its clock, and
 /// each of its passes, if its clock was there. None if nothing can be told at all.
 ///
-/// A pass can come back without its clock: once in a while any of them, and on an M2 Max
-/// every pass that only wipes its picture. The passes after it had to wait for it, so the
-/// frame is as long as without it. Only behind the last one is nothing left to tell when
-/// it was done: that one counts for as much as it does as a rule, its `usual`.
+/// A pass can come back without its clock. The one that throws the snow does so on an M4
+/// Pro whenever no snow is in the air, and on an M2 Max a pass that only wipes its picture
+/// seems to. The passes after it had to wait for it, so the frame is as long as without
+/// it. Only behind the last one is nothing left to tell when it was done: that one counts
+/// for as much as it does as a rule, its `usual`.
 fn work(clocks: &Clocks, active: [u32; 2], usual: Option<u64>) -> Option<(u64, [Option<u64>; N])> {
     let pairs = |frame: usize| {
         let on = (0..N).filter(move |i| active[frame] & (1 << i) != 0);
         on.map(move |i| (i, clocks[frame][2 * i], clocks[frame][2 * i + 1]))
-            .filter(|&(_, from, to)| from != 0 && from <= to && to != u64::MAX)
+            .filter(|&(_, from, to)| there(from, to))
     };
     // What comes on top of the last clock of a frame.
     let rest = |frame: usize| {
@@ -157,6 +182,13 @@ fn work(clocks: &Clocks, active: [u32; 2], usual: Option<u64>) -> Option<(u64, [
         at = at.max(to);
     }
     Some((whole, own))
+}
+
+/// The names of a set of passes as the log writes them.
+#[cfg(not(target_arch = "wasm32"))]
+fn names(passes: u32) -> String {
+    let on = (0..N).filter(|i| passes & (1 << i) != 0);
+    on.map(|i| NAMES[i].replace(' ', "_") + ",").collect()
 }
 
 impl Timer {
@@ -188,6 +220,8 @@ impl Timer {
             told: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             silence: Silence::new(crate::shell::now()),
+            #[cfg(not(target_arch = "wasm32"))]
+            named: 0,
         })
     }
     pub fn writes(&self, slot: u32) -> Option<RenderPassTimestampWrites<'_>> {
@@ -243,25 +277,38 @@ impl Timer {
             // Another thread that saves a picture may tell of the second frame first.
             self.resolve_ready(g);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let new = self.told.lock().unwrap().dumb & !self.named;
+            if new != 0 {
+                crate::logbook::no_clock(&names(new));
+                self.named |= new;
+            }
+        }
     }
     /// Whatever keeps the clock from telling, a new one does not have it. What the old one
     /// still says goes nowhere.
     #[cfg(not(target_arch = "wasm32"))]
     fn start_again(&mut self, g: &Gpu) {
-        if self.silence.next <= 2. * SILENT[0] {
+        // Once for every silence, however often it is tried again.
+        if self.silence.tries == 1 {
             let told = self.told.lock().unwrap();
-            let without: Vec<_> = (0..N).filter(|i| told.dumb & (1 << i) != 0).collect();
-            let without: Vec<_> = without.into_iter().map(|i| NAMES[i]).collect();
-            log::warn!(
-                "the clock of the graphics chip is silent: step {}, on its way {}, without a clock {without:?}",
+            let said = format!(
+                "gpu_clock_silent step={} reading={} without={}",
                 self.frame,
-                told.reading
+                told.reading,
+                names(told.dumb)
             );
-            crate::logbook::error("gpu_clock_silent");
+            log::warn!("{said}");
+            crate::logbook::error(&said);
         }
         let silence = std::mem::replace(&mut self.silence, Silence::new(0.));
         if let Some(new) = Self::new(&g.device) {
-            *self = Self { silence, ..new };
+            *self = Self {
+                silence,
+                named: self.named,
+                ..new
+            };
         }
     }
     /// Reads back what the chip is done with, be it only one frame.
@@ -285,7 +332,10 @@ impl Timer {
             if let Ok(view) = read.get_mapped_range(..) {
                 let clocks: &[Clocks] = bytemuck::cast_slice(&view);
                 let told = &mut *told;
-                told.dumb = 0;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    told.dumb = dumb(&clocks[0], active);
+                }
                 if let Some((frame, passes)) = work(&clocks[0], active, usual) {
                     told.frame = Some(frame as f32 * ms);
                     told.fresh = true;
@@ -297,13 +347,10 @@ impl Timer {
                     told.passes = Some(std::array::from_fn(|i| {
                         let last = last.map(|last| last[i]);
                         let Some(now) = passes[i].map(|now| now as f32 * ms) else {
-                            told.dumb |= 1 << i;
                             return last.unwrap_or(0.);
                         };
                         last.map_or(now, |last| now * 0.18 + last * 0.82)
                     }));
-                } else {
-                    told.dumb = active[usize::from(active[1] != 0)];
                 }
             }
             read.unmap();
@@ -363,8 +410,9 @@ mod tests {
         assert_eq!(one, Some((600, 400, 200)));
     }
 
-    /// On an M2 Max the shade had no clock once it was only wiped. That silenced
-    /// the whole measurement for minutes, and the picture stayed at half size.
+    /// One pass without a clock silenced the whole measurement for minutes, and the picture
+    /// stayed at half size. On the player's M2 Max that was, as it seems, the shade once it was
+    /// only wiped.
     #[test]
     fn a_pass_without_a_clock_does_not_cost_the_frame() {
         let all = (1 << 3) | (1 << 5) | (1 << LAST);
@@ -381,6 +429,8 @@ mod tests {
             let mut clocks = clocks;
             clocks[1][10] = bad;
             let (frame, passes) = work(&clocks, [all, all], None).unwrap();
+            assert_eq!(dumb(&clocks, [all, all]), 1 << 5);
+            assert_eq!(dumb(&clocks, [all, all & !(1 << 5)]), 0);
             // The 10 ticks before its second pass began are lost.
             assert_eq!((frame, passes[5], passes[3]), (590, None, Some(390)));
             // Nothing after the last pass tells when it was done.
@@ -406,6 +456,7 @@ mod tests {
             now += 1. / 120.;
             if silence.frame(now, false) {
                 tries.push(silence.past);
+                assert_eq!(silence.tries as usize, tries.len(), "the first is logged");
             }
             assert_eq!(silence.long(), silence.past >= 0.5);
         }
@@ -414,7 +465,7 @@ mod tests {
             "{tries:?}"
         );
         silence.frame(now, true);
-        assert!(!silence.long());
+        assert!(!silence.long() && silence.tries == 0);
     }
 
     /// Every way it was ever thought to stop.

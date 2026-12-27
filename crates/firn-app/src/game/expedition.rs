@@ -643,7 +643,6 @@ impl GameSession {
             .unwrap()
             .spawn(self.ride.hill.world().unwrap(), line);
         let setup = Setup::in_weather(ski, &weather);
-        self.skier_tune.size = self.settings.skier_size;
         self.ride.reset_sim(
             spawn,
             setup,

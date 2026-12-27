@@ -2,7 +2,7 @@
 // comes from and `examples/heights.rs` draws `stormglass.heights`.
 (
     name: "Stormglass",
-    about: "Two icy ravines under a bare dome: steep headwalls, linked chutes, glacial hips and deep forest",
+    about: "Two icy ravines under a bare dome: steep headwalls, a stepped ridge between them and deep forest",
     credit: "Shaped from Mount Washington, New Hampshire. Elevation data: U.S. Geological Survey, 3D Elevation Program",
     kind: Mountain,
     size: 3200,
@@ -35,10 +35,12 @@
         ),
         (
             name: "High Pressure",
-            note: "The ridge between the ravines, with a drop on either hand",
+            note: "Three shelves down the ridge between the ravines. Fly off each edge, or roll over it on the left",
             at: (1522,1140),
-            line: [(1536,1250),(1560,1370),(1520,1540),(1450,1700),(1500,1880),(1620,2020),(1600,2200),(1690,2380),(1660,2560),(1720,2720),(1680,2840)],
-            run: Some((width:32,bank:3,mouth:Some((46,9,440)),even:32,clear:Some(38),pitch:Some((8,34)))),
+            // The shelves are those of the ridge: one cut into the slope above the headwall,
+            // one at the foot of that and a long one that ends at the edge of the creek's terrace.
+            line: [(1538,1250),(1552,1350),(1535,1470),(1520,1552),(1462,1700),(1500,1880),(1612,2020),(1600,2200),(1628,2310),(1640,2385),(1668,2560),(1720,2720),(1680,2840)],
+            run: Some((width:26,bank:1.6,mouth:Some((44,6,300)),even:14,clear:Some(36),pitch:Some((8,38)))),
         ),
         (
             name: "Splinter",
@@ -80,14 +82,23 @@
         (line:2,at:1778,side:17,width:6,height:2.8,ramp:22,lip:Drop),
         (line:2,at:1918,side:-17,width:6,height:1.6,ramp:15,lip:Hip),
         (line:3,at:140,side:-17,width:6,height:3.5,ramp:24,lip:Drop),
-        (line:3,at:370,side:17,width:7,height:4.2,ramp:26,lip:Drop),
-        (line:3,at:630,side:-17,width:6,height:1.9,ramp:17,lip:Boot),
-        (line:3,at:1040,side:17,width:6,height:1.7,ramp:16,lip:Hip),
+        // The edges of the three shelves are wide, and lower on the left.
+        (line:3,at:362,side:-5,width:17,height:4.2,ramp:30,lip:Drop),
+        (line:3,at:903,side:-4,width:18,height:3.2,ramp:34,lip:Drop),
+        (line:3,at:1110,side:17,width:6,height:1.7,ramp:16,lip:Hip),
+        (line:3,at:1283,side:-5,width:19,height:4.0,ramp:38,lip:Drop),
         (line:4,at:330,side:15,width:6,height:3.5,ramp:24,lip:Drop),
         (line:4,at:760,side:-15,width:6,height:1.8,ramp:16,lip:Hip),
         (line:4,at:1190,side:-15,width:6,height:1.8,ramp:16,lip:Boot),
         (line:4,at:1470,side:15,width:6,height:3.5,ramp:24,lip:Drop),
         (line:4,at:1605,side:-15,width:6,height:1.7,ramp:16,lip:Hip),
+    ],
+    // Wind has filled the shelves of High Pressure and scoured the benches below them.
+    stamps: [
+        Flatten(1537,1452,115,62,0.75),
+        Raise(1536,1482,100,34,3),
+        Lower(1614,2045,95,50,3),
+        Raise(1622,2325,95,60,4),
     ],
     // What stands on it: ice on the headwalls, a hut under rime, bent little trees.
     scenery: (
@@ -131,6 +142,21 @@
             // High Pressure: a cross where the ridge breaks over.
             (what:Cross,at:By(3,30,-48),size:1.4),
             (what:Sign,at:By(3,24,50)),
+            // Rock where the wind keeps the edges of the shelves bare, then old pines.
+            (what:Crag,at:By(3,352,31),size:8,turn:70),
+            (what:Fin,at:By(3,362,41),size:11,turn:70),
+            (what:Crag,at:By(3,356,-41),size:9,turn:20),
+            (what:Icefall,at:By(3,384,46),size:12,turn:4),
+            (what:Crag,at:By(3,512,45),size:11,turn:-30),
+            (what:Crag,at:By(3,548,-43),size:8,turn:60),
+            (what:Crag,at:By(3,900,32),size:8,turn:15),
+            (what:Crag,at:By(3,906,-41),size:7,turn:-40),
+            (what:OldPine,at:By(3,893,-40),size:17),
+            (what:OldPine,at:By(3,1268,38),size:18),
+            (what:OldPine,at:By(3,1290,-42),size:16),
+            (what:Crag,at:By(3,1278,32),size:8,turn:-20),
+            (what:Crag,at:By(3,1284,-42),size:8,turn:50),
+            (what:Icefall,at:By(3,1304,45),size:11,turn:3),
             (what:Barn,at:By(3,1500,44),turn:90),
             // Splinter: needles at the start, ice where it is narrowest.
             (what:Needle,at:By(4,46,48),size:18),
@@ -158,7 +184,7 @@
             Rib(By(1,920,40),105,10,3.6,-10),
             Rib(By(2,420,38),110,11,4.2,-8),
             Rib(By(2,880,-36),95,9,3.6,10),
-            Rib(By(3,480,-38),95,9,3.8,12),
+            Rib(By(3,680,-39),95,9,3.8,12),
             Rib(By(4,340,36),95,9,3.8,-10),
             Rib(By(4,720,-36),100,10,4.0,8),
             Rib(By(4,1080,34),90,9,3.4,-6),

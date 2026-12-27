@@ -363,7 +363,10 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
 
 #[test]
 fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
+    use firn_sim::skier::SkierSize;
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    // As in runs from before everybody weighed the same.
+    game.skier_tune.size = SkierSize::Heavy;
     for (_, k) in &mut game.snow_tune.stiffness {
         *k *= 0.6;
     }
@@ -380,8 +383,11 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     let end = game.ride.snapshot().clone();
     let tape = game.ride.stop_recording().unwrap();
     game.snow_tune = SnowTuning::default();
+    game.skier_tune.size = SkierSize::Standard;
     game.apply_command(UiCommand::DropTestHill);
     game.start_playback(tape).unwrap();
+    let mass = game.ride.sim().unwrap().skier.mass();
+    assert!((mass - 102.).abs() < 1e-9);
     while game.ride.is_playing_back() {
         game.step_frame(
             0.05,
@@ -392,6 +398,36 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     }
     assert_eq!(end.pelvis, game.ride.snapshot().pelvis);
     assert_eq!(&end, game.ride.snapshot());
+    // The next drop is at the common weight again.
+    assert_eq!(game.skier_tune.size, SkierSize::Standard);
+}
+
+/// A replay that starts over or goes back hands the camera an earlier moment.
+#[test]
+fn every_view_takes_a_replay_that_goes_back() {
+    let mut game = on_the_test_hill();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..80 {
+        game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, Default::default());
+    }
+    game.enter_replay();
+    for view in CameraPreset::ALL {
+        press(&mut game, |a| a.replay_view = true);
+        for frame in 0..110 {
+            let was = game.last_snapshot.time;
+            let actions = MenuActions {
+                left: frame == 30,
+                ..Default::default()
+            };
+            game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, actions);
+            let v = game.view();
+            assert!(
+                v.eye.is_finite() && v.direction.is_normalized() && v.fov.is_finite(),
+                "{view:?} from {was} to {}: {v:?}",
+                game.last_snapshot.time
+            );
+        }
+    }
 }
 
 #[test]
@@ -587,9 +623,8 @@ fn every_drop_has_its_own_squalls_and_keeps_them() {
     }
 }
 #[test]
-fn gear_access_and_size_follow_the_next_drop() {
+fn gear_access_follows_the_next_drop() {
     use crate::progression::Mode;
-    use firn_sim::skier::SkierSize;
     let mut game = on_the_test_hill();
     game.settings.progress.mode = Mode::Earn;
     game.overview_tab = OverviewTab::GearAndLight;
@@ -616,12 +651,8 @@ fn gear_access_and_size_follow_the_next_drop() {
         },
     );
     assert_eq!(game.settings.ski, SkiPreset::Float);
-    game.settings.skier_size = SkierSize::Heavy;
     game.begin_drop_in();
     let sim = game.ride.sim().unwrap();
     assert_eq!(sim.setup.ski, SkiPreset::Float);
-    assert!((sim.skier.mass() - 102.).abs() < 1e-9);
-    game.settings.skier_size = SkierSize::Light;
-    game.drop_in_sync().unwrap();
-    assert!((game.ride.sim().unwrap().skier.mass() - 72.).abs() < 1e-9);
+    assert!((sim.skier.mass() - 87.).abs() < 1e-9);
 }

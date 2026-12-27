@@ -69,8 +69,10 @@ pub struct Take {
     pub dof: [f32; 2],
     /// See `lens.wgsl`.
     pub lens: glam::Vec4,
-    /// Share of the time between two frames that the shutter is open.
+    /// How long the shutter is open, in times from one frame to the next.
     pub shutter: f32,
+    /// See [`crate::camera::Shot::smear`].
+    pub smear: [f32; 3],
     /// Brighter or darker than the light meter says, in stops.
     pub stops: f32,
     /// Snow on the glass, 0 to 1.
@@ -286,7 +288,7 @@ impl Post {
                 take.shutter,
                 // Faint: the ring it draws over the snow is in the way of the line.
                 if c.night { 0. } else { c.flare * 0.3 },
-                0.,
+                take.smear[2],
                 take.sun.x,
                 take.sun.y,
                 take.sun.z,
@@ -301,8 +303,8 @@ impl Post {
             bytemuck::cast_slice(&[
                 take.dof[0],
                 take.dof[1],
-                0.,
-                0.,
+                take.smear[0],
+                take.smear[1],
                 take.lens.x,
                 take.lens.y,
                 take.lens.z,
@@ -442,11 +444,13 @@ impl Effects {
         if blank.is_some() && self.blank == blank {
             return;
         }
-        self.blank = blank;
+        let clock = timer.and_then(|t| t.writes(5));
+        // An M2 Max seems to have no clock for a pass that only wipes. The log tells, so
+        // wipe until the clock had a look at it.
+        self.blank = blank.filter(|_| timer.is_none() || clock.is_some());
         let z = self.cached_z.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
-            // An M2 Max has no clock for a pass that only wipes.
-            timestamp_writes: timer.filter(|_| wanted).and_then(|t| t.writes(5)),
+            timestamp_writes: clock,
             // No shade and no shafts.
             color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::RED))],
             ..Default::default()
@@ -534,6 +538,7 @@ mod tests {
             dof: [0.; 2],
             lens: glam::Vec4::ZERO,
             shutter: 0.,
+            smear: [0., 1., 0.],
             stops: 0.,
             glass: 0.,
             optics: 0.,

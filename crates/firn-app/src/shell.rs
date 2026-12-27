@@ -123,8 +123,8 @@ impl Game {
             cfg.present_mode = no_vsync_mode;
         }
         surface.configure(&gpu.device, &cfg);
-        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut renderer = Renderer::new(&gpu, cfg.format);
+        renderer.in_play();
         // The size of the picture goes by what the graphics chip needs for it.
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1327,7 +1327,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let (hill, _, spray) = session.ride.snow();
         renderer
             .particles
-            .emit(&gpu.queue, hill, spray, session.last_snapshot.time);
+            .emit(&gpu.queue, &**hill, spray, session.last_snapshot.time);
     };
 
     if overview_only {

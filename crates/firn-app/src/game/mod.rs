@@ -365,7 +365,7 @@ pub struct GameSession {
     loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
     attract: AttractPilot,
-    cached_world: Option<World>,
+    cached_world: Option<loader::Loaded>,
     ui_sounds: Vec<UiSound>,
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
@@ -403,10 +403,7 @@ impl GameSession {
     fn with_test_hill(settings: UserSettings) -> Self {
         let weather_presets = weather_presets();
         let snow_tune = SnowTuning::default();
-        let skier_tune = SkierTuning {
-            size: settings.skier_size,
-            ..Default::default()
-        };
+        let skier_tune = SkierTuning::default();
         let replay_cfg =
             ReplayConfig::from_ron(crate::replay::DEFAULT_REPLAY_RON).unwrap_or_default();
 

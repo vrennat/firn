@@ -1,9 +1,33 @@
 //! Follow changes in ski contact without attaching the horizon to ski vibration.
-use super::{DVec3, SkierMode, Snapshot, smoothstep};
+use super::{DVec2, DVec3, DampedSpring1, SkierMode, Snapshot, smoothstep};
+use serde::{Deserialize, Serialize};
+
+/// How the views answer speed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pace {
+    /// At this speed, m/s, half of what they do at full speed shows. A higher `steep`
+    /// gathers more of the change around it. There is no speed where it stops.
+    pub half: f64,
+    pub steep: f64,
+    /// How fast they follow a skier who gets faster and one who gets slower, per second.
+    /// Slow to come back, they do not pump from turn to turn.
+    pub follow: [f64; 2],
+    /// The field of view never changes faster than this, degrees a second.
+    pub zoom: f64,
+}
+
+impl Pace {
+    /// How much of it a speed shows, 0 to 1.
+    pub fn share(&self, speed: f64) -> f64 {
+        let v = (speed.max(0.) / self.half).powf(self.steep);
+        v / (1. + v)
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Response {
-    pub wide: f64,
+    /// How much of the view at full speed shows, 0 to 1.
+    pub fast: DampedSpring1,
     pub lean: f64,
     velocity: DVec3,
     load: f64,
@@ -11,17 +35,20 @@ pub(super) struct Response {
     pub compression: f64,
     rate: f64,
     chatter: f64,
+    /// How the snow pushes the skier, to the right and up, as a light pole passes it on
+    /// to the camera at its end, m/s2.
+    pub give: [DampedSpring1; 2],
 }
 
 impl Response {
-    pub fn update(&mut self, s: &Snapshot, dt: f64, cut: bool) {
+    pub fn update(&mut self, pace: &Pace, s: &Snapshot, dt: f64, cut: bool) {
         let speed = s.velocity.length();
-        let wide = (speed / 32.).min(1.);
+        let fast = pace.share(speed);
         let load = s.skis[0].load + s.skis[1].load;
         let lean = s.control.edge_target;
         if cut {
             *self = Self {
-                wide,
+                fast: DampedSpring1::new(fast),
                 lean,
                 load,
                 velocity: s.velocity,
@@ -30,18 +57,26 @@ impl Response {
             return;
         }
         let follow = |rate: f64| 1. - (-rate * dt).exp();
-        self.wide += (wide - self.wide) * follow(2.5);
+        let pace = pace.follow[usize::from(fast < self.fast.pos)];
+        self.fast.step(fast, pace, 1., dt);
         // Bank with the actual curve. An edge set during a skid can point
         // across the run long before the skier changes direction.
         let right = s.velocity.cross(DVec3::Y).normalize_or_zero();
         let dv = s.velocity - self.velocity;
         self.velocity = s.velocity;
-        let bank = if dt > 0. && dv.length() < 6. && s.mode == SkierMode::Skiing {
-            (dv.dot(right) / (10. * dt)).clamp(-1., 1.) * smoothstep(1., 7., speed)
-        } else {
-            0.
-        };
+        let (mut bank, mut push) = (0., DVec2::ZERO);
+        if dt > 0. && dv.length() < 6. && s.mode == SkierMode::Skiing {
+            bank = (dv.dot(right) / (10. * dt)).clamp(-1., 1.) * smoothstep(1., 7., speed);
+            let way = s.velocity.normalize_or_zero();
+            let across = (dv - way * dv.dot(way)) / dt;
+            push = DVec2::new(across.dot(right), across.y).clamp_length_max(8.);
+        }
         self.lean += (0.32 * lean + 0.68 * bank - self.lean) * follow(6.);
+        // The pole swings 1.4 times a second and is still after about one swing. Slower than
+        // the bumps, it follows the rolls and dips of the snow and not every ripple.
+        for (give, push) in self.give.iter_mut().zip(push.to_array()) {
+            give.step(push, 8.6, 0.58, dt);
+        }
 
         // Exact damped spring step. Peak travel about 65 ms after contact,
         // then a small rebound, independent of display refresh rate.
@@ -82,6 +117,14 @@ impl Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PACE: Pace = Pace {
+        half: 19.,
+        steep: 3.,
+        follow: [2.; 2],
+        zoom: 12.,
+    };
+
     #[test]
     fn the_mount_compresses_then_recovers_at_any_refresh_rate() {
         let s = Snapshot::default();
@@ -92,7 +135,7 @@ mod tests {
             let mut peak = 0_f64;
             let mut rebound = 0_f64;
             for i in 1..=hz {
-                r.update(&s, 1. / f64::from(hz), false);
+                r.update(&PACE, &s, 1. / f64::from(hz), false);
                 peak = peak.max(r.compression);
                 rebound = rebound.min(r.compression);
                 if i == hz / 15 {
@@ -104,8 +147,8 @@ mod tests {
             assert!((-0.13..-0.08).contains(&rebound));
             assert!(r.compression.abs() < 0.001);
             r.land(1.);
-            r.update(&s, 0.04, false);
-            r.update(&s, 0., true);
+            r.update(&PACE, &s, 0.04, false);
+            r.update(&PACE, &s, 0., true);
             assert_eq!((r.compression, r.rate), (0., 0.));
         }
     }
@@ -117,10 +160,10 @@ mod tests {
             let mut s = Snapshot::default();
             s.control.edge_target = 1.;
             s.velocity.z = 15.;
-            r.update(&s, 0., true);
+            r.update(&PACE, &s, 0., true);
             for _ in 0..60 {
                 s.velocity.x -= side * 0.15;
-                r.update(&s, 1. / 60., false);
+                r.update(&PACE, &s, 1. / 60., false);
             }
             r.lean
         };
@@ -140,20 +183,20 @@ mod tests {
         s.skis[0].slip_speed = 4.;
         s.skis[0].hardness = 1.;
         let mut r = Response::default();
-        r.update(&s, 0., true);
+        r.update(&PACE, &s, 0., true);
         for _ in 0..60 {
-            r.update(&s, 1. / 60., false);
+            r.update(&PACE, &s, 1. / 60., false);
         }
         assert!(r.chatter > 0.5 && r.chatter <= 1.);
         s.skis[0].hardness = 0.;
         for _ in 0..60 {
-            r.update(&s, 1. / 60., false);
+            r.update(&PACE, &s, 1. / 60., false);
         }
         assert!(r.chatter < 0.001);
         s.velocity.z = 0.;
-        r.update(&s, 1. / 60., false);
-        assert!(r.wide > 0.4);
-        r.update(&s, 0., true);
-        assert_eq!((r.wide, r.chatter), (0., 0.));
+        r.update(&PACE, &s, 1. / 60., false);
+        assert!(r.fast.pos > 0.4);
+        r.update(&PACE, &s, 0., true);
+        assert_eq!((r.fast.pos, r.chatter), (0., 0.));
     }
 }

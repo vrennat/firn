@@ -3,7 +3,9 @@
 //! shape has a mesh of its own, fine where it bends, and the ground passes below.
 use crate::{
     camera::View,
+    groundwork::each,
     render::{pipeline_culled, shader},
+    ride::Hill,
 };
 use bytemuck::{Pod, Zeroable};
 use firn_sim::{
@@ -37,6 +39,30 @@ pub enum Pass {
     Seen,
 }
 
+/// A wall ready for the chip.
+pub struct Woven {
+    points: Vec<Point>,
+    index: Vec<u32>,
+    middle: DVec2,
+    reach: f64,
+}
+
+/// All walls of a hill.
+pub fn woven(hill: &Hill, sun: Vec3) -> Vec<Woven> {
+    let shapes = hill.shapes().map_or(&[][..], |s| &s.list);
+    let wall = |s: &Shape| {
+        let (points, index) = weave(hill, s, &net(s), sun.as_dvec3());
+        let ((x, z), reach) = s.circle();
+        Woven {
+            points,
+            index,
+            middle: DVec2::new(x, z),
+            reach,
+        }
+    };
+    shapes.iter().map(wall).collect()
+}
+
 struct Mesh {
     points: Buffer,
     index: Buffer,
@@ -50,7 +76,6 @@ pub struct Pipes {
     sun: RenderPipeline,
     depth: RenderPipeline,
     colour: RenderPipeline,
-    ground: Option<(u64, Vec3)>,
     list: Vec<Mesh>,
 }
 
@@ -99,20 +124,32 @@ impl Pipes {
                 4,
                 Some(Face::Back),
             ),
-            ground: None,
             list: Vec::new(),
         }
     }
 
-    /// Builds the meshes for another hill or new snow, and picks what is in view.
-    pub fn update(&mut self, d: &Device, hill: &dyn Terrain, ground: u64, sun: Vec3, view: View) {
-        if self.ground.replace((ground, sun)) != Some((ground, sun)) {
-            let shapes = hill.shapes().map_or(&[][..], |s| &s.list);
-            self.list = shapes
-                .iter()
-                .map(|s| mesh(d, hill, s, sun.as_dvec3()))
-                .collect();
-        }
+    /// Takes over the walls of another hill, or the same with new snow or light.
+    pub fn take(&mut self, d: &Device, walls: &[Woven]) {
+        let make = |contents: &[u8], usage| {
+            d.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("curved wall"),
+                contents,
+                usage,
+            })
+        };
+        let mesh = |w: &Woven| Mesh {
+            points: make(bytemuck::cast_slice(&w.points), BufferUsages::VERTEX),
+            index: make(bytemuck::cast_slice(&w.index), BufferUsages::INDEX),
+            count: w.index.len() as u32,
+            middle: w.middle,
+            reach: w.reach,
+            seen: true,
+        };
+        self.list = walls.iter().map(mesh).collect();
+    }
+
+    /// Picks what is in view.
+    pub fn look(&mut self, view: View) {
         for m in &mut self.list {
             let to = m.middle - DVec2::new(view.eye.x, view.eye.z);
             let ahead = to.dot(DVec2::new(view.direction.x, view.direction.z).normalize_or_zero());
@@ -255,36 +292,15 @@ fn net(s: &Shape) -> Vec<Vec<(f64, f64, f64)>> {
     }
 }
 
-fn mesh(d: &Device, hill: &dyn Terrain, s: &Shape, sun: DVec3) -> Mesh {
-    let net = net(s);
-    let (points, index) = weave(hill, s, &net, sun);
-    let make = |contents: &[u8], usage| {
-        d.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("curved wall"),
-            contents,
-            usage,
-        })
-    };
-    let ((x, z), reach) = s.circle();
-    Mesh {
-        points: make(bytemuck::cast_slice(&points), BufferUsages::VERTEX),
-        index: make(bytemuck::cast_slice(&index), BufferUsages::INDEX),
-        count: index.len() as u32,
-        middle: DVec2::new(x, z),
-        reach,
-        seen: true,
-    }
-}
-
 /// Puts the net on the snow, hangs a skirt on its edge and joins it up.
 fn weave(
-    hill: &dyn Terrain,
+    hill: &Hill,
     s: &Shape,
     net: &[Vec<(f64, f64, f64)>],
     sun: DVec3,
 ) -> (Vec<Point>, Vec<u32>) {
     let (down, across) = (net.len(), net[0].len());
-    let point = |(a, b, u): (f64, f64, f64), drop: f64| {
+    let point = |(a, b, u): (f64, f64, f64)| {
         let (x, z) = s.world(a, b);
         let snow = hill.surface(x, z);
         let look = hill.appearance(x, z);
@@ -294,23 +310,24 @@ fn weave(
         let tall = s.stands(a, b);
         let weigh = |k: usize| std::array::from_fn(|i| (look.weights[k + i] * 255. + 0.5) as u8);
         Point {
-            at: [
-                x as f32,
-                (snow.height - drop) as f32,
-                z as f32,
-                to_lip as f32,
-            ],
+            at: [x as f32, snow.height as f32, z as f32, to_lip as f32],
             normal: [n.x as f32, n.y as f32, n.z as f32, a as f32],
             a: weigh(0),
             b: weigh(4),
             more: [
                 look.grain_mm,
                 tall as f32,
-                clear(hill, DVec3::new(x, snow.height, z), sun, s.plan.wall.height),
+                clear(
+                    &**hill,
+                    DVec3::new(x, snow.height, z),
+                    sun,
+                    s.plan.wall.height,
+                ),
             ],
         }
     };
-    let mut points: Vec<Point> = net.iter().flatten().map(|p| point(*p, 0.)).collect();
+    let row = |j: usize| net[j].iter().map(|p| point(*p)).collect::<Vec<_>>();
+    let mut points = each(0..down, row).concat();
     let mut index = Vec::new();
     // Which way round a triangle has to go to face up.
     let at = |p: &Point| DVec3::new(p.at[0].into(), p.at[1].into(), p.at[2].into());

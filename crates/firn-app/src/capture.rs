@@ -4,6 +4,7 @@ mod falls;
 pub mod feedback;
 mod jolts;
 mod lines;
+mod load;
 mod logged;
 mod models;
 mod park;
@@ -12,6 +13,7 @@ mod people;
 mod rails;
 mod robot;
 mod skier;
+mod speed;
 mod spray;
 mod trails;
 mod tricks;
@@ -130,9 +132,16 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "jolts" {
         return jolts::run(out);
     }
+    if name == "load" {
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return load::run(out, &gpu, &texture, renderer);
+    }
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
+    }
+    if name == "speed" {
+        return speed::run(out, &gpu, &texture, renderer);
     }
     if name == "trails" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -219,7 +228,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
         s = ride.advance(1. / 60., Default::default());
         renderer.animate(&s, &*ride.hill);
         let (hill, _, spray) = ride.snow();
-        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
+        renderer.particles.emit(&gpu.queue, &**hill, spray, s.time);
         view = camera.update(
             &s,
             &*ride.hill,
@@ -498,7 +507,7 @@ fn capture_expedition(
         let s = ride.advance(1. / 60., input);
         renderer.animate(&s, &*ride.hill);
         let (hill, _, spray) = ride.snow();
-        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
+        renderer.particles.emit(&gpu.queue, &**hill, spray, s.time);
         let still = Default::default();
         let view = camera.update(&s, &*ride.hill, 1. / 60., still, Default::default());
         let size = [extent.width, extent.height];

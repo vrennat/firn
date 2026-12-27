@@ -23,8 +23,7 @@ mod guest;
 #[cfg(not(target_arch = "wasm32"))]
 pub use guest::Change;
 
-use crate::settings::TEST_HILL;
-#[cfg(not(target_arch = "wasm32"))]
+use crate::{groundwork::Groundwork, settings::TEST_HILL};
 use std::sync::Arc;
 
 pub enum Hill {
@@ -154,6 +153,8 @@ struct PlaybackState {
 
 pub struct Ride {
     pub hill: Hill,
+    /// What was worked out about the hill to draw it, if somebody has.
+    pub groundwork: Option<Arc<Groundwork>>,
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
@@ -225,6 +226,7 @@ impl Ride {
         };
         Self {
             hill: Hill::Fixture(hill),
+            groundwork: None,
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
@@ -275,6 +277,7 @@ impl Ride {
         };
         Ok(Self {
             hill: Hill::Mountain(Box::new(world)),
+            groundwork: None,
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
             remainder: 0.,
@@ -313,6 +316,7 @@ impl Ride {
         let previous = sim.snapshot().clone();
         Self {
             hill: Hill::Mountain(Box::new(world)),
+            groundwork: None,
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
@@ -358,6 +362,7 @@ impl Ride {
         let previous = sim.snapshot().clone();
         Self {
             hill: Hill::Fixture(hill),
+            groundwork: None,
             previous,
             sim: Driver::Sim(Box::new(sim)),
             remainder: 0.,
@@ -468,6 +473,7 @@ impl Ride {
         if let Hill::Fixture(hill) = &mut self.hill {
             *hill = TestHill::new(&snow);
             self.ground = next_ground();
+            self.groundwork = None;
         }
         self.replay_marks.clear();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
@@ -528,6 +534,7 @@ impl Ride {
         match &mut self.hill {
             Hill::Mountain(w) => {
                 self.ground = next_ground();
+                self.groundwork = None;
                 Some(w)
             }
             Hill::Fixture(_) => None,
@@ -572,11 +579,11 @@ impl Ride {
         std::mem::take(&mut self.replay_marks)
     }
 
-    pub fn snow(&mut self) -> (&dyn Terrain, &mut SnowTiles, &mut Spray) {
+    pub fn snow(&mut self) -> (&Hill, &mut SnowTiles, &mut Spray) {
         match &mut self.sim {
-            Driver::Sim(s) => (&*self.hill, &mut s.tiles, &mut s.spray),
+            Driver::Sim(s) => (&self.hill, &mut s.tiles, &mut s.spray),
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Demo(d) => (&*self.hill, &mut d.tiles, &mut d.spray),
+            Driver::Demo(d) => (&self.hill, &mut d.tiles, &mut d.spray),
         }
     }
 

@@ -68,6 +68,11 @@ pub fn graphics(adapter: &wgpu::Adapter) -> String {
     format!("gpu={} driver={} ", word(i.name), word(i.driver_info))
 }
 
+/// Passes of the graphics chip that came back without a clock, each once in a session.
+pub fn no_clock(passes: &str) {
+    writer::event(&format!("gpu_no_clock passes={passes}"), false);
+}
+
 pub fn attach_wgpu(device: &wgpu::Device) {
     let seen = std::sync::Mutex::new(std::collections::HashSet::new());
     device.on_uncaptured_error(Arc::new(move |e| {
@@ -248,7 +253,6 @@ impl Logbook {
             invert_y = s.invert_look_y,
             stick_deadzone = s.stick_deadzone,
             ski = s.ski,
-            skier_size = s.skier_size,
             sun = s.time_of_day,
             weather = s.weather_index,
             master = s.volumes.master,

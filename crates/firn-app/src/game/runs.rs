@@ -1,6 +1,9 @@
 //! Mountain loading, drop selection, run setup and input tapes.
 
-use super::*;
+use super::{
+    loader::{Loaded, Outlook},
+    *,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ride::place_of;
 
@@ -15,8 +18,9 @@ impl GameSession {
                 self.snow_tune.clone(),
             ),
         );
+        let groundwork = old.groundwork.clone();
         if let Some(world) = old.into_world() {
-            self.cached_world = Some(world);
+            self.cached_world = Some(Loaded { world, groundwork });
         }
         self.drop_infos = vec![test_hill_info()];
     }
@@ -68,7 +72,6 @@ impl GameSession {
         }
         self.play_ui(UiSound::Drop);
         self.scout_from_overview = false;
-        self.skier_tune.size = self.settings.skier_size;
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
 
@@ -98,12 +101,14 @@ impl GameSession {
                 self.skier_tune.clone(),
                 self.snow_tune.clone(),
             );
+            let outlook = self.outlook(self.ride.place());
             let old = std::mem::replace(&mut self.ride, placeholder);
             if let Some(world) = old.into_world() {
                 self.loader.get_or_insert_default().start_weather_bake(
                     world,
                     preset,
                     self.snow_tune.clone(),
+                    outlook,
                 );
                 self.set_screen(Screen::Loading {
                     next: PostLoadTarget::DropIn,
@@ -129,7 +134,6 @@ impl GameSession {
     /// Synchronous drop-in helper used by headless scenarios (`cargo xtask scenario shell`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn drop_in_sync(&mut self) -> Result<(), String> {
-        self.skier_tune.size = self.settings.skier_size;
         let preset = self.active_weather();
         let setup = build_setup(&self.settings, &preset);
         let desired_key = WeatherKey {
@@ -203,7 +207,11 @@ impl GameSession {
         }
         self.ride.start_playback(tape)?;
         if let Some(sim) = self.ride.sim() {
-            self.skier_tune = sim.skier.tune.clone();
+            // Everybody weighs the same now; an old run may have been skied heavier.
+            self.skier_tune = SkierTuning {
+                size: Default::default(),
+                ..sim.skier.tune.clone()
+            };
             self.snow_tune = sim.snow.clone();
         }
         self.finish_enter_skiing();
@@ -301,9 +309,10 @@ impl GameSession {
 
     pub(super) fn restore_world_if_needed(&mut self) {
         if self.ride.hill.world().is_none()
-            && let Some(world) = self.cached_world.take()
+            && let Some(Loaded { world, groundwork }) = self.cached_world.take()
         {
             self.put_on(world);
+            self.ride.groundwork = groundwork;
         }
     }
 
@@ -327,6 +336,7 @@ impl GameSession {
 
     pub(super) fn install_world(&mut self, world: World) {
         self.put_on(world);
+        self.camera.leave_overview();
         self.load_error = None;
         self.weather_key = Some(WeatherKey {
             weather_index: self.settings.weather_index,
@@ -334,6 +344,14 @@ impl GameSession {
             snow_tune: self.snow_tune.clone(),
         });
         self.last_snapshot = self.ride.snapshot().clone();
+    }
+
+    fn outlook(&self, place: &str) -> Outlook {
+        Outlook {
+            sun: self.render_cfg.sun,
+            drop: self.settings.drop_index,
+            pin: self.settings.pins.get(place).map(|p| (p.x, p.z)),
+        }
     }
 
     /// Loads the chosen mountain in the background. The menus need one behind them,
@@ -347,7 +365,9 @@ impl GameSession {
             None => self.settings.mountain().unwrap_or(&mountains()[0]).clone(),
         };
         let mut loader = WorldLoader::new();
-        loader.start_initial_load(mountain, self.active_weather(), self.snow_tune.clone());
+        let outlook = self.outlook(&mountain.id);
+        let snow = self.snow_tune.clone();
+        loader.start_initial_load(mountain, self.active_weather(), snow, outlook);
         self.loader = Some(loader);
     }
 
@@ -363,8 +383,9 @@ impl GameSession {
         if let Some(res) = loader.poll() {
             self.loader = None;
             match res {
-                Ok(world) => {
+                Ok(Loaded { world, groundwork }) => {
                     self.install_world(world);
+                    self.ride.groundwork = groundwork;
                     match next {
                         PostLoadTarget::Title => {
                             self.camera.set_mode(CamMode::Chase);
@@ -382,7 +403,12 @@ impl GameSession {
                                 Screen::Title
                             });
                         }
-                        PostLoadTarget::Overview => self.set_screen(Screen::Overview),
+                        PostLoadTarget::Overview => {
+                            self.set_screen(Screen::Overview);
+                            // This frame shows the new mountain already, so not from where
+                            // the view was on the last one.
+                            self.step_overview(0., DVec2::ZERO, MenuActions::default());
+                        }
                         PostLoadTarget::DropIn => self.finish_enter_skiing(),
                     }
                 }

@@ -675,9 +675,9 @@ impl Budget {
         }
         // What a clock said before is too old.
         (self.ms, self.told, self.taken) = (None, [0.0; 3], 0.0);
-        self.room = most as f32 * 1e3;
         let step = (dt as f32).clamp(0.001, 0.1);
         self.since += step;
+        self.same_rate += step;
         self.fade(step, c);
         // One late frame in twenty is too many.
         let late = if dt > most { step } else { -0.1 * step };
@@ -714,7 +714,7 @@ impl Budget {
         if self.since > STANDS {
             // This came out of the blue and may be gone as soon.
             self.before = Some(from);
-        } else if self.grew && self.taken < 0.1 * self.room {
+        } else if self.grew && self.taken <= 0.1 * self.room {
             // The last step up was one too many. Do not go back and forth.
             self.patience = (self.patience * 2.0).min(GROW[1]);
             self.before = None;
@@ -1285,6 +1285,16 @@ mod tests {
             mac.play(61.0, 10.5);
             let went = mac.play(20.0, 10.5);
             assert!(went.rate > 119.0 && went.sizes < 5, "sync {sync}: {went:?}");
+            // It comes and goes.
+            mac.play(20.0, 14.0);
+            assert_eq!(mac.c.scale, SMALLEST);
+            for _ in 0..16 {
+                mac.play(1.3, 5.0);
+                mac.silent = true;
+                mac.play(0.3, 5.0);
+                mac.silent = false;
+            }
+            assert_eq!((mac.c.scale, mac.c.effects), (1.0, 1.0), "sync {sync}");
         }
     }
 

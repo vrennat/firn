@@ -202,31 +202,28 @@ pub fn icefall(k: &mut Kit) {
         k.blob(v(x, 1., 0.12), v(0.19, 0.05, 0.14), SNOW, SNOW);
     }
 }
-/// A block broken from a glacier.
+/// Blocks broken from a glacier along its cracks: steep walls, flat tops with snow, and
+/// one that has sunk and leans on the tallest.
 pub fn serac(k: &mut Kit) {
-    let pale = |g: f32| mix(ice(0.45), [0.75, 0.9, 1., 0.5], g);
-    let (dip, roll) = (k.range(-0.22, 0.22), k.range(-0.15, 0.15));
-    k.rooted_rock(
-        v(-0.06, 0.4, 0.),
-        v(0.44, 0.56, 0.38),
-        pose(0.2, dip, roll),
-        2,
-        0.12,
-        &pale,
-        SNOW,
-        true,
-    );
-    let turn = pose(1., -dip, roll);
-    k.rooted_rock(
-        v(0.4, 0.16, 0.12),
-        v(0.26, 0.29, 0.25),
-        turn,
-        1,
-        0.12,
-        &pale,
-        SNOW,
-        true,
-    );
+    let from = k.mesh.vertices.len();
+    let wall = |g: f32| mix(ice(0.2), [0.75, 0.9, 1., 0.5], g);
+    let (yaw, lean) = (k.range(-0.3, 0.3), k.range(-0.08, 0.08));
+    let blocks = [
+        (v(-0.1, 0.46, 0.), v(0.3, 0.52, 0.29), 0., 5),
+        (v(0.3, 0.26, 0.04), v(0.25, 0.36, 0.27), 0.26, 4),
+        (v(-0.42, 0.16, 0.08), v(0.2, 0.24, 0.22), -0.2, 4),
+        (v(0.12, 0.08, 0.36), v(0.2, 0.15, 0.13), 0.12, 3),
+    ];
+    for (mid, half, dip, cuts) in blocks {
+        let half = half * v(1., k.range(0.9, 1.06), 1.);
+        let turn = pose(yaw + k.range(-0.35, 0.35), dip + lean, k.range(-0.1, 0.1));
+        k.rooted(mid, half, turn, cuts, 0.16, &wall, SNOW);
+    }
+    for p in &mut k.mesh.vertices[from..] {
+        if p.color != SNOW {
+            p.meta[2] = PropMat::Ice as u8 as f32;
+        }
+    }
 }
 /// Broken crust: a few slabs and crumbs in a loose row, the tallest 1 high.
 pub fn lumps(k: &mut Kit, shape: usize) {
