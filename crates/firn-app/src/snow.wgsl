@@ -528,7 +528,7 @@ fn surfaceColor(t:Tile)->vec4f{
             snow+=snowTint*warmLamps(t.p,n,t.a.w*.6+t.b.x*.35);
         }
         // A built wall is snow however steep it is.
-        let rock=select(max(t.b.w,steep(normalize(t.normal).y)*(1.-t.a.y)),0.,built);
+        let rock=select(steep(normalize(t.normal).y)*(1.-t.a.y),0.,built);
         landscape=alpineFace(w,n,lit,snow,rock,0.,dx,dy);
         landscape*=stainTint(stain(p,pixelFoot,drawn),dist)*dyed(p,footprint);
         if far>=1. {
@@ -637,9 +637,8 @@ fn surfaceColor(t:Tile)->vec4f{
     let wet = t.b.y;
     let hoar = t.b.z;
     let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
-    // Bare rock shows where the hill is a cliff, from about 55 degrees (`BARE` in
-    // `maps.rs`). The wall of a trench is snow, and so is a groomed one.
-    let rock=select(max(t.b.w,(1.-broken)*(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
+    // Rock is where the skis meet it. The wall of a trench is snow, and so is a groomed one.
+    let rock=select(max(t.b.w,(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
     var crumb=vec3f(0.);
     if rubble>.001 {crumb=crumbs(w)*rubble;}
