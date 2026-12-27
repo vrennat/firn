@@ -153,6 +153,37 @@ impl Ride {
     }
 }
 
+/// On snow a tap turns the skis round. A rail that comes into reach meanwhile stopped
+/// them half way, and they ran on across the path.
+#[test]
+fn a_rail_ahead_does_not_stop_a_turn_into_switch() {
+    let hill = Garden::new(6.0, &[(0.0, 40.0, plan(Style::Box, 0.6, 9.0))]);
+    let mut met = 0;
+    for tap in (0..1200).step_by(100) {
+        let mut sim = Sim::new(&hill, start(0.0, 18.0), Setup::default());
+        for ms in 0..tap + 1000 {
+            let keys = if (tap..tap + 60).contains(&ms) {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            let was = sim.skier.grind.mode;
+            sim.step(&hill, &InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, keys));
+            let seen = was == Mode::Free && sim.skier.grind.mode == Mode::Aim;
+            met += u32::from(seen && (50..500).contains(&(ms - tap)));
+        }
+        let s = sim.snapshot();
+        let skis = (s.boots[0].forward() + s.boots[1].forward()).normalize();
+        let along = skis.dot(s.velocity.normalize());
+        assert!(sim.fall().is_none());
+        assert!(
+            along.abs() > 0.95,
+            "tap at {tap} ms: {along:.2} along the path"
+        );
+    }
+    assert!(met > 2, "only {met} turns met the rail");
+}
+
 #[test]
 fn skis_slide_the_whole_length_of_a_box() {
     let ride = ride(&one(plan(Style::Box, 0.6, 9.0)), start(0.0, 9.0), |_, _| {
