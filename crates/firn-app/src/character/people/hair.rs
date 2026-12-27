@@ -448,7 +448,7 @@ fn tucked(w: &Wearer, scalp: &Scalp, mut hair: Piece) -> Piece {
             let q = (c.p - head::at(Vec3::ZERO)) * 1000.;
             if past > 0. && c.trim < 0. && q.y > 20. {
                 let (on, n) = scalp.on(q);
-                c.p += n * (1.8 - (q - on).dot(n)).clamp(0., 12.) * 0.001;
+                c.p += n * (3.2 - (q - on).dot(n)).clamp(0., 12.) * 0.001;
             }
         }
     }
@@ -744,16 +744,17 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     let braids = w.style(Part::Hair) == BRAIDS;
     let tie = tied(w);
     let from = if braids { PART } else { tie };
+    // Fuller over the forehead.
+    let full = |p: Vec3| {
+        mix(5., 7.5, step(120., 170., p.y)) + 5. * bump((p.y - 168.) / 34.) * step(10., 70., p.z)
+    };
     *out = cap(
         w,
         scalp,
         &Cut {
             from,
-            // Fuller over the forehead.
-            thick: &|p| {
-                mix(5., 7.5, step(120., 170., p.y))
-                    + 5. * bump((p.y - 168.) / 34.) * step(10., 70., p.z)
-            },
+            // A little under the locks.
+            thick: &|p| full(p) - 3.,
             rise: 18.,
             furrow: 0.9,
             bunches: 13.,
@@ -768,7 +769,7 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     let parts = if fine { 7 } else { 5 };
     let hat = hats::worn(w);
     let mut seed = 1300;
-    // From one place on the skin to another over a third.
+    // From one place on the skin to another over a third, so high over the rest of the hair.
     let mut lock = |stops: [Vec3; 3], half: [f32; 3], lift: [f32; 3], seed: u32| {
         let line: Vec<(Vec3, Vec3, f32)> = (0..=parts)
             .map(|i| {
@@ -776,7 +777,7 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 let at = |v: [f32; 3]| mix(mix(v[0], v[1], t), mix(v[1], v[2], t), t);
                 let [a, b, c] = stops.map(|p| p - MIDDLE);
                 let (p, n) = scalp.on(MIDDLE + a.lerp(b, t).lerp(b.lerp(c, t), t));
-                (p + n * at(lift), n, at(half))
+                (p + n * (full(p) + at(lift)), n, at(half))
             })
             .collect();
         leaf(&line, 0.20, seed, fine, &|_| HEAD, out);
@@ -802,24 +803,39 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     .0;
                 let end = spot(scalp, 141. * side, 44.) + Vec3::Y * 8. * own(2);
                 let over = spot(scalp, mix(62., 158., t) * side, mix(140., 104., t));
-                ([top, over * 1.0, end], [9., 17., 7.])
+                ([top, over, end], [10., 23., 8.])
             } else {
                 let a = mix(4., 78., t) * side;
                 // Farther up the hairs come from the front, over the top of the head.
                 let (a, up) = if hat {
-                    (mix(74., 118., t) * side, 6.)
+                    (mix(74., 118., t) * side, 8.)
                 } else {
-                    (a, 3.)
+                    (a, 9.)
                 };
                 let start = foot(a, up);
                 let over = (start + tie) * 0.5 + Vec3::new(start.x * 0.35, mix(70., 8., t), 0.);
                 (
                     [start, over, tie + Vec3::new(side * 5., 0., 0.)],
-                    [10., 19., 4.],
+                    [10., 25., 8.],
                 )
             };
             let half = half.map(|h| h * (1. + 0.4 * own(4)));
-            lock(stops, half, [2.5, 8. + 3. * own(3), 5.], seed);
+            lock(stops, half, [-5., 9. + 4. * own(3), 1.], seed);
+        }
+        // Up from the neck.
+        for k in 0..if braids || hat { 0 } else { 3 } {
+            seed += 1;
+            let own = |k: u32| hash(seed * 7 + k) - 0.5;
+            let a = [122., 146., 170.][k] * side;
+            let start = foot(a, 7.);
+            let over = (start + tie) * 0.5 + Vec3::new(start.x * 0.3, -6., 0.);
+            let lift = 8. + 4. * own(3);
+            lock(
+                [start, over, tie + Vec3::new(side * 5., -4., 0.)],
+                [9., 17., 7.],
+                [-5., lift, 1.],
+                seed,
+            );
         }
         // Loose ones before the ears.
         for k in 0..2 {
@@ -829,24 +845,24 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             let start = spot(scalp, a - 4. * side, 112. - 16. * k as f32);
             let mid = spot(scalp, a + 2. * side, 74.);
             let end = spot(scalp, a - 6. * side, 34. + 16. * own(1));
-            lock([start, mid, end], [3.6, 3., 0.4], [3., 7., 5.], seed);
+            lock([start, mid, end], [3.6, 3., 0.4], [-3., 2., 0.], seed);
         }
     }
     if braids && !hat {
         // The parting: skin between the hairs, as wide as a finger is not.
         let line: Vec<(Vec3, Vec3, f32)> = (0..=12)
             .map(|i| {
-                let z = mix(84., -70., i as f32 / 12.);
+                let z = mix(92., -70., i as f32 / 12.);
                 let x = PART.x * step(-84., 40., z);
-                let (p, n) = scalp.on(Vec3::new(x, 200. - 60. * step(-40., -110., z), z));
-                let thick = 8. + 5. * bump((p.y - 168.) / 34.) * step(10., 70., p.z);
-                (p + n * thick, n, 2.4)
+                let y = 200. - 60. * step(-40., -110., z) - 34. * step(56., 92., z);
+                let (p, n) = scalp.on(Vec3::new(x, y, z));
+                (p + n * (full(p) + 1.2), n, 1.7)
             })
             .collect();
         let first = out.corners.len();
         leaf(&line, 0.05, 7, false, &|_| HEAD, out);
         for c in &mut out.corners[first..] {
-            (c.trim, c.open) = (0.006, 0.62);
+            (c.trim, c.open) = (0.006, 0.74);
         }
     }
 }
@@ -926,8 +942,8 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         c.cloth = Vec2::new(d * wide * 0.8 + turn * 1.6 + i as f32 * 9., turn * 7.) * 0.001;
     }
     let (parts, cols, turns, fat) = match detail {
-        Detail::Close => (15, 4, 2.3, 1.),
-        Detail::Near => (9, 3, 1.7, 1.15),
+        Detail::Close => (13, 4, 1.7, 1.),
+        Detail::Near => (8, 3, 1.4, 1.1),
         Detail::Middle => (4, 3, 0.8, 1.6),
         Detail::Far => return,
     };
@@ -936,11 +952,11 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     // two rows down to the collar.
     let few = detail == Detail::Middle;
     let mut starts = vec![];
-    for i in 0..if hat { 0 } else { 7 } {
+    for i in 0..if hat { 0 } else { 8 } {
         starts.push((
-            mix(-42., 42., i as f32 / 6.),
-            154. - 6. * (i % 2) as f32,
-            26.,
+            mix(-44., 44., i as f32 / 7.),
+            158. - 6. * (i % 2) as f32,
+            24.,
         ));
     }
     for i in 0..if few { 6 } else { 10 } {
@@ -953,13 +969,16 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             }
         }
     }
+    // Not through the pads of a helmet.
+    let from = if hats::padded(w) { 116. } else { 0. };
+    starts.retain(|s| s.0.abs() >= from);
     for (i, &(a, y, long)) in starts.iter().enumerate() {
         let own = |k: u32| hash(i as u32 * 13 + 1700 + k) - 0.5;
         let front = a.abs() < 60.;
         let start = spot(scalp, a + 9. * own(1), y + 9. * own(2));
         let long = long * (1. + 0.5 * own(3));
         let hand = if own(4) > 0. { 1. } else { -1. };
-        let r = (6. + 1.6 * own(5)) * fat;
+        let r = (6.6 + 2.4 * own(5)) * fat;
         let line: Vec<(Vec3, f32)> = (0..=parts)
             .map(|k| {
                 let t = k as f32 / parts as f32;
@@ -978,7 +997,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 let rise = if front { 5. } else { 8. } + r * 0.8;
                 let p = on + n * (rise + c * round * 0.8) + side * s * round;
                 let end = mix(1., 0.42, step(0.7, 1., t));
-                (head::at(p), r * 0.80 * end * 0.001)
+                (head::at(p), r * 0.92 * end * 0.001)
             })
             .collect();
         out.cord(&line, cols, |p, n, at| {
@@ -1018,9 +1037,13 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         Detail::Far => (4, 3, 3, 2.8),
     };
     let mut seed = 900;
-    // The upper ones do not come out of a hat.
-    for row in 0..if hats::worn(w) { 2 } else { 3 } {
-        let many = many - u32::from(hats::worn(w));
+    // The upper ones do not come out of a hat. The last go down the back from the crown.
+    for row in 0..if hats::worn(w) { 2 } else { 4 } {
+        let many = if row == 3 {
+            4
+        } else {
+            many - u32::from(hats::worn(w))
+        };
         for i in 0..many {
             for side in [1., -1.] {
                 seed += 1;
@@ -1029,6 +1052,10 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 let from = match row {
                     0 => spot(scalp, mix(66., 177., t) * side, 100.),
                     1 => spot(scalp, mix(54., 176., t) * side, 142.),
+                    3 => {
+                        let a = PI - side * (0.08 + 0.75 * t);
+                        scalp.on(CROWN + Vec3::new(a.sin(), 0., a.cos()) * 12.).0
+                    }
                     _ => {
                         let z = mix(80., -88., t);
                         let x = side * mix(5., 12., step(-30., -80., z));
@@ -1039,9 +1066,12 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     }
                 };
                 let end = -22. + 34. * own(2) - 12. * t;
+                let from_middle = t;
                 let way = |p: Vec3, t: f32| {
                     let sway = Vec3::new(own(3), 0., own(4)) * 0.5 * (t * 7. + own(5) * 6.).sin();
-                    if p.y > 72. {
+                    if p.y > 72. && row == 3 {
+                        downward(p, PI - side * (0.06 + 0.62 * from_middle)) + sway * 0.6
+                    } else if p.y > 72. {
                         aside(p, side, 0.45) + sway
                     } else {
                         Vec3::NEG_Y - Vec3::Z * 0.12 + sway * 0.4
@@ -1052,7 +1082,11 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     end,
                     long: 400.,
                     half: 5.4 + 1.6 * own(6),
-                    lift: [2., [7., 12., 16.][row] + 3. * own(7), [6., 12., 17.][row]],
+                    lift: [
+                        2.,
+                        [7., 12., 16., 17.][row] + 3. * own(7),
+                        [6., 12., 17., 18.][row],
+                    ],
                     way: &way,
                     falls: 72.,
                     blunt: 1.,
@@ -1371,7 +1405,7 @@ fn braids(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         );
         // On a bone of its own, which lies on the chest until the wind takes it.
         let bone = if side > 0. { Bone::Hair1 } else { Bone::Hair2 };
-        let hold = |p: Vec3| HEAD.mix(Hold::one(bone), step(40., -80., p.y));
+        let hold = |p: Vec3| HEAD.mix(Hold::one(bone), step(46., -60., p.y));
         let strands = if w.detail.small() { 3 } else { 1 };
         for k in 0..strands {
             let own: Vec<(Vec3, f32)> = (0..=rows)

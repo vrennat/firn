@@ -429,15 +429,15 @@ fn around(d: vec3f, rough: f32) -> vec3f {
 // row of teeth on so small a mirror.
 fn mirrored(d: vec3f) -> vec3f {
     let level = d.xz / max(length(d.xz), 1e-3);
-    let ridge = .05 + .20 * noise(level * 2.1 + 7.) + .06 * noise(level * 6.5 + 3.);
+    let ridge = .04 + .24 * noise(level * 1.4 + 7.) + .05 * noise(level * 4.5 + 3.);
     // Pale over the ridge and deep above, as a small dome shows it.
     let sky = envReflect(normalize(vec3f(d.x, max(d.y, .16), d.z)), .06) * (1. + .55 * exp(-6. * max(d.y - ridge, 0.)));
     let snow = envReflect(normalize(vec3f(level.x, min(d.y, -.12) - .15, level.y)), .4);
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
     let hill = mix(snow * vec3f(.42, .50, .62), snow * vec3f(.10, .15, .16), saturate(forest * 1.4));
     // Its foot fades into the snow before it.
-    let land = mix(snow, hill, smoothstep(-.10, ridge, d.y));
-    return mix(land, sky, smoothstep(ridge - .025, ridge + .025, d.y));
+    let land = mix(snow, hill, smoothstep(-.12, .55 * ridge, d.y));
+    return mix(land, sky, smoothstep(ridge - .05, ridge + .07, d.y));
 }
 
 // Snow on the skier, matching the snow underfoot: crisp sunlit snow albedo,
@@ -622,7 +622,7 @@ struct Shade {
     let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5) * daylight();
     let iblFill = envDiffuse(n) * svf * .68;
     // An eye lies deep between the lids, or its white is as bright as snow in the shade.
-    var fill = mix(sky + bounce, iblFill, .45) * shut * select(1., .72, weave == EYE);
+    var fill = mix(sky + bounce, iblFill, .45) * shut * select(vec3f(1.), vec3f(.80, .72, .60), weave == EYE);
     if flesh > 0. {
         // Light that gets into a hollow has gone through skin.
         fill *= mix(vec3f(1.), vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14)), flesh);
@@ -632,7 +632,7 @@ struct Shade {
     }
     if weave == HAIR {
         // Light that comes through hair is warm. The blue of the sky makes blond grey-green.
-        fill *= mix(vec3f(1.10, 1., .84), vec3f(1.), flesh);
+        fill *= mix(vec3f(1.14, 1., .78), vec3f(1.), flesh);
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -644,7 +644,7 @@ struct Shade {
         // The coating turns toward its complement at a slant.
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
         // Some of the light comes back from the front of the glass, in its own colour.
-        var seen = mirrored(r) * mix(coat * 1.5 + .04, vec3f(1.), .20 + .80 * pow(1. - ndv, 4.));
+        var seen = mirrored(r) * mix(coat * 1.5 + .04, vec3f(1.), .11 + .89 * pow(1. - ndv, 4.));
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;

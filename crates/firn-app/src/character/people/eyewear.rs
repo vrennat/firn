@@ -256,22 +256,37 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
     };
     let start = hinge(1.);
     let from = start.x.atan2(start.z + 0.012);
-    let around: Vec<Vec3> = (0..count)
+    let mut around: Vec<Vec3> = (0..count)
         .map(|i| {
             let a = mix(from, TAU - from, i as f32 / (count - 1) as f32);
             // Down from goggles that are up, and to the clip of a helmet.
             let behind = 1.7275 + 0.012 * bump((a - PI) / 1.5);
-            let y = mix(start.y, behind, step(from, from + 1.5, PI - (a - PI).abs()));
+            let y = mix(
+                start.y,
+                behind,
+                step(from, from + if up { 0.9 } else { 1.5 }, PI - (a - PI).abs()),
+            );
             Vec3::new(a.sin() * 0.108, y, -0.012 + a.cos() * 0.135)
         })
         .collect();
     // It goes straight from the frame to where it meets what is under it.
+    let far = (count / 8).max(1);
     let straps = [1., -1.].map(|side: f32| {
-        let on = around[if side > 0. { 2 } else { count - 3 }.min(count - 1)];
-        (hinge(side), settle(&|p| under(w, p), on, 0.08).0)
+        let on = around[if side > 0. { far } else { count - 1 - far }];
+        let on = settle(&|p| under(w, p), on, 0.08).0;
+        // Its end is sewn in behind the rim.
+        let hinge = hinge(side);
+        (hinge + (hinge - on).normalize_or(Vec3::Z) * 0.010, on)
     });
+    (around[0], around[count - 1]) = (straps[0].0, straps[1].0);
     let lies = |p: Vec3| {
-        let free = straps.map(|(a, b)| limb(p, a, b, 0.0015, 0.0015));
+        // As a ribbon, as high as the strap.
+        let free = straps.map(|(a, b)| {
+            let way = (b - a).with_y(0.);
+            let t = ((p - a).dot(way) / way.length_squared()).clamp(0., 1.);
+            let high = (p.y - a.lerp(b, t).y).clamp(-0.017, 0.017);
+            limb(p - Vec3::Y * high, a, b, 0.0015, 0.0015)
+        });
         under(w, p).min(free[0]).min(free[1])
     };
     out.band(

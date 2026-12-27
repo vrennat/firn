@@ -289,6 +289,11 @@ pub fn bare(style: u8, p: Vec3) -> f32 {
     }
 }
 
+/// Whether soft pads lie over the ears.
+pub fn padded(w: &Wearer) -> bool {
+    matches!(w.style(Part::Headwear), HELMET | VISOR)
+}
+
 /// Far away a hat is coarse and cuts deeper, so what is under it goes in farther.
 pub fn deeper(w: &Wearer, under: &mut Piece) {
     if w.detail == Detail::Far {
@@ -865,12 +870,12 @@ fn hood_away(p: Vec3) -> f32 {
     );
     let neck = limb(
         p,
-        Vec3::new(0., 1.680, -0.030),
+        Vec3::new(0., 1.672, -0.024),
         Vec3::new(0., 1.565, -0.022),
-        0.092,
-        0.108,
+        0.084,
+        0.109,
     );
-    d = blend(d, neck, 0.07);
+    d = blend(d, neck, 0.05);
     // It rises to a soft point behind, and falls in folds from there to the neck.
     let point = egg(
         p,
@@ -881,7 +886,7 @@ fn hood_away(p: Vec3) -> f32 {
     let a = p.x.atan2(-p.z - 0.02);
     let fold =
         (p.y * 62. + 1.4 * (a * 1.3).cos() + 1.6 * noise(Vec2::new(a * 1.7 + 5., p.y * 14.))).sin();
-    d - 0.0042 * fold * step(1.78, 1.68, p.y) * step(1.56, 1.60, p.y) * step(0.05, -0.02, p.z)
+    d - 0.0062 * fold * step(1.77, 1.67, p.y) * step(1.59, 1.64, p.y) * step(0.05, -0.02, p.z)
 }
 
 /// How far a place is before the opening of a hood.

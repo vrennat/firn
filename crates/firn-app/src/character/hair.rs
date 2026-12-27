@@ -169,7 +169,8 @@ impl Hair {
             if self.blown {
                 let turn = self.eddies * TAU + i as f64 * 2.1;
                 let shake = out * 0.14 * turn.sin() + DVec3::Y * 0.16 * (turn * 1.37 + 1.).sin();
-                let force = DVec3::NEG_Y * 9.81 + wind * (0.048 * speed).min(1.05);
+                // Heavier than hair that is loose.
+                let force = DVec3::NEG_Y * 9.81 + wind * (0.030 * speed).min(0.65);
                 wanted = force.normalize_or(flat) + out * 0.12 + shake;
             }
             // The way there and back is around the shoulder.
