@@ -208,7 +208,7 @@ fn make(w: &Wearer) -> Piece {
     let large = cut.half.y / SMALL.y;
     let (gap, target) = match w.detail {
         Detail::Close => (0.0150, 1100),
-        Detail::Near => (0.019, 620),
+        Detail::Near => (0.019, 560),
         Detail::Middle => (0.028, 380),
         Detail::Far => (0.05, 120),
     };
@@ -417,14 +417,20 @@ fn make(w: &Wearer) -> Piece {
                     bright,
                 );
             }
-            On::Lid => load(form, cut, &mut out),
+            On::Lid => load(w, cut, &mut out),
         }
     }
     out.sized(form)
 }
 
 /// What a mountaineer has outside: straps over the lid, a rope under it and an axe.
-fn load(form: &Form, cut: &Cut, out: &mut Piece) {
+fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
+    let form = w.form;
+    let (steps, cols) = if w.detail == Detail::Close {
+        (12, 6)
+    } else {
+        (8, 4)
+    };
     let sack = |p: Vec3| cut.away(p);
     let (mid, half) = (cut.middle, cut.half);
     let trim = |p: Vec3, n: Vec3, slot: Slot| {
@@ -460,9 +466,9 @@ fn load(form: &Form, cut: &Cut, out: &mut Piece) {
     // The rope lies across it in three turns under the lid, and sags a little.
     for k in 0..3 {
         let k = k as f32;
-        let rope: Vec<(Vec3, f32)> = (0..13)
+        let rope: Vec<(Vec3, f32)> = (0..=steps)
             .map(|i| {
-                let a = mix(-1., 1., i as f32 / 12.);
+                let a = mix(-1., 1., i as f32 / steps as f32);
                 let sag = 0.012 * (1. - a * a) + 0.003 * (a * 9. + k * 2.).sin();
                 let (x, z) = (a * 1.75).sin_cos();
                 let side = Vec3::new(x * half.x, half.y - 0.112 - 0.0115 * k - sag, -z * half.z);
@@ -470,7 +476,7 @@ fn load(form: &Form, cut: &Cut, out: &mut Piece) {
                 (p + n * 0.003, 0.0062)
             })
             .collect();
-        out.cord(&rope, 6, |p, n, at| {
+        out.cord(&rope, cols, |p, n, at| {
             let mut c = trim(p, n, Slot::Pack);
             c.trim = 0.;
             c.cloth = at;

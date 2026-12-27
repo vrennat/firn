@@ -221,18 +221,18 @@ const RACER: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.16,
     piping: 0.0045,
-    // Dark sides, and a line down the outside of the arm.
+    // Dark sides, a dark band over the seam of the sleeve and one down the outside
+    // of the arm, all with a line beside them.
     panels: |s| {
-        if s.sleeve > 0. {
-            let off = between(s.at.angle, FRAC_PI_2).abs() * s.girth;
-            return (0.017 - off, off - 0.026);
-        }
-        let side = FRAC_PI_2 * s.p.x.signum();
-        let wide = mix(0.082, 0.050, step(1.02, 1.30, s.p.y));
-        let into = wide - between(s.at.angle, side).abs() * s.girth;
-        // From the armpit it goes on beside the seam of the sleeve.
-        let into = mix(into, s.armhole + 0.026, step(1.32, 1.41, s.p.y));
-        let into = into.min(COLLAR - s.p.y);
+        let own = if s.sleeve > 0. {
+            0.017 - between(s.at.angle, FRAC_PI_2).abs() * s.girth
+        } else {
+            let side = FRAC_PI_2 * s.p.x.signum();
+            let wide = mix(0.082, 0.050, step(1.02, 1.30, s.p.y));
+            let into = wide - between(s.at.angle, side).abs() * s.girth;
+            into.min(1.41 - s.p.y)
+        };
+        let into = own.max(0.020 - s.armhole.abs());
         (into, into + 0.010)
     },
 };
@@ -504,7 +504,7 @@ impl Coat {
         // Folded down where there is a chin and no buff.
         let open = if face::free(w) { 0.032 } else { 0. };
         let (gap, target) = match w.detail {
-            Detail::Close => (0.0165, 5500),
+            Detail::Close => (0.0165, 5400),
             Detail::Near => (0.0185, 3700),
             Detail::Middle => (0.026, 2600),
             Detail::Far => (0.045, 800),
@@ -523,9 +523,9 @@ impl Coat {
         let weight = |p: Vec3| {
             let (end, way) = self.cuff[usize::from(p.x < 0.)];
             let up = (end - p).dot(way);
-            if self.gloved && p.x.abs() > 0.42 && up < 0.10 {
+            if self.gloved && p.x.abs() > 0.40 && up < 0.13 {
                 // A long triangle would come through the cuff that goes over it.
-                return 6.;
+                return 9.;
             }
             // The back lies under the pack.
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
@@ -571,18 +571,22 @@ impl Coat {
             // One looks deeper into the collar than into a sleeve, and in a crouch
             // from below through the whole skirt.
             for (end, [thick, deep]) in [
-                (End::Neck, [0.007, 0.090]),
+                (End::Neck, [0.007, 0.062]),
                 (End::Hem, [0.007, 0.120]),
                 (End::Cuff, [0.007, 0.045]),
                 (End::Arm, [0.012, 0.045]),
             ] {
                 let edge = |p: Vec3| if End::at(p) == end { beyond(p) } else { -0.02 };
                 out.rim(&skin, &edge, [thick, deep], |p, n, lining| {
-                    // The body of the coat gets narrower above its hem.
+                    // The body of the coat gets narrower above its hem, and the
+                    // shoulders slope away from the collar.
                     let hem = self.cut.hem(p);
-                    let up = step(hem + 0.03, hem + 0.12, p.y);
-                    let inside = if lining && end == End::Hem { up } else { 0. };
-                    let p = p + n * 0.032 * inside;
+                    let inside = match end {
+                        End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
+                        End::Neck => 0.016 * step(1.60, 1.56, p.y),
+                        _ => 0.,
+                    };
+                    let p = if lining { p + n * inside } else { p };
                     let mut c = self.corner(form, p, n, chart(p));
                     if lining {
                         c.slot = Slot::Lining;
@@ -670,9 +674,13 @@ impl Coat {
             let (body, line) = panels(&self.trunk, false);
             let (arm, other) = panels(&self.sleeve[side], true);
             let near = if armhole > 0. { other } else { line };
-            // Steep, so that a narrow panel beside it is not lost between corners.
             let past = 4. * armhole;
-            (body.min(-past).max(arm.min(past)), near)
+            if (body - arm).abs() < 1e-4 {
+                // The panel goes on across it.
+                (body, near)
+            } else {
+                (body.min(-past).max(arm.min(past)), near)
+            }
         };
         c.cloth = Vec2::new(at.angle * tube.girth, p.y);
         c.trim = trim;
@@ -1376,7 +1384,7 @@ fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
             let up = long - a;
             mix(
                 r,
-                mix(0.040, 0.047, up / 0.10) * thick,
+                mix(0.038, 0.045, up / 0.10) * thick,
                 step(0.150, 0.105, up),
             )
         });

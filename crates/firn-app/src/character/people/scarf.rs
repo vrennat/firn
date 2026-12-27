@@ -118,10 +118,16 @@ fn make(w: &Wearer) -> Piece {
     };
     let wrap = Wrap::new(coat, full, low);
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0105, 1400),
-        Detail::Near => (0.013, 850),
+        Detail::Close => (0.0105, 1500),
+        Detail::Near => (0.013, 660),
         Detail::Middle => (0.020, 460),
         Detail::Far => (0.036, 150),
+    };
+    // What hangs from it takes its share.
+    let target = if style == LOOP {
+        target
+    } else {
+        target * 6 / 10
     };
     let field = |p: Vec3| {
         let mut d = wrap.away(p);
@@ -198,10 +204,10 @@ fn tails(w: &Wearer, out: &mut Piece) {
     let across = Vec3::new(0.80, 0.42, 0.42).normalize();
     let up = Vec3::new(-0.25, 0.80, -0.55).normalize();
     let (rows, cols) = match w.detail {
-        Detail::Close => (24, 14),
-        Detail::Near => (18, 10),
-        Detail::Middle => (12, 8),
-        Detail::Far => (6, 4),
+        Detail::Close => (17, 10),
+        Detail::Near => (12, 6),
+        Detail::Middle => (10, 6),
+        Detail::Far => (5, 4),
     };
     for (end, side) in [(4.7_f32, 0.), (3.2, 1.)] {
         let base = out.corners.len() as u32;
@@ -257,10 +263,10 @@ fn tails(w: &Wearer, out: &mut Piece) {
 fn point(w: &Wearer, out: &mut Piece) {
     let (form, coat) = (w.form, w.coat());
     let (gap, target) = match w.detail {
-        Detail::Close => (0.012, 420),
-        Detail::Near => (0.015, 260),
-        Detail::Middle => (0.022, 140),
-        Detail::Far => (0.036, 50),
+        Detail::Close => (0.012, 340),
+        Detail::Near => (0.015, 170),
+        Detail::Middle => (0.022, 120),
+        Detail::Far => (0.036, 40),
     };
     // It hangs from both sides of the neck in slack folds that meet in the middle.
     let field = |p: Vec3| {
@@ -272,10 +278,8 @@ fn point(w: &Wearer, out: &mut Piece) {
             - 0.0045 * fold * step(0.012, 0.035, p.x.abs())
             - 0.004 * bump(p.x / 0.03)
     };
-    let beyond = |p: Vec3| {
-        let edge = 1.440 + 1.02 * p.x.abs() - p.y;
-        (0.70 * edge).max(p.y - 1.592).max(0.02 - p.z)
-    };
+    let hem = |p: Vec3| 0.70 * (1.440 + 1.02 * p.x.abs() - p.y);
+    let beyond = |p: Vec3| hem(p).max(p.y - 1.592).max(0.02 - p.z);
     let x = lines(-0.17, 0.17, |_| gap);
     let y = lines(1.42, 1.61, |_| gap);
     let z = lines(0., 0.20, |_| gap);
@@ -288,7 +292,7 @@ fn point(w: &Wearer, out: &mut Piece) {
         c.open = form.open(p, n) * mix(0.6, 1., step(1.58, 1.52, p.y));
         c.cloth = Vec2::new(p.x, p.y);
         // A border along the hem.
-        c.second = 0.010 + beyond(p);
+        c.second = 0.010 + hem(p);
         (c.trim, c.loose, c.snow) = (-0.2, 0.3, 0.6);
         c
     };
