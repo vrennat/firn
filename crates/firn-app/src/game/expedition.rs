@@ -1099,22 +1099,35 @@ mod tests {
         let m = mountain(seed);
         let mut world = World::build(&m).unwrap();
         let mut e = Expedition::new(seed, SkiPreset::AllMountain);
-        let mut cleared_later = 0usize;
         for leg in 0..LEGS {
             e.cleared = leg;
             let weather = e.weather();
             world.apply_conditions(&weather, &SnowTuning::default());
             let forks = e.fork();
-            for &line in &forks {
-                let out = run_leg(&world, &weather, &e, line, RobotKind::Tuck);
-                if leg > 0 && out == Some(Outcome::Clear) {
-                    cleared_later += 1;
+            let check = |line| {
+                let out =
+                    run_leg(&world, &weather, &e, line, RobotKind::Tuck).unwrap_or_else(|| {
+                        panic!("leg {}, line {line}: stalled or timed out", leg + 1)
+                    });
+                if leg > 0 {
+                    assert_ne!(
+                        out,
+                        Outcome::Clear,
+                        "straight tuck cleared leg {}, line {line}",
+                        leg + 1
+                    );
                 }
-            }
+            };
+            // The two lines share the weather, but each has its own skier.
+            std::thread::scope(|scope| {
+                for &line in &forks[1..] {
+                    scope.spawn(move || check(line));
+                }
+                check(forks[0]);
+            });
             e.line = forks[0];
             e.branch = e.branch * 7 + e.line as u64 + 1;
         }
-        assert_eq!(cleared_later, 0, "straight tuck cleared a later leg");
     }
 
     #[test]
