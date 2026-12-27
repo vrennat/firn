@@ -7,7 +7,7 @@
 //! player stands whose thumb is 80 ms off either way around the best moment.
 //!
 //! `ONLY=360` picks a trick, `SITE=big` a jump by a part of its name, `THREADS` as many
-//! at once. `TUNE='(tricks:(spread:1.4))'` tries other gains without a new build.
+//! at once. `TUNE='(tricks:(hop:0.6))'` tries other gains without a new build.
 //! `DETAIL=1` prints how each came down and `TRACE=1,0,0.85,0.5` one flight step by step:
 //! the stick to the right and forward, how far it goes over, and when it is let go.
 //! `LOG=file` skis approaches with recorded input instead, and `KEYS=1` is a player with

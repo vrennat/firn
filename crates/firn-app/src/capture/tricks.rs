@@ -86,9 +86,9 @@ pub(super) fn run(
             until: until.copied().unwrap_or_default(),
             grab,
             told: None,
-            tap: match tap[..] {
-                [at, long, right, ahead] => Some(([right, ahead], [at, long])),
-                _ => None,
+            taps: match tap[..] {
+                [at, long, right, ahead] => [([right, ahead], [at, long]), Default::default()],
+                _ => Default::default(),
             },
             pace: 1.,
             pop: true,

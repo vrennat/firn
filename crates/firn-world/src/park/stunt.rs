@@ -28,10 +28,10 @@ pub struct Stunt {
     /// Holds the right stick over for this from a little after the lip until so long
     /// after it, s.
     pub grab: Option<(Grab, f64)>,
-    /// Lets go of a flip so long after the game says to, s, and not at `until`.
+    /// Lets go so long after the game says to, s, and not at `until`.
     pub told: Option<f64>,
-    /// One more tap: to the right and forward, when after the lip and for how long, s.
-    pub tap: Option<([f64; 2], [f64; 2])>,
+    /// Later pushes: to the right and forward, when after the lip and for how long, s.
+    pub taps: [([f64; 2], [f64; 2]); 2],
 }
 
 impl Stunt {
@@ -127,11 +127,10 @@ impl Robot {
                 stick[i] = turns.signum();
             }
         }
-        if let Some((way, [at, long])) = self.stunt.tap
-            && (at..at + long).contains(&since)
-            && !self.down
-        {
-            stick = way;
+        for (way, [at, long]) in self.stunt.taps {
+            if (at..at + long).contains(&since) && !self.down {
+                stick = way;
+            }
         }
         let body = match to_lip {
             _ if !self.stunt.pop => 0.0,

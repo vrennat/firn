@@ -106,8 +106,12 @@ impl Default for FlightTuning {
 pub struct Flight {
     /// Time in the air so far, s.
     pub air: f64,
-    /// Time left until the skis touch, s.
+    /// Time left until the skis touch, s, with the drag as it is now. The legs and the
+    /// balance get ready by it.
     pub left: f64,
+    /// How much later than that it will really be, s, because the drag gets less as it
+    /// turns with the fall. On the biggest jumps that is a sixth, which a turn has to know.
+    pub later: f64,
     /// Which way was up at takeoff.
     from: DVec3,
     /// Slope of the ground around the landing.
@@ -167,11 +171,17 @@ impl Flight {
         }
         self.air += dt;
         self.left = fmax(self.left - dt, 0.0);
+        self.later = fmin(self.later, self.left);
         if self.look == 0 {
             self.look = LOOK;
             self.left = time_to_ground(terrain, at, v, pull);
             let down = at + v * self.left + pull * (0.5 * self.left * self.left);
             self.landing = slope_around(terrain, down, v);
+            let fades = (pull + DVec3::Y * G).length() / fmax(v.length(), 1.0);
+            let cubed = self.left * self.left * self.left;
+            let above = -pull.dot(self.landing) * fades * cubed / 6.0;
+            let closing = -(v + pull * self.left).dot(self.landing);
+            self.later = clamp(above / fmax(closing, 1.0), 0.0, 0.25 * self.left);
             // Only just before the touch, as it takes a while to work out.
             if self.left < 0.1 {
                 let mut snow = ContactProfile::default();

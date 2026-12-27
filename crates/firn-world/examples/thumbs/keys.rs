@@ -682,7 +682,7 @@ fn feel(known: &[Known]) {
             tip(true)
         );
     }
-    println!("\none tap of 80 ms: what it changes at the touch, degrees");
+    println!("\none tap of 80 ms: what it changes at the touch, degrees, round and over");
     for k in known {
         let mut text = String::new();
         for (name, turns, way) in [
@@ -691,10 +691,13 @@ fn feel(known: &[Known]) {
             ("straight, S", [0.0; 2], [0.0, -1.0]),
             ("in a spin, with it", [1.0, 0.0], [1.0, 0.0]),
             ("in a spin, against", [1.0, 0.0], [-1.0, 0.0]),
+            ("in a spin, W", [1.0, 0.0], [0.0, 1.0]),
+            ("in a spin, S", [1.0, 0.0], [0.0, -1.0]),
             ("in a backflip, with it", [0.0, -1.0], [0.0, -1.0]),
             ("in a backflip, against", [0.0, -1.0], [0.0, 1.0]),
+            ("in a backflip, D", [0.0, -1.0], [1.0, 0.0]),
         ] {
-            let (open, flip) = (0.5, usize::from(way[1] != 0.0));
+            let open = 0.5;
             for left in [0.8, 0.45] {
                 let at = k.air - left;
                 if at < open + 0.15 {
@@ -709,9 +712,9 @@ fn feel(known: &[Known]) {
                     tapped(k, wish, (way, at, long))
                 };
                 let (without, with) = (one(0.0), one(0.08));
-                let by = d(with.turned[flip] - without.turned[flip]);
+                let [round, over] = [0, 1].map(|i| d(with.turned[i] - without.turned[i]));
                 text += &format!(
-                    "\n    {name:24} {left:.2} s before: {by:5.0}{}{}",
+                    "\n    {name:24} {left:.2} s before: {round:4.0} round, {over:4.0} over{}{}",
                     if without.fell { ", fell without" } else { "" },
                     if with.fell { ", fell with" } else { "" }
                 );
