@@ -511,11 +511,11 @@ fn tucked(w: &Wearer, scalp: &Scalp, mut hair: Piece) -> Piece {
         }
     }
     if hats::padded(w) {
-        // Flat under the pads over the ears. It comes out behind them.
+        // Flat under the pads over the ears. It comes out behind and below them.
         for c in &mut hair.corners {
             let q = (c.p - head::at(Vec3::ZERO)) * 1000.;
             let a = around(q);
-            let under = step(54., 62., a) * step(122., 112., a);
+            let under = step(54., 62., a) * step(122., 112., a) * step(-12., 18., q.y);
             if under > 0. && q.y < 90. {
                 let (on, n) = scalp.on(q);
                 c.p -= n * ((q - on).dot(n) - 1.5).max(0.) * under * 0.001;

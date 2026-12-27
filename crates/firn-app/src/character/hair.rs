@@ -203,7 +203,8 @@ impl Hair {
             .plaits
             .get_or_insert_with(|| along.map(|way| DampedSpring3::new(lies * way)));
         // The body to the shoulders, with the coat on it.
-        let egg = DVec3::new(0.215, 0.175, 0.17) * skel.scale;
+        let broad = skel.scale * (1. + 0.11 * skel.girth);
+        let egg = DVec3::new(0.225 * broad, 0.185 * skel.scale, 0.18 * broad);
         let middle = chest.point(DVec3::NEG_Y * 0.02 * skel.scale);
         for (i, mut plait) in plaits.into_iter().enumerate() {
             let side = sides[i];
