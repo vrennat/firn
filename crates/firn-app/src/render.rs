@@ -849,7 +849,11 @@ impl Renderer {
             s.time,
         );
         self.ranges.look(view.eye, seen);
-        let pin = ride.pin().map(|p| glam::DVec2::new(p.x, p.z));
+        // From far off, as in a look back, the view returns to the skier. Else it may cut to
+        // the marker.
+        let away = view.eye.distance(s.com) > 30.;
+        let next = away.then_some(s.com.xz());
+        let next = next.or(ride.pin().map(|p| glam::DVec2::new(p.x, p.z)));
         let (whole_hill, live_tiles, spray) = ride.snow();
         let hill = &**whole_hill;
         let replaying = override_tiles.is_some();
@@ -870,7 +874,7 @@ impl Renderer {
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
-        let levels = (self.clip).update(&g.queue, whole_hill, view, s.com, self.cfg.medium, pin);
+        let levels = (self.clip).update(&g.queue, whole_hill, view, s.com, self.cfg.medium, next);
         #[cfg(not(target_arch = "wasm32"))]
         let rings_done = crate::shell::now();
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
@@ -878,7 +882,8 @@ impl Renderer {
             self.grooves.reset();
         }
         self.wall_tracks.update(&g.queue, s, hill, ground, wiped);
-        let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
+        let skis = crate::clip::middle(view, s.com);
+        let relief = (self.trails).update(&g.queue, hill, tiles, view.eye.xz(), skis);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.ground_ms =
@@ -955,6 +960,7 @@ impl Renderer {
         // whole sky would jump by the time that has passed.
         let aloft = air.mean.normalize_or(DVec3::new(0.9, 0., -0.44)) * 11. + air.mean * 0.8;
         let drift = (aloft * s.time).as_vec3();
+        let [fade, end] = self.trails.fine;
         let mut frame = Frame {
             sky,
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
@@ -970,7 +976,7 @@ impl Renderer {
             beam,
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
-            air: Vec4::new(air.gusts as f32, swell as f32, self.trails.fine, 0.),
+            air: Vec4::new(air.gusts as f32, swell as f32, fade, end),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
             sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),

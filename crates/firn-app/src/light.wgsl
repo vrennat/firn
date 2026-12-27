@@ -29,7 +29,8 @@ struct Frame {
     // Travelling gusts: along x and z (rad/m from the eye), phase, share. See `air.rs`.
     gusts: array<vec4f, 4>,
     // x: how hard it gusts, 0 to 1. y: how many times the mean wind blows in the present
-    // squall or lull, gusts aside. `gust` has both.
+    // squall or lull, gusts aside. `gust` has both. zw: from where to where the fine map
+    // of the tracks fades, m from `relief.xy`.
     air: vec4f,
     // x: share of the sky behind broken cloud, y: light lost to snow and cloud in the
     // air (1/m), zw: how far the clouds have sailed (m). See `Outlook` in firn-sim.
