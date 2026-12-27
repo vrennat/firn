@@ -107,6 +107,22 @@ impl PropMat {
     }
 }
 
+/// The same mesh with corners that are alike in every way kept once, so that the chip
+/// works each of them out once.
+pub fn weld<V: Pod>(vertices: &[V], indices: &[u32]) -> (Vec<V>, Vec<u32>) {
+    let mut places = std::collections::HashMap::new();
+    let mut kept = vec![];
+    let indices = indices.iter().map(|i| {
+        let vertex = &vertices[*i as usize];
+        *places.entry(bytemuck::bytes_of(vertex)).or_insert_with(|| {
+            kept.push(*vertex);
+            kept.len() as u32 - 1
+        })
+    });
+    let indices = indices.collect();
+    (kept, indices)
+}
+
 /// Vertex of trees, rocks and other rigid props.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

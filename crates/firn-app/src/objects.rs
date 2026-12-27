@@ -16,6 +16,7 @@ pub(crate) struct Mesh {
 }
 impl Mesh {
     pub fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
+        let (v, idx) = crate::mesh::weld(v, idx);
         let upload = |data, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -24,8 +25,8 @@ impl Mesh {
             })
         };
         Self {
-            vertices: upload(bytemuck::cast_slice(v), BufferUsages::VERTEX),
-            indices: upload(bytemuck::cast_slice(idx), BufferUsages::INDEX),
+            vertices: upload(bytemuck::cast_slice(&v), BufferUsages::VERTEX),
+            indices: upload(bytemuck::cast_slice(&idx), BufferUsages::INDEX),
             count: idx.len() as u32,
         }
     }
