@@ -291,7 +291,7 @@ fn check_long_descent(w: &World) {
     let (line, from, to, minimum) = match m.id.as_str() {
         "firn" => ("Chalk Flute", 2380, 2620, 56.),
         "kiln" => ("Crucible", 400, 1400, 260.),
-        "stormglass" => ("Falling Glass", 400, 700, 68.),
+        "stormglass" => ("Falling Glass", 400, 700, 90.),
         "whalebone" => ("Baleen", 1800, 2200, 85.),
         "sawtooth" => ("Saddle Chute", 1740, 2440, 150.),
         "plumbline" => ("Hourglass", 1840, 2560, 155.),
@@ -347,6 +347,7 @@ fn whalebone_starts_along_the_spines() {
 fn stormglass_runs_into_the_bowl_without_a_push() {
     let w = scenery::built(mountain("stormglass").unwrap());
     check_roll_in(&w, 0);
+    check_roll_in(&w, 1);
     check_roll_in(&w, 4);
     check_long_descent(&w);
 }
