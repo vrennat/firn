@@ -63,7 +63,7 @@ fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], co
         }
     }
 }
-// Closed branch sections with smooth radial normals, baked interior-to-tip AO,
+// Closed 6-sided branch sections with smooth radial normals, baked interior-to-tip AO,
 // and cantilever flex weights so branches bend organically when brushed by the skier.
 fn bough(
     m: &mut PropMesh,
@@ -76,15 +76,13 @@ fn bough(
     bare: bool,
 ) {
     let side = Vec3::Y.cross(dir);
-    let profile: [(f32, f32); 8] = [
+    let profile: [(f32, f32); 6] = [
         (-1., 0.),
-        (-0.68, 0.62),
-        (0., 1.),
-        (0.68, 0.62),
+        (-0.58, 0.76),
+        (0.58, 0.76),
         (1., 0.),
-        (0.65, -0.62),
-        (0., -1.1),
-        (-0.65, -0.62),
+        (0.58, -0.78),
+        (-0.58, -0.78),
     ];
     let row = |t: f32, scale: f32| {
         let center = r * dir * t + Vec3::Y * (y + r * (0.24 - 0.15 * t - 0.29 * t * t));
@@ -98,21 +96,22 @@ fn bough(
         (pts, nors, ao, flex)
     };
     let mut prev = row(-0.09, 0.);
-    for (t, k) in [(0.42, 1.), (0.8, 0.62), (0.91, 0.51), (1., 0.)] {
+    let mut from = 0.;
+    for (t, k) in [(0.42, 1.), (0.82, 0.60), (1., 0.)] {
         let curr = row(t, k);
-        for j in 0..8 {
-            let i = (j + 1) % 8;
-            let snowy = j < 4 && !bare && (t < 0.9 || j == 1 || j == 2);
+        for j in 0..6 {
+            let i = (j + 1) % 6;
+            let snowy = j < 3 && !bare && (t < 0.9 || j == 1);
             let color = if snowy { ice } else { pine };
             let mat = if snowy { PropMat::Snow } else { PropMat::Bark };
-            let u0 = j as f32 / 8.0;
-            let u1 = (j + 1) as f32 / 8.0;
+            let u0 = j as f32 / 6.0;
+            let u1 = (j + 1) as f32 / 6.0;
             if t != 0.42 {
                 tri_ext(
                     m,
                     [prev.0[j], curr.0[j], prev.0[i]],
                     [prev.1[j], curr.1[j], prev.1[i]],
-                    [[u0, 0.0], [u0, t], [u1, 0.0]],
+                    [[u0, from], [u0, t], [u1, from]],
                     color,
                     [prev.2, curr.2, prev.2],
                     [prev.3, curr.3, prev.3],
@@ -125,7 +124,7 @@ fn bough(
                     m,
                     [prev.0[i], curr.0[j], curr.0[i]],
                     [prev.1[i], curr.1[j], curr.1[i]],
-                    [[u1, 0.0], [u0, t], [u1, t]],
+                    [[u1, from], [u0, t], [u1, t]],
                     color,
                     [prev.2, curr.2, curr.2],
                     [prev.3, curr.3, curr.3],
@@ -134,14 +133,30 @@ fn bough(
                 );
             }
         }
-        prev = curr;
+        (prev, from) = (curr, t);
     }
 }
+
+/// Where the edge of a spray of needles is, from the trunk out: how far along, how far of
+/// the way down, how wide and how low the sides hang; how much its normal leans out and
+/// down; and how much lighter and looser it is than at the trunk.
+type Across = [f32; 8];
+const FINE: &[Across] = &[
+    [0., 0., 0.72, 0., 0., 0., 0., 0.],
+    [0.52, 0.3, 1., 0.14, 0.15, 0., 0.25, 0.42],
+    [1., 1., 0.58, 0.1, 0.35, 0.15, 1., 1.],
+];
+/// Without the bend, and as large on the whole.
+const COARSE: &[Across] = &[
+    [0., 0., 0.88, 0., 0., 0., 0., 0.],
+    [1., 1., 0.78, 0.1, 0.35, 0.15, 1., 1.],
+];
 
 /// Curved, drooping alpha-tested foliage spray card extending along `dir`.
 #[allow(clippy::too_many_arguments)]
 fn foliage_card(
     m: &mut PropMesh,
+    rows: &[Across],
     root: Vec3,
     dir: Vec3,
     side: Vec3,
@@ -158,71 +173,89 @@ fn foliage_card(
     let (sr, cr) = roll.sin_cos();
     let s_vec = (side * cr + up * sr).normalize_or(side);
     let n_base = s_vec.cross(dir).normalize_or(Vec3::Y);
-    // 2 segments along the spray for natural snow-laden arch & bend.
-    let mid = root + dir * (length * 0.52) - Vec3::Y * (droop * 0.30);
-    let tip = root + dir * length - Vec3::Y * droop;
-    let r_l = root - s_vec * (half_width * 0.72);
-    let r_r = root + s_vec * (half_width * 0.72);
-    let m_l = mid - s_vec * half_width - Vec3::Y * (half_width * 0.14);
-    let m_r = mid + s_vec * half_width - Vec3::Y * (half_width * 0.14);
-    let t_l = tip - s_vec * (half_width * 0.58) - Vec3::Y * (half_width * 0.10);
-    let t_r = tip + s_vec * (half_width * 0.58) - Vec3::Y * (half_width * 0.10);
+    for pair in rows.windows(2) {
+        let [near, far] = [pair[0], pair[1]].map(|[t, low, wide, hang, out, down, open, loose]| {
+            let middle = root + dir * (length * t) - Vec3::Y * (droop * low);
+            let edge = [-1., 1.]
+                .map(|k| middle + s_vec * (k * half_width * wide) - Vec3::Y * (half_width * hang));
+            let normal = (n_base + dir * out - Vec3::Y * down).normalize_or(Vec3::Y);
+            let [ao, flex] = [base_ao + open, base_flex + loose].map(|v| v.min(1.));
+            (edge, normal, t, ao, flex)
+        });
+        let corner = |(edge, normal, t, ao, flex): ([Vec3; 2], Vec3, f32, f32, f32), k: usize| {
+            (edge[k], normal, [k as f32, t], ao, flex)
+        };
+        for tri in [
+            [corner(near, 0), corner(near, 1), corner(far, 1)],
+            [corner(near, 0), corner(far, 1), corner(far, 0)],
+        ] {
+            tri_ext(
+                m,
+                tri.map(|c| c.0),
+                tri.map(|c| c.1),
+                tri.map(|c| c.2),
+                color,
+                tri.map(|c| c.3),
+                tri.map(|c| c.4),
+                PropMat::Foliage,
+                card_layer,
+            );
+        }
+    }
+}
 
-    let n_m = (n_base + dir * 0.15).normalize_or(Vec3::Y);
-    let n_t = (n_base + dir * 0.35 - Vec3::Y * 0.15).normalize_or(Vec3::Y);
-    let ao0 = base_ao;
-    let ao1 = (base_ao + 0.25).min(1.0);
-    let ao2 = 1.0;
-    let f0 = base_flex;
-    let f1 = (base_flex + 0.42).min(1.0);
-    let f2 = 1.0;
-
-    // Lower half (root -> mid)
-    tri_ext(
-        m,
-        [r_l, r_r, m_r],
-        [n_base, n_base, n_m],
-        [[0.0, 0.0], [1.0, 0.0], [1.0, 0.52]],
-        color,
-        [ao0, ao0, ao1],
-        [f0, f0, f1],
-        PropMat::Foliage,
-        card_layer,
-    );
-    tri_ext(
-        m,
-        [r_l, m_r, m_l],
-        [n_base, n_m, n_m],
-        [[0.0, 0.0], [1.0, 0.52], [0.0, 0.52]],
-        color,
-        [ao0, ao1, ao1],
-        [f0, f1, f1],
-        PropMat::Foliage,
-        card_layer,
-    );
-    // Upper half (mid -> tip)
-    tri_ext(
-        m,
-        [m_l, m_r, t_r],
-        [n_m, n_m, n_t],
-        [[0.0, 0.52], [1.0, 0.52], [1.0, 1.0]],
-        color,
-        [ao1, ao1, ao2],
-        [f1, f1, f2],
-        PropMat::Foliage,
-        card_layer,
-    );
-    tri_ext(
-        m,
-        [m_l, t_r, t_l],
-        [n_m, n_t, n_t],
-        [[0.0, 0.52], [1.0, 1.0], [0.0, 1.0]],
-        color,
-        [ao1, ao2, ao2],
-        [f1, f2, f2],
-        PropMat::Foliage,
-        card_layer,
-    );
+/// The snow on a bough, or the bare wood, as high and as wide as that of [`bough`]: a roof
+/// of four triangles, or flat with two.
+#[allow(clippy::too_many_arguments)]
+fn bough_cap(
+    m: &mut PropMesh,
+    dir: Vec3,
+    y: f32,
+    r: f32,
+    width: f32,
+    color: [f32; 4],
+    mat: PropMat,
+    peaked: bool,
+) {
+    let side = Vec3::Y.cross(dir);
+    let middle = dir * (r * 0.42) + Vec3::Y * (y + r * 0.126);
+    let h = Vec3::Y * (r * 0.117 + 0.005);
+    let lift = if peaked { Vec3::ZERO } else { h * 0.65 };
+    // Place, normal, place on the material, light and how loose it is.
+    let root = Vec3::Y * (y + r * 0.25) - dir * (r * 0.05);
+    let root = (root, Vec3::Y, [0.5, 0.], 0.46, 0.12);
+    let top = (middle + h, Vec3::Y + dir * 0.12, [0.5, 0.42], 0.68, 0.3);
+    let edge = |k: f32| {
+        let normal = side * (0.78 * k) + Vec3::Y * 0.62 + dir * 0.08;
+        let at = middle + side * (width * k) + lift;
+        (at, normal, [0.5 + 0.5 * k, 0.42], 0.68, 0.3)
+    };
+    let [left, right] = [edge(-1.), edge(1.)];
+    let tip = dir * (r * 0.96) + Vec3::Y * (y - r * 0.17);
+    let tip = (tip, dir * 0.4 + Vec3::Y * 0.9, [0.5, 1.], 1., 1.);
+    let tris: &[_] = if peaked {
+        &[
+            [root, top, left],
+            [root, right, top],
+            [top, tip, left],
+            [top, right, tip],
+        ]
+    } else {
+        &[[root, tip, left], [root, right, tip]]
+    };
+    for tri in tris {
+        tri_ext(
+            m,
+            tri.map(|c| c.0),
+            tri.map(|c| c.1),
+            tri.map(|c| c.2),
+            color,
+            tri.map(|c| c.3),
+            tri.map(|c| c.4),
+            mat,
+            0.,
+        );
+    }
 }
 
 /// Smooth tapered bark trunk with root flare and cylindrical UVs.
@@ -308,7 +341,7 @@ pub fn branches(tree: &Obstacle, y: f64) -> f64 {
 }
 pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let mut m = PropMesh::default();
-    let n = [10, 7, 5, 4][lod];
+    let n = [8, 6, 4, 4][lod];
     let seed = shape as u64 * 13;
     let ice = [0.84, 0.94, 1., 1.];
     if shape >= 3 {
@@ -354,36 +387,27 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
             [0.011, 0.057, 0.064, 0.0],
         ][shape];
         if lod == 3 {
-            // 8x8 octahedral impostor billboard: quad in local [-1, 1]^2; vertex shader
-            // expands it into the camera-facing octahedral frame around (0, 0.48, 0).
-            let a = Vec3::new(-1.0, -1.0, 0.0);
-            let b = Vec3::new(1.0, -1.0, 0.0);
-            let c = Vec3::new(-1.0, 1.0, 0.0);
-            let d = Vec3::new(1.0, 1.0, 0.0);
-            tri_ext(
-                &mut m,
-                [a, b, c],
-                [Vec3::Z; 3],
-                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-                pine,
-                [1.0; 3],
-                [0.0; 3],
-                PropMat::Plain,
-                0.0,
-            );
-            tri_ext(
-                &mut m,
-                [c, b, d],
-                [Vec3::Z; 3],
-                [[0.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
-                pine,
-                [1.0; 3],
-                [0.0; 3],
-                PropMat::Plain,
-                0.0,
-            );
+            // A sheet for the picture of the tree. The shader gives it its size and turns it.
+            let corner = |[u, v]: [f32; 2]| Vec3::new(2. * u - 1., 2. * v - 1., 0.);
+            for uv in [
+                [[0., 0.], [1., 0.], [0., 1.]],
+                [[0., 1.], [1., 0.], [1., 1.]],
+            ] {
+                let at = uv.map(corner);
+                tri_ext(
+                    &mut m,
+                    at,
+                    [Vec3::Z; 3],
+                    uv,
+                    pine,
+                    [1.; 3],
+                    [0.; 3],
+                    PropMat::Plain,
+                    0.,
+                );
+            }
         } else {
-            smooth_trunk(&mut m, seed, if lod == 0 { 8 } else { 6 });
+            smooth_trunk(&mut m, seed, [8, 6, 4][lod]);
             // Use exactly the same whorls and broken twigs at each LOD.
             // Simplify the cross section, never the outline of the crown.
             let layers = [17, 15, 19][shape];
@@ -428,113 +452,43 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                         0.0
                     };
                     let base_ao = 0.48 + 0.34 * t;
-                    if lod == 0 {
-                        // Solid snow-carrying bough core + feathery alpha-tested foliage cards.
-                        bough(&mut m, dir, y, r, w, ice, bough_pine, bare);
-                        let root = Vec3::Y * (y + r * 0.14) + dir * (r * 0.16);
-                        // Two crossed arching needle sprays giving lush, soft silhouette & translucency.
-                        foliage_card(
-                            &mut m,
-                            root,
-                            dir,
-                            side,
-                            r * 1.06,
-                            w * 1.48,
-                            r * 0.24,
-                            0.44,
-                            bough_pine,
-                            card_layer,
-                            base_ao,
-                            0.22,
-                        );
-                        foliage_card(
-                            &mut m,
-                            root - Vec3::Y * (r * 0.04),
-                            dir,
-                            side,
-                            r * 1.02,
-                            w * 1.38,
-                            r * 0.32,
-                            -0.48,
-                            bough_pine,
-                            card_layer,
-                            base_ao * 0.92,
-                            0.25,
-                        );
-                    } else if lod == 1 {
-                        // Mid LOD: snow pillow rib + crossed alpha-tested foliage cards.
-                        let root = Vec3::Y * (y + 0.24 * r) + dir * (r * 0.08);
-                        foliage_card(
-                            &mut m,
-                            root,
-                            dir,
-                            side,
-                            r * 1.12,
-                            w * 1.55,
-                            r * 0.28,
-                            0.24,
-                            bough_pine,
-                            card_layer,
-                            base_ao,
-                            0.20,
-                        );
-                        foliage_card(
-                            &mut m,
-                            root - Vec3::Y * (r * 0.05),
-                            dir,
-                            side,
-                            r * 1.05,
-                            w * 1.40,
-                            r * 0.34,
-                            -0.30,
-                            bough_pine,
-                            card_layer,
-                            base_ao * 0.92,
-                            0.24,
-                        );
-                        if !bare {
-                            let mid = Vec3::Y * (y + 0.05 * r) + dir * (r * 0.50);
-                            let tip = Vec3::Y * (y - 0.18 * r) + dir * (r * 0.92);
-                            let cap_n = Vec3::new(dir.x * 0.25, 0.95, dir.z * 0.25).normalize();
-                            tri_ext(
-                                &mut m,
-                                [root, mid + side * w, tip],
-                                [cap_n; 3],
-                                [[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]],
-                                ice,
-                                [base_ao, 0.9, 1.0],
-                                [0.12, 0.55, 1.0],
-                                PropMat::Snow,
-                                0.0,
-                            );
-                            tri_ext(
-                                &mut m,
-                                [root, tip, mid - side * w],
-                                [cap_n; 3],
-                                [[0.0, 0.0], [0.5, 1.0], [0.0, 0.5]],
-                                ice,
-                                [base_ao, 1.0, 0.9],
-                                [0.12, 1.0, 0.55],
-                                PropMat::Snow,
-                                0.0,
-                            );
-                        }
+                    let (cap, wood) = if bare {
+                        (bough_pine, PropMat::Bark)
                     } else {
-                        // Coarse 3D LOD (lod == 2): single arching foliage card + snow wedge.
-                        let root = Vec3::Y * (y + 0.22 * r) + dir * (r * 0.08);
+                        (ice, PropMat::Snow)
+                    };
+                    match lod {
+                        0 => bough(&mut m, dir, y, r, w, ice, bough_pine, bare),
+                        1 => bough_cap(&mut m, dir, y, r, w, cap, wood, true),
+                        _ if bare => {}
+                        _ => bough_cap(&mut m, dir, y, r, w, cap, wood, false),
+                    }
+                    // Two crossed sprays of needles, or one that leans to either side in turns.
+                    let rows = if lod == 0 { FINE } else { COARSE };
+                    let root = Vec3::Y * (y + r * 0.14) + dir * (r * 0.16);
+                    // How far below the root, long, wide, drooping, rolled, dark and loose.
+                    let two = [
+                        [0., 1.06, 1.48, 0.24, 0.44, 1., 0.22],
+                        [0.04, 1.02, 1.38, 0.32, -0.48, 0.92, 0.25],
+                    ];
+                    let roll = if (i + j) % 2 == 0 { 0.44 } else { -0.46 };
+                    let one = [[0., 1.06, 1.66, 0.26, roll, 1., 0.22]];
+                    let cards: &[_] = if lod < 2 { &two } else { &one };
+                    for &[low, long, wide, droop, roll, dark, loose] in cards {
                         foliage_card(
                             &mut m,
-                            root,
+                            rows,
+                            root - Vec3::Y * (r * low),
                             dir,
                             side,
-                            r * 1.15,
-                            w * 1.60,
-                            r * 0.28,
-                            if j % 2 == 0 { 0.18 } else { -0.18 },
+                            r * long,
+                            w * wide,
+                            r * droop,
+                            roll,
                             bough_pine,
                             card_layer,
-                            base_ao,
-                            0.18,
+                            base_ao * dark,
+                            loose,
                         );
                     }
                     crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);

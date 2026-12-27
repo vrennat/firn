@@ -103,32 +103,53 @@ pub struct Objects {
     batches: Vec<Batch>,
     batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
-    pipes: [RenderPipeline; 3],
+    pipes: [[RenderPipeline; 3]; 2],
 }
 pub type Instance = [Vec4; 3];
 
-/// Copies of one mesh, by the first shadow map that they fall into. The last ones fall
-/// into none.
-pub type Copies = [Vec<Instance>; MAPS.len() + 1];
+/// Copies of one mesh. In the second half is what the camera sees, by the first shadow map
+/// that it falls into, and last what falls into none. In the first half is what only casts
+/// a shadow into the picture, the other way round. So what the camera sees lies in one
+/// piece, and what falls into a map as well.
+#[derive(Default)]
+pub struct Copies([Vec<Instance>; 2 * MAPS.len() + 1]);
+impl Copies {
+    /// Where to put one. `map` is what [`first_map`] says, and what is not `seen` has to
+    /// fall into one of them.
+    pub fn of(&mut self, seen: bool, map: usize) -> &mut Vec<Instance> {
+        let part = if seen {
+            MAPS.len() + map
+        } else {
+            MAPS.len() - 1 - map
+        };
+        &mut self.0[part]
+    }
+    pub fn clear(&mut self) {
+        self.0.iter_mut().for_each(Vec::clear);
+    }
+}
 
 /// Where the [`Copies`] of a mesh are in the buffer.
-pub struct Batch {
-    start: u32,
-    ends: [u32; MAPS.len() + 1],
-}
+pub struct Batch([u32; 2 * MAPS.len() + 2]);
 impl Batch {
     pub fn new(copies: &Copies, data: &mut Vec<Instance>) -> Self {
-        Self {
-            start: data.len() as u32,
-            ends: copies.each_ref().map(|part| {
-                data.extend_from_slice(part);
-                data.len() as u32
-            }),
+        let mut starts = [data.len() as u32; _];
+        for (part, start) in copies.0.iter().zip(&mut starts[1..]) {
+            data.extend_from_slice(part);
+            *start = data.len() as u32;
         }
+        Self(starts)
     }
-    /// What a pass draws of it: all, or for shadow map `map` what can fall into that.
+    /// What a pass draws of it: what the camera sees, or what falls into shadow map `map`.
     pub fn part(&self, map: Option<usize>) -> Range<u32> {
-        self.start..self.ends[map.unwrap_or(MAPS.len())]
+        let [from, to] = match map {
+            Some(map) => [MAPS.len() - 1 - map, MAPS.len() + map + 1],
+            None => [MAPS.len(), 2 * MAPS.len() + 1],
+        };
+        self.0[from]..self.0[to]
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0[0] == self.0[2 * MAPS.len() + 1]
     }
 }
 
@@ -146,12 +167,13 @@ impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let mats = crate::materials::Materials::new(g);
-        let atlas = crate::impostors::atlas(g, &mats.foliage_cpu);
+        let atlas = crate::impostors::atlas(g, &mats.foliage);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Nearest,
             ..Default::default()
         });
         let brush_buf = buffer(
@@ -175,7 +197,6 @@ impl Objects {
                 tex_arr,
                 tex_arr,
                 filt_samp,
-                filt_samp,
                 uniform(),
             ],
         );
@@ -190,7 +211,6 @@ impl Objects {
                 BindingResource::TextureView(&mats.foliage_albedo),
                 BindingResource::TextureView(&mats.foliage_detail),
                 BindingResource::Sampler(&mats.repeat),
-                BindingResource::Sampler(&mats.clamp),
                 brush_buf.as_entire_binding(),
             ],
         );
@@ -216,23 +236,36 @@ impl Objects {
             d,
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
         );
-        let pipes = std::array::from_fn(|i| {
-            let forward = i == 2;
-            let pl = stages(
-                d,
-                &[scene, if forward { &light.layout } else { &dummy }, &crowns],
-            );
-            pipeline_culled(
-                d,
-                &module,
-                Some(&pl),
-                "prop",
-                Some((if forward { "painted" } else { "mask" }, HDR.into())),
-                &[Some(prop.clone()), Some(inst.clone())],
-                Some((CompareFunction::GreaterEqual, !forward)),
-                if i == 0 { 1 } else { 4 },
-                None,
-            )
+        // Those of the meshes and those of the far trees: into the shadow maps, into the
+        // depth and into the picture.
+        let pipes = [
+            ["propCut", "mask", "prop", "painted"],
+            ["far", "maskFar", "far", "paintedFar"],
+        ]
+        .map(|[cut, mask, whole, painted]| {
+            std::array::from_fn(|i| {
+                let forward = i == 2;
+                let pl = stages(
+                    d,
+                    &[scene, if forward { &light.layout } else { &dummy }, &crowns],
+                );
+                pipeline_culled(
+                    d,
+                    &module,
+                    Some(&pl),
+                    if forward { whole } else { cut },
+                    Some((if forward { painted } else { mask }, HDR.into())),
+                    &[Some(prop.clone()), Some(inst.clone())],
+                    // The depth is there already, and lets through only what is seen in the end.
+                    Some(if forward {
+                        (CompareFunction::Equal, false)
+                    } else {
+                        (CompareFunction::GreaterEqual, true)
+                    }),
+                    if i == 0 { 1 } else { 4 },
+                    None,
+                )
+            })
         });
         let props = (0..PROPS)
             .map(|i| {
@@ -261,8 +294,22 @@ impl Objects {
             pipes,
         }
     }
+    /// Corners of triangles that are alike become one, so that the chip works it out once.
+    /// Of those of a near tree half are left.
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
-        Mesh::new(d, &m.vertices, &m.indices)
+        let mut known = std::collections::HashMap::new();
+        let mut vertices = vec![];
+        let indices = m.indices.iter().map(|&i| {
+            let v = m.vertices[i as usize];
+            *known
+                .entry(bytemuck::cast::<_, [u32; 16]>(v))
+                .or_insert_with(|| {
+                    vertices.push(v);
+                    vertices.len() as u32 - 1
+                })
+        });
+        let indices: Vec<_> = indices.collect();
+        Mesh::new(d, &vertices, &indices)
     }
     /// Stands the flags in the snow of the hill about to be drawn.
     pub fn place_flags(&mut self, ride: &crate::ride::Ride) {
@@ -303,9 +350,7 @@ impl Objects {
         let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
-        for part in self.batches_scratch.iter_mut().flatten() {
-            part.clear();
-        }
+        self.batches_scratch.iter_mut().for_each(Copies::clear);
         let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
             if !o.is_whole() {
@@ -321,8 +366,10 @@ impl Objects {
             }
             let c = p + glam::Vec3::Y * (scale * 0.5);
             let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
-            // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
-            if dist > 245. && planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
+            let hidden = planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r);
+            // Beside the picture it can still throw a shadow into it.
+            let map = first_map(sun, c, r);
+            if hidden && (dist > 245. || map == MAPS.len()) {
                 return;
             }
             let near = if tree {
@@ -339,33 +386,23 @@ impl Objects {
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
-            let map = first_map(sun, c, r);
-            let mut low = 0.;
-            for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
-                let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
+            let spans = versions(tree, dist, scale, fade);
+            for (k, (low, high)) in spans.into_iter().enumerate() {
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let (a, layer) = if k == 3 && tree {
-                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
-                        let (sy, cy) = yaw.sin_cos();
-                        // Rotate camera direction into tree-local frame by -yaw (transpose of rot) for 8x8 octahedral lookup.
-                        let local_dir = glam::Vec3::new(
-                            cy * to_cam.x + sy * to_cam.z,
-                            to_cam.y.max(0.0),
-                            -sy * to_cam.x + cy * to_cam.z,
-                        );
-                        (yaw, crate::impostors::oct_layer(shape, local_dir))
-                    } else {
-                        (yaw, -1.)
-                    };
-                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
-                    batches[shape * 4 + k][map].push([
+                    let far = is_far_tree(shape * 4 + k);
+                    let [lower, upper] = canopy.crown(o, time, far);
+                    batches[shape * 4 + k].of(!hidden, map).push([
                         p.extend(scale),
-                        Vec4::new(a.cos(), a.sin(), low, high),
-                        Vec4::new(layer, f32::from(tree), lower, upper),
+                        Vec4::new(yaw.cos(), yaw.sin(), low, high),
+                        Vec4::new(
+                            if far { shape as f32 } else { -1. },
+                            f32::from(tree),
+                            lower,
+                            upper,
+                        ),
                     ]);
                 }
-                low = high;
             }
         };
         hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
@@ -410,11 +447,13 @@ impl Objects {
                     FlagKind::Kicker | FlagKind::Cliff => 1.,
                     FlagKind::Gate | FlagKind::LaterGate => 3.,
                 };
-                self.batches_scratch[PROPS + flag.kind as usize][0].push([
-                    p.extend(scale),
-                    Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(springy(2.3), 0.35, -0.35, phase),
-                ]);
+                self.batches_scratch[PROPS + flag.kind as usize]
+                    .of(true, 0)
+                    .push([
+                        p.extend(scale),
+                        Vec4::new(flag.out.x, flag.out.y, 0., fade),
+                        Vec4::new(springy(2.3), 0.35, -0.35, phase),
+                    ]);
             }
         }
         self.data_scratch.clear();
@@ -444,7 +483,6 @@ impl Objects {
         frame: &BindGroup,
         light: &Light,
     ) {
-        p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         p.set_bind_group(
             1,
@@ -457,16 +495,50 @@ impl Objects {
         );
         p.set_bind_group(2, &self.trees, &[]);
         p.set_vertex_buffer(1, self.instances.slice(..));
-        for (mesh, batch) in self.props.iter().zip(&self.batches) {
-            let part = batch.part(map);
-            if !part.is_empty() {
-                mesh.draw(p, part);
+        for far in [true, false] {
+            p.set_pipeline(&self.pipes[usize::from(far)][stage]);
+            for (k, (mesh, batch)) in self.props.iter().zip(&self.batches).enumerate() {
+                let part = batch.part(map);
+                if is_far_tree(k) == far && !part.is_empty() {
+                    mesh.draw(p, part);
+                }
             }
         }
         self.rails.draw(p);
         self.gates.draw(p);
         self.scenery.draw(p, stage, map);
     }
+}
+
+/// Which of the props are pictures of trees: the last version of the first three shapes.
+fn is_far_tree(prop: usize) -> bool {
+    prop < 12 && prop % 4 == 3
+}
+
+/// Between which distances a version of a tree 14 m high gives way to the next, m. Twice
+/// as high is twice as far, so that all of them are as large on the picture when they
+/// change. The last version is a picture of the tree.
+const TREES: [[f32; 2]; 3] = [[17., 23.], [41., 51.], [76., 96.]];
+/// The same for a rock of any size.
+const ROCKS: [[f32; 2]; 3] = [[20., 24.], [45., 53.], [87., 103.]];
+
+/// From where to where each of the four versions covers what is drawn of a tree or a rock
+/// `size` large that is seen by `fade`. Two that change over share it between them.
+fn versions(tree: bool, dist: f32, size: f32, fade: f32) -> [(f32, f32); 4] {
+    let (bands, dist) = if tree {
+        // The highest are few and would take a lot of triangles.
+        (TREES, dist * 14. / size.clamp(4., 16.))
+    } else {
+        (ROCKS, dist)
+    };
+    let mut low = 0.;
+    std::array::from_fn(|i| {
+        let share = |&[near, far]: &[f32; 2]| ((far - dist) / (far - near)).clamp(0., 1.);
+        let high = fade * bands.get(i).map_or(1., share);
+        let span = (low, high);
+        low = high;
+        span
+    })
 }
 
 /// How much is seen of a plant at `p`: nothing if it stands within `room` of the

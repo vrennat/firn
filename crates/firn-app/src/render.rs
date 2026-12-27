@@ -181,7 +181,11 @@ pub fn pipeline_culled(
             module,
             entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets: if entry == "mask" { &[] } else { &targets },
+            targets: if entry.starts_with("mask") {
+                &[]
+            } else {
+                &targets
+            },
         }),
         multiview_mask: None,
         cache: None,

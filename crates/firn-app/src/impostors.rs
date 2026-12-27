@@ -1,185 +1,180 @@
-//! Bake the three highest-detail conifer crowns as 8x8 hemispherical octahedral
-//! impostors (64 views per tree covering all azimuths and elevations from horizon
-//! to top-down). Stores tree-local normal (scaled by interior crown openness) and
-//! material, so relighting and elevated ski-slope viewing need no rebake.
+//! Pictures of the conifers for those far away: 64 of each shape, from the horizon all
+//! round up to straight above. `objects.wgsl` turns them to the viewer and blends the
+//! nearest ones, so that a tree does not jump from one to the next as the skier passes.
 
 use crate::{
-    materials::sample_foliage_cpu,
+    materials::{Foliage, needles},
     mesh::{PropMat, PropMesh},
     models,
-    render::*,
+    render::Gpu,
 };
 use glam::{Mat2, Vec2, Vec3, Vec3Swizzles};
-use wgpu::*;
+use wgpu::{util::DeviceExt, *};
 
-const SIZE: usize = 128;
-pub const OCT: usize = 8;
-pub const VIEWS: usize = OCT * OCT;
-/// Tree-local vertical center and bounding half-extent of the orthographic billboard.
-pub const CENTER_Y: f32 = 0.48;
-pub const RADIUS: f32 = 0.62;
+const WIDTH: usize = 64;
+const HEIGHT: usize = 128;
+/// Down to 4 by 8 points, for the trees at the end of the valley.
+const MIPS: u32 = 5;
+/// The pictures are taken from the corners of a grid with so many to a side.
+const GRID: usize = 8;
+/// Height of the middle of a picture and half its size, for a tree 1 high.
+const MIDDLE: f32 = 0.46;
+const HALF: Vec2 = Vec2::new(0.34, 0.58);
+/// How far below the snow a tree is still in its picture. On a slope the snow falls away
+/// from its foot, and with all of its roots it would seem to hang in the air.
+const ROOTS: f32 = -0.09;
 
-/// Maps an 8x8 octahedral grid cell `(ix, iy)` to a unit direction in the upper hemisphere (`y >= 0`).
-pub fn oct_dir(ix: usize, iy: usize) -> Vec3 {
-    let u = (ix as f32 + 0.5) / OCT as f32;
-    let v = (iy as f32 + 0.5) / OCT as f32;
-    let a = u * 2.0 - 1.0;
-    let b = v * 2.0 - 1.0;
-    let px = 0.5 * (a + b);
-    let pz = 0.5 * (a - b);
-    let py = (1.0 - px.abs() - pz.abs()).max(0.0);
-    Vec3::new(px, py, pz).normalize_or(Vec3::Y)
+/// A point of a picture: the root of the colour, how much of the point the tree covers,
+/// its normal times the light that reaches into the crown, and the snow on it. All of them
+/// are times the cover, so that the gaps between needles do not count in an average.
+type Point = [f32; 8];
+
+/// Where the picture in a corner of the grid is taken from. The outer corners are the
+/// horizon, and the four in the middle look down on the top.
+fn from(ix: usize, iy: usize) -> Vec3 {
+    let [a, b] = [ix, iy].map(|i| i as f32 / (GRID - 1) as f32 * 2. - 1.);
+    let [x, z] = [(a + b) / 2., (a - b) / 2.];
+    Vec3::new(x, 1. - x.abs() - z.abs(), z).normalize()
 }
 
-/// Maps a tree-local direction toward the camera (`y >= 0`) to its nearest 8x8 octahedral layer index.
-pub fn oct_layer(shape: usize, dir: Vec3) -> f32 {
-    let d = Vec3::new(dir.x, dir.y.max(0.0), dir.z).normalize_or(Vec3::Y);
-    let l1 = (d.x.abs() + d.y + d.z.abs()).max(1e-5);
-    let px = d.x / l1;
-    let pz = d.z / l1;
-    let u = (0.5 * (px + pz) + 0.5).clamp(0.0, 0.9999);
-    let v = (0.5 * (px - pz) + 0.5).clamp(0.0, 0.9999);
-    let ix = ((u * OCT as f32).floor() as usize).min(OCT - 1);
-    let iy = ((v * OCT as f32).floor() as usize).min(OCT - 1);
-    (shape * VIEWS + iy * OCT + ix) as f32
-}
-
-/// Orthonormal billboard basis `(right, up)` for viewing from direction `dir` (matching `objects.wgsl`).
-fn view_basis(dir: Vec3) -> (Vec3, Vec3) {
-    let up_ref = if dir.y > 0.995 { Vec3::Z } else { Vec3::Y };
-    let right = up_ref.cross(dir).normalize_or(Vec3::X);
-    let up = dir.cross(right).normalize_or(Vec3::Y);
-    (right, up)
-}
-
-fn bake_view(mesh: &PropMesh, dir: Vec3, foliage_masks: &[Vec<[u8; 2]>]) -> Vec<[u8; 4]> {
-    let (right, up) = view_basis(dir);
-    let center = Vec3::new(0.0, CENTER_Y, 0.0);
-    let mut pixels = vec![[0u8; 4]; SIZE * SIZE];
-    let mut depth = vec![f32::INFINITY; SIZE * SIZE];
-    let inv_2r = 0.5 / RADIUS;
-
+/// A tree seen from `dir`, twice as large as it is kept.
+fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
+    let [width, height] = [WIDTH * 2, HEIGHT * 2];
+    let size = Vec2::new(width as f32, height as f32);
+    let right = Vec3::Y.cross(dir).normalize();
+    let up = dir.cross(right);
+    let mut points = vec![Point::default(); width * height];
+    let mut depth = vec![f32::NEG_INFINITY; width * height];
     for tri in mesh.indices.as_chunks::<3>().0 {
-        let vs = [
-            &mesh.vertices[tri[0] as usize],
-            &mesh.vertices[tri[1] as usize],
-            &mesh.vertices[tri[2] as usize],
-        ];
-        let proj = |v: &crate::mesh::PropVertex| {
-            let q = Vec3::from(v.position) - center;
-            let u = (q.dot(right) * inv_2r + 0.5) * SIZE as f32;
-            let vy = (q.dot(up) * inv_2r + 0.5) * SIZE as f32;
-            let z = -q.dot(dir); // smaller z = closer to camera along `dir`
-            Vec3::new(u, vy, z)
-        };
-        let [a, b, c] = [proj(vs[0]), proj(vs[1]), proj(vs[2])];
-        let origin = a.xy();
-        let m = Mat2::from_cols((b - a).xy(), (c - a).xy());
-        if m.determinant().abs() < 1e-4 {
+        let v = tri.map(|i| &mesh.vertices[i as usize]);
+        let [a, b, c] = v.map(|v| {
+            let q = Vec3::from(v.position) - Vec3::Y * MIDDLE;
+            let at = Vec2::new(q.dot(right), q.dot(up)) / HALF * 0.5 + 0.5;
+            (at * size).extend(q.dot(dir))
+        });
+        let across = Mat2::from_cols((b - a).xy(), (c - a).xy());
+        if across.determinant().abs() < 1e-4 {
             continue;
         }
-        let inv = m.inverse();
-        let lo = a.min(b).min(c).floor().max(Vec3::ZERO).as_uvec3();
-        let hi = a
-            .max(b)
-            .max(c)
-            .ceil()
-            .min(Vec3::splat(SIZE as f32))
-            .as_uvec3();
-        let mat_id = (vs[0].meta[2] + 0.5) as u8;
-        let is_foliage = mat_id == PropMat::Foliage as u8;
-        let fol_layer = (vs[0].meta[3].round().clamp(0.0, 3.0)) as usize;
-        let base_mat = if mat_id == PropMat::Snow as u8 || vs[0].color[3] > 0.85 {
-            255u8
-        } else if mat_id == PropMat::Bark as u8 && vs[0].color[0] > 0.08 {
-            64u8
-        } else {
-            128u8
-        };
-        let n0 = Vec3::from(vs[0].normal);
-        let n1 = Vec3::from(vs[1].normal);
-        let n2 = Vec3::from(vs[2].normal);
-
-        for y in lo.y..hi.y {
-            for x in lo.x..hi.x {
-                let q = inv * (Vec2::new(x as f32, y as f32) + 0.5 - origin);
-                if q.min_element() < 0.0 || q.x + q.y > 1.0 {
+        let inverse = across.inverse();
+        let [left, low] = <[f32; 2]>::from(a.min(b).min(c).xy()).map(|v| v as usize);
+        let far = a.max(b).max(c).xy().ceil().min(size);
+        let [end, high] = <[f32; 2]>::from(far).map(|v| v as usize);
+        let [.., mat, card] = v[0].meta;
+        let is = |m: PropMat| mat == f32::from(m as u8);
+        let color = Vec3::from_slice(&v[0].color);
+        let holds = v[0].color[3].max(0.);
+        for y in low..high {
+            for x in left..end {
+                let q = inverse * (Vec2::new(x as f32, y as f32) + 0.5 - a.xy());
+                let w = Vec3::new(1. - q.x - q.y, q.x, q.y);
+                if w.min_element() < 0. {
                     continue;
                 }
-                let w0 = 1.0 - q.x - q.y;
-                let z = a.z * w0 + b.z * q.x + c.z * q.y;
-                let idx = y as usize * SIZE + x as usize;
-                if z >= depth[idx] {
+                let mix = |of: [f32; 3]| w.dot(of.into());
+                let i = y * width + x;
+                let z = mix([a.z, b.z, c.z]);
+                if z <= depth[i] || mix(v.map(|v| v.position[1])) < ROOTS {
                     continue;
                 }
-                let mut mat = base_mat;
-                if is_foliage {
-                    let u = vs[0].uv[0] * w0 + vs[1].uv[0] * q.x + vs[2].uv[0] * q.y;
-                    let v = vs[0].uv[1] * w0 + vs[1].uv[1] * q.x + vs[2].uv[1] * q.y;
-                    let (alpha, snow) = sample_foliage_cpu(foliage_masks, fol_layer, u, v);
-                    if alpha < 0.38 {
+                let mut n = [0, 1, 2].map(|k| mix(v.map(|v| v.normal[k])));
+                let open = mix(v.map(|v| v.meta[0]));
+                // As in `painted`, as far as it does not depend on the light.
+                let (color, snow, open) = if is(PropMat::Foliage) {
+                    let [u, v] = [0, 1].map(|k| mix(v.map(|v| v.uv[k])));
+                    let (needle, there, snow) = needles(&foliage[card as usize], u, v);
+                    if there < 0.38 {
                         continue;
                     }
-                    mat = if snow > 0.52 { 255 } else { 128 };
-                }
-                depth[idx] = z;
-                let n = (n0 * w0 + n1 * q.x + n2 * q.y).normalize_or(Vec3::Y);
-                let vert_ao = vs[0].meta[0] * w0 + vs[1].meta[0] * q.x + vs[2].meta[0] * q.y;
-                let depth_ao = (0.76 + 0.28 * (-z / 0.20).clamp(-0.35, 1.0)).clamp(0.55, 1.0);
-                let ao = (vert_ao * depth_ao).clamp(0.45, 1.0);
-                let enc = n * (ao * 127.0) + 128.0;
-                pixels[idx] = [
-                    enc.x.clamp(0.0, 255.0) as u8,
-                    enc.y.clamp(0.0, 255.0) as u8,
-                    enc.z.clamp(0.0, 255.0) as u8,
-                    mat,
-                ];
+                    // Cards have two sides.
+                    if Vec3::from(n).dot(dir) < 0. {
+                        n = n.map(|n| -n);
+                    }
+                    let t = ((n[1] + 0.15) / 0.7).clamp(0., 1.);
+                    let tint = 0.82 + 1.8 * color;
+                    (needle * tint, snow * t * t * (3. - 2. * t), open)
+                } else if is(PropMat::Snow) {
+                    // Under the snow it is green, for when it falls off.
+                    let green = Vec3::new(0.012, 0.074, 0.056);
+                    (green, 0.78 + 0.22 * n[1].max(0.), open * 0.92)
+                } else {
+                    let bark = is(PropMat::Bark);
+                    let (tint, share) = if bark {
+                        (Vec3::new(0.88, 0.81, 0.76), 0.84)
+                    } else {
+                        (Vec3::ONE, 1.)
+                    };
+                    (color * tint, holds * (n[1] + 0.62).max(0.), open * share)
+                };
+                depth[i] = z;
+                let [r, g, b] = color.map(f32::sqrt).into();
+                let n = Vec3::from(n).normalize_or(Vec3::Y) * open.clamp(0.45, 1.);
+                let [nx, ny, nz] = (n * 0.5 + 0.5).into();
+                points[i] = [r, g, b, 1., nx, ny, nz, snow.min(1.)];
             }
         }
     }
-    pixels
+    points
 }
 
-pub fn atlas(g: &Gpu, foliage_masks: &[Vec<[u8; 2]>]) -> TextureView {
-    let t = texture(
-        &g.device,
-        "octahedral conifers",
-        SIZE as u32,
-        SIZE as u32,
-        (3 * VIEWS) as u32,
-        TextureFormat::Rgba8Unorm,
-        1,
-        TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-    );
+/// The same at half the size. `keep` is how much of a thin twig stays: with plain averages
+/// one would see more and more through a tree the farther off it is.
+fn halve(points: &[Point], width: usize, keep: f32) -> Vec<Point> {
+    let half = width / 2;
+    let point = |i: usize| {
+        let at = i / half * 2 * width + i % half * 2;
+        let four = [at, at + 1, at + width, at + width + 1].map(|i| points[i]);
+        let sum: Point = std::array::from_fn(|k| four.iter().map(|p| p[k]).sum());
+        let most = four.iter().map(|p| p[3]).fold(0., f32::max);
+        let grow = 1. - keep + 4. * keep * most / sum[3].max(1e-6);
+        sum.map(|v| v * grow / 4.)
+    };
+    (0..points.len() / 4).map(point).collect()
+}
+
+/// Colour and cover in the left half of every picture, the rest in the right half. Two
+/// textures would be one more than a browser allows, and so would 384 layers.
+pub fn atlas(g: &Gpu, foliage: &[Foliage]) -> TextureView {
+    let mut data: Vec<u8> = vec![];
+    let views = GRID * GRID;
     for shape in 0..3 {
-        let tree = models::prop(shape, 0);
-        for iy in 0..OCT {
-            for ix in 0..OCT {
-                let dir = oct_dir(ix, iy);
-                let layer = (shape * VIEWS + iy * OCT + ix) as u32;
-                g.queue.write_texture(
-                    TexelCopyTextureInfo {
-                        origin: Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer,
-                        },
-                        ..t.as_image_copy()
-                    },
-                    bytemuck::cast_slice(&bake_view(&tree, dir, foliage_masks)),
-                    TexelCopyBufferLayout {
-                        bytes_per_row: Some(SIZE as u32 * 4),
-                        ..Default::default()
-                    },
-                    Extent3d {
-                        depth_or_array_layers: 1,
-                        ..t.size()
-                    },
-                );
+        // So small nobody can tell it from the finest one.
+        let tree = models::prop(shape, 1);
+        for i in 0..views {
+            let mut points = draw(&tree, from(i % GRID, i / GRID), foliage);
+            let mut width = WIDTH * 2;
+            for mip in 0..MIPS {
+                points = halve(&points, width, if mip == 0 { 0. } else { 0.25 });
+                width /= 2;
+                for row in points.chunks(width) {
+                    for part in [0..4, 4..8] {
+                        let bytes = row.iter().flat_map(|p| &p[part.clone()]);
+                        data.extend(bytes.map(|v| (v * 255.).round() as u8));
+                    }
+                }
             }
         }
     }
-    t.create_view(&Default::default())
+    let texture = g.device.create_texture_with_data(
+        &g.queue,
+        &TextureDescriptor {
+            label: Some("far conifers"),
+            size: Extent3d {
+                width: 2 * WIDTH as u32,
+                height: HEIGHT as u32,
+                depth_or_array_layers: 3 * views as u32,
+            },
+            mip_level_count: MIPS,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        util::TextureDataOrder::LayerMajor,
+        &data,
+    );
+    texture.create_view(&Default::default())
 }
 
 #[cfg(test)]
@@ -187,24 +182,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn views_wrap_and_have_needles_and_snow() {
-        let masks = crate::materials::foliage_cpu_masks();
+    fn a_far_tree_fits_its_pictures_and_has_needles_and_snow() {
+        let foliage = crate::materials::foliage();
         for shape in 0..3 {
-            let mesh = models::prop(shape, 0);
-            // Sample horizon, mid-slope, and near-top-down octahedral cells.
-            for (ix, iy) in [(0, 0), (3, 3), (4, 4), (7, 2), (2, 7)] {
-                let dir = oct_dir(ix, iy);
-                assert_eq!(
-                    oct_layer(shape, dir),
-                    (shape * VIEWS + iy * OCT + ix) as f32
+            let mesh = models::prop(shape, 1);
+            for v in &mesh.vertices {
+                let [x, y, z] = v.position;
+                assert!(x.hypot(z) < HALF.x && (y - MIDDLE).abs() < HALF.y || y < ROOTS);
+            }
+            // On the horizon, half way up and from above.
+            for (ix, iy) in [(0, 0), (2, 7), (5, 6), (3, 4)] {
+                let points = halve(&draw(&mesh, from(ix, iy), &foliage), WIDTH * 2, 0.);
+                let many = |of: &dyn Fn(f32) -> bool| {
+                    (points.iter().filter(|p| p[3] > 0.5 && of(p[7] / p[3]))).count()
+                };
+                let [snowy, green] = [many(&|snow| snow > 0.7), many(&|snow| snow < 0.3)];
+                assert!(
+                    snowy > 40 && green > 40,
+                    "{shape} from {ix},{iy}: {snowy} {green}"
                 );
-                let pixels = bake_view(&mesh, dir, &masks);
-                for id in [0u8, 128, 255] {
-                    assert!(
-                        pixels.iter().filter(|p| p[3] == id).count() > 40,
-                        "shape {shape} cell ({ix},{iy}) missing mat {id}"
-                    );
-                }
             }
         }
     }
