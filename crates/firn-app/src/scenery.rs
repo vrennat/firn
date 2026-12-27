@@ -178,7 +178,7 @@ impl Scenery {
             meshes.push(Mesh::new(d, &m.vertices, &m.indices));
         }
         Self {
-            lists: vec![Default::default(); meshes.len()],
+            lists: meshes.iter().map(|_| Copies::default()).collect(),
             meshes,
             kinds: kinds.into(),
             birds,
@@ -354,9 +354,7 @@ impl Scenery {
         time: f64,
     ) {
         self.wisps.update(&g.queue, eye, air, time);
-        for part in self.lists.iter_mut().flatten() {
-            part.clear();
-        }
+        self.lists.iter_mut().for_each(Copies::clear);
         let hidden = |c: Vec3, r: f32| planes.iter().any(|p| p.truncate().dot(c) + p.w < -r);
         let arm = (skier - eye).as_vec3();
         for cell in &self.cells {
@@ -381,8 +379,14 @@ impl Scenery {
                 if dist > far {
                     continue;
                 }
-                let casts = dist < SHADOW + round;
-                if !casts && hidden(p + Vec3::Y * kind.middle * scale, round) {
+                let middle = p + Vec3::Y * kind.middle * scale;
+                let map = if dist < SHADOW + round {
+                    first_map(sun, middle, round)
+                } else {
+                    MAPS.len()
+                };
+                let hidden = hidden(middle, round);
+                if hidden && map == MAPS.len() {
                     continue;
                 }
                 let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
@@ -410,18 +414,13 @@ impl Scenery {
                     .iter()
                     .copied()
                     .chain([f32::INFINITY]);
-                let map = if casts {
-                    first_map(sun, p + Vec3::Y * kind.middle * scale, round)
-                } else {
-                    MAPS.len()
-                };
                 let mut low = 0.;
                 for (lod, edge) in edges.enumerate() {
                     let edge = edge * scale;
                     let part = ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                     let high = if edge.is_finite() { fade * part } else { fade };
                     if high > low {
-                        self.lists[shape[lod]][map].push([
+                        self.lists[shape[lod]].of(!hidden, map).push([
                             p.extend(scale),
                             Vec4::new(turn[0], turn[1], low, high),
                             laid,
@@ -437,13 +436,13 @@ impl Scenery {
         self.draws.clear();
         for (mesh, copies) in self.lists.iter().enumerate() {
             let batch = Batch::new(copies, &mut self.data);
-            if !batch.part(None).is_empty() {
+            if !batch.is_empty() {
                 self.draws.push((mesh, batch));
             }
         }
         for (k, cable) in self.cables.iter().enumerate() {
             let mut copies = Copies::default();
-            copies[MAPS.len()].push([
+            copies.of(true, MAPS.len()).push([
                 (cable.start - eye).as_vec3().extend(1.),
                 Vec4::new(1., 0., 0., 1.),
                 // A thin line keeps its width on the screen.
@@ -474,7 +473,8 @@ impl Scenery {
                 }
                 let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 let turn = t.front;
-                self.lists[kind.shapes[0][0]][if dist > SHADOW { MAPS.len() } else { 0 }].push([
+                let map = if dist > SHADOW { MAPS.len() } else { 0 };
+                self.lists[kind.shapes[0][0]].of(true, map).push([
                     p.extend(1.),
                     Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),
                     Vec4::new(-1., 0., 0., 0.),
@@ -499,7 +499,7 @@ impl Scenery {
                 [0, 1, 2, 1][(beat * 4. / 1.4) as usize % 4]
             };
             let size = 1.25 + 0.3 * (k % 3) as f32;
-            self.lists[self.birds + pose][MAPS.len()].push([
+            self.lists[self.birds + pose].of(true, MAPS.len()).push([
                 p.extend(size),
                 Vec4::new(front.y as f32, -front.x as f32, 0., 1.),
                 Vec4::new(-1., 0., 0., 0.),

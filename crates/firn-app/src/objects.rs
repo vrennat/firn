@@ -107,28 +107,49 @@ pub struct Objects {
 }
 pub type Instance = [Vec4; 3];
 
-/// Copies of one mesh, by the first shadow map that they fall into. The last ones fall
-/// into none.
-pub type Copies = [Vec<Instance>; MAPS.len() + 1];
+/// Copies of one mesh. In the second half is what the camera sees, by the first shadow map
+/// that it falls into, and last what falls into none. In the first half is what only casts
+/// a shadow into the picture, the other way round. So what the camera sees lies in one
+/// piece, and what falls into a map as well.
+#[derive(Default)]
+pub struct Copies([Vec<Instance>; 2 * MAPS.len() + 1]);
+impl Copies {
+    /// Where to put one. `map` is what [`first_map`] says, and what is not `seen` has to
+    /// fall into one of them.
+    pub fn of(&mut self, seen: bool, map: usize) -> &mut Vec<Instance> {
+        let part = if seen {
+            MAPS.len() + map
+        } else {
+            MAPS.len() - 1 - map
+        };
+        &mut self.0[part]
+    }
+    pub fn clear(&mut self) {
+        self.0.iter_mut().for_each(Vec::clear);
+    }
+}
 
 /// Where the [`Copies`] of a mesh are in the buffer.
-pub struct Batch {
-    start: u32,
-    ends: [u32; MAPS.len() + 1],
-}
+pub struct Batch([u32; 2 * MAPS.len() + 2]);
 impl Batch {
     pub fn new(copies: &Copies, data: &mut Vec<Instance>) -> Self {
-        Self {
-            start: data.len() as u32,
-            ends: copies.each_ref().map(|part| {
-                data.extend_from_slice(part);
-                data.len() as u32
-            }),
+        let mut starts = [data.len() as u32; _];
+        for (part, start) in copies.0.iter().zip(&mut starts[1..]) {
+            data.extend_from_slice(part);
+            *start = data.len() as u32;
         }
+        Self(starts)
     }
-    /// What a pass draws of it: all, or for shadow map `map` what can fall into that.
+    /// What a pass draws of it: what the camera sees, or what falls into shadow map `map`.
     pub fn part(&self, map: Option<usize>) -> Range<u32> {
-        self.start..self.ends[map.unwrap_or(MAPS.len())]
+        let [from, to] = match map {
+            Some(map) => [MAPS.len() - 1 - map, MAPS.len() + map + 1],
+            None => [MAPS.len(), 2 * MAPS.len() + 1],
+        };
+        self.0[from]..self.0[to]
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0[0] == self.0[2 * MAPS.len() + 1]
     }
 }
 
@@ -329,9 +350,7 @@ impl Objects {
         let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
-        for part in self.batches_scratch.iter_mut().flatten() {
-            part.clear();
-        }
+        self.batches_scratch.iter_mut().for_each(Copies::clear);
         let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
             if !o.is_whole() {
@@ -347,8 +366,10 @@ impl Objects {
             }
             let c = p + glam::Vec3::Y * (scale * 0.5);
             let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
-            // Keep obstacles within the far shadow cascade (+/-240 m) even if off-screen.
-            if dist > 245. && planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
+            let hidden = planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r);
+            // Beside the picture it can still throw a shadow into it.
+            let map = first_map(sun, c, r);
+            if hidden && (dist > 245. || map == MAPS.len()) {
                 return;
             }
             let near = if tree {
@@ -365,14 +386,13 @@ impl Objects {
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
-            let map = first_map(sun, c, r);
             let spans = versions(tree, dist, scale, fade);
             for (k, (low, high)) in spans.into_iter().enumerate() {
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
                     let far = is_far_tree(shape * 4 + k);
                     let [lower, upper] = canopy.crown(o, time, far);
-                    batches[shape * 4 + k][map].push([
+                    batches[shape * 4 + k].of(!hidden, map).push([
                         p.extend(scale),
                         Vec4::new(yaw.cos(), yaw.sin(), low, high),
                         Vec4::new(
@@ -427,11 +447,13 @@ impl Objects {
                     FlagKind::Kicker | FlagKind::Cliff => 1.,
                     FlagKind::Gate | FlagKind::LaterGate => 3.,
                 };
-                self.batches_scratch[PROPS + flag.kind as usize][0].push([
-                    p.extend(scale),
-                    Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                    Vec4::new(springy(2.3), 0.35, -0.35, phase),
-                ]);
+                self.batches_scratch[PROPS + flag.kind as usize]
+                    .of(true, 0)
+                    .push([
+                        p.extend(scale),
+                        Vec4::new(flag.out.x, flag.out.y, 0., fade),
+                        Vec4::new(springy(2.3), 0.35, -0.35, phase),
+                    ]);
             }
         }
         self.data_scratch.clear();
