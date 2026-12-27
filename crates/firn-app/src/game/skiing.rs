@@ -376,7 +376,12 @@ impl GameSession {
         if self.screen == Screen::Overview {
             view.shot.shutter = 0.;
         } else {
-            view.shot.shutter *= self.settings.blur();
+            // Slow motion is a faster camera with a shorter shutter.
+            let rate = match &self.last_replay_frame {
+                Some(f) if self.screen == Screen::Replay => f.playback_speed.clamp(0., 1.),
+                _ => 1.,
+            };
+            view.shot.shutter *= self.settings.blur() * rate;
         }
         view
     }

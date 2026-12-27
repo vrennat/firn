@@ -323,11 +323,18 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let here = unbend(q.uv * vec2f(2, -2) + vec2f(-1, 1), cfg.lens);
     let reproject = bend(cfg.previous * vec4f(here, z, 1.), cfg.lens);
     let prev = reproject.xy / max(.001, reproject.w) * vec2f(.5, -.5) + .5;
-    // A centered exposure of at most half a display interval. The subject
-    // travels with the camera, so depth reprojection is invalid on the rig.
+    // How far the world goes on the picture while the shutter is open. The subject
+    // travels with the camera, so depth reprojection is invalid on the rig. The middle,
+    // where the skier looks, stays sharp.
     let center = textureSampleLevel(source, linear, q.uv, 0);
-    let travel = (prev - q.uv) * size * clamp(cfg.output.y, 0., .5);
+    let open = cfg.output.y * smoothstep(cfg.dof.z, cfg.dof.w, length(q.uv - .5));
+    let way = (prev - q.uv) * size * open;
+    // A longer way adds less and less, and never gets past the longest. So streaks still
+    // grow at 40 m/s, and do not melt into an even white.
+    let most = max(cfg.output.w * size.x, .001);
+    let travel = way / sqrt(1. + dot(way, way) / (most * most));
     let span = length(travel);
+    var streak = 0.;
     var c = center.rgb;
     let larger = cfg.more.z > 1.02;
     let smear = smoothstep(.75, 1.5, span);
@@ -360,13 +367,18 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             c = acc / wsum;
         }
     } else if center.a > .99 && span > .75 && reproject.w > 0. {
-        let stride = travel * min(.20, 2. / span) / size;
-        for (var k = -2; k <= 2; k++) {
-            if k != 0 {
-                let tap = textureSampleLevel(source, linear, q.uv + stride * f32(k), 0);
-                c += (tap.rgb - center.rgb) * (.20 * smear * step(.99, tap.a));
-            }
+        // Two looks for every five pixels of the way, or fewer of a long one. Each pixel
+        // starts a little further along than the next, or a long way would show as a
+        // row of copies.
+        let looks = ceil(clamp(span * .4, 4., 8.));
+        let first = fract(52.98292 * fract(dot(q.p.xy + 5.588 * floor(cfg.more.x * 480. % 64.), vec2f(.06711056, .00583715))));
+        var sum = vec3f(0.);
+        for (var k = 0.; k < looks; k += 1.) {
+            let tap = textureSampleLevel(source, linear, q.uv + travel / size * ((k + first) / looks - .5), 0);
+            sum += (tap.rgb - center.rgb) * step(.99, tap.a);
         }
+        c += sum * smear / looks;
+        streak = span / most;
     } else if cfg.picture.y > 0. && !larger {
         c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }
@@ -382,7 +394,9 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     // around them. Raise that, and leave large steps such as a tree against
     // the snow as they are, so that nothing gets a halo.
     let off = log2(max(dot(c, LUMA), .002)) - around.a;
-    c *= exp2(cfg.picture.x * off * exp(-off * off * 2.4));
+    // Grain drawn out along its way loses most of its contrast. Give some of it back, or
+    // the snow that goes by fastest shows the least of it.
+    c *= exp2((cfg.picture.x + 2. * streak) * off * exp(-off * off * 2.4));
     let sun = cfg.sun.xy / max(.001, cfg.sun.w) * vec2f(.5, -.5) + .5;
     let energy = textureSampleLevel(glow, linear, clamp(sun, vec2f(0), vec2f(1)), 0).r;
     if cfg.sun.w > 0. && all(sun > vec2f(0)) && all(sun < vec2f(1)) {

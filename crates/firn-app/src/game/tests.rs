@@ -402,6 +402,34 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     assert_eq!(game.skier_tune.size, SkierSize::Standard);
 }
 
+/// A replay that starts over or goes back hands the camera an earlier moment.
+#[test]
+fn every_view_takes_a_replay_that_goes_back() {
+    let mut game = on_the_test_hill();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..80 {
+        game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, Default::default());
+    }
+    game.enter_replay();
+    for view in CameraPreset::ALL {
+        press(&mut game, |a| a.replay_view = true);
+        for frame in 0..110 {
+            let was = game.last_snapshot.time;
+            let actions = MenuActions {
+                left: frame == 30,
+                ..Default::default()
+            };
+            game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, actions);
+            let v = game.view();
+            assert!(
+                v.eye.is_finite() && v.direction.is_normalized() && v.fov.is_finite(),
+                "{view:?} from {was} to {}: {v:?}",
+                game.last_snapshot.time
+            );
+        }
+    }
+}
+
 #[test]
 fn transient_save_failure_keeps_pending_settings_for_retry() {
     struct Unavailable;
