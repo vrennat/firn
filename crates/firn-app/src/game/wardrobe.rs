@@ -229,8 +229,16 @@ const UNDO_STEPS: usize = 100;
 /// The worn look determines the position, including after Undo or a restart.
 /// Browsing and editing never discard newer rolls.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(from = "Vec<String>", into = "Vec<String>")]
+#[serde(from = "Vec<Saved>", into = "Vec<String>")]
 pub struct Outfits(Vec<Look>);
+
+/// An entry of the saved list. One that is no text costs only itself.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Code(String),
+    Other(serde::de::IgnoredAny),
+}
 
 impl Outfits {
     const CAPACITY: usize = 100;
@@ -266,14 +274,16 @@ impl Outfits {
     }
 }
 
-impl From<Vec<String>> for Outfits {
-    fn from(codes: Vec<String>) -> Self {
+impl From<Vec<Saved>> for Outfits {
+    fn from(saved: Vec<Saved>) -> Self {
         let mut outfits = Self::default();
-        for code in codes
+        for entry in saved
             .iter()
-            .skip(codes.len().saturating_sub(Self::CAPACITY))
+            .skip(saved.len().saturating_sub(Self::CAPACITY))
         {
-            if let Ok(look) = Look::from_code(code) {
+            if let Saved::Code(code) = entry
+                && let Ok(look) = Look::from_code(code)
+            {
                 outfits.keep(look);
             }
         }
@@ -887,7 +897,22 @@ mod tests {
         let mut saved: Vec<String> = history.clone().into();
         saved[1] = String::from("?");
         history.0.remove(1);
+        let saved: Vec<_> = saved.into_iter().map(Saved::Code).collect();
         assert_eq!(Outfits::from(saved), history);
+    }
+
+    /// A game from before the new skiers saved the two codes.
+    #[test]
+    fn what_is_no_code_costs_no_other_outfit() {
+        let first = "F1ZZMhxwAAGFEASijEKLgBFt1ICim4gMJSICGFEXC0gArhhlMoJAYUIew";
+        let last = "F1ZYAxzyAYCAFAXDDABRAEAAQZAQUUAKIMAGFCADCvAABhSAQwhAQYMLg";
+        let src = format!("(fov: 71.0, outfits: [\"{first}\", 5, \"F1?\", (a: 1), \"{last}\"])");
+        let read = crate::settings::UserSettings::from_ron_recover(&src);
+        assert_eq!(read.fov, 71.);
+        let kept: Vec<String> = read.outfits.clone().into();
+        assert_eq!(kept, [first, last]);
+        let again = crate::settings::UserSettings::from_ron_recover(&read.to_ron().unwrap());
+        assert_eq!(again.outfits, read.outfits);
     }
 
     #[test]
