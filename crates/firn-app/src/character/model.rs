@@ -39,7 +39,9 @@ impl Model {
             ..Default::default()
         };
         let sim = Box::new(Sim::new(&ground, spawn, setup));
-        let mut animator = Animator::new(&Default::default());
+        static TUNING: std::sync::LazyLock<super::CharacterTuning> =
+            std::sync::LazyLock::new(Default::default);
+        let mut animator = Animator::new(&TUNING);
         // A breeze from ahead and a little from the side.
         animator.air = firn_sim::air::Air {
             mean: DVec3::new(-2.2, 0., -3.4),
@@ -61,10 +63,14 @@ impl Model {
         let Some(sim) = &mut self.settling else {
             return;
         };
-        let ground = Plane::preset(0., SnowPreset::FirmGroomed);
-        let until = crate::shell::now() + 0.0005;
-        while sim.snapshot().tick < SETTLE_TICKS && crate::shell::now() < until {
-            sim.step(&ground, &InputFrame::default());
+        // On the opening frame we have already made the simulation.
+        // Its starting pose is ready to use.
+        if self.standing.time > 0. {
+            let until = crate::shell::now() + 0.00025;
+            let ground = Plane::preset(0., SnowPreset::FirmGroomed);
+            while sim.snapshot().tick < SETTLE_TICKS && crate::shell::now() < until {
+                sim.step(&ground, &InputFrame::default());
+            }
         }
         let standing = &mut self.standing;
         let time = standing.time;
