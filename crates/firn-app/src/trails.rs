@@ -285,6 +285,8 @@ pub struct Trails {
     archive: Texture,
     /// Every mip of the archive, the finest first.
     memory: Vec<u8>,
+    /// Where in the archive there are tracks, in tiles. The rest is blank.
+    filed: Option<Area>,
     /// Tiles the archive still lacks, and 60 Hz frame units since it was last
     /// brought up to date.
     waiting: Vec<IVec2>,
@@ -318,6 +320,7 @@ impl Trails {
                 view_formats: &[],
             }),
             memory: vec![0; mip(MIPS).0],
+            filed: None,
             waiting: Vec::new(),
             waited: 0.0,
             step_frames: 1.0,
@@ -389,32 +392,50 @@ impl Trails {
         self.seen.clear();
         self.mid.lo = None;
         self.waiting.clear();
-        self.memory.fill(0);
         let session = if self.replaying {
             &self.replay
         } else {
             &self.live
         };
-        for (key, tile) in &session.averages {
-            let at = key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32)) * COARSE as i32;
-            for (i, v) in tile.coarse.iter().enumerate() {
-                let x = at.x as usize + i % COARSE;
-                self.memory[(at.y as usize + i / COARSE) * ARCHIVE + x] = *v;
-            }
-        }
-        for level in 1..MIPS {
-            let (from, wide) = mip(level - 1);
-            let (to, side) = mip(level);
-            for i in 0..side * side {
-                let at = from + i / side * 2 * wide + i % side * 2;
-                self.memory[to + i] = quarter(&self.memory, at, wide);
-            }
-        }
+        let now = (session.averages.keys())
+            .map(|key| [filed(*key); 2])
+            .reduce(both);
+        let before = std::mem::replace(&mut self.filed, now);
+        let Some([first, last]) = before.into_iter().chain(now).reduce(both) else {
+            return;
+        };
+        // Tiles along a texel of the smallest mip.
+        let step = (1 << (MIPS - 1)) / COARSE as i32;
+        let [lo, hi] = [first / step, last / step + 1].map(|at| at * step * COARSE as i32);
+        let [lo, hi] = [lo, hi].map(|at| at.as_uvec2());
         for level in 0..MIPS {
-            let (from, side) = mip(level);
-            let n = side as u32;
-            let data = &self.memory[from..from + side * side];
-            put(q, &self.archive, level, IVec2::ZERO, [n, n], 1, data);
+            let (to, side) = mip(level);
+            let [lo, hi] = [lo, hi].map(|at| at >> level);
+            let [columns, lines] = [lo.x as usize..hi.x as usize, lo.y as usize..hi.y as usize];
+            if level == 0 {
+                for z in lines.clone() {
+                    self.memory[z * side..][columns.clone()].fill(0);
+                }
+                for (key, tile) in &session.averages {
+                    let at = filed(*key) * COARSE as i32;
+                    for (i, v) in tile.coarse.iter().enumerate() {
+                        let x = at.x as usize + i % COARSE;
+                        self.memory[(at.y as usize + i / COARSE) * side + x] = *v;
+                    }
+                }
+            } else {
+                let (from, wide) = mip(level - 1);
+                for z in lines.clone() {
+                    for x in columns.clone() {
+                        let v = quarter(&self.memory, from + 2 * z * wide + 2 * x, wide);
+                        self.memory[to + z * side + x] = v;
+                    }
+                }
+            }
+            let rows = lines.map(|z| &self.memory[to + z * side..][columns.clone()]);
+            let data = rows.collect::<Vec<_>>().concat();
+            let size = (hi - lo).to_array();
+            put(q, &self.archive, level, lo.as_ivec2(), size, 1, &data);
         }
     }
 
@@ -538,7 +559,9 @@ impl Trails {
         for key in waiting {
             let coarse = self.session().averages.get(&key);
             let coarse = coarse.map_or([0; COARSE * COARSE], |a| a.coarse);
-            let at = key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32)) * COARSE as i32;
+            let at = filed(key);
+            self.filed = Some(self.filed.map_or([at; 2], |area| both(area, [at; 2])));
+            let at = at * COARSE as i32;
             for (i, v) in coarse.iter().enumerate() {
                 let x = at.x as usize + i % COARSE;
                 self.memory[(at.y as usize + i / COARSE) * ARCHIVE + x] = *v;
@@ -566,6 +589,11 @@ impl Trails {
 
 fn tile(key: IVec2) -> TileKey {
     TileKey { x: key.x, z: key.y }
+}
+
+/// Where a tile lies in the archive.
+fn filed(key: IVec2) -> IVec2 {
+    key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32))
 }
 
 /// Where a mip starts in the memory of the archive, and its side.

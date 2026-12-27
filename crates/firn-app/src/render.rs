@@ -67,6 +67,7 @@ pub fn no_card(why: String) -> String {
     )
 }
 use crate::clip::Clip;
+use crate::groundwork::Groundwork;
 use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
@@ -233,6 +234,13 @@ fn turned([x, y, z]: [f32; 3], world: Option<&firn_world::World>) -> glam::Vec3 
     glam::Vec3::new(x * cos - z * sin, y, z * cos + x * sin)
 }
 
+/// Where the sun stands over a place: `sun` turned to its slopes.
+pub fn sun_over(sun: [f32; 3], world: Option<&firn_world::World>) -> glam::Vec3 {
+    (turned(sun, world).try_normalize())
+        .filter(|v| v.y.abs() < 0.99999)
+        .unwrap_or(glam::Vec3::new(0., 0.6, 0.8))
+}
+
 /// Light the runout through a switch turn, a shoulder check or a spin. Use
 /// the downhill grade over several ski lengths so bumps can't shake the beam.
 fn headlamp(s: &Snapshot, eye: glam::DVec3, hill: &dyn firn_sim::terrain::Terrain) -> (Vec4, Vec4) {
@@ -320,6 +328,8 @@ pub struct Renderer {
     pub particles: crate::particles::Particles,
     terrain: RenderPipeline,
     ranges: crate::range::Range,
+    /// The hill and the sun that the far ground and the walls were made for.
+    made_for: Option<(u64, glam::Vec3)>,
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
@@ -468,6 +478,7 @@ impl Renderer {
             model: None,
             terrain,
             ranges: crate::range::Range::new(d, &forward, &depth),
+            made_for: None,
             sky,
             caster,
             clip,
@@ -536,6 +547,12 @@ impl Renderer {
             fade: 1.,
             on_plinth: false,
         }
+    }
+
+    /// From now on frames have to come in time, so what takes long may be seen a
+    /// little later.
+    pub fn in_play(&mut self) {
+        self.clip.live = true;
     }
 
     pub fn camera_cut(&mut self) {
@@ -705,11 +722,18 @@ impl Renderer {
             firn_sim::snow::CORDUROY_SPACING as f32,
             shutter,
         );
-        let sun = turned(self.cfg.sun, ride.hill.world())
-            .try_normalize()
-            .filter(|v| v.y.abs() < 0.99999)
-            .unwrap_or(glam::Vec3::new(0., 0.6, 0.8));
-        self.ranges.prepare(g, ride, sun, &mut self.light);
+        let sun = sun_over(self.cfg.sun, ride.hill.world());
+        if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
+            let work = match &ride.groundwork {
+                Some(work) if work.sun == sun => work.clone(),
+                Some(work) => work.lit(&ride.hill, sun).into(),
+                None => Groundwork::new(&ride.hill, sun, &[]).into(),
+            };
+            (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
+            self.pipes.take(&g.device, &work.walls);
+            self.clip.expect(work.rings.clone());
+            ride.groundwork = Some(work);
+        }
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
         self.objects.gates.place(&g.device, ride);
@@ -760,7 +784,9 @@ impl Renderer {
             s.time,
         );
         self.ranges.look(view.eye, seen);
-        let (hill, live_tiles, spray) = ride.snow();
+        let pin = ride.pin().map(|p| glam::DVec2::new(p.x, p.z));
+        let (whole_hill, live_tiles, spray) = ride.snow();
+        let hill = &**whole_hill;
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
         self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
@@ -772,14 +798,14 @@ impl Renderer {
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.place(g, view.eye, seen, shown);
-        self.pipes.update(&g.device, hill, ground, sun, view);
+        self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
         });
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
-        let levels = (self.clip).update(&g.queue, hill, view, s.com, self.cfg.medium);
+        let levels = (self.clip).update(&g.queue, whole_hill, view, s.com, self.cfg.medium, pin);
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
         if wiped {
             self.grooves.reset();

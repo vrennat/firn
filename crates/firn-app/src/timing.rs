@@ -12,7 +12,6 @@ use std::sync::{
 };
 use wgpu::*;
 const N: usize = 20;
-#[cfg(not(target_arch = "wasm32"))]
 pub const NAMES: [&str; N] = [
     "near shadow",
     "mid shadow",
@@ -41,7 +40,6 @@ const LAST: usize = 17;
 type Clocks = [[u64; 2 * N]; 2];
 /// Seconds of drawing without a word from the clock before it counts as silent and is
 /// started again, and the longest time until the next try.
-#[cfg(not(target_arch = "wasm32"))]
 const SILENT: [f64; 2] = [0.5, 16.];
 
 pub struct Timer {
@@ -55,13 +53,10 @@ pub struct Timer {
     /// The passes of either frame, once the chip is done with it.
     done: [Arc<AtomicU32>; 2],
     told: Arc<Mutex<Told>>,
-    // A browser goes by late frames alone, whatever its clock says.
-    #[cfg(not(target_arch = "wasm32"))]
     silence: Silence,
 }
 
 /// How long the clock has said nothing.
-#[cfg(not(target_arch = "wasm32"))]
 struct Silence {
     /// When the last frame was handed over, s.
     last: f64,
@@ -70,7 +65,6 @@ struct Silence {
     next: f64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Silence {
     fn new(now: f64) -> Self {
         Self {
@@ -95,9 +89,6 @@ impl Silence {
         }
         due
     }
-    fn long(&self) -> bool {
-        self.past >= SILENT[0]
-    }
 }
 
 /// In place of a number of recorded frames, while a readback is on its way.
@@ -110,7 +101,6 @@ struct Told {
     /// Nobody has asked for it yet.
     fresh: bool,
     /// It said something since the last frame.
-    #[cfg(not(target_arch = "wasm32"))]
     spoke: bool,
     passes: Option<[f32; N]>,
     /// Passes that came back without a clock the last time.
@@ -160,7 +150,6 @@ fn work(clocks: &Clocks, active: [u32; 2], usual: Option<u64>) -> Option<(u64, [
 }
 
 impl Timer {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(d: &Device) -> Option<Self> {
         if !d.features().contains(Features::TIMESTAMP_QUERY) {
             return None;
@@ -186,7 +175,6 @@ impl Timer {
             frame: 0,
             done: Default::default(),
             told: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             silence: Silence::new(crate::shell::now()),
         })
     }
@@ -228,12 +216,9 @@ impl Timer {
             self.frame += 1;
         }
         let _ = g.device.poll(PollType::Poll);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let spoke = std::mem::take(&mut self.told.lock().unwrap().spoke);
-            if self.silence.frame(crate::shell::now(), spoke) {
-                self.start_again(g);
-            }
+        let spoke = std::mem::take(&mut self.told.lock().unwrap().spoke);
+        if self.silence.frame(crate::shell::now(), spoke) {
+            self.start_again(g);
         }
         if self.frame == READING {
             if !self.told.lock().unwrap().reading {
@@ -246,7 +231,6 @@ impl Timer {
     }
     /// Whatever keeps the clock from telling, a new one does not have it. What the old one
     /// still says goes nowhere.
-    #[cfg(not(target_arch = "wasm32"))]
     fn start_again(&mut self, g: &Gpu) {
         if self.silence.next <= 2. * SILENT[0] {
             let told = self.told.lock().unwrap();
@@ -257,6 +241,7 @@ impl Timer {
                 self.frame,
                 told.reading
             );
+            #[cfg(not(target_arch = "wasm32"))]
             crate::logbook::error("gpu_clock_silent");
         }
         let silence = std::mem::replace(&mut self.silence, Silence::new(0.));
@@ -288,11 +273,7 @@ impl Timer {
                 told.dumb = 0;
                 if let Some((frame, passes)) = work(&clocks[0], active, usual) {
                     told.frame = Some(frame as f32 * ms);
-                    told.fresh = true;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        told.spoke = true;
-                    }
+                    (told.fresh, told.spoke) = (true, true);
                     let last = told.passes;
                     told.passes = Some(std::array::from_fn(|i| {
                         let last = last.map(|last| last[i]);
@@ -323,7 +304,7 @@ impl Timer {
     /// Whether it has said nothing for so long that its last word counts for nothing.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn silent(&self) -> bool {
-        self.silence.long()
+        self.silence.past >= SILENT[0]
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn span_ms(&self) -> Option<f32> {
@@ -401,20 +382,19 @@ mod tests {
         let (mut now, mut tries) = (0., vec![]);
         // The window is hidden for a minute.
         now += 60.;
-        assert!(!silence.frame(now, false) && !silence.long());
+        assert!(!silence.frame(now, false) && silence.past < 0.5);
         for _ in 0..120 * 40 {
             now += 1. / 120.;
             if silence.frame(now, false) {
                 tries.push(silence.past);
             }
-            assert_eq!(silence.long(), silence.past >= 0.5);
         }
         assert!(
             (tries[0] - 0.5).abs() < 0.02 && tries.len() < 9,
             "{tries:?}"
         );
         silence.frame(now, true);
-        assert!(!silence.long());
+        assert_eq!(silence.past, 0.);
     }
 
     /// Every way it was ever thought to stop.

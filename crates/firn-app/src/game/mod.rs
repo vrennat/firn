@@ -365,7 +365,7 @@ pub struct GameSession {
     loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
     attract: AttractPilot,
-    cached_world: Option<World>,
+    cached_world: Option<loader::Loaded>,
     ui_sounds: Vec<UiSound>,
     replay_cfg: ReplayConfig,
     load_error: Option<String>,
