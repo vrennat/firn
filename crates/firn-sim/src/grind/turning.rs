@@ -34,6 +34,8 @@ pub(super) struct Turning {
     /// A turn went on over the end into the air, and was let go there.
     pub carries: bool,
     pub caught: bool,
+    /// It was let go so late that it comes into line only with the snow.
+    trails: bool,
     /// How far the body stays behind the skis to look along the rail, as a share of
     /// all it can, and how that changes, 1/s.
     pub lag: [f64; 2],
@@ -73,7 +75,7 @@ impl Turning {
         self.goal = self.straight(self.goal);
         self.from = self.goal;
         (self.push, self.running, self.spun) = (0.0, false, false);
-        (self.carries, self.caught) = (false, false);
+        (self.carries, self.caught, self.trails) = (false, false, false);
     }
 
     /// A stick held on the way to a rail lays the skis across it, and that is all.
@@ -116,7 +118,7 @@ impl Turning {
         }
         if self.push == 0.0 && far > press {
             self.push = stick.signum();
-            (self.held, self.early) = (0.0, false);
+            (self.held, self.early, self.trails) = (0.0, false, false);
             self.goal = stance(narrow, self.goal * self.push + 0.1, self.push);
         }
         if self.push != 0.0 {
@@ -167,17 +169,28 @@ impl Turning {
     }
 
     /// A turn that was let go has no time left to run out into its stance and come into
-    /// line from there, with `until` seconds to the snow behind the rail.
+    /// line from there, with `until` seconds to the snow behind the rail, or had none
+    /// before.
     pub fn late(&self, t: &GrindTuning, until: f64) -> bool {
         let far = fabs(self.goal - self.yaw) + QUARTER * fabs(sin(self.goal));
-        self.spun && !self.running && fabs(self.rate) > 2.0 && far > t.swing[2] * (until - 0.1)
+        let late = fabs(self.rate) > 2.0 && far > t.swing[2] * (until - 0.1);
+        self.spun && !self.running && (late || self.trails)
     }
 
-    /// In line for skis that turn and have `time` seconds left: onward, or the nearer way
-    /// if they would come far too short of that.
-    fn in_line(&self, t: &GrindTuning, time: f64) -> f64 {
+    /// Such a turn comes into line only as the skis come down on the snow, `until` seconds
+    /// from now. In line before that they would slip off a narrow rail.
+    pub fn trail(&mut self, t: &GrindTuning, until: f64) {
+        if !self.trails {
+            self.goal = self.in_line(t, until, t.trails * until);
+            self.trails = true;
+        }
+    }
+
+    /// In line for skis that turn and have `time` seconds left: onward by `least` rad or
+    /// more, or the nearer way if they would come far too short of that.
+    fn in_line(&self, t: &GrindTuning, time: f64, least: f64) -> f64 {
         let side = if self.rate < 0.0 { -1.0 } else { 1.0 };
-        let on = side * PI * libm::ceil(self.yaw * side / PI - 0.05);
+        let on = side * PI * libm::ceil((self.yaw * side + least) / PI - 0.05);
         if fabs(on - self.yaw) < t.swing[2] * time + 0.5 {
             on
         } else {
@@ -193,8 +206,9 @@ impl Turning {
             return;
         }
         self.held = 0.0;
+        self.trails = false;
         self.goal = if self.spun && fabs(self.rate) > 2.0 {
-            self.in_line(t, time)
+            self.in_line(t, time, 0.0)
         } else {
             // A tap that came too late has a goal far from where the skis can stop.
             self.straight(self.yaw + 0.05 * self.rate)
@@ -215,7 +229,7 @@ impl Turning {
     /// The stick is let go in the air with `time` seconds left to the snow. As on the rail
     /// the turn runs out, but into line.
     pub fn line_up(&mut self, t: &GrindTuning, time: f64) {
-        self.goal = self.in_line(t, time);
+        self.goal = self.in_line(t, time, 0.0);
         self.caught = true;
     }
 
@@ -252,6 +266,11 @@ impl Turning {
                 self.pace(t, until)
             } else {
                 let stop = sqrt(1.6 * hard * fabs(go));
+                let most = if self.trails && until.is_finite() {
+                    fabs(go) / fmax(until, 0.02)
+                } else {
+                    most
+                };
                 fmin(fmin(close * fabs(go), stop), most) * go.signum()
             };
             self.rate += clamp(want - self.rate, -hard * dt, hard * dt);

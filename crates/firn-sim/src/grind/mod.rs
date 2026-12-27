@@ -884,9 +884,12 @@ impl Grind {
             let rise = s.velocity().dot(self.frame.up) - falls;
             let soon = clamp(1.0 - left / self.tune.foresees, 0.0, 1.0);
             until = left + rail.fall(speed, rise * soon);
+            let late = self.turning.late(t, until);
             if self.hop.is_some_and(|h| h.side != 0.0) {
                 self.turning.unwind(t, f64::INFINITY);
-            } else if left < t.unwind || self.turning.late(t, until) {
+            } else if late {
+                self.turning.trail(t, until);
+            } else if left < t.unwind {
                 self.turning.unwind(t, until);
             }
             if self.flies() {

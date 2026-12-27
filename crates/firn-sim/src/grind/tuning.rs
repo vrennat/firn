@@ -84,6 +84,9 @@ pub struct GrindTuning {
     /// A turn held over the end comes down in line: from so far before it, rad, it goes at
     /// least and at most at this share of its pace.
     pub rounds: [f64; 3],
+    /// Least pace of a turn that was let go so late that it comes into line only with the
+    /// snow, rad/s.
+    pub trails: f64,
     /// Seconds before the end from which on the plan for it counts how fast the body goes up
     /// or down.
     pub foresees: f64,
@@ -185,6 +188,7 @@ impl Default for GrindTuning {
             swing: [14.0, 90.0, 8.0],
             gentle: 0.5,
             rounds: [7.0, 0.65, 1.25],
+            trails: 2.0,
             foresees: 0.2,
             up: [130.0, 22.0],
             side: [60.0, 15.0],

@@ -157,6 +157,44 @@ fn a_spin_that_passes_straight_as_it_lands_stays_on_a_narrow_rail() {
 }
 
 #[test]
+fn a_turn_let_go_late_keeps_a_thin_rail_and_comes_down_in_line() {
+    // Let go 0.3 to 0.4 s before the end. Skis that come into line at once slip off the first
+    // two rails. The snow behind the others is near, and skis that lie across until the end
+    // of those still do so on the snow.
+    for (name, side, holds) in [
+        ("Down rail", -1.0, [0.501, 0.526]),
+        ("Flat-down rail", 1.0, [0.892, 0.917]),
+        ("Pipe slide", -1.0, [0.843, 0.893]),
+        ("Rainbow rail", -1.0, [0.489, 0.514]),
+    ] {
+        for hold in holds {
+            let entry = Entry {
+                trick: Trick::Hold(hold),
+                side,
+                ..Entry::default()
+            };
+            let (mut was, mut off) = (false, None);
+            let told = attempt(park_world(), rail(name), &entry, |sim, _| {
+                let snap = sim.snapshot();
+                was |= snap.grind.on;
+                let snow = snap.skis[0].load + snap.skis[1].load > 60.0;
+                if was && !snap.grind.on && snow && off.is_none() {
+                    let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
+                    let straight = ski.normalize().dot(snap.velocity.normalize()).abs();
+                    off = Some(straight.acos().to_degrees());
+                }
+            });
+            let case = format!("{name}, {hold} s: {off:?} {told:?}");
+            assert!(
+                told.exit == Some(Exit::End) && told.fell.is_none(),
+                "{case}"
+            );
+            assert!(off.unwrap() < 30.0, "{case}");
+        }
+    }
+}
+
+#[test]
 fn a_falling_leg_cannot_pass_through_the_support_below_the_tube() {
     use firn_sim::crash::CrashStart;
     use firn_sim::sim::{Setup, Sim, Spawn};

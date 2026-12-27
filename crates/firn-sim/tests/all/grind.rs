@@ -731,6 +731,41 @@ fn a_turn_held_to_the_snow_comes_down_in_line_and_alike_to_both_sides() {
     }
 }
 
+#[test]
+fn a_turn_let_go_shortly_before_the_end_comes_down_in_line() {
+    for hill in tops() {
+        for (side, before) in [(-1.0, 0.5), (1.0, 0.32), (-1.0, 0.2)] {
+            let run = turn(&hill, 9.0, side, before, |_| 0.0);
+            let rail = &hill.rails[0].plan;
+            let case = format!(
+                "{:?} of {:.1} m, {side}, {before} s: {run:?}",
+                rail.style,
+                rail.length()
+            );
+            assert!(
+                run.stood && run.exit == Exit::End && run.skew < 25.0,
+                "{case}"
+            );
+            assert_eq!(run.backward[0], run.backward[1], "{case}");
+        }
+    }
+    // A pop that the end cuts short gives more time than the first moment in the air shows.
+    // The skis run on and do not swing back.
+    let hill = one(plan(Style::Tube, 0.1, 19.5));
+    let pop = |left: f64| match left {
+        0.06.. => -1.0,
+        -0.04..0.06 => 1.0,
+        _ => 0.0,
+    };
+    for side in [-1.0, 1.0] {
+        let run = turn(&hill, 9.0, side, -0.02, pop);
+        assert!(
+            run.stood && run.back < 20.0 && run.skew < 25.0,
+            "{side}: {run:?}"
+        );
+    }
+}
+
 /// Brakes to a stop on the rail, where they step down by themselves. To `side` if the stick
 /// is over just then, and with a pop if they do one a moment earlier.
 fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
