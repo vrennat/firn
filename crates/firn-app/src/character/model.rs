@@ -127,7 +127,12 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::character::{Bone, look::presets, skeleton::Skeleton};
+    use crate::character::{
+        Bone,
+        look::{Part, presets},
+        people::RACE_POLE,
+        skeleton::Skeleton,
+    };
     use firn_sim::ski::SkiShape;
 
     #[test]
@@ -151,6 +156,13 @@ mod tests {
                 for boot in [Bone::BootL, Bone::BootR] {
                     let p = place(boot);
                     assert!((0.05..0.25).contains(&p.y) && p.x.hypot(p.z) < 0.5, "{p}");
+                }
+                if preset.look.part(Part::Poles).style == RACE_POLE {
+                    // Both bends point out, even when the hands roll inward.
+                    let across = |b| skeleton.world_bone_rotation(b, &shown.pose.bones) * DVec3::X;
+                    for pole in [Bone::PoleL, Bone::PoleR] {
+                        assert!(across(pole).dot(across(Bone::Spine3)) > 0.);
+                    }
                 }
                 assert_eq!(shown.pose.bones.len(), plinth::BONE + 1);
             }

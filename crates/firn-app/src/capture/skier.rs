@@ -228,10 +228,21 @@ impl Scene {
             "front" => from(4.6, 0.25, 0.55, 28., middle),
             "quarter" => from(3.4, -3.2, 0.7, 28., middle),
             "side" => from(0.1, -4.7, 0.45, 28., middle),
+            "shafts" => from(-2.8, 0., 0.70, 38., middle - DVec3::Y * 0.17),
             "back" => from(-4.6, -0.4, 0.8, 28., middle),
             "close" => from(1.5, -0.95, 0.3, 32., s.upper.p + DVec3::Y * 0.17),
             "face" => from(1.0, -0.6, 0.12, 24., s.upper.p + DVec3::Y * 0.36),
             "nape" => from(-1.0, -0.8, 0.25, 26., s.upper.p + DVec3::Y * 0.3),
+            "boot" | "boot3" | "boot8" | "heel" => {
+                let d = match name {
+                    "boot3" => 3.,
+                    "boot8" => 8.,
+                    _ => 0.6,
+                };
+                let at = s.boots[0].p + front * 0.040;
+                let z = if name == "heel" { -0.48 } else { 0.48 };
+                from(z * d, 0.8 * d, 0.36 * d, 32., at)
+            }
             "feet" => from(1.7, -1.9, 1.5, 32., feet + front * 0.25),
             "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),

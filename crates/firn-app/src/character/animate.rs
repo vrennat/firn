@@ -1621,7 +1621,12 @@ impl Animator {
             // The next plant starts at the visible basket, even after a fall.
             self.pole_axes[side_idx] = Some(pole_dir);
             self.held[side_idx] = (lower.conjugate() * pole_dir).normalize_or(DVec3::NEG_Z);
-            let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
+            // Keep the bend beside the thigh as the wrist turns.
+            let pole_fwd = if self.look.part(Part::Poles).style == super::people::RACE_POLE {
+                pole_dir.cross(spine3_tf.q * DVec3::X)
+            } else {
+                hand_tf.q * DVec3::Z
+            };
             let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
             // Where the wrist gives up the fingers follow the pole, the grip rolls in them.

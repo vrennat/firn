@@ -46,6 +46,7 @@ pub use closet::build;
 pub(super) use closet::{Sewing, Shape};
 use coat::Coat;
 pub use coat::skirt;
+pub(super) use gear::RACE as RACE_POLE;
 use firn_sim::ski::{SkiPreset, SkiShape};
 use material::{Material, SLOTS, Slot};
 use sew::Piece;

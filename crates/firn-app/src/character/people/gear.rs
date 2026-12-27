@@ -41,7 +41,7 @@ pub const SKIS: Kind = Kind {
 };
 
 const FREERIDE: u8 = 0;
-const RACE: u8 = 1;
+pub(crate) const RACE: u8 = 1;
 const TOURING: u8 = 2;
 
 /// Straps for the wrists.
@@ -273,35 +273,45 @@ fn poles(w: &Wearer) -> Piece {
             }
         };
         let end = length - 0.055;
-        // The racing pole bends past the hip and comes back to the
-        // same point in the snow. A touring pole has a second grip
-        // for traversing and a clamp where the two tubes meet.
-        let shaft = match style {
-            RACE => [
-                (y(0.03), 0.007),
-                (y(0.20), 0.007),
-                (y(0.39) - Vec3::Z * 0.071, 0.007),
-                (y(0.58) - Vec3::Z * 0.078, 0.006),
-                (y(0.81) - Vec3::Z * 0.038, 0.006),
-                (y(end), 0.005),
-            ],
-            TOURING => [
-                (y(0.03), 0.009),
-                (y(0.28), 0.009),
-                (y(0.51), 0.009),
-                (y(0.52), 0.016),
-                (y(0.57), 0.016),
-                (y(0.58), 0.0065),
-            ],
+        let mut shaft = |path: &[(Vec3, f32)]| {
+            out.cord(path, cols, |p, n, q| {
+                let mut c = look(Slot::PoleShaft, -0.2, -0.2)(p, n, q);
+                c.second = 0.06 - (at.y - p.y - 0.361).abs();
+                c
+            });
+        };
+        match style {
+            RACE => {
+                // One arc round the thigh. Its tangent at three fifths
+                // of the shaft runs straight to the basket.
+                let outward = Vec3::X * SIDES[side];
+                let mut race = [(Vec3::ZERO, 0.); 12];
+                let n = if near { 10 } else { 5 };
+                for (i, row) in race[..=n].iter_mut().enumerate() {
+                    let t = 0.6 * i as f32 / n as f32;
+                    let bow = 0.044 * (1. - (1. - t / 0.42).powi(2));
+                    *row = (y(mix(0.051, end, t)) + outward * bow, mix(0.007, 0.005, t));
+                }
+                race[n + 1] = (y(end), 0.005);
+                shaft(&race[..n + 2]);
+            }
+            TOURING => {
+                shaft(&[
+                    (y(0.03), 0.009),
+                    (y(0.28), 0.009),
+                    (y(0.51), 0.009),
+                    (y(0.52), 0.016),
+                    (y(0.57), 0.016),
+                    (y(0.58), 0.0065),
+                ]);
+            }
             _ => {
-                [0.03, 0.30, 0.302, 0.42, 0.422, end].map(|d| (y(d), mix(0.0076, 0.0056, d / end)))
+                shaft(
+                    &[0.03, 0.30, 0.302, 0.42, 0.422, end]
+                        .map(|d| (y(d), mix(0.0076, 0.0056, d / end))),
+                );
             }
         };
-        out.cord(&shaft, cols, |p, n, q| {
-            let mut c = look(Slot::PoleShaft, -0.2, -0.2)(p, n, q);
-            c.second = 0.06 - (at.y - p.y - 0.361).abs();
-            c
-        });
         if style == TOURING {
             out.cord(
                 &[(y(0.56), 0.007), (y(end), 0.006)],
