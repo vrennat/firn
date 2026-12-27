@@ -504,7 +504,12 @@ impl Flight {
         ease(&mut self.tuck, (trick.tuck * 1.3).min(1.), 0.05);
         // A tap turns them less than that.
         let turns = trick.turned.iter().any(|turned| turned.abs() > 0.6);
-        self.curled = off && trick.on && (self.curled || turns && trick.tuck > 0.3);
+        let curled = off && trick.on && (self.curled || turns && trick.tuck > 0.3);
+        if curled && !self.curled && spin.abs() > 0.3 && grab.is_none() {
+            // The outer arm goes round ahead of the chest and the inner one behind it.
+            self.side = spin.signum();
+        }
+        self.curled = curled;
         let wide = f64::from(self.curled) * smoothstep(0.25, 0., trick.tuck);
         ease(&mut self.wide, wide, 0.07);
         self.search = self.eyes(c, s);
