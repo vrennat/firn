@@ -259,10 +259,8 @@ In **SKI & LIGHT**, **Night** is by the moon and your headlamp. The Terrain Park
 Halfmoon and Sidetrack have floodlights.
 
 In the same tab, try the 165 cm Compact and the 195 cm Float on the same
-line. Under **Settings → Gameplay → Skier Weight**, pick 72, 87 or 102 kg
-including equipment. The change takes effect on the next drop. The default
-is still 87 kg on the 180 cm All-mountain. Height and build in the wardrobe
-only change appearance.
+line. The default is the 180 cm All-mountain. Every skier weighs 87 kg
+including equipment. Height and build in the wardrobe only change appearance.
 
 For a repeatable comparison, run `cargo run --release -p firn-sim --example sizes`.
 The CSV gives mean depth under the boots over the last half second of a

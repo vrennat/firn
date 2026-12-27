@@ -248,7 +248,6 @@ impl Logbook {
             invert_y = s.invert_look_y,
             stick_deadzone = s.stick_deadzone,
             ski = s.ski,
-            skier_size = s.skier_size,
             sun = s.time_of_day,
             weather = s.weather_index,
             master = s.volumes.master,

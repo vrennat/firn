@@ -62,6 +62,9 @@ pub(super) fn brake<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], 
 
 /// Total equipped mass. The legs and equipment keep their 29 kg.
 ///
+/// The game has one weight for everybody, the standard one. The others are for runs
+/// that were logged while it could be chosen, and for comparisons.
+///
 /// Written as kilograms: the live tuning panel keeps its files as plain values, and
 /// those have no room for the name of a choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

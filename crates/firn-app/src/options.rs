@@ -5,7 +5,6 @@
 use crate::settings::{
     CameraPreset, FrameRate, GraphicsTier, HudMode, Resolution, UiSize, Units, UserSettings,
 };
-use firn_sim::skier::SkierSize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OptionsTab {
@@ -45,7 +44,7 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Gameplay => &[Units, Hud, ButtonHints, EquippedWeight],
+            Self::Gameplay => &[Units, Hud, ButtonHints],
             Self::Controls => &[
                 LookSensitivity,
                 InvertLookY,
@@ -81,7 +80,6 @@ impl OptionsTab {
 pub enum OptionId {
     Units,
     Hud,
-    EquippedWeight,
     ButtonHints,
     LookSensitivity,
     InvertLookY,
@@ -212,7 +210,6 @@ impl OptionId {
         match self {
             Self::Units => "Units",
             Self::Hud => "In-Run HUD",
-            Self::EquippedWeight => "Skier Weight",
             Self::ButtonHints => "Button Hints",
             Self::LookSensitivity => "Look Sensitivity",
             Self::InvertLookY => "Invert Look Y",
@@ -245,9 +242,6 @@ impl OptionId {
         match self {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
             Self::Hud => "Speed, slope and live wind in the corner while you ski.",
-            Self::EquippedWeight => {
-                "Includes gear. Affects turns and depth in powder on your next drop."
-            }
             Self::ButtonHints => "The strip of button prompts along the bottom while you ski.",
             Self::LookSensitivity => "How far the camera swings for the same stick or mouse move.",
             Self::InvertLookY => "Push up to look down.",
@@ -334,14 +328,6 @@ impl OptionId {
         match self {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
             Self::Hud => Control::Choice(OFF_ON, index_of(&HUDS, s.hud)),
-            Self::EquippedWeight => Control::Choice(
-                if s.units == Units::Metric {
-                    &["72 kg", "87 kg", "102 kg"]
-                } else {
-                    &["159 lb", "192 lb", "225 lb"]
-                },
-                index_of(&SkierSize::ALL, s.skier_size),
-            ),
             Self::Camera => Control::Choice(
                 const { &CameraPreset::LABELS },
                 index_of(&CameraPreset::ALL, s.camera),
@@ -387,7 +373,6 @@ impl OptionId {
                 match self {
                     Self::Units => pick(&UNITS, i, &mut s.units),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
-                    Self::EquippedWeight => pick(&SkierSize::ALL, i, &mut s.skier_size),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),
                     Self::Resolution => pick(&RESOLUTIONS, i, &mut s.resolution),

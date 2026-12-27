@@ -504,7 +504,6 @@ pub struct UserSettings {
     pub drops: BTreeMap<String, usize>,
     pub ski: SkiPreset,
     pub progress: crate::progression::Progress,
-    pub skier_size: firn_sim::skier::SkierSize,
     /// `0..presets().len()` for weather presets, `presets().len()` for Custom.
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
@@ -557,7 +556,6 @@ impl Default for UserSettings {
             drops: BTreeMap::new(),
             ski: SkiPreset::AllMountain,
             progress: Default::default(),
-            skier_size: Default::default(),
             weather_index: 0,
             custom_weather: CustomWeather::default(),
             time_of_day: TimeOfDay::LowSun,
