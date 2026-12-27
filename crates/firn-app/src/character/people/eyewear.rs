@@ -154,7 +154,7 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
     let up = w.style(Part::Eyewear) == UP;
     let (rings, cols) = match w.detail {
         Detail::Close => (4, 40),
-        Detail::Near => (3, 30),
+        Detail::Near => (3, 26),
         Detail::Middle => (2, 18),
         Detail::Far => (1, 10),
     };
@@ -238,7 +238,7 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
     // The strap from hinge to hinge behind the head.
     let count = match w.detail {
         Detail::Close => 34,
-        Detail::Near => 24,
+        Detail::Near => 20,
         Detail::Middle => 12,
         Detail::Far => 7,
     };

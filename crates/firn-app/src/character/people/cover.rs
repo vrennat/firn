@@ -1,6 +1,6 @@
 //! Knitted things over the face: a tube pulled up over the nose, and a balaclava.
 
-use super::field::{blend, bump, egg, limb, mix, noise, step};
+use super::field::{blend, bump, egg, limb, mix, step};
 use super::hats::HEAD;
 use super::material::Slot;
 use super::net::{Skin, lines};
@@ -122,8 +122,8 @@ pub fn make(w: &Wearer) -> Piece {
         1.
     };
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0105, 700. * more),
-        Detail::Near => (0.0145, 320. * more),
+        Detail::Close => (0.0120, 700. * more),
+        Detail::Near => (0.0165, 320. * more),
         Detail::Middle => (0.019, 320. * more),
         Detail::Far => (0.034, 120. * more),
     };

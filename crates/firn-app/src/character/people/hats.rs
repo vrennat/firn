@@ -289,6 +289,16 @@ pub fn bare(style: u8, p: Vec3) -> f32 {
     }
 }
 
+/// Far away a hat is coarse and cuts deeper, so what is under it goes in farther.
+pub fn deeper(w: &Wearer, under: &mut Piece) {
+    if w.detail == Detail::Far {
+        let hat = w.style(Part::Headwear);
+        for c in &mut under.corners {
+            c.p -= c.n * 0.010 * step(0.004, -0.010, bare(hat, c.p));
+        }
+    }
+}
+
 fn edge(style: u8, deg: f32) -> f32 {
     curve(cut(style).2, deg)
 }
@@ -533,12 +543,13 @@ fn helmet(w: &Wearer, style: u8, out: &mut Piece) {
         return;
     }
     let away = |p: Vec3| HARD.away(mm(p)) * 0.001;
+    let last = if w.detail == Detail::Close { 5 } else { 3 };
     // Vents: dark slots with a crisp edge.
     for s in SIDES {
         for (x, z, long) in VENTS {
-            let slot: Vec<Vec3> = (0..6)
+            let slot: Vec<Vec3> = (0..=last)
                 .map(|i| {
-                    let t = i as f32 / 5. * 2. - 1.;
+                    let t = i as f32 / last as f32 * 2. - 1.;
                     head::at(Vec3::new(s * (x + 0.10 * t * long), 210., z + t * long))
                 })
                 .collect();
@@ -558,7 +569,10 @@ fn helmet(w: &Wearer, style: u8, out: &mut Piece) {
         0.002,
         |p, n| on_head(p, n, Slot::HeadTrim),
     );
-    webbing(w, out);
+    // It hardly shows on a cover from a few metres away.
+    if w.detail == Detail::Close || face::free(w) {
+        webbing(w, out);
+    }
 }
 
 /// A soft pad over an ear, from under the shell down to the jaw.
@@ -587,7 +601,7 @@ fn pad(w: &Wearer, side: f32, out: &mut Piece) {
     let room = if face::free(w) { 0. } else { 6. };
     let cols = match w.detail {
         Detail::Close => 24,
-        Detail::Near => 14,
+        Detail::Near => 12,
         _ => 8,
     };
     let line = |a: f32| {

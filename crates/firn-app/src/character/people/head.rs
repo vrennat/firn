@@ -310,16 +310,17 @@ pub fn skin(w: &Wearer) -> Piece {
         // The neck goes with the collars round it.
         c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
         // It gives way under the hair.
-        let behind = step(-28., -46., p.z) * step(78., 98., p.y);
+        let mut behind = step(-28., -46., p.z) * step(78., 98., p.y);
         // Coarse hair cuts deeper.
         let deep = if w.detail == Detail::Far {
+            behind = behind.max(step(24., 0., p.z) * step(92., 112., p.y));
             0.016
         } else {
             0.008
         };
         c.p -= c.n * (deep * behind.max(step(158., 172., p.y)));
     }
-    let beard = if w.style(Part::Face) == face::BEARD && w.detail != Detail::Far {
+    let beard = if w.style(Part::Face) == face::BEARD {
         grown(w.detail, &mut out)
     } else {
         Piece::default()
@@ -334,12 +335,7 @@ pub fn skin(w: &Wearer) -> Piece {
     (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
     if hats::worn(w) {
         out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
-        if w.detail == Detail::Far {
-            // A coarse hat cuts deeper.
-            for c in &mut out.corners {
-                c.p -= c.n * 0.008 * step(0.004, -0.010, hats::bare(hat, c.p));
-            }
-        }
+        hats::deeper(w, &mut out);
     }
     if !face::free(w) {
         out.under(&|p| cover::away(w, p), &|p| cover::past(w, p));
@@ -398,12 +394,14 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
     let target = match detail {
         Detail::Close => 1100,
         Detail::Near => 700,
-        _ => 240,
+        Detail::Middle => 240,
+        Detail::Far => 110,
     };
     out.thin(target, |_| 1.);
-    // The skin gives way under it.
+    // The skin gives way under it, more under a coarse one.
+    let deep = if detail.small() { 0.004 } else { 0.010 };
     for (c, inside) in skin.corners.iter_mut().zip(inside) {
-        c.p -= c.n * 0.004 * step(3., 8., inside);
+        c.p -= c.n * deep * step(3., 8., inside);
     }
     out
 }

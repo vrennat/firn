@@ -140,6 +140,15 @@ const CROWN: Vec3 = Vec3::new(10., 187., -40.);
 const TIE: Vec3 = Vec3::new(0., 58., -103.);
 const LOW_TIE: Vec3 = Vec3::new(0., 4., -86.);
 
+/// Under a hat there is less of it to see, and less to spend.
+fn detail(w: &Wearer) -> Detail {
+    if w.detail == Detail::Close && hats::worn(w) {
+        Detail::Near
+    } else {
+        w.detail
+    }
+}
+
 /// A corner of hair on the head at `p` mm.
 fn hair(p: Vec3, n: Vec3) -> Corner {
     let mut c = Corner::new(head::at(p), n, Slot::Hair, HEAD);
@@ -151,7 +160,7 @@ fn hair(p: Vec3, n: Vec3) -> Corner {
 fn cap(w: &Wearer, scalp: &Scalp, cut: &Cut) -> Piece {
     let (cols, rows) = match w.detail {
         // Only its edge is seen under a hat.
-        Detail::Close if hats::worn(w) => (48, 8),
+        Detail::Close if hats::worn(w) => (40, 6),
         Detail::Near if hats::worn(w) => (28, 5),
         Detail::Close => (64, 12),
         Detail::Near => (44, 9),
@@ -279,10 +288,15 @@ fn leaf(
     stops: &[(Vec3, Vec3, f32)],
     tall: f32,
     seed: u32,
+    fine: bool,
     hold: &dyn Fn(Vec3) -> Hold,
     out: &mut Piece,
 ) {
-    const ACROSS: [f32; 5] = [-1., -0.55, 0., 0.55, 1.];
+    let across: &[f32] = if fine {
+        &[-1., -0.55, 0., 0.55, 1.]
+    } else {
+        &[-1., 0., 1.]
+    };
     let base = out.corners.len() as u32;
     let last = stops.len() - 1;
     let mut run = 0.;
@@ -296,7 +310,7 @@ fn leaf(
         } else {
             0.
         };
-        for x in ACROSS {
+        for &x in across {
             let high = tall * half * (1. - 1.7 * x * x);
             let q = p + side * x * half + up * high;
             let mut c = hair(q, (up + side * x * 0.6).normalize());
@@ -308,7 +322,7 @@ fn leaf(
             out.push(c);
         }
     }
-    let n = ACROSS.len() as u32;
+    let n = across.len() as u32;
     for i in 0..last as u32 {
         for k in 0..n - 1 {
             let (a, b) = (base + i * n + k, base + (i + 1) * n + k);
@@ -417,6 +431,7 @@ fn tucked(w: &Wearer, mut hair: Piece) -> Piece {
         let hat = w.style(Part::Headwear);
         let inside = |p: Vec3| hats::lining(hat, p);
         hair.under(&inside, &|p| hats::bare(hat, p));
+        hats::deeper(w, &mut hair);
         // Below the edge it comes out little by little.
         for c in &mut hair.corners {
             let past = hats::bare(hat, c.p);
@@ -425,6 +440,14 @@ fn tucked(w: &Wearer, mut hair: Piece) -> Piece {
                 let most = mix(-0.002, 0.014, (past - 0.004) / 0.028);
                 c.p -= n * (d - most).max(0.);
             }
+        }
+    }
+    if !face::free(w) {
+        // Out over a buff, each layer still over the one below.
+        let cover = |p: Vec3| cover::away(w, p);
+        for c in &mut hair.corners {
+            let (d, n, _) = slope(&cover, c.p, 0.002);
+            c.p += n * 0.008 * step(0.014, -0.002, d) * step(1.735, 1.71, c.p.y);
         }
     }
     hair.sized_head(w.form)
@@ -441,6 +464,7 @@ fn spot(scalp: &Scalp, a: f32, y: f32) -> Vec3 {
 
 /// Short at the sides and behind, longer on top and swept back and to the side.
 fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+    let fine = detail(w) == Detail::Close;
     *out = cap(
         w,
         scalp,
@@ -455,7 +479,7 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     if !w.detail.small() {
         return;
     }
-    let parts = if w.detail == Detail::Close { 7 } else { 4 };
+    let parts = if detail(w) == Detail::Close { 7 } else { 4 };
     let mut seed = 0;
     // Sides and back: short, down and backward.
     let down = |p: Vec3, _: f32| Vec3::new(0., -1., -0.55 * step(-60., 20., p.z));
@@ -482,7 +506,7 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     falls: -100.,
                     blunt: 0.,
                 };
-                leaf(&bunch.stops(scalp, parts), 0.30, seed, &|_| HEAD, out);
+                leaf(&bunch.stops(scalp, parts), 0.30, seed, fine, &|_| HEAD, out);
             }
         }
     }
@@ -517,7 +541,7 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 falls: -100.,
                 blunt: 0.,
             };
-            leaf(&bunch.stops(scalp, parts), 0.24, seed, &|_| HEAD, out);
+            leaf(&bunch.stops(scalp, parts), 0.24, seed, fine, &|_| HEAD, out);
         }
     }
 }
@@ -541,6 +565,7 @@ fn aside(p: Vec3, side: f32, back: f32) -> Vec3 {
 /// The hair on a head that is parted: down to the jaw for a bob, to the ears where the
 /// rest hangs behind.
 fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+    let fine = detail(w) == Detail::Close;
     let bob = w.style(Part::Hair) == BOB;
     *out = cap(
         w,
@@ -554,9 +579,9 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         },
     );
     if bob {
-        curtain(w.detail, scalp, out);
+        curtain(detail(w), scalp, out);
     }
-    let (parts, share) = match w.detail {
+    let (parts, share) = match detail(w) {
         Detail::Close => (10, 1.),
         Detail::Near => (7, 1.),
         Detail::Middle => (5, 0.6),
@@ -610,7 +635,7 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     falls: 74.,
                     blunt: if bob { 0.8 } else { 0.2 },
                 };
-                leaf(&bunch.stops(scalp, parts), 0.24, seed, &swinging, out);
+                leaf(&bunch.stops(scalp, parts), 0.24, seed, fine, &swinging, out);
             }
         }
     }
@@ -620,7 +645,7 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
 fn curtain(detail: Detail, scalp: &Scalp, out: &mut Piece) {
     let (cols, rows) = match detail {
         Detail::Close => (30, 6),
-        Detail::Near => (24, 5),
+        Detail::Near => (18, 4),
         _ => (14, 3),
     };
     for inside in [false, true] {
@@ -654,6 +679,7 @@ fn curtain(detail: Detail, scalp: &Scalp, out: &mut Piece) {
 
 /// Curls: a full head of round clumps, the strands wound in each.
 fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
+    let fine = detail(w) == Detail::Close || w.detail.small() && !hats::worn(w);
     let hat = hats::worn(w);
     let full = if hat { 9. } else { 17. };
     *out = cap(
@@ -661,13 +687,14 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         scalp,
         &Cut {
             from: CROWN,
-            thick: &|_| full * 0.78,
+            // Far away it stands for the curls too.
+            thick: &|_| full * if w.detail == Detail::Far { 1.1 } else { 0.78 },
             rise: 14.,
             furrow: 1.5,
             bunches: 19.,
         },
     );
-    let (many, parts, size) = match w.detail {
+    let (many, parts, size) = match detail(w) {
         Detail::Close => (205, 5, 1.12),
         Detail::Near => (195, 3, 1.15),
         Detail::Middle => (75, 3, 1.75),
@@ -704,7 +731,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 (p, (way + far * 0.3).normalize(), half)
             })
             .collect();
-        leaf(&stops, 0.55, i + 900, &|_| HEAD, out);
+        leaf(&stops, 0.55, i + 900, fine, &|_| HEAD, out);
     }
 }
 
@@ -721,15 +748,15 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             bunches: 17.,
         },
     );
-    let (many, parts, cols, fat) = match w.detail {
+    let (many, parts, cols, fat) = match detail(w) {
         Detail::Close => (11, 9, 4, 1.15),
-        Detail::Near => (10, 6, 4, 1.25),
+        Detail::Near => (9, 5, 3, 1.5),
         Detail::Middle => (6, 4, 3, 1.8),
         Detail::Far => (4, 3, 3, 2.8),
     };
     let mut seed = 900;
     // The upper ones do not come out of a hat.
-    for row in 0..if hats::worn(w) { 1 } else { 3 } {
+    for row in 0..if hats::worn(w) { 2 } else { 3 } {
         for i in 0..many {
             for side in [1., -1.] {
                 seed += 1;
@@ -798,6 +825,7 @@ fn swinging(p: Vec3) -> Hold {
 /// Long hair behind the shoulders: a sheet that leaves the back of the head, with locks on
 /// it. It ends over a pack.
 fn fall(w: &Wearer, out: &mut Piece) {
+    let fine = detail(w) == Detail::Close;
     let scalp = Scalp::new(w.form);
     let end = if pack::worn(w) { -92. } else { -228. };
     // `u` from the right ear around the back to the left one, `v` from the head to the ends.
@@ -826,9 +854,9 @@ fn fall(w: &Wearer, out: &mut Piece) {
         let out = n.lerp(Vec3::new(s * 0.8, 0.1, -c), t).normalize();
         (p, out)
     };
-    let (cols, rows) = match w.detail {
+    let (cols, rows) = match detail(w) {
         Detail::Close => (20, 11),
-        Detail::Near => (16, 8),
+        Detail::Near => (14, 7),
         Detail::Middle => (8, 5),
         Detail::Far => (5, 4),
     };
@@ -860,9 +888,9 @@ fn fall(w: &Wearer, out: &mut Piece) {
             }
         }
     }
-    let (many, parts) = match w.detail {
+    let (many, parts) = match detail(w) {
         Detail::Close => (15, 10),
-        Detail::Near => (13, 7),
+        Detail::Near => (11, 7),
         Detail::Middle => (7, 5),
         Detail::Far => return,
     };
@@ -885,13 +913,14 @@ fn fall(w: &Wearer, out: &mut Piece) {
                 )
             })
             .collect();
-        leaf(&stops, 0.24, i + 300, &hang, out);
+        leaf(&stops, 0.24, i + 300, fine, &hang, out);
     }
 }
 
 /// A ponytail: it leaves the head at the band, a little upward, and falls of its own weight
 /// as a bunch of locks that end one after the other. Under a hat it is tied at the nape.
 fn tail(w: &Wearer, out: &mut Piece) {
+    let fine = detail(w) == Detail::Close;
     let tie = tied(w);
     let low = tie.y < 50.;
     let long = if pack::worn(w) { 0.72 } else { 1. };
@@ -989,7 +1018,7 @@ fn tail(w: &Wearer, out: &mut Piece) {
                 (p + out * far, out, half.max(0.3) * (1. + 0.5 * own(4)))
             })
             .collect();
-        leaf(&stops, 0.35, k + 40, &hold, out);
+        leaf(&stops, 0.35, k + 40, fine, &hold, out);
     }
     // The band.
     let way = (spine[1] - spine[0]).normalize();
@@ -1024,9 +1053,9 @@ fn braids(w: &Wearer, out: &mut Piece) {
         }
         (p - head::at(Vec3::ZERO)) * 1000.
     };
-    let (rows, cols) = match w.detail {
-        Detail::Close => (34, 7),
-        Detail::Near => (26, 5),
+    let (rows, cols) = match detail(w) {
+        Detail::Close => (34, 6),
+        Detail::Near => (20, 3),
         Detail::Middle => (10, 4),
         Detail::Far => (5, 3),
     };
