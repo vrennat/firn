@@ -1007,3 +1007,31 @@ fn cuffs_and_sleeves_keep_their_order() {
     }
     assert!(bad.is_empty(), "{} cuffs: {bad:#?}", bad.len());
 }
+
+#[test]
+fn the_scuff_guard_runs_all_the_way_round_the_leg() {
+    let mut closet = Closet::default();
+    let mut look = crate::character::look::presets()[7].look;
+    for style in [0, 1, 3] {
+        look.part_mut(Part::Trousers).style = style;
+        for detail in Detail::ALL {
+            let mesh = closet.parts(&look, detail, &[Part::Trousers]);
+            // One centimetre below the lowest top edge, even the longest
+            // triangle must still have the second colour. Check both legs.
+            let mut seen = [false; 2];
+            for face in mesh.indices.as_chunks::<3>().0 {
+                let v = face.map(|i| &mesh.vertices[i as usize]);
+                for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+                    let (y, z) = (a.cloth[1], b.cloth[1]);
+                    if y <= 0.245 && z > 0.245 {
+                        let t = (0.245 - y) / (z - y);
+                        let colour = (1. - t) * f32::from(a.edge[0]) + t * f32::from(b.edge[0]);
+                        assert!(colour > 0., "{style} {detail:?} at {:?}", a.position);
+                        seen[usize::from(a.position[0] < 0.)] = true;
+                    }
+                }
+            }
+            assert_eq!(seen, [true; 2]);
+        }
+    }
+}

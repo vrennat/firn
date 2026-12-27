@@ -14,6 +14,7 @@ use crate::character::look::{Look, Part};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+const SLIM_STYLE: u8 = 2;
 const BIB: u8 = 3;
 
 pub const KIND: Kind = Kind {
@@ -28,7 +29,7 @@ pub const KIND: Kind = Kind {
         },
         Style {
             name: "Slim",
-            like: 2,
+            like: SLIM_STYLE,
         },
         Style {
             name: "Bib",
@@ -194,6 +195,8 @@ pub struct Trousers {
     leg: [Tube; 2],
     /// The fleece under a bib that goes on over it.
     bib: Option<Coat>,
+    /// The lower leg has a separate band of tougher cloth.
+    scuff: bool,
     /// Too coarse for narrow edges and for the seams round a knee.
     far: bool,
 }
@@ -210,6 +213,7 @@ impl Trousers {
             seat: seat(w.form, cut),
             leg: [0, 1].map(|side| leg(w.form, side, cut)),
             bib: None,
+            scuff: w.style(Part::Trousers) != SLIM_STYLE,
             far: w.detail == Detail::Far,
         }
     }
@@ -310,8 +314,15 @@ impl Trousers {
             let under = 2.5 * bump((p.y - 0.83) / 0.09) * step(0.04, -0.04, p.z);
             let hidden = step(0.90, 0.94, p.y) * f32::from(u8::from(self.bib.is_none()));
             // One row of corners stays over the binding, or its line runs up long triangles.
-            let bound = 40. * bump((p.y - self.hem(p) - 0.016 - 0.5 * gap) / (0.7 * gap));
-            mix(1. + under + bound, mix(0.15, 0.9, crease), hidden)
+            let bound = bump((p.y - self.hem(p) - 0.016 - 0.5 * gap) / (0.7 * gap));
+            // Keep a row inside the scuff guard too. A triangle spanning both
+            // edges interpolates the distance to the wrong one and cuts a notch.
+            let keep = if self.scuff && !self.far {
+                400. * (bound + bump((p.y - 0.218) / gap))
+            } else {
+                40. * bound
+            };
+            mix(1. + under + keep, mix(0.15, 0.9, crease), hidden)
         });
         skin.rest(&away);
         skin.soften_by(&away, 0.5, 0.014);
@@ -461,7 +472,8 @@ impl Trousers {
         let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
         let place = Place {
             y: p.y,
-            up: p.y - self.hem(p) + if self.far { 0.05 } else { 0. },
+            // From far away the narrow strip below the guard disappears.
+            up: if self.far { 1. } else { p.y - self.hem(p) },
             front: round(0.05),
             outer: round(FRAC_PI_2),
             inner: between(s.angle, -FRAC_PI_2).abs(),
