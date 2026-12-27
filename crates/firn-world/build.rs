@@ -3,8 +3,10 @@
 use std::{env, fs, path::Path};
 
 fn main() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/mountains");
-    println!("cargo::rerun-if-changed={dir}");
+    // Cargo may reuse this executable in another checkout with the same target directory.
+    let root = env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let dir = Path::new(&root).join("../../data/mountains");
+    println!("cargo::rerun-if-changed={}", dir.display());
     let mut list = String::new();
     for file in fs::read_dir(dir).unwrap() {
         let path = file.unwrap().path();

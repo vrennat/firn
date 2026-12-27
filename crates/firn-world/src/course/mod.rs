@@ -174,8 +174,12 @@ impl Course {
         if let Some(i) = gates.iter().position(|g| g.widest() > plan.half) {
             return fail(format!("has gate {} beside the run", i + 1));
         }
-        if !plan.splits.is_sorted() || plan.splits.last().is_some_and(|&n| n >= gates.len()) {
+        // A split lies between two gates and the clock crosses it only once.
+        if plan.splits.iter().any(|n| !(1..gates.len()).contains(n)) {
             return fail("takes a split where there is no gate".into());
+        }
+        if !plan.splits.is_sorted_by(|a, b| a < b) {
+            return fail("needs split gates in strictly increasing order".into());
         }
         let ends = |n: usize| (gates[n - 1].end, gates[n].at);
         let half_way = |(a, b): (f64, f64)| fmin(0.5 * (a + b), a + 4.0);

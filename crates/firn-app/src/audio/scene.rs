@@ -87,6 +87,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_close_pass_uses_the_listeners_side_and_distance_to_the_surface() {
+        let tree = Obstacle {
+            kind: ObstacleKind::Tree,
+            position: DVec3::new(10., 20., 30.),
+            radius: 0.5,
+            height: 9.,
+            variant: 0,
+        };
+        let beside = tree.position + DVec3::Y * 5.;
+        let pass = |offset| encounter(&tree, beside + offset, DVec3::X);
+
+        let (ear, loud) = pass(DVec3::X);
+        assert_eq!(ear, 0, "the tree is to the left of the listener");
+        assert_eq!(pass(-DVec3::X), (1, loud));
+        assert!(loud > 0. && loud <= 1.);
+        let further = pass(DVec3::X * 5.).1;
+        let oblique = pass(DVec3::new(3., 0., 4.)).1;
+        assert!(loud > further && further > oblique && oblique > 0.);
+        assert_eq!(pass(DVec3::Z).1, 0.);
+        assert_eq!(pass(DVec3::X + 15. * DVec3::Y).1, 0.);
+
+        // Twice as far from the centre, still half a metre from the surface.
+        let rock = Obstacle {
+            kind: ObstacleKind::Rock,
+            position: beside - 2. * DVec3::X,
+            radius: 1.5,
+            height: 0.,
+            variant: 0,
+        };
+        assert_eq!(encounter(&rock, beside, DVec3::X), (ear, loud));
+    }
+
+    #[test]
     fn travel_and_wind_are_relative_to_the_lens() {
         let mut s = Snapshot::default();
         for facing in [DVec3::X, DVec3::Z, -DVec3::X, -DVec3::Z] {

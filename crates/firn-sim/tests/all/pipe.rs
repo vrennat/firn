@@ -65,15 +65,13 @@ fn rides(list: &[(f64, f64, Keys)], tune: &SkierTuning) -> Vec<Ride> {
     let (hill, next) = (superpipe(), AtomicUsize::new(0));
     let done = Mutex::new(vec![Ride::default(); list.len()]);
     std::thread::scope(|s| {
-        for _ in 0..4 {
+        for _ in 0..list.len().min(4) {
             s.spawn(|| {
-                while let Some(&(speed, angle, keys)) =
-                    list.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let i = list
-                        .iter()
-                        .position(|r| *r == (speed, angle, keys))
-                        .unwrap();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(speed, angle, keys)) = list.get(i) else {
+                        break;
+                    };
                     let from = start(speed, angle);
                     let r = ride(
                         &hill,
@@ -159,11 +157,14 @@ fn hands_off_stands_too() {
         .iter()
         .flat_map(|v| [40.0, 60.0].map(|a| (*v, a, keys)))
         .collect();
-    let falls: Vec<_> = rides(&list, &SkierTuning::default())
-        .into_iter()
-        .filter_map(|r| r.fall)
-        .collect();
-    assert!(falls.is_empty(), "{falls:?}");
+    for ((speed, angle, _), run) in list.iter().zip(rides(&list, &SkierTuning::default())) {
+        assert!(
+            run.fall.is_none() && run.done.is_some(),
+            "{speed} m/s at {angle} degrees: reached {:.1} m, fall {:?}",
+            run.reached,
+            run.fall
+        );
+    }
 }
 
 /// Playtest, 2026-12-24, on a run from 8.6 to 16 s: at 11 m/s across the floor, full
@@ -510,12 +511,17 @@ fn a_distant_pipe_does_not_change_an_ordinary_turn() {
     let mut plain = Sim::new(&hill.plane, at, Setup::default());
     let mut beside = Sim::new(&hill, at, Setup::default());
     for side in [0., 1., -1.] {
+        let before = plain.skier.velocity().x;
         let input = InputFrame::from_axes(side, 0., 1., 0., Buttons::default());
         for _ in 0..700 {
             plain.step(&hill.plane, &input);
             beside.step(&hill, &input);
         }
         assert!(plain.fall().is_none());
+        if side != 0.0 {
+            let across = plain.skier.velocity().x - before;
+            assert!(-side * across > 1.0, "stick {side}: no turn on the plain");
+        }
         assert_eq!(beside.skier.velocity(), plain.skier.velocity());
     }
 }

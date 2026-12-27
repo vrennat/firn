@@ -898,7 +898,14 @@ mod tests {
             } else {
                 Buttons::default()
             };
-            let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, buttons);
+            // Crouch, flick up and shift sideways in the air before the restart.
+            let (body, side) = match i {
+                80..110 => (-1., 0.),
+                110..118 => (1., 0.),
+                128..146 => (0., 0.5),
+                _ => (0., 0.),
+            };
+            let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, buttons).with_body(body, side);
             game.step_frame(dt, input, DVec2::ZERO, MenuActions::default());
             let com = game.last_snapshot.com;
             log.frame(&game, |_| com);
@@ -927,6 +934,7 @@ mod tests {
         let mut path = Vec::new();
         ski_again(&run, &mut ride, &h.skier, |s| path.push(s.clone()));
         let first = run.legs[0].1.len();
+        assert!(path[..first].iter().any(|s| s.mode == SkierMode::Airborne));
         assert_eq!(path[first - 1].com, ends[0]);
         assert_eq!(path[path.len() - 1].com, ends[1]);
     }

@@ -1,7 +1,7 @@
 //! Clock and gate geometry. The game race test skis a real course.
-use firn_sim::snapshot::Snapshot;
+use firn_sim::snapshot::{SkierMode, Snapshot};
 use firn_sim::terrain::Terrain;
-use firn_world::course::clock::{Race, State};
+use firn_world::course::clock::{Event, Race, State};
 use firn_world::{Mountain, World, mountain};
 
 /// Run the same boots through the first gate and outside its poles.
@@ -10,11 +10,14 @@ use firn_world::{Mountain, World, mountain};
 fn a_missed_gate_is_counted_and_never_pays() {
     for course in &mountain("clatter").unwrap().courses {
         let first = &course.gates[0];
-        let mut snap = Snapshot::default();
         let mut race = Race::default();
-        for miss in [true, false] {
-            for metre in 0..=(course.finish.ceil() as usize + 1) {
-                let s = metre as f64;
+        // Ski at 15 m/s, once crossing lines between ticks and once on the metre.
+        for (miss, stride, offset) in [(true, 2., 0.5), (false, 1., 0.)] {
+            let mut snap = Snapshot::default();
+            let (mut gates, mut splits) = (0, 0);
+            let elapsed = |s: f64| (s - course.start) / 15.;
+            for tick in 0..=((course.finish / stride).ceil() as usize + 1) {
+                let s = tick as f64 * stride + offset;
                 let side = if miss && (s - first.at).abs() < 3. {
                     first.side[0].max(first.side[1]) + 2.
                 } else {
@@ -25,18 +28,45 @@ fn a_missed_gate_is_counted_and_never_pays() {
                     boot.p.x = x;
                     boot.p.z = z;
                 }
-                snap.time = s / 15.;
-                race.look(course, &snap, &mut |_| {});
-                if metre == 0 {
+                snap.time = 7. + s / 15.;
+                race.look(course, &snap, &mut |event| match event {
+                    Event::Passed(i) | Event::Missed(i) => {
+                        assert_eq!(i, gates);
+                        assert_eq!(event == Event::Missed(i), miss && i == 0);
+                        if miss && i == 0 {
+                            assert!(s > first.end + 0.5, "still within half a metre of the pole");
+                        }
+                        gates += 1;
+                    }
+                    Event::Split(i) => {
+                        assert_eq!(i, splits);
+                        splits += 1;
+                    }
+                    Event::Start | Event::Finish => {}
+                });
+                if tick == 0 {
                     assert_eq!((race.state, race.clock, race.next), (State::Ready, 0., 0));
+                } else if s >= first.at && s < course.finish {
+                    assert!((race.clock - elapsed(s)).abs() < 1e-9);
                 }
             }
             assert_eq!(race.state, State::Done, "{}", course.name);
+            assert_eq!((gates, splits), (course.gates.len(), course.splits.len()));
             assert_eq!(race.missed, usize::from(miss), "{}", course.name);
             assert_eq!(race.splits.len(), course.splits.len());
             assert!(race.splits.is_sorted());
             let cost = race.missed as f64 * course.plan.penalty;
+            for (&time, &line) in race.splits.iter().zip(&course.splits) {
+                assert!((time - elapsed(line) - cost).abs() < 1e-9);
+            }
+            assert!((race.clock - elapsed(course.finish)).abs() < 1e-9);
             assert!((race.time(course) - race.clock - cost).abs() < 1e-9);
+
+            // A fall in the runout cannot cancel a finish.
+            snap.time += 1.;
+            snap.mode = SkierMode::Crashed;
+            race.look(course, &snap, &mut |e| panic!("{e:?} after the finish"));
+            assert_eq!(race.state, State::Done);
         }
     }
 }
@@ -74,7 +104,15 @@ fn mistakes_in_a_course_are_named() {
     assert!(error("drop: 1, style", "drop: 7, style").contains("no drop"));
     assert!(error("count: 6, step: 21", "count: 60, step: 21").contains("needs"));
     assert!(error("swing: 2.2", "swing: 35").contains("gate 1"));
-    assert!(error("splits: [9, 19]", "splits: [9, 79]").contains("split"));
+    let last = mountain("clatter").unwrap().courses[0].gates.len();
+    let splits = |a, b| format!("splits: [{a}, {b}]");
+    let original = splits(9, 19);
+    let extremes = text.replacen(&original, &splits(1, last - 1), 1);
+    Mountain::parse("race", &extremes, &[]).unwrap();
+    for (a, b) in [(0, 19), (9, 9), (19, 9), (9, last), (9, 79)] {
+        let err = error(&original, &splits(a, b));
+        assert!(err.contains("split"), "{a}, {b}: {err}");
+    }
 }
 
 /// Best times are kept for the gates they were skied through.

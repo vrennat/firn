@@ -143,7 +143,11 @@ fn a_long_turn_keeps_its_speed() {
                 fastest = fastest.max(speed);
             }
         }
-        println!("stick {stick}: {sum:.1} m/s, last push at {fastest:.1}");
+        assert!(
+            fastest > 0.0,
+            "stick {stick}: no pole push after the first second"
+        );
+        println!("stick {stick}: {sum:.1} m/s, fastest push at {fastest:.1}");
         assert!(sim.fall().is_none() && sum > 6.8 && fastest < 7.1);
     }
 }

@@ -89,7 +89,7 @@ A list in the place's file. Courses stand on the finished ground and never chang
 | `gate` | Metres between the two poles of a gate |
 | `half` | Half the width of the run that gates may stand on, m |
 | `penalty` | Seconds added for a missed gate |
-| `splits` | Numbers of the gates after which the time is taken |
+| `splits` | Gate numbers after which the time is taken, in increasing order. Count from 1 and leave at least one gate after the last split |
 | `set` | The figures, from the top |
 
 | Figure | What it is |

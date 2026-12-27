@@ -660,3 +660,68 @@ fn number_styled(
         text,
     );
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::game::PostLoadTarget;
+    use crate::game::places::places;
+
+    fn looking_at_halfmoon() -> GameSession {
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        assert_ne!(game.settings.place, "halfmoon");
+        let index = places().iter().position(|p| p.id == "halfmoon").unwrap();
+        game.apply_command(UiCommand::GoPlaces);
+        game.apply_command(UiCommand::SelectPlace(index));
+        game.transition_t = 1.;
+        game
+    }
+
+    fn click(game: &mut GameSession, label: &str) {
+        let ctx = egui::Context::default();
+        let size = vec2(1280., 720.);
+        painted(&ctx, game, size, vec![]);
+        let (texts, _) = painted(&ctx, game, size, vec![]);
+        let (_, rect) = texts.iter().find(|(t, _)| t == label).expect(label);
+        let cmd = click_at(&ctx, game, size, rect.center());
+        game.apply_command(cmd);
+    }
+
+    #[test]
+    fn back_returns_to_the_title_without_choosing_a_place() {
+        let mut game = looking_at_halfmoon();
+        let saved = game.settings.place.clone();
+        click(&mut game, "BACK");
+        assert_eq!(game.screen, Screen::Title);
+        assert_eq!(game.settings.place, saved);
+    }
+
+    #[test]
+    fn choosing_a_line_respects_the_same_lock_as_choosing_the_mountain() {
+        let mut game = looking_at_halfmoon();
+        game.settings.progress.mode = crate::progression::Mode::Earn;
+        let line = &places()[game.places_focus].lines[1].0;
+        let saved = game.settings.clone();
+        for label in ["GO THERE", line] {
+            game.status_banner = None;
+            click(&mut game, label);
+            assert_eq!(game.screen, Screen::Places);
+            assert_eq!(game.settings, saved);
+            assert!(game.status_banner.is_some());
+        }
+
+        for _ in 0..3 {
+            game.settings.progress.clean_landing();
+        }
+        click(&mut game, line);
+        assert_eq!(game.settings.place, "halfmoon");
+        assert_eq!(game.settings.drop_index, 1);
+        assert!(matches!(
+            game.screen,
+            Screen::Overview
+                | Screen::Loading {
+                    next: PostLoadTarget::Overview
+                }
+        ));
+    }
+}

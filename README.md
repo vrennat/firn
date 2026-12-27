@@ -131,6 +131,8 @@ cargo xtask ci
 cargo xtask scenario shell
 ```
 
+To check that a test catches a broken rule, see [Mutation testing](docs/mutation-testing.md).
+
 Two tables show how the skier behaves. Look at both before and after a change:
 
 ```bash

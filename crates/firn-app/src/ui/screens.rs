@@ -999,6 +999,24 @@ fn painted_by(
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+fn click_at(
+    ctx: &egui::Context,
+    session: &mut GameSession,
+    size: egui::Vec2,
+    at: Pos2,
+) -> UiCommand {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    painted(ctx, session, size, vec![egui::Event::PointerMoved(at)]);
+    painted(ctx, session, size, vec![button(true)]);
+    painted(ctx, session, size, vec![button(false)]).1
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
 fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
@@ -1016,18 +1034,10 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
         .unwrap()
         .label;
     let at = texts.iter().find(|(t, _)| t == label).unwrap().1.center();
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    let click = |session: &mut GameSession| {
-        painted(&ctx, session, size, vec![egui::Event::PointerMoved(at)]);
-        painted(&ctx, session, size, vec![button(true)]);
-        painted(&ctx, session, size, vec![button(false)]).1
-    };
-    assert_eq!(click(&mut session), UiCommand::OpenSettings);
+    assert_eq!(
+        click_at(&ctx, &mut session, size, at),
+        UiCommand::OpenSettings
+    );
     let hovered = session.pause_focus;
     assert_eq!(
         session.pause_items()[hovered].command,
@@ -1041,5 +1051,5 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
 
     session.confirm = Some(Confirm::ClearTracks);
     painted(&ctx, &mut session, size, vec![]);
-    assert_eq!(click(&mut session), UiCommand::None);
+    assert_eq!(click_at(&ctx, &mut session, size, at), UiCommand::None);
 }

@@ -879,14 +879,14 @@ mod tests {
                 assert_eq!(game.ride.spawn(), spawn);
                 assert_eq!(game.expedition.as_ref().unwrap().recoveries, 2);
             }
-            let path: Vec<_> = game
-                .ride
-                .hill
-                .world()
-                .unwrap()
-                .mountain()
-                .route(line)
-                .collect();
+            let mountain = game.ride.hill.world().unwrap().mountain();
+            let path: Vec<_> = mountain.route(line).collect();
+            // Take the banked turns on the piste more slowly than the open lines.
+            let speed = if mountain.drops[line].on_piste {
+                11.
+            } else {
+                13.5
+            };
             let mut pilot = Pilot::new(Plan::Glide, 2);
             for _ in 0..7500 {
                 let sim = game.ride.sim().unwrap();
@@ -895,7 +895,7 @@ mod tests {
                     sim.snapshot().com,
                     game.expedition.as_ref().unwrap().next_gate(),
                 );
-                pilot.plan = Plan::Reach { x, z, speed: 13.5 };
+                pilot.plan = Plan::Reach { x, z, speed };
                 let input = pilot.drive(sim, &*game.ride.hill);
                 game.step_frame(0.02, input, DVec2::ZERO, Default::default());
                 if game.screen != Screen::Skiing {
@@ -1099,22 +1099,35 @@ mod tests {
         let m = mountain(seed);
         let mut world = World::build(&m).unwrap();
         let mut e = Expedition::new(seed, SkiPreset::AllMountain);
-        let mut cleared_later = 0usize;
         for leg in 0..LEGS {
             e.cleared = leg;
             let weather = e.weather();
             world.apply_conditions(&weather, &SnowTuning::default());
             let forks = e.fork();
-            for &line in &forks {
-                let out = run_leg(&world, &weather, &e, line, RobotKind::Tuck);
-                if leg > 0 && out == Some(Outcome::Clear) {
-                    cleared_later += 1;
+            let check = |line| {
+                let out =
+                    run_leg(&world, &weather, &e, line, RobotKind::Tuck).unwrap_or_else(|| {
+                        panic!("leg {}, line {line}: stalled or timed out", leg + 1)
+                    });
+                if leg > 0 {
+                    assert_ne!(
+                        out,
+                        Outcome::Clear,
+                        "straight tuck cleared leg {}, line {line}",
+                        leg + 1
+                    );
                 }
-            }
+            };
+            // The two lines share the weather, but each has its own skier.
+            std::thread::scope(|scope| {
+                for &line in &forks[1..] {
+                    scope.spawn(move || check(line));
+                }
+                check(forks[0]);
+            });
             e.line = forks[0];
             e.branch = e.branch * 7 + e.line as u64 + 1;
         }
-        assert_eq!(cleared_later, 0, "straight tuck cleared a later leg");
     }
 
     #[test]
