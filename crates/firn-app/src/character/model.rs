@@ -4,7 +4,6 @@ use super::draw::{Fitting, Shown};
 use super::people::plinth;
 use super::{AnimView, Animator, Look};
 use firn_sim::{
-    input::InputFrame,
     sim::{Setup, Sim, Spawn},
     ski::SkiPreset,
     snapshot::Snapshot,
@@ -17,11 +16,7 @@ use std::sync::LazyLock;
 pub struct Model {
     animator: Animator,
     standing: Snapshot,
-    settling: Option<Box<Sim>>,
 }
-
-/// Long enough for the simulated skier to settle on level snow.
-const SETTLE_TICKS: u64 = 500;
 
 static GROUND: LazyLock<Plane> = LazyLock::new(|| Plane::preset(0., SnowPreset::FirmGroomed));
 static TUNING: LazyLock<super::CharacterTuning> = LazyLock::new(Default::default);
@@ -40,7 +35,14 @@ impl Model {
             ski: skis,
             ..Default::default()
         };
-        let sim = Box::new(Sim::new(&*GROUND, spawn, setup));
+        // On a level block the starting stance already balances over the
+        // boots. Bend the knees and lean forward a little for the picture.
+        let mut standing = Sim::new(&*GROUND, spawn, setup).snapshot().clone();
+        standing.events.clear();
+        standing.pelvis.p += DVec3::new(0., -0.030, 0.018);
+        standing.pelvis.q = DQuat::from_rotation_x(0.045) * standing.pelvis.q;
+        standing.upper.p += DVec3::new(0., -0.038, 0.052);
+        standing.upper.q = DQuat::from_rotation_x(0.115) * standing.upper.q;
         let mut animator = Animator::new(&TUNING);
         // A breeze from ahead and a little from the side.
         animator.air = firn_sim::air::Air {
@@ -49,40 +51,7 @@ impl Model {
             change: 0.,
             seed: 5,
         };
-        Self {
-            animator,
-            standing: sim.snapshot().clone(),
-            settling: Some(sim),
-        }
-    }
-
-    /// Settle a few ticks at a time while the skier turns.
-    fn settle(&mut self) {
-        let Some(sim) = &mut self.settling else {
-            return;
-        };
-        // On the opening frame we have already made the simulation.
-        // Its starting pose is ready to use.
-        if self.standing.time > 0. {
-            let until = crate::shell::now() + 0.00025;
-            while sim.snapshot().tick < SETTLE_TICKS && crate::shell::now() < until {
-                sim.step(&*GROUND, &InputFrame::default());
-            }
-        }
-        let standing = &mut self.standing;
-        let time = standing.time;
-        standing.clone_from(sim.snapshot());
-        standing.time = time;
-        if standing.tick == SETTLE_TICKS {
-            self.settling = None;
-        }
-        standing.events.clear();
-        // Athletic ski ready-stance: ankles and knees flexed, weight forward
-        // over the balls of the feet rather than bolt-upright.
-        standing.pelvis.p += DVec3::new(0., -0.030, 0.018);
-        standing.pelvis.q = DQuat::from_rotation_x(0.045) * standing.pelvis.q;
-        standing.upper.p += DVec3::new(0., -0.038, 0.052);
-        standing.upper.q = DQuat::from_rotation_x(0.115) * standing.upper.q;
+        Self { animator, standing }
     }
 
     /// The skier `dt` seconds on, in the middle of a block of snow at `at` and
@@ -95,7 +64,6 @@ impl Model {
         at: DVec3,
         turn: f64,
     ) -> Shown {
-        self.settle();
         self.animator.fitting = fitting;
         self.animator.requested = *look;
         self.standing.time += dt;

@@ -1314,6 +1314,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             gpu.queue.submit([enc.finish()]);
         } else {
             renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
+            if let Some(room) = &mut session.wardrobe {
+                room.worn = renderer.skiers.worn();
+            }
         }
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();
