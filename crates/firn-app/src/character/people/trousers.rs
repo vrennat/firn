@@ -696,7 +696,7 @@ fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
     }
     // It stacks over the boot in three soft folds: over the instep, behind over the
     // calf and once more on the inside. Many small ones make the outline of the leg a saw.
-    for (k, (deg, y)) in [(-62., 0.318), (112., 0.352), (205., 0.268)]
+    for (k, (deg, y)) in [(-62., 0.320), (112., 0.352), (205., 0.268)]
         .into_iter()
         .enumerate()
     {
