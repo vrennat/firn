@@ -277,8 +277,12 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     let center = textureSampleLevel(source, linear, q.uv, 0);
     let open = cfg.output.y * smoothstep(cfg.dof.z, cfg.dof.w, length(q.uv - .5));
     let way = (prev - q.uv) * size * open;
-    let travel = way * min(1., cfg.output.w * size.x / max(length(way), .001));
+    // A longer way adds less and less, and never gets past the longest. So streaks still
+    // grow at 40 m/s, and do not melt into an even white.
+    let most = max(cfg.output.w * size.x, .001);
+    let travel = way / sqrt(1. + dot(way, way) / (most * most));
     let span = length(travel);
+    var streak = 0.;
     var c = center.rgb;
     let larger = cfg.more.z > 1.02;
     if larger {
@@ -319,6 +323,7 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
             sum += (tap.rgb - center.rgb) * step(.99, tap.a);
         }
         c += sum * smear / looks;
+        streak = span / most;
     } else if cfg.picture.y > 0. {
         c = sharpen(c, texel, vec2i(size) - 1, cfg.picture.y * (1. - smear * max(center.a, 0.)));
     }
@@ -334,7 +339,9 @@ fn flakes(uv: vec2f, wide: f32, amount: f32) -> f32 {
     // around them. Raise that, and leave large steps such as a tree against
     // the snow as they are, so that nothing gets a halo.
     let off = log2(max(dot(c, LUMA), .002)) - around.a;
-    c *= exp2(cfg.picture.x * off * exp(-off * off * 2.4));
+    // Grain drawn out along its way loses most of its contrast. Give some of it back, or
+    // the snow that goes by fastest shows the least of it.
+    c *= exp2((cfg.picture.x + 2. * streak) * off * exp(-off * off * 2.4));
     let sun = cfg.sun.xy / max(.001, cfg.sun.w) * vec2f(.5, -.5) + .5;
     let energy = textureSampleLevel(glow, linear, clamp(sun, vec2f(0), vec2f(1)), 0).r;
     if cfg.sun.w > 0. && all(sun > vec2f(0)) && all(sun < vec2f(1)) {
