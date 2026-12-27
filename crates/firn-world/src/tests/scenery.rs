@@ -137,6 +137,13 @@ pub(super) fn check_scenery(w: &World) {
     let lost = solid.iter().filter(|k| drawn.binary_search(k).is_err());
     assert_eq!(lost.count(), 0, "of {} on {}", solid.len(), place.id);
     assert_eq!(solid.len(), drawn.len(), "{}", place.id);
+    // Snow lies around a tree and does not lift it. Playtest, 2026-12-27: "the tree hieght
+    // doesn't really make sense with snow pack does it?"
+    for o in w.props.solids.iter().filter(|o| o.is_whole()) {
+        let near = crate::weights(o.position.x, o.position.z, 2., w.posts());
+        let ground = near.map(|(k, share)| f64::from(w.ground()[k]) * share);
+        assert!(o.position.y < ground.iter().sum::<f64>() + 1e-6, "{o:?}");
+    }
 }
 
 #[test]

@@ -1245,14 +1245,18 @@ impl Props {
     /// Puts everything on the snow and works out what can be hit there.
     fn stand(&mut self, world: &World) {
         let height = &|x, z| world.height(x, z);
+        let (posts, ground) = (world.posts(), world.ground());
         self.solids.clear();
         self.decks.clear();
         for (index, t) in self.things.iter_mut().enumerate() {
             t.settle(height);
             if t.model == Model::Fir {
+                // On the ground below the snow, as in the forest: `maps.rs`.
+                let near = crate::weights(t.position.x, t.position.z, 2., posts);
+                let foot: f64 = near.iter().map(|&(k, w)| f64::from(ground[k]) * w).sum();
                 self.solids.push(Obstacle {
                     kind: ObstacleKind::Tree,
-                    position: t.position - DVec3::Y * 0.3,
+                    position: t.position.with_y(foot.min(t.position.y - 0.3)),
                     radius: (0.026 * t.size).clamp(0.09, 0.45),
                     height: t.size,
                     variant: t.variant,
