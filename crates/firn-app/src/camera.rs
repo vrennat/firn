@@ -28,8 +28,9 @@ use serde::{Deserialize, Serialize};
 /// setting makes every view wider or narrower by its difference from this.
 pub const PLAIN_FOV: f64 = 57.0;
 
-/// How much of what speed does to a view shows all the time under Reduced Motion.
-const STEADY: f64 = 0.4;
+/// How much of what speed does to a view shows all the time under Reduced Motion. The snow
+/// then runs about as fast as it did before the views answered speed.
+const STEADY: f64 = 0.05;
 
 /// The hardest a skier pulls away from the camera or runs up on it, m/s2. A landing or a
 /// knock changes the speed much faster, and is not meant to throw the camera about.
@@ -280,6 +281,8 @@ pub struct Camera {
     shoulder: f64,
     into: DampedSpring1,
     fov: f64,
+    /// The player's settings that shape the view, at the last picture.
+    asked: (Option<f64>, bool),
     last_velocity: DVec3,
     glass: f64,
     witness: fall::Witness,
@@ -325,6 +328,7 @@ impl Default for Camera {
             shoulder: 0.0,
             into: DampedSpring1::new(0.),
             fov: PLAIN_FOV,
+            asked: (None, false),
             last_velocity: DVec3::ZERO,
             glass: 0.0,
             witness: fall::Witness::default(),
@@ -518,7 +522,15 @@ impl Camera {
         } else {
             (1.0, self.response.fast.pos)
         };
-        let rig = self.rig().at(fast);
+        // Where the player's own setting leaves less room, all of the change gets smaller
+        // instead of stopping short, or he would grow as he goes faster. A third of it stays
+        // with the widest lens too, which has nothing else to show speed with.
+        let rig = self.rig();
+        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
+        let lens = |fov: f64| (fov + wider).clamp(25., 115.);
+        let (slow, full) = (lens(rig.lens.fov), lens(rig.lens.fov + rig.lens.widen));
+        let part = (full - slow) / rig.lens.widen.max(1e-6);
+        let rig = rig.at(fast * lerp(0.33, 1., part.clamp(0., 1.)));
         let mut eye;
         let mut direction;
         let mut roll = rig.roll * self.response.lean * calm;
@@ -599,16 +611,14 @@ impl Camera {
                 shot,
             };
         }
-        // Where the player's own setting leaves less room, all of the change gets smaller
-        // instead of stopping short.
-        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let lens = |fov: f64| (fov + wider).clamp(25., 115.);
-        let (slow, full) = (lens(rig.lens.fov), lens(rig.lens.fov + rig.lens.widen));
         let aloft = self.cfg.air.wide * calm * self.flight.share(rig.aloft);
         let fov = lerp(slow, full, fast) + aloft;
         let fov = lerp(fov, lens(self.cfg.fall.fov), share);
-        // A fall moves the whole camera, and the lens may move with it.
-        let step = self.cfg.pace.zoom * (1. + share) * dt;
+        // A fall moves the whole camera, and the lens goes with it, or he would look small
+        // until it has closed. The player's own change of it shows at once.
+        let asked = (self.user_fov, self.reduced_motion);
+        let cut = cut || std::mem::replace(&mut self.asked, asked) != asked;
+        let step = self.cfg.pace.zoom * (1. + 5. * share) * dt;
         let step = if cut { f64::MAX } else { step };
         self.fov += (fov - self.fov).clamp(-step, step);
         View {
@@ -1011,8 +1021,21 @@ mod tests {
                 (0., 0., 0.)
             );
             assert!(full.shot.optics > 0.);
-            assert!(still.direction.distance(plain.direction) < 1e-12);
+            // It looks further down with speed, but not under Reduced Motion.
+            let calm = view(true, 0., 0.);
+            assert!(still.direction.distance(calm.direction) < 1e-12);
             assert_ne!(full.direction, plain.direction);
+            // A lens the player has just chosen shows in the next picture.
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            let mut fov = |own| {
+                camera.user_fov = own;
+                let still = InputFrame::default();
+                (camera.update(&s, &*ride.hill, 1. / 60., still, DVec2::ZERO)).fov
+            };
+            assert!((fov(None) - 10. - fov(Some(PLAIN_FOV - 10.))).abs() < 0.3);
         }
     }
 
