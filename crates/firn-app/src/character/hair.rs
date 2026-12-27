@@ -399,6 +399,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hair_that_nobody_sees_is_not_laid_on_the_jacket() {
+        for hair in [3, 4] {
+            let mut look = Look::default();
+            look.part_mut(Part::Hair).style = hair;
+            look.part_mut(Part::Pack).style = 0;
+            assert!(people::draped(&look).is_some());
+            // A balaclava goes over the whole head.
+            look.part_mut(Part::Face).style = 3;
+            assert!(people::draped(&look).is_none());
+        }
+    }
+
     /// It is made as it lies on the hood. The bones would lift it off if they bent it as much
     /// as hair that is made to hang.
     #[test]

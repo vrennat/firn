@@ -200,7 +200,7 @@ impl Cloth {
             ],
             span: span.unwrap_or([1., 0.99]),
             skirt,
-            has_scarf: name(Part::Scarf) == "Long",
+            has_scarf: scarf(look),
             pack: name(Part::Pack) != "None",
             far: false,
             last: None,
@@ -212,6 +212,21 @@ impl Cloth {
             flow: [Vec3::ZERO; PARTS],
             rough: 0.,
         }
+    }
+
+    /// Puts other clothes on, at rest. The skier is as far off as before.
+    pub fn fit(&mut self, look: &Look) {
+        let far = self.far;
+        *self = Self {
+            far,
+            ..Self::new(look)
+        };
+    }
+
+    /// The same with another scarf only: what else hangs is measured already.
+    pub fn tie(&mut self, look: &Look) {
+        self.has_scarf = scarf(look);
+        self.last = None;
     }
 
     /// The wind over the head, m/s, for the hair.
@@ -690,6 +705,11 @@ impl Cloth {
     }
 }
 
+/// Whether the ends of a scarf hang loose.
+fn scarf(look: &Look) -> bool {
+    Part::Scarf.styles()[usize::from(look.part(Part::Scarf).style)].name == "Long"
+}
+
 /// [`Blown::limbs`] of a pose.
 fn limbs(skel: &Skeleton, world: &[RigidTransform; BONE_COUNT]) -> [Vec4; 16] {
     let moved = |bone: Bone| world[bone.idx()].compose(skel.inv_bind_rigid[bone.idx()]);
@@ -961,6 +981,24 @@ mod tests {
         let first = doll.step(1. / 60.);
         assert!(farthest(&near, &first) < 0.03);
         assert!(farthest(&first, &doll.step(1. / 60.)) < 0.02);
+    }
+
+    #[test]
+    fn another_jacket_from_afar_stays_far() {
+        use crate::character::{AnimView, Animator, CharacterTuning};
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let view = AnimView {
+            look_ahead: None,
+            ground: &|_, _| 0.,
+            dt: 1. / 60.,
+        };
+        anim.stay_far(true);
+        anim.requested.part_mut(Part::Jacket).style = 2;
+        let pose = anim.update(&Snapshot::default(), &view);
+        assert_eq!(pose.cloth.span, Vec4::ZERO);
+        anim.requested.body.height = 3;
+        let pose = anim.update(&Snapshot::default(), &view);
+        assert_eq!(pose.cloth.span, Vec4::ZERO);
     }
 
     #[test]

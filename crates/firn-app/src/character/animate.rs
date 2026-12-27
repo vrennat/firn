@@ -258,17 +258,15 @@ impl Animator {
             self.skis = skis;
             self.skeleton = Self::fitted(&look, skis);
         }
+        let another = |&p: &Part| before.part(p).style != look.part(p).style;
         // Fit the skirt once, even if both body and jacket changed. A new
         // pair of gloves changes the sleeves but not what hangs in the wind.
-        let cloth = [Part::Jacket, Part::Trousers, Part::Pack, Part::Scarf];
-        if resized
-            || cloth
-                .iter()
-                .any(|&p| before.part(p).style != look.part(p).style)
-        {
-            self.cloth = Cloth::new(&look.sanitized().drawn());
+        let cut = [Part::Jacket, Part::Trousers, Part::Pack];
+        if resized || cut.iter().any(another) {
+            self.cloth.fit(&look.sanitized().drawn());
+        } else if another(&Part::Scarf) {
+            self.cloth.tie(&look.sanitized().drawn());
         }
-        let another = |&p: &Part| before.part(p).style != look.part(p).style;
         if resized || people::DRAPED.iter().any(another) {
             self.drape = people::draped(&look);
         }

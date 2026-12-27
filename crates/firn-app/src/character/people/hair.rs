@@ -426,7 +426,7 @@ fn hanging(w: &Wearer) -> Piece {
 /// The line that hair behind the head follows down the back, from its root on, where it
 /// lies on the jacket and is not held by a pack.
 fn lies(w: &Wearer) -> Option<Vec<Vec3>> {
-    if w.style(Part::Headwear) == hats::HOOD {
+    if w.style(Part::Headwear) == hats::HOOD || cover::whole(w) {
         return None;
     }
     match w.style(Part::Hair) {
