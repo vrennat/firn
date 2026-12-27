@@ -4,7 +4,7 @@ use super::muscles::{Stance, Whole};
 use super::*;
 use crate::math::{PI, acos, clamp, cos, fmax, fmin, look_rotation, sin, smoothstep};
 use crate::sim::Spawn;
-use crate::terrain::{ContactKind, Terrain};
+use crate::terrain::{ContactKind, ObstacleKind, Terrain};
 
 /// Seconds, m/s, metres and radians.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -49,6 +49,9 @@ impl Default for RiseTuning {
 
 /// Share of the way up at which a lost ski is back under its boot.
 pub(super) const BACK: f64 = 0.72;
+
+/// Fraction of a rise spent braking when coming to a stop.
+const BRAKE: f64 = 0.36;
 
 /// A skier on the way up. The two ends are kept from the ground under them.
 #[derive(Clone, Debug)]
@@ -233,6 +236,13 @@ impl Ragdoll {
         let most = PI + (t.across * 2. + (1.38 - t.across * 2.) * across_slope - PI) * steep;
         let turn = clamp(turn, least, most);
         let course = |turn: f64| down * cos(turn) + across * (side * sin(turn));
+        // Estimate the incoming half of the slide. The rest turns onto
+        // the chosen line. A stopping skier brakes before loading the glove.
+        let drift = glide * (0.5 * self.rise_time(0.)) * if speed == 0. { BRAKE } else { 1. };
+        // As the edges take hold a slow skier can still sideslip downhill.
+        // Allow half a second under gravity on the slope.
+        let seconds = 0.5;
+        let slip = flat(n) * (0.5 * n.y * G * seconds * seconds);
         let clear = |at: DVec3, way: DVec3, room: f64| {
             let mut free = f64::MAX;
             let mut seen = |o: &crate::terrain::Obstacle| {
@@ -240,6 +250,23 @@ impl Ragdoll {
                 let along = clamp(to.dot(way), 0., 12.);
                 // The torso can meet the full face of an exposed rock even when its base is narrow.
                 free = fmin(free, (to - way * along).length() - o.radius - room);
+                if o.kind == ObstacleKind::Tree && o.is_whole() {
+                    // Stay on this side even if the body already touches
+                    // the trunk. Only penalise moving closer in that case.
+                    let from = flat(o.position - w.com);
+                    let step = flat(at - w.com) + drift;
+                    let part = clamp(from.dot(step) / fmax(step.length_squared(), 1e-8), 0., 1.);
+                    let gap = (from - step * part).length() - o.radius;
+                    free = fmin(free, gap - fmin(room, from.length() - o.radius));
+                    // A tail can still be behind the trunk when the boots
+                    // have passed it. Include the longest tail and the
+                    // first turn after the skier takes control.
+                    for start in [drift, drift + slip] {
+                        let to = to - start;
+                        let along = clamp(to.dot(way), -0.9, 3.);
+                        free = fmin(free, (to - way * along).length() - o.radius - room);
+                    }
+                }
             };
             terrain.obstacles(at.x, at.z, 15., &mut seen);
             // A clear patch at the feet can still lead straight off a lip.
@@ -316,9 +343,16 @@ impl Ragdoll {
         })
     }
 
+    fn rise_time(&self, turn: f64) -> f64 {
+        let [slip, hard, each] = self.tune.rise.time;
+        let lost = self.attached.iter().filter(|a| !**a).count() as f64;
+        slip + (hard - slip) * smoothstep(4., 14., self.worst)
+            + each * lost
+            + 0.14 * smoothstep(1.5, PI, turn)
+    }
+
     /// Starts to get up into the stance `to`, standing at `spawn`.
     pub fn begin_rise(&mut self, terrain: &dyn Terrain, mut spawn: Spawn, to: &CrashStart) {
-        let t = self.tune.rise;
         let end = Self::with_tuning(to, self.tune.clone());
         let w = self.whole();
         let joints = |bodies: &[Body; N]| {
@@ -329,14 +363,9 @@ impl Ragdoll {
             }
             q
         };
-        let hard = smoothstep(4., 14., self.worst);
         let lost = self.attached.map(|a| !a);
-        let gone = lost.iter().filter(|l| **l).count() as f64;
         let turn = self.bodies[0].pose.q.angle_between(to.pelvis.pose.q);
-        let time = t.time[0]
-            + (t.time[1] - t.time[0]) * hard
-            + t.time[2] * gone
-            + 0.14 * smoothstep(1.5, PI, turn);
+        let time = self.rise_time(turn);
         let floor = |x: f64, z: f64| DVec3::new(x, terrain.height(x, z), z);
         let left = self.bodies[2].pose.left().dot(self.mind.normal);
         let glide = DVec3::new(w.velocity.x, 0., w.velocity.z);
@@ -783,7 +812,7 @@ impl Rise {
     fn glide(&self, part: f64) -> DVec3 {
         // Lose the last of a stopped slide before loading the glove.
         // Follow a continuous arc even when the tips began uphill.
-        let brake = if self.speed[1] == 0. { 0.36 } else { 1. };
+        let brake = if self.speed[1] == 0. { BRAKE } else { 1. };
         let speed = self.speed[0] + (self.speed[1] - self.speed[0]) * smoothstep(0., brake, part);
         DQuat::from_rotation_y(self.yaw * smoothstep(0., 1., part)) * self.way * speed
     }
