@@ -7,8 +7,8 @@ struct Slice {
     @location(4) window: vec2f,
     // 0 for a ski, 1 for a pole, 2 for a limb, 3 for a runnel.
     @location(5) @interpolate(flat) kind: f32,
-    // 0 on snow that a ski presses, 1 on ice that it only scratches.
-    @location(6) @interpolate(flat) ice: f32,
+    // Log-stiffness hardness of the snow, ~0.06 in cold powder to 1 on ice.
+    @location(6) @interpolate(flat) hardness: f32,
     @location(7) @interpolate(flat) left: f32,
 }
 
@@ -60,7 +60,7 @@ fn smear(s: Slice) -> vec4f {
     let depth = s.contact.x;
     let slid = s.contact.z;
     let soft = smoothstep(.026, .078, depth);
-    let ice = s.ice * (1. - soft);
+    let ice = smoothstep(.80, .95, s.hardness) * (1. - soft);
     // A bar with round corners: a limb is about as wide as those, and a ski
     // that slides sideways a lot wider.
     let corner = min(width, .1);
@@ -164,9 +164,16 @@ fn freshPrint(s: Slice) -> vec4f {
     }
     let side = select(-1., 1., s.contact.x>s.contact.y);
     let tilt = mix(s.contact.y, s.contact.x, saturate(.5 + .5 * x / width));
-    let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
+    let mean_d = .5 * (s.contact.x + s.contact.y);
+    let soft_pack = 1. - smoothstep(.18, .42, s.hardness);
+    // Wide skis planing fast over powder sink only 2-4 cm; press a full-width
+    // soft channel there instead of treating unbonded powder as hardpack.
+    let soft = max(
+        smoothstep(.026, .078, mean_d),
+        soft_pack * smoothstep(.006, .026, max(mean_d, deep * .55)),
+    );
     let skid = s.contact.z;
-    let ice = s.ice * (1. - soft);
+    let ice = smoothstep(.80, .95, s.hardness) * (1. - soft);
     let base = width + skid * .048;
     let edge = width * side;
     // Encode a broad squared-distance lobe in the polish channel. It
@@ -181,7 +188,8 @@ fn freshPrint(s: Slice) -> vec4f {
     let cut = 1. - smoothstep(.001, mix(.019, .012, ice), offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
-    let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
+    let flat_raw = flatness(s.contact.xy, width);
+    let flat_base = flat_raw * (1. - skid) * (1. - soft);
     let bed = flat_base * (1. - smoothstep(width * .7, width + .012, abs(x)));
     let blur=skid*(1.-soft);
     let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
@@ -189,7 +197,10 @@ fn freshPrint(s: Slice) -> vec4f {
         + .0012 * bed * (1. - ice);
     let outside = side * x;
     let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
-    let rim = 1. - smoothstep(.0, mix(.024, .056, soft), abs(outside - rimX));
+    let rimWidth = mix(.024, .056, soft);
+    let rimSide = 1. - smoothstep(.0, rimWidth, abs(outside - rimX));
+    let rimBoth = soft * flat_raw * (1. - smoothstep(.0, rimWidth, abs(-outside - rimX)));
+    let rim = max(rimSide, rimBoth);
     let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
     // Polish fades more gradually than depth at the ends of a wipe.
     // Round the corners where the edge and tip falloffs meet.
@@ -226,7 +237,14 @@ fn freshPrint(s: Slice) -> vec4f {
     let x = dot(s.local, s.across.xy);
     let y = max(0., abs(dot(s.local, along)) - size * .5);
     let side = select(-1., 1., s.contact.x > s.contact.y);
-    let soft = smoothstep(.026, .078, .5 * (s.contact.x + s.contact.y));
+    let mean_d = .5 * (s.contact.x + s.contact.y);
+    let soft_pack = 1. - smoothstep(.18, .42, s.hardness);
+    let soft = select(
+        smoothstep(.026, .078, mean_d),
+        max(smoothstep(.026, .078, mean_d), soft_pack * smoothstep(.006, .026, max(mean_d, deep * .55))),
+        s.kind < .5,
+    );
+    let ice = smoothstep(.80, .95, s.hardness);
     let skid = s.contact.z;
     let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
     var middle = width * side * (1. - max(max(skid, soft), flat_base));
@@ -235,7 +253,7 @@ fn freshPrint(s: Slice) -> vec4f {
     var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .129 * skid), .39, soft);
     strength *= mix(1., .3, flat_base);
     // As `faint` in `imprint` comes out.
-    strength *= 1. - s.ice * (1. - soft) * mix(.55, .73, max(skid, flat_base));
+    strength *= 1. - ice * (1. - soft) * mix(.55, .73, max(skid, flat_base));
     if s.kind > .5 {
         middle = 0.;
         half = width;
@@ -243,7 +261,7 @@ fn freshPrint(s: Slice) -> vec4f {
     }
     if s.kind > 1.5 {
         // In soft snow the cells show the trough from far away as well.
-        strength = mix(.24, .11, s.ice) * mix(.5, 1., skid) * (1. - soft);
+        strength = mix(.24, .11, ice) * mix(.5, 1., skid) * (1. - soft);
     }
     if s.kind > 2.5 {strength = .035;}
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);

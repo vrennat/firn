@@ -64,7 +64,7 @@ fn half(v: f32) -> u16 {
 /// On ice there is only the scratch of `imprint` in grooves.wgsl to match.
 fn stain(c: &Cell, ice: f32) -> f32 {
     let packed = f64::from(c.packed);
-    let deep = smoothstep(0.02, 0.07, packed);
+    let deep = smoothstep(0.012, 0.052, packed);
     let broken = smoothstep(0.045, 0.14, packed + 1.4 * f64::from(c.loose));
     let track = (packed * 80.).min(1.) * (1. - 0.5 * deep);
     let bare = 1. - 0.55 * f64::from(ice) * (1. - deep);

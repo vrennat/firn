@@ -3,7 +3,7 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, LIMB, POLE, RUNNEL, SLICES, aside, ice, limb, single, wipes},
+    bands::{Band, Bands, LIMB, POLE, RUNNEL, SLICES, aside, limb, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
@@ -206,13 +206,20 @@ impl Map {
             }
         };
         let (dx, dy) = (offsets(uv.x), offsets(uv.y));
+        // Synthetic marks with default hardness 0 stand for firm snow, as in
+        // `ContactProfile::default()`; real columns carry `0.06..1.0`.
+        let hardness = if band.hardness > 0. {
+            band.hardness
+        } else {
+            0.7
+        };
         for x in [0., dx].into_iter().take(1 + usize::from(dx != 0.)) {
             for y in [0., dy].into_iter().take(1 + usize::from(dy != 0.)) {
                 out.push([
                     Vec4::new(uv.x + x, uv.y + y, axis.x, axis.y),
                     Vec4::new(normal.x, normal.y, width, side),
                     Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
-                    Vec4::new(rel.x, rel.y, kind + (1. - left) * 0.25, ice(band.hardness)),
+                    Vec4::new(rel.x, rel.y, kind + (1. - left) * 0.25, hardness),
                 ]);
             }
         }
@@ -1048,5 +1055,49 @@ mod tests {
         let limit = gpu.device.limits().max_buffer_size;
 
         assert!(requested <= limit, "{requested} exceeds {limit}");
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn float_depth_soft_snow_presses_a_full_channel_with_both_rims() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let stamp_kind = |hardness: f32| {
+            let mut map = Grooves::new(&gpu.device);
+            let mut bands = Bands::default();
+            let marks = (-8..=8)
+                .map(|j| SkiMark {
+                    position: DVec3::Z * (f64::from(j) * 0.025),
+                    along: DVec3::Z,
+                    across: DVec3::X,
+                    half_width: 0.058,
+                    length: 0.025,
+                    depth: [0.023, 0.019],
+                    pressure: 2_400.,
+                    hardness,
+                    ski: 0,
+                    ..Default::default()
+                })
+                .collect();
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+            cross_section(&gpu, &map)
+        };
+        let firm = stamp_kind(0.70);
+        let powder = stamp_kind(0.08);
+        let pressed = |row: &[[u8; 4]]| row.iter().filter(|p| p[0] > 40).count();
+        assert!(
+            pressed(&powder) >= 10 && pressed(&powder) > pressed(&firm) * 2,
+            "powder {} vs firm {}",
+            pressed(&powder),
+            pressed(&firm)
+        );
+        let left_rim = powder[18..26].iter().map(|p| p[1]).max().unwrap_or(0);
+        let right_rim = powder[38..46].iter().map(|p| p[1]).max().unwrap_or(0);
+        let firm_left_rim = firm[18..26].iter().map(|p| p[1]).max().unwrap_or(0);
+        assert!(
+            left_rim >= 4 && right_rim >= 4 && firm_left_rim == 0,
+            "bilateral float rims: left {left_rim}, right {right_rim}, firm left {firm_left_rim}"
+        );
     }
 }
