@@ -290,7 +290,7 @@ impl Controller {
     pub(super) fn air(&self) -> Option<Air> {
         (self.flight.air > 0.0).then_some(Air {
             time: self.flight.air,
-            left: self.flight.left,
+            left: self.flight.left + self.flight.later,
             up: self.square,
             wall: None,
         })

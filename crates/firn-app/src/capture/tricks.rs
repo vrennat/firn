@@ -4,14 +4,16 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
+//! | `PLACE` | Another mountain with jumps than the park |
+//! | `TAP` | One tap in all of them: when after the lip and how long, s, and how far to the right and forward |
 //! | `VIEW` | A view of the game by name, usually `chase`, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
-//! | `HUD` | Set: one more picture of each, with its name and how it was landed |
+//! | `HUD` | Set: more pictures of each, with the hint to let go and with its name. `known`: for a player who has landed some |
 use super::save;
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
 use crate::controls::InputDevice;
 use crate::game::{GameSession, UiCommand, loader::load_or_build};
-use crate::settings::UserSettings;
+use crate::settings::{TRICKS_LEARNT, UserSettings};
 use crate::ui::UiOverlay;
 use firn_sim::{
     sim::Setup,
@@ -37,7 +39,7 @@ pub(super) fn run(
     };
     let every = (number("EVERY", 0.0833)? / DT).round().max(1.) as usize;
     let beside = set("VIEW").is_some_and(|v| v == "beside");
-    let place = crate::find_mountain("park")?;
+    let place = crate::find_mountain(set("PLACE").as_deref().unwrap_or("park"))?;
     let snow = Default::default();
     let world = load_or_build(place, &presets()[0], &snow)?;
     let tracks = world.park().ok_or("no park")?.tracks().to_vec();
@@ -48,13 +50,20 @@ pub(super) fn run(
     let extent = texture.size();
     let size = [extent.width, extent.height];
     let mut hud = match set("HUD") {
-        Some(_) => {
-            let mut game = GameSession::new_sync(UserSettings::default(), true)?;
+        Some(who) => {
+            let mut settings = UserSettings::default();
+            if who == "known" {
+                settings.flips_landed = TRICKS_LEARNT;
+                settings.spins_landed = TRICKS_LEARNT;
+            }
+            let mut game = GameSession::new_sync(settings, true)?;
             game.apply_command(UiCommand::DropTestHill);
             Some((game, UiOverlay::new_headless(gpu, texture.format())))
         }
         None => None,
     };
+    let tap = set("TAP").unwrap_or_default();
+    let tap: Vec<f64> = tap.split(',').filter_map(|v| v.parse().ok()).collect();
     let tricks = set("TRICK").ok_or("set TRICK=lane,part,spin,flip")?;
     for text in tricks.split(';') {
         let read =
@@ -77,6 +86,10 @@ pub(super) fn run(
             until: until.copied().unwrap_or_default(),
             grab,
             told: None,
+            taps: match tap[..] {
+                [at, long, right, ahead] => [([right, ahead], [at, long]), Default::default()],
+                _ => Default::default(),
+            },
             pace: 1.,
             pop: true,
             push: 0.,
@@ -131,7 +144,7 @@ pub(super) fn run(
             }
             if let Some((game, _)) = &mut hud {
                 game.last_snapshot = s.clone();
-                told += usize::from(game.says_let_go());
+                told += usize::from(game.lets_go_now());
             }
             // The hint in the middle of the trick, and the name after it.
             let kind = match after {

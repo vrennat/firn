@@ -522,9 +522,12 @@ pub struct UserSettings {
     pub stick_deadzone: f32,
     pub units: Units,
     pub button_hints: bool,
-    /// Flips landed so far, up to [`FLIPS_LEARNT`]. Until then the game says to let go.
+    /// Flips and whole spins landed so far, up to [`TRICKS_LEARNT`]. Until then the game
+    /// says in words to let go.
     #[serde(default)]
     pub flips_landed: u8,
+    #[serde(default)]
+    pub spins_landed: u8,
     /// 0 to 1.
     pub motion_blur: f32,
     pub camera_shake: f32,
@@ -563,8 +566,8 @@ pub struct UserSettings {
     pub outfits: crate::game::wardrobe::Outfits,
 }
 
-/// Who has landed this many flips knows when to let go of the stick.
-pub const FLIPS_LEARNT: u8 = 3;
+/// Who has landed this many flips or spins knows what to do with the stick.
+pub const TRICKS_LEARNT: u8 = 3;
 
 /// Stands for the Test Hill where others have the id of a mountain.
 pub const TEST_HILL: &str = "test-hill";
@@ -587,6 +590,7 @@ impl Default for UserSettings {
             units: Units::Metric,
             button_hints: true,
             flips_landed: 0,
+            spins_landed: 0,
             motion_blur: 1.0,
             camera_shake: 1.0,
             lens_curve: 1.0,

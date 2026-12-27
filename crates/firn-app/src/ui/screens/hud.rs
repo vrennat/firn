@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::TURNED_OVER;
 use crate::ui::prompts::paint_badge;
 use firn_sim::grind::{Exit, Mode as RailMode};
 use glam::DVec2;
@@ -240,12 +241,15 @@ pub(super) fn draw_skiing(
     if session.camera.mode != CamMode::Scout {
         let live = session.settings.hud == HudMode::Minimal;
         let air = &session.last_snapshot.trick;
+        // A trim is no trick to talk about, also not on top of the slope of the landing.
+        let [spin, flip] = air.turned;
+        let over = flip.abs() > TURNED_OVER;
+        let turns = air.on && (spin.abs() > 0.5 || over);
         if session.says_let_go() {
             let words = ["Let go to land", ""].map(String::from);
             draw_note(&fg, theme, screen, words, theme.accent(), 1.0, scale);
-        } else if live && (air.on || air.grab.is_some()) {
-            let [spin, flip] = air.turned;
-            let move_name = if flip.abs() > 0.65 && flip.abs() > spin.abs() {
+        } else if live && (turns || air.grab.is_some()) {
+            let move_name = if over && flip.abs() > spin.abs() {
                 if flip < 0. {
                     "BACKFLIP".into()
                 } else {
@@ -257,7 +261,12 @@ pub(super) fn draw_skiing(
             } else {
                 "AIR".into()
             };
-            let grab = air.grab.map_or(String::new(), |g| g.name().to_uppercase());
+            // Players who know the words still like to be told the moment.
+            let grab = if session.lets_go_now() {
+                "LET GO".into()
+            } else {
+                air.grab.map_or(String::new(), |g| g.name().to_uppercase())
+            };
             draw_note(
                 &fg,
                 theme,

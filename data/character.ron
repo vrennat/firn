@@ -69,6 +69,10 @@
             boots: (-0.02, 0.32, -0.04), tips: 0.06, hips: (0.07, 0.03), fold: 0.53,
             hands: (0.44, -0.32, 0.34), poles: (0.39, 0.40, 0.88),
         ),
+        wide: (
+            boots: (0.05, 0.05, -0.08), tips: 0.03, hips: (-0.01, -0.02), fold: 0.04,
+            hands: (0.54, -0.02, 0.22), poles: (0.55, 0.66, 0.50),
+        ),
         turning: (full: (5.0, 4.5), wind: 0.45, lead: 0.22, eyes: (0.95, 1.9), wobble: 0.9),
         grabs: (
             // Grab the outside edge behind the heel. Bring the knee up with

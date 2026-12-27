@@ -12,6 +12,7 @@ pub mod places;
 pub mod race;
 mod runs;
 mod skiing;
+pub use skiing::TURNED_OVER;
 mod stats;
 pub mod wardrobe;
 use runs::fallback_drop_infos;
@@ -630,6 +631,17 @@ impl GameSession {
         let light = s.skis.iter().all(|k| k.load < 1.0) && s.grind.stance == 0.0;
         self.wants_active_haptics()
             && (s.mode == SkierMode::Airborne || s.mode == SkierMode::Skiing && light)
+    }
+
+    /// Off the snow for long enough to come round in a flip. Over a roll a brake stays a
+    /// brake.
+    pub fn soaring(&self) -> bool {
+        const LONG: f64 = 1.1;
+        self.aloft()
+            && self.ride.sim().is_some_and(|sim| {
+                let left = sim.skier.control.flight.left;
+                sim.skier.ride.flight().map_or(left, |[_, left]| left) > LONG
+            })
     }
 
     /// Only a running simulation or playing replay supplies fresh world audio.

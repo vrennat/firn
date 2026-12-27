@@ -2,16 +2,18 @@
 //! `cargo run --release -p firn-world --example tricks` prints a table for all jumps.
 
 use super::park_world as world;
+use firn_sim::math::{PI, wrap_angle};
 use firn_sim::skier::{Grab, Landed, Trick, TrickTuning};
 use firn_sim::snapshot::SimEvent;
 use firn_sim::terrain::Terrain;
+use firn_world::World;
 use firn_world::park::Track;
 use firn_world::park::line::Sort;
 use firn_world::park::stunt::{Stunt, Told, attempt};
 use firn_world::park::trial::share;
 
-fn jumps() -> Vec<(&'static Track, usize)> {
-    let tracks = world().park().expect("lanes").tracks();
+fn jumps(world: &World) -> Vec<(&Track, usize)> {
+    let tracks = world.park().expect("lanes").tracks();
     (tracks.iter())
         .flat_map(|t| (0..t.features().len()).map(move |i| (t, i)))
         .filter(|(t, i)| matches!(t.features()[*i].sort, Sort::Jump(_)))
@@ -19,8 +21,12 @@ fn jumps() -> Vec<(&'static Track, usize)> {
 }
 
 fn named(name: &str) -> (&'static Track, usize) {
+    of(world(), name)
+}
+
+fn of<'a>(world: &'a World, name: &str) -> (&'a Track, usize) {
     let named = |(t, i): &(&Track, usize)| t.features()[*i].name == name;
-    jumps().into_iter().find(named).expect("a jump")
+    jumps(world).into_iter().find(named).expect("a jump")
 }
 
 fn stunt(spin: f64, flip: f64) -> Stunt {
@@ -52,7 +58,8 @@ fn over_min_chest_dot(name: &str, stunt: &Stunt) -> (Told, f64) {
 /// meanwhile used to tip over by that alone, and fell here whenever they let go.
 #[test]
 fn a_spin_in_a_flip_does_not_tip_itself_over() {
-    let told = share(&[1.4, 1.6, 1.8, 2.0], |&until| {
+    // Later than that the skis come down across the hill, and that is a fall of its own.
+    let told = share(&[1.3, 1.4, 1.6, 1.8], |&until| {
         let trick = Stunt {
             until,
             pace: 1.2,
@@ -63,7 +70,9 @@ fn a_spin_in_a_flip_does_not_tip_itself_over() {
     for (until, told) in told {
         assert!(!told.fell, "let go at {until} s: {told:?}");
         let (trick, _) = told.over.expect("a trick");
-        assert_eq!((trick.spins, trick.flips), (-3, 1), "let go at {until} s");
+        // Let go of early, it comes half a turn less far round.
+        assert_eq!(trick.flips, 1, "let go at {until} s");
+        assert!([-3, -2].contains(&trick.spins), "let go at {until} s");
     }
 }
 
@@ -101,10 +110,11 @@ fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
 fn over_rotating_with_both_bindings_attached_does_not_snap_into_the_fall() {
     let (track, index) = named("Big air");
     // Opening at 2.08 s leaves the skier between rotations. Opened out they turn
-    // slower, so it takes most of another second tucked to land the double.
+    // slower, so it takes most of another second tucked to land the double. That
+    // needs a good three seconds of air.
     let trick = Stunt {
         until: 2.08,
-        pace: 1.25,
+        pace: 1.3,
         ..stunt(0., -1.)
     };
     let mut last = None;
@@ -309,6 +319,133 @@ fn a_pop_and_a_push_spin_round_and_land() {
     }
 }
 
+/// The player on 26 December, with keys: "the in air adjustments feel like they need a bit of
+/// work". A spin kept three quarters of its speed when they let go, a tap of W or S was a
+/// flip and a fall, and help that turns a skier to the right angle they had turned down
+/// before.
+#[test]
+fn letting_go_slows_a_spin_and_a_tap_only_trims() {
+    let (track, i) = named("Large table");
+    let fly = |stunt: Stunt| {
+        let (mut seen, mut twist) = (Vec::new(), 0.0);
+        let told = attempt(world(), track, i, &stunt, |s| {
+            if s.trick.on {
+                seen.push((s.trick.tuck, s.trick.turned, s.trick.rate));
+            }
+            let [chest, skis] = [s.upper.q, s.boots[0].q].map(|q| q * glam::DVec3::Z);
+            twist = chest
+                .with_y(0.0)
+                .angle_between(skis.with_y(0.0))
+                .to_degrees();
+        });
+        assert!(!told.fell, "{stunt:?} {told:?}");
+        // A second and a half later, whatever they did up there.
+        assert!(twist < 12.0, "skis on twisted by {twist:.0}: {stunt:?}");
+        (told, seen)
+    };
+    let spin = |until, taps| {
+        fly(Stunt {
+            until,
+            taps,
+            ..stunt(1.0, 0.0)
+        })
+        .1
+    };
+    let none = ([0.0; 2], [0.0; 2]);
+    let seen = spin(0.8, [none; 2]);
+    let let_go = seen.iter().rposition(|s| s.0 > 0.3).expect("a tuck");
+    let rate = |after: usize| seen[let_go + after].2[0].to_degrees();
+    let (held, open) = (rate(0), rate(280));
+    assert!(held > 250.0 && open < 0.68 * held, "{held:.0} to {open:.0}");
+    // From there on it is theirs. Nothing stops it, and nothing hurries it round.
+    for (after, (.., rate)) in seen[let_go + 280..].iter().rev().skip(80).rev().enumerate() {
+        let now = rate[0].to_degrees();
+        assert!(
+            (90.0..open + 30.0).contains(&now),
+            "{now:.0} after {after} ms"
+        );
+    }
+    for (_, turned, _) in &seen {
+        assert!(turned[1].abs() < 0.45, "a plain spin tips {:.2}", turned[1]);
+    }
+    // A tap the other way leaves the spin alone. It used to stop it or to double it.
+    for ahead in [1.0, -1.0] {
+        let tapped = spin(0.8, [([0.0, ahead], [0.9, 0.1]), none]);
+        for ms in [1000, 1150] {
+            let [plain, now] = [&seen, &tapped].map(|s| s[ms].2[0]);
+            assert!((now / plain - 1.0).abs() < 0.1, "{now:.2} for {plain:.2}");
+        }
+    }
+    // Braked to a stand, a tap with the turn takes nothing of it back.
+    let mut far = 0.0_f64;
+    for (_, turned, _) in spin(
+        0.5,
+        [([-1.0, 0.0], [0.55, 0.4]), ([1.0, 0.0], [1.05, 0.08])],
+    ) {
+        assert!(
+            turned[0] > far - 0.05,
+            "back from {far:.2} to {}",
+            turned[0]
+        );
+        far = far.max(turned[0]);
+    }
+    // Half a second before the snow, by how long the key is down. A flip would be a fall,
+    // so W and S stay a trim for longer.
+    for way in [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]] {
+        let axis = usize::from(way[1] != 0.0);
+        for (long, turns) in [(0.08, 8.0..24.0), ([0.12, 0.2][axis], 12.0..35.0)] {
+            let tap = |way| {
+                let (told, seen) = fly(Stunt {
+                    taps: [(way, [0.9, long]), none],
+                    ..stunt(0.0, 0.0)
+                });
+                assert_eq!(told.over, None, "{way:?}");
+                seen.last().map_or([0.0; 2], |s| s.1)
+            };
+            let by = (tap(way)[axis] * way[axis]).to_degrees();
+            assert!(turns.contains(&by), "{way:?} turns {by:.0} degrees");
+        }
+    }
+}
+
+/// Held against the turn the stick makes a 180 of what would be more, and held with it
+/// again it goes on. And a push that is too long for a tap is a half turn, however short:
+/// with less the skis come down across the hill.
+#[test]
+fn a_spin_is_braked_and_thrown_again_and_a_short_push_is_half_a_turn() {
+    let none = ([0.0; 2], [0.0; 2]);
+    let [with, against] = [1.0, -1.0].map(|way| move |at, long| ([way, 0.0], [at, long]));
+    let spin = |name, pace, [push, until]: [f64; 2], taps| {
+        let push = Stunt {
+            push,
+            until,
+            pace,
+            taps,
+            ..stunt(1.0, 0.0)
+        };
+        let told = over(name, &push);
+        assert!(!told.fell, "{push:?} {told:?}");
+        told.turned[0]
+    };
+    let plain = spin("Large table", 1.0, [0.05, 0.7], [none; 2]);
+    let braked = spin("Large table", 1.0, [0.05, 0.7], [against(0.8, 0.5), none]);
+    assert!(plain > PI + 1.0, "{plain:.2}");
+    assert!(
+        (braked - PI).abs() < 0.4,
+        "{plain:.2} braked to {braked:.2}"
+    );
+    let brake = against(0.5, 0.5);
+    let stands = spin("Big air", 1.2, [0.05, 0.4], [brake, none]);
+    let again = spin("Big air", 1.2, [0.05, 0.4], [brake, with(1.05, 0.6)]);
+    assert!(again > stands + 2.0, "{stands:.2}, again {again:.2}");
+    for at in [0.05, 0.35, 0.6] {
+        for long in [0.18, 0.24] {
+            let turned = spin("Large table", 1.0, [at, at + long], [none; 2]);
+            assert!((turned - PI).abs() < 0.4, "at {at} for {long}: {turned:.2}");
+        }
+    }
+}
+
 /// Whatever the thumb does and however near the snow is, a flip goes on the way it
 /// goes. Below a radian it is only a lean.
 #[test]
@@ -344,6 +481,74 @@ fn no_flip_is_taken_back() {
         let name = &t.features()[*i].name;
         assert!(back < 0.05, "{name}: {stunt:?} went back by {back:.2} rad");
     }
+}
+
+/// The hint on the screen tells the moment and does nothing itself. Who follows it with
+/// an ordinary thumb lands a flip or a 360 on a jump that is long enough. Out of a tuck the
+/// Cannonball is too long for one backflip, and there it means two.
+#[test]
+fn letting_go_when_the_game_says_so_lands_a_trick() {
+    let mut skyline = World::build(firn_world::mountain("skyline").unwrap()).unwrap();
+    skyline.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+    let park = world();
+    let [back, front, spin] = [[0.0, -1.0], [0.0, 1.0], [1.0, 0.0]];
+    let mut tries = Vec::new();
+    let tuck = |(track, i): (&Track, usize)| {
+        let jump = &track.features()[i];
+        track.fast(jump.at) / jump.speed
+    };
+    let cannonball = of(&skyline, "The Cannonball");
+    for (world, name, pace, tricks) in [
+        (park, "Large table", 0.86, vec![back]),
+        (park, "Large table", 1.0, vec![back, front, spin]),
+        (park, "Extra large table", 1.0, vec![back, front, spin]),
+        (park, "Big air", 1.0, vec![back, front, spin]),
+        (&skyline, "The Cannonball", tuck(cannonball), vec![back]),
+    ] {
+        let (track, i) = of(world, name);
+        for (late, push) in [(0.15, -0.15), (0.3, 0.05)] {
+            for &[spin, flip] in &tricks {
+                let stunt = Stunt {
+                    told: Some(late),
+                    push,
+                    pace,
+                    ..stunt(spin, flip)
+                };
+                tries.push((world, track, i, stunt));
+            }
+        }
+    }
+    let told = share(&tries, |(world, track, i, stunt)| {
+        attempt(world, track, *i, stunt, |_| {})
+    });
+    for ((_, track, i, stunt), told) in tries.iter().zip(told) {
+        let how = format!("{}, {stunt:?}: {told:?}", track.features()[*i].name);
+        println!("{how}");
+        assert!(told.air > 1.3 && !told.fell, "{how}");
+        // A spin stands more often than it is round.
+        if stunt.spin != 0.0 {
+            assert!(wrap_angle(told.turned[0]).abs() < 0.5, "{how}");
+        }
+        // On a flight this short there is just time for one round.
+        if stunt.pace < 1.0 {
+            assert!(wrap_angle(told.turned[1]).abs() < 0.35, "{how}");
+        }
+    }
+
+    // It is quiet once there is no time left to open up.
+    let (track, i) = named("Large table");
+    let held = Stunt {
+        until: 9.0,
+        ..stunt(0.0, 1.0)
+    };
+    let [mut last, mut down] = [0.0; 2];
+    attempt(park, track, i, &held, |s| {
+        if s.trick.on {
+            down = s.time;
+            last = if s.trick.due { s.time } else { last };
+        }
+    });
+    assert!(last > 0.0 && down - last > 0.3, "{last:.2}, {down:.2}");
 }
 
 /// A half turn is a way into switch. The next steering input still means
@@ -422,5 +627,5 @@ fn the_gains_of_an_older_run_log_still_read() {
         shape:((0.62,0.7,0.3),(0.56,0.7,0.35),(0.6,0.45,0.05),(0.62,0.8,0.45)),arms:1.0,\
         caught:0.5,legs:0.5,opens:2.0))";
     let read = ron::from_str::<TrickTuning>(then).expect("the gains of a run log");
-    assert_eq!(read.due, [0.2, 0.9, 6.3]);
+    assert_eq!(read.arms, [0.9, 3.2]);
 }

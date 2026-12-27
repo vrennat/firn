@@ -31,6 +31,9 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
+    /// In a flight with time for a flip. After a pop, W and S pressed just before it were
+    /// meant for that as well.
+    pub soaring: bool,
     /// Horizontal arrows can twist the skis through rail contact.
     pub rail: bool,
 }
@@ -44,6 +47,7 @@ impl Default for InputOptions {
             deadzone: 0.1,
             riding: false,
             aloft: false,
+            soaring: false,
             rail: false,
         }
     }
@@ -221,10 +225,14 @@ pub struct Controls {
     last_device: InputDevice,
     /// Keys that went down in the air.
     air_keys: HashSet<KeyCode>,
+    /// How long W and S have been down, s.
+    held: [f64; 2],
     /// Space went down on the snow, or is still down there: letting go pops.
     crouched: bool,
     /// Time left of the flick up that a key cannot do, s.
     flick: f64,
+    /// Time left in which that counts as a pop off the lip that comes, s.
+    popped: f64,
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
@@ -262,8 +270,10 @@ impl Controls {
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
+            held: [0.; 2],
             crouched: false,
             flick: 0.,
+            popped: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -559,8 +569,21 @@ impl Controls {
         pad
     }
 
-    fn note_air_keys(&mut self, aloft: bool, rail: bool) {
+    fn note_air_keys(&mut self, options: InputOptions, dt: f64) {
         const KEYS: [KeyCode; 6] = [KeyW, KeyS, ArrowUp, ArrowDown, ArrowLeft, ArrowRight];
+        /// Players press the key for a flip up to that long before the lip, s, and it is
+        /// noticed a little after it. Without a pop it was `go` or the brake: off a cliff
+        /// that would throw them over.
+        const EARLY: f64 = 0.35;
+        let [aloft, rail, soaring] =
+            [options.aloft, options.rail, options.soaring].map(|on| on && options.riding);
+        for (i, key) in [KeyW, KeyS].into_iter().enumerate() {
+            let down = self.held_or_tapped(key);
+            self.held[i] = if down { self.held[i] + dt } else { 0. };
+            if down && soaring && self.popped > 0. && self.held[i] < EARLY {
+                self.air_keys.insert(key);
+            }
+        }
         for key in KEYS {
             let held = (aloft || rail && matches!(key, ArrowLeft | ArrowRight))
                 && self.held_or_tapped(key);
@@ -577,13 +600,17 @@ impl Controls {
     fn note_crouch(&mut self, options: InputOptions, dt: f64) {
         /// Long enough for a frame or two at any rate, s.
         const FLICK: f64 = 0.06;
+        /// Players let go of the crouch 0.2 to 0.35 s before the lip.
+        const POPPED: f64 = 0.5;
         self.flick = (self.flick - dt).max(0.);
+        self.popped = (self.popped - dt).max(0.);
         let held = options.riding && self.held_or_tapped(Space);
         if held {
             // Pressed in the air it is a grab.
             self.crouched |= !options.aloft;
         } else if std::mem::take(&mut self.crouched) && options.riding {
             self.flick = FLICK;
+            self.popped = POPPED;
         }
     }
 
@@ -667,10 +694,7 @@ impl Controls {
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
         let pad = self.centred(pad, dt, options.riding);
-        self.note_air_keys(
-            options.riding && options.aloft,
-            options.riding && options.rail,
-        );
+        self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
         let (frame, look) = self.axes_from(pad, options);
 
@@ -757,8 +781,10 @@ mod tests {
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
+            held: [0.; 2],
             crouched: false,
             flick: 0.,
+            popped: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -774,17 +800,20 @@ mod tests {
     #[test]
     fn keys_pressed_in_the_air_flip_and_those_from_the_snow_go_on() {
         let mut controls = test_controls(HashSet::from([KeyW]));
-        let mut frame = |keys: &[KeyCode], aloft| {
+        let mut fly = |keys: &[KeyCode], aloft, soaring| {
             controls.prev_keys = std::mem::take(&mut controls.keys);
             controls.keys = keys.iter().copied().collect();
-            controls.note_air_keys(aloft, false);
             let riding = InputOptions {
                 riding: true,
                 aloft,
+                soaring,
                 ..Default::default()
             };
+            controls.note_air_keys(riding, 0.1);
+            controls.note_crouch(riding, 0.1);
             controls.axes_from(PadSnapshot::default(), riding).0
         };
+        let mut frame = |keys: &[KeyCode], aloft| fly(keys, aloft, false);
         let sticks = |f: InputFrame| (f.go(), f.slow(), f.stance());
         assert_eq!(sticks(frame(&[KeyW], false)), (1., 0., 0.));
         // Still held over the lip: go on. Pressed again: over forward.
@@ -796,20 +825,33 @@ mod tests {
         // Down again it is the brake.
         assert_eq!(sticks(frame(&[KeyS], false)), (0., 1., 0.));
         assert_eq!(frame(&[ArrowDown, ArrowRight], true).body(), -1.);
+
+        // 19 of the 134 long flights that the player skied with keys on 26 December began with W
+        // or S down for up to 0.35 s, all of them after a pop. No flip came for as long as it
+        // was held. Who has been braking for longer, or without a pop, goes on braking.
+        for (pop, before, then) in [
+            (Space, 2, (0., 0., -1.)),
+            (Space, 5, (0., 1., 0.)),
+            (KeyE, 2, (0., 1., 0.)),
+        ] {
+            fly(&[pop], false, false);
+            for _ in 0..before {
+                assert_eq!(sticks(fly(&[KeyS], false, false)), (0., 1., 0.));
+            }
+            assert_eq!(sticks(fly(&[KeyS], true, true)), then);
+        }
     }
 
     #[test]
     fn rail_twist_does_not_turn_the_camera_or_start_a_flip() {
         let mut controls = test_controls(HashSet::from([ArrowRight, KeyW]));
-        controls.note_air_keys(false, true);
-        let (frame, look) = controls.axes_from(
-            PadSnapshot::default(),
-            InputOptions {
-                riding: true,
-                rail: true,
-                ..Default::default()
-            },
-        );
+        let rail = InputOptions {
+            riding: true,
+            rail: true,
+            ..Default::default()
+        };
+        controls.note_air_keys(rail, 0.016);
+        let (frame, look) = controls.axes_from(PadSnapshot::default(), rail);
         assert_eq!((frame.side(), frame.stance(), look.x), (1., 0., 0.));
     }
 
