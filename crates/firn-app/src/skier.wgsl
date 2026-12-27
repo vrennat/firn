@@ -54,9 +54,7 @@ struct Body {
     @location(5) @interpolate(perspective, centroid) state: vec4f,
     @location(6) @interpolate(flat) slot: u32,
     @location(7) @interpolate(perspective, centroid) ledge: f32,
-    @location(8) @interpolate(flat) visible: f32,
-    // Ripples of the wind in the cloth: phase and depth.
-    @location(9) @interpolate(perspective, centroid) wave: vec2f
+    @location(8) @interpolate(flat) visible: f32
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
@@ -111,11 +109,12 @@ fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4
     if edge.w > 0. && u32(skier.table[slot.x].weave + .5) == HAIR {
         by += tousled(pos, cloth, .25 * edge.w, real, j, wt);
     }
-    let p = skier.origin.xyz + turned(real, pos) + moved + by;
+    let place = turned(real, pos) + moved + by;
+    let p = skier.origin.xyz + place;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], wind.wave);
+        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
@@ -302,7 +301,7 @@ fn shell(m: Material, kind: u32, bind: vec3f, edge: vec2f, w: f32, line: vec2f) 
 
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
 // the standing skier, `w` the width of a pixel and `line` that of its edges, m.
-fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f) -> vec3f {
+fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f, real: f32) -> vec3f {
     let kind = u32(m.pattern + .5);
     if kind >= 8u {
         return shell(m, kind - 8u, bind, edge, w, line);
@@ -383,8 +382,12 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
     if u32(m.weave + .5) == HAIR {
         return c;
     }
-    let trim = select(edge.y, m.span.w - abs(edge.y), m.span.w >= 0.);
-    return mix(c, m.trim, inside(trim, line.y));
+    if m.span.w < 0. {
+        return mix(c, m.trim, inside(edge.y, line.y));
+    }
+    // Piping, which stays as wide as a pixel from afar, up to twice its width.
+    let half = clamp(.55 * line.y, m.span.w, 2. * m.span.w);
+    return mix(c, m.trim, inside(half - abs(edge.y), line.y) * real * step(1e-5, m.span.w));
 }
 
 // Height of the small folds and of the weave, m. Macro textile structure
@@ -395,9 +398,9 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
     if m.folds > 0. {
         let q = vec2f(at.x * 8.5 + at.y * 2.5, at.y * 20. + at.x * 6.);
         let warp = noise(q * .5 + 3.);
-        let a = 1. - abs(2. * noise(q + warp * 2.0) - 1.);
-        let b = 1. - abs(2. * noise(q * vec2f(1.7, 2.0) + 11. - warp * 1.5) - 1.);
-        h += m.folds * (saturate(edge.w) * .72 + squeeze * 1.2) * (a * a * .72 + .38 * b);
+        let a = crease(noise(q + warp * 2.0));
+        let b = crease(noise(q * vec2f(1.7, 2.0) + 11. - warp * 1.5));
+        h += m.folds * (saturate(edge.w) * .72 + squeeze * .9) * (a * a * .72 + .38 * b);
     }
     let seam = abs(edge.z);
     if weave == NYLON || weave == SHELL {
@@ -500,7 +503,11 @@ struct Shade {
     // Never far from its width in the world: at a crown the coordinates run
     // together, and where two pieces meet they jump.
     let w = clamp(length(fwidth(t.cloth)) * .7, 1e-5, 2. * pixel);
-    let line = clamp(fwidth(t.edge), vec4f(1e-5), vec4f(1.5 * pixel));
+    let step_ = fwidth(t.edge);
+    let line = clamp(step_, vec4f(1e-5), vec4f(1.5 * pixel));
+    // Metres to a line grow by one for each metre. Where they grow by far more, two panels
+    // meet that know of different lines, and there is none.
+    let real = select(vec4f(1.), smoothstep(vec4f(4.), vec4f(2.5), step_ / max(pixel, 1e-6)), weave < SKIN);
     let flat_n = normalize(t.n);
     var n = flat_n;
     let open = saturate(t.state.x);
@@ -517,8 +524,8 @@ struct Shade {
         let fine = saturate(1.6 - w * 420.);
         let macro_w = saturate(1.95 - w * 220.);
         let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
-        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdx(t.wave));
-        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdy(t.wave));
+        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
+        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
@@ -538,18 +545,18 @@ struct Shade {
     } else if weave == EYE {
         dye = gazing(m, t.cloth, w);
     } else {
-        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
+        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)), real.y);
     }
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
     if m.seam > 0. {
         // A dark join with a row of stitches beside it. The new people tell the
         // sides apart, and have the row on one of them.
-        let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.);
+        let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.) * real.z;
         dye *= 1. - .62 * join;
         if weave == SHELL || weave == NYLON || weave == LEATHER {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
-            let row = step(0., t.edge.z);
+            let row = step(0., t.edge.z) * real.z;
             let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
             dye = mix(dye, dye * .62 + .12, stitch);
         }

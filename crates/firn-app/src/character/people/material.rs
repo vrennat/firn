@@ -57,8 +57,9 @@ pub enum Weave {
     Smooth,
     /// Woven shell cloth.
     Shell,
-    /// Thin shiny cloth over down.
-    #[expect(dead_code, reason = "waits for the cut of the puffer")]
+    /// Thin shiny cloth over down. Its puckers are for flat cloth: on a puffer that
+    /// swells they look like fur.
+    #[expect(dead_code, reason = "the shader still counts it")]
     Nylon,
     /// Ribs along the piece.
     Knit,
@@ -143,6 +144,16 @@ impl Material {
     /// The three colours of a choice, laid out in its pattern.
     pub fn of(choice: Choice, weave: Weave) -> Self {
         Self::new(choice.dyes.map(|d| d.linear()), weave).pattern(choice.pattern)
+    }
+
+    /// Black cloth is a dark grey, or nobody would see a fold in it.
+    pub fn cloth(mut self) -> Self {
+        for c in [&mut self.main, &mut self.second, &mut self.trim] {
+            let light = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+            let dark = (-light / 0.10).exp();
+            *c = c.map(|v| v * (1. + 0.3 * dark) + 0.013 * dark);
+        }
+        self
     }
 
     /// One plain colour.

@@ -6,7 +6,7 @@
 //! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
-use crate::character::look::{Body, Look, Part, Pattern, presets};
+use crate::character::look::{Body, DYES, Dye, Look, Part, Pattern, presets};
 use firn_sim::{
     math::Pose,
     pilot::{Pilot, Plan},
@@ -236,6 +236,10 @@ impl Scene {
             "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
+            "rear" => from(-2.6, -0.45, 0.35, 28., s.pelvis.p - DVec3::Y * 0.02),
+            "lap" => from(2.4, -0.7, 0.45, 28., s.pelvis.p - DVec3::Y * 0.05),
+            "hip" => from(-0.5, -2.6, 0.35, 28., s.pelvis.p - DVec3::Y * 0.02),
+            "shoulders" => from(-1.7, -0.5, 0.35, 28., s.upper.p + DVec3::Y * 0.05),
             "behind" => from(-4., 0.35, 1.05, 40., middle + DVec3::Y * 0.15),
             "head" => from(1.35, -0.75, 0.10, 24., s.upper.p + DVec3::Y * 0.24),
             "tail" => from(-1.15, -0.75, 0.30, 26., s.upper.p + DVec3::Y * 0.24),
@@ -373,8 +377,36 @@ pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
 }
 
 /// A place in the list of presets, the name of a part for all styles with a cut,
-/// `random` with a seed, `bodies`, `patterns`, or a text code.
+/// `random` with a seed, `bodies`, `patterns`, or a text code. Changes follow after
+/// semicolons: `0;Backpack=None;Trousers=Slim/Silver/Slate;body=8.7.3`.
 pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
+    if let Some((name, change)) = name.rsplit_once(';') {
+        let mut looks = look(name)?;
+        let wrong = || format!("{change}: expected a part and one of its styles");
+        let (what, to) = change.split_once('=').ok_or_else(wrong)?;
+        let sizes: Vec<u8> = to.split('.').filter_map(|n| n.parse().ok()).collect();
+        for look in &mut looks {
+            if let ("body", &[height, build, shape]) = (what, &sizes[..]) {
+                look.body = Body {
+                    height,
+                    build,
+                    shape,
+                };
+                continue;
+            }
+            let part = Part::ALL.into_iter().find(|p| p.label() == what);
+            let part = part.ok_or_else(wrong)?;
+            let mut names = to.split('/');
+            let style = (names.next()).and_then(|n| part.styles().iter().position(|s| s.name == n));
+            let choice = look.part_mut(part);
+            choice.style = style.ok_or_else(wrong)? as u8;
+            for (dye, name) in choice.dyes.iter_mut().zip(names) {
+                let place = DYES.iter().position(|d| d.0 == name);
+                *dye = Dye(place.ok_or_else(wrong)? as u8);
+            }
+        }
+        return Ok(looks);
+    }
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
     }

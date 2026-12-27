@@ -233,15 +233,18 @@ impl Form {
     /// In front it lies on the thighs, behind it hangs from the seat.
     pub fn skirt_hold(&self, p: Vec3) -> Hold {
         let front = step(-0.11, 0.06, p.z + 0.03);
-        let down = step(1.06, 0.88, p.y);
-        let thigh = down * mix(0.20, 0.80, front);
+        // The further out a place lies, the longer the way over which it has to
+        // bend, or the cloth would turn over itself in the crease of the hip.
+        let down = step(mix(1.06, 1.17, front), mix(0.88, 0.83, front), p.y);
+        // Behind it hangs from the seat, half of which goes with the thighs.
+        let thigh = down * mix(0.50, 0.78, front);
         let left = step(-0.075, 0.075, p.x);
         let own = Hold::of(&[
             (Bone::Pelvis, 1. - thigh),
             (Bone::ThighL, thigh * left),
             (Bone::ThighR, thigh * (1. - left)),
         ]);
-        self.trunk_hold(p).mix(own, step(1.13, 1.05, p.y))
+        self.trunk_hold(p).mix(own, step(1.18, 1.06, p.y))
     }
 
     /// Bones that move an arm and its sleeve. The armpit stays with the ribs.
@@ -260,7 +263,9 @@ impl Form {
         let under = (-q.dot(top) / 0.10).clamp(0., 1.);
         let near = step(0.17, 0.10, (q - way * along).length());
         let root = step(mix(-0.075, 0.015, under), mix(0.085, 0.165, under), along) * near;
-        let elbow = step(0.235, 0.385, along);
+        // Over a longer way in the crook, as behind the knee.
+        let crook = 0.045 * step(-0.02, 0.05, (q - way * along).z);
+        let elbow = step(0.235 - crook, 0.385 + crook, along);
         let wrist = step(long - 0.035, long + 0.02, along);
         let arm = Hold::of(&[
             (bones[0], 1. - elbow),
@@ -273,10 +278,17 @@ impl Form {
     /// Bones that move a leg and its trouser. Under the coat it moves as the
     /// coat does, so that neither comes through the other.
     pub fn leg_hold(&self, p: Vec3) -> Hold {
-        let left = step(-0.045, 0.045, p.x);
+        // Cloth goes from one leg to the other at the crotch, and less so below it.
+        let both = mix(0.010, 0.050, step(0.69, 0.79, p.y));
+        let left = step(-both, both, p.x);
         let front = step(-0.10, 0.08, p.z + 0.03);
-        let thigh = step(mix(1.04, 1.09, front), mix(0.84, 0.92, front), p.y);
-        let knee = step(0.665, 0.515, p.y);
+        // Behind, the seat is drawn out over a long way when the hip bends. A short one
+        // would leave a ledge of cloth hanging over the thighs.
+        let thigh = step(mix(1.05, 1.09, front), mix(0.75, 0.92, front), p.y);
+        // Cloth turns over itself where it lies further inside of a bend than the way over
+        // which it bends is long: behind the knee it takes twice that of the front.
+        let inside = 0.070 * step(0.02, -0.09, p.z);
+        let knee = step(0.665 + inside, 0.515 - inside, p.y);
         let foot = 1. - self.shin(p.y);
         let mut pull = [(Bone::Pelvis, 1. - thigh); 7];
         for (i, (share, [a, b, c])) in [
@@ -291,9 +303,11 @@ impl Form {
             pull[i * 3 + 3] = (c, share * thigh * knee * foot);
         }
         // Cloth sags between two lifted thighs.
-        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.70, 0.80, p.y) * front;
+        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.755, 0.83, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
-        own.mix(self.skirt_hold(p), step(0.79, 0.895, p.y))
+        let behind = step(-0.03, -0.12, p.z + 0.03);
+        let coat = step(mix(0.79, 0.93, behind), mix(0.895, 1.02, behind), p.y);
+        own.mix(self.skirt_hold(p), coat)
     }
 
     /// Share of the shin in what moves the cuff of a boot and the cloth over
@@ -326,33 +340,5 @@ impl Form {
     pub fn sized_head(&self, p: Vec3) -> Vec3 {
         const NAPE: Vec3 = Vec3::new(0., 1.60, -0.005);
         self.sized(NAPE) + (p - NAPE) * (self.small * (1. - 0.035 * self.woman))
-    }
-
-    /// Light that a spot gets past the rest of the body: arms, legs, trunk and
-    /// head stand in the way as plain shapes.
-    pub fn open(&self, p: Vec3, n: Vec3) -> f32 {
-        use super::field::limb;
-        let body = |q: Vec3| {
-            let mut d = limb(
-                q,
-                Vec3::new(0., 1.42, -0.02),
-                Vec3::new(0., 0.98, -0.03),
-                0.155,
-                0.150,
-            );
-            d = d.min((q - Vec3::new(0., 1.73, 0.)).length() - 0.115);
-            for side in 0..2 {
-                d = d.min(limb(q, self.shoulder[side], self.wrist[side], 0.07, 0.045));
-                d = d.min(limb(q, self.hip[side], self.ankle[side], 0.10, 0.085));
-            }
-            d
-        };
-        let base = body(p).max(-0.03);
-        let mut lit = 1.;
-        for (h, w) in [(0.07, 0.35), (0.17, 0.45)] {
-            let free = (body(p + n * h) - base.min(0.02)) / h;
-            lit -= w * (1. - free).clamp(0., 1.);
-        }
-        lit.clamp(0.15, 1.)
     }
 }

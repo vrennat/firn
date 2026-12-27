@@ -81,6 +81,10 @@ pub struct Blown {
     /// against that one, and whether a pack lies on the jacket. A size of 0 leaves
     /// all cloth as the bones hold it.
     span: Vec4,
+    /// The body as plain shapes that keep light off each other: places and how thick it
+    /// is there, m, as if the hips had not moved. Chest, seat and head, one spare, then
+    /// shoulder, elbow and wrist of both arms, hip, knee and ankle of both legs.
+    limbs: [Vec4; 16],
 }
 
 /// Points that swing: where they are and how fast, from the centre of mass.
@@ -391,7 +395,10 @@ impl Cloth {
         self.last = Some(now);
         let t = (s.time / STEP).fract() as f32;
         self.hang(skel, world, &body, s.com, t);
-        self.blown(world[Bone::Pelvis.idx()].q.as_quat(), skel.scale as f32, t)
+        Blown {
+            limbs: limbs(skel, world),
+            ..self.blown(world[Bone::Pelvis.idx()].q.as_quat(), skel.scale as f32, t)
+        }
     }
 
     /// One step of [`STEP`] at the share `t` of the way from one moment to the next,
@@ -424,8 +431,15 @@ impl Cloth {
             for r in 0..ROWS {
                 // Hardly any under the belt, most at the hem.
                 let share = ((r + 1) as f32 / ROWS as f32).powf(1.5);
-                let loose = fabric.loose * share;
+                // One or two long waves run round the hem, not a flag at each place.
+                let time = eddies - f64::from(r as f32 * 0.35);
+                let lanes: [f32; 5] = std::array::from_fn(|k| eddy(time, 5 * k as i32));
                 for c in 0..COLUMNS {
+                    let (side, front) = (c as f32 / COLUMNS as f32 * TAU).sin_cos();
+                    // The sides draw the outline of the skier and hang from the hips: there
+                    // the cloth goes along with what blows in front and behind.
+                    let freed = 1. - 0.62 * smooth((side.abs() - 0.45) / 0.45);
+                    let loose = fabric.loose * share * freed;
                     let i = r * COLUMNS + c;
                     let home = held(r + 1, c);
                     let out = b.body.out[r][c];
@@ -434,13 +448,16 @@ impl Cloth {
                     let wind = flow - v;
                     let blows = wind.length();
                     let facing = -out.dot(wind) / blows.max(0.1);
-                    let shake = eddy(eddies - f64::from(r as f32 * 0.35), c as i32 / 2)
-                        + 0.6 * eddy(eddies * 1.9, 40 + c as i32);
+                    let shake = 0.5 * lanes[0]
+                        + 0.9 * (lanes[1] * side + lanes[2] * front)
+                        + 0.7
+                            * (lanes[3] * 2. * side * front
+                                + lanes[4] * (front * front - side * side));
                     // Little of it where the wind holds the cloth against the body.
                     let shake = 1. + (1.1 + 1.2 * self.rough) * shake * (1. - facing.max(0.));
                     let press = inside - outside(facing);
                     // Swelling that a gale cannot tear off.
-                    let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.);
+                    let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.) * freed;
                     let off = self.ring.at[i] - home;
                     let taut = 1. + 3. * (off.length() / loose).powi(2);
                     let back = fabric.stiff * fabric.stiff;
@@ -670,8 +687,34 @@ impl Cloth {
                 Vec4::new(jacket, trousers, 0., 0.)
             },
             span: Vec4::new(top, hem, size, f32::from(u8::from(self.pack))),
+            ..Default::default()
         }
     }
+}
+
+/// [`Blown::limbs`] of a pose.
+fn limbs(skel: &Skeleton, world: &[RigidTransform; BONE_COUNT]) -> [Vec4; 16] {
+    let moved = |bone: Bone| world[bone.idx()].compose(skel.inv_bind_rigid[bone.idx()]);
+    let hips = moved(Bone::Pelvis).inverse();
+    let place = |p: DVec3, thick: f64| hips.point(p).as_vec3().extend((thick * skel.scale) as f32);
+    // On the 1.80 m skier.
+    let on = |bone: Bone, y: f64, z: f64, thick: f64| {
+        let foot = DVec3::Y * 0.14;
+        let p = (DVec3::new(0., y, z) - foot) * skel.scale + foot;
+        place(moved(bone).point(p), thick)
+    };
+    let joint = |bone: Bone, thick: f64| place(world[bone.idx()].p, thick);
+    let spare = Vec4::ZERO;
+    use Bone::*;
+    #[rustfmt::skip]
+    let all = [
+        on(Spine3, 1.42, -0.02, 0.155), on(Pelvis, 0.98, -0.03, 0.150), on(Head, 1.73, 0., 0.115), spare,
+        joint(UpperArmL, 0.070), joint(ForearmL, 0.057), joint(HandL, 0.045),
+        joint(UpperArmR, 0.070), joint(ForearmR, 0.057), joint(HandR, 0.045),
+        joint(ThighL, 0.100), joint(ShankL, 0.092), joint(BootL, 0.085),
+        joint(ThighR, 0.100), joint(ShankR, 0.092), joint(BootR, 0.085),
+    ];
+    all
 }
 
 /// Height of the snow under the hem and under the scarf.
@@ -790,6 +833,28 @@ mod tests {
         }
     }
 
+    /// The shade on the clothes goes by where arms and legs are now. When it went by the
+    /// skier at rest, a thigh that was lifted had a burnt mark.
+    #[test]
+    fn what_keeps_light_off_moves_with_the_limbs() {
+        let skel = Skeleton::default();
+        let rest = limbs(&skel, &skel.bind);
+        let turn = DQuat::from_rotation_y(0.7);
+        let mut lifted = skel
+            .bind
+            .map(|b| RigidTransform::new(turn * b.p + DVec3::X * 30., turn * b.q));
+        let whole = limbs(&skel, &lifted);
+        for (a, b) in rest.iter().zip(&whole) {
+            assert!(a.distance(*b) < 1e-3, "{a} moved to {b} with the hips");
+        }
+        let knee = Bone::ShankL.idx();
+        lifted[knee].p += turn * DVec3::new(0., 0.3, 0.3);
+        let after = limbs(&skel, &lifted);
+        let by = (after[11] - rest[11]).truncate();
+        assert!(by.distance(Vec3::new(0., 0.3, 0.3)) < 1e-3, "{by}");
+        assert_eq!(after[14], whole[14]);
+    }
+
     fn hem(b: &Blown) -> [Vec3; COLUMNS] {
         b.skirt[ROWS - 1].map(|v| v.truncate())
     }
@@ -824,6 +889,20 @@ mod tests {
             let next = doll.step(1. / 60.);
             assert!(farthest(&last, &next) < 1e-4, "{}", farthest(&last, &next));
             last = next;
+        }
+    }
+
+    /// At the sides the skirt hangs down. When it stood out there, a long jacket was a bell.
+    #[test]
+    fn a_long_jacket_does_not_swing_out_at_the_sides() {
+        let mut doll = Doll::new("Anorak");
+        doll.s.velocity = DVec3::Z * 25.;
+        doll.run(1., 1. / 60.);
+        for _ in 0..120 {
+            let hem = hem(&doll.step(1. / 60.));
+            for side in [COLUMNS / 4, COLUMNS * 3 / 4] {
+                assert!(hem[side].x.abs() < 0.03, "{side}: {}", hem[side]);
+            }
         }
     }
 
@@ -874,7 +953,11 @@ mod tests {
         doll.s.velocity = DVec3::Z * 15.;
         let near = doll.run(1., 1. / 60.);
         doll.cloth.stay_far(true);
-        assert_eq!(doll.run(1., 1. / 60.), Blown::default());
+        let still = Blown {
+            limbs: near.limbs,
+            ..Default::default()
+        };
+        assert_eq!(doll.run(1., 1. / 60.), still);
         // Near again it has the wind in it from the first picture on.
         doll.cloth.stay_far(false);
         let first = doll.step(1. / 60.);

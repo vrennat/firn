@@ -1,49 +1,59 @@
-//! An insulated shell jacket: hood down, collar up. It hangs from the
-//! shoulders and the chest, the belt and straps of the pack press it in, and
-//! folds start where something holds or bends the cloth.
+//! Jackets. All hang from the shoulders and the chest, the belt and straps of a
+//! pack press them in, and folds start where something holds or bends the cloth.
+//! A [`Cut`] says how long and wide one is and what is sewn on.
 
 use super::body::{Form, Hold, SIDES};
-use super::field::{Fold, Tube, between, blend, bump, hash, limb, mix, noise, step};
-use super::material::{Material, RUBBER, Slot, Weave, shade};
+use super::field::{Fold, Spot, Tube, between, blend, bump, hash, limb, mix, noise, step};
+use super::material::{Material, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer, face, gloves, hats, pack};
+use super::{Detail, Kind, Style, Wearer, face, gloves, hats, pack, trousers};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const SHELL: u8 = 0;
+/// The fleece is the one that a bib is worn over.
+pub const FLEECE: u8 = 5;
 
 pub const KIND: Kind = Kind {
     styles: &[
         Style {
             name: "Shell",
-            like: SHELL,
+            like: 0,
         },
         Style {
             name: "Puffer",
-            like: SHELL,
+            like: 1,
         },
         Style {
             name: "Anorak",
-            like: SHELL,
+            like: 2,
         },
         Style {
             name: "Vest",
-            like: SHELL,
+            like: 3,
         },
         Style {
             name: "Racer",
-            like: SHELL,
+            like: 4,
         },
         Style {
             name: "Fleece",
-            like: SHELL,
+            like: FLEECE,
         },
     ],
     pieces: &[
-        (&[Part::Jacket, Part::Pack, Part::Gloves, Part::Face], make),
+        (
+            &[
+                Part::Jacket,
+                Part::Pack,
+                Part::Gloves,
+                Part::Face,
+                Part::Trousers,
+            ],
+            make,
+        ),
         (HOOD_NEEDS, hood),
     ],
     paint,
@@ -53,31 +63,289 @@ pub const KIND: Kind = Kind {
 pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves];
 const HOOD_NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves, Part::Headwear];
 
+/// Heights are those of the 1.80 m skier: crotch 0.80, belt 1.085, armpits 1.39.
+struct Cut {
+    /// Lower edge in front, and how much further down it hangs behind.
+    hem: [f32; 2],
+    /// Room around the body, and around the arms against those of a shell.
+    room: f32,
+    arms: f32,
+    /// Least half widths over the hips: to the side, in front, behind.
+    hips: [f32; 3],
+    /// How much narrower it gets toward the waist, for each metre down.
+    waist: f32,
+    /// How far a cord or a knitted band draws the hem in, and how high it is.
+    cord: [f32; 2],
+    /// Depth of the folds against those of a shell.
+    folds: f32,
+    /// Height of a tube of down and how far it swells.
+    quilt: Option<[f32; 2]>,
+    hood: bool,
+    /// The top of the collar.
+    collar: f32,
+    /// Lower end of the zip. A jacket that opens only at the top goes over the
+    /// head, and has a pouch in front.
+    zip: f32,
+    /// A flap covers the zip.
+    flap: bool,
+    /// A panel over the shoulders is sewn on.
+    yoke: bool,
+    /// The second colour goes on over the seam of the sleeve.
+    over: bool,
+    /// Sleeves of a layer below show: a vest.
+    vest: bool,
+    weave: Weave,
+    gloss: f32,
+    /// Half the width of a line in the third colour.
+    piping: f32,
+    /// Metres into the second colour, and from the line in the third.
+    panels: fn(&Place) -> (f32, f32),
+}
+
+/// A place on a jacket, for its panels.
+struct Place {
+    p: Vec3,
+    /// Down and round the sleeve, or the body.
+    at: Spot,
+    /// How far down the sleeve its end is. 0 on the body.
+    sleeve: f32,
+    girth: f32,
+}
+
+const SHELL: Cut = Cut {
+    hem: [0.893, 0.024],
+    room: 0.022,
+    arms: 0.,
+    hips: [0.216, 0.138, 0.170],
+    waist: 0.07,
+    cord: [0.006, 0.022],
+    folds: 1.,
+    quilt: None,
+    hood: true,
+    collar: 1.624,
+    zip: 0.90,
+    flap: true,
+    yoke: true,
+    over: true,
+    vest: false,
+    weave: Weave::Shell,
+    gloss: 0.09,
+    piping: 0.0032,
+    panels: |s| {
+        // A panel over the shoulders and the top of the arms, longer outside, with a line
+        // under its seam.
+        let up = if s.sleeve > 0. {
+            0.112 + 0.036 * s.at.angle.sin() - s.at.along
+        } else {
+            s.p.y - yoke(s.p)
+        };
+        (up, up + 0.006)
+    },
+};
+
+const PUFFER: Cut = Cut {
+    hem: [0.925, 0.008],
+    room: 0.030,
+    arms: 0.010,
+    hips: [0.216, 0.142, 0.180],
+    waist: 0.07,
+    cord: [0.013, 0.026],
+    folds: 0.45,
+    quilt: Some([PUFFER_TUBE, 0.017]),
+    hood: true,
+    collar: 1.632,
+    zip: 0.93,
+    flap: false,
+    yoke: true,
+    over: true,
+    vest: false,
+    weave: Weave::Shell,
+    gloss: 0.14,
+    piping: 0.,
+    panels: |s| {
+        // The same, down to the second seam of the sleeve.
+        let up = if s.sleeve > 0. {
+            2. * PUFFER_TUBE - s.at.along
+        } else {
+            s.p.y - yoke(s.p)
+        };
+        (up, 0.2)
+    },
+};
+
+const ANORAK: Cut = Cut {
+    hem: [0.904, 0.030],
+    room: 0.030,
+    arms: 0.007,
+    hips: [0.216, 0.142, 0.176],
+    waist: 0.015,
+    cord: [0.004, 0.024],
+    folds: 1.25,
+    quilt: None,
+    hood: true,
+    collar: 1.626,
+    zip: 1.30,
+    flap: true,
+    yoke: false,
+    over: false,
+    vest: false,
+    weave: Weave::Shell,
+    gloss: 0.06,
+    piping: 0.0035,
+    // The classic: a broad band across chest and arms.
+    panels: |s| {
+        let off = if s.sleeve > 0. {
+            s.at.along - 0.168
+        } else {
+            s.p.y - 1.325
+        }
+        .abs();
+        (0.052 - off, off - 0.066)
+    },
+};
+
+const VEST: Cut = Cut {
+    hem: [0.925, 0.010],
+    room: 0.027,
+    arms: -0.013,
+    hips: [0.212, 0.138, 0.178],
+    waist: 0.07,
+    cord: [0.012, 0.024],
+    folds: 0.4,
+    quilt: Some([0.104, 0.019]),
+    hood: false,
+    collar: 1.622,
+    zip: 0.93,
+    flap: false,
+    yoke: true,
+    over: false,
+    vest: true,
+    weave: Weave::Shell,
+    gloss: 0.14,
+    piping: 0.,
+    panels: |s| (s.p.y - yoke(s.p), 0.2),
+};
+
+const RACER: Cut = Cut {
+    hem: [0.920, 0.014],
+    room: 0.010,
+    arms: -0.009,
+    hips: [0.202, 0.130, 0.174],
+    waist: 0.07,
+    cord: [0.008, 0.034],
+    folds: 0.85,
+    quilt: None,
+    hood: false,
+    collar: 1.618,
+    zip: 0.925,
+    flap: false,
+    yoke: false,
+    over: false,
+    vest: false,
+    weave: Weave::Shell,
+    gloss: 0.16,
+    piping: 0.0050,
+    // Dark sides up to the armpit, a dark panel over the shoulder blades that comes to a
+    // point on the spine, and a stripe down the outside of the arm. Each has one line all
+    // along its edge.
+    panels: |s| {
+        let into = if s.sleeve > 0. {
+            0.019 - between(s.at.angle, FRAC_PI_2).abs() * s.girth
+        } else {
+            let side = FRAC_PI_2 * s.p.x.signum();
+            let wide = mix(0.082, 0.050, step(1.02, 1.30, s.p.y));
+            let flank = wide - between(s.at.angle, side).abs() * s.girth;
+            let flank = blend(flank, 1.385 - s.p.y, 0.05);
+            let up = s.p.y - 1.285 - 0.46 * s.p.x.hypot(0.022);
+            // It ends at the seam along the top of the shoulder, and takes in the collar.
+            (flank.max((0.91 * up).min(-0.020 - s.p.z))).max(s.p.y - COLLAR - 0.004)
+        };
+        (into, into + 0.010)
+    },
+};
+
+const PILE: Cut = Cut {
+    hem: [0.915, 0.006],
+    room: 0.016,
+    arms: -0.004,
+    hips: [0.206, 0.132, 0.176],
+    waist: 0.07,
+    cord: [0.010, 0.030],
+    folds: 0.8,
+    quilt: None,
+    hood: false,
+    collar: 1.622,
+    zip: 1.30,
+    flap: false,
+    yoke: true,
+    over: false,
+    vest: false,
+    weave: Weave::Fleece,
+    gloss: 0.012,
+    piping: 0.0035,
+    panels: |s| {
+        let end = s.sleeve - 0.055;
+        let up = if s.sleeve > 0. {
+            s.at.along - end
+        } else {
+            s.p.y - yoke(s.p)
+        };
+        (up, up + 0.009)
+    },
+};
+
+const CUTS: [&Cut; 6] = [&SHELL, &PUFFER, &ANORAK, &VEST, &RACER, &PILE];
+
+fn cut(style: u8) -> &'static Cut {
+    CUTS[usize::from(style).min(CUTS.len() - 1)]
+}
+
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
-    let shell = Material::of(choice, Weave::Shell).folds(0.0042).gloss(0.09);
-    let shell = shell.piping(0.002).fit(form.up(0.87), form.up(1.625));
-    let accent = choice.dyes[2].linear();
+    let cut = cut(choice.style);
+    let folds = if cut.weave == Weave::Fleece {
+        0.0025
+    } else {
+        FOLDS
+    };
+    let cloth = Material::of(choice, cut.weave).cloth();
+    let cloth = cloth.folds(folds).gloss(cut.gloss).piping(cut.piping);
+    let cloth = cloth.fit(form.up(cut.hem[0]), form.up(1.625));
+    // The zip has the third colour, or a dark shade of it where it would not be seen.
+    let [main, second, third] = choice.dyes.map(|d| d.linear());
+    let apart = (0..3).map(|i| (main[i] - third[i]).abs()).sum::<f32>();
+    let whole = (0..3).map(|i| main[i] + third[i]).sum::<f32>();
+    let zip = shade(third, mix(0.35, 0.9, step(0.10, 0.35, apart / whole)));
+    let lining = if cut.vest {
+        // A knitted sweater, whose sleeves show.
+        Material::plain(shade(second, 0.9), Weave::Knit).cloth()
+    } else {
+        // Of the second colour. Little light gets in there.
+        Material::plain(shade(second, 0.75), Weave::Shell)
+            .cloth()
+            .folds(0.)
+    };
     vec![
-        (Slot::Jacket, shell),
-        (Slot::Hood, shell),
-        (
-            Slot::Lining,
-            Material::plain(shade(RUBBER, 1.3), Weave::Shell).folds(0.),
-        ),
-        (
-            Slot::Zip,
-            Material::plain(shade(accent, 0.35), Weave::Smooth).gloss(0.2),
-        ),
+        (Slot::Jacket, cloth),
+        (Slot::Hood, cloth),
+        (Slot::Lining, lining),
+        (Slot::Zip, Material::plain(zip, Weave::Smooth).gloss(0.2)),
     ]
 }
 
+/// Depth of the small folds that the shader draws, m. The large ones are in the
+/// shape of the cloth.
+pub const FOLDS: f32 = 0.0014;
+
 /// Heights of the top and the bottom of the trunk's table, and of the belt.
 const TOP: f32 = 1.50;
-const LOW: f32 = 0.84;
+const LOW: f32 = 0.80;
 pub const BELT: f32 = 1.085;
+/// Where a fleece ends that is tucked into a bib.
+const TUCKED: f32 = 1.13;
 
 pub struct Coat {
+    cut: &'static Cut,
     trunk: Tube,
     sleeve: [Tube; 2],
     collar: Tube,
@@ -89,6 +357,8 @@ pub struct Coat {
     /// Whether they end under the cuffs of the gloves.
     gloved: bool,
     worn_pack: bool,
+    /// Tucked into a bib, which holds it close to the body.
+    tucked: bool,
 }
 
 fn fold(from: (f32, f32), to: (f32, f32), bow: f32, wide: (f32, f32), high: (f32, f32)) -> Fold {
@@ -106,18 +376,81 @@ fn odd(seed: u32, k: u32) -> f32 {
     hash(seed.wrapping_mul(131) + k) * 2. - 1.
 }
 
+/// The bones that move a coat and whatever lies close on it or under it.
+pub fn hold(form: &Form, p: Vec3) -> Hold {
+    if p.x.abs() > 0.10 && p.y > 1.18 || p.x.abs() > 0.30 {
+        form.arm_hold(p, usize::from(p.x < 0.))
+    } else if p.y < 1.18 {
+        form.skirt_hold(p)
+    } else {
+        form.trunk_hold(p)
+    }
+}
+
+/// Distance to the nearest of several seams. Its sign changes at each of them and
+/// nowhere else: the shader draws a seam wherever it does.
+pub fn seams(all: &[f32]) -> f32 {
+    let near = all.iter().fold(f32::MAX, |n, d| n.min(d.abs()));
+    all.iter().fold(near, |n, d| n * d.signum())
+}
+
+/// How a tube of down swells between two seams, 0 to 1.
+fn swell(t: f32) -> f32 {
+    1. - (2. * t.rem_euclid(1.) - 1.).abs().powf(2.6)
+}
+
+/// Distance to the seams of a quilt, `high` apart.
+fn quilted(h: f32, high: f32) -> f32 {
+    let k = (h / high).round();
+    let d = h - k * high;
+    if k.rem_euclid(2.) < 0.5 { d } else { -d }
+}
+
+impl Cut {
+    /// Height of the lower edge.
+    fn hem(&self, p: Vec3) -> f32 {
+        // Longest over the middle of the seat, and round from there to the sides.
+        let back = step(0.03, -0.19, p.z);
+        let a = p.x.atan2(p.z + 0.02);
+        self.hem[0] - self.hem[1] * back + 0.003 * (a * 3. + 0.8).sin()
+    }
+
+    /// It goes over the head.
+    fn pulled_on(&self) -> bool {
+        self.zip > 1.1
+    }
+}
+
+/// How far the collar is folded down: where there is a chin and no buff.
+fn folded(w: &Wearer) -> f32 {
+    if face::free(w) { 0.032 } else { 0. }
+}
+
 impl Coat {
     pub fn new(w: &Wearer) -> Self {
+        Self::worn(w, false)
+    }
+
+    /// As it lies under a bib.
+    pub fn tucked(w: &Wearer) -> Self {
+        Self::worn(w, true)
+    }
+
+    fn worn(w: &Wearer, tucked: bool) -> Self {
         let (form, worn_pack, gloved) = (w.form, pack::worn(w), gloves::over(w));
+        let cut = cut(w.style(Part::Jacket));
         Self {
-            trunk: trunk(form, worn_pack),
-            sleeve: [0, 1].map(|side| sleeve(form, side, gloved)),
-            collar: collar(),
+            cut,
+            trunk: trunk(form, [worn_pack, tucked], cut),
+            sleeve: [0, 1].map(|side| sleeve(form, side, gloved, cut)),
+            collar: collar(form, cut),
             yoke: [0, 1].map(|side| {
                 let s = SIDES[side];
+                // A vest reaches out over the shoulder, the head of a sleeve is round.
+                let out = if cut.vest { 0.018 } else { 0.044 };
                 [
-                    Vec3::new(0.052 * s, 1.514, -0.030),
-                    form.shoulder[side] + Vec3::new(-0.032 * s, -0.040, -0.006),
+                    Vec3::new(0.046 * s, 1.518, -0.030),
+                    form.shoulder[side] + Vec3::new(-out * s, -0.030, -0.006),
                 ]
             }),
             straps: SIDES.map(|s| {
@@ -142,19 +475,58 @@ impl Coat {
             }),
             gloved,
             worn_pack,
+            tucked,
         }
     }
 
     /// The outside of the coat, filled.
     pub fn away(&self, p: Vec3) -> f32 {
+        if self.cut.vest {
+            self.shell(p, false).min(self.arms(p))
+        } else {
+            self.shell(p, true)
+        }
+    }
+
+    fn arms(&self, p: Vec3) -> f32 {
+        let side = usize::from(p.x < 0.);
+        let d = self.sleeve[side].away(p);
+        if !self.cut.vest {
+            return d;
+        }
+        // The shoulder of what is worn under it fills the armhole.
+        let [_, joint] = self.yoke[side];
+        let round = joint + Vec3::new(0.004 * SIDES[side], -0.008, 0.);
+        let inner = joint - Vec3::new(0.070 * SIDES[side], 0.036, 0.);
+        blend(d, limb(p, inner, round, 0.060, 0.044), 0.03)
+    }
+
+    /// Without the sleeves.
+    pub fn body(&self, p: Vec3) -> f32 {
+        self.shell(p, false)
+    }
+
+    /// Height of the lower edge. The arms hang lower than a hem that is tucked in, and
+    /// have none.
+    fn hem(&self, p: Vec3) -> f32 {
+        match self.tucked {
+            _ if p.x.abs() > 0.30 => -1.,
+            true => TUCKED,
+            false => self.cut.hem(p),
+        }
+    }
+
+    /// The outer cloth, with or without its sleeves.
+    fn shell(&self, p: Vec3, sleeves: bool) -> f32 {
         let side = usize::from(p.x < 0.);
         let mut d = self.trunk.away(p);
         if p.y > 1.30 {
             let [neck, joint] = self.yoke[side];
-            d = blend(d, limb(p, neck, joint, 0.066, 0.060), 0.08);
+            let more = 0.5 * (self.cut.room - SHELL.room);
+            d = blend(d, limb(p, neck, joint, 0.060 + more, 0.050 + more), 0.07);
         }
-        if p.x.abs() > 0.09 {
-            d = blend(d, self.sleeve[side].away(p), 0.045);
+        if sleeves && p.x.abs() > 0.09 {
+            d = blend(d, self.arms(p), 0.045);
         }
         if p.y > 1.42 && p.x.abs() < 0.16 {
             d = blend(d, self.collar.away(p), 0.035);
@@ -175,227 +547,439 @@ impl Coat {
         d
     }
 
-    /// Radius of the sleeves at a distance up from the wrist.
+    /// Radius of the sleeves at a distance up from the wrist, for the cuff of a glove. One
+    /// that goes inside has to clear the narrowest side, however the wrist bends.
     pub fn wrist(&self, up: f32) -> f32 {
         let sleeve = &self.sleeve[0];
         let round = (0..8).map(|k| sleeve.radius(sleeve.length - up, k as f32 * TAU / 8.));
-        round.sum::<f32>() / 8.
+        if self.gloved {
+            round.sum::<f32>() / 8.
+        } else {
+            round.fold(f32::MAX, f32::min) - 0.004
+        }
     }
 
-    /// Below the hem, past a cuff or above the collar, which is folded down by
-    /// `open`.
+    /// Below the hem or above the collar, which is folded down by `open`.
     fn beyond(&self, p: Vec3, open: f32) -> f32 {
-        let hem = hem(p) - p.y;
-        let neck = p.y - (1.624 - open - 0.06 * (p.z - 0.02) - 0.018 * step(0.05, -0.08, p.z));
-        let side = usize::from(p.x < 0.);
-        let (at, way) = self.cuff[side];
-        let cuff = if p.x.abs() > 0.42 {
+        let hem = self.hem(p) - p.y;
+        let top = self.cut.collar - open;
+        let neck = p.y - (top - 0.06 * (p.z - 0.02) - 0.018 * step(0.05, -0.08, p.z));
+        hem.max(neck)
+    }
+
+    /// Past a cuff.
+    fn cuffed(&self, p: Vec3) -> f32 {
+        let (at, way) = self.cuff[usize::from(p.x < 0.)];
+        if p.x.abs() > 0.42 {
             (p - at).dot(way)
         } else {
             -1.
-        };
-        hem.max(neck).max(cuff)
+        }
     }
 
-    fn make(&self, w: &Wearer) -> Piece {
+    /// The outside of what is sewn as one.
+    fn cloth(&self, parts: Parts, p: Vec3) -> f32 {
+        match parts {
+            Parts::Body => self.shell(p, false),
+            Parts::Arms => self.arms(p),
+            Parts::Both => self.away(p),
+        }
+    }
+
+    /// Past one of its openings.
+    fn past(&self, form: &Form, parts: Parts, open: f32, p: Vec3) -> f32 {
+        match parts {
+            Parts::Body => (self.beyond(p, open)).max(self.armhole(form, p) - VEST_ARM),
+            Parts::Arms => self.cuffed(p).max(-self.armhole(form, p) - 0.065),
+            Parts::Both => self.beyond(p, open).max(self.cuffed(p)),
+        }
+    }
+
+    /// What it is sewn of.
+    pub fn parts(&self) -> &'static [Parts] {
+        if self.cut.vest {
+            &[Parts::Body, Parts::Arms]
+        } else {
+            &[Parts::Both]
+        }
+    }
+
+    pub fn skin(&self, w: &Wearer, parts: Parts) -> Skin {
         let form = w.form;
-        // Folded down where there is a chin and no buff.
-        let open = if face::free(w) { 0.032 } else { 0. };
         let (gap, target) = match w.detail {
-            Detail::Close => (0.0165, 5500),
-            Detail::Near => (0.0185, 3700),
+            Detail::Close => (0.0165, 5400),
+            Detail::Near => (0.0185, 3600),
             Detail::Middle => (0.026, 2600),
-            Detail::Far => (0.045, 800),
+            Detail::Far => (0.045, 790),
         };
-        let x = lines(-0.70, 0.70, |_| gap);
-        let y = lines(LOW - 0.01, 1.67, |_| gap * 0.92);
-        let z = lines(-0.225, 0.215, |_| gap);
-        let away = |p: Vec3| self.away(p);
-        let beyond = |p: Vec3| self.beyond(p, open);
-        let mut skin = Skin::net([&x, &y, &z], &away);
-        skin.cut(&away, &beyond);
-        skin.thin(target, |p| {
+        // Without a pack the whole back is seen.
+        let target = if self.worn_pack {
+            target
+        } else {
+            target * 9 / 8
+        };
+        let target = if self.cut.quilt.is_some() {
+            target * 9 / 8
+        } else {
+            target
+        };
+        let weight = |p: Vec3| {
             let (end, way) = self.cuff[usize::from(p.x < 0.)];
             let up = (end - p).dot(way);
-            if self.gloved && p.x.abs() > 0.42 && up < 0.10 {
+            if self.gloved && p.x.abs() > 0.40 && up < 0.14 {
                 // A long triangle would come through the cuff that goes over it.
-                return 6.;
+                return 9.;
+            }
+            if !self.gloved && p.x.abs() > 0.40 && up < 0.05 {
+                return 5.;
             }
             // The back lies under the pack.
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
                 0.1
             } else {
-                1. + 0.8 * step(1.36, 1.42, p.y)
+                // It bends at the shoulder and in the crease of the hip.
+                let lap = bump((p.y - 0.95) / 0.13) * step(-0.08, 0., p.z);
+                1. + 0.8 * step(1.36, 1.42, p.y) + 1.5 * lap
             }
-        });
+        };
+        let (wide, target) = match parts {
+            Parts::Body => (0.27, target * 3 / 4),
+            Parts::Arms => (0.70, target * 3 / 10),
+            Parts::Both => (0.70, target),
+        };
+        let open = folded(w);
+        let away = |p: Vec3| self.cloth(parts, p);
+        let x = lines(-wide, wide, |_| gap);
+        let y = lines(LOW - 0.01, 1.67, |_| gap * 0.92);
+        let z = lines(-0.235, 0.225, |_| gap);
+        let mut skin = Skin::net([&x, &y, &z], &away);
+        skin.cut(&away, &|p| self.past(form, parts, open, p));
+        skin.thin(target, weight);
         skin.rest(&away);
-        let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
-        let round = [
-            self.trunk.girth * TAU,
-            self.sleeve[0].girth * TAU,
-            self.sleeve[1].girth * TAU,
-            self.collar.girth * TAU,
-        ];
-        let mut out = Piece::from_skin(&skin, |p| self.chart(form, p), &round, corner);
-        // One looks deeper into the collar than into a sleeve.
-        for (neck, deep) in [(true, 0.090), (false, 0.045)] {
-            let edge = |p: Vec3| {
-                if (p.y > 1.5) == neck {
-                    beyond(p)
-                } else {
-                    -0.02
+        skin.soften_by(
+            &away,
+            0.5,
+            if self.cut.quilt.is_some() {
+                0.008
+            } else {
+                0.014
+            },
+        );
+        if self.gloved && w.detail == Detail::Far {
+            // So few corners would come through the cuff of the glove in spikes.
+            for p in &mut skin.p {
+                let (end, way) = self.cuff[usize::from(p.x < 0.)];
+                let up = (end - *p).dot(way);
+                if p.x.abs() > 0.40 && up < 0.10 {
+                    *p = p.lerp(end - way * up, 0.35 * step(0.10, 0.05, up));
                 }
-            };
-            out.rim(&skin, &edge, [0.007, deep], |p, n, lining| {
-                let mut c = self.corner(form, p, n, self.chart(form, p));
-                if lining {
-                    c.slot = Slot::Lining;
-                    c.open = 0.4;
-                    (c.second, c.trim) = (-0.2, -0.2);
-                }
-                c.seam = 0.2;
-                c.loose = 0.1;
-                c
-            });
+            }
         }
+        skin
+    }
+
+    fn make(&self, w: &Wearer) -> Piece {
+        let (form, open) = (w.form, folded(w));
+        let mut out = Piece::default();
+        for &parts in self.parts() {
+            let skin = self.skin(w, parts);
+            let round = [
+                self.trunk.girth * TAU,
+                self.sleeve[0].girth * TAU,
+                self.sleeve[1].girth * TAU,
+                self.collar.girth * TAU,
+            ];
+            let chart = |p: Vec3| self.chart(form, p, parts);
+            let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
+            out.add(Piece::from_skin(&skin, chart, &round, corner));
+            // One looks deeper into the collar than into a sleeve, and in a crouch
+            // from below through the whole skirt, to where a snow skirt closes it.
+            for (end, [thick, deep]) in [
+                (End::Neck, [0.007, 0.074]),
+                (End::Hem, [0.007, 0.120]),
+                (End::Cuff, [0.007, 0.045]),
+                (End::Arm, [0.012, 0.045]),
+            ] {
+                let edge = |p: Vec3| {
+                    if End::at(p) == end {
+                        self.past(form, parts, open, p)
+                    } else {
+                        -0.02
+                    }
+                };
+                let sewn = |p: Vec3, n: Vec3, lining: bool| {
+                    // The body of the coat gets narrower above its hem, and the
+                    // shoulders slope away from the collar.
+                    let hem = self.hem(p);
+                    let inside = match end {
+                        End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
+                        End::Neck => {
+                            // Not where a heavy neck fills the collar, aslant ahead.
+                            let side = p.x.abs() / p.x.hypot(p.z).max(1e-3);
+                            let full = bump((side - 0.71) / 0.2) * step(-0.01, 0.03, p.z);
+                            0.019 * (1. - full) * step(1.60, 1.56, p.y)
+                        }
+                        _ => 0.,
+                    };
+                    let p = if lining { p + n * inside } else { p };
+                    let mut c = self.corner(form, p, n, chart(p));
+                    if lining {
+                        c.slot = Slot::Lining;
+                        c.open = 0.6;
+                    }
+                    c.seam = 0.2;
+                    c.loose = 0.1;
+                    c
+                };
+                out.rim(&skin, &edge, [thick, deep], sewn);
+                // A sleeve too, where no cuff of a glove goes over it.
+                if end == End::Hem || end == End::Cuff && !self.gloved {
+                    // In a sleeve it stays inside of the hollows of folds.
+                    let off = if end == End::Cuff { 0.006 } else { 0. };
+                    let way = |p: Vec3| match end {
+                        End::Cuff => self.cuff[usize::from(p.x < 0.)].1,
+                        _ => Vec3::NEG_Y,
+                    };
+                    out.close(&skin, &edge, [thick, deep, off], way, sewn);
+                }
+            }
+        }
+        self.zip(form, open, w.detail, &mut out);
         if w.detail.small() {
-            self.fittings(form, open, &mut out);
+            self.fittings(form, &mut out);
         }
         out.sized(form)
     }
 
     /// Trunk, left sleeve, right sleeve or collar.
-    fn chart(&self, form: &Form, p: Vec3) -> usize {
-        if p.y > 1.55 && p.x.abs() < 0.14 {
-            return 3;
-        }
-        let side = usize::from(p.x < 0.);
-        if self.armhole(form, p, side) > 0. {
-            1 + side
+    fn chart(&self, form: &Form, p: Vec3, parts: Parts) -> usize {
+        let sleeve = 1 + usize::from(p.x < 0.);
+        if parts == Parts::Arms {
+            sleeve
+        } else if p.y > 1.55 && p.x.abs() < 0.14 {
+            3
+        } else if parts == Parts::Both && self.armhole(form, p) > 0. {
+            sleeve
         } else {
             0
         }
     }
 
-    /// Metres past the seam that holds the sleeve.
-    fn armhole(&self, form: &Form, p: Vec3, side: usize) -> f32 {
-        let s = self.sleeve[side].spot(p);
-        let q = p - form.shoulder[side];
-        // Lower under the arm than on top of it.
-        let past = s.along - 0.015 - 0.035 * step(0., -0.09, q.y);
-        if s.out < 0.16 && q.x * SIDES[side] > -0.06 {
-            past
-        } else {
-            -0.2
-        }
+    /// Metres past the seam that holds the sleeve. It runs from the top of the
+    /// shoulder down to the armpit, and under it between sleeve and body.
+    pub fn armhole(&self, form: &Form, p: Vec3) -> f32 {
+        const PIT: f32 = 1.392;
+        let side = usize::from(p.x < 0.);
+        let s = SIDES[side];
+        let deep = step(0.02, 0.10, (p.z + 0.018).abs());
+        let wide = self.trunk.radius(TOP - PIT, s * FRAC_PI_2);
+        let top = form.shoulder[side].x * s - 0.016 - wide;
+        let way = Vec2::new(1., -top / 0.135).normalize();
+        let way = way.lerp(Vec2::new(0.92, 0.39), step(0., -0.05, p.y - PIT));
+        let q = Vec2::new(p.x * s - wide + 0.016 * deep, p.y - PIT);
+        q.dot(way)
     }
 
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {
         let side = usize::from(p.x < 0.);
-        let low = p.y < 1.03 && p.x.abs() < 0.26;
-        let hold = if p.x.abs() > 0.10 && p.y > 1.10 || p.x.abs() > 0.30 {
-            form.arm_hold(p, side)
-        } else if low || p.y < 1.13 {
-            form.skirt_hold(p)
-        } else {
-            form.trunk_hold(p)
-        };
-        let mut c = Corner::new(p, n, Slot::Jacket, hold);
-        // Hollows of the folds see less of the sky.
+        let mut c = Corner::new(p, n, Slot::Jacket, hold(form, p));
+        let armhole = self.armhole(form, p);
+        // Hollows of the folds see less of the sky. What a sleeve hides from the body
+        // beside it changes with the pose: the shader does that.
         let h = 0.032;
-        let own = ((self.away(p + n * h) / h) * 1.15 - 0.10).clamp(0., 1.);
-        c.open = form.open(p, n) * mix(0.35, 1., own);
+        let q = p + n * h;
+        let own = match step(-0.03, 0.03, armhole) {
+            t if t <= 0. => self.body(q),
+            t if t >= 1. => self.arms(q),
+            t => mix(self.body(q), self.arms(q), t),
+        };
+        c.open = mix(0.42, 1., ((own / h) * 1.15 - 0.10).clamp(0., 1.));
         c.snow = 0.85;
-        let armhole = self.armhole(form, p, side);
-        c.second = (p.y - yoke(p)).min(-armhole);
+        let cut = self.cut;
+        let tube = match chart {
+            0 => &self.trunk,
+            3 => &self.collar,
+            _ => &self.sleeve[side],
+        };
+        let at = tube.spot(p);
+        let panels = |tube: &Tube, sleeve: bool| {
+            (cut.panels)(&Place {
+                p,
+                at: tube.spot(p),
+                sleeve: if sleeve { tube.length } else { 0. },
+                girth: tube.girth,
+            })
+        };
+        let (second, trim) = if chart == 3 {
+            panels(tube, false)
+        } else if armhole.abs() > 0.07 {
+            panels(tube, chart != 0)
+        } else {
+            // A triangle on the seam shows a little of both sides of it.
+            let (body, line) = panels(&self.trunk, false);
+            let (arm, other) = panels(&self.sleeve[side], true);
+            let near = if armhole > 0. { other } else { line };
+            let past = 4. * armhole;
+            if cut.over {
+                let t = step(-0.03, 0.03, armhole);
+                (mix(body, arm, t), mix(line, other, t))
+            } else {
+                (body.min(-past).max(arm.min(past)), near)
+            }
+        };
+        c.cloth = Vec2::new(at.angle * tube.girth, p.y);
+        c.trim = trim;
         match chart {
             0 => {
-                let s = self.trunk.spot(p);
-                c.cloth = Vec2::new(s.angle * self.trunk.girth, p.y);
-                // A seam changes its sign where it runs, and nowhere else.
-                c.seam = if p.y > 1.47 && p.x.abs() < 0.105 {
-                    p.y - COLLAR
-                } else if p.y > 1.15 {
-                    yoke(p) - p.y
-                } else {
-                    p.y - hem(p) - 0.022
+                c.second = second;
+                let hem = p.y - self.hem(p) - cut.cord[1];
+                let neck = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
+                let own = match cut.quilt {
+                    // The band has none.
+                    Some([high, _]) => quilted(yoke(p) - (p.y - hem.min(0.)), high),
+                    // A line in the third colour runs beside the edge of a panel.
+                    None if cut.yoke => yoke(p) - p.y,
+                    None => second,
                 };
+                c.seam = seams(&[hem, neck, own, armhole]);
                 c.loose = 0.35 + 0.65 * step(1.02, 0.90, p.y);
+                if cut.quilt.is_some() {
+                    c.loose *= 0.4;
+                }
             }
             3 => {
-                let s = self.collar.spot(p);
-                c.cloth = Vec2::new(s.angle * self.collar.girth, p.y);
                 c.loose = 0.15;
-                c.second = 0.2;
-                c.seam = if p.x.abs() < 0.105 { p.y - COLLAR } else { 0.2 };
+                c.second = second;
+                let neck = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
+                let own = cut
+                    .quilt
+                    .map_or(0.2, |_| quilted(p.y - COLLAR, COLLAR_TUBE));
+                c.seam = if cut.quilt.is_some() { own } else { neck };
+            }
+            _ if cut.vest => {
+                c.slot = Slot::Lining;
+                c.cloth.y = at.along;
+                c.trim = -0.2;
+                c.loose = 0.3;
             }
             _ => {
-                let s = self.sleeve[side].spot(p);
-                c.cloth = Vec2::new(s.angle * self.sleeve[side].girth, s.along);
-                let cuff = self.sleeve[side].length - 0.052;
-                c.seam = armhole.min(cuff - s.along);
-                c.loose = 0.55;
+                c.cloth.y = at.along;
+                c.second = second;
+                let cuff = tube.length - 0.052 - at.along;
+                let own = match cut.quilt {
+                    // None runs into the seam of the cuff.
+                    Some([high, _]) if (at.along / high).round() * high < tube.length - 0.08 => {
+                        quilted(at.along, high)
+                    }
+                    None if cut.yoke && cut.over => second,
+                    _ => 0.2,
+                };
+                c.seam = seams(&[armhole, cuff, own]);
+                c.loose = if cut.quilt.is_some() { 0.2 } else { 0.55 };
             }
         }
         c
     }
 
-    /// Zip, pockets, cuff tabs.
-    fn fittings(&self, form: &Form, open: f32, out: &mut Piece) {
+    /// A corner of something small that is sewn on.
+    fn fitted(&self, form: &Form, p: Vec3, n: Vec3, slot: Slot) -> Corner {
+        let mut c = self.corner(form, p, n, 0);
+        c.slot = slot;
+        (c.second, c.trim, c.seam, c.loose) = (-0.2, -0.2, 0.2, 0.05);
+        c
+    }
+
+    /// The zip down the front.
+    fn zip(&self, form: &Form, open: f32, detail: Detail, out: &mut Piece) {
         let away = |p: Vec3| self.away(p);
-        let on = |p: Vec3, n: Vec3, slot: Slot| {
-            let mut c = self.corner(form, p, n, 0);
-            c.slot = slot;
-            (c.second, c.trim, c.seam, c.loose) = (-0.2, -0.2, 0.2, 0.05);
-            c
-        };
-        let front = |x: f32, y: f32| Vec3::new(x, y, 0.16);
-        // A flap over the zip, stitched down on one side, and the zip itself.
-        // It ends under the rolled edge of the collar.
-        let top = 1.606 - open;
-        let stops: Vec<Vec3> = [0.90, 1.0, 1.10, 1.22, 1.34, 1.44, 1.52]
+        let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
+        let front = |x: f32, y: f32| self.front(x, y);
+        let cut = self.cut;
+        // The zip ends under the rolled edge of the collar.
+        let top = cut.collar - 0.018 - open;
+        let mut stops: Vec<Vec3> = [0.90, 1.0, 1.10, 1.22, 1.34, 1.44, 1.52]
             .into_iter()
+            .filter(|y| *y > cut.zip + 0.03)
             .chain([0.5 * (1.52 + top), top])
             .map(|y| front(0.004, y))
             .collect();
-        out.band(
-            &away,
-            &path(&stops, 30),
-            |_| 0.0165,
-            0.0060,
-            false,
-            |p, n, at| {
-                let mut c = on(p, n, Slot::Jacket);
-                c.cloth = Vec2::new(at.x + 0.9, at.y);
-                c.seam = at.x + 0.010;
-                c.second = -0.2;
-                c
-            },
-        );
-        for (side, s) in SIDES.into_iter().enumerate() {
-            // Hand pockets: a slanting welt with the zip in its shadow.
-            let pocket = path(
-                &[
-                    front(0.088 * s, 1.035),
-                    front(0.105 * s, 0.985),
-                    front(0.122 * s, 0.925),
-                ],
-                9,
-            );
+        stops.insert(0, front(0.004, cut.zip));
+        let count = if cut.pulled_on() { 14 } else { 30 };
+        // Coarse cloth lies less close to it.
+        let (count, more) = match detail {
+            Detail::Close | Detail::Near => (count, 0.),
+            Detail::Middle => (count / 3, 0.004),
+            Detail::Far => (count / 3, 0.007),
+        };
+        let stops: Vec<Vec3> = path(&stops, count)
+            .into_iter()
+            .map(|p| front(0.004, p.y))
+            .collect();
+        if cut.flap {
+            // It lies under a flap that is stitched down on one side.
             out.band(
                 &away,
-                &pocket,
-                |_| 0.0125,
-                0.0045,
+                &stops,
+                |_| 0.0165,
+                0.0060 + more,
                 false,
                 |p, n, at| {
                     let mut c = on(p, n, Slot::Jacket);
-                    c.cloth = Vec2::new(at.x + 0.7, at.y);
-                    c.seam = at.x + 0.008;
+                    c.cloth = Vec2::new(at.x + 0.9, at.y);
+                    c.seam = at.x + 0.010;
+                    // A line in the third colour along its free edge.
+                    c.trim = at.x - 0.0105;
                     c
                 },
             );
-            if self.gloved {
+        } else {
+            out.band(
+                &away,
+                &stops,
+                |_| 0.0070 + 0.5 * more,
+                0.0045 + more,
+                false,
+                |p, n, _| on(p, n, Slot::Zip),
+            );
+        }
+    }
+
+    /// Pockets and cuff tabs.
+    fn fittings(&self, form: &Form, out: &mut Piece) {
+        let away = |p: Vec3| self.away(p);
+        let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
+        let front = |x: f32, y: f32| self.front(x, y);
+        let cut = self.cut;
+        if cut.pulled_on() {
+            self.pouch(&on, out);
+        }
+        for (side, s) in SIDES.into_iter().enumerate() {
+            // Hand pockets: a slanting welt with the zip in its shadow.
+            let low = cut.hem[0] - SHELL.hem[0];
+            let pocket = path(
+                &[
+                    front(0.088 * s, 1.035 + low),
+                    front(0.105 * s, 0.985 + low),
+                    front(0.122 * s, 0.925 + low),
+                ],
+                9,
+            );
+            if !cut.pulled_on() {
+                out.band(
+                    &away,
+                    &pocket,
+                    |_| 0.0125,
+                    0.0045,
+                    false,
+                    |p, n, at| {
+                        let mut c = on(p, n, Slot::Jacket);
+                        c.cloth = Vec2::new(at.x + 0.7, at.y);
+                        c.seam = at.x + 0.008;
+                        c
+                    },
+                );
+            }
+            if self.gloved || !cut.flap {
                 continue;
             }
             // A tab round the cuff.
@@ -421,6 +1005,9 @@ impl Coat {
                 },
             );
         }
+        if !cut.flap || cut.pulled_on() {
+            return;
+        }
         // One pocket on the left of the chest, as jackets have.
         let chest = path(
             &[front(0.055, 1.355), front(0.058, 1.30), front(0.061, 1.245)],
@@ -436,9 +1023,56 @@ impl Coat {
         );
     }
 
+    /// The place on the front of the jacket straight before a point. A line of them
+    /// stays straight, whatever folds it crosses.
+    pub fn front(&self, x: f32, y: f32) -> Vec3 {
+        let mut p = Vec3::new(x, y, 0.24);
+        for _ in 0..24 {
+            p.z -= 0.8 * self.away(p);
+        }
+        p
+    }
+
+    /// What a jacket without a zip has in front: a fleece a small pocket on the
+    /// chest under a flap, an anorak a pouch for both hands.
+    fn pouch(&self, on: &impl Fn(Vec3, Vec3, Slot) -> Corner, out: &mut Piece) {
+        let away = |p: Vec3| self.away(p);
+        let mut patch = |[x, y]: [f32; 2], [wide, half, lift]: [f32; 3], seam: f32, trim: f32| {
+            let line: Vec<Vec3> = (0..=10)
+                .map(|i| self.front(x + wide * (i as f32 / 5. - 1.), y))
+                .collect();
+            out.band(
+                &away,
+                &line,
+                |_| half,
+                lift,
+                false,
+                |p, n, _| {
+                    let mut c = on(p, n, Slot::Jacket);
+                    c.cloth = Vec2::new(p.x + 0.7, p.y);
+                    c.seam = (p.y - y) + seam;
+                    (c.second, c.trim) = (if self.cut.flap { -0.2 } else { 0.2 }, trim);
+                    c
+                },
+            );
+        };
+        if self.cut.flap {
+            // Over the belt of a pack, not under it.
+            let y = if self.worn_pack { 1.185 } else { 1.115 };
+            let half = if self.worn_pack { 0.052 } else { 0.070 };
+            patch([0., y], [0.118, half, 0.006], -half + 0.016, 0.2);
+        } else {
+            patch([0.080, 1.270], [0.044, 0.046, 0.004], 0.2, 0.2);
+            patch([0.080, 1.308], [0.047, 0.014, 0.007], 0.2, 0.);
+        }
+    }
+
     /// The hood, down: a sack of doubled cloth that lies on the shoulders and
     /// droops behind the collar, its rim rolled.
     fn hood(&self, w: &Wearer) -> Piece {
+        if !self.cut.hood {
+            return Piece::default();
+        }
         let form = w.form;
         let (gap, target) = match w.detail {
             Detail::Close => (0.0135, 1000),
@@ -456,6 +1090,7 @@ impl Coat {
         skin.cut(&field, &hidden);
         skin.thin(target, |_| 1.);
         skin.rest(&field);
+        skin.soften(&field, gap * 0.7);
         Piece::from_skin(
             &skin,
             |_| 0,
@@ -467,10 +1102,13 @@ impl Coat {
                 let mut c = Corner::new(p, n, Slot::Hood, base.mix(hood, swing));
                 let h = 0.03;
                 let own = (field(p + n * h).min(self.away(p + n * h) + 0.01) / h).clamp(0., 1.);
-                c.open = form.open(p, n) * mix(0.3, 1., own);
+                c.open = mix(0.35, 1., own);
                 let around = p.x.atan2(-p.z - 0.02);
                 c.cloth = Vec2::new(around * 0.12, p.y * 1.2 + p.z);
-                c.seam = p.x.abs() - 0.045;
+                c.seam = match self.cut.quilt {
+                    Some(_) => quilted(p.y - HOOD.y, HOOD_TUBE),
+                    None => p.x.abs() - 0.045,
+                };
                 c.loose = 0.5;
                 c.snow = 0.95;
                 c
@@ -479,20 +1117,29 @@ impl Coat {
         .sized(form)
     }
 
-    /// The jacket with its hood down, for hair that falls over both.
+    /// The jacket with its hood down, if it has one, for hair that falls over both.
     pub fn back(&self, p: Vec3) -> f32 {
-        self.away(p).min(self.hood_away(p))
+        let away = self.away(p);
+        if self.cut.hood {
+            away.min(self.hood_away(p))
+        } else {
+            away
+        }
     }
 
     fn hood_away(&self, p: Vec3) -> f32 {
         // The sack.
         let a = p.x.atan2(-p.z);
         let sag = 0.012 * (noise(Vec2::new(a * 2.3 + 4., p.y * 9.)) - 0.5);
-        let q = p - Vec3::new(0.006, 1.487, -0.150);
+        let down = self.cut.quilt.is_some();
+        let q = p - HOOD;
         let q = Vec3::new(q.x, q.y + q.z * 0.45, q.z - q.y * 0.18);
         let half = Vec3::new(0.128, 0.078, 0.058);
         let k = (q / half).length();
         let mut d = (k - 1.) * 0.056 - sag;
+        if down {
+            d -= 0.004 + 0.007 * (swell((p.y - HOOD.y) / HOOD_TUBE) - 0.4);
+        }
         // Folds that run together at the middle of the neck.
         let fan = (a * 6.5 + 1.3 * (p.y * 21.).sin()).sin();
         d -= 0.006 * fan * bump(q.x / 0.13) * step(-0.05, 0.02, q.y);
@@ -502,6 +1149,7 @@ impl Coat {
         let r = mix(0.112, 0.103, step(0.6, 2.2, turn));
         let high = 1.548 + 0.014 * turn.cos() - 0.018 * step(1.2, 2.5, turn);
         let fat = mix(0.029, 0.012, step(0.7, 2.35, turn)) + 0.003 * (turn * 5. + p.x * 9.).sin();
+        let fat = if down { fat * 1.2 } else { fat };
         let rim = Vec2::new((ring.length() - r) * 0.9, (p.y - high) * 0.8).length() - fat;
         let rim = if turn > 2.45 {
             rim.max((turn - 2.45) * 0.1)
@@ -512,8 +1160,54 @@ impl Coat {
     }
 }
 
+/// Middle of the hood when it is down.
+const HOOD: Vec3 = Vec3::new(0.006, 1.487, -0.150);
+/// Heights of the tubes of down in a puffer, its hood and its collar.
+const PUFFER_TUBE: f32 = 0.080;
+const HOOD_TUBE: f32 = 0.056;
+const COLLAR_TUBE: f32 = 0.036;
+
+/// How far the edge of a vest reaches past the seam of a sleeve.
+const VEST_ARM: f32 = 0.034;
+
+/// What of a coat is sewn in one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Parts {
+    Body,
+    Arms,
+    Both,
+}
+
+/// The openings of a coat.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Neck,
+    Hem,
+    Cuff,
+    /// Of a vest.
+    Arm,
+}
+
+impl End {
+    fn at(p: Vec3) -> Self {
+        if p.x.abs() > 0.40 {
+            Self::Cuff
+        } else if p.y > 1.5 && p.x.abs() < 0.13 {
+            Self::Neck
+        } else if p.y > 1.2 {
+            Self::Arm
+        } else {
+            Self::Hem
+        }
+    }
+}
+
 fn make(w: &Wearer) -> Piece {
-    w.coat().make(w)
+    if trousers::bibbed(w) {
+        Coat::tucked(w).make(w)
+    } else {
+        w.coat().make(w)
+    }
 }
 
 fn hood(w: &Wearer) -> Piece {
@@ -539,12 +1233,16 @@ pub struct Held {
 pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
     look: &Look,
 ) -> Option<([[Held; COLUMNS]; ROWS], [f32; 2])> {
-    const ENDS: [f32; 2] = [1.10, 0.885];
+    if trousers::bib_over(look) {
+        return None;
+    }
+    let cut = cut(look.part(Part::Jacket).style);
+    let ends = [1.10, cut.hem[0] - 0.008];
     let form = Form::new(look.body);
     let worn_pack = look.part(Part::Pack).style != 0;
-    let trunk = trunk(&form, worn_pack);
+    let trunk = trunk(&form, [worn_pack, false], cut);
     let rings = std::array::from_fn(|r| {
-        let y = mix(ENDS[0], ENDS[1], r as f32 / (ROWS - 1) as f32);
+        let y = mix(ends[0], ends[1], r as f32 / (ROWS - 1) as f32);
         std::array::from_fn(|c| {
             // The mean of a place and its neighbours, without the folds.
             let at = |a: f32| {
@@ -566,7 +1264,7 @@ pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
             }
         })
     });
-    Some((rings, ENDS))
+    Some((rings, ends))
 }
 
 /// Height of the seam between the coat and its collar.
@@ -577,51 +1275,61 @@ fn yoke(p: Vec3) -> f32 {
     1.405 + 0.018 * (p.z / 0.12).clamp(-1., 1.)
 }
 
-/// The hem drops a little behind.
-fn hem(p: Vec3) -> f32 {
-    let back = step(0.03, -0.12, p.z);
-    let a = p.x.atan2(p.z + 0.02);
-    0.893 - 0.022 * back + 0.005 * (a * 3. + 0.8).sin() + 0.004 * (a * 7.).sin()
-}
-
-fn trunk(form: &Form, worn_pack: bool) -> Tube {
-    const ROWS: usize = 60;
+fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
+    const ROWS: usize = 64;
     // Cloth hangs straight down from the last place that carried it.
-    let ease = 0.021 + 0.004 * form.girth;
-    let mut cut = vec![form.trunk(TOP).grown(ease); ROWS];
+    let ease = cut.room + 0.004 * form.girth;
+    let height = |r: usize| mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
+    let fall = (TOP - LOW) / (ROWS - 1) as f32;
+    let mut rows = vec![form.trunk(TOP).grown(ease); ROWS];
     for r in 1..ROWS {
-        let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
-        let body = form.trunk(y).grown(ease);
-        let fall = (TOP - LOW) / (ROWS - 1) as f32;
-        let last = cut[r - 1];
-        let own = &mut cut[r];
-        *own = body;
-        own.side = body.side.max(last.side - fall * 0.10);
-        own.front = body.front.max(last.front - fall * 0.13);
-        own.back = body.back.max(last.back - fall * 0.22);
-        own.full = mix(2.2, 2.5, step(1.45, 1.30, y));
+        let y = height(r);
+        let last = rows[r - 1];
+        let own = &mut rows[r];
+        *own = form.trunk(y).grown(ease);
+        own.side += 0.012 * bump((y - 1.12) / 0.22);
+        own.side = own.side.max(last.side - fall * cut.waist);
+        own.front = own.front.max(last.front - fall * 0.10);
+        // Behind it bridges the small of the back, where no belt holds it.
+        let (over, steep) = if worn_pack {
+            (0.012, 0.14)
+        } else {
+            (0.024, 0.03)
+        };
+        own.back += over * bump((y - 1.10) / 0.20);
+        own.back = own.back.max(last.back - fall * steep);
+        own.full = mix(2.2, 2.4, step(1.45, 1.30, y));
     }
-    for (r, own) in cut.iter_mut().enumerate() {
-        let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
+    for (r, own) in rows.iter_mut().enumerate() {
+        let y = height(r);
         if worn_pack {
-            // The belt pulls it to the body. It swells over the belt and
-            // stands off below.
-            let tight = form.trunk(y).grown(0.012);
-            let pull = bump((y - BELT) / 0.085);
-            let over = 0.010 * bump((y - BELT - 0.075) / 0.07);
+            // The belt draws it to the body, and it swells a little over it.
+            let tight = form.trunk(y).grown(0.016);
+            let pull = bump((y - BELT) / if y > BELT { 0.085 } else { 0.13 });
+            let over = 0.008 * bump((y - BELT - 0.075) / 0.07);
             own.side = mix(own.side, tight.side, pull) + over;
             own.front = mix(own.front, tight.front, pull) + over;
             own.back = mix(own.back, tight.back, pull);
         }
-        // Room for the legs.
-        let hips = step(1.03, 0.94, y);
-        own.side = own
-            .side
-            .max(mix(0., 0.218 + 0.03 * form.girth.max(0.), hips));
-        own.front = own.front.max(mix(0., 0.138, hips));
-        own.back = own.back.max(mix(0., 0.164, hips));
-        // Elastic in the hem.
-        let gather = 0.008 * bump((y - 0.885) / 0.035);
+        if tucked {
+            // The bib shows the waist, and spans the small of the back a little.
+            let mut close = form.trunk(y).grown(0.014);
+            close.back += 0.012 * bump((y - 1.12) / 0.12);
+            let most = step(1.37, 1.24, y);
+            own.side = mix(own.side, close.side, most);
+            own.front = mix(own.front, close.front, most);
+            own.back = mix(own.back, close.back, most);
+            continue;
+        }
+        // Room for the seat and the legs, from which it falls straight to the hem.
+        let hips = step(1.18, 0.95, y);
+        let wide = 0.03 * form.girth.max(0.);
+        own.side = own.side.max(mix(0., cut.hips[0] + wide, hips));
+        own.front = own.front.max(mix(0., cut.hips[1] + wide, hips));
+        own.back = own.back.max(mix(0., cut.hips[2], hips));
+        // A cord or a band in the hem.
+        let [tight, high] = cut.cord;
+        let gather = tight * step(1.7 * high, 0.2 * high, y - cut.hem[0]);
         own.side -= gather;
         own.front -= gather;
         own.back -= gather;
@@ -633,88 +1341,138 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         |_| Vec2::ZERO,
         |along, angle| {
             let r = (along / (TOP - LOW) * (ROWS - 1) as f32).round() as usize;
-            cut[r.min(ROWS - 1)].radius(angle)
+            rows[r.min(ROWS - 1)].radius(angle)
         },
     )
     .stiff(0.13);
-    tube.slack(0.013, 0.11, 21.);
-    // Heights in place of distances along the table.
+    tube.slack(0.006, 0.16, 21.);
+    if !worn_pack && cut.quilt.is_none() {
+        // Shoulder blades, and the hollow of the spine between them down to the waist. From
+        // behind, a back without them is a board.
+        tube.shape(|along, angle, r| {
+            let (y, behind) = (TOP - along, between(angle, PI).abs());
+            let blade = bump((behind - 0.62) / 0.50) * bump((y - 1.365) / 0.115);
+            let spine = bump(behind / 0.30) * step(1.01, 1.12, y) * step(1.47, 1.38, y);
+            r + 0.009 * blade - 0.008 * spine
+        });
+    }
+    if let Some([high, puff]) = cut.quilt {
+        tube.shape(|along, angle, r| {
+            let y = TOP - along;
+            let from = yoke(Vec3::Z * (angle.cos() * r - 0.022)) - y;
+            let low = cut.hem[0] + cut.cord[1];
+            let mut swell = swell(from / high) * step(low, low + 0.012, y);
+            // The zip lies in a flat strip.
+            let zip = step(0.24, 0.05, between(angle, 0.).abs());
+            swell = mix(swell, 0.5, zip);
+            if worn_pack {
+                // Flat behind the pack, and pressed all round under the belt.
+                swell *= 1. - 0.7 * step(1.9, 2.4, between(angle, 0.).abs());
+                swell = mix(swell, 0.1, step(0.075, 0.036, (y - BELT).abs()));
+            }
+            r + puff * (swell - 0.45)
+        });
+    }
+    // Heights in place of distances along the table. Angles go from the front to
+    // the left, 180 is behind.
     let at = |deg: f32, y: f32| (deg, TOP - y);
     let mut seed = 1;
     let mut press = |f: Fold| {
         seed += 1;
-        tube.fold(&f, seed);
+        tube.fold(&f.by(cut.folds), seed);
     };
-    for s in SIDES {
-        // From the armpit across the chest and down to the belt.
-        for (k, (deg, y, w, h)) in [
-            (20., 1.30, 0.031, 0.0225),
-            (26., 1.20, 0.034, 0.0265),
-            (48., 1.135, 0.033, 0.0250),
-            (78., 1.13, 0.031, 0.0225),
-        ]
-        .into_iter()
-        .enumerate()
+    for (k, s) in SIDES.into_iter().enumerate() {
+        let j = |i: u32| odd(3 + k as u32, i);
+        // The arm draws the cloth from the armpit across the chest to the waist, and
+        // behind down to the small of the back. Few and long: many short ones look like
+        // paper that was crumpled.
+        for (i, (deg, y, w, h)) in [(26., 1.265, 0.046, 0.013), (50., 1.130, 0.050, 0.013)]
+            .into_iter()
+            .enumerate()
         {
-            let j = odd(k as u32 + 3, if s > 0. { 1 } else { 2 });
+            let i = i as u32;
             press(fold(
-                at(s * (74. + 4. * j), 1.395 - 0.032 * k as f32),
-                at(s * (deg + 7. * j), y + 0.02 * j),
-                s * (0.018 + 0.012 * j),
-                (0.017, w),
-                (0.013, h * (1. + 0.3 * j)),
+                at(s * (76. + 4. * j(i)), 1.392 - 0.044 * i as f32),
+                at(s * (deg + 7. * j(i + 4)), y + 0.02 * j(i + 8)),
+                s * (0.020 + 0.010 * j(i + 12)),
+                (0.024, w),
+                (0.011, h),
             ));
         }
-        // Behind, from the armpit to where the pack holds the back.
-        for k in 0..3 {
-            let j = odd(k + 9, if s > 0. { 3 } else { 4 });
+        let deep = if worn_pack { 0.011 } else { 0.015 };
+        for (i, (deg, y, w)) in [(158., 1.170, 0.052), (122., 1.110, 0.046)]
+            .into_iter()
+            .enumerate()
+        {
+            let i = i as u32;
             press(fold(
-                at(s * (104. + 5. * j), 1.38 - 0.03 * k as f32),
-                at(s * (138. + 8. * j), 1.26 - 0.055 * k as f32),
-                -s * 0.014,
-                (0.017, 0.030),
-                (0.014, 0.024),
+                at(s * (105. + 4. * j(i + 16)), 1.388 - 0.050 * i as f32),
+                at(s * (deg + 8. * j(i + 18)), y + 0.02 * j(i + 20)),
+                -s * (0.022 + 0.008 * j(i + 22)),
+                (0.024, w),
+                (deep, deep),
+            ));
+        }
+        if tucked {
+            // The bib is drawn in at the waist, from the hip to the seat and to the lap.
+            for (i, (from, to)) in [((96., 1.135), (154., 1.050)), ((72., 1.075), (26., 1.010))]
+                .into_iter()
+                .enumerate()
+            {
+                let i = i as u32;
+                press(fold(
+                    at(s * (from.0 + 5. * j(i + 34)), from.1 + 0.012 * j(i + 36)),
+                    at(s * (to.0 + 7. * j(i + 38)), to.1 + 0.014 * j(i + 40)),
+                    s * 0.012,
+                    (0.022, 0.036),
+                    (0.010, 0.012),
+                ));
+            }
+            continue;
+        }
+        // Where the back is hollow, the cloth sinks into itself.
+        press(fold(
+            at(s * (100. + 5. * j(24)), 1.135 + 0.012 * j(25)),
+            at(s * (166. + 8. * j(26)), 1.085 + 0.014 * j(27)),
+            s * 0.014,
+            (0.026, 0.036),
+            (0.007, 0.008),
+        ));
+        // Over the seat it falls in a few soft flutes, none of them at the sides,
+        // where it draws the outline.
+        for (i, deg) in [28., 142.].into_iter().enumerate() {
+            let i = i as u32;
+            press(fold(
+                at(
+                    s * (deg + 8. * j(i + 28)),
+                    if worn_pack { BELT - 0.01 } else { 1.05 },
+                ),
+                at(s * (deg + 6. + 8. * j(i + 30)), 0.860),
+                0.010 * j(i + 32),
+                (0.026, 0.050),
+                (0.006, 0.012),
             ));
         }
     }
-    // Gathers over and under the belt, or soft falls without one.
-    let count = 17;
-    for k in 0..count {
-        let (j, l) = (odd(k, 5), odd(k, 6));
-        let deg = k as f32 * 360. / count as f32 + 9. * j;
-        if worn_pack {
+    if worn_pack && !tucked {
+        // Gathers over the belt.
+        for k in 0..13u32 {
+            let (j, l) = (odd(k, 5), odd(k, 6));
+            let deg = k as f32 * 360. / 13. + 9. * j;
+            let side = 1. - 0.6 * bump(((deg % 180.) - 90.) / 40.);
             press(fold(
                 at(deg, BELT + 0.012),
-                at(deg + 9. * l, BELT + 0.095 + 0.045 * j),
+                at(deg + 9. * l, BELT + 0.095 + 0.035 * j),
                 0.012 * l,
-                (0.015, 0.027),
-                (0.010, 0.0120 + 0.005 * l),
+                (0.015, 0.028),
+                (0.009 * side, (0.011 + 0.004 * l) * side),
             ));
         }
-        press(fold(
-            at(deg + 11., if worn_pack { BELT - 0.012 } else { 1.06 }),
-            at(deg + 11. + 8. * j, 0.90 + 0.035 * l),
-            0.010 * j,
-            (0.016, 0.036),
-            (0.009, 0.0135 + 0.006 * j),
-        ));
-    }
-    // Puckers where the elastic gathers the hem.
-    for k in 0..26 {
-        let j = odd(k, 7);
-        let deg = k as f32 * 360. / 26. + 5. * j;
-        press(fold(
-            at(deg, 0.868),
-            at(deg + 3. * j, 0.925 + 0.012 * j),
-            0.,
-            (0.013, 0.015),
-            (0.007, 0.0050),
-        ));
     }
     tube
 }
 
-fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
+fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
     let s = SIDES[side];
     let (from, to) = (form.shoulder[side], form.wrist[side]);
     let long = (to - from).length();
@@ -725,11 +1483,14 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
     let outer = Vec3::new(-way.y * s, way.x.abs(), 0.).normalize();
     let shift = Vec2::new(off.z, off.dot(outer));
     let thick = form.limb;
-    let cut = [
-        (0.0, 0.069),
-        (0.06, 0.074),
-        (0.14, 0.074),
-        (0.24, 0.069),
+    // The round of the shoulder is low and small: the line from the neck runs
+    // down into it.
+    let line = [
+        (0.0, 0.047),
+        (0.05, 0.062),
+        (0.11, 0.071),
+        (0.18, 0.071),
+        (0.25, 0.068),
         (0.31, 0.066),
         (0.40, 0.063),
         (0.49, 0.061),
@@ -747,98 +1508,100 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
             } else {
                 (long - a) / (long - along)
             };
-            shift * step(0., 1., t) - Vec2::Y * 0.020 * step(0.26, 0.02, a)
+            shift * step(0., 1., t) - Vec2::Y * 0.024 * step(0.22, 0.0, a)
         },
         |a, angle| {
             let (si, co) = angle.sin_cos();
             // Cloth lies on top of the arm and hangs below it.
             let hang = 0.008 * step(0.02, 0.2, a) * step(0.56, 0.45, a) * -si;
             // Deltoid outside, elbow behind.
-            let bone = 0.006 * bump((a - 0.07) / 0.09) * si.max(0.)
+            let bone = 0.005 * bump((a - 0.09) / 0.09) * si.max(0.)
                 + 0.006 * bump((a - 0.31) / 0.07) * (-co).max(0.);
-            super::field::curve(&cut, a * 0.59 / long) * thick * (1. + 0.05 * co * co) + hang + bone
+            let wide = super::field::curve(&line, a * 0.59 / long) * thick;
+            // As much wider at the shoulder as the body is.
+            let more = cut.arms * step(0., 0.08, a) * step(0., 0.05, long - a);
+            wide * (1. + 0.05 * co * co) + more + hang + bone
         },
     )
     .domed();
-    tube.slack(0.011, 0.075, 3. + 9. * side as f32);
+    tube.slack(0.005, 0.12, 3. + 9. * side as f32);
+    if let (Some([high, puff]), false) = (cut.quilt, cut.vest) {
+        tube.shape(|a, _, r| {
+            let ends = step(0., 0.10, a) * step(0.045, 0.065, long - a);
+            r + 0.85 * puff * (swell(a / high) - 0.45) * ends
+        });
+    }
     let mut seed = 100 + 100 * side as u32;
     let base = seed;
     let mut press = |f: Fold| {
         seed += 1;
-        tube.fold(&f, seed);
+        tube.fold(&f.by(cut.folds), seed);
     };
     // From the armpit over the front and the back of the upper arm.
-    for (k, (deg, a)) in [
-        (-14., 0.075),
-        (12., 0.13),
-        (-30., 0.21),
-        (196., 0.08),
-        (170., 0.15),
-        (212., 0.23),
-    ]
-    .into_iter()
-    .enumerate()
+    for (k, (deg, a)) in [(-14., 0.085), (-34., 0.19), (196., 0.09), (214., 0.20)]
+        .into_iter()
+        .enumerate()
     {
         let j = odd(base, k as u32);
         press(fold(
             (270. - if deg < 100. { 360. } else { 0. }, 0.035 + 0.012 * j),
-            (deg + 10. * j, a + 0.015 * j),
+            (deg + 8. * j, a + 0.012 * j),
             0.012 * j,
-            (0.014, 0.026),
-            (0.013, 0.0125 + 0.0035 * j),
+            (0.016, 0.029),
+            (0.012, 0.012),
         ));
     }
     // Pushed together in the crook of the elbow, drawn tight over its point.
-    for k in 0..5u32 {
+    for k in 0..3u32 {
         let j = odd(base + 7, k);
-        let a = 0.245 + 0.031 * k as f32 + 0.006 * j;
+        let a = 0.262 + 0.043 * k as f32 + 0.006 * j;
         press(fold(
-            (-78. + 16. * j, a + 0.014 * j),
+            (-76. + 14. * j, a + 0.012 * j),
             (
-                74. + 14. * odd(base, 20 + k),
-                a - 0.010 + 0.022 * odd(base, 30 + k),
+                72. + 14. * odd(base, 20 + k),
+                a - 0.010 + 0.020 * odd(base, 30 + k),
             ),
             0.014 * odd(base, 40 + k),
-            (0.0135, 0.016),
-            (0.0165, 0.0135),
+            (0.017, 0.020),
+            (0.014, 0.012),
         ));
     }
-    for k in 0..4u32 {
+    for k in 0..2u32 {
         let j = odd(base + 9, k);
         let up = if k & 1 == 0 { -1. } else { 1. };
         press(fold(
-            (182. + 14. * j, 0.31 + 0.018 * up),
+            (182. + 14. * j, 0.31 + 0.020 * up),
             (
-                if k < 2 { 100. } else { 262. } + 12. * j,
-                0.31 + up * (0.075 + 0.02 * j),
+                if k == 0 { 100. } else { 262. } + 12. * j,
+                0.31 + up * (0.080 + 0.02 * j),
             ),
             0.010 * j,
-            (0.014, 0.024),
-            (0.010, 0.0120),
+            (0.016, 0.028),
+            (0.010, 0.012),
         ));
     }
     // Round the forearm in long slants, then stacked over the cuff.
-    for k in 0..4u32 {
+    for k in 0..2u32 {
         let j = odd(base + 11, k);
-        let deg = 90. * k as f32 + 35. * j;
+        let deg = 60. + 180. * k as f32 + 35. * j;
         press(fold(
             (deg, 0.375 + 0.015 * j),
-            (deg + 95., 0.455 + 0.015 * j),
+            (deg + 100., 0.455 + 0.015 * j),
             0.012 * j,
-            (0.015, 0.020),
-            (0.0115, 0.0100),
+            (0.017, 0.024),
+            (0.011, 0.010),
         ));
     }
-    for k in 0..7u32 {
+    for k in 0..4u32 {
         let j = odd(base + 13, k);
         let deg = 137. * k as f32 + 20. * j;
-        let a = 0.468 + 0.0125 * k as f32;
+        let a = 0.470 + 0.021 * k as f32;
         press(fold(
             (deg, a - 0.006 * j),
-            (deg + 150. + 30. * j, a + 0.012 * j),
+            (deg + 165. + 25. * j, a + 0.012 * j),
             0.008 * j,
-            (0.012, 0.0135),
-            (0.0115, 0.0100),
+            (0.014, 0.017),
+            (0.011, 0.010),
         ));
     }
     if gloved {
@@ -847,15 +1610,23 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
             let up = long - a;
             mix(
                 r,
-                mix(0.040, 0.047, up / 0.10) * thick,
-                step(0.150, 0.105, up),
+                mix(0.038, 0.045, up / 0.10) * thick,
+                step(0.165, 0.120, up),
             )
+        });
+    } else {
+        // An open cuff is round and stiff: the heel of the hand moves in it.
+        tube.shape(|a, _, r| {
+            let up = long - a;
+            mix(r, r.max(0.0560 * thick), step(0.080, 0.030, up))
         });
     }
     tube
 }
 
-fn collar() -> Tube {
+fn collar(form: &Form, cut: &Cut) -> Tube {
+    // It runs into the chest and does not stand out over a slim one.
+    let chest = form.trunk(1.47).grown(cut.room - 0.012).front;
     let mut tube = Tube::new(
         [Vec3::new(0., 1.48, -0.020), Vec3::new(0., 1.66, 0.000)],
         [Vec3::Z, Vec3::X],
@@ -867,8 +1638,19 @@ fn collar() -> Tube {
                 &[(0., 0.110), (0.05, 0.096), (0.11, 0.088), (0.18, 0.090)],
                 a,
             );
+            let ahead = co.max(0.) * co.max(0.) * step(0.09, 0.02, a);
+            let flare = mix(flare, flare.min(chest), ahead);
             // Stands open a finger wide in front.
-            flare + 0.010 * co.max(0.) + 0.003 * si * si + 0.003 * (angle * 3. + 0.7).sin()
+            let puff = match cut.quilt {
+                Some(_) => {
+                    0.004
+                        + 0.008
+                            * (swell((1.48 + a - COLLAR) / COLLAR_TUBE) - 0.4)
+                            * step(0.06, 0.09, a)
+                }
+                None => 0.,
+            };
+            flare + puff + 0.010 * co.max(0.) + 0.003 * si * si + 0.003 * (angle * 3. + 0.7).sin()
         },
     );
     for k in 0..7u32 {

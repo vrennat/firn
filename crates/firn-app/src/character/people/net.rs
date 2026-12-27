@@ -62,15 +62,14 @@ impl Skin {
         let at = |i: usize, j: usize, k: usize| (k * n[1] + j) * n[0] + i;
         let mut value = vec![f32::NAN; n[0] * n[1] * n[2]];
         let mut cell = vec![NONE; value.len()];
-        let mut near = vec![];
+        let corner = |c: [usize; 3]| Vec3::new(axes[0][c[0]], axes[1][c[1]], axes[2][c[2]]);
+        let mut todo = vec![];
         let blocks = n.map(|n| (n - 1).div_ceil(BLOCK));
         for bk in 0..blocks[2] {
             for bj in 0..blocks[1] {
                 for bi in 0..blocks[0] {
                     let low = [bi * BLOCK, bj * BLOCK, bk * BLOCK];
                     let high: [usize; 3] = std::array::from_fn(|a| (low[a] + BLOCK).min(n[a] - 1));
-                    let corner =
-                        |c: [usize; 3]| Vec3::new(axes[0][c[0]], axes[1][c[1]], axes[2][c[2]]);
                     let (a, b) = (corner(low), corner(high));
                     let reach = (b - a).length() * 0.5;
                     if f((a + b) * 0.5).abs() > reach * 1.25 + 0.004 {
@@ -102,65 +101,74 @@ impl Skin {
                         if v.abs() > reach * 1.25 + 0.003 {
                             continue;
                         }
-                        for k in low[2]..=high[2] {
-                            for j in low[1]..=high[1] {
-                                for i in low[0]..=high[0] {
-                                    let v = &mut value[at(i, j, k)];
-                                    if v.is_nan() {
-                                        *v = f(corner([i, j, k]));
-                                    }
-                                }
+                        for k in low[2]..high[2] {
+                            for j in low[1]..high[1] {
+                                todo.extend((low[0]..high[0]).map(|i| [i, j, k]));
                             }
                         }
-                        near.push((low, high));
                     }
                 }
             }
         }
         let mut out = Self::default();
         let mut cells = vec![];
-        for (low, high) in near {
-            for k in low[2]..high[2] {
-                for j in low[1]..high[1] {
-                    for i in low[0]..high[0] {
-                        let v: [f32; 8] = std::array::from_fn(|c| {
-                            value[at(i + (c & 1), j + (c >> 1 & 1), k + (c >> 2))]
-                        });
-                        let inside = v.iter().filter(|v| **v < 0.).count();
-                        if inside == 0 || inside == 8 {
-                            continue;
-                        }
-                        let (mut sum, mut count) = (Vec3::ZERO, 0.);
-                        for a in 0..3 {
-                            for c in (0..8).filter(|c| c >> a & 1 == 0) {
-                                let d = c | 1 << a;
-                                if (v[c] < 0.) != (v[d] < 0.) {
-                                    let mut q = Vec3::new(
-                                        (c & 1) as f32,
-                                        (c >> 1 & 1) as f32,
-                                        (c >> 2) as f32,
-                                    );
-                                    q[a] = v[c] / (v[c] - v[d]);
-                                    sum += q;
-                                    count += 1.;
-                                }
-                            }
-                        }
-                        let q = sum / count;
-                        let along =
-                            |a: usize, i: usize| axes[a][i] + (axes[a][i + 1] - axes[a][i]) * q[a];
-                        let p = Vec3::new(along(0, i), along(1, j), along(2, k));
-                        let most = (axes[0][i + 1] - axes[0][i])
-                            .max(axes[1][j + 1] - axes[1][j])
-                            .max(axes[2][k + 1] - axes[2][k]);
-                        // One step here. What thinning leaves takes the rest.
-                        let (d, normal, steep) = slope(f, p, (most * 0.13).clamp(0.0007, 0.0025));
-                        let most = most * 0.6;
-                        let p = p - normal * (d / steep.max(0.35)).clamp(-most, most);
-                        cell[at(i, j, k)] = out.p.len() as u32;
-                        out.p.push(p);
-                        out.n.push(normal);
-                        cells.push([i, j, k]);
+        let mut next = 0;
+        while let Some(&[i, j, k]) = todo.get(next) {
+            next += 1;
+            if cell[at(i, j, k)] != NONE {
+                continue;
+            }
+            let v: [f32; 8] = std::array::from_fn(|c| {
+                let c = [i + (c & 1), j + (c >> 1 & 1), k + (c >> 2)];
+                let v = &mut value[at(c[0], c[1], c[2])];
+                if v.is_nan() {
+                    *v = f(corner(c));
+                }
+                *v
+            });
+            let inside = v.iter().filter(|v| **v < 0.).count();
+            if inside == 0 || inside == 8 {
+                continue;
+            }
+            let (mut sum, mut count) = (Vec3::ZERO, 0.);
+            for a in 0..3 {
+                for c in (0..8).filter(|c| c >> a & 1 == 0) {
+                    let d = c | 1 << a;
+                    if (v[c] < 0.) != (v[d] < 0.) {
+                        let mut q = Vec3::new((c & 1) as f32, (c >> 1 & 1) as f32, (c >> 2) as f32);
+                        q[a] = v[c] / (v[c] - v[d]);
+                        sum += q;
+                        count += 1.;
+                    }
+                }
+            }
+            let q = sum / count;
+            let along = |a: usize, i: usize| axes[a][i] + (axes[a][i + 1] - axes[a][i]) * q[a];
+            let p = Vec3::new(along(0, i), along(1, j), along(2, k));
+            let most = (axes[0][i + 1] - axes[0][i])
+                .max(axes[1][j + 1] - axes[1][j])
+                .max(axes[2][k + 1] - axes[2][k]);
+            // One step here. What thinning leaves takes the rest.
+            let (d, normal, steep) = slope(f, p, (most * 0.13).clamp(0.0007, 0.0025));
+            let most = most * 0.6;
+            let p = p - normal * (d / steep.max(0.35)).clamp(-most, most);
+            cell[at(i, j, k)] = out.p.len() as u32;
+            out.p.push(p);
+            out.n.push(normal);
+            cells.push([i, j, k]);
+            // Where a fold is steep the field says more than the distance, and a block
+            // was skipped too soon. The surface leads there through a side of this cell.
+            for a in 0..3 {
+                for up in 0..2 {
+                    let mut on = [i, j, k];
+                    on[a] = (on[a] + 2 * up).wrapping_sub(1);
+                    if on[a] >= n[a] - 1 || cell[at(on[0], on[1], on[2])] != NONE {
+                        continue;
+                    }
+                    let side = (0..8).filter(|c| c >> a & 1 == up);
+                    let inside = side.filter(|&c| v[c] < 0.).count();
+                    if inside % 4 != 0 {
+                        todo.push(on);
                     }
                 }
             }
@@ -220,6 +228,32 @@ impl Skin {
         }
     }
 
+    /// Ways out as they are over a stretch of `reach` to all sides, for cloth
+    /// whose folds are finer than its triangles: light then runs over them softly.
+    pub fn soften(&mut self, f: &impl Fn(Vec3) -> f32, reach: f32) {
+        for (p, n) in self.p.iter().zip(&mut self.n) {
+            *n = slope(f, *p, reach * 0.58).1;
+        }
+    }
+
+    /// The same over a share of the edges that meet at each corner, `most` at the most: no
+    /// fold is too fine for the triangles that show it, and none of these seems flat.
+    pub fn soften_by(&mut self, f: &impl Fn(Vec3) -> f32, share: f32, most: f32) {
+        let mut edges = vec![(0f32, 0f32); self.p.len()];
+        for t in &self.tris {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let long = self.p[a as usize].distance(self.p[b as usize]);
+                for i in [a, b] {
+                    let e = &mut edges[i as usize];
+                    *e = (e.0 + long, e.1 + 1.);
+                }
+            }
+        }
+        for ((p, n), (long, count)) in self.p.iter().zip(&mut self.n).zip(edges) {
+            *n = slope(f, *p, (long / count.max(1.) * share).clamp(0.003, most)).1;
+        }
+    }
+
     /// Triangles round every corner, as starts into one list.
     fn fans(&self) -> (Vec<u32>, Vec<u32>) {
         let mut start = vec![0u32; self.p.len() + 1];
@@ -242,8 +276,16 @@ impl Skin {
         (start, list)
     }
 
-    /// Open edges put end to end, each loop once.
+    /// Open edges put end to end, each loop once. No opening of a garment is so small
+    /// as those left out.
     pub fn loops(&self) -> Vec<Vec<u32>> {
+        let mut rings = self.rings();
+        rings.retain(|r| r.len() > 5);
+        rings
+    }
+
+    /// The same with the smallest, which are holes.
+    pub fn rings(&self) -> Vec<Vec<u32>> {
         let mut edges = std::collections::BTreeSet::new();
         for t in &self.tris {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -262,9 +304,7 @@ impl Skin {
                 ring.push(i);
                 i = j;
             }
-            if ring.len() > 5 {
-                out.push(ring);
-            }
+            out.push(ring);
         }
         out
     }
@@ -482,10 +522,10 @@ mod tests {
     fn a_ball_is_round_and_closed() {
         let axis = lines(-0.25, 0.25, |_| 0.02);
         let mut skin = Skin::net([&axis, &axis, &axis], &ball);
-        assert!(skin.loops().is_empty());
+        assert!(skin.rings().is_empty());
         let all = skin.tris.len();
         skin.thin(all / 2, |_| 1.);
-        assert!(skin.loops().is_empty() && skin.tris.len() < all * 11 / 20);
+        assert!(skin.rings().is_empty() && skin.tris.len() < all * 11 / 20);
         for (p, n) in skin.p.iter().zip(&skin.n) {
             assert!((p.length() - 0.2).abs() < 5e-4 && n.dot(p.normalize()) > 0.99);
         }
@@ -493,6 +533,14 @@ mod tests {
             let [a, b, c] = t.map(|i| skin.p[i as usize]);
             assert!((b - a).cross(c - a).dot(a) > 0.);
         }
+    }
+
+    #[test]
+    fn a_steep_fold_leaves_no_hole() {
+        let axis = lines(-0.25, 0.25, |_| 0.0165);
+        let deep = |p: Vec3| ball(p) * 2.4 + 0.02 * (p.y * 90.).sin();
+        let skin = Skin::net([&axis, &axis, &axis], &deep);
+        assert!(!skin.tris.is_empty() && skin.rings().is_empty());
     }
 
     #[test]

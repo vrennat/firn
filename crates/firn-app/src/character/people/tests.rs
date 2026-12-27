@@ -141,6 +141,47 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
     assert!(bad.is_empty(), "{} skiers: {bad:#?}", bad.len());
 }
 
+/// Jacket and trousers are open where somebody puts a head, a hand, a leg or a
+/// waist through, and nowhere else.
+#[test]
+fn cloth_has_no_holes() {
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let mut bad = vec![];
+    for body in BODIES.into_iter().chain([Look::default().body]) {
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], body);
+        let form = Form::new(body);
+        for (style, detail) in (0..6).flat_map(|s| Detail::ALL.map(|d| (s, d))) {
+            let coat = OnceLock::new();
+            let mut look = Look::default();
+            for part in [Part::Jacket, Part::Trousers] {
+                look.part_mut(part).style = style.min(part.styles().len() - 1) as u8;
+            }
+            let w = Wearer {
+                form: &form,
+                detail,
+                skeleton: &skeleton,
+                ski: &ski,
+                coat: &coat,
+                styles: look.drawn().parts.map(|choice| choice.style),
+                needs: &Part::ALL,
+            };
+            let coat = w.coat();
+            let jacket = coat.parts().iter().map(|&p| (4, coat.skin(&w, p)));
+            let trousers = (3, trousers::Trousers::new(&w).skin(detail));
+            let bib = (3, trousers::Trousers::with_bib(&w).skin(detail));
+            for (openings, skin) in jacket.chain([trousers, bib]) {
+                let rings: Vec<usize> = skin.rings().iter().map(Vec::len).collect();
+                if rings.len() != openings {
+                    bad.push(format!(
+                        "{body:?} {style} {detail:?}: {rings:?} and not {openings}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} pieces: {bad:#?}", bad.len());
+}
+
 #[test]
 fn colours_and_patterns_need_no_new_pieces() {
     let mut look = Look::default();
@@ -659,6 +700,55 @@ fn layers_keep_their_order_on_the_move() {
         }
     }
     assert!(bad.is_empty(), "{} layers: {bad:#?}", bad.len());
+}
+
+/// The shaft of a boot is as wide on a small skier as on a big one, and slim trousers
+/// have to go over it.
+#[test]
+fn slim_trousers_go_over_the_boots_of_a_small_skier() {
+    let boots = [Slot::BootShell, Slot::BootCuff, Slot::Buckle];
+    let body = Body {
+        height: 0,
+        build: 0,
+        shape: 0,
+    };
+    let look = with(Part::Trousers, 2);
+    let mesh = made(&Look { body, ..look }, Detail::Near);
+    // Those of the runs: at random, a foot is turned out of the leg of its trousers.
+    let poses = extreme(body).skiing;
+    let real = &poses[..poses.len() - 16];
+    let shafts = corners(&mesh, &boots);
+    let (worst, share) = holes(&mesh, &shafts, &[Slot::Trousers], real);
+    assert!(worst > -0.006, "{worst} m, share {share}");
+}
+
+/// A bent back does not leave the foot of the pack in the air.
+#[test]
+fn the_pack_stays_on_the_back() {
+    let look = with(Part::Pack, 1);
+    let mesh = made(&look, Detail::Near);
+    let form = Form::new(look.body);
+    let mut inside = corners(&mesh, &[Slot::Pack]);
+    // The side that lies on the back, near its foot.
+    let foot = form.up(1.06)..form.up(1.20);
+    inside.retain(|(p, ..)| p.x.abs() < 0.08 && p.z > -0.165 && foot.contains(&p.y));
+    assert!(!inside.is_empty());
+    let coat = corners(&mesh, &[Slot::Jacket]);
+    let mut worst = 0_f32;
+    for pose in &extreme(look.body).skiing {
+        let rig = Rig::new(pose);
+        for &(p, n, joints, weights) in &inside {
+            let far = |c: &&Under| c.0.distance_squared(p);
+            let under = coat
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .unwrap();
+            // Where the cloth behind it would take the same place.
+            let back = rig.moved(under.2, under.3, p, n).0;
+            worst = worst.max(rig.moved(joints, weights, p, n).0.distance(back));
+        }
+    }
+    assert!(worst < 0.025, "the foot goes {worst} m from the back");
 }
 
 /// The sharp rise of a short carver used to pull the middle of its top
