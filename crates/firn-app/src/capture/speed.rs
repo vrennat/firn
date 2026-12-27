@@ -8,6 +8,7 @@
 //! | `HZ` | Frames a second, 60 if not set |
 //! | `SPEEDS` | Of the glide, m/s |
 //! | `RUN`, `NOW`, `SUN` | As for `--capture run`. `FROM` and `TO` are in seconds |
+//! | `FOV`, `REDUCED` | The player's field of view, and Reduced Motion if set |
 //! | `FRAMES` | A file or a pipe for the pictures of the first view, as raw RGBA |
 //!
 //! Every view gets a table with one line for each frame, and prints one line for each
@@ -15,6 +16,8 @@
 //! the left and right edge halfway up, and the middle. `deg` is how fast the snow there
 //! turns round the eye, in degrees a second, and `wide` how fast it crosses the picture,
 //! in widths of the picture a second. `all` is the mean over all snow in the picture.
+//! For a run a second table, `-threats`, has how much he hides of every tree and rock that
+//! he is about to pass closely.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels};
 use crate::{
     camera::{Mode, View, lens},
@@ -22,9 +25,9 @@ use crate::{
 };
 use firn_sim::{
     sim::TICK,
-    snapshot::{SkierMode, Snapshot},
+    snapshot::{SimEvent, SkierMode, Snapshot},
     snow::SnowPreset,
-    terrain::Terrain,
+    terrain::{ObstacleKind, Terrain},
     test_hill::{Lane, Plane},
 };
 use glam::{DVec2, DVec3, DVec4};
@@ -197,6 +200,53 @@ fn measure(
     row
 }
 
+/// Every tree and rock that he passes within a metre in the next seconds, 20 times a
+/// second: when, how far from its edge at the closest, and how much of it he hides.
+fn threats(shots: &[Shot], hz: f64, aspect: f64, hill: &dyn Terrain) -> String {
+    let mut text = String::from("time,speed,mode,to,kind,radius,off,hidden\n");
+    for k in (0..shots.len()).step_by((hz / 20.) as usize) {
+        let now = &shots[k];
+        if now.s.mode == SkierMode::Crashed {
+            continue;
+        }
+        let ahead = &shots[k..(k + (2.6 * hz) as usize).min(shots.len())];
+        hill.obstacles(now.s.com.x, now.s.com.z, 110., &mut |o| {
+            let gap = |s: &Shot| (s.s.com - o.position).with_y(0.).length();
+            let gaps = ahead.iter().map(gap).enumerate();
+            let Some((n, off)) = gaps.min_by(|a, b| a.1.total_cmp(&b.1)) else {
+                return;
+            };
+            if off > o.radius + 1. || n == 0 || n + 1 == ahead.len() {
+                return;
+            }
+            let side = now.view.direction.cross(DVec3::Y).normalize_or_zero();
+            let rock = o.kind == ObstacleKind::Rock;
+            let tall = if rock { o.radius } else { o.height.min(4.) };
+            let (mut all, mut lost) = (0., 0.);
+            for i in 0..25 {
+                let up = tall * (0.1 + 0.2 * f64::from(i / 5));
+                let across = o.radius * 0.4 * f64::from(i % 5 - 2);
+                let p = o.position + DVec3::Y * up + side * across;
+                if !rock || hill.height(p.x, p.z) < p.y {
+                    all += 1.;
+                    lost += f64::from(u8::from(hidden(now, aspect, p).is_some_and(|h| h.0)));
+                }
+            }
+            if all > 0. {
+                let (time, speed) = (now.s.time, now.s.velocity.length());
+                let (mode, kind) = (now.s.mode as u8, u8::from(rock));
+                let (to, r, share) = (n as f64 / hz, o.radius, lost / all);
+                writeln!(
+                    text,
+                    "{time:.3},{speed:.3},{mode},{to:.3},{kind},{r:.3},{off:.3},{share:.3}"
+                )
+                .unwrap();
+            }
+        });
+    }
+    text
+}
+
 /// The middle value of a column, without the frames that had no such snow.
 fn middle(rows: &[&Vec<f64>], column: usize) -> f64 {
     let mut all: Vec<_> = rows
@@ -269,6 +319,8 @@ fn views() -> Result<Vec<Camera>, String> {
         .map(|name| {
             let mut camera = Camera::default();
             camera.cfg = cfg;
+            camera.reduced_motion = std::env::var_os("REDUCED").is_some();
+            camera.user_fov = std::env::var("FOV").ok().and_then(|v| v.parse().ok());
             camera.set_mode(Mode::named(name).ok_or(format!("no view {name}"))?);
             Ok(camera)
         })
@@ -380,7 +432,11 @@ pub(super) fn run(
         }
         let mut s = ride.snapshot().clone();
         s.events = events;
+        let again = (s.events.iter()).any(|e| matches!(e, SimEvent::Restart));
         for (camera, shots) in cameras.iter_mut().zip(&mut shots) {
+            if again {
+                camera.reset_cut();
+            }
             let view = camera.update(&s, &*ride.hill, dt, Default::default(), DVec2::ZERO);
             let s = s.clone();
             shots.push(Shot { s, view, dt });
@@ -415,6 +471,8 @@ pub(super) fn run(
             .collect();
         let name = format!("{stem}-{from:.0}-{:?}-{hz:.0}", camera.mode).to_lowercase();
         summary(&name, &rows);
+        let near = threats(shots, hz, aspect, &*ride.hill);
+        std::fs::write(out.join(format!("{name}-threats.csv")), near).map_err(|e| e.to_string())?;
         std::fs::write(out.join(name + ".csv"), table(&rows)).map_err(|e| e.to_string())?;
     }
     Ok(())
