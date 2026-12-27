@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::{
-    character::look::{Body, DYES, Look, Part, SKIN_TONES, presets},
+    character::look::{Body, DYES, FACES, Look, Part, SKIN_TONES, presets},
     game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe},
     settings::Units,
 };
@@ -85,7 +85,14 @@ pub(super) fn draw_wardrobe(
         picked = history(ctx, theme, area, keys, (at, count), scale);
     }
     turn_by_hand(ctx, &mut room, stage);
-    paint_name(&bg, theme, &look, session.settings.units, stage, scale);
+    if let Some(worn) = room.named(&look) {
+        let small = if room.gave_up {
+            "The outfit you chose could not be made".into()
+        } else {
+            height_text(worn.body, session.settings.units)
+        };
+        paint_name(&bg, theme, &worn, small, stage, scale);
+    }
 
     let top = title.y + 52.0 * scale;
     let footer = panel.bottom() - 44.0 * scale;
@@ -193,6 +200,10 @@ fn turn_by_hand(ctx: &egui::Context, room: &mut Wardrobe, stage: Rect) {
         .fixed_pos(stage.min)
         .show(ctx, |ui| {
             let (_, hand) = ui.allocate_exact_size(stage.size(), egui::Sense::drag());
+            if room.waiting() {
+                let centre = stage.right_top() + vec2(-36., 36.);
+                egui::Spinner::new().paint_at(ui, Rect::from_center_size(centre, vec2(18., 18.)));
+            }
             room.turn_by(f64::from(hand.drag_delta().x) * 0.011);
             if hand.contains_pointer() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta().y);
@@ -201,12 +212,12 @@ fn turn_by_hand(ctx: &egui::Context, room: &mut Wardrobe, stage: Rect) {
         });
 }
 
-/// Name of the look and height of the skier, under the block of snow.
+/// Name of the look and a line about it, under the block of snow.
 fn paint_name(
     painter: &egui::Painter,
     theme: &UiTheme,
     look: &Look,
-    units: Units,
+    small: String,
     stage: Rect,
     scale: f32,
 ) {
@@ -218,7 +229,7 @@ fn paint_name(
         theme.text_primary(),
     );
     let small = painter.layout_no_wrap(
-        height_text(look.body, units),
+        small,
         FontId::proportional(12.0 * scale),
         theme.text_muted(),
     );
@@ -392,7 +403,7 @@ impl Page<'_> {
             let focused = self.room.row == i;
             let top = ui.cursor().top();
             let chosen = match row {
-                Row::Style | Row::Pattern => self.chips(ui, row, focused),
+                Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, focused),
                 Row::Skin => {
                     self.heading(ui, row, focused, None);
                     let tones = SKIN_TONES
@@ -486,15 +497,12 @@ impl Page<'_> {
 
     /// All values of a row as buttons, on as many lines as they need.
     fn chips(&self, ui: &mut Ui, row: Row, focused: bool) -> Option<Dress> {
-        let Tab::Part(part) = self.room.tab else {
-            return None;
-        };
         let (theme, scale) = (self.theme, self.scale);
         self.heading(ui, row, focused, None);
-        let names: Vec<&str> = if row == Row::Style {
-            part.styles().iter().map(|s| s.name).collect()
-        } else {
-            part.patterns().iter().map(|p| p.label()).collect()
+        let names: Vec<&str> = match (row, self.room.tab) {
+            (Row::Style, Tab::Part(part)) => part.styles().iter().map(|s| s.name).collect(),
+            (Row::Pattern, Tab::Part(part)) => part.patterns().iter().map(|p| p.label()).collect(),
+            _ => FACES.to_vec(),
         };
         let chosen = row.value(self.room.tab, self.look);
         let mut picked = None;
@@ -502,7 +510,9 @@ impl Page<'_> {
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
             for (i, name) in names.into_iter().enumerate() {
-                if row == Row::Style && !self.progress.style(part, i as u8) {
+                if let Tab::Part(part) = self.room.tab
+                    && !row.offered(part, i, self.progress)
+                {
                     continue;
                 }
                 let on = i == chosen;

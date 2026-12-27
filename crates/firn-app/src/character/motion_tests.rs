@@ -419,3 +419,60 @@ fn check_get_up(offset: f64, sliding: bool) {
     }
     panic!("did not get back up");
 }
+
+#[test]
+fn the_last_step_up_preserves_height_and_knee_bend_on_a_traverse() {
+    use firn_sim::crash::trial::{Cause, cases};
+    let case = cases()
+        .into_iter()
+        .find(|c| c.cause == Cause::Release && c.slope > 24.)
+        .unwrap();
+    let ground = case.ground();
+    let mut sim = Sim::new(&ground, Spawn::default(), Default::default());
+    sim.falls.get_up = true;
+    sim.topple(&case.start);
+    let view = AnimView {
+        dt: DT,
+        look_ahead: None,
+        ground: &|x, z| ground.height(x, z),
+    };
+    let mut skiers = [3, 5, 8, 12].map(|height| {
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.body.height = height;
+        (anim, None)
+    });
+    let mut tick = 0;
+    for frame in 1..=360 {
+        let mut up = false;
+        while tick < (frame * 1000 + 30) / 60 {
+            sim.step(&ground, &InputFrame::default());
+            tick += 1;
+            up |= sim.snapshot().events.contains(&SimEvent::BackUp);
+        }
+        for (anim, previous) in &mut skiers {
+            let pose = anim.update(sim.snapshot(), &view);
+            let pos = |b| {
+                anim.skeleton()
+                    .world_bone_position(b, pose.origin, &pose.bones)
+            };
+            let knee = |a, b, c| (pos(b) - pos(a)).angle_between(pos(c) - pos(b));
+            let knees = [
+                knee(Bone::ThighL, Bone::ShankL, Bone::BootL),
+                knee(Bone::ThighR, Bone::ShankR, Bone::BootR),
+            ];
+            let head = pos(Bone::Head) - sim.snapshot().pelvis.p;
+            if up {
+                let (last, bends): (DVec3, [f64; 2]) = previous.unwrap();
+                assert!(head.distance(last) < 0.02, "{last} to {head}");
+                for (a, b) in knees.into_iter().zip(bends) {
+                    assert!((a - b).abs() < 0.14, "{a} to {b}");
+                }
+            }
+            *previous = Some((head, knees));
+        }
+        if up {
+            return;
+        }
+    }
+    panic!("did not get up");
+}

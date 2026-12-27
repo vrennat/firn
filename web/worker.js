@@ -2,8 +2,52 @@
 // Runs in a standard Web Worker (no SharedArrayBuffer or nightly Rust needed)
 // and transfers the built world as an ArrayBuffer zero-copy to the main thread.
 
+// A separate worker fits skiers. The page sends its own copy of the game along, so that
+// nothing big is loaded twice. Yield between pieces so a new choice can replace an
+// unfinished outfit without waiting behind the rest of it.
+let moduleReady, latest;
+async function load(module) {
+  const app = await import("./pkg/firn_app.js");
+  await app.default({ module_or_path: module });
+  return app;
+}
+async function fit(msg) {
+  latest = msg.serial;
+  let app;
+  try {
+    app = await moduleReady;
+  } catch (error) {
+    return self.postMessage({ lost: String(error) });
+  }
+  if (latest !== msg.serial) return;
+  // In hand from now on.
+  self.postMessage({ serial: latest });
+  try {
+    const outfit = new app.Outfit(msg.code, msg.ski, msg.detail);
+    try {
+      while (latest === msg.serial) {
+        const until = performance.now() + 1;
+        do {
+          if (outfit.piece()) {
+            const parts = [outfit.vertices(), outfit.indices()];
+            self.postMessage({ serial: latest, parts }, parts.map(p => p.buffer));
+            return;
+          }
+        } while (performance.now() < until);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    } finally {
+      outfit.free();
+    }
+  } catch (error) {
+    self.postMessage({ serial: msg.serial, error: String(error) });
+  }
+}
+
 self.onmessage = async (event) => {
   const msg = event.data || {};
+  if (msg.type === "game") moduleReady = load(msg.module);
+  if (msg.type === "fit") return fit(msg);
   if (msg.type !== "load-world") return;
 
   const { gzUrl, rawUrl } = msg;

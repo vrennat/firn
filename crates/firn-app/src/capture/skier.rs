@@ -6,7 +6,8 @@
 //! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
-use crate::character::look::{Body, Look, Part, Pattern, presets};
+use crate::character::Animator;
+use crate::character::look::{Body, DYES, Dye, Look, Part, Pattern, presets};
 use firn_sim::{
     math::Pose,
     pilot::{Pilot, Plan},
@@ -45,8 +46,9 @@ impl Scene {
             "glide" | "air" | "flight" | "reach" => (Plan::Glide, 1.6, 9.),
             "turn" => (Plan::Hold(0.55), 2.6, 12.),
             "tuck" => (Plan::Schuss, 2., 13.),
+            "carve" => (Plan::Hold(0.85), 3.0, 17.),
             "stop" => (Plan::Stop, 2.3, 10.),
-            "crash" => (Plan::Random, 12., 17.),
+            "crash" | "rise" => (Plan::Random, 30., 17.),
             _ => {
                 return Err(format!(
                     "unknown pose {pose}, expected one of {POSES:?} or {JUMP:?}"
@@ -54,7 +56,8 @@ impl Scene {
             }
         };
         let mut tune = SkierTuning::default();
-        if pose == "crash" {
+        let falls = matches!(pose, "crash" | "rise");
+        if falls {
             tune.balance = [0.; 2];
             tune.steady.side[1] = 0.;
             tune.steady.fore[1] = 0.;
@@ -66,7 +69,7 @@ impl Scene {
         let mut ride = Ride::real_test_hill(Lane::Groomed, setup()?, tune, Default::default());
         ride.restart(Some(Spawn {
             x: Lane::Groomed.centre(),
-            z: if pose == "crash" { 194. } else { 45. },
+            z: if falls { 194. } else { 45. },
             speed,
             heading: DVec3::Z,
         }));
@@ -98,7 +101,11 @@ impl Scene {
                 Default::default(),
                 Default::default(),
             );
-            if snapshot.mode == SkierMode::Crashed {
+            if pose == "rise" {
+                if snapshot.rise > 0.45 {
+                    break;
+                }
+            } else if snapshot.mode == SkierMode::Crashed {
                 let since = *fell.get_or_insert(frame);
                 if frame - since > 34 {
                     break;
@@ -184,7 +191,15 @@ impl Scene {
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
-        let s = &self.snapshot;
+        match name {
+            "chase" => Ok(self.chase),
+            "first" => Ok(self.first),
+            _ => Self::looking(&self.snapshot, &*self.ride.hill, name),
+        }
+    }
+
+    /// The skier of a snapshot from one of the fixed sides.
+    pub fn looking(s: &Snapshot, hill: &dyn Terrain, name: &str) -> Result<View, String> {
         let fallen = s.mode == SkierMode::Crashed;
         let front = if fallen {
             s.velocity
@@ -202,7 +217,7 @@ impl Scene {
         let from = |along: f64, side: f64, up: f64, fov: f64, at: DVec3| {
             let offset = front * along + left * side + DVec3::Y * up;
             let mut eye = at + offset;
-            eye.y = eye.y.max(self.ride.hill.height(eye.x, eye.z) + 0.25);
+            eye.y = eye.y.max(hill.height(eye.x, eye.z) + 0.25);
             View {
                 eye,
                 direction: (at - eye).normalize(),
@@ -214,19 +229,43 @@ impl Scene {
             "front" => from(4.6, 0.25, 0.55, 28., middle),
             "quarter" => from(3.4, -3.2, 0.7, 28., middle),
             "side" => from(0.1, -4.7, 0.45, 28., middle),
+            "shafts" => from(-2.8, 0., 0.70, 38., middle - DVec3::Y * 0.17),
             "back" => from(-4.6, -0.4, 0.8, 28., middle),
             "close" => from(1.5, -0.95, 0.3, 32., s.upper.p + DVec3::Y * 0.17),
             "face" => from(1.0, -0.6, 0.12, 24., s.upper.p + DVec3::Y * 0.36),
             "nape" => from(-1.0, -0.8, 0.25, 26., s.upper.p + DVec3::Y * 0.3),
+            "boot" | "boot3" | "boot8" | "heel" => {
+                let d = match name {
+                    "boot3" => 3.,
+                    "boot8" => 8.,
+                    _ => 0.6,
+                };
+                let at = s.boots[0].p + front * 0.040;
+                let z = if name == "heel" { -0.48 } else { 0.48 };
+                from(z * d, 0.8 * d, 0.36 * d, 32., at)
+            }
             "feet" => from(1.7, -1.9, 1.5, 32., feet + front * 0.25),
             "calves" => from(-1.8, -0.7, 0.35, 24., feet + DVec3::Y * 0.2),
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
-            "chase" => self.chase,
-            "first" => self.first,
+            "rear" => from(-2.6, -0.45, 0.35, 28., s.pelvis.p - DVec3::Y * 0.02),
+            "lap" => from(2.4, -0.7, 0.45, 28., s.pelvis.p - DVec3::Y * 0.05),
+            "hip" => from(-0.5, -2.6, 0.35, 28., s.pelvis.p - DVec3::Y * 0.02),
+            "shoulders" => from(-1.7, -0.5, 0.35, 28., s.upper.p + DVec3::Y * 0.05),
+            "behind" => from(-4., 0.35, 1.05, 40., middle + DVec3::Y * 0.15),
+            "head" => from(1.35, -0.75, 0.10, 24., s.upper.p + DVec3::Y * 0.24),
+            "tail" => from(-1.15, -0.75, 0.30, 26., s.upper.p + DVec3::Y * 0.24),
+            "grip" => from(1.25, 0.95, 0.25, 20., middle + front * 0.42 + left * 0.30),
+            "cuffs" => from(
+                1.45,
+                -1.15,
+                0.45,
+                22.,
+                feet + DVec3::Y * 0.16 + front * 0.06,
+            ),
             _ => {
                 return Err(format!(
-                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, or a glove as in {GLOVE:?}"
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, head:TURN:UP:FAR:FOV, or a glove as in {GLOVE:?}"
                 ));
             }
         })
@@ -254,6 +293,24 @@ fn glove(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
         eye: grip + way.normalize() * 0.4,
         direction: -way.normalize(),
         fov: 34.,
+        ..Default::default()
+    })
+}
+
+/// The head from any side: `head:30:0.1:1.5:20` is 30 degrees to the skier's right of
+/// straight ahead, up by a tenth of the distance of 1.5 m, through a lens of 20 degrees.
+fn portrait(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
+    use crate::character::Bone;
+    let of = name.strip_prefix("head:")?.split(':');
+    let of: Vec<f64> = of.filter_map(|v| v.parse().ok()).collect();
+    let [turn, up, far, fov] = of.try_into().ok()?;
+    let ahead = (s.pelvis.q * DVec3::Z).with_y(0.).normalize_or(DVec3::Z);
+    let (sin, cos) = f64::to_radians(turn).sin_cos();
+    let way = ahead * cos + ahead.cross(DVec3::Y) * sin + DVec3::Y * up;
+    Some(View {
+        eye: renderer.part(Bone::Head) + DVec3::Y * 0.07 + ahead * 0.02 + way * far,
+        direction: -way.normalize(),
+        fov,
         ..Default::default()
     })
 }
@@ -331,9 +388,37 @@ pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
     }
 }
 
-/// A place in the list of presets, the name of a part for all its styles,
-/// `random` with a seed, `bodies`, `patterns`, or a text code.
+/// A place in the list of presets, the name of a part for all styles with a cut,
+/// `random` with a seed, `bodies`, `patterns`, or a text code. Changes follow after
+/// semicolons: `0;Backpack=None;Trousers=Slim/Silver/Slate;body=8.7.3`.
 pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
+    if let Some((name, change)) = name.rsplit_once(';') {
+        let mut looks = look(name)?;
+        let wrong = || format!("{change}: expected a part and one of its styles");
+        let (what, to) = change.split_once('=').ok_or_else(wrong)?;
+        let sizes: Vec<u8> = to.split('.').filter_map(|n| n.parse().ok()).collect();
+        for look in &mut looks {
+            if let ("body", &[height, build, shape]) = (what, &sizes[..]) {
+                look.body = Body {
+                    height,
+                    build,
+                    shape,
+                };
+                continue;
+            }
+            let part = Part::ALL.into_iter().find(|p| p.label() == what);
+            let part = part.ok_or_else(wrong)?;
+            let mut names = to.split('/');
+            let style = (names.next()).and_then(|n| part.styles().iter().position(|s| s.name == n));
+            let choice = look.part_mut(part);
+            choice.style = style.ok_or_else(wrong)? as u8;
+            for (dye, name) in choice.dyes.iter_mut().zip(names) {
+                let place = DYES.iter().position(|d| d.0 == name);
+                *dye = Dye(place.ok_or_else(wrong)? as u8);
+            }
+        }
+        return Ok(looks);
+    }
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
     }
@@ -386,7 +471,8 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
             look.part_mut(part).style = style as u8;
             look
         };
-        return Ok((0..part.styles().len()).map(with).collect());
+        let own = |i: &usize| usize::from(part.styles()[*i].like) == *i;
+        return Ok((0..part.styles().len()).filter(own).map(with).collect());
     }
     let preset = name.parse().ok().and_then(|i: usize| presets().get(i));
     match preset {
@@ -398,8 +484,15 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
 }
 
 /// With `CROWD=15` in the environment, so many other skiers beside and before
-/// the player's own, as far away as in a race. `FADE=0.5` makes them half there.
-pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
+/// the player's own, as far away as in a race. `FADE=0.5` makes them half there. `them` is
+/// empty at first and keeps them from frame to frame: to dress takes a millisecond.
+pub(super) fn crowd(
+    them: &mut Vec<Animator>,
+    renderer: &mut Renderer,
+    view: View,
+    hill: &dyn Terrain,
+    s: &Snapshot,
+) {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
     let Some(count) = number("CROWD") else {
         return;
@@ -408,17 +501,28 @@ pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
     let ahead = (view.direction * DVec3::new(1., 0., 1.)).normalize_or(DVec3::Z);
     let left = DVec3::Y.cross(ahead);
     let fade = number("FADE").unwrap_or(1.) as f32;
-    renderer.others = (0..count as usize)
-        .map(|i| {
+    for i in them.len()..count as usize {
+        let mut animator = Animator::new(&Default::default());
+        animator.requested = Look::random(i as u64 + 3);
+        them.push(animator);
+    }
+    renderer.others = (them.iter_mut().enumerate())
+        .map(|(i, animator)| {
             let (row, seat) = (i / 5, i % 5);
             let far = [2.2, 9., 24.][row.min(2)] + 1.3 * (seat % 2) as f64;
             let side = (seat as f64 - 2.) * (1.5 + far * 0.13);
-            let mut other = own.clone();
+            let pose = animator.update(
+                s,
+                &crate::character::AnimView {
+                    ground: &|x, z| hill.height(x, z),
+                    look_ahead: None,
+                    dt: DT,
+                },
+            );
+            let mut other = animator.shown(pose, fade, false);
             let at = other.pose.origin + ahead * far + left * side;
             let climb = hill.height(at.x, at.z) - hill.height(own.pose.origin.x, own.pose.origin.z);
             other.pose.origin = at + DVec3::Y * climb;
-            other.look = Look::random(i as u64 + 3);
-            other.fade = fade;
             other
         })
         .collect();
@@ -455,14 +559,20 @@ pub(super) fn run(
         renderer.wear(look);
         let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
-            let view = match glove(name, &renderer, &scene.snapshot) {
+            let near = glove(name, &renderer, &scene.snapshot);
+            let view = match near.or_else(|| portrait(name, &renderer, &scene.snapshot)) {
                 Some(view) => view,
                 None => scene.view(name)?,
             };
-            // The second picture has settled light and shadows, and each skier
-            // of a crowd takes a picture to dress.
-            for _ in 0..2 + renderer.others.len() {
-                crowd(&mut renderer, view, &*scene.ride.hill);
+            crowd(
+                &mut Vec::new(),
+                &mut renderer,
+                view,
+                &*scene.ride.hill,
+                &scene.snapshot,
+            );
+            // Let light and shadows settle.
+            for _ in 0..2 {
                 renderer.camera_cut();
                 renderer.draw(
                     gpu,

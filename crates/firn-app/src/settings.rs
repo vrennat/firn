@@ -781,6 +781,14 @@ impl UserSettings {
                 }
             }
         }
+        // The codes of outfits stand in quotes, and each has a check of its own. So they are
+        // found whatever has become of the list around them.
+        let codes: Vec<_> = (src.split('"'))
+            .filter(|text| crate::character::Look::from_code(text).is_ok())
+            .collect();
+        if !codes.is_empty() {
+            kept.insert("outfits", format!("outfits: {codes:?}"));
+        }
         if kept.is_empty() {
             return Self::default();
         }

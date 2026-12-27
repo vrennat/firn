@@ -1,5 +1,5 @@
-//! The skier: a skeleton, a [`look`] as data, clothes and gear made from it
-//! ([`wear`]), analytic two-bone IK, per-frame animation from
+//! The skier: a skeleton, a [`look`] as data, body, clothes and gear made from
+//! it ([`people`]), analytic two-bone IK, per-frame animation from
 //! `firn_sim::snapshot::Snapshot` to `SkinPose`, and drawing.
 //!
 //! See `SPEC.md` section 10 and stage 7 in section 16.
@@ -11,16 +11,15 @@ pub mod draw;
 mod fall;
 mod flight;
 mod hair;
-mod hands;
 pub mod ik;
 mod joints;
 pub mod look;
 pub mod model;
+pub mod people;
 mod plant;
 pub mod skeleton;
 mod slide;
 pub(crate) mod springs;
-pub mod wear;
 
 #[cfg(test)]
 mod tests;
@@ -30,12 +29,11 @@ use serde::{Deserialize, Serialize};
 pub use animate::{AnimView, Animator, THICK};
 pub use flight::FlightTuning;
 pub use look::Look;
-pub use skeleton::{Bone, SKI_BONES, Skeleton};
+pub use skeleton::{Bone, SKI_BONES};
 
 /// Tunables loaded from `data/character.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CharacterTuning {
-    pub ski_half_length: f64,
     pub leg_soft_ratio: f64,
     pub arm_soft_ratio: f64,
     pub cruise_leg_ratio: f64,

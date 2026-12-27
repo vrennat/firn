@@ -1,0 +1,1114 @@
+use super::*;
+use crate::character::draw::Rig;
+use crate::character::look::{Dye, Pattern};
+use crate::character::skeleton::Bone;
+use crate::character::{AnimView, Animator, CharacterTuning, flight_tests};
+use crate::mesh::{SkinMesh, SkinPose};
+use firn_sim::{
+    pilot::{Pilot, Plan},
+    sim::{Sim, Spawn},
+    skier::SkierTuning,
+    snapshot::{SkierMode, Snapshot},
+    terrain::Terrain,
+    test_hill::{Lane, TestHill},
+};
+use glam::{DVec3, Vec2, Vec3};
+
+mod crowns;
+mod hoods;
+
+fn made(look: &Look, detail: Detail) -> SkinMesh {
+    build(look, SkiPreset::AllMountain, detail, &mut Closet::default())
+}
+
+fn with(part: Part, style: usize) -> Look {
+    let mut look = Look::default();
+    look.part_mut(part).style = style as u8;
+    look
+}
+
+/// Without helmet, goggles and buff.
+fn bare(mut look: Look) -> Look {
+    for (part, style) in [(Part::Headwear, 6), (Part::Eyewear, 4), (Part::Face, 0)] {
+        look.part_mut(part).style = style;
+    }
+    look
+}
+
+fn bodies() -> impl Iterator<Item = Body> {
+    [[8, 7, 8], [0, 0, 0], [0, 15, 15], [15, 0, 15], [15, 15, 0]]
+        .into_iter()
+        .map(|[height, build, shape]| Body {
+            height,
+            build,
+            shape,
+        })
+}
+
+fn cuts() -> impl Iterator<Item = (String, Look)> {
+    Part::ALL.into_iter().flat_map(|part| {
+        styles(part)
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, style)| {
+                let own = usize::from(style.like);
+                assert_eq!(
+                    styles(part)[own].like,
+                    style.like,
+                    "{part:?} {}",
+                    style.name
+                );
+                (own == i).then(|| (format!("{part:?} {}", style.name), with(part, i)))
+            })
+    })
+}
+
+#[test]
+fn tour_pack_keeps_the_axe_when_the_camera_pulls_back() {
+    let mut closet = Closet::default();
+    let look = with(Part::Pack, 3);
+    for detail in [Detail::Near, Detail::Middle] {
+        let mesh = closet.parts(&look, detail, &[Part::Pack]);
+        let mut axe = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.slot[0] == Slot::Buckle as u8);
+        assert!(axe.clone().any(|v| v.position[1] < 1.13), "{detail:?} head");
+        assert!(axe.any(|v| v.position[1] > 1.39), "{detail:?} shaft");
+    }
+}
+
+#[test]
+fn every_skier_is_sound_and_keeps_to_the_budget() {
+    // Vary the combinations on one body. The size table checks the extremes.
+    let mixes = (0..16).map(|i| {
+        (
+            format!("mix {i}"),
+            Look {
+                body: Look::default().body,
+                ..Look::random(i)
+            },
+        )
+    });
+    // Hair that no hat hides.
+    let hairs = (0..Part::Hair.styles().len())
+        .map(|i| (format!("bare hair {i}"), bare(with(Part::Hair, i))));
+    let mut closet = Closet::default();
+    for (name, look) in cuts().chain(hairs).chain(mixes) {
+        sound(&name, look, &mut closet);
+    }
+    groomed_glide_keeps_both_ends_of_the_ski_connected(&mut closet);
+}
+
+/// Keep the near mesh for the checks of one layer against another.
+fn sound(name: &str, look: Look, closet: &mut Closet) -> SkinMesh {
+    let mut near = None;
+    let mut before = 45_000;
+    // A face and hair take more than helmet, goggles and buff.
+    let drawn = look.drawn();
+    let covered = [(Part::Headwear, 0), (Part::Eyewear, 0), (Part::Face, 2)];
+    let covered = covered.iter().all(|&(p, s)| drawn.part(p).style == s);
+    let most = if covered {
+        [36_000, 23_000, 12_800, 5_400]
+    } else {
+        [42_000, 28_500, 14_000, 6_600]
+    };
+    for (detail, most) in Detail::ALL.into_iter().zip(most) {
+        let mesh = build(&look, SkiPreset::AllMountain, detail, closet);
+        let name = format!("{name} {detail:?}");
+        let triangles = mesh.indices.len() / 3;
+        assert!(
+            (2_000..most).contains(&triangles) && triangles * 10 <= before * 9,
+            "{name}: {triangles} after {before}"
+        );
+        before = triangles;
+        assert!((mesh.indices.iter()).all(|&i| (i as usize) < mesh.vertices.len()));
+        let mut wrong = 0;
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| Vec3::from_array(mesh.vertices[i as usize].position));
+            let face = (b - a).cross(c - a);
+            let n: Vec3 = t
+                .iter()
+                .map(|&i| {
+                    let [x, y, z, _] = mesh.vertices[i as usize].normal;
+                    Vec3::new(x.into(), y.into(), z.into())
+                })
+                .sum();
+            wrong += usize::from(face.length_squared() > 1e-14 && face.dot(n) < 0.);
+            assert!(
+                face.length_squared() > 0.,
+                "{name}: flat triangle in slot {} at {a} {b} {c}",
+                mesh.vertices[t[0] as usize].slot[0]
+            );
+        }
+        assert!(wrong * 250 < triangles, "{name}: {wrong} inward faces");
+        for v in &mesh.vertices {
+            let p = Vec3::from_array(v.position);
+            assert!(p.is_finite() && p.length() < 2.4, "{name}: {p}");
+            let n = Vec3::new(v.normal[0].into(), v.normal[1].into(), v.normal[2].into());
+            assert!(
+                (n.length() / 32767. - 1.).abs() < 0.01,
+                "{name}: {n} at {p}"
+            );
+            assert_eq!(v.weights.iter().map(|&w| u32::from(w)).sum::<u32>(), 255);
+            assert!(v.joints.iter().all(|&j| usize::from(j) < plinth::BONE));
+        }
+        if detail == Detail::Near {
+            near = Some(mesh);
+        }
+    }
+    near.unwrap()
+}
+
+#[test]
+fn clothes_fit_each_size() {
+    let mut closet = Closet::default();
+    for (i, body) in bodies().enumerate() {
+        let look = Look {
+            body,
+            ..Look::default()
+        };
+        for (name, look) in [("covered", look), ("bare", bare(look))] {
+            let mesh = sound(&format!("{name} body {i}"), look, &mut closet);
+            trousers_stay_inside_the_coat(body, &mesh);
+            there_is_no_gap_round_the_neck(name, body, &mesh);
+        }
+        covers_lie_over_the_head(body, &mut closet);
+        cloth_has_no_holes(body);
+        nothing_comes_out_under_a_collar(body, &mut closet);
+    }
+    // The hollow over the shoulders is deepest on one who is broad but not the broadest.
+    let broad = Body {
+        build: 12,
+        ..Look::default().body
+    };
+    nothing_comes_out_under_a_collar(broad, &mut closet);
+}
+
+/// Jacket and trousers are open where somebody puts a head, a hand, a leg or a
+/// waist through, and nowhere else.
+fn cloth_has_no_holes(body: Body) {
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], body);
+    let form = Form::new(body);
+    for (style, detail) in (0..6).flat_map(|s| Detail::ALL.map(|d| (s, d))) {
+        let coat = OnceLock::new();
+        let mut look = Look::default();
+        for part in [Part::Jacket, Part::Trousers] {
+            look.part_mut(part).style = style.min(part.styles().len() - 1) as u8;
+        }
+        let w = Wearer {
+            form: &form,
+            detail,
+            skeleton: &skeleton,
+            ski: &ski,
+            coat: &coat,
+            styles: look.drawn().parts.map(|choice| choice.style),
+            needs: &Part::ALL,
+        };
+        let coat = w.coat();
+        let jacket = coat.parts().iter().map(|&p| (4, coat.skin(&w, p)));
+        let trousers = (3, trousers::Trousers::new(&w).skin(detail));
+        let bib = (3, trousers::Trousers::with_bib(&w).skin(detail));
+        for (openings, skin) in jacket.chain([trousers, bib]) {
+            let rings: Vec<usize> = skin.rings().iter().map(Vec::len).collect();
+            assert_eq!(
+                rings.len(),
+                openings,
+                "{body:?} {style} {detail:?}: {rings:?}"
+            );
+        }
+    }
+}
+
+fn colours_and_patterns_need_no_new_pieces() {
+    let mut look = Look::default();
+    let (mesh, before) = (
+        made(&look, Detail::Far),
+        table(&look, SkiPreset::AllMountain),
+    );
+    for choice in &mut look.parts {
+        choice.pattern = Pattern::Blocks;
+        choice.dyes = [Dye(3), Dye(9), Dye(20)];
+    }
+    look.part_mut(Part::Skis).style = 3;
+    let shape = |l: &Look| Shape::new(l, SkiPreset::AllMountain);
+    assert_eq!(shape(&Look::default()), shape(&look));
+    assert_ne!(shape(&with(Part::Gloves, 1)), shape(&look));
+    assert_eq!(mesh, made(&look, Detail::Far));
+    let after = table(&look, SkiPreset::AllMountain);
+    assert_ne!(bytemuck::bytes_of(&before), bytemuck::bytes_of(&after));
+}
+
+fn a_closet_gives_what_would_be_made() {
+    let mut closet = Closet::default();
+    let looks = [
+        Look::default(),
+        bare(Look::default()),
+        with(Part::Pack, 0),
+        Look::default(),
+    ];
+    for look in looks {
+        let kept = build(&look, SkiPreset::Powder, Detail::Middle, &mut closet);
+        let new = build(
+            &look,
+            SkiPreset::Powder,
+            Detail::Middle,
+            &mut Closet::default(),
+        );
+        assert_eq!(kept, new);
+    }
+}
+
+/// Corners in one place, one for each side of a seam, move as one. Otherwise the
+/// cloth tears open there.
+fn seams_hold() {
+    for (name, look) in [
+        ("covered", Look::default()),
+        ("bare", bare(Look::default())),
+    ] {
+        let mesh = made(&look, Detail::Near);
+        let mut all: Vec<_> = mesh.vertices.iter().collect();
+        let place = |v: &crate::mesh::SkinVertex| (v.slot[0], v.position.map(f32::to_bits));
+        all.sort_by_key(|v| place(v));
+        for pair in all.windows(2).filter(|p| place(p[0]) == place(p[1])) {
+            let held = |v: &crate::mesh::SkinVertex| (v.joints, v.weights);
+            assert_eq!(
+                held(pair[0]),
+                held(pair[1]),
+                "{name}: {:?}",
+                pair[0].position
+            );
+        }
+    }
+}
+
+/// The same faces are probed from many points. Keep the two edges
+/// of each triangle and the indices needed to move it with the skier.
+struct Face {
+    corners: [u32; 3],
+    a: Vec3,
+    e: Vec3,
+    f: Vec3,
+    middle: Vec3,
+}
+
+struct Cloth(Vec<Face>);
+
+impl Cloth {
+    fn new(mesh: &SkinMesh, slots: &[Slot]) -> Self {
+        let faces = mesh.indices.as_chunks::<3>().0.iter();
+        Self(
+            faces
+                .filter(|t| {
+                    slots
+                        .iter()
+                        .any(|&s| s as u8 == mesh.vertices[t[0] as usize].slot[0])
+                })
+                .map(|&corners| {
+                    let [a, b, c] =
+                        corners.map(|i| Vec3::from_array(mesh.vertices[i as usize].position));
+                    Face {
+                        corners,
+                        a,
+                        e: b - a,
+                        f: c - a,
+                        middle: (a + b + c) / 3.,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// Distance along the ray, side of the cloth and shares of the three corners.
+    fn hits(
+        &self,
+        p: Vec3,
+        way: Vec3,
+        reach: f32,
+    ) -> impl Iterator<Item = (f32, bool, [u32; 3], Vec3)> + '_ {
+        self.0.iter().filter_map(move |face| {
+            if face.middle.distance_squared(p) > reach * reach {
+                return None;
+            }
+            let h = way.cross(face.f);
+            let det = face.e.dot(h);
+            if det.abs() <= 1e-12 {
+                return None;
+            }
+            let s = p - face.a;
+            let u = s.dot(h) / det;
+            if !(0. ..=1.).contains(&u) {
+                return None;
+            }
+            let q = s.cross(face.e);
+            let v = way.dot(q) / det;
+            let t = face.f.dot(q) / det;
+            (v >= 0. && u + v <= 1. && t > 0.).then_some((
+                t,
+                det > 0.,
+                face.corners,
+                Vec3::new(1. - u - v, u, v),
+            ))
+        })
+    }
+
+    fn farthest(&self, p: Vec3, way: Vec3) -> f32 {
+        self.hits(p, way, f32::INFINITY)
+            .map(|h| h.0)
+            .fold(0., f32::max)
+    }
+}
+
+/// Nobody looks into the skier between neck and collar: there is something to see,
+/// and its front.
+fn there_is_no_gap_round_the_neck(name: &str, body: Body, mesh: &SkinMesh) {
+    let form = Form::new(body);
+    let skin = Cloth::new(mesh, &[Slot::Skin, Slot::Face]);
+    let all = Cloth::new(
+        mesh,
+        &[
+            Slot::Skin,
+            Slot::Face,
+            Slot::Lining,
+            Slot::Jacket,
+            Slot::Hood,
+        ],
+    );
+    let middle = form.sized(Vec3::new(0., 1.588, -0.012));
+    // Beside the neck, down and away from it.
+    for k in 0..24 {
+        let (s, c) = (k as f32 / 24. * std::f32::consts::TAU).sin_cos();
+        let out = Vec3::new(s, 0., c);
+        let neck = skin.farthest(middle, out);
+        for steep in [45_f32, 65., 85.] {
+            let (down, along) = steep.to_radians().sin_cos();
+            let way = out * along - Vec3::Y * down;
+            // Backs are not drawn.
+            let mut seen = all.hits(middle + out * (neck + 0.001), way, f32::INFINITY);
+            assert!(
+                seen.any(|h| h.1 && h.0 < 0.2),
+                "{name} {body:?} at {k}, {steep}"
+            );
+        }
+    }
+}
+
+/// The lining of a collar and the foot of the shirt lie under the jacket. No hood
+/// covers the back when it is on the head.
+fn nothing_comes_out_under_a_collar(body: Body, closet: &mut Closet) {
+    let form = Form::new(body);
+    let (low, high) = (form.up(1.40), form.up(1.56));
+    for (jacket, (detail, cover)) in
+        (0..6).flat_map(|j| [(j, (Detail::Close, 2)), (j, (Detail::Middle, 0))])
+    {
+        let mut look = with(Part::Jacket, jacket);
+        look.part_mut(Part::Face).style = cover;
+        look.part_mut(Part::Pack).style = 0;
+        look.body = body;
+        let mesh = closet.parts(&look, detail, &[Part::Jacket, Part::Face]);
+        let coat = Cloth::new(&mesh, &[Slot::Jacket]);
+        for face in Cloth::new(&mesh, &[Slot::Lining]).0 {
+            let corners = [Vec3::ZERO, face.e, face.f].map(|e| face.a + e);
+            for p in corners.into_iter().chain([face.middle]) {
+                if !(low..high).contains(&p.y) || p.x.abs() > 0.11 {
+                    continue;
+                }
+                // From well inside, level and away from the neck.
+                let out = (p + Vec3::Z * 0.02).with_y(0.).normalize();
+                let hits = coat.hits(p - out * 0.06, out, 0.4).map(|h| h.0 - 0.06);
+                let over = hits.max_by(f32::total_cmp).unwrap_or(0.);
+                assert!(
+                    over > -0.0003,
+                    "jacket {jacket} {detail:?} {body:?}: {over} m at {p}"
+                );
+            }
+        }
+    }
+}
+
+/// Nothing of the head comes through a hat, a buff or hair.
+fn covers_lie_over_the_head(body: Body, closet: &mut Closet) {
+    let mut covered = |look: &Look, detail, slots: &[Slot]| {
+        let parts = [Part::Hair, Part::Headwear, Part::Face, Part::Eyewear];
+        let mesh = closet.parts(look, detail, &parts);
+        let cover = Cloth::new(&mesh, slots);
+        (mesh, cover)
+    };
+    let slots = [Slot::Head, Slot::Face];
+    let mut bad = vec![];
+    let form = Form::new(body);
+    for styles in [[0, 0, 0], [0, 3, 0], [0, 4, 2], [6, 4, 2], [6, 0, 2]] {
+        let mut look = Look {
+            body,
+            ..Look::default()
+        };
+        for (part, style) in [Part::Headwear, Part::Eyewear, Part::Face]
+            .into_iter()
+            .zip(styles)
+        {
+            look.part_mut(part).style = style;
+        }
+        let (mesh, layer) = covered(&look, Detail::Near, &slots);
+        let middle = form.sized_head(Vec3::new(0., 1.735, 0.));
+        for v in mesh
+            .vertices
+            .iter()
+            .filter(|v| v.slot[0] == Slot::Skin as u8)
+        {
+            let p = Vec3::from_array(v.position);
+            let cover = layer.farthest(middle, (p - middle).normalize());
+            let through = p.distance(middle) - cover;
+            // Ears lie over the edge of a buff.
+            if cover > 0. && through > 0.009 {
+                bad.push(format!("{body:?} {styles:?}: {through} at {p}"));
+            }
+        }
+    }
+    for hair in [0, 1, 4] {
+        let look = bare(with(Part::Hair, hair));
+        for detail in [Detail::Close, Detail::Near] {
+            let (mesh, layer) = covered(&Look { body, ..look }, detail, &[Slot::Hair]);
+            let middle = Form::new(body).sized_head(Vec3::new(0., 1.735, 0.));
+            for v in (mesh.vertices.iter()).filter(|v| v.slot[0] == Slot::Skin as u8) {
+                let p = Vec3::from_array(v.position);
+                let way = (p - middle).normalize();
+                // Well behind the hairline.
+                if way.y > 0.75 || way.y > 0.4 && way.z < 0.1 {
+                    let over = layer.farthest(middle, way);
+                    if over < p.distance(middle) {
+                        bad.push(format!("hair {hair} {detail:?} {body:?}: {over} at {p}"));
+                    }
+                }
+            }
+        }
+    }
+    // The strap of goggles is whole and goes over the ears, and over whatever hair there is
+    // but for a lock here and there.
+    for hair in 0..styles(Part::Hair).len() {
+        let mut look = bare(with(Part::Hair, hair));
+        (look.part_mut(Part::Eyewear).style, look.body) = (0, body);
+        let (mesh, strap) = covered(&look, Detail::Near, &[Slot::Strap]);
+        let middle = form.sized_head(Vec3::new(0., 1.735, 0.));
+        let through = mesh.vertices.iter().filter(|v| {
+            let p = Vec3::from_array(v.position);
+            let over = [0., 0.008, -0.008]
+                .map(|up| strap.farthest(middle, (p + Vec3::Y * up - middle).normalize()));
+            let over = p.distance(middle) - over.into_iter().fold(f32::MAX, f32::min);
+            [Slot::Skin as u8, Slot::Hair as u8].contains(&v.slot[0])
+                && p.x.abs() > 0.05
+                && (0.0015..0.04).contains(&over)
+        });
+        let through = through.count();
+        if through > 30 {
+            bad.push(format!("strap over hair {hair}, {body:?}: {through}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} places: {bad:#?}", bad.len());
+}
+
+fn trousers_stay_inside_the_coat(body: Body, mesh: &SkinMesh) {
+    let form = Form::new(body);
+    let jacket = Cloth::new(mesh, &[Slot::Jacket]);
+    let (low, high) = (form.up(0.935), form.up(0.98));
+    for v in mesh
+        .vertices
+        .iter()
+        .filter(|v| v.slot[0] == Slot::Trousers as u8)
+    {
+        let p = Vec3::from_array(v.position);
+        if (low..high).contains(&p.y) {
+            let middle = Vec3::new(0., p.y, form.sized(Vec3::Z * -0.022).z);
+            let way = (p - middle).normalize();
+            let coat = jacket.farthest(middle, way);
+            assert!(coat > p.distance(middle), "{body:?} {p}");
+        }
+    }
+}
+
+#[derive(Default)]
+struct Poses {
+    skiing: Vec<SkinPose>,
+    flying: Vec<SkinPose>,
+    falling: Vec<SkinPose>,
+}
+
+/// Two turns, two tucks, two stages of a stop, two in flight and two of a fall.
+fn ten_poses() -> Vec<(Body, Poses)> {
+    // The simulation is the same for every size. Each animator follows the
+    // whole run, including the frames between the poses we keep.
+    let mut all: Vec<_> = bodies()
+        .chain([Look::default().body])
+        .map(|body| (body, Poses::default()))
+        .collect();
+    let hill = TestHill::default();
+    let links = Plan::Links {
+        stick: 1.,
+        across: 0.9,
+    };
+    for (plan, speed, seed, fall) in [
+        (links, 12., 42, false),
+        (Plan::Schuss, 14., 42, false),
+        (Plan::Stop, 12., 42, false),
+        (Plan::Random, 17., 43, true),
+    ] {
+        let mut pilot = Pilot::new(plan, seed);
+        let start = Spawn {
+            x: Lane::Groomed.centre(),
+            z: if fall { 194. } else { 45. },
+            speed,
+            heading: DVec3::Z,
+        };
+        let mut tune = SkierTuning::default();
+        if fall {
+            // Nobody at home: the skier goes down.
+            tune.balance = [0.; 2];
+            tune.steady.side[1] = 0.;
+            tune.steady.fore[1] = 0.;
+            tune.steady.body = 0.;
+            tune.steady.hold[1] = 0.;
+        }
+        let mut sim = Sim::with_tuning(&hill, start, Default::default(), tune);
+        let mut skiers: Vec<_> = all
+            .iter()
+            .map(|&(body, _)| {
+                let mut anim = Animator::new(&CharacterTuning::default());
+                anim.fit(body);
+                anim
+            })
+            .collect();
+        let view = AnimView {
+            dt: 0.016,
+            look_ahead: None,
+            ground: &|x, z| hill.height(x, z),
+        };
+        let mut fallen = 0;
+        for i in 1..=if fall { 600 } else { 180 } {
+            for _ in 0..16 {
+                let input = pilot.drive(&sim, &hill);
+                sim.step(&hill, &input);
+            }
+            let crashed = sim.snapshot().mode == SkierMode::Crashed;
+            assert!(fall || !crashed);
+            fallen += usize::from(crashed);
+            for (anim, (_, poses)) in skiers.iter_mut().zip(&mut all) {
+                let pose = anim.update(sim.snapshot(), &view);
+                if crashed && matches!(fallen, 25 | 75) {
+                    poses.falling.push(pose);
+                } else if !fall && matches!(i, 60 | 180) {
+                    poses.skiing.push(pose);
+                }
+            }
+            if fallen == 75 {
+                break;
+            }
+        }
+    }
+    for (body, poses) in &mut all {
+        let air = flight_tests::poses(*body);
+        poses.flying = vec![air[air.len() / 3].clone(), air[air.len() * 3 / 4].clone()];
+        assert_eq!((poses.skiing.len(), poses.falling.len()), (6, 2));
+    }
+    all
+}
+
+/// Flex each ankle to the limits of the boot.
+fn boot_flex(body: Body) {
+    use firn_sim::math::{Pcg32, Pose};
+    use glam::DQuat;
+    let mut poses = Vec::new();
+    let mut rng = Pcg32::new(42, 13);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.fit(body);
+    for i in 0..16 {
+        let mut turn = |most: f64| {
+            DQuat::from_rotation_x(rng.range(-most, most))
+                * DQuat::from_rotation_y(rng.range(-most, most))
+                * DQuat::from_rotation_z(rng.range(-most, most))
+        };
+        let mut snap = Snapshot {
+            time: i as f64 / 60.,
+            tick: i,
+            velocity: DVec3::Z * 12.,
+            pelvis: Pose::new(DVec3::Y * 0.8, turn(0.5)),
+            ..Default::default()
+        };
+        snap.upper = Pose::new(DVec3::Y * 1.2, snap.pelvis.q * turn(1.2));
+        for (boot, x) in snap.boots.iter_mut().zip([0.2, -0.2]) {
+            *boot = Pose::new(DVec3::new(x, 0.14, 0.), turn(0.4));
+        }
+        let pose = anim.update(
+            &snap,
+            &AnimView {
+                dt: 0.25,
+                look_ahead: None,
+                ground: &|_, _| 0.,
+            },
+        );
+        poses.push(pose);
+    }
+    let mesh = Closet::default().parts(
+        &Look {
+            body,
+            ..Look::default()
+        },
+        Detail::Near,
+        &[Part::Boots, Part::Trousers],
+    );
+    let under = corners(&mesh, &[Slot::BootShell, Slot::BootCuff, Slot::Buckle]);
+    let [(depth, share)] = holes(&mesh, &under, &[Slot::Trousers], [&poses]);
+    assert!(
+        depth >= -0.02 && share <= 0.002,
+        "{body:?} boots {depth}, {share}"
+    );
+}
+
+/// Something under the cloth: its place, the way out, its bones and weights.
+type Under = (Vec3, Vec3, [u8; 4], [u8; 4]);
+
+/// What of `inner` lies under `outer` on the standing skier has to stay under
+/// it whatever the skier does. The depth of the worst hole and the share of all
+/// places and poses with a hole deeper than 4 mm.
+fn holes<const N: usize>(
+    mesh: &SkinMesh,
+    inner: &[Under],
+    outer: &[Slot],
+    groups: [&[SkinPose]; N],
+) -> [(f32, f32); N] {
+    let at = |i: u32| &mesh.vertices[i as usize];
+    let place = |i: u32| Vec3::from_array(at(i).position);
+    let cloth = Cloth::new(mesh, outer);
+    // A point stays under the same triangle in all ten poses.
+    let pairs: Vec<_> = inner
+        .iter()
+        .filter_map(|&point| {
+            let (_, _, t, share) = cloth
+                .hits(point.0, point.1, 0.09)
+                .filter(|h| !h.1 && h.0 > 0.002)
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            Some((point, t, share))
+        })
+        .collect();
+    assert!(pairs.len() > 12, "cloth over {} places", pairs.len());
+    groups.map(|poses| {
+        let (mut bad, mut worst) = (0, 0_f32);
+        for pose in poses {
+            let rig = Rig::new(pose);
+            for &((p, out, joints, weights), t, share) in &pairs {
+                let (skin, out) = rig.moved(joints, weights, p, out);
+                let [a, b, c] =
+                    t.map(|i| rig.moved(at(i).joints, at(i).weights, place(i), Vec3::Y).0);
+                let gap = (a * share.x + b * share.y + c * share.z - skin).dot(out);
+                bad += usize::from(gap < -0.004);
+                worst = worst.min(gap);
+            }
+        }
+        (worst, bad as f32 / (poses.len() * pairs.len()) as f32)
+    })
+}
+
+/// Corners of the mesh made of `slots`.
+fn corners(mesh: &SkinMesh, slots: &[Slot]) -> Vec<Under> {
+    let own = |v: &&crate::mesh::SkinVertex| slots.iter().any(|&s| s as u8 == v.slot[0]);
+    (mesh.vertices.iter().filter(own).step_by(5))
+        .map(|v| {
+            let [x, y, z, _] = v.normal.map(f32::from);
+            let n = Vec3::new(x, y, z).normalize();
+            (Vec3::from_array(v.position), n, v.joints, v.weights)
+        })
+        .collect()
+}
+
+/// What lies under something else stays there whatever the skier does.
+#[test]
+fn layers_keep_their_order_on_the_move() {
+    let boots = [Slot::BootShell, Slot::BootCuff, Slot::Buckle];
+    let coat = [Slot::Jacket, Slot::Lining];
+    let mut bad = vec![];
+    for (body, poses) in ten_poses() {
+        hands_hold_the_poles(body, &poses.skiing);
+        let mut closet = Closet::default();
+        slim_trousers_go_over_the_boots(body, &poses.skiing, &mut closet);
+        the_pack_stays_on_the_back(body, &poses.skiing, &mut closet);
+        let mut checked = Vec::new();
+        for (name, look) in cuts().chain([("bare".to_owned(), bare(with(Part::Pack, 0)))]) {
+            let mesh = closet.parts(
+                &Look { body, ..look },
+                Detail::Near,
+                &[Part::Face, Part::Jacket, Part::Trousers, Part::Boots],
+            );
+            if checked.contains(&mesh) {
+                continue;
+            }
+            let mut neck = corners(&mesh, &[Slot::Skin]);
+            let collar = Form::new(body).up(1.55);
+            neck.retain(|(p, ..)| p.y < collar);
+            // Depth of the worst hole, m, and share of the places, on the skis and in
+            // the air, and falling.
+            for (what, under, over, most) in [
+                (
+                    "trousers",
+                    corners(&mesh, &[Slot::Trousers]),
+                    &coat[..],
+                    [[0.004, 0.0005], [0.03, 0.02]],
+                ),
+                (
+                    "boots",
+                    corners(&mesh, &boots),
+                    &[Slot::Trousers],
+                    [[0.02, 0.002]; 2],
+                ),
+                ("neck", neck, &coat, [[0.004, 0.0005], [0.03, 0.02]]),
+            ] {
+                if under.is_empty() {
+                    continue;
+                }
+                let results = holes(
+                    &mesh,
+                    &under,
+                    over,
+                    [&poses.skiing, &poses.flying, &poses.falling],
+                );
+                let limits = [
+                    ("skiing", most[0]),
+                    ("flying", most[0]),
+                    ("falling", most[1]),
+                ];
+                for ((kind, [deep, many]), (worst, share)) in limits.into_iter().zip(results) {
+                    let line =
+                        format!("{name}, {what}, {kind}: {worst} m, share {share}, {body:?}");
+                    if worst < -deep || share > many {
+                        bad.push(line);
+                    }
+                }
+            }
+            checked.push(mesh);
+        }
+    }
+    assert!(bad.is_empty(), "{} layers: {bad:#?}", bad.len());
+}
+
+/// The shaft of a boot is as wide on a small skier as on a big one, and slim trousers
+/// have to go over it.
+fn slim_trousers_go_over_the_boots(body: Body, poses: &[SkinPose], closet: &mut Closet) {
+    let look = with(Part::Trousers, 2);
+    let mesh = closet.parts(
+        &Look { body, ..look },
+        Detail::Near,
+        &[Part::Trousers, Part::Boots],
+    );
+    let shafts = corners(&mesh, &[Slot::BootShell, Slot::BootCuff, Slot::Buckle]);
+    let [(worst, share)] = holes(&mesh, &shafts, &[Slot::Trousers], [poses]);
+    assert!(worst > -0.006, "{body:?} {worst} m, share {share}");
+}
+
+/// A bent back does not leave the foot of the pack in the air.
+fn the_pack_stays_on_the_back(body: Body, poses: &[SkinPose], closet: &mut Closet) {
+    let look = with(Part::Pack, 1);
+    let mesh = closet.parts(
+        &Look { body, ..look },
+        Detail::Near,
+        &[Part::Jacket, Part::Pack],
+    );
+    let form = Form::new(body);
+    let mut inside = corners(&mesh, &[Slot::Pack]);
+    // The side that lies on the back, near its foot.
+    let foot = form.up(1.06)..form.up(1.20);
+    inside.retain(|(p, ..)| p.x.abs() < 0.08 && p.z > -0.165 && foot.contains(&p.y));
+    assert!(!inside.is_empty());
+    let coat = corners(&mesh, &[Slot::Jacket]);
+    let mut worst = 0_f32;
+    for pose in poses {
+        let rig = Rig::new(pose);
+        for &(p, n, joints, weights) in &inside {
+            let far = |c: &&Under| c.0.distance_squared(p);
+            let under = coat
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .unwrap();
+            // Where the cloth behind it would take the same place.
+            let back = rig.moved(under.2, under.3, p, n).0;
+            worst = worst.max(rig.moved(joints, weights, p, n).0.distance(back));
+        }
+    }
+    assert!(
+        worst < 0.025,
+        "{body:?} the foot goes {worst} m from the back"
+    );
+}
+
+#[test]
+fn cuffs_and_paint() {
+    colours_and_patterns_need_no_new_pieces();
+    a_closet_gives_what_would_be_made();
+    seams_hold();
+    for body in bodies() {
+        boot_flex(body);
+    }
+    cuffs_and_sleeves_keep_their_order();
+}
+
+/// Check the skis and both shells of the boots. Every edge,
+/// including the ones across the tips, belongs to two triangles.
+fn closed_skis_and_shells(mesh: &SkinMesh) {
+    let slots = [
+        Slot::SkiTop,
+        Slot::SkiSide,
+        Slot::SkiBase,
+        Slot::Steel,
+        Slot::BootShell,
+        Slot::BootCuff,
+    ];
+    let mut edges = std::collections::HashMap::new();
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let v = t.map(|i| mesh.vertices[i as usize]);
+        if slots.iter().any(|&slot| slot as u8 == v[0].slot[0]) {
+            let [a, b, c] = v.map(|v| v.position.map(f32::to_bits));
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((p.min(q), p.max(q))).or_insert(0) += 1;
+            }
+        }
+    }
+    assert!(!edges.is_empty());
+    assert!(edges.values().all(|&count| count == 2));
+}
+
+/// The sharp rise of a short carver used to pull the middle of its top
+/// sheet through a groomer, leaving the tip and tail floating separately.
+fn groomed_glide_keeps_both_ends_of_the_ski_connected(closet: &mut Closet) {
+    let hill = TestHill::default();
+    let look = Look::default();
+    let view = AnimView {
+        dt: 1. / 60.,
+        look_ahead: None,
+        ground: &|x, z| hill.height(x, z),
+    };
+    for preset in SkiPreset::ALL {
+        let top = [Detail::Near, Detail::Close].map(|detail| {
+            let mesh = build(&look, preset, detail, closet);
+            closed_skis_and_shells(&mesh);
+            mesh.vertices
+                .into_iter()
+                .filter(|v| v.slot[0] == Slot::SkiTop as u8)
+                .collect::<Vec<_>>()
+        });
+        let start = Spawn {
+            x: Lane::Groomed.centre(),
+            z: 52.,
+            heading: DVec3::Z,
+            speed: 12.,
+        };
+        let mut sim = Sim::new(
+            &hill,
+            start,
+            firn_sim::sim::Setup {
+                ski: preset,
+                ..Default::default()
+            },
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut least = (f64::INFINITY, 0., 0);
+        for frame in 0..=155 {
+            let pose = anim.update(sim.snapshot(), &view);
+            if frame % 5 == 0 {
+                let rig = Rig::new(&pose);
+                for vertices in &top {
+                    assert!(!vertices.is_empty());
+                    for v in vertices {
+                        let p = Vec3::from_array(v.position);
+                        let point =
+                            rig.moved(v.joints, v.weights, p, Vec3::Y).0.as_dvec3() + pose.origin;
+                        let height = point.y - hill.height(point.x, point.z);
+                        if height < least.0 {
+                            least = (height, p.z, frame);
+                        }
+                    }
+                }
+            }
+            for _ in 0..(frame + 1) * 1000 / 60 - frame * 1000 / 60 {
+                sim.step(&hill, &Default::default());
+            }
+        }
+        assert!(
+            least.0 > 0.,
+            "{preset:?} top below groomer (height, z, frame) {least:?}"
+        );
+    }
+}
+
+fn hands_hold_the_poles(body: Body, poses: &[SkinPose]) {
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], body);
+    for pose in poses {
+        for (hand, pole) in [(Bone::HandL, Bone::PoleL), (Bone::HandR, Bone::PoleR)] {
+            let at = |b| skeleton.world_bone_position(b, pose.origin, &pose.bones);
+            let turned = |b| skeleton.world_bone_rotation(b, &pose.bones);
+            let along = turned(pole) * DVec3::NEG_Y;
+            // The fist is closed round the pole of the standing skier.
+            let [held, pole_held] = [hand, pole].map(|b| skeleton.bind[b.idx()]);
+            let grip = at(hand) + turned(hand) * (held.q.inverse() * (pole_held.p - held.p));
+            let off = grip - at(pole);
+            let miss = (off - along * off.dot(along)).length();
+            assert!(miss < 0.02, "the pole misses the fist by {miss} m");
+        }
+    }
+}
+
+/// A long cuff goes over the sleeve and a short one under it, all the way round.
+fn cuffs_and_sleeves_keep_their_order() {
+    let mut bad = vec![];
+    let mut closet = Closet::default();
+    let bodies = bodies().chain([Look::default().body]);
+    for (i, body) in bodies.enumerate() {
+        let skeleton = Skeleton::fitted([-0.88, 0.88], body);
+        let arms = [[Bone::HandL, Bone::ForearmL], [Bone::HandR, Bone::ForearmR]];
+        let arms = arms.map(|arm| {
+            let [wrist, elbow] = arm.map(|b| skeleton.bind[b.idx()].p.as_vec3());
+            (wrist, (elbow - wrist).normalize())
+        });
+        for (style, detail) in (0..3).flat_map(|s| Detail::ALL.map(|d| (s, d))) {
+            let look = Look {
+                body,
+                ..with(Part::Gloves, style)
+            };
+            let mesh = closet.parts(&look, detail, &[Part::Gloves, Part::Jacket]);
+            let at = |i: u32| Vec3::from_array(mesh.vertices[i as usize].position);
+            let of = |t: &[u32; 3], slot: Slot| mesh.vertices[t[0] as usize].slot[0] == slot as u8;
+            let faces = mesh.indices.as_chunks::<3>().0;
+            // The outside of both cuffs. Something thin fits between two corners.
+            let mut cuffs = vec![];
+            for t in faces.iter().filter(|t| of(t, Slot::Gloves)) {
+                let [a, b, c] = t.map(at);
+                for p in [(a + b + c) / 3., (a + b) / 2., (b + c) / 2., (c + a) / 2.] {
+                    let (wrist, up) = arms[usize::from(p.x < 0.)];
+                    let along = (p - wrist).dot(up);
+                    let out = p - wrist - up * along;
+                    if (0.03..0.11).contains(&along) && (b - a).cross(c - a).dot(out) > 0. {
+                        cuffs.push((p, out.normalize()));
+                    }
+                }
+            }
+            let mut sleeves = Cloth::new(&mesh, &[Slot::Jacket]);
+            sleeves
+                .0
+                .retain(|face| arms.iter().any(|a| a.0.distance(face.a) < 0.3));
+            let under = cuffs
+                .iter()
+                .filter(|(p, out)| sleeves.hits(*p, *out, f32::INFINITY).any(|h| h.0 < 0.04));
+            let (all, under) = (cuffs.len(), under.count());
+            assert!(all > 20, "{all} places on cuffs");
+            let line = format!("body {i} {detail:?} {style}: {under} of {all} under the sleeve");
+            // Beyond 42 m the faces of a sleeve are as long as half a cuff.
+            let most = if detail == Detail::Far { all / 2 } else { 0 };
+            if style == 1 && under * 10 < all * 9 || style != 1 && under > most {
+                bad.push(line);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} cuffs: {bad:#?}", bad.len());
+}
+
+#[test]
+fn the_scuff_guard_runs_all_the_way_round_the_leg() {
+    let mut closet = Closet::default();
+    let mut look = crate::character::look::presets()[7].look;
+    for style in [0, 1, 3] {
+        look.part_mut(Part::Trousers).style = style;
+        for detail in Detail::ALL {
+            let mesh = closet.parts(&look, detail, &[Part::Trousers]);
+            // One centimetre below the lowest top edge, even the longest
+            // triangle must still have the second colour. Check both legs.
+            let mut seen = [false; 2];
+            for face in mesh.indices.as_chunks::<3>().0 {
+                let v = face.map(|i| &mesh.vertices[i as usize]);
+                for (a, b) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+                    let (y, z) = (a.cloth[1], b.cloth[1]);
+                    if y <= 0.245 && z > 0.245 {
+                        let t = (0.245 - y) / (z - y);
+                        let colour = (1. - t) * f32::from(a.edge[0]) + t * f32::from(b.edge[0]);
+                        assert!(colour > 0., "{style} {detail:?} at {:?}", a.position);
+                        seen[usize::from(a.position[0] < 0.)] = true;
+                    }
+                }
+            }
+            assert_eq!(seen, [true; 2]);
+        }
+    }
+}
+
+/// Check the actual ends after skinning, including the different scales of
+/// the head and body. Down and across are those of the shoulders in a turn.
+#[test]
+fn braid_tips_stay_below_the_chin_and_inside_the_shoulders() {
+    use crate::character::hair::Hair;
+    use glam::DQuat;
+
+    let mut closet = Closet::default();
+    for (height, build, shape, jacket, pack) in [(4, 12, 12, 0, 1), (11, 6, 8, 5, 0)] {
+        let mut look = with(Part::Hair, 5);
+        look.body = Body {
+            height,
+            build,
+            shape,
+        };
+        look.part_mut(Part::Jacket).style = jacket;
+        look.part_mut(Part::Pack).style = pack;
+        let mesh = closet.parts(&look, Detail::Near, &[Part::Hair]);
+        let skel = Skeleton::fitted([-0.88, 0.88], look.body);
+        let form = Form::new(look.body);
+        let chin = form
+            .sized_head(head::at(Vec3::new(0., -51., 56.)))
+            .as_dvec3()
+            - skel.bind[Bone::Head.idx()].p;
+        let tips = [Bone::Hair1, Bone::Hair2].map(|bone| {
+            let ends = mesh.vertices.iter().filter(|v| v.joints[0] == bone as u8);
+            let low = ends
+                .clone()
+                .map(|v| v.position[1])
+                .reduce(f32::min)
+                .unwrap();
+            ends.filter(|v| v.position[1] < low + 0.006)
+                .collect::<Vec<_>>()
+        });
+        for pitch in [0., 0.5, 1., 1.35, 1.7] {
+            let mut hair = Hair::default();
+            let turn = DQuat::from_rotation_x(pitch);
+            let mut world = skel.bind;
+            for b in [
+                Bone::Spine2,
+                Bone::Spine3,
+                Bone::Head,
+                Bone::UpperArmL,
+                Bone::UpperArmR,
+            ] {
+                world[b.idx()].p = turn * world[b.idx()].p;
+                world[b.idx()].q = turn;
+            }
+            world[Bone::Head.idx()].q = DQuat::from_rotation_x(0.35 * pitch);
+            let below = world[Bone::Head.idx()].point(chin).dot(turn * DVec3::Y);
+            let width = skel.bind[Bone::UpperArmL.idx()].p.x;
+            for speed in [3., 10., 12., 13., 16., 25., 35., -16.] {
+                let wind = DVec3::new(9., 0., -speed);
+                for _ in 0..45 {
+                    hair.plait(&skel, &mut world, wind, 1. / 60., pack != 0);
+                    let pose = SkinPose {
+                        bones: Bone::ALL
+                            .iter()
+                            .map(|&b| skel.skin_matrix(b, world[b.idx()], DVec3::ZERO))
+                            .collect(),
+                        ..Default::default()
+                    };
+                    let rig = Rig::new(&pose);
+                    for v in tips.iter().flatten() {
+                        let p = rig.moved(v.joints, v.weights, v.position.into(), Vec3::Y).0;
+                        let p = turn.conjugate() * p.as_dvec3();
+                        assert!(
+                            p.y < below && p.x.abs() < width,
+                            "{height} {pitch} {speed}: {p}, chin {below}, shoulder {width}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

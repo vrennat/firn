@@ -1,6 +1,5 @@
 // Character animation, IK and snow cling. Looks are in looks.ron, clothes in the wind in cloth.ron.
 (
-    ski_half_length: 0.88,
     leg_soft_ratio: 0.978,
     arm_soft_ratio: 0.92,
     cruise_leg_ratio: 0.947,

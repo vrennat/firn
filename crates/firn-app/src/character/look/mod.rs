@@ -3,7 +3,7 @@
 //! any of this.
 //!
 //! A new helmet or jacket is a new entry in the style list of its part (see
-//! `character::wear`). Lists only ever grow at the end, because a [`code`] and
+//! `character::people`). Lists only ever grow at the end, because a [`code`] and
 //! other players' machines name styles and colours by their place in them.
 
 mod code;
@@ -36,6 +36,9 @@ pub enum Part {
 }
 
 pub const PARTS: usize = 12;
+
+/// The faces, each as a man and as a woman.
+pub const FACES: [&str; 4] = ["Even", "Broad", "Long", "Round"];
 
 impl Part {
     pub const ALL: [Self; PARTS] = [
@@ -118,8 +121,8 @@ impl Part {
     }
 
     /// The styles, in code order.
-    pub fn styles(self) -> &'static [super::wear::Style] {
-        super::wear::styles(self)
+    pub fn styles(self) -> &'static [super::people::Style] {
+        super::people::styles(self)
     }
 }
 
@@ -222,6 +225,9 @@ impl Body {
 #[serde(from = "Text", into = "Text")]
 pub struct Look {
     pub body: Body,
+    /// One of [`FACES`], counted from the one that goes with the skin tone. So skiers
+    /// from before there was a choice differ too.
+    pub face: u8,
     /// Place in [`SKIN_TONES`].
     pub skin: u8,
     pub parts: [Choice; PARTS],
@@ -234,6 +240,16 @@ impl Default for Look {
 }
 
 impl Look {
+    /// Which of the faces is drawn.
+    pub fn features(&self) -> usize {
+        usize::from(self.face + self.skin) % FACES.len()
+    }
+
+    pub fn set_features(&mut self, to: usize) {
+        let first = usize::from(self.skin) % FACES.len();
+        self.face = ((to + FACES.len() - first) % FACES.len()) as u8;
+    }
+
     pub fn part(&self, part: Part) -> Choice {
         self.parts[part as usize]
     }
@@ -250,6 +266,7 @@ impl Look {
         self.body.build = self.body.build.min(last);
         self.body.shape = self.body.shape.min(last);
         self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
+        self.face %= FACES.len() as u8;
         for part in Part::ALL {
             let choice = self.part_mut(part);
             if usize::from(choice.style) >= part.styles().len() {
@@ -263,6 +280,15 @@ impl Look {
                     *dye = Dye(0);
                 }
             }
+        }
+        self
+    }
+
+    /// The same look with every style replaced by the one that it is drawn as.
+    pub fn drawn(mut self) -> Self {
+        for part in Part::ALL {
+            let choice = self.part_mut(part);
+            choice.style = part.styles()[usize::from(choice.style)].like;
         }
         self
     }
@@ -322,6 +348,7 @@ impl Look {
             out.part_mut(Part::Face).dyes = [hair; 3];
         }
         out.skin = roll(SKIN_TONES.len());
+        out.face = roll(FACES.len());
         out.body = Body {
             height: 3 + roll(10),
             build: 2 + roll(11),
@@ -337,6 +364,7 @@ impl Look {
 #[serde(default)]
 struct Text {
     body: Body,
+    features: u8,
     skin: u8,
     hair: Named,
     headwear: Named,
@@ -399,6 +427,7 @@ impl From<Text> for Look {
         }
         Self {
             body: text.body,
+            face: text.features,
             skin: text.skin,
             parts,
         }
@@ -421,6 +450,7 @@ impl From<Look> for Text {
         };
         Self {
             body: look.body,
+            features: look.face,
             skin: look.skin,
             hair: named(Part::Hair),
             headwear: named(Part::Headwear),

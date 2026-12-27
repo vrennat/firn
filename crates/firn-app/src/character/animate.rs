@@ -37,12 +37,14 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::clear::{self, Thick};
 use super::cloth::Cloth;
+use super::draw::{Fitting, Shown};
 use super::fall::Strap;
 use super::flight::Flight;
-use super::hair::Hair;
+use super::hair::{Drape, Hair};
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
-use super::look::{Body, Look};
+use super::look::{Look, Part};
+use super::people;
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 use super::slide;
@@ -77,6 +79,9 @@ pub struct Animator {
     tuning: CharacterTuning,
     skeleton: Skeleton,
     look: Look,
+    pub(crate) requested: Look,
+    pub(crate) fitting: Fitting,
+    requested_skis: SkiPreset,
     /// The wind of the run.
     pub air: Air,
     /// How far the view is from a camera on the skier, 0 to 1. The hands are then
@@ -130,6 +135,8 @@ pub struct Animator {
     pole_axes: [Option<DVec3>; 2],
     cloth: Cloth,
     hair: Hair,
+    /// How the hair was made to lie on the jacket.
+    drape: Option<Drape>,
     flight: Flight,
     /// How each hand is turned against its forearm.
     wrists: [DQuat; 2],
@@ -149,16 +156,19 @@ pub struct Animator {
 
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
-        let skeleton = Skeleton::new(tuning.ski_half_length);
+        let skeleton = Self::fitted(&Look::default(), SkiPreset::AllMountain);
         let default_hand_l = DVec3::new(0.39, -0.289, 0.378);
         let default_hand_r = DVec3::new(-0.39, -0.289, 0.378);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
             tuning: tuning.clone(),
-            cloth: Cloth::new(&Look::default(), &skeleton),
+            cloth: Cloth::new(&Look::default().drawn()),
             skeleton,
             look: Look::default(),
+            requested: Look::default(),
+            fitting: Fitting::default(),
+            requested_skis: SkiPreset::AllMountain,
             air: Air::default(),
             worn: 0.,
             skis: SkiPreset::AllMountain,
@@ -201,6 +211,7 @@ impl Animator {
             pole_plants: [Plant::default(); 2],
             pole_axes: [None; 2],
             hair: Hair::default(),
+            drape: people::draped(&Look::default()),
             flight: Flight::default(),
             wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
             held: [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2],
@@ -225,14 +236,40 @@ impl Animator {
         self.skis
     }
 
-    /// Dresses the skier. Movement goes on where it was.
-    pub fn wear(&mut self, look: &Look) {
-        self.fit(look.body);
-        let styles = |look: &Look| look.parts.map(|part| part.style);
-        if styles(&self.look) != styles(look) {
-            self.cloth = Cloth::new(look, &self.skeleton);
+    pub(crate) fn shown(&self, pose: SkinPose, fade: f32, on_plinth: bool) -> Shown {
+        Shown {
+            pose,
+            look: self.requested,
+            skis: self.requested_skis,
+            posed: super::people::Shape::new(&self.look, self.skis),
+            fade,
+            on_plinth,
         }
-        self.look = *look;
+    }
+
+    fn wear(&mut self, look: Look, skis: SkiPreset) {
+        let before = std::mem::replace(&mut self.look, look);
+        let resized = before.body != look.body;
+        if resized {
+            self.initialized = false;
+            self.hair = Hair::default();
+        }
+        if resized || self.skis != skis {
+            self.skis = skis;
+            self.skeleton = Self::fitted(&look, skis);
+        }
+        let another = |&p: &Part| before.part(p).style != look.part(p).style;
+        // Fit the skirt once, even if both body and jacket changed. A new
+        // pair of gloves changes the sleeves but not what hangs in the wind.
+        let cut = [Part::Jacket, Part::Trousers, Part::Pack];
+        if resized || cut.iter().any(another) {
+            self.cloth.fit(&look.sanitized().drawn());
+        } else if another(&Part::Scarf) {
+            self.cloth.tie(&look.sanitized().drawn());
+        }
+        if resized || people::DRAPED.iter().any(another) {
+            self.drape = people::draped(&look);
+        }
     }
 
     /// Leaves out what of the clothes is not seen from afar.
@@ -241,18 +278,16 @@ impl Animator {
     }
 
     /// Gives the skier another body.
-    pub fn fit(&mut self, body: Body) {
-        if self.look.body != body {
-            self.look.body = body;
-            self.hair = Hair::default();
-            self.fit_skeleton();
-            self.cloth = Cloth::new(&self.look, &self.skeleton);
-        }
+    #[cfg(test)]
+    pub fn fit(&mut self, body: super::look::Body) {
+        self.requested.body = body;
+        self.wear(self.requested, self.skis);
     }
 
-    fn fit_skeleton(&mut self) {
-        let ski = SkiShape::preset(self.skis);
-        self.skeleton = Skeleton::fitted([ski.tail(), ski.tip()], self.look.body);
+    /// The bones that the mesh is made on.
+    fn fitted(look: &Look, skis: SkiPreset) -> Skeleton {
+        let ski = SkiShape::preset(skis);
+        Skeleton::fitted([ski.tail(), ski.tip()], look.body)
     }
 
     /// A snapshot names no preset, but every preset has a length of its own.
@@ -260,12 +295,11 @@ impl Animator {
         let nodes = &snapshot.skis[0].nodes;
         let length = nodes[SKI_NODES - 1].s - nodes[0].s;
         let same = |p: &SkiPreset| (SkiShape::preset(*p).length - length).abs() < 0.01;
-        if let Some(preset) = SkiPreset::ALL.into_iter().find(same)
-            && preset != self.skis
-        {
-            self.skis = preset;
-            self.fit_skeleton();
+        if let Some(preset) = SkiPreset::ALL.into_iter().find(same) {
+            self.requested_skis = preset;
         }
+        let (look, skis) = self.fitting.choose(self.requested, self.requested_skis);
+        self.wear(look, skis);
     }
 
     #[cfg(test)]
@@ -283,14 +317,30 @@ impl Animator {
     pub fn update(&mut self, snapshot: &Snapshot, view: &AnimView<'_>) -> SkinPose {
         self.notice_skis(snapshot);
         let scale = self.skeleton.scale;
-        if scale == 1. || snapshot.mode == SkierMode::Crashed {
+        if scale == 1. {
             return self.animate(snapshot, view);
         }
         // Another size of body keeps the angles of its joints: the hips move
         // up or down over the boots, which stay where the simulation has them.
         let mut own = snapshot.clone();
         let boots = (own.boots[0].p + own.boots[1].p) * 0.5;
-        let up = (own.pelvis.p - boots) * (scale - 1.);
+        // When lying down, scale about the snow under the body. Scaling
+        // about raised boots instead would bury a tall skier's shoulders.
+        let mut support = boots;
+        if own.mode == SkierMode::Crashed && own.rise < 0.72 {
+            let n = normal(view.ground, own.pelvis.p);
+            let low = [
+                RagdollBone::Pelvis,
+                RagdollBone::Chest,
+                RagdollBone::HandL,
+                RagdollBone::HandR,
+            ]
+            .map(|b| (own.ragdoll[b as usize].p - boots).dot(n))
+            .into_iter()
+            .fold(0., f64::min);
+            support += n * low * (1. - smoothstep(0.49, 0.72, own.rise));
+        }
+        let up = (own.pelvis.p - support) * (scale - 1.);
         own.pelvis.p += up;
         own.upper.p += up + (own.upper.p - snapshot.pelvis.p) * (scale - 1.);
         self.animate(&own, view)
@@ -302,7 +352,7 @@ impl Animator {
             .events
             .iter()
             .any(|e| matches!(e, SimEvent::Restart))
-            || (self.initialized && snapshot.tick < self.prev_tick);
+            || snapshot.tick < self.prev_tick;
 
         if self.prev_mode == SkierMode::Crashed && snapshot.mode != SkierMode::Crashed {
             // A pin restart teleports the boots. Start a fresh crouch there.
@@ -323,7 +373,9 @@ impl Animator {
             self.last_ragdoll = snapshot.ragdoll;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
-        } else if restarted {
+        }
+        // Another body may come with it.
+        if restarted {
             self.snow_cling = 0.;
             self.packed_snow = 0.;
             self.prev_vel = snapshot.velocity;
@@ -410,7 +462,19 @@ impl Animator {
         let skel = &self.skeleton;
         let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
         let wind = self.cloth.over_head();
-        (self.hair).solve(skel, &mut world, wind, -self.filtered_accel, dt);
+        if people::plaited(&self.look) {
+            let pack = self.look.part(Part::Pack).style != 0;
+            self.hair.plait(skel, &mut world, wind, dt, pack);
+        } else {
+            (self.hair).solve(
+                skel,
+                self.drape.as_ref(),
+                &mut world,
+                wind,
+                -self.filtered_accel,
+                dt,
+            );
+        }
 
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
         self.solve_skis(snapshot, &mut world, dt);
@@ -737,6 +801,11 @@ impl Animator {
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
         let lag_w = self.tuning.torso_lag_omega.max(2.0);
+        if self.spine.is_none() && speed == 0. {
+            // A skier already at rest has no bump to absorb.
+            self.torso_y_lag = DampedSpring1::new(lag_target_y);
+            self.head_y_lag = self.torso_y_lag;
+        }
         self.torso_y_lag.step(lag_target_y, lag_w, 1.04, dt);
         self.head_y_lag
             .step(self.torso_y_lag.pos, lag_w * 0.85, 1.05, dt);
@@ -830,14 +899,26 @@ impl Animator {
             self.ski_offset = physical.inverse().compose(skiing);
         }
         let fallen = rag[RagdollBone::Pelvis as usize];
-        // After getting up the last ragdoll pose is stationary, but the
-        // skier may already be travelling several metres per second.
-        let hips = if snapshot.mode == SkierMode::Crashed {
-            fallen.p
+        // Follow the fitted hips throughout the fall. Ease into a soft
+        // knee as the bindings seat, before the downhill leg runs out of
+        // reach. Let the skiing stance take over as the weight settles.
+        let mut pelvis_tf = blend_rigid(skiing, RigidTransform::new(physical.p, fallen.q), fall);
+        let loaded = if snapshot.mode == SkierMode::Crashed {
+            firn_sim::crash::Ragdoll::seating(snapshot.rise)
         } else {
-            physical.p
+            smoothstep(0.5, 1., fall)
         };
-        let pelvis_tf = blend_rigid(skiing, RigidTransform::new(hips, fallen.q), fall);
+        if loaded > 0. {
+            pelvis_tf.p += loaded
+                * pelvis_soft_drop(
+                    pelvis_tf.p,
+                    pelvis_tf.q,
+                    hip_local,
+                    boot_poses.map(|boot| boot.p),
+                    max_leg_len * 0.95,
+                    self.tuning.leg_soft_ratio,
+                );
+        }
         let pelvis_q = pelvis_tf.q;
         world[Bone::Pelvis.idx()] = pelvis_tf;
 
@@ -1009,7 +1090,7 @@ impl Animator {
                     .local_offset(Bone::ClavicleL, Bone::UpperArmL)
                     .y;
             let back = world[Bone::Spine3.idx()];
-            let target = chest.p - fallen.p + chest.q * DVec3::Y * 0.095;
+            let target = (chest.p - fallen.p + chest.q * DVec3::Y * 0.095) * scale;
             let actual = back.p - pelvis_tf.p + back.q * DVec3::Y * socket_y;
             let reach = (target - actual).clamp_length_max(0.105) * fall;
             for (i, b) in [Bone::Spine1, Bone::Spine2, Bone::Spine3]
@@ -1617,7 +1698,12 @@ impl Animator {
             // The next plant starts at the visible basket, even after a fall.
             self.pole_axes[side_idx] = Some(pole_dir);
             self.held[side_idx] = (lower.conjugate() * pole_dir).normalize_or(DVec3::NEG_Z);
-            let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
+            // Keep the bend beside the thigh as the wrist turns.
+            let pole_fwd = if self.look.part(Part::Poles).style == super::people::RACE_POLE {
+                pole_dir.cross(spine3_tf.q * DVec3::X)
+            } else {
+                hand_tf.q * DVec3::Z
+            };
             let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
             // Where the wrist gives up the fingers follow the pole, the grip rolls in them.
@@ -1678,6 +1764,9 @@ impl Animator {
         dt: f64,
     ) {
         let shape = SkiShape::preset(self.skis);
+        // While the mesh of other skis is being made, the bend of those says nothing
+        // about the ones on the feet.
+        let others = self.requested_skis != self.skis;
         // After a hard landing the tips beat faster than frames can show, and flicker.
         let share = 1.0 - (-dt / SKI_BEND_SECS).exp();
         for (drawn, ski) in self.bends.iter_mut().zip(&snapshot.skis) {
@@ -1703,7 +1792,9 @@ impl Animator {
             // profile is already in the mesh. Crash skis are rigid.
             let mut bend = self.bends[side_idx];
             for node in &mut bend {
-                if snapshot.mode == SkierMode::Crashed {
+                if others {
+                    (node.height, node.twist) = (0., 0.);
+                } else if snapshot.mode == SkierMode::Crashed {
                     node.height = 0.;
                 } else {
                     node.height -= shape.base(node.s);

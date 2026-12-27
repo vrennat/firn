@@ -382,6 +382,12 @@ impl Ragdoll {
             let ski = &mut out.skis[side];
             ski.pose = self.bodies[SKI + side].pose;
             ski.attached = self.attached[side];
+            if let Some(rise) = &self.rise
+                && out.rise > rise::BACK
+            {
+                ski.pose = rise.stance(side, ski.pose, out.rise);
+                out.boots[side] = Pose::new(ski.pose.point(ANKLE), ski.pose.q);
+            }
             for (k, node) in ski.nodes.iter_mut().enumerate() {
                 node.s = (k as f64 - 8.) * 0.11;
                 node.height = rocker(node.s);

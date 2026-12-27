@@ -9,10 +9,13 @@
 //! Fingers and thumb hang from a bone of their own that turns with the pole, because a
 //! wrist cannot follow it everywhere.
 
-use super::skeleton::{Bone, Skeleton, dquat_to_quat};
-use super::wear::Detail;
-use super::wear::material::Slot;
-use crate::mesh::{EDGE_RANGE, SkinMesh, SkinVertex};
+use super::body::{Hold, SIDES};
+use super::field::{blend, limb, mix, step};
+use super::material::Slot;
+use super::sew::{Corner, Piece};
+use super::{Detail, Wearer};
+use crate::character::skeleton::{Bone, Skeleton, dquat_to_quat};
+use crate::mesh::EDGE_RANGE;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -57,27 +60,6 @@ struct Shape {
     palm: Vec<Cone>,
     fingers: Vec<Finger>,
     thumb: Vec<(Vec3, f32)>,
-}
-
-fn step(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-/// The nearer of two shapes with a fillet of about `k` between them.
-fn blend(a: f32, b: f32, k: f32) -> f32 {
-    let h = (k - (a - b).abs()).max(0.) / k;
-    a.min(b) - h * h * k * 0.25
-}
-
-fn cone(p: Vec3, (a, b, ra, rb): Cone) -> f32 {
-    let along = b - a;
-    let t = ((p - a).dot(along) / along.length_squared()).clamp(0., 1.);
-    (p - a - along * t).length() - mix(ra, rb, t)
 }
 
 /// A smooth line through points with a radius each, `n` pieces between two of them.
@@ -210,7 +192,9 @@ impl Shape {
     }
 
     fn palm(&self, p: Vec3) -> f32 {
-        (self.palm.iter()).fold(f32::MAX, |d, &c| blend(d.min(1.), cone(p, c), 0.012))
+        (self.palm.iter()).fold(f32::MAX, |d, &(a, b, ra, rb)| {
+            blend(d.min(1.), limb(p, a, b, ra, rb), 0.012)
+        })
     }
 
     fn finger(&self, f: &Finger, p: Vec3) -> f32 {
@@ -235,7 +219,7 @@ impl Shape {
     fn at(&self, p: Vec3) -> f32 {
         let palm = self.palm(p);
         let thumb = (self.thumb.windows(2)).fold(1., |d: f32, w| {
-            blend(d, cone(p, (w[0].0, w[1].0, w[0].1, w[1].1)), 0.004)
+            blend(d, limb(p, w[0].0, w[1].0, w[0].1, w[1].1), 0.004)
         });
         let hand = blend(palm, thumb, mix(0.0015, 0.015, step(-0.066, -0.030, p.y)));
         let fingers = (self.fingers.iter()).fold(1., |d: f32, f| {
@@ -379,10 +363,10 @@ impl Net {
 
 /// Makes the hands of one skier.
 pub struct Hands<'a> {
-    pub skeleton: &'a Skeleton,
+    skeleton: &'a Skeleton,
     /// Size of the hands against those of the 1.80 m skier.
-    pub size: f32,
-    pub detail: Detail,
+    size: f32,
+    detail: Detail,
 }
 
 /// Angle of a column of a finger: closer together on its back than on the grip.
@@ -420,7 +404,15 @@ const BONES: [[Bone; 3]; 2] = [
     [Bone::ForearmR, Bone::HandR, Bone::FistR],
 ];
 
-impl Hands<'_> {
+impl<'a> Hands<'a> {
+    pub fn of(w: &Wearer<'a>) -> Self {
+        Self {
+            skeleton: w.skeleton,
+            size: w.form.small,
+            detail: w.detail,
+        }
+    }
+
     /// Rows or columns at this level of detail.
     fn n(&self, close: usize) -> usize {
         match self.detail {
@@ -431,21 +423,15 @@ impl Hands<'_> {
         }
     }
 
-    /// Whether seams, straps and rims are worth making.
-    fn small(&self) -> bool {
-        matches!(self.detail, Detail::Close | Detail::Near)
-    }
-
     /// Adds a net of the left hand to both sides. `slot(row, col)` tells what each face
     /// is made of, `None` leaves it out.
     fn add(
         &self,
-        mesh: &mut SkinMesh,
+        piece: &mut Piece,
         net: &Net,
         on: On,
         slot: impl Fn(usize, usize) -> Option<Slot>,
     ) {
-        let unit = |v: f32| (v.clamp(-1., 1.) * 32767.).round() as i16;
         for (side, bones) in BONES.into_iter().enumerate() {
             let (origin, turn, bones) = match on {
                 On::Hand => {
@@ -461,8 +447,8 @@ impl Hands<'_> {
                     (origin, turn, [pole; 3])
                 }
             };
-            let out = Vec3::new([1., -1.][side], 1., 1.);
-            // Places in the mesh of each point, one for each stuff that meets there.
+            let out = Vec3::new(SIDES[side], 1., 1.);
+            // Places in the piece of each point, one for each stuff that meets there.
             let mut made: Vec<Vec<(u8, u32)>> = vec![vec![]; net.spots.len()];
             for r in 0..net.rows() - 1 {
                 for c in 0..net.cols - 1 {
@@ -476,49 +462,39 @@ impl Hands<'_> {
                         if let Some(&(_, id)) = made[i].iter().find(|m| m.0 == slot as u8) {
                             return id;
                         }
-                        let id = mesh.vertices.len() as u32;
-                        made[i].push((slot as u8, id));
                         let s = &net.spots[i];
-                        let n = turn * (s.n * out);
-                        let sum: f32 = s.hold.iter().sum();
-                        let mut weights = s.hold.map(|h| (h / sum * 255.).round() as u8);
-                        weights[1] = 255 - weights[0] - weights[2];
-                        mesh.vertices.push(SkinVertex {
-                            position: (origin + turn * (s.p * out * self.size)).to_array(),
-                            normal: [unit(n.x), unit(n.y), unit(n.z), unit(s.open)],
-                            cloth: s.cloth.to_array(),
-                            edge: [
-                                unit(s.second / EDGE_RANGE),
-                                unit(s.trim / EDGE_RANGE),
-                                unit(s.seam / EDGE_RANGE),
-                                unit(s.crease),
-                            ],
-                            slot: [slot as u8, (s.snow * 255.) as u8, 0, 0],
-                            joints: [bones[1] as u8, bones[0] as u8, bones[2] as u8, 0],
-                            weights: [weights[1], weights[0], weights[2], 0],
+                        let id = piece.push(Corner {
+                            p: origin + turn * (s.p * out * self.size),
+                            n: turn * (s.n * out),
+                            cloth: s.cloth,
+                            second: s.second,
+                            trim: s.trim,
+                            seam: s.seam,
+                            loose: s.crease,
+                            open: s.open,
+                            snow: s.snow,
+                            slot,
+                            hold: Hold::of(&std::array::from_fn::<_, 3, _>(|k| {
+                                (bones[k], s.hold[k])
+                            })),
                         });
+                        made[i].push((slot as u8, id));
                         id
                     });
                     let at = |i: usize| net.spots[i].p;
                     // Quads bend along their shorter diagonal.
                     let short =
                         at(q[0]).distance_squared(at(q[2])) <= at(q[1]).distance_squared(at(q[3]));
-                    let mut faces = if short {
-                        [a, b, c, a, c, d]
+                    let faces = if short {
+                        [[a, b, c], [a, c, d]]
                     } else {
-                        [a, b, d, b, c, d]
+                        [[a, b, d], [b, c, d]]
                     };
-                    if side == 1 {
-                        faces.swap(1, 2);
-                        faces.swap(4, 5);
-                    }
-                    for face in faces.as_chunks::<3>().0 {
-                        // Closed ends have faces without an area.
-                        let p = [0, 1, 2].map(|k| mesh.vertices[face[k] as usize].position);
-                        if p[0] != p[1] && p[1] != p[2] && p[2] != p[0] {
-                            mesh.indices.extend_from_slice(face);
-                        }
-                    }
+                    // Closed ends have faces without an area.
+                    piece.tris.extend(faces.into_iter().filter(|face| {
+                        let [a, b, c] = face.map(|i| piece.corners[i as usize].p);
+                        a != b && b != c && c != a
+                    }));
                 }
             }
         }
@@ -580,7 +556,8 @@ impl Hands<'_> {
     }
 
     /// Both gloves. `sleeve` is the radius of the sleeve, m, at a distance up the arm.
-    pub fn gloves(&self, mesh: &mut SkinMesh, cut: &Cut, sleeve: impl Fn(f32) -> f32) {
+    pub fn gloves(&self, cut: &Cut, sleeve: impl Fn(f32) -> f32) -> Piece {
+        let mut piece = Piece::default();
         // From far off nobody can count the fingers.
         let mitten = cut.mitten || self.detail == Detail::Far;
         let hand = Shape::new(mitten);
@@ -607,7 +584,8 @@ impl Hands<'_> {
                 |mut s, a, along| {
                     let f = fist(s.p);
                     s.hold = [0., 1. - f, f];
-                    s.seam = (a.abs() - corner) * 0.0135;
+                    // The stitches run on the back.
+                    s.seam = (corner - a.abs()) * 0.0135;
                     s.crease = 0.10 + 0.25 * step(0.012, 0., (along - whole * 0.44).abs());
                     s.cloth.x += i as f32 * 0.11;
                     if cut.guard {
@@ -622,7 +600,7 @@ impl Hands<'_> {
                 let q = net.spots[r * net.cols + c].p.truncate() - SHAFT;
                 q.length() < GRIP + 0.0035
             };
-            self.add(mesh, &net, On::Hand, |r, c| {
+            self.add(&mut piece, &net, On::Hand, |r, c| {
                 // The grip hides what lies on it.
                 if inner(r, c) && inner(r + 1, c) && inner(r, c + 1) && inner(r + 1, c + 1) {
                     return None;
@@ -651,7 +629,7 @@ impl Hands<'_> {
                 s
             },
         );
-        self.add(mesh, &thumb, On::Hand, |_, _| Some(Slot::Palm));
+        self.add(&mut piece, &thumb, On::Hand, |_, _| Some(Slot::Palm));
 
         // Palm and back of the hand.
         let (rows, cols) = (self.n(10), self.n(24).next_multiple_of(8));
@@ -685,20 +663,28 @@ impl Hands<'_> {
                 net.spots.push(s);
             }
         }
-        self.add(mesh, &net, On::Hand, |_, c| {
+        self.add(&mut piece, &net, On::Hand, |_, c| {
             let back = c >= cols / 8 && c < cols / 2;
             Some(if back { Slot::Gloves } else { Slot::Palm })
         });
-        self.cuff(mesh, cut, &hand, sleeve);
+        self.cuff(&mut piece, cut, &hand, &net.spots[..=cols], sleeve);
+        piece
     }
 
-    fn cuff(&self, mesh: &mut SkinMesh, cut: &Cut, hand: &Shape, sleeve: impl Fn(f32) -> f32) {
-        let cols = self.n(24);
+    fn cuff(
+        &self,
+        piece: &mut Piece,
+        cut: &Cut,
+        hand: &Shape,
+        wrist: &[Spot],
+        sleeve: impl Fn(f32) -> f32,
+    ) {
+        let cols = wrist.len() - 1;
         // Up the arm from the wrist, how far it is on its way from the hand to the size of
         // the sleeve, and out from there.
         let end = cut.cuff;
         let on = |t: f32| mix(0.026, end, t);
-        let mut rows = vec![(0.0020, 0., -0.0010), (0.0034, 0., 0.0024)];
+        let mut rows = vec![(0.0095, 0., 0.0024)];
         if self.detail == Detail::Close {
             rows.extend([
                 (0.012, 0., 0.0032),
@@ -713,7 +699,7 @@ impl Hands<'_> {
             rows.extend([(0.022, 0.12, 0.0008), (on(0.35), 0.78, 0.0044)]);
         }
         rows.push((end - 0.003, 1., 0.0010));
-        if self.small() {
+        if self.detail.small() {
             // The rim turns in.
             rows.extend([(end, 1., -0.0008), (end - 0.001, 1., -0.0040)]);
         }
@@ -724,6 +710,15 @@ impl Hands<'_> {
             spots: vec![],
             cols: cols + 1,
         };
+        // The leather and cuff share their last row, including the way
+        // it bends. We go up the arm now, so go round it the other way.
+        for spot in wrist.iter().rev() {
+            let mut s = Spot::new(spot.p, spot.n);
+            s.hold = spot.hold;
+            s.cloth = spot.cloth;
+            s.seam = 0.;
+            net.spots.push(s);
+        }
         for &(y, wide, out) in &rows {
             let arm = if cut.over {
                 sleeve(y) / self.size + 0.0060
@@ -731,7 +726,7 @@ impl Hands<'_> {
                 sleeve(y) / self.size - 0.0085
             };
             for c in 0..=cols {
-                let a = -TAU * (c as f32 / cols as f32 - 0.375);
+                let a = TAU * (0.625 - c as f32 / cols as f32);
                 let tight = hand.ring(y.min(0.03), a);
                 let loose = Vec3::new(a.cos() * 0.96, 0., a.sin() * 1.03) * arm;
                 let p = tight.with_y(0.).lerp(loose, wide);
@@ -752,11 +747,12 @@ impl Hands<'_> {
                 net.spots.push(s);
             }
         }
-        self.add(mesh, &net.shade(true), On::Hand, |_, _| Some(Slot::Gloves));
+        self.add(piece, &net.shade(true), On::Hand, |_, _| Some(Slot::Gloves));
     }
 
     /// Grips in the hands, with straps round the wrists.
-    pub fn grips(&self, mesh: &mut SkinMesh, strap: bool) {
+    pub fn grips(&self, strap: bool) -> Piece {
+        let mut piece = Piece::default();
         let cols = self.n(16);
         // Along the pole from the middle of the grip, and the radius there.
         let mut rows = vec![(-0.0748, 0.0002), (-0.0738, 0.0090), (-0.0690, 0.0162)];
@@ -764,7 +760,7 @@ impl Hands<'_> {
             rows.extend([(-0.0640, 0.0174), (-0.0585, 0.0172)]);
         }
         rows.extend([(-0.0480, 0.0154), (0.0480, 0.0146)]);
-        if self.small() {
+        if self.detail.small() {
             rows.push((0.0560, 0.0150));
         }
         rows.extend([(0.0600, 0.0135), (0.0630, 0.0070)]);
@@ -789,15 +785,16 @@ impl Hands<'_> {
         for s in &mut net.spots {
             s.open = 0.25 + 0.75 * (hand.at(s.p + s.n * 0.012) / 0.012).clamp(0., 1.);
         }
-        self.add(mesh, &net, On::Pole, |_, _| Some(Slot::PoleGrip));
-        if strap && self.small() {
-            self.strap(mesh, &hand);
+        self.add(&mut piece, &net, On::Pole, |_, _| Some(Slot::PoleGrip));
+        if strap && self.detail.small() {
+            self.strap(&mut piece, &hand);
         }
+        piece
     }
 
     /// A strap out of the head of the grip, over the back of the hand, round under the
     /// wrist and up the palm.
-    fn strap(&self, mesh: &mut SkinMesh, hand: &Shape) {
+    fn strap(&self, piece: &mut Piece, hand: &Shape) {
         let path = [
             Vec3::new(0.000, -0.0640, 0.0805),
             Vec3::new(0.004, -0.0510, 0.0785),
@@ -817,7 +814,7 @@ impl Hands<'_> {
         let n = if self.detail == Detail::Close { 3 } else { 1 };
         let path = smooth(path.map(|p| (p, 0.)), n);
         // Fewer places follow the hand less closely.
-        let spare = [0.0022, 0.0010][usize::from(self.detail == Detail::Close)];
+        let spare = [0.0016, 0.0006][usize::from(self.detail == Detail::Close)];
         let mut net = Net {
             spots: vec![],
             cols: 4,
@@ -834,16 +831,16 @@ impl Hands<'_> {
             let side = ahead.cross(out).normalize_or(Vec3::Z);
             let wide = mix(0.012, 0.019, lies);
             for (across, high) in [
-                (-1., -0.0008),
+                (-1., -0.0038),
                 (-0.97, 0.0013),
                 (0.97, 0.0013),
-                (1., -0.0008),
+                (1., -0.0038),
             ] {
                 let from = p + side * across * wide * 0.5;
                 let mut on = from;
                 for _ in 0..4 {
                     // Over the wrist there is the cuff.
-                    let gap = spare + 0.0027 * step(-0.004, 0.003, on.y);
+                    let gap = spare + 0.0028 * step(0.006, 0.011, on.y);
                     on -= hand.slope(on, 0.0040) * (hand.at(on) - gap);
                 }
                 let q = from.lerp(on, lies) + out * high;
@@ -852,13 +849,13 @@ impl Hands<'_> {
                 s.seam = (1. - across.abs()) * wide * 0.5 + 0.0012;
                 s.second = 0.1;
                 // It turns with the glove under it, and its ends with the grip.
-                let [arm, wrist, f] = hold(p);
+                let [arm, wrist, f] = hold(q);
                 s.hold = [arm * lies, wrist * lies, mix(1., f, lies)];
                 s.snow = 0.5;
                 net.spots.push(s);
             }
         }
-        self.add(mesh, &net, On::Hand, |_, _| Some(Slot::PoleGrip));
+        self.add(piece, &net, On::Hand, |_, _| Some(Slot::PoleGrip));
     }
 }
 
@@ -884,16 +881,9 @@ mod tests {
                     mitten,
                     guard: true,
                 };
-                let mut mesh = SkinMesh::default();
-                hands.gloves(&mut mesh, &cut, |_| 0.05);
-                let left = mesh.vertices.iter().map(|v| {
-                    let p = turn * (Vec3::from_array(v.position) - wrist);
-                    (
-                        p,
-                        turn * Vec3::from_slice(&v.normal.map(|n| f32::from(n) / 32767.)),
-                    )
-                });
-                let points: Vec<_> = left.collect();
+                let piece = hands.gloves(&cut, |_| 0.05);
+                let back = |c: &Corner| (turn * (c.p - wrist), turn * c.n);
+                let points: Vec<_> = piece.corners.iter().map(back).collect();
                 let fist = points.iter().filter(|(p, _)| p.x > -0.07 && p.y < -0.04);
                 let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
                 for &(p, _) in fist {
@@ -906,19 +896,14 @@ mod tests {
                 assert!((0.085..0.125).contains(&size.z), "{detail:?}: {size}");
                 assert!((0.06..0.11).contains(&size.x), "{detail:?}: {size}");
                 // Faces look the way their normals do.
-                let wrong = (mesh.indices.as_chunks::<3>().0.iter())
+                let wrong = (piece.tris.iter())
                     .filter(|f| f.iter().all(|&i| points[i as usize].0.x > -0.07))
                     .filter(|f| {
-                        let [a, b, c] = [f[0], f[1], f[2]].map(|i| points[i as usize]);
+                        let [a, b, c] = f.map(|i| points[i as usize]);
                         (b.0 - a.0).cross(c.0 - a.0).dot(a.1 + b.1 + c.1) < 0.
                     })
                     .count();
-                assert!(
-                    wrong * 50 < mesh.indices.len() / 3,
-                    "{detail:?}: {wrong} turned"
-                );
-                let sums = |v: &SkinVertex| v.weights.iter().map(|&w| u32::from(w)).sum::<u32>();
-                assert!(mesh.vertices.iter().all(|v| sums(v) == 255));
+                assert!(wrong * 50 < piece.tris.len(), "{detail:?}: {wrong} turned");
             }
         }
     }

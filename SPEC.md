@@ -919,8 +919,8 @@ Built in code from a look, which is data (`character/look`): a body (height,
 build, hips to shoulders), a skin tone, and for each of twelve parts a style, a
 pattern and up to three colours. The parts are hair, headwear, eyewear, face,
 jacket, trousers, gloves, boots, backpack, scarf, skis and poles. Each part has
-a module of its own under `character/wear`. A new style is one entry in the
-`STYLES` list of its part. Wardrobe proportions are for drawing only. Equipped mass is
+a module of its own under `character/people`, with the list of its styles. A new
+style is one more entry at the end of that list. Wardrobe proportions are for drawing only. Equipped mass is
 chosen separately in Gameplay. Boots and skis keep their real size.
 
 - Up to four bone weights per vertex, blended as dual quaternions so that

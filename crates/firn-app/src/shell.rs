@@ -125,6 +125,9 @@ impl Game {
         surface.configure(&gpu.device, &cfg);
         let mut renderer = Renderer::new(&gpu, cfg.format);
         renderer.in_play();
+        renderer
+            .skiers
+            .start(&gpu, &user_settings.look, user_settings.ski);
         // The size of the picture goes by what the graphics chip needs for it.
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -480,6 +483,7 @@ impl Game {
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
+            net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
             net.follow(&mut self.session.ride, true);
@@ -599,7 +603,7 @@ impl Game {
             let (distance, aperture) = self.session.focus();
             self.renderer.set_dof(distance, aperture);
             self.renderer.wear(&self.session.settings.look);
-            self.renderer.model = self.session.model();
+            self.renderer.model = self.session.model(self.renderer.skiers.fitting(0));
             self.renderer.stand(&self.session.race.poles.all);
             let leg = self.session.expedition.as_ref();
             let leg = leg.filter(|e| e.phase == crate::game::expedition::Phase::Riding);
@@ -616,6 +620,10 @@ impl Game {
                 override_marks,
                 replay_tiles,
             );
+            if let Some(room) = &mut self.session.wardrobe {
+                room.worn = self.renderer.skiers.worn();
+                room.gave_up = self.renderer.skiers.gave_up();
+            }
             let marks = self.session.ride.take_replay_marks();
             if self.session.screen == Screen::Skiing {
                 self.session.record_live_marks(&marks);
@@ -1295,7 +1303,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let snap = session.last_snapshot.clone();
         let view = session.view();
         renderer.wear(&session.settings.look);
-        renderer.model = session.model();
+        renderer.model = session.model(renderer.skiers.fitting(0));
         if matches!(session.screen, Screen::Loading { .. } | Screen::Places) {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
@@ -1317,6 +1325,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             gpu.queue.submit([enc.finish()]);
         } else {
             renderer.draw(&gpu, &target, size, &mut session.ride, &snap, view);
+            if let Some(room) = &mut session.wardrobe {
+                room.worn = renderer.skiers.worn();
+            }
         }
         ui.draw_headless(&gpu, &target, size, pixels_per_point, session, device);
         gpu.device.poll(PollType::wait_indefinitely()).unwrap();

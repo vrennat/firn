@@ -9,6 +9,7 @@ mod logged;
 mod models;
 mod park;
 mod partner;
+mod people;
 mod rails;
 mod robot;
 mod skier;
@@ -154,6 +155,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "trick" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return tricks::run(out, &gpu, &texture, renderer);
+    }
+    if name == "people" {
+        return people::run(out, &gpu, renderer);
     }
     if name == "cloth" {
         return cloth::run(out, &gpu, &texture, renderer);
@@ -326,7 +330,8 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     let target = texture.create_view(&Default::default());
     renderer.freeze(&gpu);
-    skier::crowd(&mut renderer, view, &*ride.hill);
+    let mut them = Vec::new();
+    skier::crowd(&mut them, &mut renderer, view, &*ride.hill, &s);
     renderer.timer = crate::timing::Timer::new(&gpu.device);
     renderer.draw(&gpu, &target, size, &mut ride, &s, view);
     let cold = read_pixels(&gpu, &texture, extent);
@@ -399,7 +404,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                 Default::default(),
                 Default::default(),
             );
-            skier::crowd(&mut renderer, view, &*ride.hill);
+            skier::crowd(&mut them, &mut renderer, view, &*ride.hill, &s);
             renderer.draw(&gpu, &target, size, &mut ride, &s, view);
             gpu.device.poll(PollType::wait_indefinitely()).unwrap();
             if let Some(mut timer) = renderer.timer.take() {

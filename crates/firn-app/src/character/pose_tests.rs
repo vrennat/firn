@@ -1,7 +1,8 @@
-use super::{AnimView, Animator, Bone, CharacterTuning};
+use super::{AnimView, Animator, Bone, CharacterTuning, Look, skeleton::Skeleton};
 use firn_sim::{
     math::{PI, Pcg32, Pose},
-    snapshot::{RagdollBone, SkierMode, Snapshot},
+    ski::{SkiPreset, SkiShape},
+    snapshot::{RagdollBone, SimEvent, SkierMode, Snapshot},
 };
 use glam::{DQuat, DVec3};
 
@@ -625,5 +626,63 @@ fn a_pole_push_recovers_without_whipping_the_basket_past_the_skier() {
             }
         }
         previous = Some(tips);
+    }
+}
+
+/// The mesh is made for the body and the skis that a new player gets.
+#[test]
+fn the_first_skier_has_the_bones_of_the_first_mesh() {
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.update(&on_snow(0.), &flat());
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let made = Skeleton::fitted([ski.tail(), ski.tip()], Look::default().body);
+    for (bone, (has, made)) in Bone::ALL
+        .into_iter()
+        .zip(anim.skeleton().bind.iter().zip(&made.bind))
+    {
+        assert!(
+            has.p.distance(made.p) < 1e-9,
+            "{bone:?}: {} for {}",
+            has.p,
+            made.p
+        );
+    }
+}
+
+/// Snow and pole plants of the run before stay behind, also when the body changes with it.
+#[test]
+fn a_restart_in_another_body_starts_afresh() {
+    for back in [false, true] {
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut s = on_snow(0.);
+        s.tick = 500;
+        s.mode = SkierMode::Crashed;
+        s.events.push(SimEvent::Crash { energy: 12000. });
+        anim.update(&s, &flat());
+        s.mode = SkierMode::Skiing;
+        for i in 0..40 {
+            s.tick += 16;
+            s.events = match i {
+                20 => vec![SimEvent::EdgeChange { right: true }],
+                _ => vec![],
+            };
+            let pose = anim.update(&s, &flat());
+            assert!(pose.packed_snow > 0.2);
+            if anim.diagnostics().pole_planted[1] {
+                break;
+            }
+        }
+        assert!(anim.diagnostics().pole_planted[1]);
+        anim.requested.body.height = 2;
+        s.events.clear();
+        if back {
+            s.tick = 100;
+        } else {
+            s.tick += 16;
+            s.events.push(SimEvent::Restart);
+        }
+        let pose = anim.update(&s, &flat());
+        assert_eq!(pose.packed_snow, 0., "back in time: {back}");
+        assert_eq!(anim.diagnostics().pole_planted, [false; 2]);
     }
 }
