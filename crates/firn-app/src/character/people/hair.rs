@@ -10,11 +10,11 @@ use super::net::slope;
 use super::scalp::{MIDDLE, Scalp, around};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover, face, pack};
-use crate::character::hair::Drape;
+use crate::character::hair::{Drape, Rim};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::{Bone, Skeleton};
 use firn_sim::ski::{SkiPreset, SkiShape};
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
@@ -460,14 +460,29 @@ pub fn draped(look: &Look) -> Option<Drape> {
     let line = lies(&w)?;
     let head = w.skeleton.bind[Bone::Head.idx()].p.as_vec3();
     let root = line[0].y.min(LINKS[0].1);
-    Some([root, LINKS[1].1, LINKS[2].1, -228.].map(|y| {
+    let turns = [root, LINKS[1].1, LINKS[2].1, -228.].map(|y| {
         let next = line.iter().position(|p| p.y <= y);
         let next = next.unwrap_or(line.len() - 1).max(1);
         let [a, b] = [line[next - 1], line[next]];
         let on = a.lerp(b, ((a.y - y) / (a.y - b.y).max(1e-3)).clamp(0., 1.));
         let on = w.form.sized_head(head::at(Vec3::new(0., on.y, on.z))) - head;
         [on.y.into(), on.z.into()]
-    }))
+    });
+    let rim = w.coat().rim(w.form).map(|(p, thick, hold)| {
+        // As near as it is made, or as half of it is thick.
+        let from = (head - p).as_dvec3();
+        let on = turns.map(|[y, z]| DVec3::new(0., from.y + y, from.z + z));
+        let between = on.windows(2).map(|ab| ab[0].midpoint(ab[1]));
+        let near = between.chain(on).map(DVec3::length);
+        let half = if w.style(Part::Hair) == LONG {
+            0.018
+        } else {
+            0.010
+        };
+        let room = near.fold(f64::from(thick) + half, f64::min);
+        Rim { p, hold, room }
+    });
+    Some(Drape { turns, rim })
 }
 
 /// Whether two plaits hang on the bones of the hair.

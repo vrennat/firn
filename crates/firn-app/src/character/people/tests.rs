@@ -12,9 +12,10 @@ use firn_sim::{
     terrain::Terrain,
     test_hill::{Lane, TestHill},
 };
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 
 mod crowns;
+mod hoods;
 
 fn made(look: &Look, detail: Detail) -> SkinMesh {
     build(look, SkiPreset::AllMountain, detail, &mut Closet::default())

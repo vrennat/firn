@@ -1110,10 +1110,7 @@ impl Coat {
             |_| 0,
             &[10.],
             |p, n, _| {
-                let base = form.trunk_hold(p);
-                let swing = step(-0.09, -0.19, p.z) * 0.8;
-                let hood = Hold::one(Bone::Hood);
-                let mut c = Corner::new(p, n, Slot::Hood, base.mix(hood, swing));
+                let mut c = Corner::new(p, n, Slot::Hood, hood_hold(form, p));
                 let h = 0.03;
                 let own = (field(p + n * h).min(self.away(p + n * h) + 0.01) / h).clamp(0., 1.);
                 c.open = mix(0.35, 1., own);
@@ -1139,6 +1136,21 @@ impl Coat {
         } else {
             away
         }
+    }
+
+    /// The rolled rim of the hood behind the neck, if it has one and that is down: the
+    /// middle of the roll, how thick it is, and what holds it.
+    pub fn rim(&self, form: &Form) -> Option<(Vec3, f32, Hold)> {
+        let p = Vec3::new(0., 1.562, -0.142);
+        let thick = (0..60).map(|i| i as f32 * 0.001);
+        let thick = thick.take_while(|up| self.hood_away(p + Vec3::Y * up) < 0.);
+        (self.cut.hood).then(|| {
+            (
+                form.sized(p),
+                thick.last().unwrap_or(0.),
+                hood_hold(form, p),
+            )
+        })
     }
 
     fn hood_away(&self, p: Vec3) -> f32 {
@@ -1172,6 +1184,12 @@ impl Coat {
         };
         blend(d, rim, 0.02) * 0.85
     }
+}
+
+/// What moves the hood when it is down: the shoulders, and it swings behind them.
+fn hood_hold(form: &Form, p: Vec3) -> Hold {
+    let swing = step(-0.09, -0.19, p.z) * 0.8;
+    form.trunk_hold(p).mix(Hold::one(Bone::Hood), swing)
 }
 
 /// Middle of the hood when it is down.

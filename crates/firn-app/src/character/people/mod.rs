@@ -42,6 +42,7 @@ mod trousers;
 use super::look::{Body, Look, PARTS, Part};
 use super::skeleton::Skeleton;
 use body::Form;
+pub(super) use body::Hold;
 pub use closet::Closet;
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub use closet::build;
