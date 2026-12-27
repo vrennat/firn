@@ -104,7 +104,7 @@ pub struct Objects {
     batches: Vec<Batch>,
     batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
-    pipes: [RenderPipeline; 3],
+    pipes: [RenderPipeline; 4],
 }
 pub type Instance = [Vec4; 3];
 
@@ -218,7 +218,7 @@ impl Objects {
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
         );
         let pipes = std::array::from_fn(|i| {
-            let forward = i == 2;
+            let forward = i >= 2;
             let pl = stages(
                 d,
                 &[scene, if forward { &light.layout } else { &dummy }, &crowns],
@@ -230,7 +230,7 @@ impl Objects {
                 "prop",
                 Some((if forward { "painted" } else { "mask" }, HDR.into())),
                 &[Some(prop.clone()), Some(inst.clone())],
-                Some((CompareFunction::GreaterEqual, !forward)),
+                Some((CompareFunction::GreaterEqual, i != 2)),
                 if i == 0 { 1 } else { 4 },
                 None,
             )
@@ -467,6 +467,10 @@ impl Objects {
         self.rails.draw(p);
         self.gates.draw(p);
         self.scenery.draw(p, stage, map);
+        if stage == 2 {
+            p.set_pipeline(&self.pipes[3]);
+            self.scenery.draw(p, 3, map);
+        }
     }
 }
 
