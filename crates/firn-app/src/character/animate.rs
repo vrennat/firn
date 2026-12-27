@@ -338,7 +338,7 @@ impl Animator {
             .events
             .iter()
             .any(|e| matches!(e, SimEvent::Restart))
-            || (self.initialized && snapshot.tick < self.prev_tick);
+            || snapshot.tick < self.prev_tick;
 
         if self.prev_mode == SkierMode::Crashed && snapshot.mode != SkierMode::Crashed {
             // A pin restart teleports the boots. Start a fresh crouch there.
@@ -359,7 +359,9 @@ impl Animator {
             self.last_ragdoll = snapshot.ragdoll;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
-        } else if restarted {
+        }
+        // Another body may come with it.
+        if restarted {
             self.snow_cling = 0.;
             self.packed_snow = 0.;
             self.prev_vel = snapshot.velocity;
