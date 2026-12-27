@@ -52,6 +52,8 @@ pub enum Tab {
     Part(Part),
 }
 
+const BODY: [Row; 5] = [Row::Height, Row::Build, Row::Shape, Row::Face, Row::Skin];
+
 impl Tab {
     pub const COUNT: usize = PARTS + 2;
 
@@ -82,7 +84,7 @@ impl Tab {
                 .map(Row::Preset)
                 .chain([Row::Copy, Row::Paste])
                 .collect(),
-            Self::Body => vec![Row::Height, Row::Build, Row::Shape, Row::Face, Row::Skin],
+            Self::Body => BODY.to_vec(),
             Self::Part(part) => {
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
                 std::iter::once(Row::Style)
@@ -423,8 +425,7 @@ impl Wardrobe {
 
     /// Whether the face itself is being chosen.
     fn on_face(&self) -> bool {
-        let row = self.tab.rows().get(self.row).copied();
-        self.tab == Tab::Body && matches!(row, Some(Row::Face | Row::Skin))
+        self.tab == Tab::Body && matches!(BODY.get(self.row), Some(Row::Face | Row::Skin))
     }
 
     /// What the skier has on in the picture: nothing before a face that is being chosen.
