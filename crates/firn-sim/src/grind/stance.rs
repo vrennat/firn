@@ -165,8 +165,14 @@ impl Grind {
         let spins = t.rises * smoothstep(2.0, 6.0, fabs(self.turning.rate));
         let bend = (t.bend).map(|b| b * fmax(1.0 - t.erect * heels, 0.0) * (1.0 - spins));
 
-        // The feet keep their distance and stay level with each other.
-        let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half);
+        // The feet keep their distance and stay level with each other. One that hangs beside
+        // a wide top comes up over its edge.
+        let hangs = if self.mode == Mode::On {
+            t.over * (weight[1] - weight[0])
+        } else {
+            0.0
+        };
+        let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half) - f.up * hangs;
         let turning = (ahead * -self.turning.rate) * (2.0 * half);
         let drift = ankle_v[0] - ankle_v[1] - turning;
         let spread = (apart * 900.0 + drift * 50.0) * (0.25 * feet_mass);

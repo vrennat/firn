@@ -33,6 +33,8 @@ pub struct GrindTuning {
     pub close: f64,
     /// Share of the weight a foot with nothing under it may still take.
     pub lame: f64,
+    /// How far such a foot is lifted over the other, m.
+    pub over: f64,
     /// The legs in the air over a rail: like `up`.
     pub reaching: [f64; 2],
     /// Half the width of a leg, m, and how hard it can hit a rail before the
@@ -145,6 +147,7 @@ impl Default for GrindTuning {
             stance: [0.16, 0.08, 0.23],
             close: 0.16,
             lame: 0.2,
+            over: 0.08,
             reaching: [320.0, 34.0],
             shin: 0.08,
             trip: 6.0,

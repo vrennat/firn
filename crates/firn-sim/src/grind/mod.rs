@@ -731,13 +731,19 @@ impl Grind {
             if hop.exit == Exit::Pop && self.loose > 0.0 && hop.time < t.pop[1] {
                 self.pull += seen.frame.up * clamp(short / 0.03, 0.0, 40.0);
             }
-        } else if self.loose > 0.02 && !self.hop.is_some_and(|h| h.swap) {
-            // Hold a bounce, a light ski that turns and a pop straight up over the rail,
-            // also where it bends.
+        } else if self.loose > 0.02 {
+            // Hold a bounce, a hop, a light ski that turns and a pop straight up over the
+            // rail.
             let aside = s.velocity().dot(seen.frame.left);
-            let bend = seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed;
             let pull = 60.0 * (self.slot - seen.side) - 14.0 * aside;
-            self.pull = seen.frame.left * (bend + clamp(pull, -t.pull[1], t.pull[1]));
+            self.pull = seen.frame.left * clamp(pull, -t.pull[1], t.pull[1]);
+        }
+        if self.hop.is_none_or(|h| h.side == 0.0) {
+            // Light skis cannot push off from a rail that bends away. What they lack for
+            // that is made up for.
+            let bend = seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed;
+            let load = (self.load[0] + self.load[1]) / (s.mass() * G);
+            self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0));
         }
 
         let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)
