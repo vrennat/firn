@@ -62,10 +62,12 @@ struct Wrap {
     full: f32,
     /// How far it hangs down in front.
     low: f32,
+    /// One thin cloth and not two thick turns, between which the collar would show.
+    thin: bool,
 }
 
 impl Wrap {
-    fn new(coat: &Coat, full: f32, low: f32) -> Self {
+    fn new(coat: &Coat, full: f32, low: f32, thin: bool) -> Self {
         let collar = std::array::from_fn(|i| {
             let (s, c) = (i as f32 / ROUND as f32 * TAU).sin_cos();
             // From the outside in.
@@ -75,7 +77,12 @@ impl Wrap {
             }
             r
         });
-        Self { collar, full, low }
+        Self {
+            collar,
+            full,
+            low,
+            thin,
+        }
     }
 
     fn away(&self, p: Vec3) -> f32 {
@@ -101,6 +108,12 @@ impl Wrap {
             let crease = 0.0034 * (a * 4. + around * 2.3 + seed + 3. * slack).sin();
             d = blend(d, v.length() - fat - crease * self.full, 0.006);
         }
+        if self.thin {
+            let turn = 0.0022 * (q.y * 260. + around * 2.).sin();
+            let cloth = Vec2::new(r - collar - 0.004, (q.y - 0.001).abs() - 0.022);
+            let cloth = cloth.max(Vec2::ZERO).length() + cloth.x.max(cloth.y).min(0.);
+            d = blend(d, cloth - 0.006 - turn, 0.012);
+        }
         d * 0.85
     }
 }
@@ -116,7 +129,7 @@ fn make(w: &Wearer) -> Piece {
         BANDANA => (0.60, 0.004),
         _ => (1., 0.010),
     };
-    let wrap = Wrap::new(coat, full, low);
+    let wrap = Wrap::new(coat, full, low, style == BANDANA);
     let (gap, target) = match w.detail {
         Detail::Close => (0.0105, 1450),
         Detail::Near => (0.016, 560),
@@ -270,7 +283,8 @@ fn point(w: &Wearer, out: &mut Piece) {
     };
     // It hangs from both sides of the neck in slack folds that meet in the middle.
     let field = |p: Vec3| {
-        let hang = step(1.44, 1.56, p.y);
+        // Its upper edge lies flat under what goes round the neck.
+        let hang = step(1.44, 1.54, p.y) * step(1.590, 1.565, p.y);
         let fold = ((p.y - 1.40 - 0.75 * p.x.abs()) * 105.).sin();
         coat.away(p)
             - 0.007
