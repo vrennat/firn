@@ -24,6 +24,8 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 - **Air control.** Hold to stay small and fast, let go to open up and
   slow down. Opened out you still turn, so pick the moment. A tap turns
   you a little and starts no trick, with or without a spin under way.
+  S or W becomes a flip when you hold it for a quarter of a second.
+  Later than a pop, it also needs a second of air.
   Hold against the turn to brake, for as long as you need. Hold with it
   again to speed up. LET GO next to the degrees means that a release now
   brings you round. On Supernova, try the first jump from the top of
