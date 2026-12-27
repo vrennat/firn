@@ -4,8 +4,8 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::sim::{Setup, Sim, Spawn};
 use firn_sim::ski::SkiPreset;
 use firn_sim::snapshot::{SimEvent, SkierMode};
-use firn_sim::snow::SnowPreset;
-use firn_sim::terrain::Terrain;
+use firn_sim::snow::{ContactProfile, SnowPreset, SurfaceDesc};
+use firn_sim::terrain::{Bounds, Obstacle, SurfacePoint, Terrain};
 use firn_sim::test_hill::Plane;
 
 fn on(hill: &Plane, speed: f64) -> Sim {
@@ -162,4 +162,73 @@ fn switch_uses_the_tails_to_brake_and_does_not_push_with_poles() {
     }
     assert!(travel(&sim) < -0.95);
     assert!(sim.snapshot().velocity.length() + 1. < coast.snapshot().velocity.length());
+}
+
+/// A slope that rolls once every 30 m, half a metre up and down.
+struct Rolls(Plane);
+
+impl Terrain for Rolls {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        let mut p = self.0.surface(x, z);
+        let k = std::f64::consts::TAU / 30.0;
+        p.height += 0.5 * (k * z).sin();
+        p.dhdz += 0.5 * k * (k * z).cos();
+        p
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.0.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.0.appearance(x, z)
+    }
+    fn obstacles(&self, _x: f64, _z: f64, _r: f64, _visit: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.0.bounds()
+    }
+}
+
+/// The player pressed the key in a fast turn just as deep snow took the skis (run
+/// sample-ecea7 at 43.5 s). They stopped across the path, and the body went on over
+/// them and down. Whenever in a turn over rolls it comes, they must not fold like that.
+#[test]
+fn the_body_stays_over_skis_that_turn_round_in_deep_snow() {
+    let hill = Rolls(Plane::preset(18., SnowPreset::ColdPowder));
+    let stick = |x, keys| InputFrame::from_axes(x, 0., 0., 0., keys);
+    let spawn = Spawn {
+        speed: 22.,
+        heading: DVec3::Z,
+        ..Default::default()
+    };
+    let setup = Setup {
+        ski: SkiPreset::Carver,
+        ..Default::default()
+    };
+    let mut sim = Sim::new(&hill, spawn, setup);
+    for ms in 0..2900 {
+        let side = if ms < 2000 { 0. } else { 1. };
+        sim.step(&hill, &stick(side, Buttons::default()));
+    }
+    for at in 0..12 {
+        let mut turned = sim.clone();
+        for ms in 0..1000 {
+            let keys = if ms < 60 {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            turned.step(&hill, &stick(-1., keys));
+            let s = &turned.skier;
+            let over = s.com() - (s.ankle(0) + s.ankle(1)) * 0.5;
+            let height = over.dot(s.control.sense.normal);
+            assert!(
+                height > 0.45,
+                "{height:.2} m above the feet {ms} ms after moment {at}"
+            );
+        }
+        assert!(turned.fall().is_none());
+        assert!(turned.skier.tricks.in_switch());
+        for _ in 0..40 {
+            sim.step(&hill, &stick(1., Buttons::default()));
+        }
+    }
 }

@@ -1516,6 +1516,39 @@ fn skis_stay_parallel_in_fast_turns() {
 }
 
 /// A thumb resting on the stick must not trade the wedge for a side stop.
+/// Snow that gives way before it pushes back must not set the legs swinging. On an even
+/// slope there is nothing for them to give over.
+#[test]
+fn a_turn_in_powder_keeps_the_weight_on_the_outside_leg() {
+    let hill = Plane::preset(24.0, SnowPreset::SettledPowder);
+    for speed in [10.0, 20.0] {
+        let mut sim = stand(&hill, DVec3::Z, speed, Setup::default());
+        for _ in 0..seconds(0.3) {
+            sim.step(&hill, &InputFrame::default());
+        }
+        let turn = InputFrame::from_axes(1.0, 0.0, 1.0, 0.0, Buttons::default());
+        let mut seen = Vec::new();
+        for i in 0..seconds(4.5) {
+            sim.step(&hill, &turn);
+            assert!(sim.fall().is_none(), "fell at {speed} m/s");
+            if i > seconds(1.5) {
+                seen.push([
+                    sim.skier.skis[0].report.load,
+                    100.0 * sim.skier.legs[0].length,
+                ]);
+            }
+        }
+        // How far it strays from its mean, N and cm.
+        let stray = [0, 1].map(|k| {
+            let mean = seen.iter().map(|s| s[k]).sum::<f64>() / seen.len() as f64;
+            let square = seen.iter().map(|s| (s[k] - mean).powi(2)).sum::<f64>();
+            (square / seen.len() as f64).sqrt()
+        });
+        assert!(stray[0] < 80.0, "{:.0} N at {speed} m/s", stray[0]);
+        assert!(stray[1] < 0.8, "{:.2} cm at {speed} m/s", stray[1]);
+    }
+}
+
 #[test]
 fn an_unsteady_thumb_keeps_the_wedge() {
     for snow in [SnowPreset::FirmGroomed, SnowPreset::Crust] {
