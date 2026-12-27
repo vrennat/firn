@@ -508,7 +508,7 @@ impl Flight {
             .to(&tucked, together)
             .to(&c.float, open)
             // With the stick let go they open out of it, long and with the arms wide.
-            .to(&c.float, self.whirl.max(self.ball))
+            .to(&c.float, self.turning())
             .to(&c.spin, self.whirl * self.tuck)
             .to(&c.flip, self.ball * self.tuck)
             .to(&held.stance, hold)
