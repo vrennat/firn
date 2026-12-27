@@ -412,28 +412,27 @@ fn make(w: &Wearer) -> Piece {
             c.hold = carried(form, p);
             c
         });
-        match cut.on {
-            On::Zip => {}
-            On::Airbag => {
-                // The handle, in the third colour, where the right hand finds it.
-                let (p, n) = (coat.straps[0][6], Vec3::Z);
-                let (p, n) = settle(&away, p + n * 0.02, 0.06);
-                let turn = Quat::from_rotation_arc(Vec3::Z, n);
-                let bright = |p: Vec3, n: Vec3| {
-                    let mut c = lying(p, n, Slot::Pack);
-                    c.trim = 0.;
-                    c
-                };
-                out.brick(
-                    p + n * 0.021,
-                    turn,
-                    Vec3::new(0.0125, 0.034, 0.0075),
-                    0.004,
-                    bright,
-                );
-            }
-            On::Lid => load(w, cut, &mut out),
+        if cut.on == On::Airbag {
+            // The handle, in the third colour, where the right hand finds it.
+            let (p, n) = (coat.straps[0][6], Vec3::Z);
+            let (p, n) = settle(&away, p + n * 0.02, 0.06);
+            let turn = Quat::from_rotation_arc(Vec3::Z, n);
+            let bright = |p: Vec3, n: Vec3| {
+                let mut c = lying(p, n, Slot::Pack);
+                c.trim = 0.;
+                c
+            };
+            out.brick(
+                p + n * 0.021,
+                turn,
+                Vec3::new(0.0125, 0.034, 0.0075),
+                0.004,
+                bright,
+            );
         }
+    }
+    if cut.on == On::Lid && w.detail != Detail::Far {
+        load(w, cut, &mut out);
     }
     out.sized(form)
 }
@@ -441,11 +440,14 @@ fn make(w: &Wearer) -> Piece {
 /// What a mountaineer has outside: straps over the lid, a rope under it and an axe.
 fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
     let form = w.form;
-    let (steps, cols) = if w.detail == Detail::Close {
-        (12, 6)
-    } else {
-        (8, 4)
+    // The whole load still reads at 13 m, but not the roundness of each cord.
+    let (steps, cols) = match w.detail {
+        Detail::Close => (12, 6),
+        Detail::Near => (8, 4),
+        _ => (6, 3),
     };
+    let coarse = w.detail == Detail::Middle;
+    let spans = if coarse { 3 } else { 8 };
     let sack = |p: Vec3| cut.away(p);
     let (mid, half) = (cut.middle, cut.half);
     let trim = |p: Vec3, n: Vec3, slot: Slot| {
@@ -454,11 +456,11 @@ fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
         c
     };
     for s in SIDES {
-        let strap: Vec<Vec3> = (0..9)
+        let strap: Vec<Vec3> = (0..=spans)
             .map(|i| {
                 mid + Vec3::new(
                     0.062 * s,
-                    mix(half.y - 0.01, 0.02, i as f32 / 8.),
+                    mix(half.y - 0.01, 0.02, i as f32 / spans as f32),
                     -half.z - 0.02,
                 )
             })
@@ -507,7 +509,7 @@ fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
         c.snow = 0.4;
         c
     };
-    out.cord(&shaft, 7, |p, n, _| metal(p, n));
+    out.cord(&shaft, if coarse { 3 } else { 7 }, |p, n, _| metal(p, n));
     let head = [
         (on(-0.128, foot + 0.034, 0.006), 0.0025),
         (on(-0.108, foot + 0.004, 0.010), 0.0060),
@@ -515,5 +517,5 @@ fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
         (on(-0.048, foot - 0.003, 0.012), 0.0085),
         (on(-0.022, foot + 0.005, 0.011), 0.0100),
     ];
-    out.cord(&head, 6, |p, n, _| metal(p, n));
+    out.cord(&head, if coarse { 3 } else { 6 }, |p, n, _| metal(p, n));
 }

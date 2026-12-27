@@ -64,6 +64,21 @@ fn cuts() -> impl Iterator<Item = (String, Look)> {
 }
 
 #[test]
+fn tour_pack_keeps_the_axe_when_the_camera_pulls_back() {
+    let mut closet = Closet::default();
+    let look = with(Part::Pack, 3);
+    for detail in [Detail::Near, Detail::Middle] {
+        let mesh = closet.parts(&look, detail, &[Part::Pack]);
+        let mut axe = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.slot[0] == Slot::Buckle as u8);
+        assert!(axe.clone().any(|v| v.position[1] < 1.13), "{detail:?} head");
+        assert!(axe.any(|v| v.position[1] > 1.39), "{detail:?} shaft");
+    }
+}
+
+#[test]
 fn every_skier_is_sound_and_keeps_to_the_budget() {
     // Vary the combinations on one body. The size table checks the extremes.
     let mixes = (0..16).map(|i| {
