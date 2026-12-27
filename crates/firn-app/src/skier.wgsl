@@ -53,9 +53,7 @@ struct Body {
     @location(5) @interpolate(perspective, centroid) state: vec4f,
     @location(6) @interpolate(flat) slot: u32,
     @location(7) @interpolate(perspective, centroid) ledge: f32,
-    @location(8) @interpolate(flat) visible: f32,
-    // Ripples of the wind in the cloth: phase and depth.
-    @location(9) @interpolate(perspective, centroid) wave: vec2f
+    @location(8) @interpolate(flat) visible: f32
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
@@ -82,7 +80,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], wind.wave);
+        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
@@ -384,8 +382,8 @@ struct Shade {
         let fine = saturate(1.6 - w * 420.);
         let macro_w = saturate(1.95 - w * 220.);
         let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
-        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdx(t.wave));
-        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdy(t.wave));
+        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
+        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);

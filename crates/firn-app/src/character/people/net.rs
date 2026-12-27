@@ -236,6 +236,24 @@ impl Skin {
         }
     }
 
+    /// The same over a share of the edges that meet at each corner, `most` at the most: no
+    /// fold is too fine for the triangles that show it, and none of these seems flat.
+    pub fn soften_by(&mut self, f: &impl Fn(Vec3) -> f32, share: f32, most: f32) {
+        let mut edges = vec![(0f32, 0f32); self.p.len()];
+        for t in &self.tris {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let long = self.p[a as usize].distance(self.p[b as usize]);
+                for i in [a, b] {
+                    let e = &mut edges[i as usize];
+                    *e = (e.0 + long, e.1 + 1.);
+                }
+            }
+        }
+        for ((p, n), (long, count)) in self.p.iter().zip(&mut self.n).zip(edges) {
+            *n = slope(f, *p, (long / count.max(1.) * share).clamp(0.003, most)).1;
+        }
+    }
+
     /// Triangles round every corner, as starts into one list.
     fn fans(&self) -> (Vec<u32>, Vec<u32>) {
         let mut start = vec![0u32; self.p.len() + 1];

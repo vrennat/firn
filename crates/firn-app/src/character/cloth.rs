@@ -424,8 +424,15 @@ impl Cloth {
             for r in 0..ROWS {
                 // Hardly any under the belt, most at the hem.
                 let share = ((r + 1) as f32 / ROWS as f32).powf(1.5);
-                let loose = fabric.loose * share;
+                // One or two long waves run round the hem, not a flag at each place.
+                let time = eddies - f64::from(r as f32 * 0.35);
+                let lanes: [f32; 5] = std::array::from_fn(|k| eddy(time, 5 * k as i32));
                 for c in 0..COLUMNS {
+                    let (side, front) = (c as f32 / COLUMNS as f32 * TAU).sin_cos();
+                    // The sides draw the outline of the skier and hang from the hips: there
+                    // the cloth goes along with what blows in front and behind.
+                    let freed = 1. - 0.62 * smooth((side.abs() - 0.45) / 0.45);
+                    let loose = fabric.loose * share * freed;
                     let i = r * COLUMNS + c;
                     let home = held(r + 1, c);
                     let out = b.body.out[r][c];
@@ -434,13 +441,16 @@ impl Cloth {
                     let wind = flow - v;
                     let blows = wind.length();
                     let facing = -out.dot(wind) / blows.max(0.1);
-                    let shake = eddy(eddies - f64::from(r as f32 * 0.35), c as i32 / 2)
-                        + 0.6 * eddy(eddies * 1.9, 40 + c as i32);
+                    let shake = 0.5 * lanes[0]
+                        + 0.9 * (lanes[1] * side + lanes[2] * front)
+                        + 0.7
+                            * (lanes[3] * 2. * side * front
+                                + lanes[4] * (front * front - side * side));
                     // Little of it where the wind holds the cloth against the body.
                     let shake = 1. + (1.1 + 1.2 * self.rough) * shake * (1. - facing.max(0.));
                     let press = inside - outside(facing);
                     // Swelling that a gale cannot tear off.
-                    let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.);
+                    let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.) * freed;
                     let off = self.ring.at[i] - home;
                     let taut = 1. + 3. * (off.length() / loose).powi(2);
                     let back = fabric.stiff * fabric.stiff;

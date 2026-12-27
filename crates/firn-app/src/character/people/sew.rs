@@ -213,13 +213,7 @@ impl Piece {
         [thick, deep]: [f32; 2],
         corner: impl Fn(Vec3, Vec3, bool) -> Corner,
     ) {
-        for ring in skin.loops() {
-            let on_cut = ring
-                .iter()
-                .filter(|&&i| out(skin.p[i as usize]).abs() < 0.006);
-            if on_cut.count() * 2 < ring.len() {
-                continue;
-            }
+        for ring in edges(skin, out) {
             let base = self.corners.len() as u32;
             const ROWS: usize = 4;
             // From far off nobody sees how thick an edge is.
@@ -261,6 +255,39 @@ impl Piece {
                     self.tris.push([b + r, a + r, a + r + 1]);
                     self.tris.push([b + r, a + r + 1, b + r + 1]);
                 }
+            }
+        }
+    }
+
+    /// Closes a garment behind the lining of [`Self::rim`], as the snow skirt of a jacket
+    /// does, so that nobody looks through it. `way` is where one sees it from.
+    pub fn close(
+        &mut self,
+        skin: &Skin,
+        out: &impl Fn(Vec3) -> f32,
+        [thick, deep]: [f32; 2],
+        way: Vec3,
+        corner: impl Fn(Vec3, Vec3, bool) -> Corner,
+    ) {
+        for ring in edges(skin, out) {
+            let base = self.corners.len() as u32;
+            let mut middle = Vec3::ZERO;
+            for &i in &ring {
+                let (p, n) = (skin.p[i as usize], skin.n[i as usize]);
+                let (_, away, _) = slope(out, p, 0.001);
+                let edge = (away - n * away.dot(n)).normalize_or(away);
+                let mut c = corner(p - n * (thick + 0.002) - edge * deep, -n, true);
+                (c.n, c.open) = (way, 0.12);
+                middle += c.p / ring.len() as f32;
+                self.corners.push(c);
+            }
+            let mut c = corner(middle, way, true);
+            (c.p, c.open) = (middle, 0.12);
+            let top = self.push(c);
+            let count = ring.len() as u32;
+            for k in 0..count {
+                let (a, b) = (base + k, base + (k + 1) % count);
+                self.tris.push([a, b, top]);
             }
         }
     }
@@ -545,6 +572,16 @@ impl Piece {
         }
         mesh
     }
+}
+
+/// The open edges of a net that lie on the cut `out`.
+fn edges(skin: &Skin, out: &impl Fn(Vec3) -> f32) -> impl Iterator<Item = Vec<u32>> {
+    skin.loops().into_iter().filter(|ring| {
+        let on_cut = ring
+            .iter()
+            .filter(|&&i| out(skin.p[i as usize]).abs() < 0.006);
+        on_cut.count() * 2 >= ring.len()
+    })
 }
 
 /// Points at even steps along a line through `stops`.

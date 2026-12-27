@@ -169,16 +169,16 @@ impl Cut {
             On::Zip | On::Airbag => {
                 // An arch that stands on the foot, on the outside only. The line goes
                 // all the way round: one that ends leaves a hair of colour behind.
-                let arch = flat(-0.10, half.x - 0.034, half.y + 0.055, 0.075);
-                c.trim = arch.max(foot).max(q.z);
+                let arch = flat(-0.10, half.x - 0.034, half.y + 0.055, 0.088);
+                let most = |a: f32, b: f32| -blend(-a, -b, 0.05);
+                c.trim = most(arch, foot).max(q.z);
                 c.second = foot;
-                c.seam = foot;
                 if self.on == On::Airbag {
                     // The flap goes over the top and down the sides.
                     let flap = q.y - 0.60 * half.y + 0.25 * q.x.abs();
                     c.second = foot.max(flap);
-                    c.seam = seams(&[foot, flap]);
-                    c.trim = c.trim.max(flap);
+                    c.seam = flap;
+                    c.trim = most(c.trim, flap);
                 }
             }
             On::Lid => {
@@ -228,7 +228,12 @@ fn make(w: &Wearer) -> Piece {
     // The back of it rests against the coat.
     let hidden = |p: Vec3| p.z + 0.146;
     skin.cut(&sack, &hidden);
-    skin.thin((target as f32 * large) as usize, |_| 1.);
+    // Small triangles along the piping, which has no corners.
+    skin.thin((target as f32 * large) as usize, |p| {
+        let mut c = Corner::new(p, Vec3::NEG_Z, Slot::Pack, Hold::default());
+        cut.corner(&mut c, p - cut.middle);
+        0.7 + 3. * bump(c.trim / 0.03)
+    });
     skin.rest(&sack);
     skin.soften(&sack, gap * 0.4);
     let mut out = Piece::from_skin(
@@ -286,18 +291,18 @@ fn make(w: &Wearer) -> Piece {
         let web = path(
             &[
                 Vec3::new(0.127 * s, 1.235, 0.125),
-                Vec3::new(0.146 * s, 1.185, 0.100),
-                Vec3::new(0.172 * s, 1.140, 0.030),
-                Vec3::new(0.165 * s, 1.115, -0.070),
-                Vec3::new(0.110 * s, 1.105, -0.150),
+                Vec3::new(0.146 * s, 1.208, 0.100),
+                Vec3::new(0.172 * s, 1.178, 0.030),
+                Vec3::new(0.165 * s, 1.150, -0.070),
+                Vec3::new(0.110 * s, 1.134, -0.150),
             ],
             30,
         );
         out.band(
             &away,
             &web,
-            |_| 0.0095,
-            0.0055,
+            |_| 0.0070,
+            0.0050,
             false,
             |p, n, _| lying(p, n, Slot::PackTrim),
         );
@@ -340,7 +345,7 @@ fn make(w: &Wearer) -> Piece {
         &ring,
         |t| {
             let a = (t * TAU).sin().abs();
-            0.0125 + 0.0135 * step(0.70, 0.90, a)
+            0.0130 + 0.0110 * step(0.45, 0.92, a)
         },
         0.0055,
         true,

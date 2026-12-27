@@ -245,7 +245,7 @@ impl Trousers {
             mix(1. + under, mix(0.15, 0.9, crease), step(0.90, 0.94, p.y))
         });
         skin.rest(&away);
-        skin.soften(&away, gap * 0.45);
+        skin.soften_by(&away, 0.5, 0.014);
         skin
     }
 
