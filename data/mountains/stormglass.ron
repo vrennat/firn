@@ -19,7 +19,7 @@
             line: [(2250,330),(2200,520),(2110,700),(2060,900),(1960,1090),(1850,1290),(1800,1470),(1720,1650),(1675,1810),(1665,1960),(1720,2130),(1850,2290),(1960,2460),(1945,2640),(2010,2800)],
             // Follow the line south from the dome instead of sliding west off its shoulder.
             entry: Some((width:44,bank:3,profile:[(-55,2781),(0,2765),(65,2744),(130,2723),(200,2701)])),
-            run: Some((width:30,bank:1.5,even:40,clear:Some(38),pitch:Some((14,29)))),
+            run: Some((width:30,bank:1.5,even:40,clear:Some(38),pitch:Some((15.5,29)))),
         ),
         (
             name: "Falling Glass",
@@ -33,7 +33,7 @@
             note: "A long gully in the shade, then a trail of its own",
             at: (682,770),
             line: [(680,900),(684,1010),(712,1120),(742,1210),(800,1300),(855,1420),(862,1560),(860,1720),(920,1880),(900,2060),(800,2230),(740,2420),(800,2600),(760,2780),(820,2880)],
-            run: Some((width:30,bank:4,mouth:Some((46,11,460)),even:32,clear:Some(36),pitch:Some((14,38)))),
+            run: Some((width:30,bank:4,mouth:Some((46,11,460)),even:32,clear:Some(36),pitch:Some((16,38)))),
         ),
         (
             name: "High Pressure",
@@ -49,7 +49,7 @@
             note: "A narrow gully into the second ravine. The steepest start",
             at: (2535,1070), facing: Some(178),
             line: [(2540,1180),(2545,1300),(2555,1420),(2580,1540),(2590,1680),(2500,1830),(2520,2000),(2640,2180),(2600,2380),(2700,2560),(2640,2760),(2592,2848)],
-            run: Some((width:28,bank:4,mouth:Some((44,12,500)),even:32,clear:Some(33),pitch:Some((14,41)))),
+            run: Some((width:28,bank:4,mouth:Some((44,12,500)),even:32,clear:Some(33),pitch:Some((15.5,41)))),
         ),
     ],
     // Branching chutes and forest connectors linking the ravines.

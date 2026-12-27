@@ -54,7 +54,7 @@
             note: "Into the crater, over its floor and out through the gate",
             at: (1600,2140),
             line: [(1740,2085),(1880,2040),(2040,2000),(2200,2010),(2420,2060),(2620,2105),(2800,2150),(2960,2190),(3060,2215),(3170,2290),(3300,2423),(3383,2535),(3500,2640)],
-            run: Some((width:30,bank:2.5,mouth:Some((48,10,460)),even:36,clear:Some(38),pitch:Some((16.5,37)))),
+            run: Some((width:30,bank:2.5,mouth:Some((48,10,460)),even:36,clear:Some(38),pitch:Some((18,37)))),
         ),
     ],
     // Cross-face transfers and shortcuts down the volcanic cone.
@@ -97,7 +97,7 @@
         (line:5,at:1900,side:14,width:7,height:1.9,ramp:17,lip:Hip),
     ],
     // Ease the descent through the caldera by lifting the inner rim and lowering the gate.
-    stamps: [Raise(1840,2040,300,210,36), Lower(2950,2190,380,180,42)],
+    stamps: [Raise(1840,2040,330,210,50), Lower(2950,2190,380,190,55)],
     // What stands on it: black lava, steam in the crater, blocks of ice in the sea.
     scenery: (
         drifts: 0.3,

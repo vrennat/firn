@@ -38,7 +38,7 @@
             note: "Steep winding central slot funneling between both jagged peaks",
             at: (1600, 460),
             line: [(1575, 820), (1620, 1260), (1585, 1740), (1615, 2260), (1590, 2780), (1600, 3000)],
-            run: Some((width: 22, bank: 5.0, even: 30, clear: Some(32), mouth: Some((44, 10, 380)), pitch: Some((14, 42)))),
+            run: Some((width: 22, bank: 5.0, even: 30, clear: Some(32), mouth: Some((44, 10, 380)), pitch: Some((16, 42)))),
         ),
         (
             name: "South Fang",
@@ -52,7 +52,7 @@
             note: "Broad open powder bowl sweeping beneath the central snow bridges",
             at: (1180, 420),
             line: [(1210, 800), (1260, 1260), (1310, 1760), (1350, 2280), (1380, 2780), (1400, 3000)],
-            run: Some((width: 36, bank: 2.0, even: 34, clear: Some(48), mouth: Some((50, 5, 360)), pitch: Some((14, 34)))),
+            run: Some((width: 36, bank: 2.0, even: 34, clear: Some(48), mouth: Some((50, 5, 360)), pitch: Some((16, 34)))),
         ),
     ],
     ways: [

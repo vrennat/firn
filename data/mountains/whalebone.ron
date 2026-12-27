@@ -48,7 +48,7 @@
             note: "Wide open glacial ramp with sweeping powder turns and wind lips",
             at: (2340, 320),
             line: [(2310, 620), (2260, 980), (2210, 1380), (2165, 1820), (2135, 2240)],
-            run: Some((width: 38, bank: 1.5, even: 34, clear: Some(48), mouth: Some((48, 4, 340)), pitch: Some((12, 32)))),
+            run: Some((width: 38, bank: 1.5, even: 34, clear: Some(48), mouth: Some((48, 4, 340)), pitch: Some((15.5, 32)))),
         ),
         (
             name: "Harpoon",
@@ -56,7 +56,7 @@
             at: (540, 310),
             line: [(575, 600), (625, 960), (675, 1340), (705, 1740), (750, 2160), (800, 2560)],
             entry: Some((width: 38, bank: 4, profile: [(-65, 2650), (0, 2627), (80, 2597), (175, 2562), (255, 2520)])),
-            run: Some((width: 22, bank: 4.0, even: 28, clear: Some(32), mouth: Some((44, 9, 380)), pitch: Some((13, 43)))),
+            run: Some((width: 22, bank: 4.0, even: 28, clear: Some(32), mouth: Some((44, 9, 380)), pitch: Some((14, 43)))),
         ),
     ],
     ways: [
