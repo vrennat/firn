@@ -87,7 +87,7 @@ fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
     vec![(
         Slot::Hair,
         Material::new(
-            [main, ends, shade(face::skin_tone(look), 0.88)],
+            [main, ends, shade(face::skin_tone(look), 0.96)],
             Weave::Hair,
         )
         .gloss(0.25),

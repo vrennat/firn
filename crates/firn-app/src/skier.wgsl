@@ -476,6 +476,8 @@ struct Shade {
             dye = mix(dye, dye * .62 + .12, stitch);
         }
     }
+    // Share of skin in what is seen.
+    var flesh = select(0., 1., weave == SKIN);
     if weave == HAIR {
         let near = noise(vec2f(t.cloth.x * 1500., t.cloth.y * 14.));
         let strand = .6 * near + .4 * noise(vec2f(t.cloth.x * 420., t.cloth.y * 9.));
@@ -486,7 +488,8 @@ struct Shade {
         let bare = saturate(t.edge.y * 250.);
         if bare > 0. {
             let thread = mix(.5, noise(vec2f(t.cloth.x * 1500., t.cloth.y * 40.)), saturate(1.5 - w * 300.));
-            dye = mix(dye, m.trim, smoothstep(thread - .25, thread + .25, 1.3 * bare - .15));
+            flesh = smoothstep(thread - .25, thread + .25, 1.3 * bare - .15);
+            dye = mix(dye, m.trim, flesh);
         }
     }
 
@@ -564,9 +567,9 @@ struct Shade {
     let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5) * daylight();
     let iblFill = envDiffuse(n) * svf * .68;
     var fill = mix(sky + bounce, iblFill, .45) * shut;
-    if weave == SKIN {
+    if flesh > 0. {
         // Light that gets into a hollow has gone through skin.
-        fill *= vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14));
+        fill *= mix(vec3f(1.), vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14)), flesh);
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -587,10 +590,8 @@ struct Shade {
     }
 
     // Pile and folds let a little sun around the edge; technical shell stays crisp.
-    var wrap = .08;
-    if weave == SKIN {
-        wrap = .50;
-    } else if weave == FLEECE {
+    var wrap = mix(.08, .50, flesh);
+    if weave == FLEECE {
         wrap = .34;
     } else if weave == KNIT {
         wrap = .26;
@@ -599,10 +600,10 @@ struct Shade {
     }
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .55);
     var c = dye * (fill + key + lampLight);
-    if weave == SKIN {
+    if flesh > 0. {
         // The sun reaches into no hollow, and blood under the skin warms the edge of its shadow.
-        c = dye * (fill + key * mix(1., open, .6) + lampLight);
-        c += dye * vec3f(.34, .08, .03) * frame.direct.rgb * mix(.35, 1., lit) * saturate(.55 - abs(ndl - .05));
+        c = dye * (fill + key * mix(1., open, .6 * flesh) + lampLight);
+        c += flesh * dye * vec3f(.34, .08, .03) * frame.direct.rgb * mix(.35, 1., lit) * saturate(.55 - abs(ndl - .05));
     }
     // Roughness-attenuated Fresnel prevents bright white grazing hotspots on
     // cloth and matte gear in low sun; nylon ripstop gets a broad, weak satin
@@ -628,7 +629,7 @@ struct Shade {
         // Muted natural keratin highlight band across strands without saturating yellow.
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let s = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
-        spark = (.34 * pow(s, 32.) + .16 * pow(s, 8.)) * saturate(ndl + .25) * lit * m.gloss * 1.3;
+        spark = (.34 * pow(s, 32.) + .16 * pow(s, 8.)) * saturate(ndl + .25) * lit * m.gloss * 1.3 * (1. - flesh);
         c += frame.direct.rgb * spark * mix(vec3f(.32), dye * 1.15, .40);
     } else {
         c += min(frame.direct.rgb * fresnel * spark, vec3f(5.));
