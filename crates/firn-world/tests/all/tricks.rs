@@ -51,7 +51,7 @@ fn over_min_chest_dot(name: &str, stunt: &Stunt) -> (Told, f64) {
 #[test]
 fn a_caught_landing_falls_before_the_chest_folds_back_through_the_hips() {
     let trick = Stunt {
-        until: 1.56,
+        until: 1.58,
         pace: 1.15,
         ..stunt(-1., 1.)
     };
@@ -165,7 +165,7 @@ fn landing_a_backflip_absorbs_the_impact_without_folding_in_half() {
 fn landing_feedback_measures_speed_into_the_snow_even_when_rotating() {
     let (track, index) = named("Big air");
     let trick = Stunt {
-        until: 1.5,
+        until: 1.58,
         pace: 1.15,
         ..stunt(-1., 1.)
     };
