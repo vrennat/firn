@@ -716,10 +716,17 @@ impl Coat {
                     let inside = match end {
                         End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
                         End::Neck => {
-                            // Not where a heavy neck fills the collar, aslant ahead.
+                            // Not where a heavy neck fills the collar, aslant ahead. A buff
+                            // hides the lining there, and it goes in farther.
                             let side = p.x.abs() / p.x.hypot(p.z).max(1e-3);
-                            let full = bump((side - 0.71) / 0.2) * step(-0.01, 0.03, p.z);
-                            0.019 * (1. - full) * step(1.60, 1.56, p.y)
+                            let aslant =
+                                |at, wide| bump((side - at) / wide) * step(-0.01, 0.03, p.z);
+                            let most = if open > 0. {
+                                0.019 * (1. - aslant(0.71, 0.2))
+                            } else {
+                                0.019 + 0.012 * aslant(0.80, 0.26)
+                            };
+                            most * step(1.60, 1.56, p.y)
                         }
                         _ => 0.,
                     };
