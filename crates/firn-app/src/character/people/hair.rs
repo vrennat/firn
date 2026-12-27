@@ -10,6 +10,7 @@ use super::net::slope;
 use super::scalp::{MIDDLE, Scalp, around};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover, face, pack};
+use crate::character::hair::Drape;
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
@@ -414,6 +415,23 @@ fn hanging(w: &Wearer) -> Piece {
         _ => return out,
     }
     tucked(w, &scalp, out)
+}
+
+/// Where hair behind the head turns when it lies on the hood of the jacket, as [`fall`] and
+/// [`tail`] lay it.
+pub fn draped(look: &Look) -> Option<Drape> {
+    let like = |part: Part, kind: &Kind| kind.styles[usize::from(look.part(part).style)].like;
+    let line = match like(Part::Hair, &KIND) {
+        // Under a pack it is held. The first of the packs is none.
+        LONG if like(Part::Pack, &pack::KIND) != 0 => return None,
+        LONG => [[40, -108], [-50, -196], [-150, -235], [-228, -230]],
+        PONYTAIL if like(Part::Headwear, &hats::KIND) == hats::NONE => {
+            [[45, -130], [-50, -198], [-150, -235], [-228, -230]]
+        }
+        PONYTAIL => [[3, -95], [-50, -205], [-150, -234], [-228, -226]],
+        _ => return None,
+    };
+    Some(line.map(|p| p.map(|mm| f64::from(mm) * 0.001)))
 }
 
 /// Whether two plaits hang on the bones of the hair.
@@ -1197,15 +1215,17 @@ fn over_coat(w: &Wearer, mut p: Vec3, way: Vec3, room: f32) -> Vec3 {
 /// it. It ends over a pack.
 fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     let fine = detail(w) == Detail::Close;
-    // Over a pack it ends on the hood.
+    // A pack holds the hood against the neck, and the hair in it.
     let short = pack::worn(w);
-    // A pack pushes the hood up.
-    let room = if short { 38. } else { 21. };
     let end = if short { -92. } else { -228. };
-    // Then it lies between the head and the hood, and has nowhere to fly.
     let hold = |p: Vec3| {
-        let free = hang(p);
-        if short { HEAD.mix(free, 0.25) } else { free }
+        let below = step(20., -75., p.y);
+        let held = Hold::of(&[(Bone::Neck, 1. - below), (Bone::Spine3, below)]);
+        if short {
+            HEAD.mix(held, step(45., -30., p.y))
+        } else {
+            hang(p)
+        }
     };
     // `u` from the right ear around the back to the left one, `v` from the head to the ends.
     let sheet = |u: f32, v: f32, lift: f32| {
@@ -1227,13 +1247,27 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             ],
             y,
         );
+        let (wide, back) = if short {
+            let y = y.min(60.);
+            (
+                curve(&[(-92., 58.), (-30., 74.), (60., 88.)], y) + lift * 0.4,
+                curve(&[(-92., -92.), (-30., -104.), (60., -110.)], y),
+            )
+        } else {
+            (wide, back)
+        };
         let free = Vec3::new(s * wide, y, back + (1. - c) * 62. - lift);
         let t = step(66., -20., y);
         let p = near.lerp(free, t);
         let out = n.lerp(Vec3::new(s * 0.8, 0.1, -c), t).normalize();
         // It lies on the hood, each layer on the one below.
         let way = Vec3::new(s * 0.5, 0.25, -c).normalize();
-        (over_coat(w, p, way, room + lift), out)
+        let p = if short {
+            p
+        } else {
+            over_coat(w, p, way, 21. + lift)
+        };
+        (p, out)
     };
     let (cols, rows) = match detail(w) {
         Detail::Close => (20, 11),

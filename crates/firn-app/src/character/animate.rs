@@ -411,7 +411,8 @@ impl Animator {
         let skel = &self.skeleton;
         let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
         let wind = self.cloth.over_head();
-        (self.hair).solve(skel, &mut world, wind, -self.filtered_accel, dt);
+        let drape = people::draped(&self.look);
+        (self.hair).solve(skel, drape, &mut world, wind, -self.filtered_accel, dt);
         if people::plaited(&self.look) {
             self.hair.plait(skel, &mut world, wind, dt);
         }

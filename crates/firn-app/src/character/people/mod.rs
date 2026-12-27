@@ -46,7 +46,7 @@ use coat::Coat;
 pub use coat::{Held, skirt};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
-pub use hair::plaited;
+pub use hair::{draped, plaited};
 use material::{Material, SLOTS, Slot};
 use sew::Piece;
 use std::sync::OnceLock;

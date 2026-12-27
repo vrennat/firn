@@ -31,10 +31,16 @@ const PLAIT: [DVec3; 3] = [
 /// Wind along the way at which plaits come off the chest and go back to it, m/s.
 const LIFTS: [f64; 2] = [14., 10.];
 
+/// Where hair that lies on a hood turns, from its root to its end: up and forward from the bone
+/// of the head, m.
+pub(super) type Drape = [[f64; 2]; 4];
+
 impl Hair {
+    /// `drape` is the way that hair is made, if it does not follow its bones.
     pub fn solve(
         &mut self,
         skel: &Skeleton,
+        drape: Option<Drape>,
         world: &mut [RigidTransform; BONE_COUNT],
         wind: DVec3,
         inertia: DVec3,
@@ -94,6 +100,11 @@ impl Hair {
             .local_offset(Bone::Hair0, Bone::Hair1)
             .normalize_or(DVec3::NEG_Y);
         let mut before = head.q * rest;
+        // The places where the hair itself turns.
+        let turns = drape.map(|line| line.map(|[y, z]| DVec3::new(0., y, z) * skel.scale));
+        if let Some(turns) = turns {
+            anchor = head.point(turns[0]);
+        }
         for (i, (bone, offset)) in [
             (Bone::Hair0, skel.local_offset(Bone::Hair0, Bone::Hair1)),
             (Bone::Hair1, skel.local_offset(Bone::Hair1, Bone::Hair2)),
@@ -111,7 +122,8 @@ impl Hair {
             let wanted = toward(before, wanted.normalize_or(DVec3::NEG_Y), BENDS[i]);
             let old = link.pos;
             link.step(wanted, [18., 14., 11.][i], 0.76, dt);
-            let reach = offset.length();
+            let lies = turns.map_or(offset, |turns| turns[i + 1] - turns[i]);
+            let reach = lies.length();
             let mut axis = link.pos.normalize_or(wanted);
             for share in [0.5, 1.] {
                 let p = anchor + axis * reach * share;
@@ -126,9 +138,22 @@ impl Hair {
             link.pos = axis;
             link.vel -= axis * link.vel.dot(axis);
             let frame = head.q.slerp(chest.q, [0.25, 0.65, 1.][i]);
-            let q = DQuat::from_rotation_arc(frame * (offset / reach), axis) * frame;
-            world[bone.idx()] = RigidTransform::new(anchor, q);
-            anchor += axis * reach;
+            // On the hood it leans back as it is, and turns only by what is beyond that.
+            let bind = offset.normalize();
+            let lean = if lies.z * bind.y > lies.y * bind.z {
+                bind.angle_between(lies)
+            } else {
+                0.
+            };
+            let aside = frame.conjugate() * axis - bind;
+            let back = (-aside.z / aside.length().max(1e-6)).clamp(0., 1.);
+            let from = toward(frame * bind, axis, lean * back);
+            let q = DQuat::from_rotation_arc(from, axis) * frame;
+            let own = turns.map_or(DVec3::ZERO, |turns| {
+                turns[i] - skel.local_offset(Bone::Head, bone)
+            });
+            world[bone.idx()] = RigidTransform::new(anchor - q * own, q);
+            anchor += q * lies;
             previous = axis;
             before = axis;
         }
@@ -228,7 +253,7 @@ mod tests {
         let mut world = Bone::ALL.map(|b| RigidTransform::new(stand(b), DQuat::IDENTITY));
         let mut hair = Hair::default();
         for _ in 0..(seconds * 60.) as usize {
-            hair.solve(&skel, &mut world, wind, DVec3::ZERO, 1. / 60.);
+            hair.solve(&skel, None, &mut world, wind, DVec3::ZERO, 1. / 60.);
             hair.plait(&skel, &mut world, wind, 1. / 60.);
         }
         (skel, world)
@@ -260,7 +285,7 @@ mod tests {
             let (_, mut world) = after(0., DVec3::ZERO);
             for _ in 0..200 {
                 let wind = DVec3::NEG_Z * speed;
-                hair.solve(&skel, &mut world, wind, DVec3::ZERO, 1. / 60.);
+                hair.solve(&skel, None, &mut world, wind, DVec3::ZERO, 1. / 60.);
             }
             let ways = hair.links.expect("it was solved").map(|link| link.pos);
             for (pair, most) in ways.windows(2).zip(&BENDS[1..]) {
@@ -270,5 +295,32 @@ mod tests {
                 assert!(turn < most + more, "{turn} at {speed} m/s");
             }
         }
+    }
+
+    /// It is made as it lies on the hood. The bones would lift it off if they bent it as much
+    /// as hair that is made to hang.
+    #[test]
+    fn hair_on_a_hood_stays_there_until_the_wind_takes_it() {
+        let skel = Skeleton::new(0.9);
+        let line = [
+            [0.040, -0.108],
+            [-0.050, -0.196],
+            [-0.150, -0.235],
+            [-0.228, -0.230],
+        ];
+        let turned = |speed: f64| {
+            let mut hair = Hair::default();
+            let (_, mut world) = after(0., DVec3::ZERO);
+            for _ in 0..200 {
+                let wind = DVec3::NEG_Z * speed;
+                hair.solve(&skel, Some(line), &mut world, wind, DVec3::ZERO, 1. / 60.);
+            }
+            [Bone::Hair0, Bone::Hair1, Bone::Hair2]
+                .map(|b| world[b.idx()].q.angle_between(DQuat::IDENTITY))
+        };
+        let still = turned(0.);
+        assert!(still.iter().all(|&a| a < 0.2), "{still:?}");
+        let blown = turned(28.);
+        assert!(blown[2] > 0.6, "{blown:?}");
     }
 }
