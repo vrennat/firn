@@ -462,16 +462,18 @@ impl Animator {
         let skel = &self.skeleton;
         let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
         let wind = self.cloth.over_head();
-        (self.hair).solve(
-            skel,
-            self.drape.as_ref(),
-            &mut world,
-            wind,
-            -self.filtered_accel,
-            dt,
-        );
         if people::plaited(&self.look) {
-            self.hair.plait(skel, &mut world, wind, dt);
+            let pack = self.look.part(Part::Pack).style != 0;
+            self.hair.plait(skel, &mut world, wind, dt, pack);
+        } else {
+            (self.hair).solve(
+                skel,
+                self.drape.as_ref(),
+                &mut world,
+                wind,
+                -self.filtered_accel,
+                dt,
+            );
         }
 
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).

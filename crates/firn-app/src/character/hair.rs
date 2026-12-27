@@ -16,19 +16,16 @@ pub(super) struct Hair {
     /// How many eddies have passed over the head.
     eddies: f64,
     /// Travel over each shoulder, from the chest to the back.
-    plaits: [DampedSpring1; 2],
+    travel: DampedSpring1,
 }
 
 /// The most each link turns against the one before, rad. Hair bends in a wide arc.
 const BENDS: [f64; 3] = [1.05, 0.70, 0.60];
 
-/// Where a plait begins behind the left ear, where it lies on the chest and where it ends,
-/// from the bone of the head, m.
-const PLAIT: [DVec3; 3] = [
-    DVec3::new(0.063, 0.005, -0.057),
-    DVec3::new(0.090, -0.170, 0.118),
-    DVec3::new(0.084, -0.250, 0.134),
-];
+/// Left braid in the standing pose, relative to the head, m.
+const EAR: DVec3 = DVec3::new(0.063, 0.005, -0.057);
+const TIP: DVec3 = DVec3::new(0.084, -0.250, 0.134);
+
 /// How hair that lies on a jacket is made, on the body that wears it, m.
 #[derive(Clone, Debug)]
 pub(super) struct Drape {
@@ -203,61 +200,55 @@ impl Hair {
         }
     }
 
-    /// Two plaits, each on a bone of its own: those of a tail, which such hair has not. They
-    /// hang from behind the ears. `solve` comes first.
+    /// Share the bend behind the ears, then let the two ends settle separately.
+    /// Work in the coat's frame so the weight falls towards the waist even
+    /// when the skier folds forward and tilts the head back.
     pub fn plait(
         &mut self,
         skel: &Skeleton,
         world: &mut [RigidTransform; BONE_COUNT],
         wind: DVec3,
         dt: f64,
+        pack: bool,
     ) {
-        let head = world[Bone::Head.idx()];
         let chest = world[Bone::Spine3.idx()];
-        let ribs = world[Bone::Spine2.idx()];
         let forward = world[Bone::Pelvis.idx()].q * DVec3::Z;
-        let lies = chest.q.slerp(ribs.q, 0.5);
-        let across = lies * DVec3::X;
         let against = -wind.dot(forward);
-        let sidewind = wind.dot(across);
-        // A plait is curved to fit the coat. Swinging its chord through
-        // the shoulder would send the middle of that curve inside the
-        // sleeve. Lift first, sweep out past the shoulder, then let it
-        // down behind. Follow the same arc in reverse in switch.
+        self.travel.step(smoothstep(9., 15., against), 10., 1., dt);
+        self.eddies = (self.eddies + dt * (0.5 + 0.13 * wind.length())) % 1000.;
+        let t = self.travel.pos.clamp(0., 1.);
+        let up = smoothstep(0., 0.36, t);
+        let across = smoothstep(0.22, 0.78, t);
+        let down = smoothstep(0.58, 1., t);
+        let lift = up - down;
+        let scale = skel.scale;
+        let neck = chest.point(skel.local_offset(Bone::Spine3, Bone::Head));
+        let hang = |bone, from, to, angle| {
+            let own = from * scale - skel.local_offset(Bone::Head, bone);
+            let q = chest.q * DQuat::from_rotation_x(angle);
+            RigidTransform::new(neck + chest.q * (to * scale) - q * own, q)
+        };
+        // Roll the first length over the collar, keeping both roots close
+        // to the neck. The rest folds up while crossing the shoulder.
+        let over = EAR + DVec3::Y * (0.058 * lift + 0.003 * down);
+        let bend = if pack { 1.53 } else { 1.22 };
+        world[Bone::Hair0.idx()] = hang(Bone::Hair0, EAR, over, bend * across);
+
+        // Pass just above the shoulder seam. A pack carries the ends
+        // farther back than a bare jacket, on its sloping top.
+        let (depth, drop) = if pack { (0.237, 0.015) } else { (0.143, 0.) };
+        let tilt = (-0.38 + 0.60 * across) * lift + 0.09 * down;
+        let sidewind = (wind.dot(chest.q * DVec3::X) * 0.001).clamp(-0.012, 0.012);
         for (i, bone) in [Bone::Hair1, Bone::Hair2].into_iter().enumerate() {
             let sign = [1., -1.][i];
-            let side = DVec3::new(sign, 1., 1.) * skel.scale;
-            let air = against + sign * 0.18 * sidewind;
-            let travel = &mut self.plaits[i];
-            travel.step(smoothstep(9., 16., air), 8., 1., dt);
-            let t = travel.pos.clamp(0., 1.);
-            let turn = self.eddies * TAU + i as f64 * 2.1;
-            let far = smoothstep(0.65, 1., t);
-            let sweep = smoothstep(0.08, 0.90, t);
-            let up = smoothstep(0., 0.35, t);
-            let yaw = 2.59 * sweep
-                + far * (0.02 + 0.07 * turn.sin() - 0.012 * sign * sidewind.clamp(-9., 9.));
-            let lean = (lies * DVec3::NEG_Z).y.clamp(0., 1.);
-            let lift = 0.77 * up - far * (0.45 + 0.13 * lean + 0.04 * (turn * 1.37).sin());
-            // Steer the tip without twisting the curved braid upside down.
-            let flat = ((PLAIT[2] - PLAIT[0]) * side).normalize();
-            let way = DQuat::from_rotation_y(sign * yaw) * DQuat::from_rotation_x(-lift) * flat;
-            // Let the bend rest on the back with its tip pointing down.
-            let roll = DQuat::from_axis_angle(flat, -sign * 1.1 * far);
-            let q = lies * DQuat::from_rotation_arc(flat, way) * roll;
-            let bind = skel.local_offset(Bone::Head, bone);
-            let on = PLAIT[1] * side;
-            let of = |b: Bone| world[b.idx()].point(on - skel.local_offset(Bone::Head, b));
-            let coat = of(Bone::Spine3).midpoint(of(Bone::Spine2));
-            let root = PLAIT[0] * side;
-            let pivot = coat + lies * (root - on);
-            // Most of a shoulder check is taken up between ear and collar.
-            let follow = (head.point(root) - pivot).clamp_length_max(0.035 * skel.scale);
-            // The collar guides the plait past the ear, even when the
-            // head has turned toward the other shoulder.
-            let outside = across * sign * (0.018 * skel.scale);
-            let hung = pivot + (follow * far + outside) * up - q * (root - bind);
-            world[bone.idx()] = RigidTransform::new(hung, q);
+            let rest = TIP.with_x(TIP.x * sign);
+            let swing = self.eddies * TAU + i as f64 * 2.1;
+            let tip = DVec3::new(
+                rest.x + sign * 0.041 * lift + down * (sidewind + 0.005 * swing.sin()),
+                rest.y + 0.173 * lift - drop * down,
+                rest.z - (rest.z + depth) * across + 0.006 * down * swing.cos(),
+            );
+            world[bone.idx()] = hang(bone, rest, tip, tilt);
         }
     }
 }
@@ -296,25 +287,24 @@ mod tests {
         let mut world = Bone::ALL.map(|b| RigidTransform::new(stand(b), DQuat::IDENTITY));
         let mut hair = Hair::default();
         for _ in 0..(seconds * 60.) as usize {
-            hair.solve(&skel, None, &mut world, wind, DVec3::ZERO, 1. / 60.);
-            hair.plait(&skel, &mut world, wind, 1. / 60.);
+            hair.plait(&skel, &mut world, wind, 1. / 60., true);
         }
         (skel, world)
     }
 
     /// Where the end of the left plait is from the bone of the head.
     fn end(skel: &Skeleton, world: &[RigidTransform; BONE_COUNT]) -> DVec3 {
-        let own = PLAIT[2] - skel.local_offset(Bone::Head, Bone::Hair1);
+        let own = TIP - skel.local_offset(Bone::Head, Bone::Hair1);
         world[Bone::Hair1.idx()].point(own) - world[Bone::Head.idx()].p
     }
 
     #[test]
     fn plaits_lie_on_the_chest_until_the_wind_takes_them_back() {
         let (skel, world) = after(2., DVec3::NEG_Z * 5.);
-        assert!(end(&skel, &world).distance(PLAIT[2]) < 0.01);
+        assert!(end(&skel, &world).distance(TIP) < 0.01);
         let (skel, world) = after(2., DVec3::NEG_Z * 28.);
         let end = end(&skel, &world);
-        assert!(end.z < -0.2 && end.y > -0.25, "{end}");
+        assert!(end.z < -0.2 && end.y < -0.2, "{end}");
         // Backward at speed they stay in front.
         let (skel, world) = after(2., DVec3::Z * 20.);
         assert!(self::end(&skel, &world).z > 0.1);
@@ -423,16 +413,12 @@ mod tests {
                 let wind = DVec3::NEG_Z * speed;
                 let dt = 1. / f64::from(fps);
                 world[Bone::Head.idx()].q = DQuat::from_rotation_y(smoothstep(2., 3., t));
-                hair.solve(&skel, None, &mut world, wind, DVec3::ZERO, dt);
-                hair.plait(&skel, &mut world, wind, dt);
+                hair.plait(&skel, &mut world, wind, dt, true);
                 for (i, bone) in [Bone::Hair1, Bone::Hair2].into_iter().enumerate() {
                     let sign = [1., -1.][i];
-                    let at = |p: DVec3| {
-                        world[bone.idx()]
-                            .point(p.with_x(p.x * sign) - skel.local_offset(Bone::Head, bone))
-                            - world[Bone::Spine3.idx()].p
-                    };
-                    let tip = at(PLAIT[2]);
+                    let rest = TIP.with_x(TIP.x * sign);
+                    let tip = world[bone.idx()].point(rest - skel.local_offset(Bone::Head, bone))
+                        - world[Bone::Spine3.idx()].p;
                     if let Some(old) = last[i] {
                         assert!(
                             old.distance(tip) < dt * 6.,
@@ -442,10 +428,12 @@ mod tests {
                             crossings[i] += 1;
                         }
                     }
-                    for p in [tip, at(PLAIT[1]), at(DVec3::new(0.092, -0.112, 0.084))] {
-                        if p.z.abs() < 0.09 && p.x.abs() > 0.13 {
-                            assert!(p.y > 0.15 || p.x.abs() > 0.33, "{fps} Hz at {t}: {p}");
-                        }
+                    // Cross the top of the shoulder, inside its outer edge.
+                    if tip.z.abs() < 0.09 {
+                        assert!(
+                            tip.y > 0.125 && tip.x.abs() < 0.21,
+                            "{fps} Hz at {t}: {tip}"
+                        );
                     }
                     last[i] = Some(tip);
                 }

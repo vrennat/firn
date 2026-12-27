@@ -1590,9 +1590,13 @@ fn braids(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
             }),
             rows + 1,
         );
-        // On a bone of its own, which lies on the chest until the wind takes it.
+        // Both bend at the collar. Each end then hangs on its own bone.
+        // Spread the lift evenly so the middle cannot double back on itself.
         let bone = if side > 0. { Bone::Hair1 } else { Bone::Hair2 };
-        let hold = |p: Vec3| HEAD.mix(Hold::one(bone), step(46., -60., p.y));
+        let hold = |p: Vec3| {
+            HEAD.mix(Hold::one(Bone::Hair0), step(26., -58., p.y))
+                .mix(Hold::one(bone), (-p.y / 250.).clamp(0., 1.))
+        };
         let strands = if w.detail.small() { 3 } else { 1 };
         for k in 0..strands {
             let own: Vec<(Vec3, f32)> = (0..=rows)

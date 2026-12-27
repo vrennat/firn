@@ -1035,3 +1035,80 @@ fn the_scuff_guard_runs_all_the_way_round_the_leg() {
         }
     }
 }
+
+/// Check the actual ends after skinning, including the different scales of
+/// the head and body. Down and across are those of the shoulders in a turn.
+#[test]
+fn braid_tips_stay_below_the_chin_and_inside_the_shoulders() {
+    use crate::character::hair::Hair;
+    use glam::DQuat;
+
+    let mut closet = Closet::default();
+    for (height, build, shape, jacket, pack) in [(4, 12, 12, 0, 1), (11, 6, 8, 5, 0)] {
+        let mut look = with(Part::Hair, 5);
+        look.body = Body {
+            height,
+            build,
+            shape,
+        };
+        look.part_mut(Part::Jacket).style = jacket;
+        look.part_mut(Part::Pack).style = pack;
+        let mesh = closet.parts(&look, Detail::Near, &[Part::Hair]);
+        let skel = Skeleton::fitted([-0.88, 0.88], look.body);
+        let form = Form::new(look.body);
+        let chin = form
+            .sized_head(head::at(Vec3::new(0., -51., 56.)))
+            .as_dvec3()
+            - skel.bind[Bone::Head.idx()].p;
+        let tips = [Bone::Hair1, Bone::Hair2].map(|bone| {
+            let ends = mesh.vertices.iter().filter(|v| v.joints[0] == bone as u8);
+            let low = ends
+                .clone()
+                .map(|v| v.position[1])
+                .reduce(f32::min)
+                .unwrap();
+            ends.filter(|v| v.position[1] < low + 0.006)
+                .collect::<Vec<_>>()
+        });
+        for pitch in [0., 0.5, 1., 1.35, 1.7] {
+            let mut hair = Hair::default();
+            let turn = DQuat::from_rotation_x(pitch);
+            let mut world = skel.bind;
+            for b in [
+                Bone::Spine2,
+                Bone::Spine3,
+                Bone::Head,
+                Bone::UpperArmL,
+                Bone::UpperArmR,
+            ] {
+                world[b.idx()].p = turn * world[b.idx()].p;
+                world[b.idx()].q = turn;
+            }
+            world[Bone::Head.idx()].q = DQuat::from_rotation_x(0.35 * pitch);
+            let below = world[Bone::Head.idx()].point(chin).dot(turn * DVec3::Y);
+            let width = skel.bind[Bone::UpperArmL.idx()].p.x;
+            for speed in [3., 10., 12., 13., 16., 25., 35., -16.] {
+                let wind = DVec3::new(9., 0., -speed);
+                for _ in 0..45 {
+                    hair.plait(&skel, &mut world, wind, 1. / 60., pack != 0);
+                    let pose = SkinPose {
+                        bones: Bone::ALL
+                            .iter()
+                            .map(|&b| skel.skin_matrix(b, world[b.idx()], DVec3::ZERO))
+                            .collect(),
+                        ..Default::default()
+                    };
+                    let rig = Rig::new(&pose);
+                    for v in tips.iter().flatten() {
+                        let p = rig.moved(v.joints, v.weights, v.position.into(), Vec3::Y).0;
+                        let p = turn.conjugate() * p.as_dvec3();
+                        assert!(
+                            p.y < below && p.x.abs() < width,
+                            "{height} {pitch} {speed}: {p}, chin {below}, shoulder {width}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
