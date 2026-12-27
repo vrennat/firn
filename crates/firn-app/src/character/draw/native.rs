@@ -9,6 +9,8 @@ struct State {
     wanted: Option<Order>,
     ready: Option<Mesh>,
     closed: bool,
+    #[cfg(test)]
+    fail: bool,
 }
 
 #[derive(Default)]
@@ -42,6 +44,10 @@ impl Worker {
                 };
                 let mut work = Sewing::new(order.shape, order.detail);
                 while lock.lock().unwrap().wanted == Some(order) {
+                    #[cfg(test)]
+                    if lock.lock().unwrap().fail {
+                        panic!("a piece failed");
+                    }
                     if work.step(&mut closet) {
                         let mesh = Mesh::new(&device, &work.mesh);
                         let mut state = lock.lock().unwrap();
@@ -92,4 +98,70 @@ impl Drop for Worker {
         state.wanted = None;
         changed.notify_one();
     }
+}
+
+#[test]
+#[ignore = "requires a WebGPU adapter"]
+fn live_outfits() {
+    use super::{Look, people};
+    use crate::{character::model::Model, render::Renderer};
+    use glam::{DVec3, Mat4, Vec3};
+    use std::time::{Duration, Instant};
+    use wgpu::{Instance, TextureFormat};
+
+    let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+    let mut skiers = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).skiers;
+    let skis = firn_sim::ski::SkiPreset::AllMountain;
+    let mut models = [(); 3].map(|_| Model::new(skis));
+    let mut rng = firn_sim::math::Pcg32::new(7, 13);
+    let mut closet = Closet::default();
+    skiers.start(&g, &Look::default(), skis);
+    let mut before = [None; 3];
+    let eye = DVec3::Z * 5.;
+    for (round, n) in [3, 1, 2, 3, 2, 3, 1, 3].into_iter().enumerate() {
+        if round == 5 {
+            skiers
+                .worker
+                .shared
+                .as_ref()
+                .unwrap()
+                .0
+                .lock()
+                .unwrap()
+                .fail = true;
+        }
+        let mut wants = before.map(|_| Look::default());
+        before[n..].fill(None);
+        let start = Instant::now();
+        for frame in 0.. {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            if frame < 3 {
+                wants = wants.map(|_| Look::random(rng.next_u32().into()));
+            }
+            let shown = std::array::from_fn::<_, 3, _>(|i| {
+                models[i].show(skiers.fitting(i), &wants[i], 0.016, DVec3::ZERO, 0.)
+            });
+            skiers.place(&g, eye, Mat4::IDENTITY, Vec3::Y, &shown[..n]);
+            for (i, place) in skiers.places[..n].iter().enumerate() {
+                let Some((shape, worn)) = place.made else {
+                    assert_eq!(before[i], None);
+                    continue;
+                };
+                assert_eq!(shape, shown[i].posed);
+                if before[i] != Some(worn) {
+                    assert_eq!(worn, wants[i]);
+                    assert_eq!(place.table, people::table(&worn, skis));
+                    let whole = people::build(&worn, skis, place.detail, &mut closet);
+                    let mesh = place.meshes[place.detail as usize].as_ref().unwrap();
+                    assert_eq!(mesh.count as usize, whole.indices.len());
+                    before[i] = Some(worn);
+                }
+            }
+            if frame >= 2 && before[..n] == wants.map(Some)[..n] {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert!(skiers.worker.thread.is_none());
 }
