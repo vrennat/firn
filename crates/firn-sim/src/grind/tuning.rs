@@ -31,6 +31,9 @@ pub struct GrindTuning {
     pub stance: [f64; 3],
     /// The last of them while the skis spin.
     pub close: f64,
+    /// Seconds before skis in the air come straight over a narrow rail that the feet draw
+    /// together for it.
+    pub gather: f64,
     /// Share of the weight a foot with nothing under it may still take.
     pub lame: f64,
     /// How far a foot beside the top is lifted over the other, m.
@@ -149,6 +152,7 @@ impl Default for GrindTuning {
             above: 1.6,
             stance: [0.16, 0.08, 0.23],
             close: 0.16,
+            gather: 0.09,
             lame: 0.2,
             over: 0.08,
             reaching: [320.0, 34.0],

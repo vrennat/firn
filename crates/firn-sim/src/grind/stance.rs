@@ -56,7 +56,13 @@ impl Grind {
         let spins = smoothstep(2.0, 6.0, fabs(self.turning.rate));
         let across = lerp(across, self.tune.close, spins);
         let straight = if rail.narrow() { narrow } else { wide };
-        let side = fabs(sin(self.turning.yaw));
+        let mut side = fabs(sin(self.turning.yaw));
+        if rail.narrow() && self.mode == Mode::Aim {
+            // Feet need a moment to come together. Skis that spin past straight on the way
+            // down would land with one of them beside the rail.
+            let soon = self.turning.yaw + self.turning.rate * self.tune.gather;
+            side = fmin(side, fabs(sin(soon)));
+        }
         // On a narrow one the boots stay close until they are well past straight.
         let side = if rail.narrow() { side * side } else { side };
         lerp(straight, across, side)

@@ -104,12 +104,13 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     assert!(fell < 0.05, "{fell}");
 }
 
+fn rail(name: &str) -> usize {
+    let mut rails = park_world().rails().iter();
+    rails.position(|r| r.plan.name == name).unwrap()
+}
+
 fn rainbow() -> usize {
-    park_world()
-        .rails()
-        .iter()
-        .position(|r| r.plan.name == "Rainbow rail")
-        .unwrap()
+    rail("Rainbow rail")
 }
 
 #[test]
@@ -133,6 +134,26 @@ fn losing_the_rainbow_rail_does_not_wind_the_skier_up() {
         fold > 0.4 && spin < 25.,
         "fold cosine {fold}, spin {spin} rad/s"
     );
+}
+
+#[test]
+fn a_spin_that_passes_straight_as_it_lands_stays_on_a_narrow_rail() {
+    let index = rail("Slopestyle rainbow");
+    for side in [-1.0, 1.0] {
+        for pace in [0.94, 0.96, 0.98, 1.0] {
+            let entry = Entry {
+                switch: true,
+                trick: Trick::PopIn(0.2),
+                side,
+                pace,
+                ..Entry::default()
+            };
+            let told = attempt(park_world(), index, &entry, |_, _| ());
+            assert!(told.on.is_some(), "{side} {pace}: never on it");
+            assert!(told.exit != Some(Exit::Lost), "{side} {pace}: lost it");
+            assert!(told.fell.is_none(), "{side} {pace}: fell");
+        }
+    }
 }
 
 #[test]
