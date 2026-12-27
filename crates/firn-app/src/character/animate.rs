@@ -156,7 +156,7 @@ pub struct Animator {
 
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
-        let skeleton = Skeleton::new(tuning.ski_half_length);
+        let skeleton = Self::fitted(&Look::default(), SkiPreset::AllMountain);
         let default_hand_l = DVec3::new(0.39, -0.289, 0.378);
         let default_hand_r = DVec3::new(-0.39, -0.289, 0.378);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
@@ -256,7 +256,7 @@ impl Animator {
         }
         if resized || self.skis != skis {
             self.skis = skis;
-            self.fit_skeleton();
+            self.skeleton = Self::fitted(&look, skis);
         }
         // Fit the skirt once, even if both body and jacket changed. A new
         // pair of gloves changes the sleeves but not what hangs in the wind.
@@ -286,9 +286,10 @@ impl Animator {
         self.wear(self.requested, self.skis);
     }
 
-    fn fit_skeleton(&mut self) {
-        let ski = SkiShape::preset(self.skis);
-        self.skeleton = Skeleton::fitted([ski.tail(), ski.tip()], self.look.body);
+    /// The bones that the mesh is made on.
+    fn fitted(look: &Look, skis: SkiPreset) -> Skeleton {
+        let ski = SkiShape::preset(skis);
+        Skeleton::fitted([ski.tail(), ski.tip()], look.body)
     }
 
     /// A snapshot names no preset, but every preset has a length of its own.

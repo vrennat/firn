@@ -34,7 +34,6 @@ pub use skeleton::{Bone, SKI_BONES};
 /// Tunables loaded from `data/character.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CharacterTuning {
-    pub ski_half_length: f64,
     pub leg_soft_ratio: f64,
     pub arm_soft_ratio: f64,
     pub cruise_leg_ratio: f64,

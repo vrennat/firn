@@ -1,6 +1,7 @@
-use super::{AnimView, Animator, Bone, CharacterTuning};
+use super::{AnimView, Animator, Bone, CharacterTuning, Look, skeleton::Skeleton};
 use firn_sim::{
     math::{PI, Pcg32, Pose},
+    ski::{SkiPreset, SkiShape},
     snapshot::{RagdollBone, SkierMode, Snapshot},
 };
 use glam::{DQuat, DVec3};
@@ -625,5 +626,25 @@ fn a_pole_push_recovers_without_whipping_the_basket_past_the_skier() {
             }
         }
         previous = Some(tips);
+    }
+}
+
+/// The mesh is made for the body and the skis that a new player gets.
+#[test]
+fn the_first_skier_has_the_bones_of_the_first_mesh() {
+    let mut anim = Animator::new(&CharacterTuning::default());
+    anim.update(&on_snow(0.), &flat());
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
+    let made = Skeleton::fitted([ski.tail(), ski.tip()], Look::default().body);
+    for (bone, (has, made)) in Bone::ALL
+        .into_iter()
+        .zip(anim.skeleton().bind.iter().zip(&made.bind))
+    {
+        assert!(
+            has.p.distance(made.p) < 1e-9,
+            "{bone:?}: {} for {}",
+            has.p,
+            made.p
+        );
     }
 }
