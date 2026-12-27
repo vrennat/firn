@@ -153,6 +153,24 @@ impl Sewing {
     }
 }
 
+#[cfg(test)]
+impl Closet {
+    /// Fit only the pieces whose edges a test compares.
+    pub(super) fn parts(&mut self, look: &Look, detail: Detail, parts: &[Part]) -> SkinMesh {
+        let mut work = Sewing::new(Shape::new(look, SkiPreset::AllMountain), detail);
+        for (part, kind) in Part::ALL.into_iter().zip(&KINDS) {
+            if parts.contains(&part) {
+                for _ in kind.pieces {
+                    work.step(self);
+                }
+            } else {
+                work.next += kind.pieces.len();
+            }
+        }
+        work.mesh
+    }
+}
+
 /// Still pictures and tests wait for all the pieces.
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn build(look: &Look, skis: SkiPreset, detail: Detail, closet: &mut Closet) -> SkinMesh {
