@@ -927,6 +927,74 @@ mod tests {
         }
     }
 
+    #[test]
+    fn folds_leave_quiet_moments_and_do_not_keep_time_together() {
+        let shell = FABRICS.trousers["Shell"];
+        let mut quiet = 0;
+        let mut alone = 0;
+        let mut most = 0_f32;
+        for i in 0..1440 {
+            let time = f64::from(i) / 120.;
+            let [left, right] = [Bone::ShankL, Bone::ShankR].map(|leg| {
+                folds(leg, shell, time, 10., 0.)
+                    .iter()
+                    .map(|f| f.w)
+                    .sum::<f32>()
+            });
+            quiet += i32::from(left == 0.);
+            alone += i32::from(left == 0. && right > 0.005);
+            most = most.max(left);
+        }
+        assert!(
+            quiet > 60 && alone > 15,
+            "{quiet} still, {alone} with the other moving"
+        );
+        assert!(most > 0.014 && most <= shell.loose * 0.51 + 1e-6, "{most}");
+    }
+
+    #[test]
+    fn a_faster_wind_tightens_and_shortens_a_fold() {
+        let shell = FABRICS.trousers["Shell"];
+        let mut shorter = 0;
+        for i in 0..720 {
+            let at = |speed| folds(Bone::ShankL, shell, f64::from(i) / 120., speed, 0.);
+            assert_eq!(at(0.), [Vec4::ZERO; 3]);
+            for (easy, taut) in at(10.).into_iter().zip(at(30.)) {
+                if taut.w > 0. {
+                    assert!(taut.z > easy.z && taut.w < easy.w);
+                } else if easy.w > 0. {
+                    shorter += 1;
+                }
+            }
+        }
+        assert!(shorter > 100);
+    }
+
+    #[test]
+    fn folds_repeat_after_a_seek_in_steady_air() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 10.;
+        let before = doll.run(1., 1. / 64.);
+        assert_ne!(before.folds[3], before.folds[4]);
+        doll.step(0.5);
+        let again = doll.step(-0.5);
+        assert_eq!(before.folds, again.folds);
+    }
+
+    #[test]
+    fn flexing_the_knee_gives_slack() {
+        let leg = |angle: f32| {
+            [
+                Vec4::Y,
+                Vec4::ZERO,
+                Vec4::new(0., -angle.cos(), -angle.sin(), 0.),
+            ]
+        };
+        assert_eq!(bend(&leg(0.)), 0.);
+        assert!(bend(&leg(0.7)) < bend(&leg(1.2)));
+        assert_eq!(bend(&leg(TAU * 0.25)), 1.);
+    }
+
     /// The shade on the clothes goes by where arms and legs are now. When it went by the
     /// skier at rest, a thigh that was lifted had a burnt mark.
     #[test]
