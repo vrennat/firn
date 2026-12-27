@@ -277,9 +277,9 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
     if m.folds > 0. {
         let q = vec2f(at.x * 8.5 + at.y * 2.5, at.y * 20. + at.x * 6.);
         let warp = noise(q * .5 + 3.);
-        let a = 1. - abs(2. * noise(q + warp * 2.0) - 1.);
-        let b = 1. - abs(2. * noise(q * vec2f(1.7, 2.0) + 11. - warp * 1.5) - 1.);
-        h += m.folds * (saturate(edge.w) * .72 + squeeze * 1.2) * (a * a * .72 + .38 * b);
+        let a = crease(noise(q + warp * 2.0));
+        let b = crease(noise(q * vec2f(1.7, 2.0) + 11. - warp * 1.5));
+        h += m.folds * (saturate(edge.w) * .72 + squeeze * .9) * (a * a * .72 + .38 * b);
     }
     let seam = abs(edge.z);
     if weave == NYLON || weave == SHELL {

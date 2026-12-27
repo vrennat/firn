@@ -144,3 +144,10 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     out.n = normalize(out.n - (run - out.n * dot(run, out.n)) * depth * kind.y * climb(phase));
     return out;
 }
+
+// The height of a small fold where noise goes through its middle, 0 to 1. Its back is
+// round: a sharp one makes two flat faces, which look like a crumpled triangle.
+fn crease(t: f32) -> f32 {
+    let off = 2. * t - 1.;
+    return 1.07 - sqrt(off * off + .09);
+}

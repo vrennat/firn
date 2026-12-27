@@ -253,7 +253,7 @@ fn make(w: &Wearer) -> Piece {
             c
         },
     );
-    let away = |p: Vec3| trousers::outside(w, p);
+    let away = trousers::outside(w);
     let near = w.detail.small();
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
         let mut c = Corner::new(p, n, slot, coat::hold(form, p));

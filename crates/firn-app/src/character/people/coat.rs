@@ -44,7 +44,16 @@ pub const KIND: Kind = Kind {
         },
     ],
     pieces: &[
-        (&[Part::Jacket, Part::Pack, Part::Gloves, Part::Face], make),
+        (
+            &[
+                Part::Jacket,
+                Part::Pack,
+                Part::Gloves,
+                Part::Face,
+                Part::Trousers,
+            ],
+            make,
+        ),
         (NEEDS, hood),
     ],
     paint,
@@ -319,6 +328,8 @@ pub const FOLDS: f32 = 0.0014;
 const TOP: f32 = 1.50;
 const LOW: f32 = 0.80;
 pub const BELT: f32 = 1.085;
+/// Where a fleece ends that is tucked into a bib.
+const TUCKED: f32 = 1.13;
 
 pub struct Coat {
     cut: &'static Cut,
@@ -333,6 +344,8 @@ pub struct Coat {
     /// Whether they end under the cuffs of the gloves.
     gloved: bool,
     worn_pack: bool,
+    /// Tucked into a bib, which holds it close to the body.
+    tucked: bool,
 }
 
 fn fold(from: (f32, f32), to: (f32, f32), bow: f32, wide: (f32, f32), high: (f32, f32)) -> Fold {
@@ -401,11 +414,20 @@ fn folded(w: &Wearer) -> f32 {
 
 impl Coat {
     pub fn new(w: &Wearer) -> Self {
+        Self::worn(w, false)
+    }
+
+    /// As it lies under a bib.
+    pub fn tucked(w: &Wearer) -> Self {
+        Self::worn(w, true)
+    }
+
+    fn worn(w: &Wearer, tucked: bool) -> Self {
         let (form, worn_pack, gloved) = (w.form, pack::worn(w), gloves::over(w));
         let cut = cut(w.style(Part::Jacket));
         Self {
             cut,
-            trunk: trunk(form, worn_pack, cut),
+            trunk: trunk(form, [worn_pack, tucked], cut),
             sleeve: [0, 1].map(|side| sleeve(form, side, gloved, cut)),
             collar: collar(form, cut),
             yoke: [0, 1].map(|side| {
@@ -439,6 +461,7 @@ impl Coat {
             }),
             gloved,
             worn_pack,
+            tucked,
         }
     }
 
@@ -462,6 +485,16 @@ impl Coat {
         let round = joint + Vec3::new(0.004 * SIDES[side], -0.008, 0.);
         let inner = joint - Vec3::new(0.070 * SIDES[side], 0.036, 0.);
         blend(d, limb(p, inner, round, 0.060, 0.044), 0.03)
+    }
+
+    /// Without the sleeves.
+    pub fn body(&self, p: Vec3) -> f32 {
+        self.shell(p, false)
+    }
+
+    /// Height of the lower edge.
+    fn hem(&self, p: Vec3) -> f32 {
+        if self.tucked { TUCKED } else { self.cut.hem(p) }
     }
 
     /// The outer cloth, with or without its sleeves.
@@ -504,7 +537,7 @@ impl Coat {
 
     /// Below the hem or above the collar, which is folded down by `open`.
     fn beyond(&self, p: Vec3, open: f32) -> f32 {
-        let hem = self.cut.hem(p) - p.y;
+        let hem = self.hem(p) - p.y;
         let top = self.cut.collar - open;
         let neck = p.y - (top - 0.06 * (p.z - 0.02) - 0.018 * step(0.05, -0.08, p.z));
         hem.max(neck)
@@ -643,7 +676,7 @@ impl Coat {
                 let sewn = |p: Vec3, n: Vec3, lining: bool| {
                     // The body of the coat gets narrower above its hem, and the
                     // shoulders slope away from the collar.
-                    let hem = self.cut.hem(p);
+                    let hem = self.hem(p);
                     let inside = match end {
                         End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
                         End::Neck => {
@@ -666,8 +699,15 @@ impl Coat {
                     c
                 };
                 out.rim(&skin, &edge, [thick, deep], sewn);
-                if end == End::Hem {
-                    out.close(&skin, &edge, [thick, deep], Vec3::NEG_Y, sewn);
+                // A sleeve too, where no cuff of a glove goes over it.
+                if end == End::Hem || end == End::Cuff && !self.gloved {
+                    // In a sleeve it stays inside of the hollows of folds.
+                    let off = if end == End::Cuff { 0.006 } else { 0. };
+                    let way = |p: Vec3| match end {
+                        End::Cuff => self.cuff[usize::from(p.x < 0.)].1,
+                        _ => Vec3::NEG_Y,
+                    };
+                    out.close(&skin, &edge, [thick, deep, off], way, sewn);
                 }
             }
         }
@@ -752,7 +792,7 @@ impl Coat {
         match chart {
             0 => {
                 c.second = second;
-                let hem = p.y - cut.hem(p) - cut.cord[1];
+                let hem = p.y - self.hem(p) - cut.cord[1];
                 let neck = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
                 let own = match cut.quilt {
                     // The band has none.
@@ -1094,7 +1134,11 @@ impl End {
 }
 
 fn make(w: &Wearer) -> Piece {
-    w.coat().make(w)
+    if trousers::bibbed(w) {
+        Coat::tucked(w).make(w)
+    } else {
+        w.coat().make(w)
+    }
 }
 
 fn hood(w: &Wearer) -> Piece {
@@ -1123,7 +1167,7 @@ pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
     let ends = [1.10, cut.hem[0] - 0.008];
     let form = Form::new(look.body);
     let worn_pack = look.part(Part::Pack).style != 0;
-    let trunk = trunk(&form, worn_pack, cut);
+    let trunk = trunk(&form, [worn_pack, false], cut);
     let rings = std::array::from_fn(|r| {
         let y = mix(ends[0], ends[1], r as f32 / (ROWS - 1) as f32);
         std::array::from_fn(|c| {
@@ -1158,7 +1202,7 @@ fn yoke(p: Vec3) -> f32 {
     1.405 + 0.018 * (p.z / 0.12).clamp(-1., 1.)
 }
 
-fn trunk(form: &Form, worn_pack: bool, cut: &Cut) -> Tube {
+fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
     const ROWS: usize = 64;
     // Cloth hangs straight down from the last place that carried it.
     let ease = cut.room + 0.004 * form.girth;
@@ -1193,6 +1237,16 @@ fn trunk(form: &Form, worn_pack: bool, cut: &Cut) -> Tube {
             own.side = mix(own.side, tight.side, pull) + over;
             own.front = mix(own.front, tight.front, pull) + over;
             own.back = mix(own.back, tight.back, pull);
+        }
+        if tucked {
+            // The bib shows the waist, and spans the small of the back a little.
+            let mut close = form.trunk(y).grown(0.014);
+            close.back += 0.012 * bump((y - 1.12) / 0.12);
+            let most = step(1.37, 1.24, y);
+            own.side = mix(own.side, close.side, most);
+            own.front = mix(own.front, close.front, most);
+            own.back = mix(own.back, close.back, most);
+            continue;
         }
         // Room for the seat and the legs, from which it falls straight to the hem.
         let hips = step(1.18, 0.95, y);
@@ -1275,6 +1329,23 @@ fn trunk(form: &Form, worn_pack: bool, cut: &Cut) -> Tube {
                 (0.011, 0.011),
             ));
         }
+        if tucked {
+            // The bib is drawn in at the waist, from the hip to the seat and to the lap.
+            for (i, (from, to)) in [((96., 1.135), (154., 1.050)), ((72., 1.075), (26., 1.010))]
+                .into_iter()
+                .enumerate()
+            {
+                let i = i as u32;
+                press(fold(
+                    at(s * (from.0 + 5. * j(i + 34)), from.1 + 0.012 * j(i + 36)),
+                    at(s * (to.0 + 7. * j(i + 38)), to.1 + 0.014 * j(i + 40)),
+                    s * 0.012,
+                    (0.022, 0.036),
+                    (0.010, 0.012),
+                ));
+            }
+            continue;
+        }
         // Where the back is hollow, the cloth sinks into itself.
         press(fold(
             at(s * (100. + 5. * j(24)), 1.135 + 0.012 * j(25)),
@@ -1299,7 +1370,7 @@ fn trunk(form: &Form, worn_pack: bool, cut: &Cut) -> Tube {
             ));
         }
     }
-    if worn_pack {
+    if worn_pack && !tucked {
         // Gathers over the belt.
         for k in 0..13u32 {
             let (j, l) = (odd(k, 5), odd(k, 6));

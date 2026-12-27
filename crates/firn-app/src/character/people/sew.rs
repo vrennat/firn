@@ -260,28 +260,35 @@ impl Piece {
     }
 
     /// Closes a garment behind the lining of [`Self::rim`], as the snow skirt of a jacket
-    /// does, so that nobody looks through it. `way` is where one sees it from.
+    /// does, so that nobody looks through it. `way` is where one looks in from, and the
+    /// edge stays `off` the lining.
     pub fn close(
         &mut self,
         skin: &Skin,
         out: &impl Fn(Vec3) -> f32,
-        [thick, deep]: [f32; 2],
-        way: Vec3,
+        [thick, deep, off]: [f32; 3],
+        way: impl Fn(Vec3) -> Vec3,
         corner: impl Fn(Vec3, Vec3, bool) -> Corner,
     ) {
         for ring in edges(skin, out) {
-            let base = self.corners.len() as u32;
+            let base = self.corners.len();
             let mut middle = Vec3::ZERO;
             for &i in &ring {
                 let (p, n) = (skin.p[i as usize], skin.n[i as usize]);
                 let (_, away, _) = slope(out, p, 0.001);
                 let edge = (away - n * away.dot(n)).normalize_or(away);
-                let mut c = corner(p - n * (thick + 0.002) - edge * deep, -n, true);
-                (c.n, c.open) = (way, 0.12);
+                // The lining goes on behind it.
+                let mut c = corner(p - n * (thick + 0.002) - edge * deep * 0.75, -n, true);
+                (c.n, c.open) = (way(p), 0.12);
                 middle += c.p / ring.len() as f32;
                 self.corners.push(c);
             }
-            let mut c = corner(middle, way, true);
+            for c in &mut self.corners[base..] {
+                let far = c.p.distance(middle);
+                c.p = c.p.lerp(middle, off / far.max(0.02));
+            }
+            let base = base as u32;
+            let mut c = corner(middle, way(middle), true);
             (c.p, c.open) = (middle, 0.12);
             let top = self.push(c);
             let count = ring.len() as u32;

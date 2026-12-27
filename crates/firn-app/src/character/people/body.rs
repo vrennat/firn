@@ -251,7 +251,9 @@ impl Form {
         let under = (-q.dot(top) / 0.10).clamp(0., 1.);
         let near = step(0.17, 0.10, (q - way * along).length());
         let root = step(mix(-0.075, 0.015, under), mix(0.085, 0.165, under), along) * near;
-        let elbow = step(0.235, 0.385, along);
+        // Over a longer way in the crook, as behind the knee.
+        let crook = 0.045 * step(-0.02, 0.05, (q - way * along).z);
+        let elbow = step(0.235 - crook, 0.385 + crook, along);
         let wrist = step(long - 0.035, long + 0.02, along);
         let arm = Hold::of(&[
             (bones[0], 1. - elbow),
@@ -265,11 +267,16 @@ impl Form {
     /// coat does, so that neither comes through the other.
     pub fn leg_hold(&self, p: Vec3) -> Hold {
         // Cloth goes from one leg to the other at the crotch, and less so below it.
-        let both = mix(0.016, 0.045, step(0.70, 0.80, p.y));
+        let both = mix(0.010, 0.050, step(0.69, 0.79, p.y));
         let left = step(-both, both, p.x);
         let front = step(-0.10, 0.08, p.z + 0.03);
-        let thigh = step(mix(1.04, 1.09, front), mix(0.84, 0.92, front), p.y);
-        let knee = step(0.665, 0.515, p.y);
+        // Behind, the seat is drawn out over a long way when the hip bends. A short one
+        // would leave a ledge of cloth hanging over the thighs.
+        let thigh = step(mix(1.05, 1.09, front), mix(0.75, 0.92, front), p.y);
+        // Cloth turns over itself where it lies further inside of a bend than the way over
+        // which it bends is long: behind the knee it takes twice that of the front.
+        let inside = 0.070 * step(0.02, -0.09, p.z);
+        let knee = step(0.665 + inside, 0.515 - inside, p.y);
         let foot = 1. - self.shin(p.y);
         let mut pull = [(Bone::Pelvis, 1. - thigh); 7];
         for (i, (share, [a, b, c])) in [
@@ -284,9 +291,10 @@ impl Form {
             pull[i * 3 + 3] = (c, share * thigh * knee * foot);
         }
         // Cloth sags between two lifted thighs.
-        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.70, 0.80, p.y) * front;
+        let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.755, 0.83, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
-        own.mix(self.skirt_hold(p), step(0.79, 0.895, p.y))
+        let coat = step(mix(0.93, 0.79, front), mix(1.02, 0.895, front), p.y);
+        own.mix(self.skirt_hold(p), coat)
     }
 
     /// Share of the shin in what moves the cuff of a boot and the cloth over
