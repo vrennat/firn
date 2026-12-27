@@ -547,6 +547,39 @@ fn a_pop_out_of_a_turn_on_a_thin_rail_goes_to_its_side_at_once() {
 }
 
 #[test]
+fn a_spin_popped_late_on_the_lip_still_gets_onto_a_log() {
+    // As in soft snow, where the skis sink in: the tips are over the end of the log by then
+    // and the boots a hand below it.
+    let mut log = plan(Style::Log, 0.4, 14.0);
+    log.lip.over = -0.08;
+    let hill = one(log);
+    for late in [0.8, 1.0, 1.2, 1.4] {
+        for side in [-1.0, 1.0] {
+            let mut sim = Sim::new(&hill, start(0.02, 9.0), Setup::default());
+            let (mut slid, mut lost) = (0.0, false);
+            for _ in 0..3500 {
+                let g = &sim.skier.grind;
+                let comes = g.mode == Mode::Aim;
+                let steer = if comes && g.s > -late { side } else { 0.0 };
+                let body = if comes { flick(g.s > -late) } else { 0.0 };
+                slid += if g.mode == Mode::On {
+                    g.speed * TICK
+                } else {
+                    0.0
+                };
+                sim.step(&hill, &keys(steer, body));
+                let snap = sim.snapshot();
+                lost |= snap.mode == SkierMode::Crashed;
+                lost |= (snap.events.iter())
+                    .any(|e| matches!(e, SimEvent::RailOff { exit, .. } if *exit != Exit::End));
+            }
+            let case = format!("{side}, {late} m before the log");
+            assert!(!lost && slid > 4.0, "{case}: {slid:.1} m on it, {lost}");
+        }
+    }
+}
+
+#[test]
 fn a_spin_goes_through_the_lip_and_off_the_end() {
     let hill = one(plan(Style::Box, 0.8, 12.));
     for sign in [-1., 1.] {

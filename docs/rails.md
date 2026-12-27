@@ -32,9 +32,9 @@ swing past straight on a thin rail have nothing to push off from. A pop asked fo
 comes at once all the same: the hidden hand gives it the speed that the legs cannot, and
 no more. So the skier is off the rail about 0.3 s after the flick, whatever the skis were
 doing. A pop off the lip in which the skis brush the rail on the way up is still a jump
-onto it. A skier who has nearly stopped on a rail steps
-down by themselves, to the side of the stick and to the left without it, and lands looking
-along the rail.
+onto it, also from soft snow with the boots up to 0.3 m below it (`BELOW`): the tips lift
+them over its end. A skier who has nearly stopped on a rail steps down by themselves, to
+the side of the stick and to the left without it, and lands looking along the rail.
 
 A stick that is still held at the end of the rail takes the turn on into the air. Over
 the last turn before the snow behind the rail it goes up to a third slower or a quarter

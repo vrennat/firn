@@ -32,7 +32,9 @@ use turning::Turning;
 const LATE: f64 = 0.08;
 
 /// Who pops onto a rail and still goes up as fast as this has not come down on it, m/s.
-const BRUSH: f64 = 0.5;
+const BRUSH: f64 = 0.3;
+/// So far below the rail their boots still get over its end, m: the tips are on top of it.
+const BELOW: f64 = 0.3;
 
 /// What a pop without the legs saves of the time they would need to lift the skier, s.
 const SPARED: f64 = 0.07;
@@ -419,10 +421,7 @@ impl Grind {
         self.slot = self.slot_for(rail, seen.side);
         self.come_on(s, rail.narrow(), -input.steer(), seen.side, dt);
         self.lean = 0.0;
-        // On the way up from a pop off the lip the skis may brush the rail. They come down on
-        // it later.
-        let brush = self.popped && s.velocity().dot(seen.frame.up) > BRUSH;
-        if self.touching() && seen.s > -0.1 && !brush {
+        if self.touching() && seen.s > -0.1 && !self.rises(s) {
             self.land(s, rail, &seen);
             if self.weight == 0.0 {
                 // Straight from the snow, with no moment in the air to get ready in.
@@ -436,10 +435,17 @@ impl Grind {
         }
     }
 
+    /// On the way up from a pop off the lip. The skis may brush the start of the rail, and
+    /// come down on it later.
+    fn rises(&self, s: &Skier) -> bool {
+        self.popped && s.velocity().dot(self.frame.up) > BRUSH
+    }
+
     /// Legs against the side or the end of a rail. A soft knock pushes the skier
     /// off it.
     fn bump(&mut self, s: &Skier, rails: &[Rail]) {
-        for rail in rails {
+        let rises = self.mode == Mode::Aim && self.rises(s);
+        for (i, rail) in rails.iter().enumerate() {
             let (middle, reach) = rail.ball();
             if s.pelvis.pose.p.distance(middle) > reach + 1.5 {
                 continue;
@@ -453,7 +459,12 @@ impl Grind {
                 let off = foot.pose.p - f.p;
                 let (high, side) = (off.dot(f.up), off.dot(f.left));
                 let room = rail.half() + self.tune.shin;
-                if high > -0.08 || high < -rail.plan.height - 0.2 || fabs(side) > room {
+                let over = if rises && i == self.rail {
+                    -BELOW
+                } else {
+                    -0.08
+                };
+                if high > over || high < -rail.plan.height - 0.2 || fabs(side) > room {
                     continue;
                 }
                 let out = if side < 0.0 { -1.0 } else { 1.0 };
@@ -528,7 +539,8 @@ impl Grind {
             f64::INFINITY
         };
         // The tails leave the lip only when the boots are well past it.
-        if seen.s > 1.2 && !airborne || seen.s > 0.0 && (seen.high < -0.05 || seen.high > t.above) {
+        let low = seen.high < if self.rises(s) { -BELOW } else { -0.05 };
+        if seen.s > 1.2 && !airborne || seen.s > 0.0 && (low || seen.high > t.above) {
             return None;
         }
         // Too low to come down on it.
