@@ -17,9 +17,14 @@ should fail the test for a single push. Read the failing assertions under
 `target/mutants.out/log/`.
 
 ```sh
-cargo mutants -j 1 --jobserver-tasks=2 -p firn-sim \
-  -f crates/firn-sim/src/skier/pop.rs -F 'Pop::begun' -- --lib skier::pop::
+env -u CARGO_TARGET_DIR cargo mutants -j 1 --jobserver-tasks=2 -p firn-sim \
+  -f crates/firn-sim/src/skier/pop.rs -F 'Pop::begun' --cargo-arg=--lib -- skier::pop::
 ```
+
+Keep Cargo's build output inside each scratch copy. With a shared absolute
+`CARGO_TARGET_DIR`, Cargo reused a binary with steering disabled for the next
+run's baseline. The `env -u` here clears the override for one command. If
+you need a particular build volume, use a fresh directory on it for each run.
 
 ## Red, then green
 
@@ -35,24 +40,50 @@ cargo mutants -j 1 --jobserver-tasks=2 -p firn-sim \
    `-o target/after` to keep both reports.
 5. Run `cargo xtask ci` on the working tree.
 
+For a simulation check, assert that the skier reached the event under
+test. Two stationary skiers can agree perfectly on a replay. Use a fixed
+step budget for waits such as reaching a lip or landing. In the simulation
+integration tests, `ski_until` counts calls even if the clock stops. When
+inputs first differ after an identical approach, clone the full simulation
+at that point and keep a separate approach for each hill and starting speed.
+
+To try this in a disposable copy, run the two tests below, then empty
+the body of `Sim::step` in `crates/firn-sim/src/sim.rs` and rerun them.
+The replay should report that the turn never started. The jump should
+fail after 3,000 steps waiting for the lip. Check that both assertions
+failed, then restore the method and check that both tests pass.
+
+```sh
+cargo test --locked -p firn-sim --test all -- --exact \
+  sim::a_recording_runs_the_same_twice skier::a_held_stick_does_not_turn_the_skis_across_a_jump
+```
+
 ## Focused runs
 
 ```sh
 # The crouch and flick that start a jump
 cargo test --locked -p firn-sim --lib skier::pop::
-cargo mutants -p firn-sim -f crates/firn-sim/src/skier/pop.rs -- --lib skier::pop::
+env -u CARGO_TARGET_DIR cargo mutants -p firn-sim -f crates/firn-sim/src/skier/pop.rs \
+  --cargo-arg=--lib -- skier::pop::
 
 # A gate crossing, split times and the finish
-cargo mutants -p firn-world -f crates/firn-world/src/course/clock.rs \
-  -- --lib --test all -- course::clock:: course::a_missed_gate
+env -u CARGO_TARGET_DIR cargo mutants -p firn-world -f crates/firn-world/src/course/clock.rs \
+  --cargo-arg=--lib --cargo-arg=--test=all -- -- course::clock:: course::a_missed_gate
 
 # Which ear hears a close pass
-cargo mutants -p firn-app -f crates/firn-app/src/audio/scene.rs -F encounter \
-  -- --lib audio::scene::
+env -u CARGO_TARGET_DIR cargo mutants -p firn-app -f crates/firn-app/src/audio/scene.rs \
+  -F encounter --cargo-arg=--lib -- audio::scene::
 ```
 
-Add `--list --diff` before the first `--` to preview the changes. The options
-before that delimiter select code to mutate. The rest select tests to run.
+Add `--list --diff` before the first `--` to preview the changes.
+Check the list even with a name filter. In cargo-mutants 27.1.0, filtering
+`sim.rs` for `replace Sim::step with` also selected nine unrelated field
+deletions.
+
+Use `--cargo-arg` to select the same test targets for compilation and execution.
+Otherwise Cargo can rebuild unrelated tests and examples for every
+mutation. The first `--` passes the rest to `cargo test`. In the clock
+example the second `--` passes both name filters to Rust's test harness.
 
 Some mistakes are easier to try by hand. In a disposable copy, make the
 `BACK` button in `crates/firn-app/src/ui/screens/places.rs` return
