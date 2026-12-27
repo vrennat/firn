@@ -45,6 +45,7 @@ use body::Form;
 use coat::Coat;
 pub use coat::{Held, skirt};
 use firn_sim::ski::{SkiPreset, SkiShape};
+pub use hair::plaited;
 use material::{Material, SLOTS, Slot};
 use sew::Piece;
 use std::sync::OnceLock;

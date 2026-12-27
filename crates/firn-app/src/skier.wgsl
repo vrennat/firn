@@ -63,6 +63,34 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+// Hair in the wind, `long` metres below the place that holds it. What the head holds bends
+// into the wind from there. A tail does that on its bones. The locks of both drift apart,
+// each in an eddy of its own: `cloth` tells them from each other.
+fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4f) -> vec3f {
+    let wind = turned(skier.bones[0][0], skier.cloth.wind[5].xyz);
+    let speed = length(wind);
+    if speed < .5 || skier.cloth.span.z == 0. {
+        return vec3f(0.);
+    }
+    let way = wind / speed;
+    var held = 0.;
+    for (var i = 0; i < 4; i++) {
+        held += select(0., wt[i], j[i] == 5u);
+    }
+    let out = turned(real, normalize(vec3f(bind.x, 0., bind.z + .02)));
+    let down = turned(real, vec3f(0., -1., 0.));
+    // As in `character/hair.rs`. The head keeps some of it from what lies behind it.
+    let pull = min(.048 * speed, 1.05) * speed * .7;
+    let along = way - out * min(dot(way, out), 0.);
+    let to = normalize(down * 9.81 + along * pull);
+    let bent = (to - down + out * .30 * length(to - down)) * held * long * long / (long + .045);
+    let lively = speed * speed / (speed * speed + 160.);
+    let eddy = field(vec2f(cloth.x * 7. + 3., skier.cloth.passed.y * .55 - long * 3.)) - .5;
+    let apart = field(vec2f(cloth.x * 11. + 40., .5)) - .5;
+    let shake = (eddy.xyz * .34 + apart.xyz * vec3f(.42, .50, .42)) * lively * pow(long, 1.4) * 1.75;
+    return bent + shake;
+}
+
 @vertex fn dressed(@location(0) pos: vec3f, @location(1) n: vec4f, @location(2) cloth: vec2f,
 @location(3) edge: vec4f, @location(4) slot: vec4u, @location(5) j: vec4u, @location(6) wt: vec4f) -> Body {
     let a = skier.bones[j.x];
@@ -79,7 +107,11 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     dual -= real * dot(real, dual);
     let moved = 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
     let wind = blown(pos, n.xyz, real, turned(real, n.xyz), slot.x, j, wt);
-    let p = skier.origin.xyz + turned(real, pos) + moved + wind.by;
+    var by = wind.by;
+    if edge.w > 0. && u32(skier.table[slot.x].weave + .5) == HAIR {
+        by += tousled(pos, cloth, .25 * edge.w, real, j, wt);
+    }
+    let p = skier.origin.xyz + turned(real, pos) + moved + by;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
@@ -505,13 +537,13 @@ struct Shade {
         let near = noise(vec2f(t.cloth.x * 1500., t.cloth.y * 14.));
         let strand = .6 * near + .4 * noise(vec2f(t.cloth.x * 420., t.cloth.y * 9.));
         let luma = dot(dye, vec3f(.299, .587, .114));
-        dye = mix(vec3f(luma), dye, .76);
+        dye = mix(vec3f(luma), dye, .94);
         dye *= .80 + .40 * mix(.5, strand, saturate(1.5 - w * 500.));
         // Single hairs begin on the skin.
-        let bare = saturate(t.edge.y * 250.);
+        let bare = saturate(t.edge.y * 160.);
         if bare > 0. {
-            let thread = mix(.5, noise(vec2f(t.cloth.x * 1500., t.cloth.y * 40.)), saturate(1.5 - w * 300.));
-            flesh = smoothstep(thread - .25, thread + .25, 1.3 * bare - .15);
+            let thread = mix(.5, noise(vec2f(t.cloth.x * 1500., t.cloth.y * 40.)), .6 * saturate(1.5 - w * 300.));
+            flesh = smoothstep(thread - .45, thread + .45, 1.5 * bare - .25);
             dye = mix(dye, m.trim, flesh);
         }
     }
@@ -598,6 +630,10 @@ struct Shade {
         // and a cheek their shape.
         fill *= mix(1., .66 + .40 * ndv, flesh);
     }
+    if weave == HAIR {
+        // Light that comes through hair is warm. The blue of the sky makes blond grey-green.
+        fill *= mix(vec3f(1.10, 1., .84), vec3f(1.), flesh);
+    }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
 
@@ -657,7 +693,9 @@ struct Shade {
         let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
         let s = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
         spark = (.34 * pow(s, 32.) + .16 * pow(s, 8.)) * saturate(ndl + .25) * lit * m.gloss * 1.3 * (1. - flesh);
-        c += frame.direct.rgb * spark * mix(vec3f(.32), dye * 1.15, .40);
+        // Light hair is bright enough without: a white sheen on it takes its colour away.
+        let pale = saturate(dot(dye, vec3f(.299, .587, .114)) * 3.);
+        c += frame.direct.rgb * spark * mix(mix(vec3f(.32), dye * 1.15, .40), dye * .8, pale);
     } else {
         c += min(frame.direct.rgb * fresnel * spark, vec3f(5.));
         let hard_surface = weave == 0u || metal > .25;
