@@ -11,6 +11,7 @@ pub struct Frame {
     pub refresh: f32,
     pub work: [f32; 2],
     pub stages: [f32; 4],
+    pub ground: [f32; 2],
     pub sim: f32,
     pub input: f32,
     pub wait: f32,
@@ -221,6 +222,8 @@ impl Tracker {
             " run={run} tick={} peak_at={} frame_ms={:.2} prev_ms={a:.2},{c:.2} ticks={} sim_ms={:.2} skier_ms={skier:.2} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}",
             p.tick, p.ms, p.real, p.ticks, p.sim
         );
+        let [rings, tracks] = p.ground;
+        let _ = write!(out, " rings_ms={rings:.2} tracks_ms={tracks:.2}");
         let _ = write!(out, " events=tiles:{},resize:{}", p.tiles, p.resized);
         if let Some((names, passes)) = p.passes {
             out.push_str(" passes=");

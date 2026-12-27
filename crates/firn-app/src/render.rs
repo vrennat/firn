@@ -369,6 +369,8 @@ pub struct Renderer {
     pub fill_ms: f64,
     #[cfg(not(target_arch = "wasm32"))]
     pub stage_ms: [f32; 4],
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ground_ms: [f32; 2],
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
     /// Nothing casts a shadow in the far map, and it was wiped.
@@ -519,6 +521,8 @@ impl Renderer {
             fill_ms: 0.,
             #[cfg(not(target_arch = "wasm32"))]
             stage_ms: [0.; 4],
+            #[cfg(not(target_arch = "wasm32"))]
+            ground_ms: [0.; 2],
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
             far_blank: false,
@@ -867,12 +871,19 @@ impl Renderer {
         self.grooves.step_frames = frame_units;
         let start = crate::shell::now();
         let levels = (self.clip).update(&g.queue, whole_hill, view, s.com, self.cfg.medium, pin);
+        #[cfg(not(target_arch = "wasm32"))]
+        let rings_done = crate::shell::now();
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
         if wiped {
             self.grooves.reset();
         }
         self.wall_tracks.update(&g.queue, s, hill, ground, wiped);
         let relief = self.trails.update(&g.queue, hill, tiles, view.eye.xz());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.ground_ms =
+                [rings_done - start, crate::shell::now() - rings_done].map(|s| (s * 1000.) as f32);
+        }
         // Tracks show most in front of the viewer, where the skier is.
         let ahead = view.eye.xz() + view.direction.xz() * 6.;
         self.grooves.weather(tiles.weather() as f32);

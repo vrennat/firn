@@ -282,8 +282,9 @@ impl Logbook {
         } else if self.loading.is_some() || self.ground != game.ride.ground() {
             self.ground = game.ride.ground();
             let elapsed = ms - self.loading.take().unwrap_or(ms);
+            let [_, upload, encode, submit] = self.previous.stages;
             self.sink.send(Msg::Line(format!(
-                "{ms} place id={} drop={} load_ms={elapsed}\n",
+                "{ms} place id={} drop={} load_ms={elapsed} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}\n",
                 game.ride.place(),
                 s.drop_index
             )));
@@ -333,10 +334,10 @@ impl Logbook {
         let present = self
             .acquired
             .map_or(0., |_| self.clock.elapsed().as_secs_f32() * 1e3);
-        let stages = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
-            [0.; 4]
+        let (stages, ground) = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
+            ([0.; 4], [0.; 2])
         } else {
-            renderer.stage_ms
+            (renderer.stage_ms, renderer.ground_ms)
         };
         let passes = renderer
             .timer
@@ -351,6 +352,7 @@ impl Logbook {
                 input: self.input_ms,
                 present,
                 stages,
+                ground,
                 passes,
                 ..Default::default()
             },
