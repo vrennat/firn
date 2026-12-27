@@ -181,8 +181,7 @@ impl Hair {
             let wanted = force.normalize_or(DVec3::NEG_Y) + shake * lively * [0.04, 0.12, 0.22][i];
             let lies = turns.map_or(offset, |turns| turns[i + 1] - turns[i]);
             // At least as far as it is made.
-            let made = turns.filter(|_| i > 0);
-            let made = made.map_or(0., |turns| lies.angle_between(turns[i] - turns[i - 1]));
+            let made = turns.filter(|_| i > 0).map_or(0., |turns| bent(turns, i));
             let bend = BENDS[i].max(made);
             let wanted = toward(before, wanted.normalize_or(DVec3::NEG_Y), bend);
             let old = link.pos;
@@ -306,6 +305,16 @@ impl Hair {
     }
 }
 
+/// How far hair is made to turn at the end of link `i - 1`, rad. A pack pushes the end of a
+/// tail up so far that nothing of the last link is left.
+fn bent(turns: [DVec3; 4], i: usize) -> f64 {
+    let [above, below] = [turns[i] - turns[i - 1], turns[i + 1] - turns[i]];
+    if above.length().min(below.length()) < 1e-6 {
+        return 0.;
+    }
+    above.angle_between(below)
+}
+
 /// From `from` toward `to`, but by `most` rad at most.
 fn toward(from: DVec3, to: DVec3, most: f64) -> DVec3 {
     let angle = from.angle_between(to);
@@ -371,6 +380,22 @@ mod tests {
                 let more = if speed > 0. { 0.25 } else { 0.45 };
                 assert!(turn < most + more, "{turn} at {speed} m/s");
             }
+        }
+    }
+
+    #[test]
+    fn a_tail_that_ends_on_a_pack_has_no_turn_there() {
+        for hat in 0..Part::Headwear.styles().len() {
+            let mut look = Look::default();
+            look.part_mut(Part::Hair).style = 4;
+            look.part_mut(Part::Pack).style = 1;
+            look.part_mut(Part::Headwear).style = hat as u8;
+            // Hidden in a hood it does not hang at all.
+            let Some(line) = people::draped(&look) else {
+                continue;
+            };
+            let turns = line.turns.map(|[y, z]| DVec3::new(0., y, z));
+            assert!([1, 2].iter().all(|&i| bent(turns, i).is_finite()), "{hat}");
         }
     }
 
