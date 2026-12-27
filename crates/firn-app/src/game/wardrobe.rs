@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::character::{
-    draw::Shown,
+    draw::{Fitting, Shown},
     look::{Body, DYES, Dye, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
     model::Model,
 };
@@ -287,7 +287,8 @@ pub struct Wardrobe {
     pub stage: [f32; 2],
     cfg: Tuning,
     model: Model,
-    shown: Option<Shown>,
+    ordered_look: Option<Look>,
+    dt: f64,
     past: Vec<Look>,
     /// Row and time of the last change.
     changed: Option<(Tab, Row, f64)>,
@@ -343,7 +344,8 @@ impl Wardrobe {
             in_palette: false,
             stage: [0.45, 1.6],
             model: Model::new(settings.ski),
-            shown: None,
+            ordered_look: None,
+            dt: 0.,
             past: vec![],
             changed: None,
             clock: 0.,
@@ -361,7 +363,7 @@ impl Wardrobe {
     }
 
     pub fn waiting(&self) -> bool {
-        self.clock - self.ordered > 0.5 && self.worn != self.shown.as_ref().map(|s| s.look)
+        self.clock - self.ordered > 0.5 && self.worn != self.ordered_look
     }
 
     /// Turns the skier by hand.
@@ -434,11 +436,10 @@ impl Wardrobe {
         } else if self.clock - self.touched > self.cfg.rest && !still {
             self.turn += self.cfg.spin * dt;
         }
-        let toward = (-self.ahead.x).atan2(-self.ahead.z);
-        if self.shown.as_ref().is_none_or(|s| s.look != *look) {
+        if self.ordered_look.replace(*look) != Some(*look) {
             self.ordered = self.clock;
         }
-        self.shown = Some(self.model.show(look, dt, self.place, toward + self.turn));
+        self.dt = dt;
 
         let size = f64::from(self.worn.as_ref().unwrap_or(look).body.scale());
         let target = self.place + DVec3::Y * self.shot.at * size;
@@ -459,8 +460,16 @@ impl Wardrobe {
 
 impl GameSession {
     /// The skier of the wardrobe while it is open.
-    pub fn model(&self) -> Option<Shown> {
-        self.wardrobe.as_ref()?.shown.clone()
+    pub(crate) fn model(&mut self, fitting: Fitting) -> Option<Shown> {
+        let room = self.wardrobe.as_mut()?;
+        let toward = (-room.ahead.x).atan2(-room.ahead.z);
+        Some(room.model.show(
+            fitting,
+            &self.settings.look,
+            std::mem::take(&mut room.dt),
+            room.place,
+            toward + room.turn,
+        ))
     }
 
     pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo) {

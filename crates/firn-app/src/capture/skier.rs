@@ -434,7 +434,7 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
 
 /// With `CROWD=15` in the environment, so many other skiers beside and before
 /// the player's own, as far away as in a race. `FADE=0.5` makes them half there.
-pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
+pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain, s: &Snapshot) {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
     let Some(count) = number("CROWD") else {
         return;
@@ -448,12 +448,20 @@ pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain) {
             let (row, seat) = (i / 5, i % 5);
             let far = [2.2, 9., 24.][row.min(2)] + 1.3 * (seat % 2) as f64;
             let side = (seat as f64 - 2.) * (1.5 + far * 0.13);
-            let mut other = own.clone();
+            let mut animator = crate::character::Animator::new(&Default::default());
+            animator.requested = Look::random(i as u64 + 3);
+            let pose = animator.update(
+                s,
+                &crate::character::AnimView {
+                    ground: &|x, z| hill.height(x, z),
+                    look_ahead: None,
+                    dt: DT,
+                },
+            );
+            let mut other = animator.shown(pose, fade, false);
             let at = other.pose.origin + ahead * far + left * side;
             let climb = hill.height(at.x, at.z) - hill.height(own.pose.origin.x, own.pose.origin.z);
             other.pose.origin = at + DVec3::Y * climb;
-            other.look = Look::random(i as u64 + 3);
-            other.fade = fade;
             other
         })
         .collect();
@@ -494,7 +502,7 @@ pub(super) fn run(
                 Some(view) => view,
                 None => scene.view(name)?,
             };
-            crowd(&mut renderer, view, &*scene.ride.hill);
+            crowd(&mut renderer, view, &*scene.ride.hill, &scene.snapshot);
             // Let light and shadows settle.
             for _ in 0..2 {
                 renderer.camera_cut();

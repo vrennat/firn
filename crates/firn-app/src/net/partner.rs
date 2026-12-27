@@ -78,9 +78,8 @@ pub struct Partner {
     trick: Option<(Trick, Landed, f64)>,
     /// The next picture is the first of a stretch.
     fresh: bool,
-    animator: Animator,
+    pub(super) animator: Animator,
     pose: crate::mesh::SkinPose,
-    look: Look,
 }
 
 impl Default for Partner {
@@ -100,15 +99,13 @@ impl Default for Partner {
             fresh: true,
             animator: Animator::new(&Default::default()),
             pose: Default::default(),
-            look: Look::default(),
         }
     }
 }
 
 impl Partner {
     pub fn wear(&mut self, look: Look) {
-        self.look = look;
-        self.animator.wear(&look);
+        self.animator.requested = look;
     }
 
     /// The wind of the run moves their clothes as well, as far as `eye` can see it.
@@ -338,13 +335,7 @@ impl Partner {
                     pose.bones[bone.idx()].w_axis.y -= UNDER;
                 }
             }
-            Shown {
-                pose,
-                look: self.look,
-                skis: self.animator.skis(),
-                fade: fade as f32,
-                on_plinth: false,
-            }
+            self.animator.shown(pose, fade as f32, false)
         })
     }
 }

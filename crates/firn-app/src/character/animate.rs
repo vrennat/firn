@@ -37,6 +37,7 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::clear::{self, Thick};
 use super::cloth::Cloth;
+use super::draw::{Fitting, Shown};
 use super::fall::Strap;
 use super::flight::Flight;
 use super::hair::Hair;
@@ -77,6 +78,9 @@ pub struct Animator {
     tuning: CharacterTuning,
     skeleton: Skeleton,
     look: Look,
+    pub(crate) requested: Look,
+    pub(crate) fitting: Fitting,
+    requested_skis: SkiPreset,
     /// The wind of the run.
     pub air: Air,
     /// How far the view is from a camera on the skier, 0 to 1. The hands are then
@@ -159,6 +163,9 @@ impl Animator {
             cloth: Cloth::new(&Look::default().drawn()),
             skeleton,
             look: Look::default(),
+            requested: Look::default(),
+            fitting: Fitting::default(),
+            requested_skis: SkiPreset::AllMountain,
             air: Air::default(),
             worn: 0.,
             skis: SkiPreset::AllMountain,
@@ -225,12 +232,25 @@ impl Animator {
         self.skis
     }
 
-    /// Dresses the skier. Movement goes on where it was.
-    pub fn wear(&mut self, look: &Look) {
-        let before = std::mem::replace(&mut self.look, *look);
+    pub(crate) fn shown(&self, pose: SkinPose, fade: f32, on_plinth: bool) -> Shown {
+        Shown {
+            pose,
+            look: self.requested,
+            skis: self.requested_skis,
+            posed: super::people::Shape::new(&self.look, self.skis),
+            fade,
+            on_plinth,
+        }
+    }
+
+    fn wear(&mut self, look: Look, skis: SkiPreset) {
+        let before = std::mem::replace(&mut self.look, look);
         let resized = before.body != look.body;
         if resized {
             self.hair = Hair::default();
+        }
+        if resized || self.skis != skis {
+            self.skis = skis;
             self.fit_skeleton();
         }
         // Fit the skirt once, even if both body and jacket changed. A new
@@ -253,7 +273,8 @@ impl Animator {
     /// Gives the skier another body.
     #[cfg(test)]
     pub fn fit(&mut self, body: super::look::Body) {
-        self.wear(&Look { body, ..self.look });
+        self.requested.body = body;
+        self.wear(self.requested, self.skis);
     }
 
     fn fit_skeleton(&mut self) {
@@ -266,12 +287,11 @@ impl Animator {
         let nodes = &snapshot.skis[0].nodes;
         let length = nodes[SKI_NODES - 1].s - nodes[0].s;
         let same = |p: &SkiPreset| (SkiShape::preset(*p).length - length).abs() < 0.01;
-        if let Some(preset) = SkiPreset::ALL.into_iter().find(same)
-            && preset != self.skis
-        {
-            self.skis = preset;
-            self.fit_skeleton();
+        if let Some(preset) = SkiPreset::ALL.into_iter().find(same) {
+            self.requested_skis = preset;
         }
+        let (look, skis) = self.fitting.choose(self.requested, self.requested_skis);
+        self.wear(look, skis);
     }
 
     #[cfg(test)]

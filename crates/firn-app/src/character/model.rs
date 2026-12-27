@@ -1,6 +1,6 @@
 //! The skier of the wardrobe: stands at ease on a block of snow and turns.
 
-use super::draw::Shown;
+use super::draw::{Fitting, Shown};
 use super::people::plinth;
 use super::{AnimView, Animator, Look};
 use firn_sim::{
@@ -18,7 +18,6 @@ pub struct Model {
     animator: Animator,
     standing: Snapshot,
     settling: Option<Box<Sim>>,
-    skis: SkiPreset,
 }
 
 /// Long enough for the simulated skier to settle on level snow.
@@ -54,7 +53,6 @@ impl Model {
             animator,
             standing: sim.snapshot().clone(),
             settling: Some(sim),
-            skis,
         }
     }
 
@@ -89,9 +87,17 @@ impl Model {
 
     /// The skier `dt` seconds on, in the middle of a block of snow at `at` and
     /// turned by `turn` radians from +Z toward +X.
-    pub fn show(&mut self, look: &Look, dt: f64, at: DVec3, turn: f64) -> Shown {
+    pub(crate) fn show(
+        &mut self,
+        fitting: Fitting,
+        look: &Look,
+        dt: f64,
+        at: DVec3,
+        turn: f64,
+    ) -> Shown {
         self.settle();
-        self.animator.wear(look);
+        self.animator.fitting = fitting;
+        self.animator.requested = *look;
         self.standing.time += dt;
         let ground = |_: f64, _: f64| 0.;
         let view = AnimView {
@@ -113,13 +119,7 @@ impl Model {
         pose.bones.push(Mat4::from_translation(block) * spin);
         pose.snow_cling = 0.;
         pose.packed_snow = 0.;
-        Shown {
-            pose,
-            look: *look,
-            skis: self.skis,
-            fade: 1.,
-            on_plinth: true,
-        }
+        self.animator.shown(pose, 1., true)
     }
 }
 
@@ -141,9 +141,9 @@ mod tests {
             let mut model = Model::new(skis);
             for (i, preset) in presets().iter().enumerate() {
                 let turn = i as f64 * 0.7;
-                let mut shown = model.show(&preset.look, 1. / 60., at, turn);
+                let mut shown = model.show(Fitting::default(), &preset.look, 1. / 60., at, turn);
                 for _ in 0..30 {
-                    shown = model.show(&preset.look, 1. / 60., at, turn);
+                    shown = model.show(Fitting::default(), &preset.look, 1. / 60., at, turn);
                 }
                 let ski = SkiShape::preset(skis);
                 let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], preset.look.body);

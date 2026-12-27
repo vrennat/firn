@@ -479,6 +479,7 @@ impl Game {
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
+            net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
             net.follow(&mut self.session.ride, true);
@@ -592,7 +593,7 @@ impl Game {
             let (distance, aperture) = self.session.focus();
             self.renderer.set_dof(distance, aperture);
             self.renderer.wear(&self.session.settings.look);
-            self.renderer.model = self.session.model();
+            self.renderer.model = self.session.model(self.renderer.skiers.fitting(0));
             self.renderer.stand(&self.session.race.poles.all);
             let leg = self.session.expedition.as_ref();
             let leg = leg.filter(|e| e.phase == crate::game::expedition::Phase::Riding);
@@ -1291,7 +1292,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let snap = session.last_snapshot.clone();
         let view = session.view();
         renderer.wear(&session.settings.look);
-        renderer.model = session.model();
+        renderer.model = session.model(renderer.skiers.fitting(0));
         if matches!(session.screen, Screen::Loading { .. } | Screen::Places) {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
