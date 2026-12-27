@@ -123,6 +123,7 @@ impl World {
             }
         };
         let side = mountain.shape(relief, &|done| tell(GROUND * done));
+        side.park.as_ref().map_or(Ok(()), |park| park.check())?;
         tell(GROUND);
         let horizon = maps::skyline(&side);
         tell(0.85);

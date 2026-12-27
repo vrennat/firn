@@ -4,11 +4,17 @@ A park is a place whose `ground` is `Lanes`. `data/mountains/park.ron` is one. T
 other fields of the file are those of any place, see [mountains.md](mountains.md).
 
 Lanes run side by side straight down the hill, from a flat shelf at the top (north)
-to one bank at the bottom. Each lane is a list of parts, top to bottom. Nobody
+to a bank at the bottom. Each lane is a list of parts, top to bottom. Nobody
 writes down the shape of a jump: the builder lets two skiers down the lane, one who
 glides with hands off and one in a tuck. It notes how fast they arrive, shapes the lip
 for the first and the landing for both. So a steeper slope at the top changes every
 jump below it.
+
+After the last part the builder runs the lane out and then up a bank of 9 degrees, long
+enough for the one in a tuck to come to rest without braking, if there is room. A lane
+whose parts leave less than 35 m for the bank is refused. Nobody may cross the edge of
+the map: that counts as a fall. So leave about 200 m below the last jump, and 300 m where
+it lands steeply. Slopes after the last part are not needed.
 
 ## Why the landings are soft
 
@@ -18,18 +24,18 @@ on which every flight, short or long, comes down with the same fall height. Jump
 here promise 0.35 to 1 m. Skiers in the game began to fall from about 3 m on.
 
 The usual skier, who glides, lands well past the top of the landing. The ground gets
-firmer from there on, up to 2.4 times the fall height for the one in a tuck, or a fifth
+firmer from there on, by the factor `late` for the one in a tuck, or a fifth
 faster than the glide if that is more. It has to, because on ground that stays soft for
 everyone, a little more speed carries very far.
 It goes on until somebody in a tuck, a little faster still, has come down after a full
 pop. No landing is steeper than 41 degrees.
 
-A tuck is faster than a glide by a tenth on the small jumps and by a third on the big
-ones, and flies up to twice as long. That is what limits the size of a jump: with too
+A tuck is faster than a glide by a tenth on the small jumps and by up to a half on the
+big ones, and flies up to three times as long. That is what limits the size of a jump: with too
 much `air` or too low a `soft` the landing for the tuck gets so long and steep that it
 no longer holds. Then the bench below tells of a fall. Less `air`, more `soft` or a
-slower way in put it right. The biggest jumps promise about 0.6 m, so that a clean spin or
-flip out of a tuck holds too: the game softens a landing only for who is done turning.
+slower way in put it right. The biggest jumps promise about 0.6 m, to leave something for
+tricks: the game softens a landing only for who is done turning.
 
 ## Try it
 
@@ -38,6 +44,7 @@ cargo run --release -p firn-world --example park            # skis every part 13
 PLAN=1 cargo run --release -p firn-world --example park     # only sizes and speeds
 LANE=2 ALL=1 cargo run --release -p firn-world --example park
 PLACE=park,skyline cargo run --release -p firn-world --example jumps # every jump four ways
+LANES=1 PLACE=park cargo run --release -p firn-world --example jumps # whole lanes, to a stop
 PARK=my.ron cargo run --release -p firn-world --example park # a file, without building again
 cargo run --release -p firn-app -- --capture park-2 --mountain park --out DIR
 ```
@@ -48,7 +55,9 @@ best place to land, and falls. `SKI=powder` or `SKI=carver` changes the skis,
 `WEATHER=0` to `3` the weather. The capture takes three pictures of every part from
 the skier's camera: 35 m before it, at the lip and at the landing.
 The jumps example comes in the way players do: gliding or in a tuck, with and without a
-pop. `crates/firn-world/tests/all/jumps.rs` holds every jump of every place to that.
+pop. `crates/firn-world/tests/all/jumps.rs` holds every jump of every place to that, on
+boilerplate, the hardest snow. With `LANES=1` it skis each lane from the start and tells
+how far before the edge of the map somebody stops who brakes, and who does not.
 
 ## `build`
 

@@ -1,6 +1,7 @@
 //! Every jump of a place, tried in the four ways a player who comes in straight does:
 //! gliding and in a tuck, each without and with a pop. All four have to come down on
-//! their feet with something to spare. `cargo run --release --example jumps` prints them.
+//! their feet with something to spare. `cargo run --release -p firn-world --example jumps`
+//! prints them.
 
 use crate::World;
 use crate::park::line::{Planned, Sort};
@@ -21,10 +22,22 @@ const PACE: f64 = 18.0;
 /// How somebody comes in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Way {
-    /// In a tuck from the start of the lane or from the last landing on.
+    /// In a tuck from the start of the lane on, wherever there is nothing to steer.
     pub tuck: bool,
     /// Crouches in time and flicks up at the lip.
     pub pop: bool,
+}
+
+impl Way {
+    /// How far up or down the body moves this many seconds before a lip.
+    pub(crate) fn body(self, before: f64) -> f64 {
+        match before {
+            _ if !self.pop => 0.0,
+            0.08..0.5 => -1.0,
+            -0.06..0.08 => 1.0,
+            _ => 0.0,
+        }
+    }
 }
 
 /// All that have to work, on every jump.
@@ -48,8 +61,9 @@ pub struct Leap {
     /// The middle of the lip, and the level direction it is taken in.
     pub lip: DVec3,
     pub ahead: DVec3,
-    pub from: Spawn,
-    /// Just before the takeoff, for one who has glided there and one who has tucked.
+    /// Right behind the part before it, and just before the takeoff: for one who has
+    /// glided there and for one who has tucked.
+    pub from: [Spawn; 2],
     pub near: [Spawn; 2],
     /// How a park built it.
     pub plan: Option<Planned>,
@@ -83,13 +97,7 @@ pub fn leaps(world: &World) -> Vec<Leap> {
         let features = track.features();
         for (i, f) in features.iter().enumerate() {
             let Sort::Jump(plan) = &f.sort else { continue };
-            let from = match i.checked_sub(1).map(|k| &features[k]) {
-                None => track.start().z,
-                Some(last) => match &last.sort {
-                    Sort::Jump(jump) => last.at + jump.distance,
-                    _ => last.end,
-                },
-            };
+            let from = (i.checked_sub(1)).map_or(track.start().z, |k| features[k].end);
             let spawn = |z: f64, speed: f64| Spawn {
                 x: track.middle(z),
                 z,
@@ -103,7 +111,7 @@ pub fn leaps(world: &World) -> Vec<Leap> {
                 line,
                 lip: DVec3::new(track.middle(f.at), 0.0, f.at),
                 ahead: DVec3::Z,
-                from: spawn(from, track.pace(from)),
+                from: [spawn(from, track.pace(from)), spawn(from, track.fast(from))],
                 near: [
                     spawn(glide, track.pace(glide)),
                     spawn(tuck, track.fast(tuck)),
@@ -125,7 +133,7 @@ pub fn leaps(world: &World) -> Vec<Leap> {
             line: jump.line,
             lip: DVec3::new(x, 0.0, z),
             ahead: DVec3::new(dx, 0.0, dz),
-            from,
+            from: [from; 2],
             near: [from; 2],
             plan: None,
         });
@@ -153,12 +161,7 @@ pub fn leap(world: &World, leap: &Leap, from: Spawn, way: Way, ski: SkiPreset) -
         } else {
             0.0
         };
-        let body = match -past / fmax(speed, 1.0) {
-            _ if !way.pop => 0.0,
-            0.08..0.5 => -1.0,
-            -0.06..0.08 => 1.0,
-            _ => 0.0,
-        };
+        let body = way.body(-past / fmax(speed, 1.0));
         InputFrame::from_axes(steer, 0.0, go, 0.0, Buttons::default()).with_body(body, 0.0)
     })
 }

@@ -7,11 +7,14 @@
 //! m, the speed straight into the snow, m/s, and its share of what a skier stands, in
 //! percent. `FELL` is a crash.
 //!
+//! `LANES=1` skis whole lanes from the start the same four ways, and brakes or coasts to a
+//! stop below the last jump. It tells how far from the edge of the map that is.
+//!
 //! `LOG=file` skis flights of a real player over the biggest jump again: for each one line
 //! with a name, metres left of the lip and before it, speed, m/s, how far to the left they
-//! point, time in the air, and how it ended, and one line with the input of every tick from
-//! there on. Then twice more: letting go of the keys that turn them half a second before
-//! they would be down, and without those keys. `EARLY` is that half second.
+//! point and how it ended, and one line with the input of every tick from there on. Then
+//! twice more: letting go of the keys that turn them half a second before they would be
+//! down, and without those keys. `EARLY` is that half second.
 
 use firn_sim::input::InputFrame;
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
@@ -20,7 +23,8 @@ use firn_sim::skier::SkierTuning;
 use firn_sim::snow::SnowTuning;
 use firn_sim::weather::presets;
 use firn_world::leaps::{Leap, Told, WAYS, leap, leaps, ride};
-use firn_world::park::trial::share;
+use firn_world::park::line::Sort;
+use firn_world::park::trial::{Lap, lap, share};
 use firn_world::{World, mountains};
 use glam::DVec3;
 
@@ -46,12 +50,18 @@ fn main() {
     if let Some(file) = set("LOG") {
         return again(&file, &worlds);
     }
+    if set("LANES").is_some() {
+        return lanes(&worlds, ski);
+    }
     let mut jobs: Vec<(usize, &Leap)> = Vec::new();
     for (i, (_, jumps)) in worlds.iter().enumerate() {
         jobs.extend(jumps.iter().map(|jump| (i, jump)));
     }
     let told: Vec<[Told; 4]> = share(&jobs, |(i, jump)| {
-        WAYS.map(|way| leap(&worlds[*i].0, jump, jump.from, way, ski))
+        WAYS.map(|way| {
+            let from = jump.from[usize::from(way.tuck)];
+            leap(&worlds[*i].0, jump, from, way, ski)
+        })
     });
     println!(
         "{:37} {}",
@@ -97,6 +107,55 @@ fn one(t: &Told) -> String {
         100.0 * t.share,
         if t.fell { "FELL " } else { "     " }
     )
+}
+
+/// Skis every lane of every park from its start to a stop below its last part. For each
+/// jump it shows the speed there and the one it was planned for, m/s, and its load.
+fn lanes(worlds: &[(World, Vec<Leap>)], ski: SkiPreset) {
+    let parks = worlds.iter().filter_map(|(w, _)| Some((w, w.park()?)));
+    let all: Vec<_> = parks
+        .flat_map(|(w, park)| park.tracks().iter().map(move |t| (w, t)))
+        .flat_map(|(w, t)| WAYS.map(|way| (w, t, way)))
+        .collect();
+    let laps = share(&all, |(world, track, way)| {
+        [false, true].map(|coast| lap(world, track, ski, *way, coast))
+    });
+    for ((world, track, way), [stop, coast]) in all.iter().zip(&laps) {
+        let edge = world.mountain().size as f64;
+        let room = |lap: &Lap| match lap.room {
+            Some(room) => format!("{room:4.0} m"),
+            None => "  OVER".into(),
+        };
+        let end = match stop.told.last() {
+            Some(t) if !t.through => format!("does not get past z {:.0}", {
+                let f = &track.features()[stop.told.len() - 1];
+                f.at + t.fell.unwrap_or(0.0)
+            }),
+            _ => format!(
+                "from {:2.0} m/s, {:3.0} m before the edge: brakes to {}, coasts to {}",
+                stop.brake[1],
+                edge - stop.brake[0],
+                room(stop),
+                room(coast)
+            ),
+        };
+        let jumps = track.features().iter().zip(&stop.told);
+        let jumps: Vec<String> = jumps
+            .filter(|(f, _)| matches!(f.sort, Sort::Jump(_)))
+            .map(|(f, t)| {
+                let plan = if way.tuck { track.fast(f.at) } else { f.speed };
+                format!("{} {:.1}/{plan:.1} {:.1} s", f.name, t.speed, t.air)
+            })
+            .collect();
+        println!(
+            "{:13} {:20} {:5} {:3} {end} | {}",
+            world.mountain().id,
+            track.plan.name,
+            if way.tuck { "tuck" } else { "glide" },
+            if way.pop { "pop" } else { "" },
+            jumps.join(", ")
+        );
+    }
 }
 
 /// Skis the flights of a log again over the jump called `JUMP`, or the Cannonball.
@@ -161,15 +220,12 @@ fn again(file: &str, worlds: &[(World, Vec<Leap>)]) {
     });
     let mut stood = [0; 3];
     println!(
-        "{:51}| {:33}  turned   | {:33}  turned   | without turning",
-        "flight    then: lip  air  end", "now with the same keys", "and letting go in time"
+        "{:44}| {:33}  turned   | {:33}  turned   | without turning",
+        "flight     then", "now with the same keys", "and letting go in time"
     );
     for (pair, tries) in pairs.iter().zip(&told) {
         let w: Vec<&str> = pair[0].split(' ').collect();
-        let mut row = format!(
-            "{:>7} s {:>9} {:>4} {:5} {:18}",
-            w[0], w[8], w[5], w[6], w[7]
-        );
+        let mut row = format!("{:>7} s  {:33}", w[0], w[5..].join(" "));
         for (n, t) in stood.iter_mut().zip(tries) {
             *n += usize::from(!t.fell);
             row += &format!("| {} {:5.0} {:5.0} ", one(t), t.turned[0], t.turned[1]);

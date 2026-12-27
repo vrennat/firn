@@ -117,8 +117,8 @@ impl Track {
         let (i, t) = self.line.along(z);
         lerp(self.line.speeds[i], self.line.speeds[i + 1], t)
     }
-    /// Speed of one who has been in a tuck since the start, the last landing or the
-    /// last part that had to be steered through, m/s.
+    /// Speed of one who has been in a tuck since the start or the last landing, but for
+    /// the parts that have to be steered through, m/s.
     pub fn fast(&self, z: f64) -> f64 {
         let (i, t) = self.line.along(z);
         lerp(self.line.fasts[i], self.line.fasts[i + 1], t)
@@ -173,6 +173,8 @@ impl Track {
     }
 }
 
+/// Shortest bank at the end of a lane, m.
+const ROOM: f64 = 35.0;
 /// Longest way back up from a part when starting it again, m.
 const RUN_IN: f64 = 45.0;
 /// Below the last part by this much a lane is done, m.
@@ -258,6 +260,25 @@ impl Park {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// A lane whose parts leave no room for a bank throws whoever lands its last jump
+    /// over the edge of the map.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let edge = (self.long - 1) as f64 * STEP;
+        for track in &self.tracks {
+            let heights = track.line.sections.iter().map(|s| s.mid).enumerate();
+            let foot = heights.min_by(|a, b| a.1.total_cmp(&b.1));
+            let room = edge - foot.map_or(0.0, |(i, _)| i as f64 * STEP);
+            if room < ROOM {
+                let name = &track.plan.name;
+                return Err(format!(
+                    "lane \"{name}\" goes down until {room:.0} m before the edge of the map, \
+                     and needs {ROOM} m of bank to stop on"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The steepest ground between each lane and the next: degrees, and how far
