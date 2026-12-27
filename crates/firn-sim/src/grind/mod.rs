@@ -849,14 +849,22 @@ impl Grind {
     /// Turns the skis, and straightens them before the end and on the way down beside it.
     fn turn_skis(&mut self, rail: &Rail, dt: f64) {
         let t = &self.tune;
+        let mut until = f64::INFINITY;
         if self.mode == Mode::On {
-            let left = rail.length() - self.s;
-            if left < t.unwind * fmax(self.speed, 1.0) || self.hop.is_some_and(|h| h.side != 0.0) {
-                self.turning.unwind(t);
+            let speed = fmax(self.speed, 1.0);
+            let left = (rail.length() - self.s) / speed;
+            until = left + rail.fall(speed);
+            if self.hop.is_some_and(|h| h.side != 0.0) {
+                self.turning.unwind(t, f64::INFINITY);
+            } else if left < t.unwind || self.turning.late(t, until) {
+                self.turning.unwind(t, until);
+            }
+            if self.flies() {
+                until = f64::INFINITY;
             }
         }
         let over_lip = self.mode == Mode::Aim && self.s < -0.35 && !self.popped;
-        self.turning.step(t, over_lip, dt);
+        self.turning.step(t, over_lip, until, dt);
         self.light = if self.mode == Mode::On && rail.narrow() {
             self.turning.light()
         } else {

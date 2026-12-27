@@ -166,18 +166,35 @@ impl Turning {
         }
     }
 
+    /// A turn that was let go has no time left to run out into its stance and come into
+    /// line from there, with `until` seconds to the snow behind the rail.
+    pub fn late(&self, t: &GrindTuning, until: f64) -> bool {
+        let far = fabs(self.goal - self.yaw) + QUARTER * fabs(sin(self.goal));
+        self.spun && !self.running && fabs(self.rate) > 2.0 && far > t.swing[2] * (until - 0.1)
+    }
+
+    /// In line for skis that turn and have `time` seconds left: onward, or the nearer way
+    /// if they would come far too short of that.
+    fn in_line(&self, t: &GrindTuning, time: f64) -> f64 {
+        let side = if self.rate < 0.0 { -1.0 } else { 1.0 };
+        let on = side * PI * libm::ceil(self.yaw * side / PI - 0.05);
+        if fabs(on - self.yaw) < t.swing[2] * time + 0.5 {
+            on
+        } else {
+            PI * libm::round(self.yaw / PI)
+        }
+    }
+
     /// The end is near, or a pop to the side: straight, unless the stick still turns
-    /// them. A turn that runs out does so onward. A stick that came over just now may
-    /// already steer for the snow behind the rail.
-    pub fn unwind(&mut self, t: &GrindTuning) {
+    /// them. A turn that runs out does so onward if the `time` to the snow allows. A stick
+    /// that came over just now may already steer for the snow behind the rail.
+    pub fn unwind(&mut self, t: &GrindTuning, time: f64) {
         if self.running {
             return;
         }
         self.held = 0.0;
         self.goal = if self.spun && fabs(self.rate) > 2.0 {
-            let side = self.rate.signum();
-            let stop = 0.5 * self.rate * self.rate / t.swing[1];
-            side * PI * libm::ceil((self.yaw * side + stop) / PI - 0.05)
+            self.in_line(t, time)
         } else {
             // A tap that came too late has a goal far from where the skis can stop.
             self.straight(self.yaw + 0.05 * self.rate)
@@ -196,20 +213,26 @@ impl Turning {
     }
 
     /// The stick is let go in the air with `time` seconds left to the snow. As on the rail
-    /// the turn runs out, but into line: onward, or the nearer way if that takes too long.
+    /// the turn runs out, but into line.
     pub fn line_up(&mut self, t: &GrindTuning, time: f64) {
-        let side = if self.rate < 0.0 { -1.0 } else { 1.0 };
-        let on = side * PI * libm::ceil(self.yaw * side / PI - 0.05);
-        self.goal = if fabs(on - self.yaw) < t.swing[2] * time {
-            on
-        } else {
-            PI * libm::round(self.yaw / PI)
-        };
+        self.goal = self.in_line(t, time);
         self.caught = true;
     }
 
+    /// The pace of a held turn, `until` seconds before the snow behind the rail. Over the
+    /// last turn before it goes a little quicker or slower, so that it comes down in line.
+    fn pace(&self, t: &GrindTuning, until: f64) -> f64 {
+        let even = self.push * t.swing[2] * lerp(t.gentle, 1.0, self.far);
+        let far = even * fmax(until, 0.02);
+        if fabs(far) > t.rounds[0] {
+            return even;
+        }
+        let ends = PI * libm::round((self.yaw + far) / PI);
+        even * clamp((ends - self.yaw) / far, t.rounds[1], t.rounds[2])
+    }
+
     /// Moves the skis on, `straight` as long as the tails are over the lip.
-    pub fn step(&mut self, t: &GrindTuning, straight: bool, dt: f64) {
+    pub fn step(&mut self, t: &GrindTuning, straight: bool, until: f64, dt: f64) {
         if !self.carries {
             let [close, hard, most] = t.swing;
             let to = if straight {
@@ -219,7 +242,7 @@ impl Turning {
             };
             let go = to - self.yaw;
             let want = if self.running {
-                self.push * most * lerp(t.gentle, 1.0, self.far)
+                self.pace(t, until)
             } else {
                 let stop = sqrt(1.6 * hard * fabs(go));
                 fmin(fmin(close * fabs(go), stop), most) * go.signum()

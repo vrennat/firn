@@ -73,6 +73,9 @@ pub struct GrindTuning {
     pub swing: [f64; 3],
     /// Share of that for a stick that is only just over.
     pub gentle: f64,
+    /// A turn held over the end comes down in line: from so far before it, rad, it goes at
+    /// least and at most at this share of its pace.
+    pub rounds: [f64; 3],
     /// Stiffness and damping per kilogram: up, across and along the rail.
     pub up: [f64; 2],
     pub side: [f64; 2],
@@ -159,6 +162,7 @@ impl Default for GrindTuning {
             height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 8.0],
             gentle: 0.5,
+            rounds: [7.0, 0.65, 1.25],
             up: [130.0, 22.0],
             side: [60.0, 15.0],
             fore: [70.0, 15.0],

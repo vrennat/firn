@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-use crate::math::{atan, clamp, cos, fabs, floor, fmax, fmin, lerp, sin, sqrt, tan};
+use crate::math::{G, atan, clamp, cos, fabs, floor, fmax, fmin, lerp, sin, sqrt, tan};
 use crate::terrain::SurfacePoint;
 
 /// Metres between the stored points of a rail.
@@ -154,6 +154,9 @@ pub struct Rail {
     lip: Lip,
     middle: DVec3,
     reach: f64,
+    /// Height of its end over the snow, m, and how much steeper than the rail that falls
+    /// behind it.
+    behind: [f64; 2],
 }
 
 /// A heap of snow with a straight way up it.
@@ -300,6 +303,14 @@ impl Rail {
         }
         let middle = points.iter().sum::<DVec3>() / points.len() as f64;
         let reach = (points.iter()).fold(0.0, |r, p| fmax(r, p.distance(middle)));
+        let (end, way) = (points[count], ways[count]);
+        let flat = DVec3::new(way.x, 0.0, way.z);
+        let level = flat.length();
+        let below = |far: f64| ground(end.x + flat.x * far, end.z + flat.z * far);
+        let behind = [
+            fmax(end.y - below(0.0), 0.0),
+            (way.y - (below(3.0) - below(0.0)) / 3.0) / level,
+        ];
         let spots = libm::ceil((length - 0.8) / 2.6) as usize;
         let posts = (0..=spots)
             .map(|k| {
@@ -332,6 +343,7 @@ impl Rail {
             lip,
             middle,
             reach,
+            behind,
         };
         rail.bars = rail.structure();
         for &([a, b], radius) in &rail.bars {
@@ -347,6 +359,13 @@ impl Rail {
 
     pub fn half(&self) -> f64 {
         0.5 * self.plan.width
+    }
+
+    /// Seconds from its end down to the snow for skis that slide off it at `speed`.
+    pub(super) fn fall(&self, speed: f64) -> f64 {
+        let [high, steeper] = self.behind;
+        let rise = steeper * speed;
+        fmax(rise + sqrt(fmax(rise * rise + 2.0 * G * high, 0.0)), 0.0) / G
     }
 
     pub fn matter(&self) -> Matter {
