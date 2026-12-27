@@ -8,7 +8,7 @@ use firn_sim::{
     ski::SkiPreset,
     skier::{ANKLE, Grab},
     snapshot::{SimEvent, SkierMode, Snapshot},
-    terrain::Terrain,
+    terrain::{Obstacle, ObstacleKind, Terrain},
     test_hill::Lane,
 };
 use firn_world::{
@@ -308,6 +308,7 @@ fn dragging_a_pole_in_a_hard_stop_keeps_the_shaft_outside_the_shin() {
 #[derive(Debug)]
 struct Recovery {
     ski: f64,
+    body: f64,
     tumble: f64,
     tip_turn: f64,
     shaft: f64,
@@ -341,11 +342,19 @@ fn single_tree(
     across: f64,
     radius: f64,
 ) -> (Ride, DVec3) {
+    let (ride, trees) = trees_on_slope(lane, ski, start, speed, &[(across, 0., radius)]);
+    (ride, trees[0].position)
+}
+
+fn trees_on_slope(
+    lane: Lane,
+    ski: SkiPreset,
+    start: f64,
+    speed: f64,
+    offsets: &[(f64, f64, f64)],
+) -> (Ride, Vec<Obstacle>) {
     use crate::ride::Hill;
-    use firn_sim::{
-        terrain::{Obstacle, ObstacleKind},
-        test_hill::TestHill,
-    };
+    use firn_sim::test_hill::TestHill;
 
     let mut ride = Ride::real_test_hill(
         lane,
@@ -358,21 +367,28 @@ fn single_tree(
     );
     let x = lane.centre();
     let z = start + if speed < 1. { 1.6 } else { speed + 1. };
-    let trunk = DVec3::new(x + across, ride.hill.height(x + across, z), z);
-    ride.hill = Hill::Fixture(TestHill::with_only(Obstacle {
-        kind: ObstacleKind::Tree,
-        position: trunk,
-        radius,
-        height: 9.5,
-        variant: 1,
-    }));
+    let trees: Vec<_> = offsets
+        .iter()
+        .enumerate()
+        .map(|(i, &(dx, dz, radius))| {
+            let (x, z) = (x + dx, z + dz);
+            Obstacle {
+                kind: ObstacleKind::Tree,
+                position: DVec3::new(x, ride.hill.height(x, z), z),
+                radius,
+                height: 9.5,
+                variant: i as u32 + 1,
+            }
+        })
+        .collect();
+    ride.hill = Hill::Fixture(TestHill::with_obstacles(trees.clone()));
     ride.restart(Some(Spawn {
         x,
         z: start,
         speed,
         heading: DVec3::Z,
     }));
-    (ride, trunk)
+    (ride, trees)
 }
 
 fn get_up(ride: &mut Ride, dt: f64, hit: &mut Option<f64>) -> Snapshot {
@@ -401,12 +417,17 @@ fn recover_on(
     radius: f64,
     hz: i32,
 ) -> Recovery {
+    let (ride, trees) = trees_on_slope(lane, ski, start, speed, &[(across, 0., radius)]);
+    measure_recovery(ride, &trees, hz)
+}
+
+fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
     let dt = 1. / f64::from(hz);
-    let (mut ride, trunk) = single_tree(lane, ski, start, speed, across, radius);
     let mut anim = Animator::new(&Default::default());
     let mut hit = None;
     let mut result = Recovery {
         ski: f64::INFINITY,
+        body: f64::INFINITY,
         tumble: f64::INFINITY,
         tip_turn: 0.,
         shaft: f64::INFINITY,
@@ -442,23 +463,39 @@ fn recover_on(
             velocity = next;
         }
         let room = |base: DVec3, end: DVec3| {
-            let delta = (base - trunk).with_y(0.);
             let span = (end - base).with_y(0.);
-            let along = (-delta.dot(span) / span.length_squared().max(1e-9)).clamp(0., 1.);
-            (delta + along * span).length() - radius
+            trees
+                .iter()
+                .map(|tree| {
+                    let delta = (base - tree.position).with_y(0.);
+                    let along = (-delta.dot(span) / span.length_squared().max(1e-9)).clamp(0., 1.);
+                    (delta + along * span).length() - tree.radius
+                })
+                .fold(f64::INFINITY, f64::min)
         };
-        for (side, (pole, elbow, hand, knee, foot)) in [
+        if s.rise > 0. || back.is_some() {
+            let chest = at(Bone::Spine3);
+            result.body = result
+                .body
+                .min(room(hip, chest) - 0.21)
+                .min(room(chest, at(Bone::Head)) - 0.16);
+        }
+        for (side, (pole, shoulder, elbow, hand, thigh, knee, foot)) in [
             (
                 Bone::PoleL,
+                Bone::UpperArmL,
                 Bone::ForearmL,
                 Bone::HandL,
+                Bone::ThighL,
                 Bone::ShankL,
                 Bone::BootL,
             ),
             (
                 Bone::PoleR,
+                Bone::UpperArmR,
                 Bone::ForearmR,
                 Bone::HandR,
+                Bone::ThighR,
                 Bone::ShankR,
                 Bone::BootR,
             ),
@@ -501,7 +538,9 @@ fn recover_on(
                 .min(room(at(pole), at(pole) + axis * skel.pole_len));
             result.limbs = result
                 .limbs
+                .min(room(at(shoulder), at(elbow)))
                 .min(room(at(elbow), at(hand)))
+                .min(room(at(thigh), at(knee)))
                 .min(room(at(knee), at(foot)));
             if attached {
                 let tip = ski(SKI_BONES - 1) - mid;
@@ -527,6 +566,53 @@ fn recover_on(
     }
     assert!(back.is_some() && result.ski.is_finite());
     result
+}
+
+#[test]
+fn clearing_one_fir_leaves_room_for_the_next() {
+    // In the tight gap a shove away from the first trunk put a leg,
+    // shoulder and both skis through the second. In the wider gap only
+    // the basket reached it, after the hands were already clear.
+    for (lane, ski, speed, offset, dx, dz) in [
+        (Lane::Ice, SkiPreset::Float, 4.5, -0.19, 1.638, 0.1988),
+        (
+            Lane::Groomed,
+            SkiPreset::AllMountain,
+            17.,
+            0.095,
+            -1.6068,
+            -0.3749,
+        ),
+        (
+            Lane::Groomed,
+            SkiPreset::AllMountain,
+            4.5,
+            -0.19,
+            2.0717,
+            -1.2116,
+        ),
+    ] {
+        for hz in [30, 60, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                ski,
+                60.,
+                speed,
+                &[(offset, 0., 0.275), (offset + dx, dz, 0.31)],
+            );
+            let r = measure_recovery(ride, &trees, hz);
+            assert!(
+                r.body > 0. && r.limbs > 0.08,
+                "{lane:?} {speed} {hz} Hz {r:?}"
+            );
+            assert!(
+                r.ski > 0.06 && r.shaft > 0.014,
+                "{lane:?} {speed} {hz} Hz {r:?}"
+            );
+            // Switching trunks must not throw the hips back across the gap.
+            assert!(r.hip_accel < 140., "{lane:?} {speed} {hz} Hz {r:?}");
+        }
+    }
 }
 
 #[test]
