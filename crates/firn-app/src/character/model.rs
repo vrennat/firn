@@ -12,6 +12,7 @@ use firn_sim::{
     test_hill::Plane,
 };
 use glam::{DQuat, DVec3, Mat4};
+use std::sync::LazyLock;
 
 pub struct Model {
     animator: Animator,
@@ -23,11 +24,13 @@ pub struct Model {
 /// Long enough for the simulated skier to settle on level snow.
 const SETTLE_TICKS: u64 = 500;
 
+static GROUND: LazyLock<Plane> = LazyLock::new(|| Plane::preset(0., SnowPreset::FirmGroomed));
+static TUNING: LazyLock<super::CharacterTuning> = LazyLock::new(Default::default);
+
 impl Model {
     pub fn new(skis: SkiPreset) -> Self {
         // The real skier on level snow, so that boots, skis and hands are
         // where they are when a run begins.
-        let ground = Plane::preset(0., SnowPreset::FirmGroomed);
         let spawn = Spawn {
             x: 0.,
             z: 0.,
@@ -38,9 +41,7 @@ impl Model {
             ski: skis,
             ..Default::default()
         };
-        let sim = Box::new(Sim::new(&ground, spawn, setup));
-        static TUNING: std::sync::LazyLock<super::CharacterTuning> =
-            std::sync::LazyLock::new(Default::default);
+        let sim = Box::new(Sim::new(&*GROUND, spawn, setup));
         let mut animator = Animator::new(&TUNING);
         // A breeze from ahead and a little from the side.
         animator.air = firn_sim::air::Air {
@@ -57,8 +58,7 @@ impl Model {
         }
     }
 
-    /// Settle a few ticks at a time while the skier turns. Opening the
-    /// wardrobe used to put half a second of skiing into one frame.
+    /// Settle a few ticks at a time while the skier turns.
     fn settle(&mut self) {
         let Some(sim) = &mut self.settling else {
             return;
@@ -67,9 +67,8 @@ impl Model {
         // Its starting pose is ready to use.
         if self.standing.time > 0. {
             let until = crate::shell::now() + 0.00025;
-            let ground = Plane::preset(0., SnowPreset::FirmGroomed);
             while sim.snapshot().tick < SETTLE_TICKS && crate::shell::now() < until {
-                sim.step(&ground, &InputFrame::default());
+                sim.step(&*GROUND, &InputFrame::default());
             }
         }
         let standing = &mut self.standing;
