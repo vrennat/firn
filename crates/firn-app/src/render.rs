@@ -310,16 +310,18 @@ const GROUND: &str = concat!(
     include_str!("snow.wgsl"),
     include_str!("dye.wgsl")
 );
-/// The widest shadow map as it was last drawn. All that is only in this one is 64 m away or
-/// farther, so it is good for a few frames.
+/// The widest shadow map as it was last drawn. It has a say from 51 m on, where the middle one
+/// begins to fade, so it is good for a few frames.
 #[derive(Clone, Copy)]
 struct FarMap {
     light: Mat4,
     eye: DVec3,
     age: u32,
 }
-/// Frames that share it.
-const SHARE: u32 = 3;
+/// Frames that share it. The clock of the chip answers every fourth, sixth or eighth frame, or
+/// twelfth if it misses one. With a common factor it would see this map in every answer or in
+/// none for seconds, and the size of the picture would follow.
+pub const SHARE: u32 = 5;
 
 pub struct Renderer {
     #[cfg(not(target_arch = "wasm32"))]
@@ -571,6 +573,7 @@ impl Renderer {
 
     pub fn camera_cut(&mut self) {
         self.history = None;
+        self.far_map = None;
     }
 
     /// Configures replay depth-of-field (`coc_scale == 0` disables it cleanly).
@@ -846,23 +849,25 @@ impl Renderer {
         if self.cfg.low {
             // Beyond the second map only the baked shadows of the mountain are left.
             lights[2] = Mat4::ZERO;
-            self.far_map = None;
         }
-        let kept = (self.far_map).filter(|m| m.age + 1 < SHARE && m.eye.distance(view.eye) < 5.);
+        let drawn = !self.cfg.low && self.cfg.storm < SHADOWLESS;
+        let near = |m: &FarMap| m.age + 1 < SHARE && m.eye.distance(view.eye) < 5.;
+        let kept = self.far_map.filter(|m| drawn && near(m));
         if let Some(m) = kept {
             // It stays where it is in the world while the eye moves on.
             lights[2] = m.light * Mat4::from_translation((view.eye - m.eye).as_vec3());
-            self.far_map = Some(FarMap {
+        }
+        let new = FarMap {
+            light: lights[2],
+            eye: view.eye,
+            age: 0,
+        };
+        self.far_map = drawn.then(|| {
+            kept.map_or(new, |m| FarMap {
                 age: m.age + 1,
                 ..m
-            });
-        } else if !self.cfg.low {
-            self.far_map = Some(FarMap {
-                light: lights[2],
-                eye: view.eye,
-                age: 0,
-            });
-        }
+            })
+        });
         // Identity also disables temporal corduroy filtering.
         let previous = self
             .history
