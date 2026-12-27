@@ -120,6 +120,14 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
             }
             before = triangles;
             assert!((mesh.indices.iter()).all(|&i| (i as usize) < mesh.vertices.len()));
+            for t in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| Vec3::from_array(mesh.vertices[i as usize].position));
+                assert!(
+                    (b - a).cross(c - a).length_squared() > 0.,
+                    "{name}: flat triangle in slot {} at {a} {b} {c}",
+                    mesh.vertices[t[0] as usize].slot[0]
+                );
+            }
             for v in &mesh.vertices {
                 let p = Vec3::from_array(v.position);
                 assert!(p.is_finite() && p.length() < 2.4, "{name}: {p}");
@@ -633,8 +641,7 @@ fn layers_keep_their_order_on_the_move() {
                     "boots",
                     corners(&mesh, &boots),
                     &[Slot::Trousers],
-                    // Too much: the old trousers let 2 cm and 0.2 % through.
-                    [[0.04, 0.01], [0.04, 0.01]],
+                    [[0.02, 0.002]; 2],
                 ),
                 ("neck", neck, &coat, [[0.004, 0.0005], [0.03, 0.02]]),
             ] {

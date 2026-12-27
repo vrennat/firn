@@ -2,7 +2,7 @@
 //! keep the size of the simulation whoever wears them, and give nowhere.
 
 use super::body::{Form, Hold, SIDES};
-use super::field::{Tube, blend, block, bump, carve, curve, egg, limb, step};
+use super::field::{blend, block, bump, carve, egg, limb, step};
 use super::material::{Material, RUBBER, STEEL, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece};
@@ -116,13 +116,12 @@ fn make(w: &Wearer) -> Piece {
         Detail::Far => (0.03, 120),
     };
     let x = lines(-0.075, 0.075, |_| gap);
-    let y = lines(0.032, 0.235, |_| gap * 0.85);
+    let y = lines(0.032, 0.196, |_| gap * 0.85);
     let z = lines(-0.13, 0.215, |_| gap);
     let mut skin = Skin::net([&x, &y, &z], &shell);
-    skin.cut(&shell, &|q| q.y - 0.222);
+    skin.cut(&shell, &|q| q.y - 0.176);
     skin.thin(target, |_| 1.);
     skin.rest(&shell);
-    let cuff = cuff();
     let mut out = Piece::default();
     for (side, s) in SIDES.into_iter().enumerate() {
         let foot = [Bone::BootL, Bone::BootR][side];
@@ -133,7 +132,8 @@ fn make(w: &Wearer) -> Piece {
         };
         let way = |n: Vec3| Vec3::new(n.x * s, n.y, n.z);
         let hold = |q: Vec3| {
-            let shin = form.shin(q.y);
+            // The cloth above the ankle was cut before sizing.
+            let shin = form.shin(0.14 + (q.y - 0.14) / form.scale);
             Hold::of(&[
                 ([Bone::ShankL, Bone::ShankR][side], shin),
                 (foot, 1. - shin),
@@ -151,7 +151,6 @@ fn make(w: &Wearer) -> Piece {
             &[10.],
             |q, n, _| {
                 let mut c = hard(q, n, Slot::BootShell);
-                c.hold = Hold::one(foot);
                 // Black sole.
                 c.second = (0.060 - q.y).max(-0.2);
                 let lap = q.x - 0.012 + 0.10 * (q.z - 0.05);
@@ -160,45 +159,43 @@ fn make(w: &Wearer) -> Piece {
             },
         );
         out.add(lower);
-        // The cuff, open at the top, with the liner in it.
-        let (rows, cols) = match w.detail {
-            Detail::Close => (9, 28),
-            Detail::Near => (7, 20),
-            Detail::Middle => (5, 12),
-            Detail::Far => (3, 7),
+        // The hinged cuff flares over the heel. Turn the bottom edge
+        // underneath so it casts a narrow shadow across the lower shell.
+        let cols = match w.detail {
+            Detail::Close => 24,
+            Detail::Near => 16,
+            Detail::Middle => 10,
+            Detail::Far => 7,
         };
         let mut sleeve = Piece::default();
-        for r in 0..rows + 2 {
-            let t = r.min(rows - 1) as f32 / (rows - 1) as f32;
+        // Height, half width, half depth, centre from the ankle.
+        let rings = [
+            (0.129, 0.047, 0.055, -0.018),
+            (0.126, 0.058, 0.072, -0.018),
+            (0.134, 0.059, 0.072, -0.017),
+            (0.175, 0.055, 0.063, -0.008),
+            (0.236, 0.051, 0.054, 0.002),
+            (0.300, 0.050, 0.053, 0.009),
+        ];
+        for (r, (y, width, depth, z)) in rings.into_iter().enumerate() {
+            if !w.detail.small() && (r == 0 || r == 2 || r == 4) {
+                continue;
+            }
             for k in 0..=cols {
-                let a = k as f32 / cols as f32 * TAU;
-                let inner = if r >= rows { 0.007 } else { 0. };
-                let low = if r == rows + 1 { 0.05 } else { 0. };
-                let p = cuff.point((t * cuff.length - low).max(0.), a);
-                let axis = cuff.point(t * cuff.length, a + TAU / 2.);
-                let level = (p - (p + axis) * 0.5).with_y(0.).normalize_or(Vec3::Z);
-                let q = p - level * inner;
-                let n = if r > rows {
-                    -level
-                } else if r == rows {
-                    Vec3::Y
-                } else {
-                    level
-                };
-                let slot = if r >= rows {
-                    Slot::Lining
-                } else {
-                    Slot::BootCuff
-                };
-                let mut c = hard(q, n, slot);
-                c.cloth = Vec2::new(a * 0.07, q.y);
-                c.seam = (q.x - 0.016).abs() + if q.z > 0. { 0. } else { 0.2 };
-                c.open *= 0.7;
+                let a = (k % cols) as f32 / cols as f32 * TAU;
+                let (x, front) = a.sin_cos();
+                let rise = 0.021 * front.max(0.) * step(0.18, 0.14, y);
+                let q = Vec3::new(width * x, y + rise, z + depth * front);
+                let n = Vec3::new(x, [-1., -0.55, 0.12, 0.09, 0., 0.][r], front).normalize();
+                let mut c = hard(q, n, Slot::BootCuff);
+                c.cloth = Vec2::new(a * 0.06, y);
+                c.second = 0.133 - y;
+                c.open *= if r == 0 { 0.4 } else { 0.85 };
                 sleeve.push(c);
             }
         }
         let across = cols as u32 + 1;
-        for r in 0..rows as u32 + 1 {
+        for r in 0..sleeve.corners.len() as u32 / across - 1 {
             for k in 0..across - 1 {
                 let (a, b) = (r * across + k, (r + 1) * across + k);
                 sleeve.tris.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
@@ -208,93 +205,61 @@ fn make(w: &Wearer) -> Piece {
         if !w.detail.small() {
             continue;
         }
-        // Buckles: a ladder on the outside, a lever that folds over the front.
-        const BUCKLES: [(f32, f32, f32, bool); 3] = [
-            (0.104, 0.102, -0.55, true),
-            (0.146, 0.062, -0.75, true),
-            (0.262, 0.074, -0.12, false),
-        ];
-        for (y, z, lean, on_shell) in BUCKLES {
-            let field = |q: Vec3| if on_shell { shell(q) } else { cuff.away(q) };
-            let mut part = Piece::default();
-            // A band of plastic from the lever to its catch.
-            let strap: Vec<Vec3> = (0..7)
-                .map(|i| {
-                    let x = 0.034 - 0.011 * i as f32;
-                    Vec3::new(x, y - 0.45 * x.abs() * lean.abs(), z - 0.9 * x.abs())
-                })
-                .collect();
-            part.band(
-                &field,
+        // The hard edge of the shell stands out over the rubber sole.
+        let edge: Vec<_> = (0..cols)
+            .map(|i| {
+                let (x, z) = (TAU * i as f32 / cols as f32).sin_cos();
+                let round = |a: f32| a.signum() * a.abs().sqrt();
+                Vec3::new(0.047 * round(x), 0.064, 0.043 + 0.154 * round(z))
+            })
+            .collect();
+        out.band(
+            &shell,
+            &edge,
+            |_| 0.004,
+            0.003,
+            true,
+            |q, n, _| hard(q, n, Slot::BootCuff),
+        );
+
+        // Two straps follow the instep. The catch is on the inside.
+        for (y, z, slope) in [(0.124, 0.127, 0.23), (0.162, 0.078, 0.76)] {
+            let along = |x: f32| Vec3::new(x, y - 14. * x * x, z - 8. * x * x);
+            let strap: [Vec3; 13] = std::array::from_fn(|i| along((i as f32 - 6.) * 0.008));
+            out.band(
+                &shell,
                 &strap,
-                |_| 0.0068,
-                0.0032,
+                |_| 0.010,
+                0.005,
                 false,
                 |q, n, _| {
-                    let mut c = hard(q, n, Slot::Buckle);
-                    if on_shell {
-                        c.hold = Hold::one(foot);
-                    }
-                    c.trim = 0.2;
+                    let mut c = hard(q, n, Slot::BootCuff);
+                    c.seam = 0.006 - (q.z - z).abs();
                     c
                 },
             );
-            for (dx, half, lift, slot) in [
-                (0.026, Vec3::new(0.021, 0.0095, 0.0035), 0.004, Slot::Buckle),
-                (
-                    -0.026,
-                    Vec3::new(0.017, 0.0080, 0.0028),
-                    0.0022,
-                    Slot::Buckle,
-                ),
+            // A metal lever stands proud of the strap on its hinge.
+            for (x, half, lift, dark) in [
+                (-0.030, [0.011, 0.012, 0.003], 0.005, true),
+                (0.029, [0.006, 0.013, 0.005], 0.006, true),
+                (0.008, [0.019, 0.008, 0.003], 0.010, false),
             ] {
-                let near = Vec3::new(dx, y - 0.45 * dx.abs() * lean.abs(), z - 0.9 * dx.abs());
-                let (at, n) = super::net::settle(&field, near, 0.05);
-                let up = Vec3::new(0., lean.cos(), lean.sin());
-                let across = up.cross(n).normalize_or(Vec3::X);
-                let up = n.cross(across);
-                let turn = Quat::from_mat3(&glam::Mat3::from_cols(across, up, n));
-                part.brick(at + n * lift, turn, half, 0.0018, |q, n| {
-                    let mut c = hard(q, n, slot);
-                    if on_shell {
-                        c.hold = Hold::one(foot);
-                    }
-                    c.open = 1.;
-                    c
-                });
+                let (at, n) = super::net::settle(&shell, along(x), 0.05);
+                let across = Vec3::new(0., slope, -1.).cross(n).normalize_or(Vec3::X);
+                let turn = Quat::from_mat3(&glam::Mat3::from_cols(across, n.cross(across), n));
+                out.brick(
+                    at + n * lift,
+                    turn,
+                    Vec3::from_array(half),
+                    0.0016,
+                    |q, n| {
+                        let mut c = hard(q, n, Slot::Buckle);
+                        c.second = if dark { 0.2 } else { -0.2 };
+                        c
+                    },
+                );
             }
-            out.add(part);
         }
-        // The strap round the top of the cuff.
-        let ring: Vec<Vec3> = (0..18)
-            .map(|k| cuff.point(cuff.length - 0.024, k as f32 / 18. * TAU))
-            .collect();
-        out.band(
-            &|q| cuff.away(q),
-            &ring,
-            |_| 0.017,
-            0.0035,
-            true,
-            |q, n, _| hard(q, n, Slot::Zip),
-        );
     }
     out
-}
-
-fn cuff() -> Tube {
-    let side = [(0., 0.0545), (0.05, 0.0565), (0.14, 0.0585), (0.22, 0.0635)];
-    let front = [(0., 0.070), (0.05, 0.074), (0.14, 0.072), (0.22, 0.074)];
-    let back = [(0., 0.074), (0.05, 0.075), (0.14, 0.074), (0.22, 0.078)];
-    Tube::new(
-        [Vec3::new(0., 0.128, -0.012), Vec3::new(0., 0.345, 0.004)],
-        [Vec3::Z, Vec3::X],
-        14,
-        |_| Vec2::ZERO,
-        |a, angle| {
-            let (si, co) = angle.sin_cos();
-            let deep = curve(if co > 0. { &front } else { &back }, a);
-            let wide = curve(&side, a);
-            ((si / wide).powi(2) + (co / deep).powi(2)).powf(-0.5)
-        },
-    )
 }
