@@ -402,7 +402,11 @@ fn swell(t: f32) -> f32 {
 
 /// Distance to the seams of a quilt, `high` apart.
 fn quilted(h: f32, high: f32) -> f32 {
-    let k = (h / high).round();
+    seam(h, high, (h / high).round())
+}
+
+/// Distance to seam `k` of a quilt.
+fn seam(h: f32, high: f32, k: f32) -> f32 {
     let d = h - k * high;
     if k.rem_euclid(2.) < 0.5 { d } else { -d }
 }
@@ -692,7 +696,18 @@ impl Coat {
                 self.collar.girth * TAU,
             ];
             let chart = |p: Vec3| self.chart(form, p, parts);
-            let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
+            let corner = |p: Vec3, n: Vec3, chart: usize| {
+                let mut c = self.corner(form, p, n, chart);
+                if chart == 3 && self.cut.quilt.is_some() {
+                    // The first seam is at its foot. One right under the edge would only
+                    // show here and there.
+                    let (h, up) = (p.y - COLLAR, -self.beyond(p, open) - 0.012);
+                    let last = ((h + up) / COLLAR_TUBE).floor();
+                    let k = (h / COLLAR_TUBE).round().min(last).max(0.);
+                    c.seam = seam(h, COLLAR_TUBE, k);
+                }
+                c
+            };
             out.add(Piece::from_skin(&skin, chart, &round, corner));
             // One looks deeper into the collar than into a sleeve, and in a crouch
             // from below through the whole skirt, to where a snow skirt closes it.
@@ -864,11 +879,7 @@ impl Coat {
             3 => {
                 c.loose = 0.15;
                 c.second = second;
-                let neck = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
-                let own = cut
-                    .quilt
-                    .map_or(0.2, |_| quilted(p.y - COLLAR, COLLAR_TUBE));
-                c.seam = if cut.quilt.is_some() { own } else { neck };
+                c.seam = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
             }
             _ if cut.vest => {
                 c.slot = Slot::Lining;
