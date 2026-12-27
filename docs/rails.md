@@ -30,17 +30,20 @@ end anyway gets less and less sideways speed (`short`): all of it with a whole j
 rail left, none with less than 0.6 of one, so a 270 out is not pushed off its line. Skis
 that swing past straight on a thin rail have nothing to push off from, so a pop asked for
 then waits until they are across again. A skier who has nearly stopped on a rail steps
-down by themselves.
+down by themselves, to the side of the stick and to the left without it, and lands looking
+along the rail.
 
-A stick that is still held at the end of the rail takes the turn on into the air. Over the
-last turn before the snow behind the rail it goes up to a third slower or a quarter
-quicker (`rounds`), so that the skis come down about in line. Let go on the way, it runs
-out into line for the snow, onward if there is time for that. A new push of the stick
-turns on from there if the snow is still 0.45 s away, as after any jump (`needs`). Without
-the stick a turn runs out into line, and a finished stance lines up before the end with
-the nearer of forward and backward, from straight across with the way it last stood. A
-stick that comes over only in the last 0.16 s (`unwind`) turns nothing: it may already
-steer for the snow. After a 180 or a 540 the skier rides away in switch.
+A stick that is still held at the end of the rail takes the turn on into the air. Over
+the last turn before the snow behind the rail it goes up to a third slower or a quarter
+quicker (`rounds`), so that the skis come down about in line, equally far round to the
+left and to the right. Let go on the way, it runs out into line for the snow, onward if
+there is time for that. A new push of the stick turns on from there if the snow is still
+0.45 s away, as after any jump (`needs`). Let go shortly before the end, a turn runs out
+into line too, but only as the skis come down on the snow (`trails`): in line on a thin
+rail they would slip off it. A finished stance lines up before the end with the nearer
+of forward and backward, from straight across with the way it last stood. A stick that
+comes over only in the last 0.16 s (`unwind`) turns nothing: it may already steer for
+the snow. After a 180 or a 540 the skier rides away in switch.
 
 A spin off a rail is called after what was turned in the air, not on the rail: every half
 turn of which they did about two thirds or more. A 270 out is a 180 by that.
