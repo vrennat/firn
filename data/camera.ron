@@ -24,7 +24,7 @@
         lens: (fov: 76.0, widen: 30.0, bend: 0.48),
         closer: 1.5, lower: 0.47, dip: 8.0,
         spring: 7.4, carry: 7.0, trail: 2.5, flex: 0.0018,
-        roll: 0.064, inside: 0.80, glance: 0.26, beside: 0.65, aloft: 1.00,
+        roll: 0.064, inside: 0.80, glance: 0.26, beside: 0.80, aloft: 1.00,
         shake: 0.07, sway: 0.018, press: 0.23, floor: 0.45, shutter: 0.0040, stops: 0.0,
     ),
     // Further back with a plain lens. The horizon stays in the picture.
@@ -33,7 +33,7 @@
         lens: (fov: 63.0, widen: 25.0, bend: 0.1),
         closer: 1.5, lower: 0.33, dip: 6.0,
         spring: 8.0, carry: 9.0, trail: 2.7, flex: 0.0013,
-        roll: 0.046, inside: 0.85, glance: 0.18, beside: 0.6, aloft: 1.00,
+        roll: 0.046, inside: 0.85, glance: 0.18, beside: 0.80, aloft: 1.00,
         shake: 0.08, sway: 0.0, press: 0.30, floor: 0.28, shutter: 0.0043, stops: 0.0,
     ),
     helmet: (

@@ -36,6 +36,14 @@ const STEADY: f64 = 0.05;
 /// knock changes the speed much faster, and is not meant to throw the camera about.
 const PULL: f64 = 14.;
 
+/// The skier runs up on the camera, or pulls away from it, by no more than this share of
+/// the arm.
+const CLOSE: f64 = 0.22;
+const AWAY: f64 = 0.30;
+
+/// The furthest the arm stands to the side to look past the skier, m.
+const ASIDE: f64 = 1.2;
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Settings {
     /// Speed of the scout camera, m/s.
@@ -264,9 +272,14 @@ pub struct Camera {
     ready: bool,
     height: f64,
     boom: f64,
+    /// How far the arm stands to the left of the skier, m.
     side: f64,
-    /// Smooth lateral peek around the skier when an obstacle sits dead ahead.
-    peek: DampedSpring1,
+    /// The side it keeps to while he would hide a tree or rock, 1 for the left and 0 with
+    /// nothing ahead, and how far it has to stand there, m.
+    keep: f64,
+    clear: DampedSpring1,
+    /// Lifts the end of the arm over a lip or a bank behind the skier, m.
+    raised: f64,
     mount: mount::Mount,
     /// Steepness of the slope ahead, smoothed, radians.
     steep: f64,
@@ -318,7 +331,9 @@ impl Default for Camera {
             height: 0.0,
             boom: 1.0,
             side: 0.0,
-            peek: DampedSpring1::new(0.),
+            keep: 0.0,
+            clear: DampedSpring1::new(0.),
+            raised: 0.0,
             mount: mount::Mount::default(),
             steep: 0.0,
             drag: DVec3::ZERO,
@@ -711,8 +726,7 @@ impl Camera {
         if !self.ready {
             self.height = p.y;
             self.boom = 1.;
-            self.side = 0.;
-            self.peek = DampedSpring1::new(0.);
+            (self.side, self.keep, self.raised) = (0., 0., 0.);
             self.drag = DVec3::ZERO;
             self.drift = DVec3::ZERO;
             self.course = heading.normalize_or(DVec3::Z);
@@ -730,14 +744,13 @@ impl Camera {
         let pitch = self.flight.pitch(pitch, rig.aloft);
         let lean = self.response.lean;
         let turning = s.mode == SkierMode::Skiing;
+        // After a turn it stays on the inside of it. A small correction does not count. It
+        // changes over in about a third of a second: on the way it is right behind him.
         if turning && lean.abs() > 0.2 {
-            self.shoulder += (lean.signum() - self.shoulder) * (1. - (-dt * 2.5).exp());
+            self.shoulder += (lean.signum() - self.shoulder) * (1. - (-dt * 3.5).exp());
         }
         let into = if turning { lean } else { 0. };
         self.into.step(into, 6., 1., dt);
-        let straight = (1. - lean.abs()).max(0.) * self.response.fast.pos;
-        let inside = -rig.inside * lean - rig.beside * straight * self.shoulder;
-        self.side += (inside - self.side) * (1. - (-dt * 7.).exp());
         let target = DVec2::new(yaw - look.x * 1.65, pitch + look.y * 0.68);
         if !self.ready {
             self.angles = target;
@@ -792,48 +805,7 @@ impl Camera {
             tilt: rig.tilt - c.air.tilt * air,
             ..*rig
         };
-        // Look round the skier when a rock or tree sits dead ahead in chase views.
-        let mut peek_target = 0.0_f64;
-        if rig.inside > 0.0 && s.mode == SkierMode::Skiing {
-            let speed = s.velocity.length();
-            let flat_f = f.with_y(0.0).normalize_or(DVec3::Z);
-            let left = DVec3::Y.cross(flat_f).normalize_or(DVec3::X);
-            let reach_ahead = (speed * 2.2).clamp(10.0, 70.0);
-            let mid = p + flat_f * (reach_ahead * 0.5);
-            let mut urgency = 0.0_f64;
-            let mut best_dir = 0.0_f64;
-            terrain.obstacles(mid.x, mid.z, reach_ahead * 0.5 + 3.0, &mut |o| {
-                let rel = o.position - p;
-                let along = rel.x * flat_f.x + rel.z * flat_f.z;
-                if along < 2.5 || along > reach_ahead {
-                    return;
-                }
-                let lat = rel.x * left.x + rel.z * left.z;
-                let corridor = o.radius + 1.8;
-                if lat.abs() >= corridor {
-                    return;
-                }
-                let t = 1.0 - (along - 2.5) / (reach_ahead - 2.5);
-                let center = 1.0 - (lat.abs() / corridor);
-                let w = t.clamp(0.2, 1.0) * center;
-                if w > urgency {
-                    urgency = w;
-                    // Step to the clearer side; hold the current side if dead center.
-                    best_dir = if lat.abs() > 0.25 {
-                        -lat.signum()
-                    } else if self.peek.pos.abs() > 0.05 {
-                        self.peek.pos.signum()
-                    } else {
-                        1.0
-                    };
-                }
-            });
-            peek_target = best_dir * (1.15 * urgency).clamp(0.0, 1.15);
-        }
-        // In a turn trees come and go before him many times a second. It takes its time.
-        let aside = peek_target.abs() > self.peek.pos.abs();
-        self.peek
-            .step(peek_target, if aside { 3.5 } else { 2. }, 1., dt);
+        self.stand_aside(s, terrain, dt, rig, [p, f], calm);
         let sway =
             rig.sway * self.shake * calm * (0.35 + 0.65 * (s.velocity.length() / 25.).min(1.));
         let wave = |a: f64, b: f64| (a * s.time).sin() * 0.6 + (b * s.time + 1.3).sin() * 0.4;
@@ -841,11 +813,27 @@ impl Camera {
             * (rig.up - rig.press * self.response.compression * self.shake * calm
                 + sway * wave(2.9, 5.3))
             - f * rig.back
-            + q * DVec3::X * (self.side * calm + self.peek.pos - rig.side + sway * wave(2.1, 3.7))
+            + q * DVec3::X * (self.side - rig.side + sway * wave(2.1, 3.7))
             + self.drag
-            - self.course * soft(self.behind.pos, [0.22, 0.30].map(|k| k * rig.back));
+            - self.course * soft(self.behind.pos, [CLOSE, AWAY].map(|k| k * rig.back));
         // The end of the arm hangs this far above an even slope at the least.
         let room = c.clearance.min(0.5 * (0.9 + rig.up).max(0.1));
+        // Snow between him and the end of the arm lifts the end over it. Coming closer
+        // would put his back before everything just as he flies off a lip.
+        let over = |end: DVec3| {
+            (1..=12).fold(0_f64, |most, k| {
+                let t = f64::from(k) / 12.;
+                let point = s.com.lerp(end, t);
+                let snow = terrain.height(point.x, point.z) + lerp(0.2, room, t);
+                most.max((snow - point.y) / t)
+            })
+        };
+        let lift = over(p + arm).min(rig.back.max(0.));
+        let rate = if lift > self.raised { 10. } else { 2.5 };
+        self.raised += (lift - self.raised) * (1. - (-dt * rate).exp());
+        // A wall too high for that still brings it in.
+        let steep = over(p + arm + DVec3::Y * lift) > 0.05;
+        let arm = arm + DVec3::Y * self.raised;
         let mut reach = 1.0_f64;
         terrain.obstacles(p.x, p.z, arm.length() + 3., &mut |o| {
             let v = o.position - p;
@@ -863,7 +851,7 @@ impl Camera {
             let f = smoothstep(c.clearance, c.clearance + 1.5, r);
             reach = reach.min((t - 0.18).max(0.34) * (1. - f) + f);
         });
-        for k in 1..=12 {
+        for k in (1..=12).filter(|_| steep) {
             let t = k as f64 / 12.;
             let point = p + arm * t;
             let gap = point.y - terrain.height(point.x, point.z);
@@ -884,6 +872,71 @@ impl Camera {
         (eye, Self::raise(way, lift))
     }
 
+    /// Moves the arm to the inside of a turn and a little beside him on the straight, and
+    /// far enough to one side that he does not hide a tree or rock he is about to reach.
+    fn stand_aside(
+        &mut self,
+        s: &Snapshot,
+        terrain: &dyn Terrain,
+        dt: f64,
+        rig: &Rig,
+        [p, f]: [DVec3; 2],
+        calm: f64,
+    ) {
+        let lean = self.response.lean;
+        let straight = (1. - lean.abs()).max(0.) * self.response.fast.pos;
+        let inside = -(rig.inside * lean + rig.beside * straight * self.shoulder) * calm;
+        let mut need: Option<f64> = None;
+        if rig.inside > 0. && s.mode == SkierMode::Skiing {
+            let speed = s.velocity.length();
+            let ahead = f.with_y(0.).normalize_or(DVec3::Z);
+            let left = DVec3::Y.cross(ahead);
+            // The arm takes most of a second to get there, and has to be there a second
+            // before he is.
+            let far = (speed * 2.).clamp(10., 60.);
+            let middle = p + ahead * (far * 0.5);
+            terrain.obstacles(middle.x, middle.z, far * 0.5 + 3., &mut |o| {
+                let off = o.position - p;
+                let (along, beside) = (off.dot(ahead), off.dot(left));
+                if !(2.5..far).contains(&along) || beside.abs() > o.radius + 1.8 {
+                    return;
+                }
+                if self.keep == 0. {
+                    // To the side of him where it shows already, unless he would cover it
+                    // from there just before he is at it.
+                    let shows = beside * rig.back + self.side * along;
+                    let side = if shows < 0. { -1. } else { 1. };
+                    let last = (speed * 0.3).max(3.);
+                    let ends = (0.27 * (rig.back + last) - side * beside * rig.back) / last;
+                    let other = ends > 0.7 * ASIDE && side * beside < 0.;
+                    self.keep = if other { -side } else { side };
+                    self.clear = DampedSpring1::new(self.keep * self.side);
+                }
+                // From the end of the arm he covers a strip as wide as his arms, which gets
+                // wider with the distance. It has to leave the middle of the thing free, and
+                // a little more, when the arm has come round.
+                let soon = (along - speed * 0.3).max(3.);
+                let half = 0.36;
+                let free = half + 0.5 * o.radius - self.keep * beside;
+                let stand = half + rig.back * free / soon;
+                need = Some(need.map_or(stand, |n| n.max(stand)).min(ASIDE));
+            });
+        }
+        let mut target = inside;
+        if self.keep != 0. {
+            // In a turn trees come and go before him many times a second. It takes its time
+            // to go back.
+            let (to, rate) = need.map_or((-ASIDE, 2.), |n| (n, 4.));
+            self.clear.step(to, rate, 1., dt);
+            if need.is_none() && self.clear.pos < self.keep * inside {
+                self.keep = 0.;
+            } else {
+                target = self.keep * self.clear.pos.max(self.keep * inside);
+            }
+        }
+        self.side += (target - self.side) * (1. - (-dt * 7.).exp());
+    }
+
     /// The arm or the drone gives way when the skier changes speed, then catches up. A
     /// skier who speeds up pulls away from it, and one who brakes comes closer. At a
     /// steady speed it stands exactly in its place.
@@ -891,6 +944,7 @@ impl Camera {
         let last = std::mem::replace(&mut self.last_velocity, s.velocity);
         let (change, speed) = (s.velocity - last, s.velocity.length());
         if speed > 1. {
+            // The way over the last eighth of a second. A single bump does not turn it.
             let way = s.velocity / speed;
             let turned = self.course.lerp(way, 1. - (-dt * 8.).exp());
             self.course = turned.normalize_or(way);
@@ -951,7 +1005,11 @@ fn soft(x: f64, [below, above]: [f64; 2]) -> f64 {
 mod tests {
     use super::*;
     use crate::ride::Ride;
-    use firn_sim::test_hill::Lane;
+    use firn_sim::{
+        snow::{ContactProfile, SurfaceDesc},
+        terrain::{Bounds, Obstacle, SurfacePoint},
+        test_hill::Lane,
+    };
 
     #[test]
     fn steadying_a_flip_keeps_the_jacket_out_of_the_lens() {
@@ -1590,68 +1648,131 @@ mod tests {
         }
     }
 
-    #[test]
-    fn chase_looks_round_the_skier_when_an_obstacle_is_dead_ahead() {
-        use firn_sim::{
-            snow::{ContactProfile, SurfaceDesc},
-            terrain::{Bounds, Obstacle, SurfacePoint},
-        };
-        struct BoulderAhead;
-        impl Terrain for BoulderAhead {
-            fn surface(&self, _: f64, z: f64) -> SurfacePoint {
-                SurfacePoint {
-                    height: -0.25 * z,
-                    dhdx: 0.0,
-                    dhdz: -0.25,
-                }
+    /// A slope with one rock on it, this far to the left of the way, or with a kicker
+    /// 8 m long and 2.5 m high. Both are 60 m from the start.
+    #[derive(Clone, Copy, Debug)]
+    enum Course {
+        Rock(f64),
+        Kicker,
+    }
+
+    impl Course {
+        const AT: f64 = 60.;
+        const ROCK: f64 = 1.2;
+    }
+
+    impl Terrain for Course {
+        fn surface(&self, _: f64, z: f64) -> SurfacePoint {
+            let up = match self {
+                Self::Kicker if z < Self::AT => ((z - Self::AT) / 8. + 1.).max(0.),
+                _ => 0.,
+            };
+            SurfacePoint {
+                height: -0.25 * z + 2.5 * up * up,
+                dhdx: 0.,
+                dhdz: -0.25 + 0.625 * up,
             }
-            fn profile(&self, _: f64, _: f64, _: &mut ContactProfile) {}
-            fn appearance(&self, _: f64, _: f64) -> SurfaceDesc {
-                Default::default()
-            }
-            fn obstacles(&self, _: f64, _: f64, _: f64, f: &mut dyn FnMut(&Obstacle)) {
+        }
+        fn profile(&self, _: f64, _: f64, _: &mut ContactProfile) {}
+        fn appearance(&self, _: f64, _: f64) -> SurfaceDesc {
+            Default::default()
+        }
+        fn obstacles(&self, _: f64, _: f64, _: f64, f: &mut dyn FnMut(&Obstacle)) {
+            if let Self::Rock(x) = *self {
                 f(&Obstacle {
                     kind: ObstacleKind::Rock,
-                    position: DVec3::new(0.4, -0.25 * 14.0, 14.0),
-                    radius: 1.4,
-                    height: 2.2,
+                    position: DVec3::new(x, -0.25 * Self::AT, Self::AT),
+                    radius: Self::ROCK,
+                    height: 2.,
                     variant: 0,
                 });
             }
-            fn bounds(&self) -> Bounds {
-                Bounds {
-                    min_x: -500.,
-                    min_z: -500.,
-                    max_x: 500.,
-                    max_z: 500.,
-                }
+        }
+        fn bounds(&self) -> Bounds {
+            Bounds {
+                min_x: -500.,
+                min_z: -500.,
+                max_x: 500.,
+                max_z: 500.,
             }
         }
-        let mut cam = Camera {
-            mode: Mode::Chase,
-            ..Default::default()
-        };
-        let mut s = Snapshot {
-            mode: SkierMode::Skiing,
-            com: DVec3::new(0.0, 1.0, 0.0),
-            velocity: DVec3::new(0.0, -3.75, 15.0),
-            ..Default::default()
-        };
-        for i in 0..45 {
-            s.time = i as f64 / 60.0;
-            cam.update(
-                &s,
-                &BoulderAhead,
-                1. / 60.,
-                InputFrame::default(),
-                DVec2::ZERO,
-            );
+    }
+
+    /// The new camera stood to one side of him and then moved to the other for a block of
+    /// ice, which put him right before it. And on a kicker it ran into his back.
+    #[test]
+    fn he_never_covers_a_rock_or_the_landing() {
+        let rocks = [-0.9, -0.4, 0., 0.4, 0.9].map(Course::Rock);
+        for mode in [Mode::Action, Mode::Chase] {
+            for (course, speed) in (rocks.map(|r| (r, 15.)).into_iter())
+                .chain(rocks.map(|r| (r, 30.)))
+                .chain([(Course::Kicker, 21.)])
+            {
+                let mut camera = Camera {
+                    mode,
+                    ..Default::default()
+                };
+                let (dt, mut feet, mut fall) = (1. / 60., DVec3::ZERO, 0_f64);
+                let mut nearest = f64::MAX;
+                let mut usual = 0.;
+                for i in 0.. {
+                    let on = course.surface(0., feet.z);
+                    let air = matches!(course, Course::Kicker) && feet.z >= Course::AT;
+                    fall = if air {
+                        fall - 9.81 * dt
+                    } else {
+                        on.dhdz * speed
+                    };
+                    let velocity = DVec3::new(0., fall, speed);
+                    feet += velocity * dt;
+                    if !air {
+                        feet.y = course.height(0., feet.z);
+                    }
+                    let mut s = Snapshot {
+                        time: f64::from(i) * dt,
+                        mode: [SkierMode::Skiing, SkierMode::Airborne][usize::from(air)],
+                        com: feet + DVec3::Y * 0.95,
+                        velocity,
+                        ..Default::default()
+                    };
+                    s.pelvis.p = s.com;
+                    let v = camera.update(&s, &course, dt, Default::default(), DVec2::ZERO);
+                    if i == 0 {
+                        // As after a turn to the right.
+                        camera.shoulder = 1.;
+                    }
+                    let away = v.eye.distance(s.com);
+                    let left = (Course::AT - feet.z) / speed;
+                    if left > 0.6 {
+                        usual = away;
+                    }
+                    nearest = nearest.min(away);
+                    if let Course::Rock(x) = course {
+                        // Nobody turns away in the last quarter of a second.
+                        if left < 0.25 {
+                            break;
+                        }
+                        // To the left of the way it looks, for each metre away.
+                        let side = |p: DVec3| {
+                            let off = p - v.eye;
+                            off.dot(DVec3::Y.cross(v.direction).normalize()) / off.dot(v.direction)
+                        };
+                        let rock = DVec3::new(x, course.height(x, Course::AT) + 0.6, Course::AT);
+                        let covers = 0.27 / away;
+                        let off = (side(rock) - side(s.com)).abs();
+                        assert!(
+                            left > 1. || off > covers,
+                            "{mode:?}, {course:?} at {speed} m/s: hidden {left:.2} s before"
+                        );
+                    } else if left < -0.6 {
+                        break;
+                    }
+                }
+                assert!(
+                    nearest > (1. - CLOSE) * usual,
+                    "{mode:?}, {course:?}: {nearest:.2} m from his back, and {usual:.2} before"
+                );
+            }
         }
-        // Boulder is slightly to +X (skier left), so Chase peeks toward -X (right) to look round.
-        assert!(
-            cam.peek.pos < -0.4,
-            "expected Chase to peek around boulder, got peek={}",
-            cam.peek.pos
-        );
     }
 }

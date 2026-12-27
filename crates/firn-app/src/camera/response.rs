@@ -72,6 +72,8 @@ impl Response {
             push = DVec2::new(across.dot(right), across.y).clamp_length_max(8.);
         }
         self.lean += (0.32 * lean + 0.68 * bank - self.lean) * follow(6.);
+        // The pole swings 1.4 times a second and is still after about one swing. Slower than
+        // the bumps, it follows the rolls and dips of the snow and not every ripple.
         for (give, push) in self.give.iter_mut().zip(push.to_array()) {
             give.step(push, 8.6, 0.58, dt);
         }
