@@ -64,12 +64,12 @@ fn skirtAt(u: f32, v: f32) -> vec3f {
 fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: vec4f) -> Moved {
     var out = Moved(vec3f(0.), n);
     let size = skier.cloth.span.z;
-    let y = .14 + (bind.y - .14) / size;
-    // Zips and linings of trousers too.
-    let legs = slot == 13u || y < .8;
     if size == 0. || !(slot == 13u || slot == 9u || slot == 11u || slot == 12u) {
         return out;
     }
+    let y = .14 + (bind.y - .14) / size;
+    // Zips and linings of trousers too.
+    let legs = slot == 13u || y < .8;
     let arm = j.x >= 6u && j.x <= 13u && j.x != 10u && j.x != 6u;
     let hips = skier.bones[0][0];
     let top = skier.cloth.span.x;
