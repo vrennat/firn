@@ -1316,8 +1316,11 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         if short {
             return HEAD.mix(held, step(45., -30., p.y));
         }
-        // What is wide of the middle would swing up like a door.
-        HEAD.mix(hang(p), 1. - 0.5 * step(45., 105., p.x.abs()))
+        // At the ears, turn with the head. Below the collar the whole
+        // width trails together. Leaving the edges on the head would
+        // blow them a second time in the shader during a shoulder check.
+        let ear = step(45., 105., p.x.abs()) * step(-105., -15., p.y);
+        HEAD.mix(hang(p), 1. - 0.5 * ear)
     };
     let sheet = |u: f32, v: f32, lift: f32| behind(w, scalp, u, v, lift);
     let (cols, rows) = match detail(w) {

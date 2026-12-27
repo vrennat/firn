@@ -146,7 +146,9 @@ impl Hair {
             let rest = lies.normalize_or(DVec3::NEG_Y);
             let made = chest.q * rest;
             let link = &mut links[i];
-            let force = pull + drag * [0.32, 0.70, 1.][i] + previous * [0., 1.4, 0.9][i];
+            // Air catches the ends first. The part behind the nape
+            // stays sheltered as the skier turns through the wind.
+            let force = pull + drag * [0.20, 0.40, 1.][i] + previous * [0., 1.4, 0.9][i];
             let turn = self.eddies * TAU - i as f64 * 1.2;
             let shake = beside * turn.sin() + DVec3::Y * 0.8 * (turn * 1.31 + 1.).sin();
             let free = force.normalize_or(down) + shake * lively * [0.04, 0.12, 0.22][i];
@@ -179,6 +181,17 @@ impl Hair {
                 let lifted = down.dot(DVec3::NEG_Y).clamp(0., 1.);
                 let room = [0.42, 0.10, 0.20][i] + lifted * lifted * [0., 0.90, 1.10][i];
                 axis = toward(made, axis, room);
+            }
+            // A shoulder check carries the root around the neck. Let the
+            // first link reach back to the collar instead of taking the
+            // whole sheet around with the head.
+            if i == 0 && rim.is_some() {
+                let seat = chest.point(skel.local_offset(Bone::Spine3, Bone::Head) + turns[1]);
+                let behind = chest.q * DVec3::NEG_Z;
+                let short = (seat - anchor - axis * reach).dot(behind).max(0.);
+                let slide = (seat - anchor - made * reach).dot(chest.q * DVec3::X);
+                let out = behind * short + chest.q * DVec3::X * slide * 0.45;
+                axis = (axis * reach + out).normalize_or(axis);
             }
             axis = (old + (axis - old).clamp_length_max(9. * dt)).normalize_or(axis);
             link.pos = axis;
@@ -370,6 +383,46 @@ mod tests {
                 }
                 last = Some(tip);
             }
+        }
+    }
+
+    #[test]
+    fn long_hair_trails_a_spin_and_settles_back_on_the_coat() {
+        let mut look = Look::default();
+        look.part_mut(Part::Hair).style = 3;
+        look.part_mut(Part::Pack).style = 0;
+        let line = people::draped(&look).unwrap();
+        let skel = Skeleton::fitted([-0.8, 0.9], look.body);
+        for fps in [30, 60, 120] {
+            let mut hair = Hair::default();
+            let mut last = None::<DVec3>;
+            let mut bend = 0_f64;
+            for frame in 0..fps * 4 {
+                let t = f64::from(frame) / f64::from(fps);
+                let q = DQuat::from_rotation_y(t.min(1.) * TAU);
+                let mut world = skel.bind.map(|b| RigidTransform::new(q * b.p, q * b.q));
+                let wind = DVec3::NEG_Z * 24. * (2. - t).clamp(0., 1.);
+                hair.solve(
+                    &skel,
+                    Some(&line),
+                    &mut world,
+                    wind,
+                    DVec3::ZERO,
+                    1. / f64::from(fps),
+                );
+                let links = hair.links.unwrap().map(|s| s.pos);
+                bend = bend.max(links[1].angle_between(links[2]));
+                let tip = links[2];
+                if let Some(old) = last {
+                    assert!(old.angle_between(tip) * f64::from(fps) < 10.);
+                }
+                if t > 3.5 {
+                    let rest = world[Bone::Hair2.idx()].q;
+                    assert!(rest.angle_between(DQuat::IDENTITY) < 0.04, "{rest}");
+                }
+                last = Some(tip);
+            }
+            assert!(bend > 0.3, "{fps} Hz {bend}");
         }
     }
 
