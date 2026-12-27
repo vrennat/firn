@@ -39,17 +39,19 @@ const MAT_WINDOW = 10u;
 struct Object {
     @invariant @builtin(position) pos: vec4f,
     @location(0) p: vec3f,
-    // For impostors (`bill.z >= 0`), unused mesh channels carry 3-view lookup data with zero
-    // extra interpolator cost: `n = (v0, v1, v2)`, `uv = (u, impLod)`,
-    // `fade = (low, high, w0, w1)` (flat), `bill = (cos, sin, shape, packed_l0_l1_l2)` (flat).
     @location(1) n: vec3f,
     @location(2) color: vec3f,
     @location(3) @interpolate(perspective, centroid) surface: vec4f,
+    // For impostors (`bill.z >= 0`), channels already read by `mask` carry 3-view lookup
+    // data so Metal dead-code-eliminates `p` and `n` from prepass and shadow passes:
+    // `uv = (u, impLod)`, `pbrUv = (v0, v1)`, `props.y = v2`,
+    // `fade = (low, high, w0, w1)` (flat), `bill = (cos, sin, shape, packed_l0_l1_l2)` (flat).
+    // For non-impostors, `bill.w` carries flat per-tree `foliageLod`.
     @location(4) @interpolate(flat) fade: vec4f,
     @location(5) uv: vec2f,
     @location(6) @interpolate(flat) bill: vec4f,
     @location(7) pbrUv: vec2f,
-    // x: baked vertex AO (0..1), y: extra (roughness override or foliage card layer),
+    // x: baked vertex AO (0..1), y: extra (roughness override, foliage card layer, or imp v2),
     // z: prop material id, w: foot height for contact collars
     @location(8) props: vec4f,
 }
@@ -97,6 +99,7 @@ fn slopeOf(packed: f32) -> vec2f {
     var p: vec3f;
     var normalOut: vec3f;
     var uv: vec2f;
+    var outPbrUv = vertUv;
     var outProps = vec4f(0.);
     var impW01 = vec2f(0.);
     var impPacked = 0.;
@@ -105,7 +108,7 @@ fn slopeOf(packed: f32) -> vec2f {
     if isImpostor {
         // 8x8 hemispherical octahedral impostor billboard. In orthographic shadow passes
         // (`frame.vp[3][3] > 0.5`), orient toward the sun so shadows keep full crown width;
-        // in camera passes, blend the 3 nearest octahedral views with central-plane UV projection.
+        // in camera passes, blend the 3 nearest octahedral views with vertical-axis alignment.
         let center = origin.xyz + vec3f(0., IMP_CENTER_Y * origin.w, 0.);
         let isShadow = frame.vp[3][3] > .5;
         let viewDir = select(
@@ -146,13 +149,27 @@ fn slopeOf(packed: f32) -> vec2f {
             c2 = base + vec2u(0u, 1u);
             w = vec3f(f.x + f.y - 1., 1. - f.y, 1. - f.x);
         }
+        // Sort views by descending weight (`w.x >= w.y >= w.z`) so shadows pick `c0`
+        // directly and far impostors smoothly shed low-weight taps without popping.
+        if w.y > w.x {
+            let tc = c0; c0 = c1; c1 = tc;
+            let tw = w.x; w.x = w.y; w.y = tw;
+        }
+        if w.z > w.y {
+            let tc = c1; c1 = c2; c2 = tc;
+            let tw = w.y; w.y = w.z; w.z = tw;
+        }
+        if w.y > w.x {
+            let tc = c0; c0 = c1; c1 = tc;
+            let tw = w.x; w.x = w.y; w.y = tw;
+        }
+        let dist = length(center);
         if isShadow {
-            if w.y >= w.x && w.y >= w.z {
-                c0 = c1;
-            } else if w.z >= w.x && w.z >= w.y {
-                c0 = c2;
-            }
             w = vec3f(1., 0., 0.);
+        } else {
+            w.z *= 1. - smoothstep(170., 230., dist);
+            w.y *= 1. - smoothstep(260., 340., dist);
+            w /= max(w.x + w.y + w.z, 1e-5);
         }
         let shapeBase = u32(round(atlas.x)) * 64u;
         let l0 = shapeBase + c0.y * 8u + c0.x;
@@ -177,14 +194,16 @@ fn slopeOf(packed: f32) -> vec2f {
         let fy = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
         let worldH = 2. * IMP_HALF_H * origin.w;
         let pxH = select(
-            .5 * frame.viewport.y * fy * worldH / max(length(center), 1.),
+            .5 * frame.viewport.y * fy * worldH / max(dist, 1.),
             768. * fy * worldH,
             isShadow,
         );
-        let impLod = clamp(log2(128. / max(pxH, 1.)), 0., 4.);
+        let rawLod = clamp(log2(128. / max(pxH, 1.)), 0., 4.);
+        let impLod = select(rawLod, round(rawLod), isShadow);
         uv = vec2f(vertUv.x, impLod);
-        normalOut = vec3f(v0, v1, v2);
-        outProps = vec4f(1., 0., 0., 0.);
+        outPbrUv = vec2f(v0, v1);
+        normalOut = vec3f(0., 1., 0.);
+        outProps = vec4f(1., v2, 0., 0.);
     } else {
         var xz = rot * localPos.xz;
         let bend = .75 + .14 * min(windSpeed * blows, 24.);
@@ -280,6 +299,13 @@ fn slopeOf(packed: f32) -> vec2f {
         if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
         uv = vec2f(localPos.y * origin.w, origin.w);
         outProps = vec4f(vertMeta.x, vertMeta.w, vertMeta.z, localPos.y * origin.w);
+        // Per-tree analytic isotropic foliage mip level, passed flat in `bill.w` so
+        // `@fragment fn mask` never touches `t.p` or per-pixel derivatives.
+        if u32(vertMeta.z + .5) == MAT_FOLIAGE && frame.vp[3][3] <= .5 {
+            let fy = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
+            let cardPx = .12 * max(origin.w, 1.) * (.5 * frame.viewport.y * fy) / max(length(origin.xyz), 1.);
+            impPacked = clamp(log2(256. / max(cardPx, 1.)), 0., 5.);
+        }
     }
     let bare = saturate(bareAmount) * step(.85, color.w);
     let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
@@ -296,7 +322,7 @@ fn slopeOf(packed: f32) -> vec2f {
         vec4f(axis.zw, impW01),
         uv,
         vec4f(axis.xy, atlas.x, impPacked),
-        vertUv,
+        outPbrUv,
         outProps,
     );
 }
@@ -310,13 +336,13 @@ fn impostorAlpha(t: Object) -> f32 {
     let lod = t.uv.y;
     var a = 0.;
     if w0 > .01 {
-        a += w0 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.x, 0., 1.)), i32(lp & 255u), lod).w;
+        a += w0 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.pbrUv.x, 0., 1.)), i32(lp & 255u), lod).w;
     }
     if w1 > .01 {
-        a += w1 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.y, 0., 1.)), i32((lp >> 8u) & 255u), lod).w;
+        a += w1 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.pbrUv.y, 0., 1.)), i32((lp >> 8u) & 255u), lod).w;
     }
     if w2 > .01 {
-        a += w2 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.z, 0., 1.)), i32(lp >> 16u), lod).w;
+        a += w2 * textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.props.y, 0., 1.)), i32(lp >> 16u), lod).w;
     }
     return a;
 }
@@ -334,16 +360,6 @@ fn coverage(t: Object) -> u32 {
     return prefix[hi] ^ prefix[lo];
 }
 
-// Analytic isotropic mip level for coverage-preserving foliage alpha tests.
-// Uses distance and plant height (`t.uv.y`) so `@fragment fn mask` has ZERO `dpdx`/`dpdy`
-// derivatives (avoiding 2x2 helper-quad explosion in prepass and shadow passes) while
-// matching `mask` and `painted` to the exact pixel.
-fn foliageLod(p: vec3f, height: f32) -> f32 {
-    let fy = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
-    let cardPx = .12 * max(height, 1.) * (.5 * frame.viewport.y * fy) / max(length(p), 1.);
-    return clamp(log2(256. / max(cardPx, 1.)), 0., 5.);
-}
-
 fn foliageSample(uv: vec2f, layer: i32, lod: f32) -> vec4f {
     return textureSampleLevel(foliageAlbedo, treeSampler, clamp(uv, vec2f(0.), vec2f(1.)), layer, lod);
 }
@@ -353,7 +369,7 @@ fn foliageSample(uv: vec2f, layer: i32, lod: f32) -> vec4f {
         if t.bill.z >= 0. {
             let ua = clamp(t.uv.x, .01, .99) * .5;
             let l0 = i32(u32(t.bill.w) & 255u);
-            if textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.n.x, 0., 1.)), l0, t.uv.y).w < .38 {
+            if textureSampleLevel(trees, treeSampler, vec2f(ua, clamp(t.pbrUv.x, 0., 1.)), l0, t.uv.y).w < .38 {
                 discard;
             }
         } else if u32(t.props.z + .5) == MAT_FOLIAGE {
@@ -368,7 +384,7 @@ fn foliageSample(uv: vec2f, layer: i32, lod: f32) -> vec4f {
         }
     } else if u32(t.props.z + .5) == MAT_FOLIAGE {
         let layer = i32(clamp(round(t.props.y), 0., 3.));
-        if foliageSample(t.pbrUv, layer, foliageLod(t.p, t.uv.y)).w < .38 {
+        if foliageSample(t.pbrUv, layer, t.bill.w).w < .38 {
             discard;
         }
     }
@@ -484,7 +500,7 @@ struct Paint {
         var rgbSum = vec3f(0.);
         var detSum = vec4f(0.);
         if w0 > .01 {
-            let u0 = vec2f(ua, clamp(t.n.x, 0., 1.));
+            let u0 = vec2f(ua, clamp(t.pbrUv.x, 0., 1.));
             let l0 = i32(lp & 255u);
             let a0 = textureSampleLevel(trees, treeSampler, u0, l0, lod);
             let d0 = textureSampleLevel(trees, treeSampler, u0 + vec2f(.5, 0.), l0, lod);
@@ -494,7 +510,7 @@ struct Paint {
             detSum += d0 * cw;
         }
         if w1 > .01 {
-            let u1 = vec2f(ua, clamp(t.n.y, 0., 1.));
+            let u1 = vec2f(ua, clamp(t.pbrUv.y, 0., 1.));
             let l1 = i32((lp >> 8u) & 255u);
             let a1 = textureSampleLevel(trees, treeSampler, u1, l1, lod);
             let d1 = textureSampleLevel(trees, treeSampler, u1 + vec2f(.5, 0.), l1, lod);
@@ -504,7 +520,7 @@ struct Paint {
             detSum += d1 * cw;
         }
         if w2 > .01 {
-            let u2 = vec2f(ua, clamp(t.n.z, 0., 1.));
+            let u2 = vec2f(ua, clamp(t.props.y, 0., 1.));
             let l2 = i32(lp >> 16u);
             let a2 = textureSampleLevel(trees, treeSampler, u2, l2, lod);
             let d2 = textureSampleLevel(trees, treeSampler, u2 + vec2f(.5, 0.), l2, lod);
@@ -531,7 +547,7 @@ struct Paint {
     } else if matId == MAT_FOLIAGE {
         let layer = i32(clamp(round(t.props.y), 0., 3.));
         let fUv = clamp(t.pbrUv, vec2f(0.), vec2f(1.));
-        let fLod = foliageLod(t.p, t.uv.y);
+        let fLod = t.bill.w;
         let fa = foliageSample(t.pbrUv, layer, fLod);
         if fa.w < .38 {
             discard;
