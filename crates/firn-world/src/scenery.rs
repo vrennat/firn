@@ -472,7 +472,8 @@ pub enum Shape {
     /// A round, flat-topped rise: where, radius and height, m.
     Knoll(Spot, f64, f64),
     /// A winding bed beside a line: number of the drop, from and to along it,
-    /// metres to the side, half width and depth.
+    /// metres to the side, half width and depth. The far bank is undercut, the
+    /// one toward the line a ramp.
     Creek(usize, usize, usize, f64, f64, f64),
 }
 
