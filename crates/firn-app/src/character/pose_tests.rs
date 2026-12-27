@@ -686,3 +686,25 @@ fn a_restart_in_another_body_starts_afresh() {
         assert_eq!(anim.diagnostics().pole_planted, [false; 2]);
     }
 }
+
+/// Going for speed from turn to turn the poles stay along the body. The player saw them flick
+/// forward at every change of edge.
+#[test]
+fn no_pole_is_planted_between_turns_at_full_go() {
+    for (tuck, planted) in [(0., true), (0.3, false)] {
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut s = on_snow(0.);
+        s.control.tuck = tuck;
+        let mut touched = false;
+        for i in 0..60 {
+            s.tick += 16;
+            s.events = match i {
+                20 => vec![SimEvent::EdgeChange { right: true }],
+                _ => vec![],
+            };
+            anim.update(&s, &flat());
+            touched |= anim.diagnostics().pole_planted[1];
+        }
+        assert_eq!(touched, planted, "tuck {tuck}");
+    }
+}

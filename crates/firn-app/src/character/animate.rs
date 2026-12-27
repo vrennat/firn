@@ -1372,14 +1372,16 @@ impl Animator {
                 DVec3::new(sign * 0.025, -0.025, 0.065) * self.pole_plants[side_idx].flick();
 
             // Pushing off: both hands reach, drive back past the hips and
-            // swing forward again.
+            // swing forward again. The pole stays outside a leg that skates.
+            let boot = snapshot.boots[side_idx].p - snapshot.pelvis.p;
+            let aside = (sign * boot.dot(across) - 0.22).max(0.);
             if stroke > 0. {
                 // Reach and press along the slope. In the frame of a
                 // bent chest the hands would drive up behind the back.
                 let forward = across.cross(snow_up);
                 let stroke_point = |out, high, ahead| {
                     spine3_tf.q.conjugate()
-                        * (across * (sign * out) + snow_up * high + forward * ahead)
+                        * (across * (sign * (out + 0.5 * aside)) + snow_up * high + forward * ahead)
                 };
                 // Leave room for a planted shaft to angle back as the
                 // skier loads it, even with a high chest at rest.
@@ -1637,8 +1639,8 @@ impl Animator {
             };
             // Both tips stay in the snow behind the hands through a push.
             let pushing = smoothstep(0., 0.18, stroke) * (1. - smoothstep(1., 1.42, stroke));
-            let beside =
-                (sign * across - travel_fwd * 0.5).lerp(sign * across * 0.15 - travel_fwd, pushing);
+            let beside = (sign * across - travel_fwd * 0.5)
+                .lerp(sign * across * (0.15 + aside) - travel_fwd, pushing);
             let (grip_p, pole_dir) = self.pole_plants[side_idx].swing(
                 grip_p,
                 Hold {
@@ -1734,6 +1736,11 @@ impl Animator {
             || snapshot.grind.stance > 0.
         {
             self.pole_plants = [Plant::Free; 2];
+            return;
+        }
+
+        // Whoever goes for speed carries the poles along the body from turn to turn.
+        if tuck > 0.02 {
             return;
         }
 
