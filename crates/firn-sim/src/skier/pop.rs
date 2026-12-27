@@ -177,6 +177,45 @@ mod tests {
     }
 
     #[test]
+    fn a_partly_released_stick_can_hold_a_charge_but_cannot_start_one() {
+        let t = PopTuning::default();
+        let [down, release] = t.stick;
+        let between = (down + release) * 0.5;
+        let ask = |load: f64, hold: f64, up| {
+            run_with(
+                &t,
+                |i| match i {
+                    0..60 => -load,
+                    60..500 => -hold, // Longer than the time allowed after release.
+                    _ => up,
+                },
+                |_| true,
+            )
+        };
+        assert!(ask(1.0, between, 1.0) > 0.0);
+        assert_eq!(ask(down, between, 1.0), 0.0);
+        assert_eq!(ask(1.0, release, 1.0), 0.0);
+        assert_eq!(ask(1.0, between, t.flick[0]), 0.0);
+    }
+
+    #[test]
+    fn a_single_push_takes_precedence_over_crouching_again() {
+        let (t, mut pop) = (PopTuning::default(), Pop::default());
+        let mut step = |body| {
+            let legs = pop.step(&t, body, true, t.push / 2.0);
+            (pop.begun(), legs)
+        };
+        let (begun, loading) = step(-1.0);
+        assert!(!begun && loading.crouch > 0.0);
+        let (begun, push) = step(1.0);
+        assert!(begun && push.pop > 0.0);
+        let (begun, pushing) = step(-1.0);
+        assert!(!begun && pushing.pop == push.pop && pushing.crouch == 0.0);
+        let (begun, back) = step(-1.0);
+        assert!(!begun && back.pop == 0.0 && back.crouch > 0.0);
+    }
+
+    #[test]
     fn a_crouch_held_does_nothing_and_none_starts_in_the_air() {
         assert_eq!(run(|_| -1.0, |_| true), 0.0);
         assert_eq!(run(flick(300, 20), |_| false), 0.0);
@@ -194,18 +233,25 @@ mod tests {
             step(if i < 400 { -1.0 } else { 1.0 });
         }
         assert_eq!(step(1.0).extend, 0.0);
+        assert_eq!(step(t.flick[0]).extend, 0.0);
+        let released = t.flick[0] / 2.0;
+        assert_eq!(step(released).extend, released);
         step(0.0);
         assert_eq!(step(1.0).extend, 1.0);
     }
 
     #[test]
     fn old_runs_pop_as_they_did() {
-        let old: PopTuning = PopTuning {
-            flick: no_flick(),
-            ..PopTuning::default()
-        };
+        use serde::de::value::{Error, MapDeserializer};
+
+        // A recorded tuning from before flicks. Rails recognise it by the zero threshold.
+        let fields = MapDeserializer::<_, Error>::new([("push", 0.3)].into_iter());
+        let old = PopTuning::deserialize(fields).unwrap();
+        assert_eq!(old.flick[0], 0.0);
         let let_go = |i| if i < 400 { -1.0 } else { 0.0 };
         assert!(run_with(&old, let_go, |_| true) > 0.9);
         assert_eq!(run_with(&old, let_go, |i| i < 390), 0.0);
+        let hold = |i| if i < 400 { -1.0 } else { -old.stick[1] };
+        assert_eq!(run_with(&old, hold, |_| true), 0.0);
     }
 }
