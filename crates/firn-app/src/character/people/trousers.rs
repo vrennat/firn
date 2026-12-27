@@ -150,9 +150,9 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     vec![(Slot::Trousers, shell.fit(form.up(0.145), form.up(0.985)))]
 }
 
-/// Whether a bib is worn over the jacket.
-pub fn bib_over(look: &Look) -> bool {
-    look.part(Part::Trousers).style == BIB && look.part(Part::Jacket).style == coat::FLEECE
+/// Whether these trousers are a bib that is worn over this jacket.
+pub fn bib_over(trousers: u8, jacket: u8) -> bool {
+    trousers == BIB && jacket == coat::FLEECE
 }
 
 /// The outside of the coat, or of the bib where that lies over it.
@@ -168,7 +168,7 @@ pub fn outside<'a>(w: &'a Wearer) -> impl Fn(Vec3) -> f32 + 'a {
 }
 
 pub fn bibbed(w: &Wearer) -> bool {
-    w.style(Part::Trousers) == BIB && w.style(Part::Jacket) == coat::FLEECE
+    bib_over(w.style(Part::Trousers), w.style(Part::Jacket))
 }
 
 /// How far the bib lies over the fleece, m. Its edge is held down to it.

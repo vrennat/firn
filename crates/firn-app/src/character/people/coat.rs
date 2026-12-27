@@ -1276,10 +1276,11 @@ pub struct Held {
 pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
     look: &Look,
 ) -> Option<([[Held; COLUMNS]; ROWS], [f32; 2])> {
-    if trousers::bib_over(look) {
+    let jacket = look.part(Part::Jacket).style;
+    if trousers::bib_over(look.part(Part::Trousers).style, jacket) {
         return None;
     }
-    let cut = cut(look.part(Part::Jacket).style);
+    let cut = cut(jacket);
     let ends = [1.10, cut.hem[0] - 0.008];
     let form = Form::new(look.body);
     let worn_pack = look.part(Part::Pack).style != 0;

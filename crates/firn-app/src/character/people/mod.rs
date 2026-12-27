@@ -9,7 +9,8 @@
 //!
 //! Every [`Part`] of the wardrobe has a [`Kind`] in a module of its own: the
 //! list of its styles, the functions that make its pieces, and its paint. A new
-//! jacket is a new cut in `coat.rs` and nothing else.
+//! jacket is a new cut in `coat.rs` and a fabric of the same name in
+//! `data/cloth.ron`. Saved looks number the styles, so a new one goes at the end.
 //!
 //! All pieces are made for a skier of 1.80 m and brought to size at the end, so
 //! they fit every body.

@@ -43,7 +43,7 @@ const GRAVITY: f32 = 9.81;
 const PRESS: f32 = 0.002;
 
 /// How one kind of cloth moves. What the numbers mean is in `data/cloth.ron`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 struct Fabric {
     loose: f32,
     weight: f32,
@@ -191,12 +191,13 @@ struct Last {
 impl Cloth {
     pub fn new(look: &Look) -> Self {
         let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
-        let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
+        let of =
+            |all: &BTreeMap<String, Fabric>, part| *all.get(name(part)).unwrap_or(&all["Shell"]);
         let (skirt, span) = people::skirt(look).unzip();
         Self {
             fabrics: [
-                of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
-                of(&FABRICS.trousers, Part::Trousers).unwrap_or_default(),
+                of(&FABRICS.jackets, Part::Jacket),
+                of(&FABRICS.trousers, Part::Trousers),
             ],
             span: span.unwrap_or([1., 0.99]),
             skirt,
