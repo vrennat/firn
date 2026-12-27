@@ -159,6 +159,10 @@ pub struct Rail {
     behind: [f64; 2],
 }
 
+/// How much sooner than in a free fall the skis are down behind a rail, s, as measured with
+/// robots on 125 of them.
+const REACH: f64 = 0.03;
+
 /// A heap of snow with a straight way up it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lip {
@@ -361,11 +365,13 @@ impl Rail {
         0.5 * self.plan.width
     }
 
-    /// Seconds from its end down to the snow for skis that slide off it at `speed`.
-    pub(super) fn fall(&self, speed: f64) -> f64 {
+    /// Seconds from its end down to the snow for skis that slide off it at `speed` while the
+    /// body rises off it at `up`. The legs reach for the snow and are there a little sooner.
+    pub(super) fn fall(&self, speed: f64, up: f64) -> f64 {
         let [high, steeper] = self.behind;
-        let rise = steeper * speed;
-        fmax(rise + sqrt(fmax(rise * rise + 2.0 * G * high, 0.0)), 0.0) / G
+        let rise = steeper * speed + up;
+        let free = (rise + sqrt(fmax(rise * rise + 2.0 * G * high, 0.0))) / G;
+        fmax(free - REACH, 0.0)
     }
 
     pub fn matter(&self) -> Matter {

@@ -340,7 +340,7 @@ impl Grind {
         if self.mode == Mode::Free && self.weight == 0.0 {
             return *input;
         }
-        self.turn_skis(&rails[self.rail], dt);
+        self.turn_skis(s, &rails[self.rail], dt);
         self.half = match self.mode {
             Mode::On | Mode::Aim => self.half_stance(&rails[self.rail]),
             // Feet a little apart for the landing.
@@ -869,13 +869,18 @@ impl Grind {
     }
 
     /// Turns the skis, and straightens them before the end and on the way down beside it.
-    fn turn_skis(&mut self, rail: &Rail, dt: f64) {
+    fn turn_skis(&mut self, s: &Skier, rail: &Rail, dt: f64) {
         let t = &self.tune;
         let mut until = f64::INFINITY;
         if self.mode == Mode::On {
             let speed = fmax(self.speed, 1.0);
             let left = (rail.length() - self.s) / speed;
-            until = left + rail.fall(speed);
+            // Skis that hop past straight leave the end on the way up or down. That makes
+            // up to a third of the time to the snow.
+            let falls = if self.loose > 0.0 { G * left } else { 0.0 };
+            let rise = s.velocity().dot(self.frame.up) - falls;
+            let soon = clamp(1.0 - left / self.tune.foresees, 0.0, 1.0);
+            until = left + rail.fall(speed, rise * soon);
             if self.hop.is_some_and(|h| h.side != 0.0) {
                 self.turning.unwind(t, f64::INFINITY);
             } else if left < t.unwind || self.turning.late(t, until) {
