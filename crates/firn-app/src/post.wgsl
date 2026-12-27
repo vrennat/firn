@@ -279,7 +279,7 @@ fn along(sum: ptr<function, vec4f>, c: vec4f, off: vec2f, dir: vec2f, long: vec2
     let sharp = sum.rgb / sum.w;
     let lo = min(min(f.rgb, g.rgb), min(j.rgb, k.rgb));
     let up = max(max(f.rgb, g.rgb), max(j.rgb, k.rgb));
-    let amount = 2. * cfg.picture.y * saturate(1. - 1.5 * soft.a);
+    let amount = cfg.picture.y * (3.6 - 1.8 * soft.a);
     let crisp = clamp(sharp + (sharp - soft.rgb) * amount, lo, up);
     let mixed = mix(crisp, soft.rgb, saturate(3. * soft.a - 2.));
     return shown(mixed * mixed, q.p.xy);
