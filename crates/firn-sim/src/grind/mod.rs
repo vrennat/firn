@@ -752,7 +752,7 @@ impl Grind {
             let turns = if self.loose > 0.02 {
                 1.0
             } else {
-                smoothstep(2.0, 6.0, fabs(self.turning.rate))
+                self.turning.spins()
             };
             self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0) * turns);
         }
