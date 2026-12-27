@@ -644,8 +644,13 @@ impl Controller {
         };
         let meant = smoothstep(t.keen[0], t.keen[1], fabs(self.turn));
         let settled = smoothstep(start, end, self.rest[1]) * meant;
-        // The thumb need not lie still for this one.
-        self.even = if upset { 0.0 } else { self.even + dt };
+        // The thumb need not lie still for this one. Backward the balance stays quick:
+        // the gentle one made more falls there, at 25 m/s in cold powder most of all.
+        self.even = if upset || direction < 0.0 {
+            0.0
+        } else {
+            self.even + dt
+        };
         let even = smoothstep(0.1, 0.4, self.even) * meant;
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
