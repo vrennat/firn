@@ -181,6 +181,8 @@ pub struct Grind {
     /// Push of the rail on each ski, N, and where it is along the rail.
     pub load: [f64; 2],
     spot: [f64; 2],
+    /// No part of the ski is over the top.
+    beside: [bool; 2],
     at: DVec3,
     /// The way the skier's stance is laid out.
     frame: Frame,

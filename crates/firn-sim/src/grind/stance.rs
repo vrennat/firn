@@ -166,11 +166,11 @@ impl Grind {
         let bend = (t.bend).map(|b| b * fmax(1.0 - t.erect * heels, 0.0) * (1.0 - spins));
 
         // The feet keep their distance and stay level with each other. One that hangs beside
-        // a wide top comes up over its edge.
-        let hangs = if self.mode == Mode::On {
-            t.over * (weight[1] - weight[0])
-        } else {
-            0.0
+        // the top comes up over its edge, or it could not turn onto it.
+        let hangs = match self.beside {
+            [true, false] if self.mode == Mode::On => t.over,
+            [false, true] if self.mode == Mode::On => -t.over,
+            _ => 0.0,
         };
         let apart = ankle[0] - ankle[1] - ski_left * (2.0 * half) - f.up * hangs;
         let turning = (ahead * -self.turning.rate) * (2.0 * half);

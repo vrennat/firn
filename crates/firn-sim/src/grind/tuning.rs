@@ -33,7 +33,7 @@ pub struct GrindTuning {
     pub close: f64,
     /// Share of the weight a foot with nothing under it may still take.
     pub lame: f64,
-    /// How far such a foot is lifted over the other, m.
+    /// How far a foot beside the top is lifted over the other, m.
     pub over: f64,
     /// The legs in the air over a rail: like `up`.
     pub reaching: [f64; 2],
