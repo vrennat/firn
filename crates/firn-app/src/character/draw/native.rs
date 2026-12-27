@@ -97,6 +97,9 @@ impl Drop for Worker {
         state.closed = true;
         state.wanted = None;
         changed.notify_one();
+        drop(state);
+        // Leave the worker to finish the piece in hand without delaying exit.
+        drop(self.thread.take());
     }
 }
 
@@ -120,17 +123,10 @@ fn live_outfits() {
     let eye = DVec3::Z * 5.;
     for (round, n) in [3, 1, 2, 3, 2, 3, 1, 3].into_iter().enumerate() {
         if round == 5 {
-            skiers
-                .worker
-                .shared
-                .as_ref()
-                .unwrap()
-                .0
-                .lock()
-                .unwrap()
-                .fail = true;
+            let shared = skiers.worker.shared.as_ref().unwrap();
+            shared.0.lock().unwrap().fail = true;
         }
-        let mut wants = before.map(|_| Look::default());
+        let mut wants = [Look::default(); 3];
         before[n..].fill(None);
         let start = Instant::now();
         for frame in 0.. {

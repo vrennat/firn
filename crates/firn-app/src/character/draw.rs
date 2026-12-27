@@ -9,7 +9,7 @@ use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
 use firn_sim::ski::SkiPreset;
-use glam::{DVec3, Mat4, Quat, Vec4};
+use glam::{DVec3, Mat4, Quat, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
@@ -53,6 +53,38 @@ pub fn dual_quat(m: Mat4) -> [Vec4; 2] {
     let t = m.w_axis.truncate();
     let dual = Quat::from_xyzw(t.x, t.y, t.z, 0.) * q * 0.5;
     [Vec4::from(q), Vec4::from(dual)]
+}
+
+/// A pose as the graphics card gets it.
+#[cfg(test)]
+pub(crate) struct Rig(Vec<[Vec4; 2]>);
+
+#[cfg(test)]
+impl Rig {
+    pub(crate) fn new(pose: &SkinPose) -> Self {
+        Self(pose.bones.iter().copied().map(dual_quat).collect())
+    }
+
+    /// The same blend of dual quaternions as in `skier.wgsl`.
+    pub fn moved(&self, joints: [u8; 4], weights: [u8; 4], p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+        let first = self.0[usize::from(joints[0])][0];
+        let (mut real, mut dual) = (Vec4::ZERO, Vec4::ZERO);
+        for (j, w) in joints.into_iter().zip(weights) {
+            if w == 0 {
+                continue;
+            }
+            let [q, d] = self.0[usize::from(j)];
+            let w = f32::from(w) / 255. * if q.dot(first) < 0. { -1. } else { 1. };
+            real += q * w;
+            dual += d * w;
+        }
+        let size = real.length();
+        let (real, dual) = (real / size, dual / size);
+        let dual = dual - real * real.dot(dual);
+        let q = Quat::from_vec4(real);
+        let shift = (Quat::from_vec4(dual) * q.conjugate()).xyz() * 2.;
+        (q * p + shift, q * n)
+    }
 }
 
 struct Mesh {
@@ -242,7 +274,7 @@ impl Skiers {
         g: &Gpu,
         eye: DVec3,
         vp: Mat4,
-        sun: glam::Vec3,
+        sun: Vec3,
         shown: impl IntoIterator<Item = &'a Shown>,
     ) {
         // Left, right, bottom and top of the view.
@@ -295,7 +327,8 @@ impl Skiers {
             let shape = Shape::new(&skier.look, skier.skis);
             let same = place.made.is_some_and(|(s, _)| s == shape);
             let mut ready = place.ready.take().filter(|(order, _)| order.shape == shape);
-            if ready.is_none() && !(same && place.meshes[level].is_some()) && !ordered {
+            let fits = same && place.meshes[level].is_some();
+            if !fits && !ordered && ready.is_none() {
                 let order = Order { shape, detail };
                 ready = self.worker.request(g, Some(order)).map(|m| (order, m));
                 ordered = ready.is_none();

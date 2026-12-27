@@ -110,18 +110,23 @@ mod tests {
             for (i, preset) in presets().iter().enumerate() {
                 let turn = i as f64 * 0.7;
                 let mut shown = model.show(Fitting::default(), &preset.look, 1. / 60., at, turn);
+                let ski = SkiShape::preset(skis);
+                let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], preset.look.body);
+                let place = |s: &Shown, b| {
+                    skeleton.world_bone_position(b, s.pose.origin, &s.pose.bones) - at
+                };
+                let first = place(&shown, Bone::Head);
                 for _ in 0..30 {
                     shown = model.show(Fitting::default(), &preset.look, 1. / 60., at, turn);
                 }
-                let ski = SkiShape::preset(skis);
-                let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], preset.look.body);
-                let place =
-                    |b| skeleton.world_bone_position(b, shown.pose.origin, &shown.pose.bones) - at;
-                let head = place(Bone::Head);
+                let head = place(&shown, Bone::Head);
+                if i == 0 {
+                    assert!((head.y - first.y).abs() < 0.005, "{first} to {head}");
+                }
                 assert!(head.x.hypot(head.z) < 0.35, "{head}");
                 assert!((1.2..2.0).contains(&head.y), "{head}");
                 for boot in [Bone::BootL, Bone::BootR] {
-                    let p = place(boot);
+                    let p = place(&shown, boot);
                     assert!((0.05..0.25).contains(&p.y) && p.x.hypot(p.z) < 0.5, "{p}");
                 }
                 if preset.look.part(Part::Poles).style == RACE_POLE {

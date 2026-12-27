@@ -247,6 +247,7 @@ impl Animator {
         let before = std::mem::replace(&mut self.look, look);
         let resized = before.body != look.body;
         if resized {
+            self.initialized = false;
             self.hair = Hair::default();
         }
         if resized || self.skis != skis {
@@ -763,6 +764,11 @@ impl Animator {
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
         let lag_w = self.tuning.torso_lag_omega.max(2.0);
+        if self.spine.is_none() && speed == 0. {
+            // A skier already at rest has no bump to absorb.
+            self.torso_y_lag = DampedSpring1::new(lag_target_y);
+            self.head_y_lag = self.torso_y_lag;
+        }
         self.torso_y_lag.step(lag_target_y, lag_w, 1.04, dt);
         self.head_y_lag
             .step(self.torso_y_lag.pos, lag_w * 0.85, 1.05, dt);

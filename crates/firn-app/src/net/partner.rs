@@ -488,10 +488,9 @@ mod tests {
     use super::*;
     use crate::{
         character::{
-            draw::dual_quat,
+            draw::Rig,
             people::{self, Closet, Detail},
         },
-        mesh::SkinMesh,
         net::wire::{Knocks, Message},
     };
     use firn_sim::{math::Pcg32, test_hill::TestHill};
@@ -538,7 +537,9 @@ mod tests {
         let hill = TestHill::default();
         let mut rng = Pcg32::new(2, 6);
         let (mut some, mut none, mut hidden) = (0, 0, 0);
-        let meshes = [Detail::Middle, Detail::Far].map(|d| mesh(&Look::default(), d));
+        let mut closet = Closet::default();
+        let meshes = [Detail::Middle, Detail::Far]
+            .map(|d| people::build(&Look::default(), SkiPreset::Carver, d, &mut closet));
         for round in 0..400 {
             let mut any = |far: f64| {
                 let mut one = || rng.range(-1., 1.);
@@ -588,7 +589,15 @@ mod tests {
             };
             some += 1;
             let mesh = &meshes[round % 2];
-            let at = skinned(mesh, &shown.pose);
+            let rig = Rig::new(&shown.pose);
+            let at: Vec<_> = mesh
+                .vertices
+                .iter()
+                .map(|v| {
+                    let (p, _) = rig.moved(v.joints, v.weights, v.position.into(), glam::Vec3::Y);
+                    shown.pose.origin + p.as_dvec3()
+                })
+                .collect();
             for face in mesh.indices.chunks(3) {
                 let p = [0, 1, 2].map(|i| at[face[i] as usize]);
                 let edges = [[p[0], p[1]], [p[1], p[2]], [p[2], p[0]]];
@@ -603,29 +612,5 @@ mod tests {
             some > 40 && none > 40 && hidden > 20,
             "{some} {none} {hidden}"
         );
-    }
-
-    fn mesh(look: &Look, detail: Detail) -> SkinMesh {
-        people::build(look, SkiPreset::Carver, detail, &mut Closet::default())
-    }
-
-    /// Every corner of a mesh, moved as in skier.wgsl.
-    fn skinned(mesh: &SkinMesh, pose: &crate::mesh::SkinPose) -> Vec<DVec3> {
-        use glam::{Quat, Vec3, Vec4Swizzles};
-        let bones: Vec<_> = pose.bones.iter().map(|&m| dual_quat(m)).collect();
-        let corner = |v: &crate::mesh::SkinVertex| {
-            let first = bones[usize::from(v.joints[0])][0];
-            let mut sum = [glam::Vec4::ZERO; 2];
-            for (&j, w) in v.joints.iter().zip(v.weights) {
-                let [q, d] = bones[usize::from(j)];
-                let w = f32::from(w) / 255. * if q.dot(first) < 0. { -1. } else { 1. };
-                sum = [sum[0] + q * w, sum[1] + d * w];
-            }
-            let [q, d] = sum.map(|v| v / sum[0].length());
-            let by = 2. * (q.w * d.xyz() - d.w * q.xyz() + q.xyz().cross(d.xyz()));
-            let at = Quat::from_vec4(q) * Vec3::from(v.position) + by;
-            pose.origin + at.as_dvec3()
-        };
-        mesh.vertices.iter().map(corner).collect()
     }
 }

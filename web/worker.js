@@ -26,7 +26,7 @@ async function fit(msg) {
             return;
           }
         } while (performance.now() < until);
-        await new Promise(requestAnimationFrame);
+        await new Promise(resolve => setTimeout(resolve, 0));
       }
     } finally {
       outfit.free();
