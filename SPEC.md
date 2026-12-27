@@ -575,7 +575,7 @@ option only for now". Scheme B was built and removed.
 | D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it, to the side the left stick is held to. In the air: a safety grab (8.5) |
-| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down or on curved walls. In the air: a mute or a tail grab |
+| Right stick sideways | Throw the weight there. By itself it makes a gentle turn. Into a turn it digs in deeper and turns about a quarter to a third tighter than the left stick alone, the other way it opens the turn. The hips and the chest go with it. Not while slowing down or on curved walls, and it does nothing on rails. In the air: a mute or a tail grab |
 | Right stick up | Stand tall. In the air: a truck driver grab |
 | A (cross on a DualSense) | Go, as with the whole right trigger. After a fall: get up |
 | X (hold) | Restart at pin. A tap is enough after a fall |
@@ -610,19 +610,20 @@ still allows a stop, a turn and another jump. Pipes, rail slides and landing
 recovery keep control until they finish.
 
 **On rails and boxes** the same keys do what a skier would there (Playtest, 2026-12-24:
-"jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments
-the skier is eased sideways over it, and balance takes care of itself. The left stick
-turns the skis as in the air (Playtest, 2026-12-26: "you should be able to rotate fully
-during a grind"): a tap goes one stance on, a held stick turns on at an even rate
-without an end stop, and let go it runs out into the next stance. While the stick is
-held a turn goes on over the end. A crouch flicked up is the only way off before that
-(Playtest, 2026-12-26, of stepping off with the right stick: "feels kinda janky"): to the
-side the left stick is held to, straight up and back onto the rail without it, and
-straight on where the jump would end past the rail. The left trigger slows. A stick held
-since before the rail lays the skis across and turns them on only after 0.3 s. Thin rails
-turn the skis across by themselves. Help acts only across the way ahead, so a rail never
-adds speed. Legs that touch the side of a rail are pushed off; only a hard hit (6 m/s) is
-a fall. Nothing is scored. `docs/rails.md` has the numbers.
+"jumps and grinds and half pipes"). Skiing up to one is enough: in the last moments the
+skier is eased sideways over it, and balance takes care of itself. The left stick turns
+the skis as in the air (Playtest, 2026-12-26: "you should be able to rotate fully during a
+grind"): a tap goes one stance on, a held stick turns on at an even rate without an end
+stop, and let go it runs out into the next stance. While the stick is held a turn goes
+on over the end and comes down about in line. A crouch flicked up is the only way off
+before that (Playtest, 2026-12-26, of stepping off with the right stick: "feels kinda
+janky"): to the side the left stick is held to, straight up and back onto the rail
+without it, and straight on where the jump would end past the rail. The left trigger
+slows. A stick held since before the rail, on the snow or in the air, lays the skis
+across and turns them on only after 0.3 s on it. Thin rails turn the skis across by
+themselves. Help acts only across the way ahead, so a rail never adds speed. Legs that
+touch the side of a rail are pushed off; only a hard hit (6 m/s) is a fall. Nothing is
+scored. `docs/rails.md` has the numbers.
 
 ### 8.4 Balance controller and steadying hand
 

@@ -16,7 +16,7 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Tap left stick or A / D | One stance on to that side: a quarter turn on a wide top, half a turn on a thin one. Every further tap adds one, a tap the other way takes one back |
 | Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
 | Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail |
-| Hold it from the lip, without one | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.3 s on the rail |
+| Hold it from before the rail, without one | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.3 s on the rail. It makes no difference whether they come down on the rail or slide onto it straight from the snow |
 | Release Space or flick the right stick from down to up | Pop straight up, and back onto the rail if there is any left below. Load longer for a higher pop. The window runs from contact to 0.08 s after the end |
 | The same with the left stick or A / D held to a side | Pop off to that side, and a spin goes on. Near the end the jump goes straight on and only the spin goes along |
 | Slow down (S, Shift, left trigger) | Slow down |
@@ -32,13 +32,23 @@ that swing past straight on a thin rail have nothing to push off from, so a pop 
 then waits until they are across again. A skier who has nearly stopped on a rail steps
 down by themselves.
 
-A stick that is still held at the end of the rail takes the turn on into the air, where
-it counts as a spin. Let go there, and it runs out into line for the snow, onward if there
-is time for that. Held all the way down, the skis may land across. Without the stick a
-turn runs out into line, and a finished stance lines up before the end with the nearer of
-forward and backward, from straight across with the way it last stood. A stick
-that comes over only in the last 0.16 s (`unwind`) turns nothing: it may already steer for
-the snow. After a 180 or a 540 the skier rides away in switch.
+A stick that is still held at the end of the rail takes the turn on into the air. Over the
+last turn before the snow behind the rail it goes up to a third slower or a quarter
+quicker (`rounds`), so that the skis come down about in line. Let go on the way, it runs
+out into line for the snow, onward if there is time for that, and a new push of the stick
+turns on from there. Without the stick a turn runs out into line, and a finished stance
+lines up before the end with the nearer of forward and backward, from straight across with
+the way it last stood. A stick that comes over only in the last 0.16 s (`unwind`) turns
+nothing: it may already steer for the snow. After a 180 or a 540 the skier rides away in
+switch.
+
+A spin off a rail is called after what was turned in the air, not on the rail: every half
+turn of which they did at least two thirds. A 270 out is a 180 by that.
+
+Skis that are light in a turn or a hop cannot push off from a rail that bends away under
+them. As much of that push as they lack is made up for, to the side only, so a held spin
+gets round the bends of the S-rail about as well as a skier who does nothing. Too fast for
+the bend, both slide off it.
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed
@@ -86,12 +96,15 @@ cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
 ```
 
 The first sends 51 robots at every rail with different speeds, offsets, angles and
-keys. The second tries every way to turn and to pop on every rail, forward and in switch
-and to both sides, with thumbs up to 0.1 s apart, one line each. The third is a third of
+keys. The second tries every way to turn, to pop and to steer onto a rail on every rail,
+forward and in switch and to both sides, with thumbs up to 0.1 s apart, one line each.
+Both ride the park, `PLACE=firn,paperwood` rides other places and `PLACE=all` every one
+that has rails. Outside the parks many rails have no jump before them: ride those too. The third is a third of
 the first as a test. The picture
 shows one try from the player's camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop
 to the side, 4 hold, 5 pop a spin off to the side, 6 two taps, 7 spin in, 8 hold for
 0.6 s, 9 pop a spin out over the end). `SIDE=-1` is the same to the left, `SWITCH=1` comes
 in backward and `HOLD=0.4` holds that long. `OVER=-0.1,0.2` pops with the stick over from
 0.1 s before the flick to 0.2 s after it, `LOAD=0.06` after so short a crouch, and
-`LATE=1` in the last metre.
+`LATE=1` in the last metre. `STEER=0.2,0.1` steers from 0.2 s before the rail until 0.1 s
+on it, `FAR=0.55` with the stick that far over.
