@@ -6,6 +6,7 @@
 //! `COLUMNS=5` puts so many pictures side by side.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::camera::View;
+use crate::character::Animator;
 use crate::character::look::{Body, DYES, Dye, Look, Part, Pattern, presets};
 use firn_sim::{
     math::Pose,
@@ -483,8 +484,15 @@ pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
 }
 
 /// With `CROWD=15` in the environment, so many other skiers beside and before
-/// the player's own, as far away as in a race. `FADE=0.5` makes them half there.
-pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain, s: &Snapshot) {
+/// the player's own, as far away as in a race. `FADE=0.5` makes them half there. `them` is
+/// empty at first and keeps them from frame to frame: to dress takes a millisecond.
+pub(super) fn crowd(
+    them: &mut Vec<Animator>,
+    renderer: &mut Renderer,
+    view: View,
+    hill: &dyn Terrain,
+    s: &Snapshot,
+) {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<f64>().ok());
     let Some(count) = number("CROWD") else {
         return;
@@ -493,13 +501,16 @@ pub(super) fn crowd(renderer: &mut Renderer, view: View, hill: &dyn Terrain, s: 
     let ahead = (view.direction * DVec3::new(1., 0., 1.)).normalize_or(DVec3::Z);
     let left = DVec3::Y.cross(ahead);
     let fade = number("FADE").unwrap_or(1.) as f32;
-    renderer.others = (0..count as usize)
-        .map(|i| {
+    for i in them.len()..count as usize {
+        let mut animator = Animator::new(&Default::default());
+        animator.requested = Look::random(i as u64 + 3);
+        them.push(animator);
+    }
+    renderer.others = (them.iter_mut().enumerate())
+        .map(|(i, animator)| {
             let (row, seat) = (i / 5, i % 5);
             let far = [2.2, 9., 24.][row.min(2)] + 1.3 * (seat % 2) as f64;
             let side = (seat as f64 - 2.) * (1.5 + far * 0.13);
-            let mut animator = crate::character::Animator::new(&Default::default());
-            animator.requested = Look::random(i as u64 + 3);
             let pose = animator.update(
                 s,
                 &crate::character::AnimView {
@@ -553,7 +564,13 @@ pub(super) fn run(
                 Some(view) => view,
                 None => scene.view(name)?,
             };
-            crowd(&mut renderer, view, &*scene.ride.hill, &scene.snapshot);
+            crowd(
+                &mut Vec::new(),
+                &mut renderer,
+                view,
+                &*scene.ride.hill,
+                &scene.snapshot,
+            );
             // Let light and shadows settle.
             for _ in 0..2 {
                 renderer.camera_cut();
