@@ -176,7 +176,11 @@ struct Studio<'a> {
 }
 
 impl<'a> Studio<'a> {
-    fn new(gpu: &'a Gpu, [width, height]: [u32; 2]) -> Self {
+    fn new(gpu: &'a Gpu, [width, height]: [u32; 2]) -> Result<Self, String> {
+        let most = gpu.device.limits().max_texture_dimension_2d;
+        if width.min(height) == 0 || width.max(height) > most {
+            return Err(format!("no picture has {width} x {height} pixels"));
+        }
         let texture = gpu.device.create_texture(&TextureDescriptor {
             label: None,
             size: Extent3d {
@@ -191,7 +195,7 @@ impl<'a> Studio<'a> {
             sample_count: 1,
             view_formats: &[],
         });
-        Self { gpu, texture }
+        Ok(Self { gpu, texture })
     }
 
     fn take(&self, renderer: &mut Renderer, ride: &mut Ride, s: &Snapshot, view: View) -> Vec<u8> {
@@ -288,12 +292,7 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     }
     let high = number("HIGH", 1000);
     let cell = [high * 4 / 5, high];
-    // The widest picture is five of them side by side.
-    let most = gpu.device.limits().max_texture_dimension_2d as usize / 4;
-    if !(2..=most).contains(&high) {
-        return Err(format!("HIGH={high} is not between 2 and {most}"));
-    }
-    let studio = Studio::new(gpu, cell.map(|n| n as u32));
+    let studio = Studio::new(gpu, cell.map(|n| n as u32))?;
     if let Ok(names) = std::env::var("LOOKS") {
         return looks(&studio, renderer, &names, cell, out);
     }
@@ -359,7 +358,7 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
                 builds.push(renderer.own());
             }
             renderer.wear(&man());
-            let studio = Studio::new(gpu, [cell[0] as u32 * 5, cell[1] as u32]);
+            let studio = Studio::new(gpu, [cell[0] as u32 * 5, cell[1] as u32])?;
             let gap = if count == 12 { 1.9 } else { 1.55 };
             let row = count.min(6);
             renderer.others = (0..count)
@@ -492,7 +491,7 @@ fn times(gpu: &Gpu, mut renderer: Renderer) -> Result<(), String> {
             );
         }
     }
-    let studio = Studio::new(gpu, [1600, 1000]);
+    let studio = Studio::new(gpu, [1600, 1000])?;
     let target = studio.texture.create_view(&Default::default());
     renderer.wear(&man());
     let Scene {
