@@ -6,6 +6,9 @@
 //! must. Only when the smallest one is still too much, and frames would come now after
 //! one refresh and now after two, does [`Pace`] fall back to an even lower rate, and it
 //! soon tries the full one again.
+//!
+//! The screen of a MacBook can fall to half its rate by itself and stay there for as long as
+//! the game waits for it. Then the game goes by its own clock for a moment, see [`Pace::now`].
 
 use crate::settings::{FrameRate, Settings as RenderSettings};
 
@@ -122,6 +125,17 @@ pub struct Pace {
     tick: f64,
     /// Time from the start of a frame until its picture is done, evened out, s.
     work: f64,
+    /// Whether the screen is one that can get stuck at a lower rate.
+    pub sticky: bool,
+    /// Frames in a row for which the screen kept a game waiting that was done in time.
+    held: u32,
+    /// Seconds left for which the game does not wait for the screen, how many it gets the
+    /// next time, and how many it has waited for it since.
+    loose: f64,
+    apart: f64,
+    together: f64,
+    /// Time from frame to frame meanwhile, evened out, s.
+    usual: f64,
     goal: Option<Goal>,
 }
 
@@ -134,8 +148,17 @@ const SETTLE: f64 = 0.6;
 /// the way, such as the volume display of macOS, is often gone after two seconds. A try
 /// that fails costs a second of uneven frames and a smaller picture.
 const TRY_AGAIN: [f64; 2] = [0.5, 60.0];
+/// The most where a try need not wait for the screen: half a second of even frames.
+const TRY_SOON: f64 = 10.0;
 /// A frame that stands for longer than this is too slow to ski by, s.
 const SLOWEST: f64 = 1.0 / 54.0;
+/// So many late frames in a row are more than a hitch: in the player's logs of 2026-12-27 it was one
+/// of 150 hitches that had three.
+const HELD: u32 = 3;
+/// Seconds without waiting for the screen: at first, and at most, should it get stuck again
+/// within [`HOLDS`] seconds. A chip that ran slower needs about 0.3 to get up to speed.
+const APART: [f64; 2] = [0.5, 60.0];
+const HOLDS: f64 = 10.0;
 
 impl Default for Pace {
     fn default() -> Self {
@@ -149,12 +172,30 @@ impl Default for Pace {
             due: 0.0,
             tick: 0.0,
             work: 0.0,
+            sticky: false,
+            held: 0,
+            loose: 0.0,
+            apart: APART[0],
+            together: HOLDS,
+            usual: 0.0,
             goal: None,
         }
     }
 }
 
 impl Pace {
+    /// The goal for the next picture, which does not always wait for the screen: at times the
+    /// screen of a MacBook holds one picture back and from then on shows each for two
+    /// refreshes. A game that waits for it has half as much to do, so the processor and the chip
+    /// slow down, and then it cannot be quick enough to get out of that. Without waiting it is
+    /// out of it within a few frames.
+    pub fn now(&self, goal: Goal) -> Goal {
+        Goal {
+            sync: goal.sync && self.loose <= 0.0,
+            ..goal
+        }
+    }
+
     /// Time from one frame to the next, s.
     pub fn room(&self, goal: Goal) -> f64 {
         goal.period() + f64::from(self.behind) * goal.refresh
@@ -168,10 +209,11 @@ impl Pace {
                 due: self.due,
                 tick: self.tick,
                 work: self.work,
+                sticky: self.sticky,
                 ..Self::default()
             };
         }
-        if goal.sync && frame.waited > 0.0003 {
+        if self.now(goal).sync && frame.waited > 0.0003 {
             self.tick = now;
         }
         let dt = frame.dt;
@@ -182,7 +224,21 @@ impl Pace {
         let room = self.room(goal);
         let late = f64::from(dt > room + 0.5 * goal.refresh);
         self.since += dt;
-        if budget.since < 0.2 || budget.fading || budget.searching {
+        let lighter = budget.since < 0.2 || budget.fading || budget.searching;
+        if self.loose > 0.0 {
+            self.alone(dt, room, lighter, budget);
+            return;
+        }
+        self.together += dt;
+        // Neither a slow processor nor a slow chip gets faster by not waiting.
+        let in_time = budget.ms.is_none_or(|ms| f64::from(ms) < 1e3 * room);
+        let held = self.behind == 0 && late > 0.0 && frame.held_up(room) && in_time;
+        self.held = if held { self.held + 1 } else { 0 };
+        if self.held >= HELD && self.sticks(goal) {
+            self.let_go(dt);
+            return;
+        }
+        if lighter {
             // The picture just got lighter. How late it was before says nothing now.
             self.late = 0.0;
         } else if self.since > SETTLE {
@@ -197,6 +253,9 @@ impl Pace {
             let lighter = budget.load < 0.9 * self.load;
             if self.since > self.patience * if lighter { 0.02 } else { 1.0 } {
                 self.step(self.behind - 1);
+                if self.sticks(goal) {
+                    self.let_go(dt);
+                }
                 return;
             }
         } else if self.since > 10.0 {
@@ -204,12 +263,54 @@ impl Pace {
         }
         let slower = room + goal.refresh < SLOWEST;
         if goal.sync && slower && self.late > TOO_MANY {
-            // It did not last: wait longer before the next try.
-            if self.since < 6.0 {
-                self.patience = (self.patience * 2.0).min(TRY_AGAIN[1]);
-            }
-            self.fell = budget.load;
-            self.step(self.behind + 1);
+            self.fall(budget);
+        }
+    }
+
+    /// Takes the next lower rate, as the chip or the processor is too slow for this one.
+    fn fall(&mut self, budget: &Budget) {
+        // It did not last: wait longer before the next try.
+        if self.since < 6.0 {
+            let most = if self.sticky { TRY_SOON } else { TRY_AGAIN[1] };
+            self.patience = (self.patience * 2.0).min(most);
+        }
+        self.fell = budget.load;
+        self.step(self.behind + 1);
+    }
+
+    /// Whether the screen can be the one that is slow, and there is a rate below this one.
+    fn sticks(&self, goal: Goal) -> bool {
+        self.sticky && goal.sync && self.room(goal) + goal.refresh < SLOWEST
+    }
+
+    /// Stops waiting for the screen for a moment. If that did not help for long the last time,
+    /// it takes longer.
+    fn let_go(&mut self, dt: f64) {
+        self.apart = if self.together < HOLDS {
+            (self.apart * 2.0).min(APART[1])
+        } else {
+            APART[0]
+        };
+        (self.loose, self.usual, self.held) = (self.apart, dt, 0);
+    }
+
+    /// Takes a frame that did not wait for the screen.
+    fn alone(&mut self, dt: f64, room: f64, lighter: bool, budget: &Budget) {
+        self.loose -= dt;
+        // One hitch does not make it slow.
+        let dt = dt.min(1.25 * room);
+        self.usual += (dt - self.usual) * (dt / 0.1);
+        if self.loose > 0.0 {
+            return;
+        }
+        if self.usual < 1.06 * room {
+            // In step again.
+            (self.late, self.together) = (0.0, 0.0);
+        } else if lighter || dt < 1.06 * room {
+            // First see what a smaller picture brings, or whether it is over just now.
+            self.loose = 0.2;
+        } else {
+            self.fall(budget);
         }
     }
 
@@ -223,7 +324,8 @@ impl Pace {
     /// the chip will work on for `work` seconds.
     pub fn wait(&mut self, now: f64, goal: Goal, work: f64) -> f64 {
         self.work += (work - self.work) * 0.1;
-        let free = goal.limit == FrameRate::Unlimited || goal.sync;
+        let synced = self.now(goal).sync;
+        let free = synced || goal.limit == FrameRate::Unlimited && !goal.sync;
         let room = self.room(goal);
         if free && room < 1.5 * goal.refresh {
             // The screen, or nothing, sets the pace.
@@ -231,7 +333,7 @@ impl Pace {
             return 0.0;
         }
         self.due += room;
-        if !goal.sync {
+        if !synced {
             self.due = self.due.clamp(now, now + room);
             return self.due - now;
         }
@@ -251,6 +353,7 @@ impl Pace {
 /// How the last frames went, for the frame counter and the run log.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
+    /// With what it does about the screen just now, see [`Pace::now`].
     pub goal: Goal,
     /// Time since the frame before, and what the processor and the graphics chip worked
     /// on a frame, s. Nothing for the chip while its clock is silent.
@@ -868,6 +971,8 @@ mod tests {
         stays: f64,
         /// What the far shadow map takes in the frames that draw it, ms.
         far: f64,
+        /// The screen of a MacBook, see [`Screen`].
+        macbook: Option<Screen>,
         pace: Pace,
         budget: Budget,
         c: RenderSettings,
@@ -878,6 +983,23 @@ mod tests {
         began: f64,
         work: f64,
         frame: usize,
+    }
+
+    /// What the screen of a MacBook does in step with the game, from 15 of the player's runs with
+    /// VSync, 2026-12-27. Now and then it holds one picture back, whatever the game does, and
+    /// after 1 of 8 of those (20 of 155) every picture stands for two refreshes. The processor
+    /// and the chip then have less to do and slow down, from 2.3 and 5.1 ms to 5.4 and 8.0 at
+    /// half size, and 176 of 191 tries at the full rate failed. The others had both done within
+    /// about one refresh. Without VSync the full rate was back at once (148 pictures held back).
+    #[derive(Default)]
+    struct Screen {
+        /// Whether it holds back the next picture, and whether each stands for two refreshes.
+        hold: bool,
+        half: bool,
+        /// Pictures in a row that came in time without waiting for it.
+        quick: u32,
+        /// How far the processor and the chip have slowed down, 0 to 1.
+        slow: f64,
     }
 
     /// How a stretch of frames went.
@@ -912,6 +1034,7 @@ mod tests {
                 silent: false,
                 stays: STAYS,
                 far: 0.0,
+                macbook: None,
                 pace: Pace::default(),
                 budget: Budget::default(),
                 c: RenderSettings::default(),
@@ -947,7 +1070,8 @@ mod tests {
                 let slept = self.pace.wait(self.now, self.goal, self.work);
                 self.now += slept;
                 // The next picture is free once the one before the last has gone.
-                let sync = self.goal.sync || self.forced;
+                let goal = self.pace.now(self.goal);
+                let sync = goal.sync || self.forced;
                 let free = if sync { self.shown[0] } else { self.done[0] };
                 let waited = (free - self.now).max(0.0);
                 self.now += waited;
@@ -964,25 +1088,41 @@ mod tests {
                 let ms = ms * if self.c.effects > 0.0 { 1.0 } else { 0.95 };
                 let far = self.frame.is_multiple_of(crate::render::SHARE as usize);
                 let ms = ms + if far { self.far } else { 0.0 };
+                let slow = self.macbook.as_ref().map_or(0.0, |m| m.slow);
+                let (cpu, ms) = (self.cpu * (1.0 + 1.3 * slow), ms * (1.0 + 0.6 * slow));
                 let room = self.pace.room(self.goal);
                 let before = self.c.scale;
                 let told = (self.frame - self.frame / 400).is_multiple_of(6);
                 let told = told.then_some(ms as f32);
                 if self.silent {
-                    (self.budget).adapt_silent(frame, self.goal, room, &mut self.c);
+                    (self.budget).adapt_silent(frame, goal, room, &mut self.c);
                 } else {
-                    (self.budget).adapt(frame, told, self.goal, room, &mut self.c);
+                    (self.budget).adapt(frame, told, goal, room, &mut self.c);
                 }
                 sizes += usize::from(before != self.c.scale);
                 (self.pace).observe(self.began, frame, self.goal, &self.budget);
-                self.now += self.cpu;
+                self.now += cpu;
                 let done = self.draw(self.now.max(self.done[1]), ms * 1e-3);
-                self.work = self.cpu + ms * 1e-3;
+                self.work = cpu + ms * 1e-3;
                 self.done = [self.done[1], done];
                 let mut shown = done;
+                let refresh = self.refresh;
                 if sync {
-                    let refresh = self.refresh;
                     shown = ((done / refresh).ceil() * refresh).max(self.shown[1] + refresh);
+                }
+                if let Some(m) = &mut self.macbook {
+                    if sync {
+                        m.half = (m.half || m.hold) && self.work > refresh;
+                        let stands = if m.half || m.hold { 2.0 } else { 1.0 };
+                        shown = shown.max(self.shown[1] + stands * refresh);
+                        (m.hold, m.quick) = (false, 0);
+                    } else {
+                        let quick = shown - self.shown[1] < 1.3 * refresh;
+                        m.quick = if quick { m.quick + 1 } else { 0 };
+                        m.half &= m.quick < 4;
+                    }
+                    let idle = dt > 1.5 * refresh && ms < 800.0 * dt;
+                    m.slow += (f64::from(idle) - m.slow) * (dt / 0.2).min(1.0);
                 }
                 times.push(shown - self.shown[1]);
                 self.shown = [self.shown[1], shown];
@@ -1184,11 +1324,44 @@ mod tests {
         assert!(after.rate > 119.0, "{after:?}");
     }
 
+    /// A chip with time to spare, one picture that the screen held back, and it stood at 60 for
+    /// up to 323 s.
+    #[test]
+    fn a_picture_held_back_by_the_screen_does_not_halve_the_rate() {
+        let (mut slow, mut stuck) = (0, 0);
+        for i in 0..60 {
+            let at_half = [4.6, 5.1, 5.9][i % 3];
+            let mut mac = Machine::new(120.0, true, FrameRate::Display);
+            (mac.cpu, mac.stays) = (0.0023, 0.35);
+            (mac.macbook, mac.pace.sticky) = (Some(Screen::default()), true);
+            let full = at_half / (0.35 + 0.65 * 0.25);
+            let before = mac.play(20.0 + 0.013 * i as f64, full);
+            assert!(before.rate > 119.0, "{before:?}");
+            mac.macbook.as_mut().unwrap().hold = true;
+            let first = mac.play(1.0, full);
+            let after = mac.play(60.0, full);
+            if first.rate < 100.0 || after.rate < 119.0 {
+                println!(
+                    "{at_half} ms: {:.0}, then {:.0} a second",
+                    first.rate, after.rate
+                );
+            }
+            slow += usize::from(first.rate < 100.0);
+            stuck += usize::from(after.rate < 119.0);
+        }
+        println!("of 60 pictures held back {slow} cost a second, {stuck} a minute");
+        assert_eq!((slow, stuck), (0, 0));
+    }
+
     #[test]
     fn a_busy_moment_does_not_pin_the_lower_rate() {
         // It may end just as the full rate is tried again, or was a moment ago.
-        for part in 0..80 {
+        for part in 0..160 {
             let mut mac = Machine::new(120.0, true, FrameRate::Display);
+            if part >= 80 {
+                (mac.macbook, mac.pace.sticky) = (Some(Screen::default()), true);
+            }
+            let part = part % 80;
             mac.play(10.0, 10.0);
             let busy = mac.play(10.0 + 0.25 * f64::from(part), 26.0);
             assert!(busy.rate < 75.0, "{busy:?}");
