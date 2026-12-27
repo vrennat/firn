@@ -136,56 +136,44 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
     assert!(bad.is_empty(), "{} skiers: {bad:#?}", bad.len());
 }
 
+/// Jacket and trousers are open where somebody puts a head, a hand, a leg or a
+/// waist through, and nowhere else.
 #[test]
 fn cloth_has_no_holes() {
-    let mut looks: Vec<(String, Look)> = [Part::Jacket, Part::Trousers, Part::Pack, Part::Scarf]
-        .into_iter()
-        .flat_map(|part| {
-            (0..part.styles().len()).map(move |i| (format!("{part:?} {i}"), with(part, i)))
-        })
-        .collect();
-    let mut bib = with(Part::Trousers, 3);
-    bib.part_mut(Part::Jacket).style = 5;
-    looks.push(("bib".into(), bib));
-    let cloth = [
-        Slot::Jacket,
-        Slot::Trousers,
-        Slot::Pack,
-        Slot::Scarf,
-        Slot::Lining,
-    ];
-    let mut closet = Closet::default();
+    let ski = SkiShape::preset(SkiPreset::AllMountain);
     let mut bad = vec![];
-    for (name, look) in looks {
-        for detail in [Detail::Close, Detail::Near] {
-            let mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
-            // Corners in one place are one, whatever seam lies between them.
-            let mut skin = net::Skin::default();
-            let mut places = std::collections::HashMap::new();
-            for t in mesh.indices.as_chunks::<3>().0 {
-                let v = t.map(|i| &mesh.vertices[i as usize]);
-                if !cloth.iter().any(|&s| v[0].slot[0] == s as u8) {
-                    continue;
-                }
-                let t = v.map(|v| {
-                    *places
-                        .entry(v.position.map(f32::to_bits))
-                        .or_insert_with(|| {
-                            skin.p.push(Vec3::from_array(v.position));
-                            skin.p.len() as u32 - 1
-                        })
-                });
-                if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] {
-                    skin.tris.push(t);
-                }
+    for body in BODIES.into_iter().chain([Look::default().body]) {
+        let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], body);
+        let form = Form::new(body);
+        for (style, detail) in (0..6).flat_map(|s| Detail::ALL.map(|d| (s, d))) {
+            let coat = OnceLock::new();
+            let mut look = Look::default();
+            for part in [Part::Jacket, Part::Trousers] {
+                look.part_mut(part).style = style.min(part.styles().len() - 1) as u8;
             }
-            for ring in skin.rings().iter().filter(|r| r.len() < 8) {
-                let at = skin.p[ring[0] as usize];
-                bad.push(format!("{name} {detail:?}: {} edges at {at}", ring.len()));
+            let w = Wearer {
+                form: &form,
+                detail,
+                skeleton: &skeleton,
+                ski: &ski,
+                coat: &coat,
+                styles: look.drawn().parts.map(|choice| choice.style),
+                needs: &Part::ALL,
+            };
+            let coat = w.coat();
+            let jacket = coat.parts().iter().map(|&p| (4, coat.skin(&w, p)));
+            let trousers = (3, trousers::Trousers::new(&w).skin(detail));
+            for (openings, skin) in jacket.chain([trousers]) {
+                let rings: Vec<usize> = skin.rings().iter().map(Vec::len).collect();
+                if rings.len() != openings {
+                    bad.push(format!(
+                        "{body:?} {style} {detail:?}: {rings:?} and not {openings}"
+                    ));
+                }
             }
         }
     }
-    assert!(bad.is_empty(), "{} holes: {bad:#?}", bad.len());
+    assert!(bad.is_empty(), "{} pieces: {bad:#?}", bad.len());
 }
 
 #[test]

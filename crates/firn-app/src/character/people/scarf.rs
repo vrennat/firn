@@ -124,10 +124,10 @@ fn make(w: &Wearer) -> Piece {
         Detail::Far => (0.042, 120),
     };
     // What hangs from it takes its share.
-    let target = if style == LOOP {
-        target
-    } else {
-        target * 6 / 10
+    let target = match style {
+        LOOP => target,
+        BANDANA => target / 2,
+        _ => target * 6 / 10,
     };
     let field = |p: Vec3| {
         let mut d = wrap.away(p);
@@ -264,7 +264,7 @@ fn point(w: &Wearer, out: &mut Piece) {
     let (form, coat) = (w.form, w.coat());
     let (gap, target) = match w.detail {
         Detail::Close => (0.012, 310),
-        Detail::Near => (0.019, 110),
+        Detail::Near => (0.022, 100),
         Detail::Middle => (0.022, 120),
         Detail::Far => (0.042, 30),
     };

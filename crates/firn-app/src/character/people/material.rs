@@ -56,7 +56,9 @@ pub enum Weave {
     Smooth,
     /// Woven shell cloth.
     Shell,
-    /// Thin shiny cloth over down.
+    /// Thin shiny cloth over down. Its puckers are for flat cloth: on a puffer that
+    /// swells they look like fur.
+    #[expect(dead_code, reason = "the shader still counts it")]
     Nylon,
     /// Ribs along the piece.
     Knit,

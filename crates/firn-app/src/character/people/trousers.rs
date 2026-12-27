@@ -172,7 +172,7 @@ const TOP: f32 = 1.12;
 const WAIST: f32 = 1.055;
 const LOW: f32 = 0.77;
 
-struct Trousers {
+pub struct Trousers {
     cut: &'static Cut,
     seat: Tube,
     leg: [Tube; 2],
@@ -183,7 +183,7 @@ fn odd(seed: u32, k: u32) -> f32 {
 }
 
 impl Trousers {
-    fn new(w: &Wearer) -> Self {
+    pub fn new(w: &Wearer) -> Self {
         let cut = cut(w.style(Part::Trousers));
         Self {
             cut,
@@ -218,11 +218,10 @@ impl Trousers {
         (p.y - WAIST).max(cuff - p.y)
     }
 
-    fn make(&self, w: &Wearer) -> Piece {
-        let form = w.form;
-        let (gap, target) = match w.detail {
+    pub fn skin(&self, detail: Detail) -> Skin {
+        let (gap, target) = match detail {
             Detail::Close => (0.0165, 4350),
-            Detail::Near => (0.0185, 3000),
+            Detail::Near => (0.0185, 2950),
             Detail::Middle => (0.028, 2000),
             Detail::Far => (0.045, 650),
         };
@@ -230,21 +229,28 @@ impl Trousers {
         let x = lines(-0.30, 0.30, |x| gap * mix(1., 0.55, bump(x / 0.07)));
         let y = lines(0.12, WAIST + 0.03, |y| {
             let knee = bump((y - 0.60) / 0.12);
-            let fork = bump((y - 0.77) / 0.07);
+            let fork = bump((y - 0.80) / 0.10);
             gap * mix(1.05, 0.72, step(0.46, 0.38, y).max(knee).max(fork))
         });
         let z = lines(-0.225, 0.185, |_| gap);
         let away = |p: Vec3| self.away(p);
-        let beyond = |p: Vec3| self.beyond(p);
         let mut skin = Skin::net([&x, &y, &z], &away);
-        skin.cut(&away, &beyond);
+        skin.cut(&away, &|p| self.beyond(p));
         // The coat covers the seat, but the crease of the hip bends it.
+        // Below it the seat turns under in a tuck, and shows its edge from behind.
         skin.thin(target, |p| {
             let crease = step(-0.06, 0.02, p.z);
-            mix(1., mix(0.15, 0.9, crease), step(0.90, 0.94, p.y))
+            let under = 2.5 * bump((p.y - 0.83) / 0.09) * step(0.04, -0.04, p.z);
+            mix(1. + under, mix(0.15, 0.9, crease), step(0.90, 0.94, p.y))
         });
         skin.rest(&away);
         skin.soften(&away, gap * 0.45);
+        skin
+    }
+
+    fn make(&self, w: &Wearer) -> Piece {
+        let (form, skin) = (w.form, self.skin(w.detail));
+        let beyond = |p: Vec3| self.beyond(p);
         let round = [self.leg[0].girth * TAU, self.leg[1].girth * TAU];
         let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
         let mut out = Piece::from_skin(&skin, |p| usize::from(p.x < 0.), &round, corner);

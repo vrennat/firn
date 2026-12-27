@@ -142,7 +142,7 @@ const PUFFER: Cut = Cut {
     flap: false,
     yoke: true,
     vest: false,
-    weave: Weave::Nylon,
+    weave: Weave::Shell,
     gloss: 0.14,
     piping: 0.,
     panels: |s| {
@@ -198,7 +198,7 @@ const VEST: Cut = Cut {
     flap: false,
     yoke: true,
     vest: true,
-    weave: Weave::Nylon,
+    weave: Weave::Shell,
     gloss: 0.14,
     piping: 0.,
     panels: |s| (s.p.y - yoke(s.p), 0.2),
@@ -380,6 +380,11 @@ impl Cut {
     }
 }
 
+/// How far the collar is folded down: where there is a chin and no buff.
+fn folded(w: &Wearer) -> f32 {
+    if face::free(w) { 0.032 } else { 0. }
+}
+
 impl Coat {
     pub fn new(w: &Wearer) -> Self {
         let (form, worn_pack, gloved) = (w.form, pack::worn(w), gloves::over(w));
@@ -499,13 +504,38 @@ impl Coat {
         }
     }
 
-    fn make(&self, w: &Wearer) -> Piece {
+    /// The outside of what is sewn as one.
+    fn cloth(&self, parts: Parts, p: Vec3) -> f32 {
+        match parts {
+            Parts::Body => self.shell(p, false),
+            Parts::Arms => self.arms(p),
+            Parts::Both => self.away(p),
+        }
+    }
+
+    /// Past one of its openings.
+    fn past(&self, form: &Form, parts: Parts, open: f32, p: Vec3) -> f32 {
+        match parts {
+            Parts::Body => (self.beyond(p, open)).max(self.armhole(form, p) - VEST_ARM),
+            Parts::Arms => self.cuffed(p).max(-self.armhole(form, p) - 0.065),
+            Parts::Both => self.beyond(p, open).max(self.cuffed(p)),
+        }
+    }
+
+    /// What it is sewn of.
+    pub fn parts(&self) -> &'static [Parts] {
+        if self.cut.vest {
+            &[Parts::Body, Parts::Arms]
+        } else {
+            &[Parts::Both]
+        }
+    }
+
+    pub fn skin(&self, w: &Wearer, parts: Parts) -> Skin {
         let form = w.form;
-        // Folded down where there is a chin and no buff.
-        let open = if face::free(w) { 0.032 } else { 0. };
         let (gap, target) = match w.detail {
             Detail::Close => (0.0165, 5400),
-            Detail::Near => (0.0185, 3700),
+            Detail::Near => (0.0185, 3600),
             Detail::Middle => (0.026, 2600),
             Detail::Far => (0.045, 790),
         };
@@ -539,29 +569,32 @@ impl Coat {
                 1. + 0.8 * step(1.36, 1.42, p.y) + 1.5 * lap
             }
         };
+        let (wide, target) = match parts {
+            Parts::Body => (0.27, target * 3 / 4),
+            Parts::Arms => (0.70, target * 3 / 10),
+            Parts::Both => (0.70, target),
+        };
+        let open = folded(w);
+        let away = |p: Vec3| self.cloth(parts, p);
+        let x = lines(-wide, wide, |_| gap);
+        let y = lines(LOW - 0.01, 1.67, |_| gap * 0.92);
+        let z = lines(-0.235, 0.225, |_| gap);
+        let mut skin = Skin::net([&x, &y, &z], &away);
+        skin.cut(&away, &|p| self.past(form, parts, open, p));
+        skin.thin(target, weight);
+        skin.rest(&away);
+        skin.soften(
+            &away,
+            gap * if self.cut.quilt.is_some() { 0.3 } else { 0.45 },
+        );
+        skin
+    }
+
+    fn make(&self, w: &Wearer) -> Piece {
+        let (form, open) = (w.form, folded(w));
         let mut out = Piece::default();
-        let mut sew = |wide: f32, target: usize, parts: Parts| {
-            let away = |p: Vec3| match parts {
-                Parts::Body => self.shell(p, false),
-                Parts::Arms => self.arms(p),
-                Parts::Both => self.away(p),
-            };
-            let beyond = |p: Vec3| match parts {
-                Parts::Body => self.beyond(p, open).max(self.armhole(form, p) - VEST_ARM),
-                Parts::Arms => self.cuffed(p).max(-self.armhole(form, p) - 0.065),
-                Parts::Both => self.beyond(p, open).max(self.cuffed(p)),
-            };
-            let x = lines(-wide, wide, |_| gap);
-            let y = lines(LOW - 0.01, 1.67, |_| gap * 0.92);
-            let z = lines(-0.235, 0.225, |_| gap);
-            let mut skin = Skin::net([&x, &y, &z], &away);
-            skin.cut(&away, &beyond);
-            skin.thin(target, weight);
-            skin.rest(&away);
-            skin.soften(
-                &away,
-                gap * if self.cut.quilt.is_some() { 0.3 } else { 0.45 },
-            );
+        for &parts in self.parts() {
+            let skin = self.skin(w, parts);
             let round = [
                 self.trunk.girth * TAU,
                 self.sleeve[0].girth * TAU,
@@ -579,14 +612,23 @@ impl Coat {
                 (End::Cuff, [0.007, 0.045]),
                 (End::Arm, [0.012, 0.045]),
             ] {
-                let edge = |p: Vec3| if End::at(p) == end { beyond(p) } else { -0.02 };
+                let edge = |p: Vec3| {
+                    if End::at(p) == end {
+                        self.past(form, parts, open, p)
+                    } else {
+                        -0.02
+                    }
+                };
                 out.rim(&skin, &edge, [thick, deep], |p, n, lining| {
                     // The body of the coat gets narrower above its hem, and the
                     // shoulders slope away from the collar.
                     let hem = self.cut.hem(p);
                     let inside = match end {
                         End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
-                        End::Neck => 0.016 * step(1.60, 1.56, p.y) + 0.016 * step(1.56, 1.52, p.y),
+                        End::Neck => {
+                            let slope = step(1.60, 1.56, p.y) + step(1.56, 1.52, p.y);
+                            0.016 * slope * step(0.05, 0.01, p.z)
+                        }
                         _ => 0.,
                     };
                     let p = if lining { p + n * inside } else { p };
@@ -601,12 +643,6 @@ impl Coat {
                     c
                 });
             }
-        };
-        if self.cut.vest {
-            sew(0.27, target * 3 / 4, Parts::Body);
-            sew(0.70, target * 3 / 10, Parts::Arms);
-        } else {
-            sew(0.70, target, Parts::Both);
         }
         if w.detail.small() {
             self.fittings(form, open, &mut out);
@@ -993,7 +1029,7 @@ const VEST_ARM: f32 = 0.014;
 
 /// What of a coat is sewn in one.
 #[derive(Clone, Copy, PartialEq)]
-enum Parts {
+pub enum Parts {
     Body,
     Arms,
     Both,

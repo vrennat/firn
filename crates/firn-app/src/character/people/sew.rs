@@ -222,11 +222,20 @@ impl Piece {
             }
             let base = self.corners.len() as u32;
             const ROWS: usize = 4;
+            // From far off nobody sees how thick an edge is.
+            let long =
+                (ring.windows(2)).map(|w| skin.p[w[0] as usize].distance(skin.p[w[1] as usize]));
+            let coarse = long.sum::<f32>() > 0.036 * ring.len() as f32;
+            let rows = if coarse {
+                vec![0, ROWS - 1]
+            } else {
+                (0..ROWS).collect()
+            };
             for &i in &ring {
                 let (p, n) = (skin.p[i as usize], skin.n[i as usize]);
                 let (_, away, _) = slope(out, p, 0.001);
                 let edge = (away - n * away.dot(n)).normalize_or(away);
-                for r in 0..ROWS {
+                for &r in &rows {
                     let (q, m, lining) = match r {
                         0 => (p, n, false),
                         1 => (
@@ -244,10 +253,10 @@ impl Piece {
                     self.corners.push(c);
                 }
             }
-            let count = ring.len() as u32;
+            let (count, rows) = (ring.len() as u32, rows.len() as u32);
             for k in 0..count {
-                let (a, b) = (base + k * ROWS as u32, base + (k + 1) % count * ROWS as u32);
-                for r in 0..ROWS as u32 - 1 {
+                let (a, b) = (base + k * rows, base + (k + 1) % count * rows);
+                for r in 0..rows - 1 {
                     // The ring runs with the outside on its left.
                     self.tris.push([b + r, a + r, a + r + 1]);
                     self.tris.push([b + r, a + r + 1, b + r + 1]);
