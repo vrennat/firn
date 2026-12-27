@@ -50,19 +50,15 @@ impl GameSession {
                 self.places_focus = i.min(places().len() - 1);
                 self.play_ui(UiSound::Move);
             }
-            UiCommand::ChoosePlace => {
+            UiCommand::ChoosePlace | UiCommand::ChoosePlaceDrop(_) => {
                 let id = &places()[self.places_focus].id;
                 if !self.settings.progress.place(id) {
                     self.show_banner("Locked • Land three clean tricks", 2.);
                     return;
                 }
                 self.settings.choose_place(id);
-                self.settings_dirty = true;
-                self.apply_command(UiCommand::GoOverview);
-            }
-            UiCommand::ChoosePlaceDrop(drop_index) => {
-                self.settings.choose_place(&places()[self.places_focus].id);
-                if let Some(m) = self.settings.mountain()
+                if let UiCommand::ChoosePlaceDrop(drop_index) = cmd
+                    && let Some(m) = self.settings.mountain()
                     && !m.drops.is_empty()
                 {
                     self.settings.drop_index = drop_index.min(m.drops.len() - 1);
