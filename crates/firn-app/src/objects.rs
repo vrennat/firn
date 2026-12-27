@@ -110,7 +110,7 @@ impl Objects {
             address_mode_v: AddressMode::ClampToEdge,
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Nearest,
             ..Default::default()
         });
         let brush_buf = buffer(
@@ -473,7 +473,7 @@ impl Objects {
 /// 10–28 m (~0.35–0.9 s at 30 m/s) so large crowns stay crisp and small saplings switch early.
 fn prop_lod_spans(tree: bool, dist: f32, scale: f32, fade: f32) -> [(f32, f32); 4] {
     let bands: [(f32, f32); 4] = if tree {
-        [(16., 24.), (38., 50.), (72., 94.), (1150., 1250.)]
+        [(17., 23.), (41., 51.), (76., 96.), (1150., 1250.)]
     } else {
         [
             (22. * 0.92, 22. * 1.08),

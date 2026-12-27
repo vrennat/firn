@@ -167,8 +167,11 @@ fn slopeOf(packed: f32) -> vec2f {
         if isShadow {
             w = vec3f(1., 0., 0.);
         } else {
-            w.z *= 1. - smoothstep(170., 230., dist);
-            w.y *= 1. - smoothstep(260., 340., dist);
+            // Continuous deadzone trims negligible 2nd/3rd views everywhere, and distance
+            // shedding smoothly collapses far valley impostors from 3 -> 2 -> 1 view taps.
+            w = max(w - vec3f(0., .10, .10), vec3f(0.));
+            w.z *= 1. - smoothstep(130., 180., dist);
+            w.y *= 1. - smoothstep(190., 260., dist);
             w /= max(w.x + w.y + w.z, 1e-5);
         }
         let shapeBase = u32(round(atlas.x)) * 64u;
@@ -496,41 +499,48 @@ struct Paint {
         let lp = u32(t.bill.w);
         let ua = clamp(t.uv.x, .01, .99) * .5;
         let lod = t.uv.y;
+        let u0 = vec2f(ua, clamp(t.pbrUv.x, 0., 1.));
+        let u1 = vec2f(ua, clamp(t.pbrUv.y, 0., 1.));
+        let u2 = vec2f(ua, clamp(t.props.y, 0., 1.));
+        let l0 = i32(lp & 255u);
+        let l1 = i32((lp >> 8u) & 255u);
+        let l2 = i32(lp >> 16u);
         var aSum = 0.;
         var rgbSum = vec3f(0.);
-        var detSum = vec4f(0.);
+        var cw0 = 0.;
+        var cw1 = 0.;
+        var cw2 = 0.;
         if w0 > .01 {
-            let u0 = vec2f(ua, clamp(t.pbrUv.x, 0., 1.));
-            let l0 = i32(lp & 255u);
             let a0 = textureSampleLevel(trees, treeSampler, u0, l0, lod);
-            let d0 = textureSampleLevel(trees, treeSampler, u0 + vec2f(.5, 0.), l0, lod);
-            let cw = w0 * a0.w;
-            aSum += cw;
-            rgbSum += a0.rgb * cw;
-            detSum += d0 * cw;
+            cw0 = w0 * a0.w;
+            aSum += cw0;
+            rgbSum += a0.rgb * cw0;
         }
         if w1 > .01 {
-            let u1 = vec2f(ua, clamp(t.pbrUv.y, 0., 1.));
-            let l1 = i32((lp >> 8u) & 255u);
             let a1 = textureSampleLevel(trees, treeSampler, u1, l1, lod);
-            let d1 = textureSampleLevel(trees, treeSampler, u1 + vec2f(.5, 0.), l1, lod);
-            let cw = w1 * a1.w;
-            aSum += cw;
-            rgbSum += a1.rgb * cw;
-            detSum += d1 * cw;
+            cw1 = w1 * a1.w;
+            aSum += cw1;
+            rgbSum += a1.rgb * cw1;
         }
         if w2 > .01 {
-            let u2 = vec2f(ua, clamp(t.props.y, 0., 1.));
-            let l2 = i32(lp >> 16u);
             let a2 = textureSampleLevel(trees, treeSampler, u2, l2, lod);
-            let d2 = textureSampleLevel(trees, treeSampler, u2 + vec2f(.5, 0.), l2, lod);
-            let cw = w2 * a2.w;
-            aSum += cw;
-            rgbSum += a2.rgb * cw;
-            detSum += d2 * cw;
+            cw2 = w2 * a2.w;
+            aSum += cw2;
+            rgbSum += a2.rgb * cw2;
         }
         if aSum < .38 {
             discard;
+        }
+        // Only fetch normal/snow detail texels for opaque crown pixels that survive alpha test.
+        var detSum = vec4f(0.);
+        if cw0 > .001 {
+            detSum += textureSampleLevel(trees, treeSampler, u0 + vec2f(.5, 0.), l0, lod) * cw0;
+        }
+        if cw1 > .001 {
+            detSum += textureSampleLevel(trees, treeSampler, u1 + vec2f(.5, 0.), l1, lod) * cw1;
+        }
+        if cw2 > .001 {
+            detSum += textureSampleLevel(trees, treeSampler, u2 + vec2f(.5, 0.), l2, lod) * cw2;
         }
         let invA = 1. / max(aSum, 1e-4);
         let impRgb = rgbSum * invA;
