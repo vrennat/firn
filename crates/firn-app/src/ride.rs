@@ -24,7 +24,6 @@ mod guest;
 pub use guest::Change;
 
 use crate::{groundwork::Groundwork, settings::TEST_HILL};
-use std::sync::Arc;
 
 pub enum Hill {
     Fixture(TestHill),
@@ -154,7 +153,7 @@ struct PlaybackState {
 pub struct Ride {
     pub hill: Hill,
     /// What was worked out about the hill to draw it, if somebody has.
-    pub groundwork: Option<Arc<Groundwork>>,
+    pub groundwork: Option<Box<Groundwork>>,
     sim: Driver,
     previous: Snapshot,
     remainder: f64,
@@ -255,7 +254,7 @@ impl Ride {
     /// Kinematic mountain fixture (used by `capture.rs` and camera tests).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn mountain(
-        place: &Arc<Mountain>,
+        place: &std::sync::Arc<Mountain>,
         drop: usize,
         start: Option<(f64, f64)>,
     ) -> Result<Self, String> {

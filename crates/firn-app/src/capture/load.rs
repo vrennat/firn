@@ -8,7 +8,7 @@ use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
     controls::{InputDevice, MenuActions},
     game::{GameSession, Screen, UiCommand, places::places},
-    settings::UserSettings,
+    settings::{TimeOfDay, UserSettings},
     ui::UiOverlay,
 };
 use firn_sim::input::InputFrame;
@@ -61,6 +61,10 @@ impl Play<'_> {
         self.renderer.cfg = self.game.render_cfg;
         if self.game.take_camera_cut() {
             self.renderer.camera_cut();
+        }
+        if self.game.preparing {
+            self.renderer
+                .prepare_place(self.gpu, &mut self.game.ride, self.size);
         }
         if !bare {
             let snap = self.game.last_snapshot.clone();
@@ -183,6 +187,13 @@ pub(super) fn run(
         play.until(Screen::Overview, 60)?;
         play.place = format!("{id} other drop");
         play.game.apply_command(UiCommand::SelectDrop(1));
+        play.until(Screen::Overview, 120)?;
+        play.place = format!("{id} other hour");
+        let hour = match play.game.settings.time_of_day {
+            TimeOfDay::Midday => TimeOfDay::LowSun,
+            _ => TimeOfDay::Midday,
+        };
+        play.game.apply_command(UiCommand::SelectTimeOfDay(hour));
         play.until(Screen::Overview, 120)?;
         play.game.apply_command(UiCommand::QuitToTitle);
     }

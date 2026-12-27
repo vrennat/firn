@@ -236,6 +236,7 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
         });
     }
     let bounds = hill.bounds();
+    let apron = hill.valley().is_some();
     // Curved walls have a mesh of their own.
     let walls = hill.shapes().map_or(&[][..], |s| &s.list);
     let row = |j: usize| -> Row {
@@ -244,15 +245,25 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
         let wells: Vec<_> = wells.iter().filter(across).copied().collect();
         let texel = |i: i32| {
             let x = i as f64 * spacing + 0.025;
-            let mut s = crate::range::surface(&**hill, x, z);
-            // Low-pass the centimetre-scale periodic relief at
-            // coarse LODs so distant slopes do not acquire stripes.
-            if l >= 5 {
+            // Wide rings filter away small ridges. Outside the mountain
+            // each gradient we used to discard took two more apron samples.
+            let mut s = if l >= COARSE {
                 let d = spacing * 0.42;
-                let at = |x, z| crate::range::surface(&**hill, x, z).height;
-                s.dhdx = (at(x + d, z) - at(x - d, z)) / (2. * d);
-                s.dhdz = (at(x, z + d) - at(x, z - d)) / (2. * d);
-            }
+                let at = |x, z| {
+                    if apron && !bounds.contains(x, z) {
+                        crate::range::apron(&**hill, x, z)
+                    } else {
+                        hill.surface(x, z).height
+                    }
+                };
+                firn_sim::terrain::SurfacePoint {
+                    height: at(x, z),
+                    dhdx: (at(x + d, z) - at(x - d, z)) / (2. * d),
+                    dhdz: (at(x, z + d) - at(x, z - d)) / (2. * d),
+                }
+            } else {
+                crate::range::surface(&**hill, x, z)
+            };
             let under = walls.iter().find_map(|w| w.under(x, z, spacing * 1.5));
             s.height = under.unwrap_or(s.height);
             for &(center, radius) in &wells {
@@ -296,6 +307,10 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
     // Threads take longer to start than a narrow strip takes. Smoothed ground is slower.
     if size.element_product() < if l >= 5 { 300 } else { 1200 } {
         range.map(row).collect()
+    } else if now() >= late {
+        // The deadline has passed. Make the one row that guarantees
+        // progress without spinning up a team of idle threads.
+        range.take(1).map(row).collect()
     } else if late == f64::INFINITY {
         each(range, row)
     } else {
@@ -489,15 +504,19 @@ impl Clip {
         let last = self.middle.replace(centre);
         let far = last.is_some_and(|last| last.distance(centre) > FLIGHT);
         let flies = std::mem::replace(&mut self.far, far) && far && self.live;
-        let mut levels = [Vec4::ZERO; LEVELS];
+        // Particle lookups skip levels with a negative spacing. Keep any
+        // unused texture and its centre intact until it is wanted again.
+        let mut levels = [Vec4::new(1e9, 1e9, -1., 0.); LEVELS];
         // From the widest inward. A ring is only seen inside the next.
         self.first = LEVELS - 1;
-        let mut whole = true;
         for l in (0..LEVELS).rev() {
+            if flies && l < COARSE {
+                break;
+            }
             let rect = around(l, centre);
             let old = self.centre[l].map(|c| Rect::square(c - N / 2, N));
             let mut have = old.filter(|old| match self.live {
-                true => rect.close(*old) && (l >= COARSE || !flies),
+                true => rect.close(*old),
                 false => rect.intersect(*old).valid(),
             });
             let there = have.map_or(0., |have| rect.common(have));
@@ -509,8 +528,7 @@ impl Clip {
                     Some(_) => None,
                     None if have.is_some() => None,
                     None if !self.live || l >= COARSE => self.make(hill, l, rect, f64::INFINITY),
-                    None if whole && !flies => self.make(hill, l, rect, start + HOLD[0]),
-                    None => None,
+                    None => self.make(hill, l, rect, start + HOLD[0]),
                 };
                 let sheet = made.as_ref();
                 if let Some(sheet) = sheet.or_else(|| self.waiting(l, rect).filter(better)) {
@@ -520,11 +538,7 @@ impl Clip {
                 }
             }
             let Some(have) = have else {
-                self.centre[l] = None;
-                whole = false;
-                // Whoever looks for a ring under a point passes over this one.
-                levels[l] = Vec4::new(1e9, 1e9, -1., 0.);
-                continue;
+                break;
             };
             rect.strips(have, |r| {
                 let rows = rows(hill, l, r, self.datum[l], f64::INFINITY, 0);
@@ -532,9 +546,7 @@ impl Clip {
             });
             let c = rect.lo + N / 2;
             self.centre[l] = Some(c);
-            if whole {
-                self.first = l;
-            }
+            self.first = l;
             levels[l] = Vec4::new(
                 c.x as f32,
                 c.y as f32,
@@ -542,6 +554,7 @@ impl Clip {
                 (self.datum[l] - view.eye.y) as f32,
             );
         }
+        let whole = self.first == 0;
         self.first = self.first.max(usize::from(medium));
         for l in self.first + 1..LEVELS {
             let [inner, c] = [l - 1, l].map(|l| self.centre[l].unwrap());
@@ -602,6 +615,37 @@ mod tests {
             })
         });
         assert_eq!(total, N * N - (N - 14) * (N - 3));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_flight_keeps_a_closed_centre_and_returns_to_the_cached_rings() {
+        let gpu = pollster::block_on(crate::render::Gpu::new(&Instance::default(), None));
+        let hill = Hill::Fixture(Default::default());
+        let mut clip = Clip::new(&gpu);
+        clip.live = true;
+        clip.expect(Arc::new(sheets(&hill, &[DVec2::ZERO])));
+        for (x, first) in [(0., 0), (12., COARSE), (0., COARSE), (0., 0)] {
+            let eye = DVec3::new(x, 5., 0.);
+            let view = View {
+                eye,
+                ..Default::default()
+            };
+            let levels = clip.update(&gpu.queue, &hill, view, eye, false, None);
+            assert!(clip.first <= first);
+            if x == 0. {
+                assert_eq!(clip.first, first);
+            }
+            for (l, level) in levels.iter().enumerate() {
+                assert_eq!(level.z > 0., l >= clip.first);
+            }
+            let mut drawn = Vec::new();
+            clip.rings(|indices, _| drawn.push(indices));
+            assert_eq!(drawn.len(), LEVELS - clip.first);
+            assert_eq!(drawn[0], clip.ranges[4]);
+            assert!(drawn[1..].iter().all(|r| clip.ranges[..4].contains(r)));
+        }
     }
 
     #[test]

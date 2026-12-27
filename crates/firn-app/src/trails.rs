@@ -6,6 +6,7 @@
 use crate::{
     bands::{Bands, ice},
     render::texture,
+    shell::now,
 };
 use firn_sim::{
     math::smoothstep,
@@ -28,9 +29,55 @@ const ARCHIVE: usize = 5120;
 const MIPS: u32 = 8;
 /// Frames between two updates of the archive, which only shows far away.
 const PAUSE: u32 = 30;
-/// Old tiles smoothed in one frame, when skiing and after a jump elsewhere.
-const STEP: usize = 12;
-const JUMP: usize = 160;
+/// Seconds to restore old tracks. Always finish a tile we have started.
+const RESTORE: f64 = 0.0015;
+/// The 5 cm map hands over to the 20 cm one at this distance, in metres, and begins to
+/// that much before.
+const REACH_FINE: f32 = 75.;
+const FADE: f32 = 9.;
+
+/// The part of the 5 cm map that is shown is a square. After a cut it grows from the skis,
+/// where one looks, as fast as the old tracks come back. In the end it is all that the map
+/// can show, which is around the viewer. So its middle moves as its edge does.
+struct Shown {
+    skis: DVec2,
+    viewer: DVec2,
+}
+
+impl Shown {
+    /// How far it has grown, 0 to 1, when its edge gets to a tile.
+    fn reaches(&self, tile: IVec2) -> f32 {
+        let to = (tile.as_dvec2() + 0.5) * TILE - self.skis;
+        let moves = self.viewer - self.skis;
+        // Half the tile, and room for the filter taps.
+        let near = 0.5 * TILE + 1.;
+        let side = |s: f64| (s * to - near) / (f64::from(REACH_FINE) + s * moves);
+        side(1.).max_element().max(side(-1.).max_element()) as f32
+    }
+
+    /// What was `part` of it can be all that is `ready` in the next picture. But it opens
+    /// up in a few steps, the larger the farther off they are, so that nothing pops.
+    fn grown(part: f32, ready: f32) -> f32 {
+        ready.min((1.6 * part).max(FADE / REACH_FINE)).clamp(0., 1.)
+    }
+
+    /// Its middle, and where from there it begins to fade and is gone.
+    fn area(&self, part: f32) -> (DVec2, [f32; 2]) {
+        let end = part * REACH_FINE;
+        let middle = self.skis.lerp(self.viewer, part.into());
+        (middle, [end - (0.5 * end).clamp(0.5, FADE), end])
+    }
+}
+
+fn restore<T>(queue: &mut Vec<T>, until: f64, mut write: impl FnMut(T)) {
+    while let Some(tile) = queue.pop() {
+        write(tile);
+        if now() >= until {
+            break;
+        }
+    }
+}
+
 /// Tiles to remember as they were drawn, before starting over.
 const SEEN: usize = 64;
 /// A tile and those around it.
@@ -279,6 +326,10 @@ pub struct Trails {
     near: Window,
     /// Tiles with tracks that `near` still lacks.
     coming: Vec<IVec2>,
+    pub budgeted: bool,
+    /// How much of `near` is [`Shown`], and where that begins to fade and is gone.
+    part: f32,
+    pub fine: [f32; 2],
     /// Tiles touched lately, as they were last drawn: packed and loose snow.
     seen: HashMap<IVec2, Vec<[f32; 2]>>,
     mid: Window,
@@ -303,6 +354,9 @@ impl Trails {
         Self {
             near: Window::new(d, "5 cm relief", TILE_CELLS),
             coming: Vec::new(),
+            budgeted: false,
+            part: 1.,
+            fine: [REACH_FINE - FADE, REACH_FINE],
             seen: HashMap::new(),
             mid: Window::new(d, "20 cm relief", MID),
             archive: d.create_texture(&TextureDescriptor {
@@ -439,13 +493,15 @@ impl Trails {
         }
     }
 
-    /// Brings the maps up to date. Returns the middles of both windows.
+    /// Brings the maps up to date. `skis` is where they matter most. Returns the middles
+    /// of what is shown of the fine map and of the window of the coarse one.
     pub fn update(
         &mut self,
         q: &Queue,
         hill: &dyn Terrain,
         tiles: &mut SnowTiles,
         viewer: DVec2,
+        skis: DVec2,
     ) -> Vec4 {
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
@@ -511,10 +567,7 @@ impl Trails {
             }
         }
         // Wipe what the map held of other ground at once. The tracks there come
-        // in from the near side, a few in each frame.
-        let jumped = new.len() * 4 > self.near.full.len();
-        let step_budget = ((STEP as f32 * self.step_frames).ceil() as usize).max(2);
-        let budget = if jumped { JUMP } else { step_budget };
+        // in from the skis outward, a few in each frame.
         for key in new {
             self.near.write(q, key, None);
             let tracked = SIDES.iter().any(|side| {
@@ -525,11 +578,21 @@ impl Trails {
                 self.coming.push(key);
             }
         }
-        self.coming.retain(|k| self.near.has(*k));
-        let off = |k: &IVec2| ((k.as_dvec2() + 0.5) * TILE).distance_squared(viewer);
-        (self.coming).sort_by(|a, b| off(b).total_cmp(&off(a)));
-        let rest = self.coming.len().saturating_sub(budget);
-        near.extend(self.coming.drain(rest..).map(|key| (key, ALL)));
+        // A fresh cut has priority, but a patch alone cannot fill a missing tile.
+        self.coming.retain(|k| {
+            if let Some(area) = near.get_mut(k) {
+                *area = ALL;
+                return false;
+            }
+            self.near.has(*k)
+        });
+        let shown = Shown {
+            skis,
+            viewer: self.near.centre(),
+        };
+        // The next one is the last.
+        self.coming
+            .sort_by_cached_key(|k| std::cmp::Reverse((shown.reaches(*k) * 1e6) as i64));
         let mut open = Open {
             under: Some(&self.under),
             ..Default::default()
@@ -542,21 +605,37 @@ impl Trails {
             let data = session.averages.get(&key).map(|a| &*a.mid);
             self.mid.write(q, key, data);
         }
+        // The clock starts here. After a cut the wiping alone would have used it up.
+        let until = if self.budgeted {
+            now() + RESTORE
+        } else {
+            f64::INFINITY
+        };
+        restore(&mut self.coming, until, |key| {
+            let data = open.read(tiles, key, ALL);
+            self.near.patch(q, key, ALL, &data);
+        });
+        let ready = self.coming.last().map_or(1., |k| shown.reaches(*k));
+        self.part = Shown::grown(self.part, ready);
+        let (middle, fine) = shown.area(self.part);
+        self.fine = fine;
         self.waited += self.step_frames;
         if self.waited >= PAUSE as f32 {
-            self.waited = 0.0;
-            self.file(q);
+            self.file(q, until);
+            if self.waiting.is_empty() {
+                self.waited = 0.0;
+            }
         }
-        let (a, b) = (self.near.centre().as_vec2(), self.mid.centre().as_vec2());
+        let (a, b) = (middle.as_vec2(), self.mid.centre().as_vec2());
         Vec4::new(a.x, a.y, b.x, b.y)
     }
 
     /// Writes the tiles that wait into every mip of the archive.
-    fn file(&mut self, q: &Queue) {
+    fn file(&mut self, q: &Queue, until: f64) {
         let mut waiting = std::mem::take(&mut self.waiting);
         waiting.sort_unstable_by_key(|k| (k.y, k.x));
         waiting.dedup();
-        for key in waiting {
+        restore(&mut waiting, until, |key| {
             let coarse = self.session().averages.get(&key);
             let coarse = coarse.map_or([0; COARSE * COARSE], |a| a.coarse);
             let at = filed(key);
@@ -583,7 +662,8 @@ impl Trails {
                 let at = IVec2::new(x as i32, z as i32);
                 put(q, &self.archive, level, at, [n as u32; 2], 1, &patch);
             }
-        }
+        });
+        self.waiting = waiting;
     }
 }
 
@@ -888,6 +968,92 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn looking_back_across_old_tracks() {
+        let g = pollster::block_on(crate::render::Gpu::new(&Instance::default(), None));
+        let mut trails = Trails::new(&g.device);
+        let hill = firn_sim::test_hill::TestHill::default();
+        let mut tiles = SnowTiles::new(200);
+        for x in -5..5 {
+            for z in -8..8 {
+                tiles.edit((x as f64 + 0.5) * TILE, (z as f64 + 0.5) * TILE, |c| {
+                    c.packed = 0.2
+                });
+            }
+        }
+        trails.show(&g.queue, &mut tiles, false);
+        let away = DVec2::new(170., 0.);
+        trails.update(&g.queue, &hill, &mut tiles, away, away);
+        trails.budgeted = true;
+        trails.step_frames = 0.06;
+        for _ in 0..5 {
+            trails.update(&g.queue, &hill, &mut tiles, away, away);
+            let mut times = Vec::new();
+            loop {
+                let start = std::time::Instant::now();
+                trails.update(&g.queue, &hill, &mut tiles, DVec2::ZERO, DVec2::ZERO);
+                times.push(start.elapsed().as_secs_f64() * 1e3);
+                g.queue.submit([]);
+                if trails.coming.is_empty() {
+                    break;
+                }
+                assert!(times.len() < 161);
+            }
+            println!("burst ms {times:?}");
+            assert!(times.len() > 1);
+            assert_eq!(trails.near.full.iter().filter(|&&x| x).count(), 160);
+        }
+    }
+    #[test]
+    fn what_is_shown_after_a_cut_grows_from_the_skis_and_never_leaves_what_is_ready() {
+        let skis = DVec2::new(41.3, -7.9);
+        let shown = Shown {
+            skis,
+            viewer: skis + DVec2::new(-6.2, 3.4),
+        };
+        let edge = |part: f32| {
+            let (middle, [fade, end]) = shown.area(part);
+            assert!(fade < end && end - fade <= FADE);
+            [middle - f64::from(end), middle + f64::from(end)]
+        };
+        assert_eq!(shown.area(1.), (shown.viewer, [66., 75.]));
+        // It touches no tile before its time.
+        let tile = |i: i32| IVec2::new(i % 47 - 10, i / 47 - 25);
+        for (k, part) in (0..47 * 47).map(|i| (tile(i), shown.reaches(tile(i)))) {
+            let [lo, hi] = edge(part.clamp(0., 1.));
+            let [a, b] = [k, k + 1].map(|k| k.as_dvec2() * TILE);
+            let apart = (a - hi).max(lo - b).max_element();
+            assert!(part < 0. || apart > 0.99, "{k} at {part}: {apart}");
+        }
+        // Nothing shows while the tile under the skis is missing.
+        let under = (skis / TILE).floor().as_ivec2();
+        assert!(shown.reaches(under) < 0. && shown.area(0.).1[1] == 0.);
+        // From a cut on: at once what is ready, and all of it in a few pictures.
+        let mut part = Shown::grown(1., 0.2);
+        assert_eq!(part, 0.2);
+        let mut pictures = 0;
+        while part < 1. {
+            let next = Shown::grown(part, 1.);
+            let [[lo, hi], [new_lo, new_hi]] = [edge(part), edge(next)];
+            assert!(new_lo.cmple(lo).all() && new_hi.cmpge(hi).all());
+            (part, pictures) = (next, pictures + 1);
+        }
+        assert!(pictures <= 4);
+    }
+
+    #[test]
+    fn an_expired_budget_finishes_one_tile_and_resumes_in_order() {
+        let mut pending: Vec<_> = (0..160).rev().collect();
+        let mut drawn = vec![];
+        for n in 1..=3 {
+            restore(&mut pending, now(), |k| drawn.push(k));
+            assert_eq!(drawn.len(), n);
+        }
+        restore(&mut pending, f64::INFINITY, |k| drawn.push(k));
+        assert_eq!(drawn, (0..160).collect::<Vec<_>>());
+    }
+
     const PADDED: usize = TILE_CELLS + 2 * REACH;
 
     #[test]
@@ -950,7 +1116,7 @@ mod tests {
         let mut look = |tiles: &mut SnowTiles, replaying| {
             trails.show(&g.queue, tiles, replaying);
             for _ in 0..PAUSE {
-                trails.update(&g.queue, &hill, tiles, DVec2::ZERO);
+                trails.update(&g.queue, &hill, tiles, DVec2::ZERO, DVec2::ZERO);
             }
             let dark = |x: f64| trails.memory[(x / 0.8) as usize] > 0;
             [dark(10.), dark(30.)]
