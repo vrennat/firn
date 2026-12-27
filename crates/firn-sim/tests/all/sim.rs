@@ -286,44 +286,72 @@ fn getting_up_by_a_tree_leaves_room_for_the_tails_to_swing_past() {
             height: 9.5,
             variant: 1,
         };
-        let hill = TestHill::with_only(tree);
-        let setup = Setup {
-            ski,
-            ..Default::default()
+        ski_away(spawn, ski, tree);
+    }
+}
+
+#[test]
+fn a_sideslip_on_ice_clears_the_whole_boulder() {
+    use firn_sim::ski::SkiPreset;
+    use firn_sim::test_hill::{Lane, TestHill};
+
+    // With the skis clear of the near face but still uphill, the skier
+    // used to slide back into the same rock 1.5 to 1.9 seconds later.
+    for speed in [1.5, 3.5] {
+        let spawn = Spawn {
+            x: Lane::Ice.centre(),
+            z: 210.,
+            speed,
+            heading: DVec3::Z,
         };
-        let mut sim = Sim::new(&hill, spawn, setup);
-        let mut hit = None;
-        let mut back = None;
-        for tick in 0..6000 {
-            let down = sim.snapshot().mode == SkierMode::Crashed;
-            let push = down && tick - *hit.get_or_insert(tick) == 600;
-            let buttons = if push {
-                Buttons::POLE_PUSH
-            } else {
-                Buttons::default()
-            };
-            sim.step(&hill, &hold(buttons));
-            let s = sim.snapshot();
-            if s.events.contains(&SimEvent::BackUp) {
-                back = Some(tick);
-            }
-            if let Some(up) = back {
-                assert_eq!(
-                    s.mode,
-                    SkierMode::Skiing,
-                    "{lane:?} {offset}, {} ms after standing",
-                    tick - up
-                );
-                if tick - up == 1500 {
-                    break;
-                }
+        let radius = 2.273;
+        let (x, z) = (spawn.x + 0.068, spawn.z + speed + 1. + radius);
+        let rock = Obstacle {
+            kind: ObstacleKind::Rock,
+            position: DVec3::new(x, TestHill::default().height(x, z) + radius * 0.25, z),
+            radius,
+            height: 0.,
+            variant: Obstacle::PART,
+        };
+        ski_away(spawn, SkiPreset::Powder, rock);
+    }
+}
+
+fn ski_away(spawn: Spawn, ski: firn_sim::ski::SkiPreset, obstacle: Obstacle) {
+    let hill = firn_sim::test_hill::TestHill::with_only(obstacle);
+    let setup = Setup {
+        ski,
+        ..Default::default()
+    };
+    let mut sim = Sim::new(&hill, spawn, setup);
+    let mut hit = None;
+    let mut back = None;
+    for tick in 0..6500 {
+        let down = sim.snapshot().mode == SkierMode::Crashed;
+        let push = down && tick - *hit.get_or_insert(tick) == 600;
+        let buttons = if push {
+            Buttons::POLE_PUSH
+        } else {
+            Buttons::default()
+        };
+        sim.step(&hill, &hold(buttons));
+        let s = sim.snapshot();
+        if s.events.contains(&SimEvent::BackUp) {
+            back = Some(tick);
+        }
+        if let Some(up) = back {
+            assert_eq!(
+                s.mode,
+                SkierMode::Skiing,
+                "{spawn:?} {obstacle:?}, {} ms after standing",
+                tick - up
+            );
+            if tick - up == 2000 {
+                return;
             }
         }
-        assert!(
-            hit.is_some() && back.is_some_and(|up| up < 4500),
-            "{lane:?} {offset}"
-        );
     }
+    panic!("did not fall and recover in time at {spawn:?} {obstacle:?}");
 }
 
 #[test]
