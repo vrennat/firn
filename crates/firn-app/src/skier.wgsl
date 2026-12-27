@@ -150,7 +150,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     // The crease behind the wings of the nose, too fine for the mesh.
     let wing = (length((vec2f(abs(uv.x), uv.y) - vec2f(.0135, .0372)) / vec2f(.0083, .0092)) - 1.) / .20;
     let behind = smoothstep(.0135, .0185, abs(uv.x)) * smoothstep(.0290, .0330, uv.y) * smoothstep(.0490, .0425, uv.y);
-    c *= mix(vec3f(1.), vec3f(.62, .47, .42), .50 * exp(-wing * wing) * behind * step(.045, ahead));
+    c *= mix(vec3f(1.), vec3f(.62, .47, .42), .42 * exp(-wing * wing) * behind * step(.045, ahead));
     // Lines of age: from the wings of the nose around the mouth, under the eyes, at their
     // outer corners and over the brows.
     if m.span.w > 0. {
@@ -545,7 +545,14 @@ struct Shade {
     let sun = frame.sun.xyz;
     // Lids and the wings of a nose are too fine for the map of shadows and only get spots.
     let past = select(0., .012 * smoothstep(.66, .84, open), weave == SKIN || weave == EYE);
-    let lit = sunlight(t.p + sun * past, flat_n);
+    var lit = sunlight(t.p + sun * past, flat_n);
+    if weave == SKIN {
+        // Beside the nose, where they lie, half of the light comes from farther out.
+        let beside = smoothstep(.036, .028, abs(t.cloth.x)) * smoothstep(.036, .028, abs(t.cloth.y - .062));
+        if beside > 0. {
+            lit = mix(lit, sunlight(t.p + sun * .032, flat_n), .7 * beside);
+        }
+    }
     let ndv = saturate(dot(n, v));
     let ndl = dot(n, sun);
     let storm = frame.sun.w;

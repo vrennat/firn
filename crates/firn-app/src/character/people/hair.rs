@@ -651,20 +651,20 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         scalp,
         &Cut {
             from: CROWN,
-            thick: &|_| full * 0.6,
-            rise: 16.,
+            thick: &|_| full * 0.7,
+            rise: 14.,
             furrow: 1.5,
             bunches: 19.,
         },
     );
-    let (many, cols, size) = match w.detail {
-        Detail::Close => (260, 8, 1.),
-        Detail::Near => (230, 7, 1.05),
-        Detail::Middle => (80, 5, 1.7),
+    let (many, parts, size) = match w.detail {
+        Detail::Close => (270, 6, 1.),
+        Detail::Near => (230, 4, 1.05),
+        Detail::Middle => (90, 3, 1.6),
         Detail::Far => return,
     };
     for i in 0..many {
-        // Rings with a hollow middle, evenly over the head from the top down.
+        // Each turns half around itself, evenly over the head from the top down.
         let own = |k: u32| hash(i * 11 + k) - 0.5;
         let up = mix(1., -0.62, (i as f32 + 0.5) / many as f32);
         let turn = i as f32 * 2.399_963;
@@ -676,37 +676,25 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         }
         let deep = step(0., 26., on.y - low);
         let r = (12. + 7. * own(1)) * size * mix(0.65, 1., deep);
-        let way = (n + Vec3::new(own(2), own(3), own(4)) * 0.7).normalize();
+        let way = (n + Vec3::new(own(2), own(3), own(4)) * 0.45).normalize();
         let side = way.any_orthonormal_vector();
         let other = way.cross(side);
-        let middle = on + n * (mix(1., full - 3., deep) + 5. * own(5));
-        let base = out.corners.len() as u32;
-        for (row, (wide, high)) in [(1.05f32, -0.35f32), (0.74, 0.66), (0.24, 0.26)]
-            .into_iter()
-            .enumerate()
-        {
-            for k in 0..=cols {
-                let a = k as f32 / cols as f32 * TAU + row as f32 * 0.4;
-                let q = side * a.cos() * wide * 1.35 + other * a.sin() * wide * 0.8 + way * high;
-                let mut c = hair(middle + q * r, (q.normalize() + n * 0.5).normalize());
-                // Wound around its middle.
-                c.cloth =
-                    Vec2::new((wide - 0.25 * a / TAU) * r + 40. * own(6), a * r * 0.4) * 0.001;
-                c.open = [0.45, 1., 0.30][row] * mix(0.8, 1., own(7) + 0.5);
-                out.push(c);
-            }
-        }
-        let n = cols as u32 + 1;
-        for k in 0..n - 1 {
-            for row in 0..2 {
-                let (a, b) = (base + row * n + k, base + (row + 1) * n + k);
-                out.tris.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
-            }
-            if k > 0 {
-                out.tris
-                    .push([base + 2 * n, base + 2 * n + k, base + 2 * n + k + 1]);
-            }
-        }
+        let middle = on + n * (mix(0.5, full - 2.5, deep) + 3.5 * own(5));
+        let hand = if own(6) > 0. { 1. } else { -1. };
+        let stops: Vec<(Vec3, Vec3, f32)> = (0..=parts)
+            .map(|k| {
+                let t = k as f32 / parts as f32;
+                let a = hand * (t * 3.0 + own(7) * 6.);
+                let far = side * a.cos() + other * a.sin();
+                let p = middle + (far * mix(0.85, 0.40, t) + way * (0.5 * t * (2. - t) - 0.2)) * r;
+                let half = 0.80
+                    * r
+                    * step(-0.5, 0.3, t)
+                    * (1. - ((t - 0.45) / 0.6).max(0.).powi(2)).max(0.1);
+                (p, (way + far * 0.3).normalize(), half)
+            })
+            .collect();
+        leaf(&stops, 0.55, i + 900, &|_| HEAD, out);
     }
 }
 
