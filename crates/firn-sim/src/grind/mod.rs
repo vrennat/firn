@@ -752,7 +752,8 @@ impl Grind {
             let turns = if self.loose > 0.02 {
                 1.0
             } else {
-                self.turning.spins()
+                let left = rail.length() - self.s;
+                self.turning.spins(left < t.unwind * fmax(self.speed, 1.0))
             };
             self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0) * turns);
         }

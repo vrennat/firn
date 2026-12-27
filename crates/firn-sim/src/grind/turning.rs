@@ -279,12 +279,13 @@ impl Turning {
         (self.running || fabs(go) > ahead + 0.3) && (0.3..1.7).contains(&ahead)
     }
 
-    /// How fast a held turn spins the skis, 0 to 1. A tap or straightening does not count.
-    pub fn spins(&self) -> f64 {
-        if self.spun {
-            smoothstep(2.0, 6.0, fabs(self.rate))
-        } else {
+    /// How fast the skis spin, 0 to 1. Those of a skier without a held turn who comes into
+    /// line because the rail `ends` do not count.
+    pub fn spins(&self, ends: bool) -> f64 {
+        if ends && !self.spun {
             0.0
+        } else {
+            smoothstep(2.0, 6.0, fabs(self.rate))
         }
     }
 
