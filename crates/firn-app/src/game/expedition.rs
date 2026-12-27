@@ -879,14 +879,14 @@ mod tests {
                 assert_eq!(game.ride.spawn(), spawn);
                 assert_eq!(game.expedition.as_ref().unwrap().recoveries, 2);
             }
-            let path: Vec<_> = game
-                .ride
-                .hill
-                .world()
-                .unwrap()
-                .mountain()
-                .route(line)
-                .collect();
+            let mountain = game.ride.hill.world().unwrap().mountain();
+            let path: Vec<_> = mountain.route(line).collect();
+            // Take the banked turns on the piste more slowly than the open lines.
+            let speed = if mountain.drops[line].on_piste {
+                11.
+            } else {
+                13.5
+            };
             let mut pilot = Pilot::new(Plan::Glide, 2);
             for _ in 0..7500 {
                 let sim = game.ride.sim().unwrap();
@@ -895,7 +895,7 @@ mod tests {
                     sim.snapshot().com,
                     game.expedition.as_ref().unwrap().next_gate(),
                 );
-                pilot.plan = Plan::Reach { x, z, speed: 13.5 };
+                pilot.plan = Plan::Reach { x, z, speed };
                 let input = pilot.drive(sim, &*game.ride.hill);
                 game.step_frame(0.02, input, DVec2::ZERO, Default::default());
                 if game.screen != Screen::Skiing {
