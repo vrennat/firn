@@ -63,7 +63,7 @@
     ],
     jumps: [
         (line: 0, at: 520, side: 15, width: 7, height: 4.4, ramp: 27, lip: Drop),
-        (line: 0, at: 1020, side: -15, width: 7, height: 2.3, ramp: 18, lip: Boot),
+        (line: 0, at: 1020, side: -15, width: 7, height: 2.2, ramp: 18, lip: Boot),
         (line: 0, at: 1400, side: 15, width: 7, height: 2.0, ramp: 17, lip: Boot),
         (line: 0, at: 1560, side: 15, width: 7, height: 2.1, ramp: 17, lip: Hip),
         (line: 0, at: 2100, side: -15, width: 8, height: 4.0, ramp: 26, lip: Drop),

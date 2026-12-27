@@ -76,7 +76,7 @@
         (line: 2, at: 1020, side: -18, width: 8, height: 2.2, ramp: 18, lip: Boot),
         (line: 2, at: 1560, side: 18, width: 8, height: 3.6, ramp: 24, lip: Drop),
         (line: 3, at: 480, side: 13, width: 6, height: 4.0, ramp: 26, lip: Drop),
-        (line: 3, at: 960, side: -13, width: 6, height: 2.2, ramp: 17, lip: Boot),
+        (line: 3, at: 960, side: -13, width: 6, height: 2.1, ramp: 17, lip: Boot),
         (line: 3, at: 1420, side: 13, width: 6, height: 2.0, ramp: 17, lip: Hip),
     ],
     bands: [2380, 2120, 1860],
