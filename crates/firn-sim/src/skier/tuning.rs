@@ -229,6 +229,11 @@ pub struct SkierTuning {
     pub deep_lean: f64,
     /// How much stronger `press` is in deep snow.
     pub deep_press: f64,
+    /// How much gentler the skier corrects balance in an even turn in deep snow, as a
+    /// share. A ski has to sink before that snow pushes back, and whoever answers it as
+    /// on a piste throws the weight from foot to foot.
+    #[serde(default)]
+    pub deep_gentle: f64,
     /// Extra load shift that corrects a skid, m per rad, a turn rate, m per
     /// rad/s, and its limit, m.
     pub press: [f64; 3],
@@ -469,6 +474,7 @@ impl Default for SkierTuning {
             deep_steer: 2.36,
             deep_lean: 0.71,
             deep_press: 3.26,
+            deep_gentle: 0.7,
             press: [0.266, 0.0309, 0.0854],
             edge_time: 0.0369,
             settle: [0.04, 0.3, 0.7],

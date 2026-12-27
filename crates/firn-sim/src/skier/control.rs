@@ -151,6 +151,9 @@ pub struct Controller {
     /// leans against the turn, nothing is at rest.
     #[serde(default)]
     rest: [f64; 2],
+    /// How long this turn has gone on without an upset, s.
+    #[serde(default)]
+    even: f64,
     /// Sideways pull of the hidden hand that starts the body across, m/s².
     #[serde(default)]
     carried: f64,
@@ -641,6 +644,10 @@ impl Controller {
         };
         let settled = smoothstep(start, end, self.rest[1])
             * smoothstep(t.keen[0], t.keen[1], fabs(self.turn));
+        // The thumb need not lie still for this one.
+        self.even = if upset { 0.0 } else { self.even + dt };
+        let even = smoothstep(0.1, 0.4, self.even)
+            * smoothstep(t.keen[0], t.keen[1], fabs(self.turn));
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
@@ -933,9 +940,14 @@ impl Controller {
         // From one turn into the next the ski rolls quicker, too, and the hand helps.
         let throw = crossed * eager;
         let pace = lerp(1.0, t.deep_lean, f.deep) * lerp(1.0, 1.55, hard_skid);
-        let brisk = brisk * pace;
-        let most = most * pace;
         let to_go = lean_want - now;
+        // Deep snow gives way now more and now less. A body that has the lean of the
+        // turn and still runs after that sets the legs swinging. After a landing or
+        // over a bump they need all their quickness.
+        let gentle = 1.0 - t.deep_gentle * mired * even;
+        let settling = lerp(gentle, 1.0, smoothstep(0.1, 0.25, fabs(to_go)));
+        let brisk = brisk * pace * settling;
+        let most = most * pace;
         let fast = fmin(brisk * fabs(to_go), sqrt(1.6 * most * fabs(to_go)));
         let fast = to_go.signum() * fast;
         let old = self.tipping[0];
@@ -1016,6 +1028,7 @@ impl Controller {
         // `p` between the feet, and the feet turning back under the body,
         // `(a_feet - g_right) / w^2`.
         let [close, lead] = t.balance;
+        let close = close * gentle;
         let w = sqrt(gn / z);
         let falling = y + y_rate / w;
         let wanted = y + out[0] / w;
@@ -1407,7 +1420,8 @@ impl Controller {
             - behind * tan(left_to_swing);
         let off = x_want - f.offset.y;
         let off = off - clamp(off, -t.brake_room, t.brake_room) * braking;
-        let ahead = t.stance[0] * off - t.stance[1] * x_rate * (1.0 - t.brake_loose * braking);
+        let ahead =
+            t.stance[0] * off - t.stance[1] * gentle * x_rate * (1.0 - t.brake_loose * braking);
         let ahead = ahead * balance;
 
         // Height: hold the relaxed leg length, but bend the inside leg and drop
