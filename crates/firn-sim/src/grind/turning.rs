@@ -227,8 +227,14 @@ impl Turning {
         if fabs(far) > t.rounds[0] {
             return even;
         }
-        let ends = PI * libm::round((self.yaw + far) / PI);
-        even * clamp((ends - self.yaw) / far, t.rounds[1], t.rounds[2])
+        // Of the half turns before and after that, the one it can come closer to.
+        let near = libm::floor((self.yaw + far) / PI);
+        let [(a, less), (b, more)] = [near, near + 1.0].map(|k| {
+            let go = PI * k - self.yaw;
+            let share = clamp(go / far, t.rounds[1], t.rounds[2]);
+            (fabs(share * far - go), share)
+        });
+        even * if a < b { less } else { more }
     }
 
     /// Moves the skis on, `straight` as long as the tails are over the lip.

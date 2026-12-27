@@ -43,7 +43,7 @@ nothing: it may already steer for the snow. After a 180 or a 540 the skier rides
 switch.
 
 A spin off a rail is called after what was turned in the air, not on the rail: every half
-turn of which they did at least two thirds. A 270 out is a 180 by that.
+turn of which they did about two thirds or more. A 270 out is a 180 by that.
 
 Skis that are light in a turn or a hop cannot push off from a rail that bends away under
 them. As much of that push as they lack is made up for, to the side only, so a held spin

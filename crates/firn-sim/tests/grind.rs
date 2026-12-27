@@ -626,7 +626,7 @@ fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
     let over = fly(10.0, 0.0, -1.0).over;
     assert!(over > 120.0, "{over} degrees over");
     // However far round the skis are when they leave it, the name is for what they turn in
-    // the air: two thirds of a half turn make one.
+    // the air: about two thirds of a half turn make one.
     for from in [9.0, 11.0] {
         let run = fly(from, 1.0, 0.0);
         let half = ((run.turned + 60.0) / 180.0).floor();
