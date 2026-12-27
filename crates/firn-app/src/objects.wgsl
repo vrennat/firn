@@ -51,8 +51,8 @@ struct Object {
     @location(5) pbrUv: vec2f,
     // Baked light, roughness or kind of needles, material.
     @location(6) props: vec3f,
-    // Blur of the needles, and whether it covers the background.
-    @location(7) @interpolate(flat) kind: vec2f,
+    // Whether it covers the background.
+    @location(7) @interpolate(flat) covers: f32,
 }
 
 // The same for the passes that only want the depth. Every number that goes from the corners
@@ -62,8 +62,8 @@ struct Cut {
     @location(0) uv: vec2f,
     // First and last share of the samples.
     @location(1) @interpolate(flat) fade: vec2f,
-    // Kind of needles, or below 0 for all that has no gaps, and their blur.
-    @location(2) @interpolate(flat) spray: vec2f,
+    // Kind of needles, or below 0 for all that has no gaps.
+    @location(2) @interpolate(flat) kind: f32,
 }
 
 // A far tree.
@@ -247,22 +247,9 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     return Placed(p, normalOut, localPos.y * origin.w, bareAmount);
 }
 
-// The needles of a whole tree are equally blurred: `mask` and `painted` agree to the pixel,
-// and a spray seen edge on is not lost.
-fn needleBlur(corner: Corner, copy: Copy) -> f32 {
-    if u32(corner.props.z) != MAT_FOLIAGE {return 0.;}
-    let tall = max(copy.origin.w, 1.);
-    return blurOf(256. / (.12 * tall * pixelsPerMetre(copy.origin.xyz)), 5.);
-}
-
 @vertex fn propCut(corner: Corner, copy: Copy) -> Cut {
     let kind = select(-1., corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
-    return Cut(
-        onScreen(placed(corner, copy).p),
-        corner.uv,
-        copy.axis.zw,
-        vec2f(kind, needleBlur(corner, copy)),
-    );
+    return Cut(onScreen(placed(corner, copy).p), corner.uv, copy.axis.zw, kind);
 }
 
 @vertex fn prop(corner: Corner, copy: Copy) -> Object {
@@ -283,7 +270,7 @@ fn needleBlur(corner: Corner, copy: Copy) -> f32 {
         vec2f(at.high, copy.origin.w),
         corner.uv,
         corner.props.xwz,
-        vec2f(needleBlur(corner, copy), step(-1.5, copy.atlas.x)),
+        step(-1.5, copy.atlas.x),
     );
 }
 
@@ -353,8 +340,15 @@ fn coverage(fade: vec2f, pixel: vec4f) -> u32 {
     return prefix[min(steps.y, 4u)] ^ prefix[min(steps.x, 4u)];
 }
 
+// How blurred a spray of needles is at a pixel that is so large on it. By the area, so that
+// a spray seen edge on is neither lost nor a bar.
+fn needleBlur(dx: vec2f, dy: vec2f) -> f32 {
+    return blurOf(256. * sqrt(abs(determinant(mat2x2f(dx, dy)))), 5.);
+}
+
 @fragment fn mask(t: Cut) -> @builtin(sample_mask) u32 {
-    if t.spray.x >= 0. && textureSampleLevel(foliageAlbedo, treeSampler, t.uv, i32(t.spray.x), t.spray.y).w < .38 {
+    let blur = needleBlur(dpdx(t.uv), dpdy(t.uv));
+    if t.kind >= 0. && textureSampleLevel(foliageAlbedo, treeSampler, t.uv, i32(t.kind), blur).w < .38 {
         discard;
     }
     return coverage(t.fade, t.pos);
@@ -539,8 +533,9 @@ fn lit(s: Surface) -> vec3f {
 
     if matId == MAT_FOLIAGE {
         let layer = i32(round(t.props.y));
-        let fa = textureSampleLevel(foliageAlbedo, treeSampler, t.pbrUv, layer, t.kind.x);
-        let fd = textureSampleLevel(foliageDetail, treeSampler, t.pbrUv, layer, t.kind.x);
+        let blur = needleBlur(uvDx, uvDy);
+        let fa = textureSampleLevel(foliageAlbedo, treeSampler, t.pbrUv, layer, blur);
+        let fd = textureSampleLevel(foliageDetail, treeSampler, t.pbrUv, layer, blur);
         // Two-sided normal flips toward the viewer so thin cards light naturally from both sides.
         if dot(n, v) < 0. {
             n = -n;
@@ -601,7 +596,7 @@ fn lit(s: Surface) -> vec3f {
     // Floodlights are off by day.
     let emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
     // Spare resolved alpha carries background coverage through MSAA.
-    return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow)), t.kind.y);
+    return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow)), t.covers);
 }
 
 @fragment fn paintedFar(t: Far) -> @location(0) vec4f {
