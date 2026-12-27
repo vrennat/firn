@@ -949,7 +949,10 @@ fn hood(w: &Wearer) -> Piece {
         }
         // Over the collar, and into the jacket along its seam.
         let over = mix(-0.008, 0.008, step(1.545, 1.580, p.y)) - 0.05 * step(1.63, 1.69, p.y);
-        blend(d, coat.away(p) - over, 0.02)
+        // Smooth over the tubes of a quilt, which are too narrow for it.
+        let round = [-0.0135, -0.0045, 0.0045, 0.0135];
+        let under = round.map(|up| coat.away(p + Vec3::Y * up));
+        blend(d, under.iter().sum::<f32>() / 4. - over, 0.02)
     };
     let mut skin = Skin::net([&x, &y, &z], &field);
     // Its foot ends in the jacket.
