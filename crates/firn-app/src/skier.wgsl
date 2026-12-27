@@ -206,14 +206,16 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     // A beard of a few days, from the ears under the nose and down to the neck.
     if m.pattern > 0. {
         let x = abs(uv.x);
-        let top = mix(.029, .004, smoothstep(.016, .038, x)) + .085 * smoothstep(.044, .073, x);
+        // Over 1 a full beard grows out of it, whose edge it softens.
+        let long = step(1., m.pattern);
+        let top = mix(.029, .004, smoothstep(.016, .038, x)) + .085 * smoothstep(.044, .073, x) + .004 * long;
         // It ends in a line from the lobe of the ear to the throat.
         let low = uv.y + .012 + .046 * smoothstep(.004, .062, ahead);
-        let area = smoothstep(.008, -.011, uv.y - top) * smoothstep(-.008, .006, low) * smoothstep(-.002, .012, ahead);
+        let area = smoothstep(.006, -.007, uv.y - top) * smoothstep(-.005, .004, low) * smoothstep(-.002, .010, ahead);
         let root = grain(vec3f(uv, ahead) * 1500.);
         // Fair hair would not be seen, so the shade of its roots is.
         let hair = min(m.trim * .8 + m.main * .12, m.main * vec3f(.66, .60, .55));
-        c = mix(c, hair, m.pattern * area * (.72 + .56 * root * fine) * (1. - inside(edge.x, line.x + .002)));
+        c = mix(c, hair, (m.pattern - long) * area * (.80 + .40 * root * fine) * (1. - inside(edge.x, line.x + .002)));
     }
     // Brows: from over the inner corner of the eye up and out, thinner to the end.
     let out = abs(uv.x);
@@ -226,7 +228,9 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     let hairs = grain(vec3f((out - uv.y * .8) * 1500., (uv.y + out * .3) * 260., 8.));
     let frayed = (hairs - .5) * .0016 * fine;
     let brow = max(inside(edge.y + frayed, line.y + .0012), inside(arch + frayed, w + .0012) * step(.045, ahead));
-    c = mix(c, m.trim * .55 + m.main * .05, brow * (.74 + .2 * hairs * fine));
+    // Black ones let less of the skin through.
+    let black = smoothstep(.06, .01, m.trim.g);
+    c = mix(c, m.trim * .55 + m.main * .05, brow * min(.74 + .12 * black + .2 * hairs * fine, .94));
     return mix(c, m.trim * .12, smoothstep(.012, .02, edge.y));
 }
 
@@ -278,10 +282,31 @@ fn topsheet(design: u32, at: vec2f, ends: vec2f) -> vec2f {
     }
 }
 
+// Paint on the shell of a helmet, `kind` as in `Pattern`. `edge`: metres into the lower
+// shell and into the rubber along its rim.
+fn shell(m: Material, kind: u32, bind: vec3f, edge: vec2f, w: f32, line: vec2f) -> vec3f {
+    let off = abs(bind.x);
+    var c = mix(m.main, m.second, inside(edge.x, line.x));
+    if kind == 1u {
+        // The back in the second colour, on a slant.
+        let d = -bind.z - .012 - .45 * (bind.y - m.span.x - .13);
+        c = mix(mix(c, m.second, inside(d, w)), m.trim, inside(.0035 - abs(d), w));
+    } else if kind == 2u {
+        c = mix(c, m.trim, inside(max(.0105 - off, .0035 - abs(off - .0195)), w));
+    } else {
+        // One broad stripe from front to back.
+        c = mix(c, m.trim, inside(min(.0205 - off, -edge.x), w));
+    }
+    return mix(c, vec3f(.016, .017, .020), inside(edge.y, line.y));
+}
+
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
 // the standing skier, `w` the width of a pixel and `line` that of its edges, m.
 fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f) -> vec3f {
     let kind = u32(m.pattern + .5);
+    if kind >= 8u {
+        return shell(m, kind - 8u, bind, edge, w, line);
+    }
     let size = abs(m.span.z);
     let q = at / size;
     let soft = w / size;
@@ -297,13 +322,6 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
             three = inside(.0055 - abs(k - .078), soft);
         }
         case 2u: {
-            if u32(m.weave + .5) == 0u && m.span.z > 0. {
-                // One broad stripe over a hard shell, from front to back, between two thin ones.
-                let off = abs(bind.x);
-                two = inside(.021 - off, w);
-                three = inside(.0022 - abs(off - .0275), w);
-                break;
-            }
             let k = abs(fract(q.y / .078) - .5) * .078;
             two = inside(k - .0225, soft);
             three = inside(.0035 - k, soft);
@@ -436,7 +454,8 @@ fn mirrored(d: vec3f) -> vec3f {
     let ridge = .04 + .24 * noise(level * 1.4 + 7.) + .05 * noise(level * 4.5 + 3.);
     // Pale over the ridge and deep above, as a small dome shows it.
     let sky = envReflect(normalize(vec3f(d.x, max(d.y, .16), d.z)), .06) * (1. + .55 * exp(-6. * max(d.y - ridge, 0.)));
-    let snow = envReflect(normalize(vec3f(level.x, min(d.y, -.12) - .15, level.y)), .4);
+    // Below, the snow at the skier's feet lies in the shade of jacket and nose.
+    let snow = envReflect(normalize(vec3f(level.x, min(d.y, -.12) - .15, level.y)), .4) * mix(.42, 1., smoothstep(-.95, .05, d.y));
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
     let hill = mix(snow * vec3f(.42, .50, .62), snow * vec3f(.10, .15, .16), saturate(forest * 1.4));
     // Its foot fades into the snow before it.
@@ -648,7 +667,7 @@ struct Shade {
         // The coating turns toward its complement at a slant.
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
         // Some of the light comes back from the front of the glass, in its own colour.
-        var seen = mirrored(r) * mix(coat * 1.5 + .04, vec3f(1.), .11 + .89 * pow(1. - ndv, 4.));
+        var seen = mirrored(r) * mix(coat * 1.5 + .02, vec3f(1.), .03 + .97 * pow(1. - ndv, 4.));
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;

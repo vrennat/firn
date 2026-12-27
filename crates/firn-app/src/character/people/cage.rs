@@ -236,6 +236,30 @@ impl Cage {
         }
     }
 
+    /// Evens out dents and creases: points move in and out toward their neighbours, as far
+    /// as `much` says for each, 0 to 1.
+    pub fn relax(&mut self, rounds: usize, much: impl Fn(&Corner) -> f32) {
+        let much: Vec<f32> = self.points.iter().map(much).collect();
+        for _ in 0..rounds {
+            self.face_out();
+            let mut near = vec![(Vec3::ZERO, 0.); self.points.len()];
+            for face in &self.faces {
+                for k in 0..4 {
+                    let (a, b) = (face[k] as usize, face[(k + 1) % 4] as usize);
+                    for (i, j) in [(a, b), (b, a)] {
+                        near[i].0 += self.points[j].p;
+                        near[i].1 += 1.;
+                    }
+                }
+            }
+            for ((c, (sum, n)), much) in self.points.iter_mut().zip(near).zip(&much) {
+                if *much > 0. && n > 0. {
+                    c.p += c.n * (sum / n - c.p).dot(c.n) * *much;
+                }
+            }
+        }
+    }
+
     /// Gives every point the way out of the surface.
     pub fn face_out(&mut self) {
         let mut out = vec![Vec3::ZERO; self.points.len()];

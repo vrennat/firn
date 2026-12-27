@@ -6,7 +6,7 @@ use super::field::{mix, step};
 use super::hats::HEAD;
 use super::material::{Material, Slot, Weave, shade};
 use super::sew::{Corner, Piece};
-use super::{Detail, Kind, Style, Wearer, cover, head};
+use super::{Detail, Kind, Style, Wearer, cover, eyewear, head};
 use crate::character::look::{FACES, Look, Part, SKIN_TONES, linear};
 use glam::{Vec2, Vec3};
 
@@ -53,6 +53,16 @@ pub fn free(w: &Wearer) -> bool {
     !matches!(w.style(Part::Face), BUFF | BALACLAVA)
 }
 
+/// The same skier without goggles and without cloth before the face.
+pub fn bare_face(mut look: Look) -> Look {
+    look.part_mut(Part::Eyewear).style = eyewear::NONE;
+    let cover = look.part_mut(Part::Face);
+    if matches!(cover.style, BUFF | BALACLAVA) {
+        cover.style = 0;
+    }
+    look
+}
+
 pub fn skin_tone(look: &Look) -> [f32; 3] {
     let tone = SKIN_TONES[usize::from(look.skin)];
     let c = linear([(tone >> 16) as u8, (tone >> 8) as u8, tone as u8]);
@@ -80,7 +90,7 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let iris = std::array::from_fn(|i| mix(EYES[1][i], own[i], step(0.12, 0.34, light)));
     let hair = look.part(Part::Hair).dyes[0].linear();
     // Skin shows between the hairs at the edge of a full beard.
-    let beard = matches!(look.part(Part::Face).style, STUBBLE | BEARD);
+    let choice = look.part(Part::Face);
     // White of the eye, iris, pupil. The white glows out of dark skin otherwise.
     let white = shade([0.42, 0.40, 0.37], mix(0.46, 1., step(0.02, 0.30, light)));
     let eye = [white, iris, [0.006, 0.005, 0.005]];
@@ -88,13 +98,35 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
         .gloss(shine)
         .face(&form.face);
     vec![
-        (Slot::Skin, if beard { bare.stubble(0.5) } else { bare }),
+        (
+            Slot::Skin,
+            match choice.style {
+                STUBBLE => bare.stubble(0.9),
+                // It shows at the edge of the long hairs.
+                BEARD => bare.stubble(1.65),
+                _ => bare,
+            },
+        ),
         (Slot::Eye, Material::new(eye, Weave::Eye).gloss(0.85)),
         (
             Slot::Face,
-            Material::of(look.part(Part::Face), Weave::Knit).folds(0.0012),
+            if choice.style == BEARD {
+                let own = beard(hair, skin);
+                let edge = std::array::from_fn(|i| mix(skin[i], own[i], 0.45));
+                Material::new([own, own, edge], Weave::Hair).gloss(0.2)
+            } else {
+                Material::of(choice, Weave::Knit).folds(0.0012)
+            },
         ),
     ]
+}
+
+/// The colour of a full beard. It grows darker than bleached hair on dark skin, where
+/// a bright one looks like a mask.
+fn beard(hair: [f32; 3], skin: [f32; 3]) -> [f32; 3] {
+    let light = |c: [f32; 3]| 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let bright = step(1.6, 4., light(hair) / light(skin)) * step(0.20, 0.05, light(skin));
+    std::array::from_fn(|i| mix(hair[i], hair[i] * 0.16 + skin[i] * 0.40, 0.92 * bright))
 }
 
 /// The collar of the layer under the jacket. It closes the gap between a bare

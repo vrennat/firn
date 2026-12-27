@@ -16,7 +16,7 @@ const SHIELD: u8 = 0;
 const CLASSIC: u8 = 1;
 const SHADES: u8 = 2;
 const UP: u8 = 3;
-const NONE: u8 = 4;
+pub const NONE: u8 = 4;
 
 pub const KIND: Kind = Kind {
     styles: &[
@@ -110,7 +110,7 @@ impl Make {
         let (s, c) = (u * self.wide).sin_cos();
         let r = self.round - 0.0075 * v * v;
         // Domed more than it is, so that it shows sky, ridge and snow one over the other.
-        let n = Vec3::new(s, 0.42 * v, c).normalize();
+        let n = Vec3::new(s, 0.66 * v, c).normalize();
         let ahead = 0.1225 - self.round * 1.03;
         let p = Vec3::new(s * r * 0.965, 1.7285 + self.high * v, ahead + c * r * 1.03);
         (p + n * lift, n)
@@ -151,8 +151,7 @@ fn under(w: &Wearer, p: Vec3) -> f32 {
         over(cover::away(w, p), cover::past(w, p));
     }
     let hat = w.style(Part::Headwear);
-    // Goggles go under a hood, but not when they are up.
-    if hat != hats::NONE && (hat != hats::HOOD || w.style(Part::Eyewear) == UP) {
+    if hat != hats::NONE {
         // A hard shell stands off: the strap goes straight from the frame to it.
         let past = if hats::padded(w) { 0.014 } else { 0. };
         over(hats::outside(hat, p), hats::bare(hat, p) - past);

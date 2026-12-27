@@ -1,7 +1,7 @@
 //! What makes a face somebody's own: a few numbers that move the points of the middle
 //! face in `head.rs`. A player chooses one of four, each as a man and as a woman.
 
-use super::field::{bump, mix, step};
+use super::field::{bump, curve, mix, step};
 use glam::{Vec2, Vec3};
 
 /// Differences from the middle face, in mm where nothing else is said.
@@ -14,6 +14,8 @@ pub struct Traits {
     pub chin_at: [f32; 2],
     /// Share by which all below the eyes is longer.
     pub long: f32,
+    /// How sharp the edge of the jaw is from the ear to the chin.
+    pub edge: f32,
     /// Fullness of the cheeks, and how far the cheekbones stand out.
     pub cheek: f32,
     pub bone: f32,
@@ -45,6 +47,7 @@ const MIDDLE: Traits = Traits {
     chin: 0.,
     chin_at: [0.; 2],
     long: 0.,
+    edge: 1.2,
     cheek: 0.,
     bone: 0.,
     ridge: 0.,
@@ -69,6 +72,7 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             chin: -0.17,
             chin_at: [-4.5, -2.0],
             long: -0.045,
+            edge: 0.6,
             cheek: 1.8,
             bone: 1.0,
             ridge: -5.0,
@@ -86,34 +90,36 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
     // Broad and strong.
     [
         Traits {
-            jaw: 0.10,
-            chin: 0.16,
-            chin_at: [1., 1.5],
+            jaw: 0.145,
+            chin: 0.24,
+            chin_at: [1.5, 2.],
+            edge: 2.4,
             cheek: 1.4,
-            bone: 0.8,
-            ridge: 1.0,
+            bone: 1.2,
+            ridge: 1.6,
             nose: [0.30, 0.5, -2.0, -0.8, 0.04],
             lips: 0.32,
             mouth: 0.07,
-            eyes: [-0.2, 0., 0.6, 0.],
-            brows: [5.2, -0.2, -0.3],
+            eyes: [-0.7, -0.2, 0.6, 0.],
+            brows: [6.0, -1.3, -1.4],
             neck: -0.06,
             ..MIDDLE
         },
         Traits {
-            jaw: -0.06,
-            chin: -0.12,
-            chin_at: [-3.5, -1.],
+            jaw: -0.015,
+            chin: -0.04,
+            chin_at: [-3., -0.5],
             long: -0.02,
-            cheek: 2.8,
-            bone: 1.8,
+            edge: 1.3,
+            cheek: 2.6,
+            bone: 2.6,
             ridge: -4.4,
             nose: [0.12, -1.2, -4.0, 1.2, 0.20],
             lips: 0.66,
             mouth: 0.02,
-            eyes: [0.9, 0.8, 0.6, 0.],
+            eyes: [0.5, 0.4, 0.6, 0.],
             lashes: 1.,
-            brows: [3.0, 1.8, 1.0],
+            brows: [3.8, 1.0, 0.1],
             neck: 0.11,
             ..MIDDLE
         },
@@ -125,6 +131,7 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             chin: -0.05,
             chin_at: [1.5, 1.],
             long: 0.050,
+            edge: 1.4,
             cheek: -1.6,
             bone: 1.2,
             ridge: 0.6,
@@ -141,6 +148,7 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             chin: -0.16,
             chin_at: [-2., -1.],
             long: 0.005,
+            edge: 0.9,
             cheek: 0.2,
             bone: 1.8,
             ridge: -4.0,
@@ -158,26 +166,28 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
     // Round and soft.
     [
         Traits {
-            jaw: 0.02,
-            chin: 0.02,
-            chin_at: [-3., -1.5],
-            long: -0.045,
-            cheek: 2.6,
-            bone: 1.6,
+            jaw: 0.035,
+            chin: -0.03,
+            chin_at: [-4.5, -2.5],
+            long: -0.06,
+            edge: 0.2,
+            cheek: 4.0,
+            bone: 1.8,
             ridge: -2.2,
             nose: [0.10, -1.8, -4.8, 0.6, 0.10],
             lips: 0.12,
             mouth: -0.03,
-            eyes: [-0.3, 0.9, 1.4, 1.],
-            brows: [4.0, 1.2, -0.4],
+            eyes: [0.1, 1.0, 1.4, 1.],
+            brows: [3.5, 2.4, 1.2],
             ..MIDDLE
         },
         Traits {
             jaw: -0.09,
             chin: -0.17,
             chin_at: [-6., -3.],
-            long: -0.07,
-            cheek: 3.8,
+            long: -0.075,
+            edge: 0.,
+            cheek: 5.0,
             bone: 1.6,
             ridge: -5.4,
             nose: [-0.06, -2.4, -5.6, 1.8, 0.26],
@@ -185,7 +195,7 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             mouth: -0.09,
             eyes: [0.8, 1.5, 1.4, 1.],
             lashes: 0.8,
-            brows: [2.7, 2.0, 0.],
+            brows: [2.5, 2.9, 1.0],
             neck: 0.12,
             ..MIDDLE
         },
@@ -202,6 +212,7 @@ impl Traits {
             chin: of(|t| t.chin) + 0.03 * girth,
             chin_at: std::array::from_fn(|i| mix(a.chin_at[i], b.chin_at[i], woman)),
             long: of(|t| t.long),
+            edge: of(|t| t.edge) - 0.5 * girth,
             cheek: of(|t| t.cheek) + 1.8 * girth,
             bone: of(|t| t.bone),
             ridge: of(|t| t.ridge),
@@ -230,6 +241,15 @@ impl Traits {
         q.x *= 1. + self.jaw * jaw + (self.chin - 0.5 * self.jaw) * chin * step(40., 10., p.x);
         q.y -= self.chin_at[0] * chin;
         q.z += self.chin_at[1] * chin;
+        // Its edge stands out from the ear to the chin, over a hollow.
+        let rim = curve(
+            &[(-20., 3.), (3., -2.), (34., -21.), (62., -35.), (87., -43.)],
+            p.z,
+        );
+        let sides = step(-34., -14., p.z) * step(10., 26., p.x);
+        let off = p.y - rim;
+        q += Vec3::new(0.9, -0.25, 0.2) * (self.edge * sides * bump((off - 1.) / 13.));
+        q -= Vec3::new(0.8, 0., 0.3) * (0.7 * self.edge * sides * bump((off - 24.) / 15.));
         // Cheeks fill out to the side and ahead.
         let cheek = near(46., 20., 40., 46.) * front;
         q += Vec3::new(0.75, 0., 0.66) * (self.cheek * cheek);

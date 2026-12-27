@@ -154,6 +154,11 @@ impl Material {
         self.pattern = f32::from(pattern as u8);
         self
     }
+    /// A pattern as it is painted on a helmet, which has a dark rubber edge.
+    pub fn hard(mut self, pattern: Pattern) -> Self {
+        self.pattern = 8. + f32::from(pattern as u8);
+        self
+    }
     /// The second edge of the cloth is the distance to a line of the third
     /// colour, `half` as wide on each side.
     pub fn piping(mut self, half: f32) -> Self {

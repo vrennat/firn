@@ -11,7 +11,7 @@ use super::net::{Skin, lines, settle, slope};
 use super::scalp::around;
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover, face};
-use crate::character::look::{Look, Part, Pattern};
+use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -55,7 +55,13 @@ pub const KIND: Kind = Kind {
             like: NONE,
         },
     ],
-    pieces: &[(&[Part::Headwear, Part::Face], make)],
+    pieces: &[
+        (&[Part::Headwear, Part::Face], make),
+        (
+            &[Part::Headwear, Part::Jacket, Part::Pack, Part::Gloves],
+            hood,
+        ),
+    ],
     paint,
 };
 
@@ -75,10 +81,9 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let fitted = |m: Material| m.fit(form.up(1.665), form.up(1.870));
     match choice.style {
         HELMET | VISOR => {
-            let mut shell = Material::new([main, second, shade(RUBBER, 0.9)], Weave::Smooth);
-            if choice.pattern == Pattern::Stripes {
-                shell = shell.pattern(choice.pattern);
-            }
+            // Its stripe has the colour of the trim where the second is on the shell below.
+            let stripe = if choice.style == VISOR { trim } else { second };
+            let shell = Material::new([main, second, stripe], Weave::Smooth).hard(choice.pattern);
             // Pads and webbing, dark whatever the shell is.
             let pad = shade(trim, 0.6);
             vec![
@@ -277,7 +282,7 @@ pub fn outside(style: u8, p: Vec3) -> f32 {
 /// The inside of it, which is what a head may fill.
 pub fn lining(style: u8, p: Vec3) -> f32 {
     match style {
-        HOOD => hood_away(p) + 0.010,
+        HOOD => hood_away(p) + 0.009,
         BEANIE | BOBBLE => KNIT.away(mm(p)) * 0.001 + 0.001,
         _ => (cut(style).0.away(mm(p)) + cut(style).1) * 0.001,
     }
@@ -353,6 +358,13 @@ fn crown(
         }
     }
     let n = cols as u32 + 1;
+    // The last ring is one place, or one looks in between its corners.
+    let last = &mut out.corners[(base + (rings as u32 - 1) * n) as usize..];
+    let by = 1. / last.len() as f32;
+    let [p, way] = [|c: &Corner| c.p, |c: &Corner| c.n].map(|f| last.iter().map(f).sum::<Vec3>());
+    for c in last {
+        (c.p, c.n) = (p * by, way.normalize());
+    }
     for r in 1..rings as u32 {
         for k in 0..n - 1 {
             let (a, b) = (base + (r - 1) * n + k, base + r * n + k);
@@ -481,7 +493,6 @@ fn make(w: &Wearer) -> Piece {
         HELMET | VISOR => helmet(w, style, &mut out),
         BEANIE | BOBBLE => beanie(w, style, &mut out),
         CAP => cap(w, &mut out),
-        HOOD => return hood(w),
         _ => {}
     }
     out.sized_head(w.form)
@@ -892,81 +903,143 @@ fn hood_away(p: Vec3) -> f32 {
     d - 0.0062 * fold * step(1.77, 1.67, p.y) * step(1.59, 1.64, p.y) * step(0.05, -0.02, p.z)
 }
 
-/// How far a place is before the opening of a hood.
+/// How far a place is before the opening of a hood: an arch over the forehead, whose sides
+/// come down along the cheeks and end on the collar, a hand apart.
 fn opening(p: Vec3) -> f32 {
-    let z = curve(
-        &[
-            (1.560, 0.074),
-            (1.620, 0.074),
-            (1.680, 0.066),
-            (1.740, 0.062),
-            (1.800, 0.080),
-            (1.860, 0.106),
-        ],
+    let high = p.z
+        - curve(
+            &[
+                (1.680, 0.066),
+                (1.740, 0.062),
+                (1.800, 0.080),
+                (1.860, 0.106),
+            ],
+            p.y,
+        );
+    let around = p.x.abs().atan2(p.z + 0.02);
+    let half = curve(
+        &[(1.560, 0.50), (1.620, 0.56), (1.665, 0.64), (1.705, 0.72)],
         p.y,
     );
-    p.z - z
+    let low = (half - around) * p.x.hypot(p.z + 0.02);
+    mix(high, low, step(1.725, 1.685, p.y))
 }
 
+/// The hood of the jacket, up. It is sewn on at the foot of the collar and goes around it.
 fn hood(w: &Wearer) -> Piece {
+    let mut out = Piece::default();
+    if w.style(Part::Headwear) != HOOD {
+        return out;
+    }
     let form = w.form;
-    let (gap, target) = match w.detail {
-        Detail::Close => (0.0130, 1300),
-        Detail::Near => (0.0155, 820),
-        Detail::Middle => (0.024, 420),
-        Detail::Far => (0.040, 170),
+    let (gap, target, hem) = match w.detail {
+        Detail::Close => (0.0130, 1300, 6),
+        Detail::Near => (0.0155, 820, 5),
+        Detail::Middle => (0.024, 420, 3),
+        Detail::Far => (0.040, 170, 0),
     };
     let x = lines(-0.150, 0.150, |_| gap);
     let y = lines(1.530, 1.900, |_| gap);
     let z = lines(-0.190, 0.150, |_| gap);
-    let mut skin = Skin::net([&x, &y, &z], &hood_away);
-    // Its foot goes under the collar.
-    let past = |p: Vec3| opening(p).max(1.572 - p.y);
-    skin.cut(&hood_away, &past);
+    let coat = w.coat();
+    let field = |p: Vec3| {
+        let d = hood_away(p);
+        if p.y > 1.70 {
+            return d;
+        }
+        // Over the collar, and into the jacket along its seam.
+        let over = mix(-0.008, 0.008, step(1.545, 1.580, p.y)) - 0.05 * step(1.63, 1.69, p.y);
+        blend(d, coat.away(p) - over, 0.02)
+    };
+    let mut skin = Skin::net([&x, &y, &z], &field);
+    // Its foot ends in the jacket.
+    let sunk = |p: Vec3| {
+        if p.y > 1.63 {
+            -0.05
+        } else {
+            mix(-coat.away(p) - 0.004, -0.05, step(1.595, 1.625, p.y))
+        }
+    };
+    let past = |p: Vec3| opening(p).max(sunk(p)).max(1.540 - p.y);
+    skin.cut(&field, &past);
     skin.thin(target, |_| 1.);
-    skin.rest(&hood_away);
+    skin.rest(&field);
     let corner = |p: Vec3, n: Vec3| {
-        let low = step(1.650, 1.585, p.y);
+        let low = step(1.660, 1.585, p.y);
         let mut c = Corner::new(p, n, Slot::Hood, HEAD.mix(form.trunk_hold(p), low));
+        // As large as the head above and as the jacket below.
+        c.p = form
+            .sized_head(p)
+            .lerp(form.sized(p), step(1.655, 1.590, p.y));
         c.cloth = Vec2::new(p.x + p.z * 0.4, p.y);
-        c.seam = -opening(p) - 0.018;
-        // Piped along the edge.
-        c.trim = (-opening(p) - 0.003) * 0.5;
+        // Three panels, the middle one narrower at the neck.
+        c.seam = p.x.abs() - mix(0.028, 0.044, step(1.64, 1.74, p.y));
         c.loose = 0.45 * step(0.01, 0.05, -opening(p));
-        c.open = (0.35 + 0.65 * (hood_away(p + n * 0.02) / 0.02).clamp(0., 1.))
-            * mix(0.5, 1., step(1.58, 1.63, p.y));
+        c.open = (0.35 + 0.65 * (field(p + n * 0.02) / 0.02).clamp(0., 1.))
+            * mix(0.6, 1., step(1.555, 1.60, p.y));
         c.snow = 0.8;
         c
     };
-    let mut out = Piece::from_skin(&skin, |_| 0, &[10.], |p, n, _| corner(p, n));
+    out = Piece::from_skin(&skin, |_| 0, &[10.], |p, n, _| corner(p, n));
     // The lining, which one sees beside the face.
+    const THICK: f32 = 0.007;
     let mut inner = Skin {
         p: skin.p.clone(),
         n: skin.n.clone(),
         tris: skin.tris.iter().map(|t| [t[0], t[2], t[1]]).collect(),
     };
     inner.thin(target / 3, |_| 1.);
+    let lined = |p: Vec3, n: Vec3| {
+        let mut c = corner(p - n * THICK, -n);
+        (c.open, c.snow, c.seam) = (0.42, 0., 0.2);
+        c
+    };
     out.add(Piece::from_skin(
         &inner,
         |_| 0,
         &[10.],
-        |p, n, _| {
-            let mut c = corner(p - n * 0.009, -n);
-            c.slot = Slot::Lining;
-            (c.open, c.snow, c.seam) = (0.3, 0., 0.2);
-            c
-        },
+        |p, n, _| lined(p, n),
     ));
-    out.rim(&skin, &past, [0.009, 0.03], |p, n, inside| {
+    out.rim(&skin, &past, [THICK, 0.03], |p, n, inside| {
         let mut c = corner(p, n);
         if inside {
-            let (p, n) = settle(&|p| hood_away(p) + 0.010, p, 0.05);
-            (c.p, c.n) = (p, -n);
-            c.slot = Slot::Lining;
-            (c.open, c.snow) = (0.3, 0.);
+            let (p, n) = settle(&|p| field(p) + THICK, p, 0.05);
+            c = lined(p + n * THICK, n);
         }
         c.seam = 0.2;
         c
     });
-    out.sized_head(form)
+    if hem > 0 {
+        // A cord runs in the hem and rounds it.
+        for mut ring in skin.loops() {
+            let on = |i: &u32| opening(skin.p[*i as usize]).abs() < 0.003;
+            let Some(first) =
+                (0..ring.len()).find(|&k| on(&ring[(k + 1) % ring.len()]) && !on(&ring[k]))
+            else {
+                continue;
+            };
+            ring.rotate_left(first);
+            let mut line: Vec<Vec3> = (ring[1..].iter().take_while(|i| on(i)))
+                .map(|&i| skin.p[i as usize] - skin.n[i as usize] * 0.003)
+                .collect();
+            if line.len() < 8 {
+                continue;
+            }
+            let last = line.len() - 1;
+            for _ in 0..4 {
+                let old = line.clone();
+                for i in 1..last {
+                    line[i] = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
+                }
+            }
+            let line = path(&line, if w.detail == Detail::Close { 34 } else { 20 });
+            let line: Vec<_> = line.into_iter().map(|p| (p, 0.0052)).collect();
+            out.cord(&line, hem, |p, n, at| {
+                let mut c = corner(p, n);
+                (c.cloth, c.trim, c.seam, c.open) = (at, 0., 0.2, 0.9);
+                c
+            });
+        }
+    }
+    out
 }

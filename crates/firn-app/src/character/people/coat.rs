@@ -479,6 +479,11 @@ impl Coat {
         .sized(form)
     }
 
+    /// The jacket with its hood down, for hair that falls over both.
+    pub fn back(&self, p: Vec3) -> f32 {
+        self.away(p).min(self.hood_away(p))
+    }
+
     fn hood_away(&self, p: Vec3) -> f32 {
         // The sack.
         let a = p.x.atan2(-p.z);

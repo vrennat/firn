@@ -44,6 +44,7 @@ use crate::mesh::SkinMesh;
 use body::Form;
 use coat::Coat;
 pub use coat::{Held, skirt};
+pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
 pub use hair::plaited;
 use material::{Material, SLOTS, Slot};

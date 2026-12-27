@@ -157,10 +157,12 @@ fn mouth((top, low): &([[f32; 3]; 5], [[f32; 3]; 4])) -> Vec<Vec3> {
 }
 
 pub fn skin(w: &Wearer) -> Piece {
-    if hats::closed(w) && eyewear::sealed(w) && !face::free(w) {
+    let hat = w.style(Part::Headwear);
+    // A hood leaves the forehead free, but not over a balaclava.
+    let closed = hats::closed(w) && (hat != hats::HOOD || cover::whole(w));
+    if closed && eyewear::sealed(w) && !face::free(w) {
         return Piece::default();
     }
-    let hat = w.style(Part::Headwear);
     let form = w.form;
     let mut cage = Cage::default();
     // `lip` is a distance into the red, `lash` into dark hair, mm.
@@ -296,7 +298,7 @@ pub fn skin(w: &Wearer) -> Piece {
     });
     cage.fit();
     let (rounds, target) = match w.detail {
-        Detail::Close => (2, 3700),
+        Detail::Close => (2, 4600),
         Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
         Detail::Far => (1, 260),
@@ -304,6 +306,23 @@ pub fn skin(w: &Wearer) -> Piece {
     for _ in 0..rounds {
         cage = cage.smoothed();
     }
+    // A small chin and a flat bridge crease the skin beside the mouth and the nose, and the
+    // sun shows every crease.
+    cage.relax(5 * rounds * rounds, |c| {
+        let q = Vec2::new(c.cloth.x.abs(), c.cloth.y) * 1000.;
+        let near = |x: f32, y: f32, wide: f32, high: f32| {
+            step(
+                1.,
+                0.45,
+                ((q - Vec2::new(x, y)) / Vec2::new(wide, high)).length(),
+            )
+        };
+        let front = step(0.02, 0.05, c.seam);
+        let chin = near(33., -8., 24., 30.) * step(-1.5, -4., c.second * 1000.);
+        let corner = near(19., 80., 13., 17.) * step(-2.2, -4.5, c.trim * 1000.);
+        let cheek = near(38., 30., 16., 24.);
+        0.6 * front * chin.max(corner).max(cheek)
+    });
     let mut out = cage.piece();
     for c in &mut out.corners {
         c.open = mix(c.open, 1., 0.35);
@@ -320,7 +339,9 @@ pub fn skin(w: &Wearer) -> Piece {
         } else {
             0.008
         };
-        c.p -= c.n * (deep * behind.max(step(158., 172., p.y)));
+        // The hollow of an ear is deeper than the cheek of a round face.
+        let ear = bump(((p.y - 60.) / 26.).hypot((p.z + 8.) / 17.));
+        c.p -= c.n * (deep * behind.max(step(158., 172., p.y)) + 0.0045 * ear);
     }
     let beard = if w.style(Part::Face) == face::BEARD {
         grown(w.detail, &mut out)
@@ -336,7 +357,14 @@ pub fn skin(w: &Wearer) -> Piece {
     let corners = &out.corners;
     (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
     if hats::worn(w) {
-        out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
+        // One looks into a hood from the front, down to the shirt.
+        let seen = |p: Vec3| {
+            let front = hat == hats::HOOD && p.z > at(Vec3::Z * -45.).z;
+            if front { -0.02 } else { f32::MIN }
+        };
+        out.under(&|p| hats::lining(hat, p), &|p| {
+            hats::bare(hat, p).max(seen(p))
+        });
         hats::deeper(w, &mut out);
     }
     if !face::free(w) {
@@ -374,20 +402,26 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
             let inside = (cheek - q.y).min(low).min(z + 7.).min(lips * 1.2);
             let clump = noise(Vec2::new(q.x * 0.13 + 9., q.y * 0.045 + 5.))
                 + 0.5 * noise(Vec2::new(q.x * 0.29 + 3., q.y * 0.08 + 1.));
-            let long = mix(5.5, 12., step(6., -30., q.y) * step(40., 90., z));
+            let long = mix(5.5, 12.5, step(6., -30., q.y) * step(40., 90., z));
+            // Locks that run together to their ends.
+            let lock = (q.x * 0.42 + 2.2 * noise(Vec2::new(q.x * 0.05, q.y * 0.07))).sin();
+            let clump = clump + 0.22 * lock * step(10., -14., q.y);
             // The moustache is narrow and as full.
             let lip = step(4., 12., q.y) * step(40., 32., x);
             let full = mix(step(-1., 13., inside), step(-1., 3.5, inside), lip);
             // Its edge goes into the skin.
             let far = long * full * (0.62 + 0.5 * clump) - 2.5 * step(0.5, -3., inside);
             c.p += (c.n * far + Vec3::NEG_Y * 0.35 * far.max(0.)) * 0.001;
-            c.slot = Slot::Hair;
+            c.slot = Slot::Face;
             // The strands run down and to the chin.
             let around = q.x.atan2(z.max(-20.) + 25.) * 85.;
-            let slant = 0.22 * q.y * (q.x / 14.).clamp(-1., 1.);
-            c.cloth = Vec2::new(around + slant, q.y) * 0.001;
+            let slant = 0.22 * q.y * (q.x / 14.).clamp(-1., 1.)
+                + 2.5 * (noise(Vec2::new(q.x * 0.07, q.y * 0.05 + 20.)) - 0.5);
+            // Short hairs, not one from the ear to the chin.
+            c.cloth = Vec2::new(around + slant, q.y * 2.6) * 0.001;
             (c.second, c.loose, c.snow) = (-0.2, 0., 0.3);
-            c.trim = (3.6 - inside) * 0.001;
+            // Single hairs at its edge.
+            c.trim = (mix(5., 3., lip) - inside) * 0.001;
             c.open = mix(0.62, 1., (clump * 1.1 - 0.35).clamp(0., 1.));
             inside
         })
@@ -399,11 +433,33 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
         Detail::Middle => 240,
         Detail::Far => 110,
     };
-    out.thin(target, |_| 1.);
+    out.thin(target, |p| {
+        let q = (p - at(Vec3::ZERO)) * 1000.;
+        let lips = Vec2::new(q.x.abs() * 0.7, q.y - 9.).length();
+        1. + 5. * bump(lips / 26.)
+    });
+    // Past the cheek one sees its edge from behind.
+    let back: Vec<[u32; 3]> = (out.tris.iter())
+        .filter(|t| {
+            t.iter().all(|&i| {
+                let c = &out.corners[i as usize];
+                c.trim > -0.014 && c.p.x.abs() > 0.034 && c.p.y > at(Vec3::ZERO).y
+            })
+        })
+        .copied()
+        .collect();
+    for [a, b, c] in back {
+        let turned = [a, c, b].map(|i| {
+            let mut c = out.corners[i as usize];
+            (c.n, c.open) = (-c.n, 0.6);
+            out.push(c)
+        });
+        out.tris.push(turned);
+    }
     // The skin gives way under it, more under a coarse one.
     let deep = if detail.small() { 0.004 } else { 0.010 };
     for (c, inside) in skin.corners.iter_mut().zip(inside) {
-        c.p -= c.n * deep * step(3., 8., inside);
+        c.p -= c.n * deep * step(5., 12., inside);
     }
     out
 }
@@ -482,7 +538,8 @@ pub fn eyes(w: &Wearer) -> Piece {
             let ring = (0..12).map(|k| {
                 let (s, c) = (std::f32::consts::TAU * k as f32 / 12.).sin_cos();
                 let at = [c * 13.2 * size, s * 6.6 * size];
-                let p = on_eye(at, 0.);
+                // Its edge is behind the lids.
+                let p = on_eye(at, if size > 1. { -1.2 } else { 0. });
                 ways.push(((p - BALL) / (ROUND * ROUND) * Vec3::new(side, 1., 1.)).normalize());
                 let p = w.form.face.moved(p);
                 let mut c = point(p * Vec3::new(side, 1., 1.), Slot::Eye);
