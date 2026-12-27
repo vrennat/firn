@@ -115,3 +115,19 @@ fn light_skis_get_round_a_bend() {
         leaves(name, [entry]);
     }
 }
+
+#[test]
+fn a_foot_beside_a_wide_top_gets_up_on_it() {
+    // In switch and at an angle one foot comes down beside the box. A turn needs both on it.
+    leaves(
+        "Platform",
+        [(-1.0, 0.4), (-1.0, 0.6), (1.0, 0.6)].map(|(side, aside)| Entry {
+            trick: Trick::Taps(1),
+            side,
+            aside,
+            aim: -6.0,
+            switch: true,
+            ..Entry::default()
+        }),
+    );
+}

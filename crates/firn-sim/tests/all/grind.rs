@@ -766,6 +766,23 @@ fn a_turn_let_go_shortly_before_the_end_comes_down_in_line() {
     }
 }
 
+#[test]
+fn a_crouch_over_a_rail_is_for_the_next_pop_and_no_grab() {
+    let hill = one(plan(Style::Box, 0.6, 16.0));
+    // The thumb rests in the middle for a moment after the pop.
+    let run = ride(&hill, start(0.0, 9.0), |s, _| {
+        let body = match s {
+            5.0..6.0 | 12.0.. => 1.0,
+            6.0..6.8 => 0.0,
+            _ => -1.0,
+        };
+        keys(0.0, body)
+    });
+    let over = || run.snaps.iter().filter(|s| s.grind.stance == 1.0);
+    assert!(run.stood() && over().filter(|s| !s.grind.on).count() > 200);
+    assert!(over().all(|s| s.trick.grab.is_none()));
+}
+
 /// Brakes to a stop on the rail, where they step down by themselves. To `side` if the stick
 /// is over just then, and with a pop if they do one a moment earlier.
 fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
