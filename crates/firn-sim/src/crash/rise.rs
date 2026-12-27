@@ -48,7 +48,7 @@ impl Default for RiseTuning {
 }
 
 /// Share of the way up at which a lost ski is back under its boot.
-const BACK: f64 = 0.72;
+pub(super) const BACK: f64 = 0.72;
 
 /// A skier on the way up. The two ends are kept from the ground under them.
 #[derive(Clone, Debug)]
@@ -770,6 +770,15 @@ fn shift(terrain: &dyn Terrain, floor: &mut DVec3, by: DVec3, poses: &mut [Pose;
 }
 
 impl Rise {
+    /// The collision legs stop at 85.5 cm. On a traverse that can leave
+    /// the downhill ski hanging above its mark. Once both bindings close,
+    /// give the drawn legs the actual stance they will ski away from.
+    pub(super) fn stance(&self, side: usize, ski: Pose, part: f64) -> Pose {
+        let mut goal = self.to[SKI + side];
+        goal.p.y -= self.sink;
+        ski.mix(&goal, smoothstep(BACK, 1., part))
+    }
+
     /// Horizontal speed `part` of the way up: from the slide into the skis.
     fn glide(&self, part: f64) -> DVec3 {
         // Lose the last of a stopped slide before loading the glove.

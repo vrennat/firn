@@ -317,14 +317,30 @@ impl Animator {
     pub fn update(&mut self, snapshot: &Snapshot, view: &AnimView<'_>) -> SkinPose {
         self.notice_skis(snapshot);
         let scale = self.skeleton.scale;
-        if scale == 1. || snapshot.mode == SkierMode::Crashed {
+        if scale == 1. {
             return self.animate(snapshot, view);
         }
         // Another size of body keeps the angles of its joints: the hips move
         // up or down over the boots, which stay where the simulation has them.
         let mut own = snapshot.clone();
         let boots = (own.boots[0].p + own.boots[1].p) * 0.5;
-        let up = (own.pelvis.p - boots) * (scale - 1.);
+        // When lying down, scale about the snow under the body. Scaling
+        // about raised boots instead would bury a tall skier's shoulders.
+        let mut support = boots;
+        if own.mode == SkierMode::Crashed && own.rise < 0.72 {
+            let n = normal(view.ground, own.pelvis.p);
+            let low = [
+                RagdollBone::Pelvis,
+                RagdollBone::Chest,
+                RagdollBone::HandL,
+                RagdollBone::HandR,
+            ]
+            .map(|b| (own.ragdoll[b as usize].p - boots).dot(n))
+            .into_iter()
+            .fold(0., f64::min);
+            support += n * low * (1. - smoothstep(0.49, 0.72, own.rise));
+        }
+        let up = (own.pelvis.p - support) * (scale - 1.);
         own.pelvis.p += up;
         own.upper.p += up + (own.upper.p - snapshot.pelvis.p) * (scale - 1.);
         self.animate(&own, view)
@@ -881,14 +897,26 @@ impl Animator {
             self.ski_offset = physical.inverse().compose(skiing);
         }
         let fallen = rag[RagdollBone::Pelvis as usize];
-        // After getting up the last ragdoll pose is stationary, but the
-        // skier may already be travelling several metres per second.
-        let hips = if snapshot.mode == SkierMode::Crashed {
-            fallen.p
+        // Follow the fitted hips throughout the fall. Ease into a soft
+        // knee as the bindings seat, before the downhill leg runs out of
+        // reach. Let the skiing stance take over as the weight settles.
+        let mut pelvis_tf = blend_rigid(skiing, RigidTransform::new(physical.p, fallen.q), fall);
+        let loaded = if snapshot.mode == SkierMode::Crashed {
+            firn_sim::crash::Ragdoll::seating(snapshot.rise)
         } else {
-            physical.p
+            smoothstep(0.5, 1., fall)
         };
-        let pelvis_tf = blend_rigid(skiing, RigidTransform::new(hips, fallen.q), fall);
+        if loaded > 0. {
+            pelvis_tf.p += loaded
+                * pelvis_soft_drop(
+                    pelvis_tf.p,
+                    pelvis_tf.q,
+                    hip_local,
+                    boot_poses.map(|boot| boot.p),
+                    max_leg_len * 0.95,
+                    self.tuning.leg_soft_ratio,
+                );
+        }
         let pelvis_q = pelvis_tf.q;
         world[Bone::Pelvis.idx()] = pelvis_tf;
 
@@ -1059,7 +1087,7 @@ impl Animator {
                     .local_offset(Bone::ClavicleL, Bone::UpperArmL)
                     .y;
             let back = world[Bone::Spine3.idx()];
-            let target = chest.p - fallen.p + chest.q * DVec3::Y * 0.095;
+            let target = (chest.p - fallen.p + chest.q * DVec3::Y * 0.095) * scale;
             let actual = back.p - pelvis_tf.p + back.q * DVec3::Y * socket_y;
             let reach = (target - actual).clamp_length_max(0.105) * fall;
             for (i, b) in [Bone::Spine1, Bone::Spine2, Bone::Spine3]
