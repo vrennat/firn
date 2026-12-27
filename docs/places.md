@@ -94,11 +94,42 @@ blocks of ice where the sea broke.
 | Fair Weather | The easy way: summit dome, cairns, wide snowfields, forest |
 | Falling Glass | Over the lip and down the headwall into the bowl |
 | Cold Front | A long natural gully beside the bowl, then its own trail |
-| High Pressure | The ridge between the ravines, with both in view |
+| High Pressure | The ridge between the ravines, in three broad shelves. Fly off each edge onto the bench below, or roll over it on the left |
 | Splinter | A narrow gully into the second ravine, the steepest start |
 
 Worth finding: the curtains of ice beside the headwall, the refuge in the hidden bowl,
 the bell on the summit.
+
+### Splitstone
+
+- **Ground.** A high crown that falls away in two steps, a side valley and a long
+  way down through forest.
+- **Why it is different.** Its longest line tells a story: open summit, ice, a second
+  drop, forest, and houses at the end. The ice is the choice of the day. It lies
+  across the shelf between the two rolls, as high as houses, and leaves three ways
+  through that all meet above the second roll.
+
+| Drop | What it is |
+| --- | --- |
+| Crownfall | 3.4 km: off the summit, through the ice towers, over the second roll and down to the village. The street is wide enough to ride through, and to stop in below the church |
+| Larch Hook | Easy first turns, then a sharp fall through two stands of timber |
+| Split Rail | The high bank, or the cut through the middle of the bend |
+| The Vice | A steep slot whose wall opens into the valley |
+
+### Timberyard
+
+- **Ground.** Made up: an even logging hill above a mill yard, with four lines side by
+  side.
+- **Why it is different.** Everything on it is timber: trunks to slide, tables, barns
+  and woodpile hips. Along one side a log flume winds down the hill. Its walls carry
+  whoever leans into them, and whoever does not slides back to the middle.
+
+| Drop | What it is |
+| --- | --- |
+| Log Flume | One narrow tube, bend after bend, then out into the yard. Halfway the walls sink away: straight on for the second tube, or out to Sawmill |
+| Sawmill | Groomed. The mill yard, one log, table and stone wall after another |
+| Bridge Run | A fast forest track past barns and footbridges |
+| Timber Jam | Pillows and woodpiles through the densest timber |
 
 ### Paperwood
 
