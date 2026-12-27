@@ -1,47 +1,143 @@
-//! Loose shell trousers: one field for the seat and both legs, so that the
-//! crotch is cloth and not two pipes. The knees are cut bent, the cloth stacks
-//! over the boots, and each leg creases in its own way.
+//! Trousers: one field for the seat and both legs, so that the crotch is cloth
+//! and not two pipes. The knees are cut bent, the cloth stacks over the boots, and
+//! each leg creases in its own way. A [`Cut`] says how wide one is and what is
+//! sewn on.
 
 use super::body::{Form, SIDES};
-use super::coat::FOLDS;
+use super::coat::{self, FOLDS, seams};
 use super::field::{Fold, Tube, between, blend, bump, curve, hash, mix, step};
 use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer};
+use super::{Detail, Kind, Style, Wearer, pack};
 use crate::character::look::{Look, Part};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const SHELL: u8 = 0;
+const BIB: u8 = 3;
 
 pub const KIND: Kind = Kind {
     styles: &[
         Style {
             name: "Shell",
-            like: SHELL,
+            like: 0,
         },
         Style {
             name: "Baggy",
-            like: SHELL,
+            like: 1,
         },
         Style {
             name: "Slim",
-            like: SHELL,
+            like: 2,
         },
         Style {
             name: "Bib",
-            like: SHELL,
+            like: BIB,
         },
     ],
-    pieces: &[(&[Part::Trousers], |w| Trousers::new(w.form).make(w))],
+    pieces: &[
+        (&[Part::Trousers], |w| Trousers::new(w).make(w)),
+        // The coat and all it depends on.
+        (
+            &[Part::Trousers, Part::Jacket, Part::Pack, Part::Gloves],
+            bib,
+        ),
+    ],
     paint,
 };
 
+struct Cut {
+    /// Room at the thigh, the knee and the hem against a shell, m.
+    room: [f32; 3],
+    /// Depth of the folds against those of a shell.
+    folds: f32,
+    /// How much lower the cloth lies on the boot, m.
+    long: f32,
+    /// Pockets on the thighs in place of a vent.
+    cargo: bool,
+    piping: f32,
+    /// Metres into the second colour, and from a line in the third.
+    panels: fn(&Place) -> (f32, f32),
+}
+
+/// A place on a leg, for its panels.
+struct Place {
+    y: f32,
+    /// Metres round the leg from its front and from its outer side.
+    front: f32,
+    outer: f32,
+    /// Radians from its inner side.
+    inner: f32,
+}
+
+impl Place {
+    /// The lower end, highest on the inside where the edges of the skis rub.
+    fn scuff(&self, high: f32) -> f32 {
+        high + 0.085 * step(1.35, 0.25, self.inner) - self.y
+    }
+}
+
+const SHELL: Cut = Cut {
+    room: [0.; 3],
+    folds: 1.,
+    long: 0.,
+    cargo: false,
+    piping: 0.,
+    // The knee and the lower end are of a tougher cloth.
+    panels: |s| {
+        let knee = Vec2::new(s.front, (s.y - 0.575) * 0.62).length();
+        ((0.075 - knee).max(s.scuff(0.225)), 0.2)
+    },
+};
+
+const BAGGY: Cut = Cut {
+    room: [0.010, 0.017, 0.013],
+    folds: 1.35,
+    long: 0.012,
+    cargo: true,
+    piping: 0.,
+    panels: |s| (s.scuff(0.190), 0.2),
+};
+
+const SLIM: Cut = Cut {
+    room: [-0.008, -0.012, -0.005],
+    folds: 0.7,
+    long: -0.010,
+    cargo: false,
+    piping: 0.0035,
+    // A panel down the outside with a line before and behind it.
+    panels: |s| {
+        let into = 0.030 - s.outer.abs();
+        (into, into + 0.009)
+    },
+};
+
+const BIBS: Cut = Cut {
+    room: [0.004, 0.006, 0.005],
+    folds: 1.1,
+    long: 0.004,
+    cargo: false,
+    piping: 0.0028,
+    panels: |s| (s.scuff(0.250), s.outer),
+};
+
+const CUTS: [&Cut; 4] = [&SHELL, &BAGGY, &SLIM, &BIBS];
+
+fn cut(style: u8) -> &'static Cut {
+    CUTS[usize::from(style).min(CUTS.len() - 1)]
+}
+
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
-    let shell = Material::of(look.part(Part::Trousers), Weave::Shell).cloth();
-    let shell = shell.folds(FOLDS).gloss(0.09).piping(0.002);
+    let choice = look.part(Part::Trousers);
+    let shell = Material::of(choice, Weave::Shell).cloth();
+    let shell = shell.folds(FOLDS).gloss(0.09);
+    let shell = shell.piping(cut(choice.style).piping);
     vec![(Slot::Trousers, shell.fit(form.up(0.145), form.up(0.985)))]
+}
+
+/// Whether a bib is worn over the jacket.
+pub fn bib_over(look: &Look) -> bool {
+    look.part(Part::Trousers).style == BIB && look.part(Part::Jacket).style == coat::FLEECE
 }
 
 const TOP: f32 = 1.12;
@@ -50,6 +146,7 @@ const WAIST: f32 = 1.055;
 const LOW: f32 = 0.77;
 
 struct Trousers {
+    cut: &'static Cut,
     seat: Tube,
     leg: [Tube; 2],
 }
@@ -59,14 +156,22 @@ fn odd(seed: u32, k: u32) -> f32 {
 }
 
 impl Trousers {
-    fn new(form: &Form) -> Self {
+    fn new(w: &Wearer) -> Self {
+        let cut = cut(w.style(Part::Trousers));
         Self {
-            seat: seat(form),
-            leg: [0, 1].map(|side| leg(form, side)),
+            cut,
+            seat: seat(w.form, cut),
+            leg: [0, 1].map(|side| leg(w.form, side, cut)),
         }
     }
 
+    /// The outside, filled, tucked in where the coat covers it and well inside of
+    /// it in the crease of the hip.
     fn away(&self, p: Vec3) -> f32 {
+        self.cloth(p) + 0.022 * step(0.872, 0.925, p.y) + 0.026 * step(0.955, 1.03, p.y)
+    }
+
+    fn cloth(&self, p: Vec3) -> f32 {
         let near = usize::from(p.x < 0.);
         let mut d = self.leg[near].away(p);
         if p.y > 0.72 {
@@ -75,14 +180,14 @@ impl Trousers {
             }
             d = blend(d, self.seat.away(p), 0.045);
         }
-        // Tucked in where the coat covers it, and well inside of it in the crease
-        // of the hip.
-        d + 0.018 * step(0.900, 0.945, p.y) + 0.030 * step(0.955, 1.03, p.y)
+        d
     }
 
     fn beyond(&self, p: Vec3) -> f32 {
         let a = p.x.abs() - 0.145;
-        let cuff = 0.150 + 0.020 * step(-0.02, 0.06, p.z) + 0.006 * (a * 40. + p.x * 11.).sin();
+        let cuff = 0.150 - self.cut.long
+            + 0.020 * step(-0.02, 0.06, p.z)
+            + 0.006 * (a * 40. + p.x * 11.).sin();
         (p.y - WAIST).max(cuff - p.y)
     }
 
@@ -126,45 +231,62 @@ impl Trousers {
             c
         });
         if w.detail.small() {
-            for (side, s) in SIDES.into_iter().enumerate() {
-                let at = |deg: f32, y: f32| {
-                    let along = (form.hip[side].y - y) / (form.hip[side].y - form.ankle[side].y);
-                    self.leg[side].point(along * self.leg[side].length, deg.to_radians())
-                };
-                // A zip at the outside of the thigh lets air in.
-                let vent = path(&[at(96., 0.745), at(94., 0.67), at(93., 0.595)], 7);
+            self.fittings(form, &mut out);
+        }
+        out.sized(form)
+    }
+
+    /// Vents and pockets.
+    fn fittings(&self, form: &Form, out: &mut Piece) {
+        let away = |p: Vec3| self.away(p);
+        for (side, s) in SIDES.into_iter().enumerate() {
+            let at = |deg: f32, y: f32| {
+                let along = (form.hip[side].y - y) / (form.hip[side].y - form.ankle[side].y);
+                self.leg[side].point(along * self.leg[side].length, deg.to_radians())
+            };
+            // A strip that goes round the leg, from the front to the back.
+            let mut patch = |[from, to]: [f32; 2], y: f32, half: f32, lift: f32, seam: f32| {
+                let round: Vec<Vec3> = (0..9)
+                    .map(|i| at(mix(from, to, i as f32 / 8.), y))
+                    .collect();
                 out.band(
                     &away,
-                    &vent,
-                    |_| 0.0045,
-                    0.0040,
-                    false,
-                    |p, n, _| {
-                        let mut c = self.corner(form, p, n, side);
-                        c.slot = Slot::Zip;
-                        (c.seam, c.second, c.loose) = (0.2, -0.2, 0.);
-                        c
-                    },
-                );
-                // A pocket before it, under a flap.
-                let flap = path(&[at(28., 0.795), at(52., 0.788), at(76., 0.795)], 8);
-                out.band(
-                    &away,
-                    &flap,
-                    |_| 0.026,
-                    0.0045,
+                    &round,
+                    |_| half,
+                    lift,
                     false,
                     |p, n, q| {
                         let mut c = self.corner(form, p, n, side);
-                        c.cloth = Vec2::new(q.x + 0.5 * s, q.y);
-                        c.seam = q.x + 0.018;
-                        c.loose = 0.1;
+                        c.cloth = Vec2::new(q.y + 0.5 * s, p.y);
+                        c.seam = (p.y - y) + seam;
+                        (c.second, c.trim, c.loose) = (-0.2, 0.2, 0.1);
                         c
                     },
                 );
+            };
+            if self.cut.cargo {
+                patch([58., 122.], 0.676, 0.066, 0.011, 0.2);
+                patch([55., 125.], 0.735, 0.021, 0.016, 0.014);
+                continue;
             }
+            // A pocket under a flap.
+            patch([28., 76.], 0.792, 0.026, 0.0045, 0.018);
+            // A zip at the outside of the thigh lets air in.
+            let vent = path(&[at(96., 0.745), at(94., 0.67), at(93., 0.595)], 7);
+            out.band(
+                &away,
+                &vent,
+                |_| 0.0045,
+                0.0040,
+                false,
+                |p, n, _| {
+                    let mut c = self.corner(form, p, n, side);
+                    c.slot = Slot::Zip;
+                    (c.seam, c.second, c.trim, c.loose) = (0.2, -0.2, 0.2, 0.);
+                    c
+                },
+            );
         }
-        out.sized(form)
     }
 
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {
@@ -179,18 +301,15 @@ impl Trousers {
             c.open *= mix(1., 0.45, step(0.87, 0.93, p.y));
         }
         c.snow = 0.8;
-        let inner = between(s.angle, -FRAC_PI_2).abs();
-        // The knee and the lower end, highest on the inside, are of a tougher cloth.
-        let knee = Vec2::new(between(s.angle, 0.05) * 0.085, p.y - 0.575);
-        let patch = 0.075 - (Vec2::new(knee.x, knee.y * 0.62)).length();
-        let scuff = 0.225 + 0.085 * step(1.35, 0.25, inner) - p.y;
-        c.second = patch.max(scuff);
-        // A seam runs down the middle of the seat and round the patches. It changes
-        // its sign where it runs and nowhere else, so its left is above 0 all over.
-        c.seam = if p.x > 0. { -c.second } else { c.second };
-        if p.y > 0.735 && p.x.abs() < c.seam.abs() {
-            c.seam = p.x;
-        }
+        let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
+        (c.second, c.trim) = (self.cut.panels)(&Place {
+            y: p.y,
+            front: round(0.05),
+            outer: round(FRAC_PI_2),
+            inner: between(s.angle, -FRAC_PI_2).abs(),
+        });
+        // A seam runs down the middle of the seat and round the panels.
+        c.seam = seams(&[-c.second, p.x]);
         c.loose = 0.5 + 0.3 * step(0.40, 0.25, p.y);
         c
     }
@@ -198,12 +317,12 @@ impl Trousers {
 
 /// The seat: two rounds with a hollow between them, under which the cloth goes on
 /// to the legs. It ends at the crotch.
-fn seat(form: &Form) -> Tube {
+fn seat(form: &Form, cut: &Cut) -> Tube {
     const ROWS: usize = 28;
-    let cut: Vec<_> = (0..ROWS)
+    let rows: Vec<_> = (0..ROWS)
         .map(|r| {
             let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
-            let ease = mix(0.014, 0.009, step(0.90, 0.99, y));
+            let ease = mix(0.014, 0.009, step(0.90, 0.99, y)) + 0.5 * cut.room[0];
             let mut s = form.trunk(y.max(0.90)).grown(ease);
             s.side *= curve(&[(0.77, 0.40), (0.81, 0.72), (0.86, 0.95), (0.91, 1.)], y);
             s.front *= curve(&[(0.77, 0.30), (0.81, 0.72), (0.86, 0.93), (0.91, 1.)], y);
@@ -222,7 +341,7 @@ fn seat(form: &Form) -> Tube {
             let behind = between(angle, PI);
             let split = 0.016 * bump(behind / 0.42) * bump((y - 0.865) / 0.11);
             let round = 0.008 * bump((behind.abs() - 0.62) / 0.55) * bump((y - 0.895) / 0.10);
-            cut[r.min(ROWS - 1)].radius(angle) - split + round
+            rows[r.min(ROWS - 1)].radius(angle) - split + round
         },
     );
     for (k, s) in SIDES.into_iter().enumerate() {
@@ -266,7 +385,7 @@ const LEG: [(f32, [f32; 4]); 12] = [
     (1.04, [0.060, 0.080, 0.075, 0.095]),
 ];
 
-fn leg(form: &Form, side: usize) -> Tube {
+fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
     let s = SIDES[side];
     let (from, to) = (form.hip[side], form.ankle[side]);
     let high = from.y - to.y;
@@ -293,7 +412,10 @@ fn leg(form: &Form, side: usize) -> Tube {
             let deep = if co > 0. { half(2) } else { half(3) };
             let full = 2.15;
             let r = ((si / wide).abs().powf(full) + (co / deep).abs().powf(full)).powf(-1. / full);
-            r * mix(1., thick, step(0.2, 0.45, y))
+            // Inside there is less room to be wide.
+            let [thigh, knee, hem] = cut.room;
+            let room = curve(&[(0.2, hem), (0.55, knee), (0.80, thigh), (1.0, 0.)], y);
+            r * mix(1., thick, step(0.2, 0.45, y)) + room * mix(1., 0.4, (-si).max(0.))
         },
     )
     .domed();
@@ -312,7 +434,8 @@ fn leg(form: &Form, side: usize) -> Tube {
                     bow,
                     wide,
                     high,
-                },
+                }
+                .by(cut.folds),
                 seed,
             );
         };
@@ -400,11 +523,116 @@ fn leg(form: &Form, side: usize) -> Tube {
         let y = 0.352 - 0.036 * k as f32;
         press(
             (deg, y + 0.012 * j(k + 101)),
-            (deg + 175. + 25. * j(k + 110), y - 0.004 + 0.014 * j(k + 119)),
+            (
+                deg + 175. + 25. * j(k + 110),
+                y - 0.004 + 0.014 * j(k + 119),
+            ),
             0.016 * j(k + 128),
             (0.017, 0.021),
             (0.015, 0.014),
         );
     }
     tube
+}
+
+/// The upper part of a bib and its braces, over the fleece. Any other jacket hides
+/// them.
+fn bib(w: &Wearer) -> Piece {
+    if w.style(Part::Trousers) != BIB || w.style(Part::Jacket) != coat::FLEECE {
+        return Piece::default();
+    }
+    let (form, coat, legs) = (w.form, w.coat(), Trousers::new(w));
+    let (gap, target) = match w.detail {
+        Detail::Close => (0.0165, 1900),
+        Detail::Near => (0.0185, 1300),
+        Detail::Middle => (0.028, 750),
+        Detail::Far => (0.045, 200),
+    };
+    // It goes on where the trousers end, and swells over what is tucked in.
+    let away = |p: Vec3| {
+        let over = step(0.815, 0.912, p.y);
+        mix(legs.cloth(p) - 0.0015, coat.away(p) - 0.012, over)
+    };
+    let beyond = |p: Vec3| {
+        let ahead = (p.z + 0.022) / p.x.hypot(p.z + 0.022).max(1e-3);
+        let high = if ahead > 0. { 1.355 } else { 1.300 };
+        let top = mix(1.215, high, step(0.30, 0.86, ahead.abs()));
+        (p.y - top).max(0.835 - p.y)
+    };
+    let x = lines(-0.26, 0.26, |_| gap);
+    let y = lines(0.82, 1.38, |_| gap);
+    let z = lines(-0.235, 0.215, |_| gap);
+    let mut skin = Skin::net([&x, &y, &z], &away);
+    skin.cut(&away, &beyond);
+    skin.thin(target, |_| 1.);
+    skin.rest(&away);
+    skin.soften(&away, gap * 0.45);
+    let corner = |p: Vec3, n: Vec3| {
+        let mut c = legs.corner(form, p, n, usize::from(p.x < 0.));
+        c.open = form.open(p, n);
+        if p.y > 1.0 {
+            c.hold = coat::hold(form, p);
+        }
+        c.cloth = Vec2::new(p.x.atan2(p.z + 0.022) * 0.17, p.y);
+        (c.second, c.trim, c.loose) = (-0.2, 0.2, 0.2);
+        // Bound along the top, and sewn to the trousers at the waist.
+        c.seam = seams(&[-beyond(p) - 0.014, p.y - 1.02]);
+        c
+    };
+    let mut out = Piece::from_skin(&skin, |_| 0, &[0.17 * TAU], |p, n, _| corner(p, n));
+    out.rim(&skin, &beyond, [0.004, 0.02], |p, n, _| {
+        let mut c = corner(p, n);
+        (c.seam, c.loose) = (0.2, 0.);
+        c
+    });
+    if w.detail.small() {
+        let pocket: Vec<Vec3> = (0..9)
+            .map(|i| coat.front(0.075 * (i as f32 / 4. - 1.), 1.245) + Vec3::Z * 0.012)
+            .collect();
+        out.band(
+            &away,
+            &pocket,
+            |_| 0.055,
+            0.005,
+            false,
+            |p, n, _| {
+                let mut c = corner(p, n);
+                c.seam = p.y - 1.245 - 0.040;
+                c
+            },
+        );
+    }
+    // The straps of a pack hide the braces.
+    if !pack::worn(w) {
+        for s in SIDES {
+            let brace = path(
+                &[
+                    Vec3::new(0.078 * s, 1.325, 0.14),
+                    Vec3::new(0.086 * s, 1.42, 0.10),
+                    Vec3::new(0.100 * s, 1.52, 0.050),
+                    Vec3::new(0.104 * s, 1.555, -0.025),
+                    Vec3::new(0.090 * s, 1.50, -0.105),
+                    Vec3::new(0.050 * s, 1.39, -0.140),
+                    Vec3::new(0.030 * s, 1.275, -0.150),
+                ],
+                if w.detail.small() { 24 } else { 10 },
+            );
+            // Under it is the fleece, and at both ends the bib.
+            let under = |p: Vec3| coat.away(p).min(away(p).max(beyond(p)));
+            out.band(
+                &under,
+                &brace,
+                |_| 0.0155,
+                0.0060,
+                false,
+                |p, n, at| {
+                    let mut c = Corner::new(p, n, Slot::Trousers, coat::hold(form, p));
+                    c.open = form.open(p, n);
+                    (c.cloth, c.second, c.trim) = (at, 0.2, 0.2);
+                    c
+                },
+            );
+        }
+    }
+    out.sized(form)
 }

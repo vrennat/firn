@@ -57,7 +57,6 @@ pub enum Weave {
     /// Woven shell cloth.
     Shell,
     /// Thin shiny cloth over down.
-    #[expect(dead_code, reason = "waits for the cut of the puffer")]
     Nylon,
     /// Ribs along the piece.
     Knit,

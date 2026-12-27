@@ -176,6 +176,14 @@ pub struct Fold {
     pub high: (f32, f32),
 }
 
+impl Fold {
+    /// The same, `much` times as deep.
+    pub fn by(mut self, much: f32) -> Self {
+        self.high = (self.high.0 * much, self.high.1 * much);
+        self
+    }
+}
+
 impl Tube {
     /// `shift` moves the axis forward and to the side at a distance along it,
     /// `radius(along, angle)` is the cut of the piece.

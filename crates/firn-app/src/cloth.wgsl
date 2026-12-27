@@ -64,8 +64,10 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     var out = Moved(vec3f(0.), n, vec2f(0.));
     let size = skier.cloth.span.z;
     let y = .14 + (bind.y - .14) / size;
+    // A bib goes with the fleece under it, which has no skirt then.
+    let bib = skier.cloth.span.y > .98 && y > 1.;
     // Zips and linings of trousers too.
-    let legs = slot == 13u || y < .8;
+    let legs = (slot == 13u && !bib) || y < .8;
     if size == 0. || !(slot == 13u || slot == 9u || slot == 11u || slot == 12u) {
         return out;
     }
