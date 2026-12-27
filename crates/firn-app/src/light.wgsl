@@ -541,6 +541,43 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {return softSunlight(p,n,0.);}
 // Light seeps through the lip of a powder trench. `soft` blurs its edge by
 // about the 5 cm the walls themselves are good for.
 fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {return sunThrough(p,n,soft,terrainLight(p));}
+// How much sun shadow map `i` lets through at `uv` to a point `deep` in it.
+fn sunInMap(i: i32, uv: vec2f, deep: f32, soft: f32) -> f32 {
+    let near=i==0;
+    let mid=i==1;
+    let z=deep+select(select(.00090,.00042,mid),.000065,near);
+    let medium=frame.effects.w>.5;
+    if medium && !near {return textureSampleCompareLevel(shadows,comparison,uv,i,z);}
+    let texels=vec2f(textureDimensions(shadows));
+    var penumbra=0.;
+    if near || mid {
+        let wide=select(1.6,2.4,near);
+        // Most points lie all in the sun or all in the shade, and 16 texels around tell.
+        var open=0.;
+        for(var k=0;k<4;k++){
+            open+=dot(textureGatherCompare(shadows,comparison,uv+POISSON8[k*2]*wide/texels,i,z),vec4f(1.));
+        }
+        if open==0. || open==16. {return open/16.;}
+        // How far off is what throws the shadow? Its edge gets softer with that.
+        let hi=vec2i(texels)-1;
+        var bSum=0.;
+        var bCnt=0.;
+        for(var k=0;k<4;k++){
+            let b=textureLoad(shadows,clamp(vec2i(uv*texels+POISSON8[k*2]*wide),vec2i(0),hi),i,0);
+            if b>z {
+                bSum+=b-deep;
+                bCnt+=1.;
+            }
+        }
+        if bCnt>0. {penumbra=smoothstep(0.,select(.018,.012,near),bSum/bCnt);}
+    }
+    let baseR=select(select(.85,.95,mid),1.05,near);
+    let r=(baseR+penumbra*select(1.05,1.45,near)+select(0.,1.3*soft,near))/texels;
+    let taps=select(4,8,!medium && (near || mid));
+    var tap=0.;
+    for(var k=0;k<8;k+=8/taps){tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);}
+    return tap/f32(taps);
+}
 // The same where `baked` of the sun gets past the mountain and the clouds.
 fn sunThrough(p: vec3f, n: vec3f, soft: f32, baked: f32) -> f32 {
     let veil=veiled();
@@ -551,63 +588,13 @@ fn sunThrough(p: vec3f, n: vec3f, soft: f32, baked: f32) -> f32 {
     let slopeScale=.45+.85*(1.-ndl*ndl);
     var illumination=0.;
     var remaining=1.;
-    let texels=vec2f(textureDimensions(shadows));
     for(var i=0;i<3;i++){
-        let near=i==0;
-        let mid=i==1;
-        let nOff=select(select(.24,.085,mid),.018,near)*slopeScale;
+        let nOff=select(select(.24,.085,i==1),.018,i==0)*slopeScale;
         let q=frame.lights[i]*vec4f(p+n*nOff,1.);
         let edge=max(abs(q.x),abs(q.y));
         if edge>=.99 || q.z<=0. || q.z>=1. {continue;}
-        let uv=q.xy*vec2f(.5,-.5)+.5;
-        let bias=select(select(.00090,.00042,mid),.000065,near);
-        let z=q.z+bias;
-        var penumbra=0.;
-        if near || mid {
-            // 4-tap blocker search for smooth contact-hardening penumbrae.
-            let bRad=select(1.6,2.4,near);
-            let baseTc=uv*texels;
-            let hi=vec2i(texels)-1;
-            var bSum=0.;
-            var bCnt=0.;
-            for(var k=0;k<4;k++){
-                let off=POISSON8[k*2]*bRad;
-                let b=textureLoad(shadows,clamp(vec2i(baseTc+off),vec2i(0),hi),i,0);
-                if b>z {
-                    bSum+=b-q.z;
-                    bCnt+=1.;
-                }
-            }
-            if bCnt>0. {
-                penumbra=smoothstep(0.,select(.018,.012,near),bSum/bCnt);
-            }
-        }
-        let baseR=select(select(.85,.95,mid),1.05,near);
-        let r=(baseR+penumbra*select(1.05,1.45,near)+select(0.,1.3*soft,near))/texels;
-        var tap=0.;
-        let medium=frame.effects.w>.5;
-        if !medium && (near || mid) {
-            for(var k=0;k<8;k+=2){
-                tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);
-            }
-            // Most points lie all in the sun or all in the shade, and four show that.
-            if tap>0. && tap<4. {
-                for(var k=1;k<8;k+=2){
-                    tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);
-                }
-                tap*=.5;
-            }
-            tap*=.25;
-        } else if near || !medium {
-            for(var k=0;k<4;k++){
-                tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k*2]*r,i,z);
-            }
-            tap*=.25;
-        } else {
-            tap=textureSampleCompareLevel(shadows,comparison,uv,i,z);
-        }
         let weight=remaining*(1.-smoothstep(.80,.99,edge));
-        illumination+=weight*tap*select(pastWalls,1.,near);
+        illumination+=weight*sunInMap(i,q.xy*vec2f(.5,-.5)+.5,q.z,soft)*select(pastWalls,1.,i==0);
         remaining-=weight;
         if remaining<=0. {break;}
     }
