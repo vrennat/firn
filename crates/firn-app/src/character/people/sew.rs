@@ -500,7 +500,7 @@ impl Piece {
             // What the chest camera must not see.
             let under_lens = joints[0] <= Bone::ClavicleL as u8
                 || joints[0] == Bone::ClavicleR as u8
-                || joints[0] >= Bone::Pack as u8;
+                || is(Bone::Pack, Bone::Hair2);
             let ski = if is(Bone::SkiL0, Bone::SkiL6) {
                 1
             } else {

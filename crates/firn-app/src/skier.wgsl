@@ -25,7 +25,7 @@ struct Skier {
     state: vec4f,
     visibility: vec4f,
     bones: array<array<vec4f, 2>, 96>,
-    table: array<Material, 30>,
+    table: array<Material, 31>,
     cloth: Cloth
 }
 

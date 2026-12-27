@@ -25,6 +25,7 @@ mod field;
 mod gear;
 mod gloves;
 mod hair;
+mod hands;
 mod hats;
 mod material;
 mod net;

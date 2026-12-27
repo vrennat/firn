@@ -25,6 +25,8 @@ pub enum Slot {
     Zip,
     Trousers,
     Gloves,
+    /// Leather of the palm, the thumb and the fingertips.
+    Palm,
     BootShell,
     BootCuff,
     Buckle,
@@ -43,7 +45,7 @@ pub enum Slot {
     Plinth,
 }
 
-pub const SLOTS: usize = 30;
+pub const SLOTS: usize = 31;
 
 /// How the surface looks up close.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

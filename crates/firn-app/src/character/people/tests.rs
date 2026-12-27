@@ -107,9 +107,9 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
         let covered = [(Part::Headwear, 0), (Part::Eyewear, 0), (Part::Face, 2)];
         let covered = covered.iter().all(|&(p, s)| drawn.part(p).style == s);
         let most = if covered {
-            [32_000, 23_000, 12_800, 5_400]
+            [36_000, 23_000, 12_800, 5_400]
         } else {
-            [38_000, 28_500, 14_000, 6_600]
+            [42_000, 28_500, 14_000, 6_600]
         };
         for (detail, most) in Detail::ALL.into_iter().zip(most) {
             let mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
@@ -738,6 +738,63 @@ fn hands_hold_the_poles() {
             assert!(miss < 0.02, "the pole misses the fist by {miss} m");
         }
     }
+}
+
+/// A long cuff goes over the sleeve and a short one under it, all the way round.
+#[test]
+fn cuffs_and_sleeves_keep_their_order() {
+    let mut bad = vec![];
+    let mut closet = Closet::default();
+    let bodies = BODIES.into_iter().chain([Look::default().body]);
+    for (i, body) in bodies.enumerate() {
+        let skeleton = Skeleton::fitted([-0.88, 0.88], body);
+        let arms = [[Bone::HandL, Bone::ForearmL], [Bone::HandR, Bone::ForearmR]];
+        let arms = arms.map(|arm| {
+            let [wrist, elbow] = arm.map(|b| skeleton.bind[b.idx()].p.as_vec3());
+            (wrist, (elbow - wrist).normalize())
+        });
+        for (style, detail) in (0..3).flat_map(|s| Detail::ALL.map(|d| (s, d))) {
+            let look = Look {
+                body,
+                ..with(Part::Gloves, style)
+            };
+            let mut mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
+            let at = |i: u32| Vec3::from_array(mesh.vertices[i as usize].position);
+            let of = |t: &[u32; 3], slot: Slot| mesh.vertices[t[0] as usize].slot[0] == slot as u8;
+            let faces = mesh.indices.as_chunks::<3>().0;
+            // The outside of both cuffs. Something thin fits between two corners.
+            let mut cuffs = vec![];
+            for t in faces.iter().filter(|t| of(t, Slot::Gloves)) {
+                let [a, b, c] = t.map(at);
+                for p in [(a + b + c) / 3., (a + b) / 2., (b + c) / 2., (c + a) / 2.] {
+                    let (wrist, up) = arms[usize::from(p.x < 0.)];
+                    let along = (p - wrist).dot(up);
+                    let out = p - wrist - up * along;
+                    if (0.03..0.11).contains(&along) && (b - a).cross(c - a).dot(out) > 0. {
+                        cuffs.push((p, out.normalize()));
+                    }
+                }
+            }
+            let sleeves = faces.iter().filter(|t| {
+                of(t, Slot::Jacket) && arms.iter().any(|a| a.0.distance(at(t[0])) < 0.3)
+            });
+            mesh.indices = sleeves.flatten().copied().collect();
+            let under = cuffs.iter().filter(|(p, out)| {
+                let sleeve = hits(&mesh, &[Slot::Jacket], *p, *out);
+                sleeve.iter().any(|h| h.0 < 0.04)
+            });
+            let (all, under) = (cuffs.len(), under.count());
+            assert!(all > 20, "{all} places on cuffs");
+            let line = format!("body {i} {detail:?} {style}: {under} of {all} under the sleeve");
+            eprintln!("{line}");
+            // Beyond 42 m the faces of a sleeve are as long as half a cuff.
+            let most = if detail == Detail::Far { all / 2 } else { 0 };
+            if style == 1 && under * 10 < all * 9 || style != 1 && under > most {
+                bad.push(line);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} cuffs: {bad:#?}", bad.len());
 }
 
 /// Faces look out of the body: most of the light a face gets would otherwise

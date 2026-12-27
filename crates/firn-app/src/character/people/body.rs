@@ -12,8 +12,8 @@
 
 use super::field::{bump, curve, mix, step};
 use crate::character::look::Body;
-use crate::character::skeleton::{Bone, Skeleton, dquat_to_quat};
-use glam::{Quat, Vec3};
+use crate::character::skeleton::{Bone, Skeleton};
+use glam::Vec3;
 
 /// Left first, as in the skeleton.
 pub const SIDES: [f32; 2] = [1., -1.];
@@ -120,8 +120,6 @@ pub struct Form {
     pub wrist: [Vec3; 2],
     pub hip: [Vec3; 2],
     pub ankle: [Vec3; 2],
-    /// Turn of the hands in the pose of the skeleton.
-    pub hand: [Quat; 2],
 }
 
 impl Form {
@@ -144,7 +142,6 @@ impl Form {
             wrist: at([Bone::HandL, Bone::HandR]),
             hip: at([Bone::ThighL, Bone::ThighR]),
             ankle: at([Bone::BootL, Bone::BootR]),
-            hand: [Bone::HandL, Bone::HandR].map(|b| dquat_to_quat(bones.bind[b.idx()].q)),
         }
     }
 
@@ -318,11 +315,6 @@ impl Form {
     pub fn sized_head(&self, p: Vec3) -> Vec3 {
         const NAPE: Vec3 = Vec3::new(0., 1.60, -0.005);
         self.sized(NAPE) + (p - NAPE) * (self.small * (1. - 0.035 * self.woman))
-    }
-
-    /// From the frame of a hand: outward, along the arm, forward.
-    pub fn out_of_hand(&self, side: usize, q: Vec3) -> Vec3 {
-        self.wrist[side] + self.hand[side] * Vec3::new(q.x * SIDES[side], q.y, q.z)
     }
 
     /// Light that a spot gets past the rest of the body: arms, legs, trunk and

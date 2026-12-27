@@ -2,6 +2,7 @@
 
 use super::body::{Form, Hold, SIDES};
 use super::field::{mix, step};
+use super::hands::Hands;
 use super::material::{Material, RUBBER, STEEL, Slot, Weave, shade};
 use super::sew::{Corner, Piece};
 use super::{Detail, Kind, Style, Wearer};
@@ -40,6 +41,9 @@ pub const SKIS: Kind = Kind {
 };
 
 const FREERIDE: u8 = 0;
+
+/// Straps for the wrists.
+const WEBBING: [f32; 3] = [0.050, 0.054, 0.062];
 
 pub const POLES: Kind = Kind {
     styles: &[
@@ -94,7 +98,7 @@ fn paint_poles(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
                 .gloss(0.6)
                 .metal(0.3),
         ),
-        (Slot::PoleGrip, plastic([grip, RUBBER, RUBBER]).gloss(0.12)),
+        (Slot::PoleGrip, plastic([grip, WEBBING, basket]).gloss(0.15)),
         (Slot::Basket, plastic([basket; 3]).gloss(0.3)),
     ]
 }
@@ -234,7 +238,7 @@ fn binding(w: &Wearer, side: usize, out: &mut Piece) {
 }
 
 fn poles(w: &Wearer) -> Piece {
-    let (skeleton, small) = (w.skeleton, w.form.small);
+    let skeleton = w.skeleton;
     let mut out = Piece::default();
     let near = w.detail.small();
     let cols = match w.detail {
@@ -269,31 +273,6 @@ fn poles(w: &Wearer) -> Piece {
             (y(length), 0.0020),
         ];
         out.cord(&tip, cols, look(Slot::PoleShaft, -0.2, 0.2));
-        // The grip: a head over the thumb, a waist for each finger, a stop.
-        let shape = [
-            (-0.082, 0.0105),
-            (-0.078, 0.0170),
-            (-0.066, 0.0190),
-            (-0.052, 0.0165),
-            (-0.040, 0.0135),
-            (-0.020, 0.0142),
-            (0.002, 0.0132),
-            (0.024, 0.0140),
-            (0.044, 0.0132),
-            (0.054, 0.0170),
-            (0.062, 0.0165),
-            (0.070, 0.0095),
-        ];
-        let grip: Vec<_> = shape
-            .iter()
-            .step_by(if near { 1 } else { 3 })
-            .map(|&(d, r)| (y(d), r * small))
-            .collect();
-        out.cord(&grip, cols + 2, |p, n, q| {
-            let mut c = look(Slot::PoleGrip, -0.2, -0.2)(p, n, q);
-            c.second = p.y - at.y - 0.050;
-            c
-        });
         if w.detail == Detail::Far {
             continue;
         }
@@ -322,24 +301,7 @@ fn poles(w: &Wearer) -> Piece {
             };
             c
         });
-        if near {
-            // The loop for the wrist hangs behind the hand.
-            let web: Vec<_> = (0..12)
-                .map(|i| {
-                    let a = i as f32 / 11. * TAU;
-                    let hang = (1. - a.cos()) * 0.5;
-                    (
-                        at + Vec3::new(
-                            a.sin() * 0.016,
-                            0.066 - hang * 0.088,
-                            -0.014 - hang * 0.026,
-                        ),
-                        0.0032,
-                    )
-                })
-                .collect();
-            out.cord(&web, 5, look(Slot::PoleGrip, -0.2, -0.2));
-        }
     }
+    out.add(Hands::of(w).grips(true));
     out
 }

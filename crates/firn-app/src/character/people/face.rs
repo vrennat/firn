@@ -46,7 +46,7 @@ pub const KIND: Kind = Kind {
         (&[Part::Headwear, Part::Eyewear, Part::Face], skin),
         (&[Part::Eyewear], eyes),
         (&[Part::Headwear], ears),
-        (&[Part::Face, Part::Jacket, Part::Pack], shirt),
+        (&[Part::Face, Part::Jacket, Part::Pack, Part::Gloves], shirt),
         (&[Part::Headwear, Part::Eyewear, Part::Face], cover::make),
     ],
     paint,

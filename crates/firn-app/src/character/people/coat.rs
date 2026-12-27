@@ -7,7 +7,7 @@ use super::field::{Fold, Tube, between, blend, bump, hash, limb, mix, noise, ste
 use super::material::{Material, RUBBER, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer, face, pack};
+use super::{Detail, Kind, Style, Wearer, face, gloves, pack};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
@@ -43,14 +43,14 @@ pub const KIND: Kind = Kind {
         },
     ],
     pieces: &[
-        (&[Part::Jacket, Part::Pack, Part::Face], make),
+        (&[Part::Jacket, Part::Pack, Part::Gloves, Part::Face], make),
         (NEEDS, hood),
     ],
     paint,
 };
 
 /// The parts that the outside of the jacket depends on.
-pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack];
+pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves];
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
@@ -83,7 +83,10 @@ pub struct Coat {
     yoke: [[Vec3; 2]; 2],
     /// Middle lines of the pack's shoulder straps, front to back.
     pub straps: [Vec<Vec3>; 2],
+    /// Where the sleeves end, and the way down the arm there.
     cuff: [(Vec3, Vec3); 2],
+    /// Whether they end under the cuffs of the gloves.
+    gloved: bool,
     worn_pack: bool,
 }
 
@@ -104,10 +107,10 @@ fn odd(seed: u32, k: u32) -> f32 {
 
 impl Coat {
     pub fn new(w: &Wearer) -> Self {
-        let (form, worn_pack) = (w.form, pack::worn(w));
+        let (form, worn_pack, gloved) = (w.form, pack::worn(w), gloves::over(w));
         Self {
             trunk: trunk(form, worn_pack),
-            sleeve: [0, 1].map(|side| sleeve(form, side)),
+            sleeve: [0, 1].map(|side| sleeve(form, side, gloved)),
             collar: collar(),
             yoke: [0, 1].map(|side| {
                 let s = SIDES[side];
@@ -132,8 +135,11 @@ impl Coat {
             }),
             cuff: [0, 1].map(|side| {
                 let way = (form.wrist[side] - form.elbow[side]).normalize();
-                (form.wrist[side] - way * 0.004, way)
+                // The cuff of a glove goes 9 cm up.
+                let up = if gloved { 0.070 } else { 0.004 };
+                (form.wrist[side] - way * up, way)
             }),
+            gloved,
             worn_pack,
         }
     }
@@ -166,6 +172,13 @@ impl Coat {
             }
         }
         d
+    }
+
+    /// Radius of the sleeves at a distance up from the wrist.
+    pub fn wrist(&self, up: f32) -> f32 {
+        let sleeve = &self.sleeve[0];
+        let round = (0..8).map(|k| sleeve.radius(sleeve.length - up, k as f32 * TAU / 8.));
+        round.sum::<f32>() / 8.
     }
 
     /// Below the hem, past a cuff or above the collar, which is folded down by
@@ -201,6 +214,12 @@ impl Coat {
         let mut skin = Skin::net([&x, &y, &z], &away);
         skin.cut(&away, &beyond);
         skin.thin(target, |p| {
+            let (end, way) = self.cuff[usize::from(p.x < 0.)];
+            let up = (end - p).dot(way);
+            if self.gloved && p.x.abs() > 0.42 && up < 0.10 {
+                // A long triangle would come through the cuff that goes over it.
+                return 6.;
+            }
             // The back lies under the pack.
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
                 0.1
@@ -375,6 +394,9 @@ impl Coat {
                     c
                 },
             );
+            if self.gloved {
+                continue;
+            }
             // A tab round the cuff.
             let way = self.cuff[side].1;
             let at = self.cuff[side].0 - way * 0.024;
@@ -682,7 +704,7 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
     tube
 }
 
-fn sleeve(form: &Form, side: usize) -> Tube {
+fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
     let s = SIDES[side];
     let (from, to) = (form.shoulder[side], form.wrist[side]);
     let long = (to - from).length();
@@ -808,6 +830,17 @@ fn sleeve(form: &Form, side: usize) -> Tube {
             (0.012, 0.0135),
             (0.0115, 0.0100),
         ));
+    }
+    if gloved {
+        // Drawn in and smooth where the cuff of a glove goes over it.
+        tube.shape(|a, _, r| {
+            let up = long - a;
+            mix(
+                r,
+                mix(0.040, 0.047, up / 0.10) * thick,
+                step(0.150, 0.105, up),
+            )
+        });
     }
     tube
 }
