@@ -268,17 +268,22 @@ impl Ragdoll {
                 let along = clamp(to.dot(way), 0., 12.);
                 // The torso can meet the full face of an exposed rock even when its base is narrow.
                 free = fmin(free, (to - way * along).length() - o.radius - room);
-                if o.kind == ObstacleKind::Tree && o.is_whole() {
+                // A boulder can be built from several overlapping spheres.
+                // Each piece can catch a tail just as a trunk can.
+                if o.is_whole() || o.kind == ObstacleKind::Rock {
                     // Stay on this side even if the body already touches
-                    // the trunk. Only penalise moving closer in that case.
+                    // the obstacle. Only penalise moving closer in that case.
                     let from = flat(o.position - w.com);
                     let step = flat(at - w.com) + drift;
                     let part = clamp(from.dot(step) / fmax(step.length_squared(), 1e-8), 0., 1.);
                     let gap = (from - step * part).length() - o.radius;
                     free = fmin(free, gap - fmin(room, from.length() - o.radius));
-                    // A tail can still be behind the trunk when the boots
-                    // have passed it. Include the longest tail and the
-                    // first turn after the skier takes control.
+                    // The boots clear an obstacle before the tails do.
+                    // Include the longest tail and the first turn after
+                    // the skier takes control. On ice, look past the near
+                    // face of a wide rock so we don't stand directly
+                    // uphill of it and slide straight back in.
+                    let slip = slip + down * (ice * fmax(0., o.radius - room));
                     for start in [drift, drift + 0.5 * slip, drift + slip] {
                         let to = to - start;
                         let along = clamp(to.dot(way), -0.9, 3.);
@@ -952,6 +957,32 @@ mod tests {
         let safe = rag.place(&hill, 0.).unwrap();
         assert!(safe.heading.dot(first.heading) < 0.98);
         assert_eq!(safe.speed, 0.);
+    }
+
+    #[test]
+    fn both_tails_clear_a_boulder_behind_the_boots() {
+        // On a 44 degree pitch at Sawtooth a 57 cm gap at the boots
+        // still let a tail catch the rock 160 ms after standing up.
+        let case = trial::cases().into_iter().find(|c| c.slope > 29.).unwrap();
+        let mut rag = Ragdoll::from_skier(&case.start);
+        for body in &mut rag.bodies {
+            body.velocity = DVec3::ZERO;
+        }
+        let mut hill = case.ground();
+        let first = rag.place(&hill, 0.).unwrap();
+        let radius = 2.27;
+        let centre = DVec3::new(first.x, 0., first.z) - first.heading * (radius + 0.57);
+        hill.solid.push(Obstacle {
+            kind: ObstacleKind::Rock,
+            position: centre.with_y(hill.height(centre.x, centre.z)),
+            radius,
+            height: 0.,
+            variant: Obstacle::PART,
+        });
+        let stand = rag.place(&hill, 0.).unwrap();
+        // Allow for the width of the stance and the outside edge.
+        let tail = DVec3::new(stand.x, 0., stand.z) - 0.9 * stand.heading;
+        assert!(tail.distance(centre) > radius + 0.25, "{stand:?}");
     }
 
     #[test]
