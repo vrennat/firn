@@ -36,7 +36,7 @@ fn furrow(p: vec2f, axis: vec2f, width: f32, depth: f32) -> vec4f {
 }
 
 fn scatter(cell: vec2u) -> f32 {
-    var h = cell.x * 1597334677u ^ cell.y * 3812015801u;
+    var h = (cell.x * 1597334677u) ^ (cell.y * 3812015801u);
     h = (h ^ (h >> 15u)) * 2246822519u;
     return f32((h ^ (h >> 13u)) & 0xffffu) / 65535.;
 }

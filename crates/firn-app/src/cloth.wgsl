@@ -169,7 +169,7 @@ fn body(p: vec3f) -> f32 {
 // light again as soon as they part. `p` is from the origin of the rig.
 fn unshaded(p: vec3f, n: vec3f, slot: u32) -> f32 {
     // Everything else brings its own shade along.
-    if !(slot >= 9u && slot <= 13u || slot >= 19u && slot <= 21u) || skier.cloth.limbs[0].w == 0. {
+    if !((slot >= 9u && slot <= 13u) || (slot >= 19u && slot <= 21u)) || skier.cloth.limbs[0].w == 0. {
         return 1.;
     }
     let real = skier.bones[0][0];

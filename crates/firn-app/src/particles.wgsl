@@ -391,6 +391,10 @@ struct Speck {
     return Speck(onScreen(corner), q, air(p, color), vec3f(cover, random, f32(clod)));
 }
 
+// `how` is the same in all pixels of a grain, so all of them ask for `fwidth` or none. A
+// browser cannot see that and would refuse it. In front of the question it would cost the
+// five cuts of a chip for every flake.
+@diagnostic(off, derivative_uniformity)
 @fragment fn grain_paint(t: Speck) -> Paint {
     var inside = 1. - smoothstep(.55, 1.05, dot(t.uv, t.uv));
     var color = t.color;

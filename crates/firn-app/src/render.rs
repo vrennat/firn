@@ -1164,6 +1164,9 @@ impl Renderer {
 }
 
 #[cfg(test)]
+mod wgsl_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
