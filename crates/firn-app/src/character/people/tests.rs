@@ -15,6 +15,8 @@ use firn_sim::{
 use glam::{DQuat, DVec3, Quat, Vec3, Vec4};
 use std::sync::LazyLock;
 
+mod crowns;
+
 fn made(look: &Look, detail: Detail) -> SkinMesh {
     build(
         look,

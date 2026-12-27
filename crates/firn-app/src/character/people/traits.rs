@@ -195,7 +195,7 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             mouth: -0.09,
             eyes: [0.8, 1.5, 1.4, 1.],
             lashes: 0.8,
-            brows: [2.5, 2.9, 1.0],
+            brows: [2.5, 2.7, 0.4],
             neck: 0.12,
             ..MIDDLE
         },

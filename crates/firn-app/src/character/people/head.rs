@@ -296,13 +296,15 @@ pub fn skin(w: &Wearer) -> Piece {
         c.cloth = Vec2::new(p.x, p.y) * 0.001;
         c
     });
-    cage.fit();
     let (rounds, target) = match w.detail {
-        Detail::Close => (2, 4600),
+        Detail::Close => (2, 3700),
         Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
-        Detail::Far => (1, 260),
+        Detail::Far => (0, 260),
     };
+    if rounds > 0 {
+        cage.fit();
+    }
     for _ in 0..rounds {
         cage = cage.smoothed();
     }
@@ -440,6 +442,7 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
     });
     // Past the cheek one sees its edge from behind.
     let back: Vec<[u32; 3]> = (out.tris.iter())
+        .filter(|_| detail.small())
         .filter(|t| {
             t.iter().all(|&i| {
                 let c = &out.corners[i as usize];
@@ -625,8 +628,15 @@ pub fn ears(w: &Wearer) -> Piece {
             last = ring;
         }
         cage.close(&last);
-        let mut ear = cage.smoothed().piece();
-        ear.thin(if w.detail == Detail::Middle { 120 } else { 260 }, |_| 1.);
+        // Farther off an ear of 180 triangles is round enough.
+        let round = w.detail.small();
+        if round {
+            cage = cage.smoothed();
+        }
+        let mut ear = cage.piece();
+        if round {
+            ear.thin(260, |_| 1.);
+        }
         out.add(ear);
     }
     out.sized_head(w.form)

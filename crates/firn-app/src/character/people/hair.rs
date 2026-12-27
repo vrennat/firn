@@ -426,8 +426,9 @@ pub fn thick(w: &Wearer) -> f32 {
     match w.style(Part::Hair) {
         _ if cover::whole(w) => 3.,
         SHAVED | BALD => 1.,
-        CURLS => 11.,
-        BOB | LONG | LOCS => 8.,
+        CURLS => 15.,
+        // Over the locks, or it shows here and there between them.
+        BOB | LONG | LOCS => 18.,
         _ => 5.,
     }
 }
@@ -512,7 +513,7 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     let (parts, sides) = if fine { (7, 5) } else { (4, 4) };
     let mut seed = 0;
     // Sides and back: short, down and backward.
-    let rows = [(72., 7, 126.), (112., 10, 60.), (140., 10, 52.)];
+    let rows = [(72., 7, 126.), (112., 9, 60.), (140., 9, 52.)];
     // The upper ones do not come out of a hat.
     let rows: &[_] = if hats::worn(w) {
         &[(72., 5, 128.)]
@@ -985,7 +986,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         c.cloth = Vec2::new(d * wide * 0.8 + turn * 1.6 + i as f32 * 9., turn * 7.) * 0.001;
     }
     let (parts, cols, turns, fat) = match detail {
-        Detail::Close => (9, 5, 1.15, 1.),
+        Detail::Close => (7, 5, 1.05, 1.),
         Detail::Near if hat => (6, 3, 0.9, 1.1),
         Detail::Near => (7, 3, 0.95, 1.1),
         Detail::Middle => (4, 3, 0.6, 1.6),
@@ -1091,7 +1092,8 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         let many = if row == 3 {
             if detail(w) == Detail::Far { 2 } else { 4 }
         } else {
-            many - u32::from(hats::worn(w))
+            // Of the lowest one sees the ends.
+            many - u32::from(hats::worn(w) || row == 0)
         };
         for i in 0..many {
             for side in [1., -1.] {
