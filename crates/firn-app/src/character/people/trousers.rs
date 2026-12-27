@@ -369,7 +369,7 @@ impl Trousers {
                 continue;
             }
             // A pocket under a flap.
-            patch([28., 76.], 0.792, 0.026, 0.0045, 0.018);
+            patch([24., 66.], 0.792, 0.026, 0.0045, 0.018);
             // A zip at the outside of the thigh lets air in.
             let vent = path(&[at(96., 0.775), at(94., 0.72), at(93., 0.665)], 7);
             out.band(
