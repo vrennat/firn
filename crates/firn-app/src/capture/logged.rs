@@ -139,13 +139,6 @@ pub(super) fn run(
     let hz = hz.map_err(|_| "HZ is a number")?;
     let ticks = hz.map_or(TICKS, |hz| (1. / hz / TICK).round() as usize);
     let turn = (0.5 / TICK) as usize / ticks;
-    if set("SHADE").is_some() {
-        renderer.cfg.sun = [0.1, 0.17, -0.98];
-    }
-    if let Some(lod) = set("TREE_LOD") {
-        let k = lod.parse::<usize>().map_err(|_| "TREE_LOD is 0..=3")?;
-        renderer.set_tree_lod(Some(k));
-    }
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");

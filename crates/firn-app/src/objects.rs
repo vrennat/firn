@@ -103,11 +103,7 @@ pub struct Objects {
     batches: Vec<Batch>,
     batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
-    pipes: [RenderPipeline; 3],
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) tree_lod: Option<usize>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) single_tree: Option<firn_sim::terrain::Obstacle>,
+    pipes: [[RenderPipeline; 3]; 2],
 }
 pub type Instance = [Vec4; 3];
 
@@ -150,7 +146,7 @@ impl Objects {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
         let d = &g.device;
         let mats = crate::materials::Materials::new(g);
-        let atlas = crate::impostors::atlas(g, &mats.foliage_cpu);
+        let atlas = crate::impostors::atlas(g, &mats.foliage);
         let tree_sampler = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
@@ -180,7 +176,6 @@ impl Objects {
                 tex_arr,
                 tex_arr,
                 filt_samp,
-                filt_samp,
                 uniform(),
             ],
         );
@@ -195,7 +190,6 @@ impl Objects {
                 BindingResource::TextureView(&mats.foliage_albedo),
                 BindingResource::TextureView(&mats.foliage_detail),
                 BindingResource::Sampler(&mats.repeat),
-                BindingResource::Sampler(&mats.clamp),
                 brush_buf.as_entire_binding(),
             ],
         );
@@ -221,23 +215,36 @@ impl Objects {
             d,
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
         );
-        let pipes = std::array::from_fn(|i| {
-            let forward = i == 2;
-            let pl = stages(
-                d,
-                &[scene, if forward { &light.layout } else { &dummy }, &crowns],
-            );
-            pipeline_culled(
-                d,
-                &module,
-                Some(&pl),
-                "prop",
-                Some((if forward { "painted" } else { "mask" }, HDR.into())),
-                &[Some(prop.clone()), Some(inst.clone())],
-                Some((CompareFunction::GreaterEqual, !forward)),
-                if i == 0 { 1 } else { 4 },
-                None,
-            )
+        // Those of the meshes and those of the far trees: into the shadow maps, into the
+        // depth and into the picture.
+        let pipes = [
+            ["propCut", "mask", "prop", "painted"],
+            ["far", "maskFar", "far", "paintedFar"],
+        ]
+        .map(|[cut, mask, whole, painted]| {
+            std::array::from_fn(|i| {
+                let forward = i == 2;
+                let pl = stages(
+                    d,
+                    &[scene, if forward { &light.layout } else { &dummy }, &crowns],
+                );
+                pipeline_culled(
+                    d,
+                    &module,
+                    Some(&pl),
+                    if forward { whole } else { cut },
+                    Some((if forward { painted } else { mask }, HDR.into())),
+                    &[Some(prop.clone()), Some(inst.clone())],
+                    // The depth is there already, and lets through only what is seen in the end.
+                    Some(if forward {
+                        (CompareFunction::Equal, false)
+                    } else {
+                        (CompareFunction::GreaterEqual, true)
+                    }),
+                    if i == 0 { 1 } else { 4 },
+                    None,
+                )
+            })
         });
         let props = (0..PROPS)
             .map(|i| {
@@ -264,14 +271,24 @@ impl Objects {
             batches_scratch: Default::default(),
             data_scratch: Vec::new(),
             pipes,
-            #[cfg(not(target_arch = "wasm32"))]
-            tree_lod: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            single_tree: None,
         }
     }
+    /// Corners of triangles that are alike become one, so that the chip works it out once.
+    /// Of those of a near tree half are left.
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
-        Mesh::new(d, &m.vertices, &m.indices)
+        let mut known = std::collections::HashMap::new();
+        let mut vertices = vec![];
+        let indices = m.indices.iter().map(|&i| {
+            let v = m.vertices[i as usize];
+            *known
+                .entry(bytemuck::cast::<_, [u32; 16]>(v))
+                .or_insert_with(|| {
+                    vertices.push(v);
+                    vertices.len() as u32 - 1
+                })
+        });
+        let indices: Vec<_> = indices.collect();
+        Mesh::new(d, &vertices, &indices)
     }
     /// Stands the flags in the snow of the hill about to be drawn.
     pub fn place_flags(&mut self, ride: &crate::ride::Ride) {
@@ -316,10 +333,6 @@ impl Objects {
             part.clear();
         }
         let batches = &mut self.batches_scratch;
-        #[cfg(not(target_arch = "wasm32"))]
-        let (forced_lod, single_mode) = (self.tree_lod, self.single_tree.is_some());
-        #[cfg(target_arch = "wasm32")]
-        let (forced_lod, single_mode): (Option<usize>, bool) = (None, false);
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
             if !o.is_whole() {
                 return;
@@ -338,7 +351,7 @@ impl Objects {
             if dist > 245. && planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
                 return;
             }
-            let near = if tree && !single_mode {
+            let near = if tree {
                 let arm = (rider - eye).as_vec3();
                 clear_of(p, arm, scale * models::RADII[shape] + 0.95, 0.68)
             } else {
@@ -348,91 +361,48 @@ impl Objects {
             // the terrain spacing exceeds their diameter, let the cliff
             // shader take over before their bases detach from the ground.
             let fade = if tree {
-                if single_mode {
-                    1.
-                } else {
-                    near * ((850. - dist) / 100.).clamp(0., 1.)
-                }
+                near * ((850. - dist) / 100.).clamp(0., 1.)
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
             let map = first_map(sun, c, r);
-            if let (true, Some(k)) = (tree, forced_lod) {
-                let k = k.min(3);
-                if fade > 0. {
-                    let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let layer = if k == 3 { shape as f32 } else { -1. };
-                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
-                    batches[shape * 4 + k][map].push([
-                        p.extend(scale),
-                        Vec4::new(yaw.cos(), yaw.sin(), 0., fade),
-                        Vec4::new(layer, f32::from(tree), lower, upper),
-                    ]);
-                }
-                return;
-            }
-            let spans = prop_lod_spans(tree, dist, scale, fade);
+            let spans = versions(tree, dist, scale, fade);
             for (k, (low, high)) in spans.into_iter().enumerate() {
                 if high > low {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    // For impostors, `atlas.x` passes the tree shape (0..2); the vertex shader
-                    // blends the 3 nearest octahedral views and faces the sun in shadow passes.
-                    let layer = if k == 3 && tree { shape as f32 } else { -1. };
-                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
+                    let far = is_far_tree(shape * 4 + k);
+                    let [lower, upper] = canopy.crown(o, time, far);
                     batches[shape * 4 + k][map].push([
                         p.extend(scale),
                         Vec4::new(yaw.cos(), yaw.sin(), low, high),
-                        Vec4::new(layer, f32::from(tree), lower, upper),
+                        Vec4::new(
+                            if far { shape as f32 } else { -1. },
+                            f32::from(tree),
+                            lower,
+                            upper,
+                        ),
                     ]);
                 }
             }
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(one) = self.single_tree {
-            if one.height > 0. {
-                add(&one, 1.);
-            }
-        } else {
-            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
-            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
-            if self.fringe_cell != Some(cell) {
-                self.fringe_cell = Some(cell);
-                self.fringe.clear();
-                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
-            }
-            self.fringe.iter().for_each(|o| add(o, 1.));
-            self.scenery.saplings(eye, &mut |t, seen| {
-                let sapling = firn_sim::terrain::Obstacle {
-                    kind: ObstacleKind::Tree,
-                    position: t.position - DVec3::Y * 0.06 * t.size,
-                    radius: 0.,
-                    height: t.size,
-                    variant: t.variant,
-                };
-                add(&sapling, seen);
-            });
+        hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+        let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+        if self.fringe_cell != Some(cell) {
+            self.fringe_cell = Some(cell);
+            self.fringe.clear();
+            crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
-            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
-            if self.fringe_cell != Some(cell) {
-                self.fringe_cell = Some(cell);
-                self.fringe.clear();
-                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
-            }
-            self.fringe.iter().for_each(|o| add(o, 1.));
-            self.scenery.saplings(eye, &mut |t, seen| {
-                let sapling = firn_sim::terrain::Obstacle {
-                    kind: ObstacleKind::Tree,
-                    position: t.position - DVec3::Y * 0.06 * t.size,
-                    radius: 0.,
-                    height: t.size,
-                    variant: t.variant,
-                };
-                add(&sapling, seen);
-            });
-        }
+        self.fringe.iter().for_each(|o| add(o, 1.));
+        self.scenery.saplings(eye, &mut |t, seen| {
+            let sapling = firn_sim::terrain::Obstacle {
+                kind: ObstacleKind::Tree,
+                position: t.position - DVec3::Y * 0.06 * t.size,
+                radius: 0.,
+                height: t.size,
+                variant: t.variant,
+            };
+            add(&sapling, seen);
+        });
         self.branches.step(skier_hip, skier_vel, time);
         let bent = self.branches.uniform(eye);
         g.queue
@@ -491,7 +461,6 @@ impl Objects {
         frame: &BindGroup,
         light: &Light,
     ) {
-        p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         p.set_bind_group(
             1,
@@ -504,10 +473,13 @@ impl Objects {
         );
         p.set_bind_group(2, &self.trees, &[]);
         p.set_vertex_buffer(1, self.instances.slice(..));
-        for (mesh, batch) in self.props.iter().zip(&self.batches) {
-            let part = batch.part(map);
-            if !part.is_empty() {
-                mesh.draw(p, part);
+        for far in [true, false] {
+            p.set_pipeline(&self.pipes[usize::from(far)][stage]);
+            for (k, (mesh, batch)) in self.props.iter().zip(&self.batches).enumerate() {
+                let part = batch.part(map);
+                if is_far_tree(k) == far && !part.is_empty() {
+                    mesh.draw(p, part);
+                }
             }
         }
         self.rails.draw(p);
@@ -516,28 +488,31 @@ impl Objects {
     }
 }
 
-/// Disjoint MSAA coverage spans `[low, high]` for each of the four LODs.
-/// Tree transitions scale with tree height (14 m reference, capped at 16 m) and span
-/// 10–28 m (~0.35–0.9 s at 30 m/s) so large crowns stay crisp and small saplings switch early.
-fn prop_lod_spans(tree: bool, dist: f32, scale: f32, fade: f32) -> [(f32, f32); 4] {
-    let bands: [(f32, f32); 4] = if tree {
-        [(17., 23.), (41., 51.), (76., 96.), (1150., 1250.)]
+/// Which of the props are pictures of trees: the last version of the first three shapes.
+fn is_far_tree(prop: usize) -> bool {
+    prop < 12 && prop % 4 == 3
+}
+
+/// Between which distances a version of a tree 14 m high gives way to the next, m. Twice
+/// as high is twice as far, so that all of them are as large on the picture when they
+/// change. The last version is a picture of the tree.
+const TREES: [[f32; 2]; 3] = [[17., 23.], [41., 51.], [76., 96.]];
+/// The same for a rock of any size.
+const ROCKS: [[f32; 2]; 3] = [[20., 24.], [45., 53.], [87., 103.]];
+
+/// From where to where each of the four versions covers what is drawn of a tree or a rock
+/// `size` large that is seen by `fade`. Two that change over share it between them.
+fn versions(tree: bool, dist: f32, size: f32, fade: f32) -> [(f32, f32); 4] {
+    let (bands, dist) = if tree {
+        // The highest are few and would take a lot of triangles.
+        (TREES, dist * 14. / size.clamp(4., 16.))
     } else {
-        [
-            (22. * 0.92, 22. * 1.08),
-            (49. * 0.92, 49. * 1.08),
-            (95. * 0.92, 95. * 1.08),
-            (1150., 1250.),
-        ]
-    };
-    let eff_dist = if tree {
-        dist * (14. / scale.clamp(4., 16.))
-    } else {
-        dist
+        (ROCKS, dist)
     };
     let mut low = 0.;
-    bands.map(|(start, end)| {
-        let high = fade * ((end - eff_dist) / (end - start)).clamp(0., 1.);
+    std::array::from_fn(|i| {
+        let share = |&[near, far]: &[f32; 2]| ((far - dist) / (far - near)).clamp(0., 1.);
+        let high = fade * bands.get(i).map_or(1., share);
         let span = (low, high);
         low = high;
         span
@@ -590,30 +565,5 @@ mod tests {
                     > 0.99
             );
         }
-    }
-
-    #[test]
-    fn tree_lod_bands_scale_with_height_and_tile_without_gaps() {
-        for height in [2.5f32, 8.0, 14.0, 20.0] {
-            let max_full = (1150.0 * height.clamp(4.0, 16.0) / 14.0).floor() as i32;
-            for d in (2..=max_full).step_by(3) {
-                let spans = prop_lod_spans(true, d as f32, height, 1.0);
-                let active: Vec<_> = spans.into_iter().filter(|(lo, hi)| hi > lo).collect();
-                assert!(
-                    (1..=2).contains(&active.len()),
-                    "h={height} d={d}: {active:?}"
-                );
-                assert_eq!(active[0].0, 0.0);
-                assert!((active.last().unwrap().1 - 1.0).abs() < 1e-6);
-                for w in active.windows(2) {
-                    assert!((w[0].1 - w[1].0).abs() < 1e-6);
-                }
-            }
-        }
-        // A 4 m sapling is already an impostor where a 14 m spruce is still on LOD 1.
-        let sapling = prop_lod_spans(true, 35.0, 4.0, 1.0);
-        let mature = prop_lod_spans(true, 35.0, 14.0, 1.0);
-        assert!(sapling[3].1 - sapling[3].0 > 0.99);
-        assert!(mature[1].1 - mature[1].0 > 0.99);
     }
 }

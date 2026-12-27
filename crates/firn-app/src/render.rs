@@ -181,7 +181,11 @@ pub fn pipeline_culled(
             module,
             entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets: if entry == "mask" { &[] } else { &targets },
+            targets: if entry.starts_with("mask") {
+                &[]
+            } else {
+                &targets
+            },
         }),
         multiview_mask: None,
         cache: None,
@@ -618,16 +622,6 @@ impl Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn show_models(&mut self, things: &[firn_world::scenery::Thing]) {
         self.objects.scenery.show(things);
-    }
-    /// Fixes all conifers to one LOD level (`None` restores normal distance LOD).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn set_tree_lod(&mut self, lod: Option<usize>) {
-        self.objects.tree_lod = lod;
-    }
-    /// Replaces the forest with one tree (or none when `height == 0`) for isolated measurement.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn set_single_tree(&mut self, tree: Option<firn_sim::terrain::Obstacle>) {
-        self.objects.single_tree = tree;
     }
     pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
         if self.pose_time == Some(s.time) {
