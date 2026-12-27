@@ -1,7 +1,7 @@
 //! Dye sprayed on the snow of a park, so that lips and landings can be read in
 //! flat light: along both sides of a takeoff and across its lip, across the top
-//! of the landing, on both sides of the place to come down, and at the way up to
-//! every rail.
+//! of the landing, down both sides of it from where a skier who glides comes down,
+//! and at the way up to every rail.
 
 use super::line::{Feature, Sort};
 use super::{Park, Track};
@@ -83,12 +83,17 @@ fn stripes(track: &Track, f: &Feature) -> Vec<Stripe> {
                 return all;
             }
             let wide = track.plan.half - 1.0;
+            // Most of it before the crest, to be seen from the lip.
             let top = f.at + jump.landing[0];
-            add([top, top + LINE], [-wide, wide]);
+            add([top - 0.06 * jump.landing[0], top + LINE], [-wide, wide]);
             let sweet = f.at + jump.distance;
             for side in [-1.0, 1.0] {
                 add([f.at - up, f.at], to_side(side, f.half - SIDE, f.half));
                 add([sweet - 1.0, sweet + 1.0], to_side(side, 0.55 * wide, wide));
+                add(
+                    [sweet, f.at + jump.landing[1]],
+                    to_side(side, wide - SIDE, wide),
+                );
             }
         }
         Sort::Hit { .. } | Sort::Wall { .. } => {

@@ -181,7 +181,11 @@ pub fn pipeline_culled(
             module,
             entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets: if entry == "mask" { &[] } else { &targets },
+            targets: if entry.starts_with("mask") {
+                &[]
+            } else {
+                &targets
+            },
         }),
         multiview_mask: None,
         cache: None,
@@ -310,6 +314,19 @@ const GROUND: &str = concat!(
     include_str!("snow.wgsl"),
     include_str!("dye.wgsl")
 );
+/// The widest shadow map as it was last drawn. It has a say from 51 m on, where the middle one
+/// begins to fade, so it is good for a few frames.
+#[derive(Clone, Copy)]
+struct FarMap {
+    light: Mat4,
+    eye: DVec3,
+    age: u32,
+}
+/// Frames that share it. The clock of the chip answers every fourth, sixth or eighth frame, or
+/// twelfth if it misses one. With a common factor it would see this map in every answer or in
+/// none for seconds, and the size of the picture would follow.
+pub const SHARE: u32 = 5;
+
 pub struct Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
@@ -355,6 +372,8 @@ pub struct Renderer {
     dof: [f32; 2],
     /// Nothing casts a shadow in the far map, and it was wiped.
     far_blank: bool,
+    /// What the far map holds otherwise.
+    far_map: Option<FarMap>,
 }
 /// Plants and poles that the skier touched since the last frame: where each stands, and
 /// how hard. Leaning ones are touched far from their foot.
@@ -501,6 +520,7 @@ impl Renderer {
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
             far_blank: false,
+            far_map: None,
         }
     }
     /// Forgets the last skier, so that the next starts with cloth at rest.
@@ -550,6 +570,7 @@ impl Renderer {
 
     pub fn camera_cut(&mut self) {
         self.history = None;
+        self.far_map = None;
     }
 
     /// Configures replay depth-of-field (`coc_scale == 0` disables it cleanly).
@@ -729,6 +750,7 @@ impl Renderer {
         );
         let sun = sun_over(self.cfg.sun, ride.hill.world());
         if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
+            self.far_map = None;
             let work = match &ride.groundwork {
                 Some(work) if work.sun == sun => work.clone(),
                 Some(work) => work.lit(&ride.hill, sun).into(),
@@ -830,6 +852,24 @@ impl Renderer {
             // Beyond the second map only the baked shadows of the mountain are left.
             lights[2] = Mat4::ZERO;
         }
+        let drawn = !self.cfg.low && self.cfg.storm < SHADOWLESS;
+        let near = |m: &FarMap| m.age + 1 < SHARE && m.eye.distance(view.eye) < 5.;
+        let kept = self.far_map.filter(|m| drawn && near(m));
+        if let Some(m) = kept {
+            // It stays where it is in the world while the eye moves on.
+            lights[2] = m.light * Mat4::from_translation((view.eye - m.eye).as_vec3());
+        }
+        let new = FarMap {
+            light: lights[2],
+            eye: view.eye,
+            age: 0,
+        };
+        self.far_map = drawn.then(|| {
+            kept.map_or(new, |m| FarMap {
+                age: m.age + 1,
+                ..m
+            })
+        });
         // Identity also disables temporal corduroy filtering.
         let previous = self
             .history
@@ -960,7 +1000,7 @@ impl Renderer {
         for i in (0..3).filter(|_| storm < SHADOWLESS) {
             // The far map stays blank on Low. Wiping it once is enough, and has no clock.
             let blank = i == 2 && self.cfg.low;
-            if blank && self.far_blank {
+            if i == 2 && kept.is_some() || blank && self.far_blank {
                 continue;
             }
             let timer = self.timer.as_ref().filter(|_| !blank);
@@ -1017,7 +1057,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
-            !self.cfg.low && self.cfg.effects > 0.,
+            self.cfg.shaded(),
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {

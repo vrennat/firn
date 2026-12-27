@@ -4,7 +4,7 @@
 //!
 //! For every place this verifies:
 //! - World builds cleanly and declared `heights` match built elevation bounds
-//! - Park lanes: inter-lane banks (< 64 deg), full robot laps top-to-bottom, rails
+//! - Park lanes: inter-lane banks (< 64 deg), full robot laps top to a stop below, rails
 //! - Curved shapes: seam-free transition into the surrounding hill
 //! - Mountains & slope parks: `Pilot` robot skis every drop start-to-finish,
 //!   jumps break cleanly over the slope, rails clear the snow, and lifts clear heads
@@ -23,6 +23,7 @@ use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::{Keys, ride};
 use firn_sim::weather::presets;
+use firn_world::leaps::WAYS;
 use firn_world::park::trial::{lap, share};
 use firn_world::rails::trial::{Entry as RailEntry, attempt as rail_attempt};
 use firn_world::{Mountain, World, mountains};
@@ -272,10 +273,14 @@ fn playtest_place(m: &Arc<Mountain>) -> Report {
             }
         }
         let tracks = park.tracks();
-        let results = share(tracks, |t| lap(&w, t, SkiPreset::AllMountain, false));
+        let results = share(tracks, |t| {
+            lap(&w, t, SkiPreset::AllMountain, WAYS[0], false)
+        });
         let mut clean = 0usize;
-        for (t, (told, time)) in tracks.iter().zip(&results) {
-            let ok = told.len() == t.features().len()
+        for (t, lap) in tracks.iter().zip(&results) {
+            let (told, time) = (&lap.told, lap.time);
+            let ok = lap.room.is_some()
+                && told.len() == t.features().len()
                 && told.iter().all(|f| f.through && f.fell.is_none());
             if ok {
                 clean += 1;

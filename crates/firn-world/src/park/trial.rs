@@ -4,6 +4,7 @@
 use super::Track;
 use super::line::{Feature, Sort};
 use crate::World;
+use crate::leaps::Way;
 use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{G, atan2, clamp};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
@@ -133,11 +134,6 @@ pub fn stick(steer: f64) -> InputFrame {
     InputFrame::from_axes(steer, 0.0, 0.0, 0.0, Buttons::default())
 }
 
-/// Low in a tuck, for speed.
-fn tucked(steer: f64) -> InputFrame {
-    InputFrame::from_axes(steer, 0.0, 1.0, 0.0, Buttons::default())
-}
-
 /// Steers through the parts that need it, and lines up for the next one.
 pub struct Rider<'a> {
     track: &'a Track,
@@ -262,7 +258,7 @@ impl Feature {
     fn weaves(&self) -> bool {
         matches!(
             self.sort,
-            Sort::Turns { .. } | Sort::Hit { .. } | Sort::Pipe { .. }
+            Sort::Turns { .. } | Sort::Hit { .. } | Sort::Pipe { .. } | Sort::Garden
         )
     }
     fn on(&self, sim: &Sim) -> bool {
@@ -346,46 +342,89 @@ pub fn attempt(world: &World, track: &Track, index: usize, entry: &Entry) -> Tol
     watch.told
 }
 
-/// Glides down a whole lane from its start without pushing, keeping to the track
-/// between the parts, or in a tuck wherever it is straight. Tells how each
-/// part went, up to the first fall, and the seconds it took.
-pub fn lap(world: &World, track: &Track, ski: SkiPreset, tuck: bool) -> (Vec<Told>, f64) {
+/// How a whole lane went.
+#[derive(Clone, Debug, Default)]
+pub struct Lap {
+    /// Every part, up to the first fall.
+    pub told: Vec<Told>,
+    /// Seconds to the end of the last part.
+    pub time: f64,
+    /// Where they began to brake, m down the hill, and how fast they were, m/s.
+    pub brake: [f64; 2],
+    /// From where they came to rest to the edge of the map, m. None if they never did.
+    pub room: Option<f64>,
+}
+
+/// Seconds from the last touch until somebody brakes.
+const LATE: f64 = 1.0;
+
+/// Skis a whole lane from its start without pushing, keeping to the track between the
+/// parts, and stops below the last one: with the brake a second after touching down
+/// there, or if they `coast` with hands off.
+pub fn lap(world: &World, track: &Track, ski: SkiPreset, way: Way, coast: bool) -> Lap {
     let mut sim = sim(world, track.start(), ski);
-    let mut told = Vec::new();
-    let mut time = 0.0;
+    let mut lap = Lap::default();
     let mut rider = Rider::new(track, 0.0);
-    for feature in track.features() {
+    let edge = world.mountain().size as f64;
+    let features = track.features();
+    for (i, feature) in features.iter().enumerate() {
         let mut watch = Watch::new(feature, &sim);
-        while time < 150.0 {
+        let mut last = false;
+        while lap.time < 150.0 {
+            let s = sim.snapshot();
             let steer = rider.steer(&sim).unwrap_or(0.0);
             // Nobody stays in a tuck where there is much to steer.
             let busy = steer.abs() > 0.25 || feature.weaves() && feature.on(&sim);
-            let input = if tuck && !busy {
-                tucked(steer)
-            } else {
-                stick(steer)
+            let go = f64::from(u8::from(way.tuck && !busy));
+            let body = match feature.sort {
+                Sort::Jump(_) => way.body((feature.at - s.com.z) / s.velocity.length().max(1.0)),
+                _ => 0.0,
             };
-            sim.step(world, &input);
-            time += TICK;
+            let input = InputFrame::from_axes(steer, 0.0, go, 0.0, Buttons::default());
+            sim.step(world, &input.with_body(body, 0.0));
+            lap.time += TICK;
             watch.look(world, track, &sim);
             watch.told.through = watch.landed > 0.4 && feature.done(&sim);
-            if watch.told.through || watch.told.fell.is_some() {
+            // From the last jump they need not ride out the landing.
+            last = i + 1 == features.len()
+                && matches!(feature.sort, Sort::Jump(_))
+                && watch.told.air > 0.0
+                && watch.landed > LATE;
+            if watch.told.through || watch.told.fell.is_some() || last {
                 break;
             }
         }
-        told.push(watch.told);
+        watch.told.through |= last;
+        lap.told.push(watch.told);
         if !watch.told.through {
+            return lap;
+        }
+    }
+    lap.brake = [sim.snapshot().com.z, sim.snapshot().velocity.length()];
+    for _ in 0..(60.0 / TICK) as usize {
+        let brake = f64::from(u8::from(!coast));
+        let steer = 0.5 * follow(track, &sim);
+        let input = InputFrame::from_axes(steer, 0.0, 0.0, brake, Buttons::default());
+        sim.step(world, &input);
+        let s = sim.snapshot();
+        if s.mode == SkierMode::Crashed {
+            break;
+        }
+        // On a bank they roll back down.
+        if s.velocity.length() < 1.0 || s.velocity.z < 0.0 {
+            lap.room = Some(edge - s.com.z);
             break;
         }
     }
-    (told, time)
+    lap
 }
 
-/// Runs jobs on a few threads, `THREADS` or 5, and keeps their order.
+/// Runs jobs on `THREADS` threads, or on half of the processors, and keeps their order.
 pub fn share<J: Sync, R: Send>(jobs: &[J], run: impl Fn(&J) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let threads = std::env::var("THREADS").ok();
-    let threads = threads.and_then(|t| t.parse().ok()).unwrap_or(5);
+    let half = || std::thread::available_parallelism().map_or(4, |n| n.get().div_ceil(2));
+    let threads = threads.and_then(|t| t.parse().ok()).unwrap_or_else(half);
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {

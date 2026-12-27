@@ -1481,6 +1481,40 @@ fn a_slow_side_stop_keeps_the_skis_together() {
     }
 }
 
+/// "inside ski is lifting a lot on turns" (Playtest, 2026-12-26). It lay on the snow, but
+/// in hard turns on wide skis it pointed up to 13 degrees across the outer one.
+#[test]
+fn skis_stay_parallel_in_fast_turns() {
+    let hill = Swells(Plane::preset(28.0, SnowPreset::Crust));
+    let slope = 28.0f64.to_radians();
+    let up = DVec3::new(0.0, slope.cos(), slope.sin());
+    let mut most = 0.0f64;
+    for seed in 0..4 {
+        let setup = Setup {
+            ski: SkiPreset::Float,
+            ..Setup::default()
+        };
+        let mut sim = Sim::new(&hill, start(DVec3::Z, 28.0), setup);
+        let links = Plan::Links {
+            stick: 1.0,
+            across: 0.8,
+        };
+        let mut pilot = Pilot::new(links, seed);
+        for _ in 0..seconds(8.0) {
+            let input = pilot.drive(&sim, &hill);
+            sim.step(&hill, &input);
+            assert!(sim.fall().is_none(), "run {seed} fell");
+            if sim.skier.skis.iter().all(|ski| ski.report.contact) {
+                let [a, b] = (sim.skier.feet.each_ref())
+                    .map(|f| f.pose.forward().reject_from_normalized(up));
+                most = most.max(a.angle_between(b).to_degrees());
+            }
+        }
+    }
+    println!("skis at most {most:.1} degrees apart");
+    assert!(most < 5.0, "skis {most:.1} degrees apart");
+}
+
 /// A thumb resting on the stick must not trade the wedge for a side stop.
 #[test]
 fn an_unsteady_thumb_keeps_the_wedge() {
@@ -1761,9 +1795,11 @@ fn a_hard_landing_folds_the_legs() {
 fn a_bump_cannot_drive_one_boot_through_the_other() {
     use firn_sim::test_hill::{Lane, TestHill};
     let hill = TestHill::default();
-    for (ski, side, speed) in [
-        (SkiPreset::AllMountain, -0.65, 12.),
-        (SkiPreset::Carver, 0., 20.),
+    for (ski, side, speed, splaying) in [
+        (SkiPreset::AllMountain, -0.65, 12., true),
+        (SkiPreset::Carver, 0., 20., true),
+        (SkiPreset::AllMountain, -0.65, 12., false),
+        (SkiPreset::Carver, 0., 20., false),
     ] {
         let spawn = Spawn {
             x: Lane::Moguls.centre() + side,
@@ -1771,13 +1807,14 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
             speed,
             heading: DVec3::Z,
         };
-        let mut sim = Sim::new(
+        let mut sim = Sim::with_tuning(
             &hill,
             spawn,
             Setup {
                 ski,
                 ..Default::default()
             },
+            crate::gains(splaying),
         );
         let mut nearest = f64::MAX;
         for _ in 0..5000 {
@@ -1786,8 +1823,10 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
             nearest = nearest.min(a.p.distance(b.p));
         }
         assert!(sim.fall().is_none(), "{ski:?}");
+        // Only skis that splay press the boots together here.
+        let most = if splaying { 0.22 } else { f64::INFINITY };
         assert!(
-            (0.17..0.22).contains(&nearest),
+            (0.17..most).contains(&nearest),
             "{ski:?} ankle separation {nearest}"
         );
     }

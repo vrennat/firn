@@ -501,8 +501,9 @@ impl Clip {
                 false => rect.intersect(*old).valid(),
             });
             let there = have.map_or(0., |have| rect.common(have));
-            // A frame of play has time for strips, but not for much of a ring.
-            if there < 0.9 {
+            // A frame of play has time for strips, but not for much of a ring. A ring that lies
+            // ready costs less than even a strip of a wide one.
+            if there < 1. {
                 let better = |s: &&Sheet| s.rect.common(rect) > there;
                 let made = match self.waiting(l, rect).filter(better) {
                     Some(_) => None,
@@ -547,8 +548,9 @@ impl Clip {
             let offset = inner / 2 - c;
             self.rings[l] = (offset.x + 2 * offset.y) as usize;
         }
-        if let Some(place) = next.filter(|_| self.live && whole) {
-            self.prepare(hill, place, start + HOLD[1]);
+        let late = start + HOLD[1];
+        if let Some(place) = next.filter(|_| self.live && whole && now() < late) {
+            self.prepare(hill, place, late);
         }
         levels
     }
@@ -615,12 +617,13 @@ mod tests {
         assert!(whole.len() > LEVELS && whole.len() < 2 * LEVELS);
         for sheet in whole.iter().filter(|s| [0, 4, 9].contains(&s.level)) {
             let mut begun = Begun::new(&hill, sheet.level, sheet.rect);
-            assert!(!begun.go_on(&hill, now()) && begun.rows.is_empty());
-            let mut slices = 1;
-            while !begun.go_on(&hill, now() + 1e-4) {
-                slices += 1;
-                assert!(slices < 100_000);
+            // Even a slice that is late from the start gets on.
+            let mut done = 0;
+            while !begun.go_on(&hill, now()) {
+                assert!(begun.rows.len() > done);
+                done = begun.rows.len();
             }
+            assert!(done > 0);
             let sliced = begun.done();
             assert_eq!(sliced.ground.len(), (N * N) as usize);
             assert!(sliced.ground == sheet.ground && sliced.weights == sheet.weights);

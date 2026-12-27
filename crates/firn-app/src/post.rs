@@ -1,6 +1,8 @@
 use crate::{render::*, settings::Settings};
 use wgpu::*;
 pub const HDR: TextureFormat = TextureFormat::Rgba16Float;
+/// Of the finished picture before it is made as large as the window.
+const SMALL: TextureFormat = TextureFormat::Rgb10a2Unorm;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TARGETS_GEN: AtomicU64 = AtomicU64::new(1);
@@ -106,7 +108,10 @@ pub struct Post {
     bright: RenderPipeline,
     down: RenderPipeline,
     up: RenderPipeline,
+    rays: RenderPipeline,
     grade: RenderPipeline,
+    grade_small: RenderPipeline,
+    enlarge: RenderPipeline,
     film: TextureView,
     develop: ComputePipeline,
     bake: BindGroup,
@@ -116,12 +121,15 @@ pub struct Post {
     srgb: bool,
     cached_id: u64,
     cached_groups: Vec<BindGroup>,
+    /// The finished picture, if it is smaller than the window.
+    small: Option<TextureView>,
 }
 impl Post {
     pub fn new(d: &Device, fmt: TextureFormat) -> Self {
         let m = shader(d, include_str!("post.wgsl"));
-        let stage =
-            |name, state| pipeline(d, &m, None, "screen", Some((name, state)), &[], None, 1);
+        let from =
+            |vertex, name, state| pipeline(d, &m, None, vertex, Some((name, state)), &[], None, 1);
+        let stage = |name, state| from("screen", name, state);
         let add = BlendComponent {
             src_factor: BlendFactor::One,
             dst_factor: BlendFactor::One,
@@ -199,7 +207,10 @@ impl Post {
             bright: stage("bright", HDR.into()),
             down: stage("down", HDR.into()),
             up: stage("up", up),
-            grade: stage("grade", fmt.into()),
+            rays: stage("rays", HDR.into()),
+            grade: from("whole", "grade", fmt.into()),
+            grade_small: from("whole", "grade_small", SMALL.into()),
+            enlarge: stage("enlarge", fmt.into()),
             params,
             sampler: d.create_sampler(&SamplerDescriptor {
                 min_filter: FilterMode::Linear,
@@ -209,9 +220,10 @@ impl Post {
             srgb: fmt.is_srgb(),
             cached_id: 0,
             cached_groups: Vec::new(),
+            small: None,
         }
     }
-    fn rebuild_groups(&mut self, d: &Device, t: &Targets) {
+    fn rebuild_groups(&mut self, d: &Device, t: &Targets, smaller: bool) {
         self.cached_groups.clear();
         let make = |pipe: &RenderPipeline, views: &[(u32, &TextureView)]| {
             let mut entries: Vec<_> = views
@@ -248,8 +260,13 @@ impl Post {
         for pair in chain.windows(2).rev() {
             self.cached_groups.push(make(&self.up, &[(2, &pair[1])]));
         }
+        self.cached_groups.push(make(&self.rays, &[(2, &chain[0])]));
         self.cached_groups.push(make(
-            &self.grade,
+            if smaller {
+                &self.grade_small
+            } else {
+                &self.grade
+            },
             &[
                 (2, &t.hdr),
                 (3, &chain[0]),
@@ -257,8 +274,18 @@ impl Post {
                 (5, &t.depth),
                 (6, &self.film),
                 (8, &self.metered),
+                (9, &chain[1]),
             ],
         ));
+        let small = smaller.then(|| {
+            let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+            texture(d, "small", t.size[0], t.size[1], 1, SMALL, 1, usage)
+                .create_view(&Default::default())
+        });
+        if let Some(small) = &small {
+            self.cached_groups.push(make(&self.enlarge, &[(2, small)]));
+        }
+        self.small = small;
         self.cached_id = t.id;
     }
     pub fn run(
@@ -324,7 +351,7 @@ impl Post {
                 take.white.x,
                 take.white.y,
                 take.white.z,
-                0.,
+                f32::from(c.shaded()),
             ]),
         );
         let controls = [c.saturation, c.contrast, c.shade];
@@ -338,49 +365,62 @@ impl Post {
             pass.dispatch_workgroups(8, 8, 8);
             self.last = controls;
         }
-        if self.cached_id != t.id {
-            self.rebuild_groups(&g.device, t);
+        let smaller = t.size != size;
+        if self.cached_id != t.id || self.small.is_some() != smaller {
+            self.rebuild_groups(&g.device, t, smaller);
         }
-        let metered = &self.metered;
-        let mut slot = 8;
-        let mut g_idx = 0;
+        let mut groups = self.cached_groups.iter();
         // How much of the wider surroundings goes into the brightness around a
         // pixel. High: also broad rolls stand out. Low: only small bumps.
         let wide = Color {
             a: 0.6,
             ..Color::BLACK
         };
-        let mut apply = |pipe: &RenderPipeline, dest: &TextureView, add: bool| {
+        let mut apply = |pipe: &RenderPipeline, dest: &TextureView, add: bool, clock| {
             let load = if add {
                 LoadOp::Load
             } else {
                 LoadOp::Clear(Color::BLACK)
             };
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
-                // The light meter is too small to be worth a clock.
-                timestamp_writes: timer
-                    .filter(|_| metered != dest)
-                    .and_then(|t| t.writes(slot)),
+                timestamp_writes: clock,
                 color_attachments: &[attachment(dest, None, load)],
                 ..Default::default()
             });
             pass.set_blend_constant(wide);
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, &self.cached_groups[g_idx], &[]);
+            pass.set_bind_group(0, groups.next(), &[]);
             pass.draw(0..3, 0..1);
-            slot += u32::from(metered != dest);
-            g_idx += 1;
         };
+        let mut slots = 8..;
+        let mut clock = || timer.and_then(|t| t.writes(slots.next()?));
         let chain = &t.pyramid;
-        apply(&self.bright, &chain[0], false);
+        apply(&self.bright, &chain[0], false, clock());
         for pair in chain.windows(2) {
-            apply(&self.down, &pair[1], false);
+            apply(&self.down, &pair[1], false, clock());
         }
-        apply(&self.metering, metered, true);
+        // The light meter and the rays are too small to be worth a clock.
+        apply(&self.metering, &self.metered, true, None);
         for pair in chain.windows(2).rev() {
-            apply(&self.up, &pair[0], true);
+            apply(&self.up, &pair[0], true, clock());
         }
-        apply(&self.grade, target, false);
+        // What the glow does not need any more takes the rays.
+        apply(&self.rays, &chain[1], false, None);
+        let clock = clock();
+        let Some(small) = &self.small else {
+            return apply(&self.grade, target, false, clock);
+        };
+        // One clock for both.
+        let start = clock.clone().map(|clock| RenderPassTimestampWrites {
+            end_of_pass_write_index: None,
+            ..clock
+        });
+        let end = clock.map(|clock| RenderPassTimestampWrites {
+            beginning_of_pass_write_index: None,
+            ..clock
+        });
+        apply(&self.grade_small, small, false, start);
+        apply(&self.enlarge, target, false, end);
     }
 }
 

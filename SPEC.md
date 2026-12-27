@@ -1148,9 +1148,12 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
 3. Ambient occlusion at half resolution.
 4. Main pass: HDR, forward shading, 4× MSAA.
 5. Particles, with soft depth fade.
-6. Post: motion blur, fog and light shafts, bloom, light meter, lens flare,
-   local contrast, white balance, tone map and colour grade, sharpening.
-7. Interface.
+6. Post, at the size of the picture: motion blur, fog and light shafts, bloom,
+   light meter, lens flare, local contrast, white balance, tone map, colour
+   grade and sharpening. A picture smaller than the window skips the
+   sharpening here.
+7. For a smaller picture: enlarge it to the window and sharpen it.
+8. Interface.
 
 ### 12.3 Terrain and tracks
 
@@ -1260,6 +1263,9 @@ and replays look like the run.
 
 - GPU skinning. Trees and rocks are instanced with three detail levels, then
   impostors, with dithered cross-fades. Trees near the camera fade out.
+  Scenery far away is drawn once, without the depth pre-pass.
+- The far shadow map is drawn every fifth frame, and at once after a cut or
+  5 m of travel.
 - Bloom from a downsample chain; lens flare from the bright pass; camera
   motion blur from depth, never on the skier; tone map and grade from a lookup.
   A pixel that is broken or far too bright cannot spread.
