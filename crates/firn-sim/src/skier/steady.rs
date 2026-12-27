@@ -52,6 +52,9 @@ pub struct SteadyTuning {
     /// Catching a body that leans further from its plan than the first number,
     /// rad: how firmly, 1/s², how well damped, 1/s, and the hardest push, in g.
     pub catch: [f64; 4],
+    /// Keeping the body over skis that are being turned round: how firmly, 1/s², how well
+    /// damped, 1/s, and the hardest push, in g.
+    pub about: [f64; 3],
     /// Time over which the planned lean gives in to what the body really does,
     /// s. Too short, and a plan topples along with the body it should catch.
     pub follow: f64,
@@ -74,6 +77,7 @@ impl Default for SteadyTuning {
             bend: [1.0, 1.2, 0.2],
             brake: [0.7, 0.8, 0.5],
             catch: [0.05, 60.0, 12.0, 1.0],
+            about: [60.0, 14.0, 1.5],
             follow: 0.25,
             guide_time: 0.12,
         }

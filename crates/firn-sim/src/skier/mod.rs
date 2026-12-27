@@ -33,7 +33,7 @@ pub use tuning::{SkierSize, SkierTuning};
 use crate::grind::Grind;
 use crate::input::InputFrame;
 use crate::math::{
-    Pose, atan2, clamp, exp, fabs, fmax, fmin, look_rotation, smoothstep, wrap_angle,
+    G, Pose, atan2, clamp, exp, fabs, fmax, fmin, look_rotation, smoothstep, wrap_angle,
 };
 use crate::ski::{Body, ExternalLoad, Ski, SkiShape, SolverTuning, free_flight, step_body};
 use crate::snow::{Marks, SnowTiles, SnowTuning, Spray};
@@ -199,6 +199,25 @@ impl Skier {
         self.pelvis.pose.point(HIP[i])
     }
 
+    /// While the skis come round, the hand keeps the body over them. For that moment
+    /// they lie flat and hold nothing, and across the path deep snow stops them under a
+    /// body that travels on. The usual plan of the hand turns with the skis, and would
+    /// push a body that does not lean any more where it leaned before.
+    fn stay_over(&self, hand: &mut Hand) {
+        let n = self.control.sense.normal;
+        let body = [&self.pelvis, &self.upper];
+        let mass = body[0].mass + body[1].mass;
+        let middle = (body[0].com() * body[0].mass + body[1].com() * body[1].mass) / mass;
+        let moves = (body[0].velocity * body[0].mass + body[1].velocity * body[1].mass) / mass;
+        let ankles = (self.ankle(0) + self.ankle(1)) * 0.5;
+        let slide = (0..2).map(|i| self.feet[i].velocity_at(self.ankle(i)));
+        let slide = slide.sum::<DVec3>() * 0.5;
+        let [firm, damped, most] = self.tune.steady.about;
+        let push = (ankles - middle) * firm + (slide - moves) * damped;
+        hand.push = push.reject_from(n).clamp_length_max(most * G) * mass * self.drive.grounded;
+        hand.catch = hand.catch.project_onto(n);
+    }
+
     /// Stands the skier on the snow at `(x, z)`, gliding along `heading`.
     pub fn place(&mut self, terrain: &dyn Terrain, x: f64, z: f64, heading: DVec3, speed: f64) {
         let ground = terrain.surface(x, z);
@@ -358,6 +377,9 @@ impl Skier {
         // also stop somebody intentionally travelling tails first.
         if self.tricks.direction() < 0.0 || self.tricks.pivoting() {
             hand.hold = DVec3::ZERO;
+        }
+        if self.tricks.pivoting() {
+            self.stay_over(&mut hand);
         }
         self.outside = Outside { drag, hand };
         // Turning in the air. The parts together get no push from it.
