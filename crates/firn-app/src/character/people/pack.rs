@@ -167,12 +167,10 @@ impl Cut {
         c.trim = 0.2;
         match self.on {
             On::Zip | On::Airbag => {
-                // An arch, open below, on the outside only.
+                // An arch that stands on the foot, on the outside only. The line goes
+                // all the way round: one that ends leaves a hair of colour behind.
                 let arch = flat(-0.10, half.x - 0.034, half.y + 0.055, 0.075);
-                let shown = q.z < 0. && foot < 0.;
-                // Where it ends it keeps its sign, or a line would be drawn there.
-                let none = 0.2_f32.copysign(arch);
-                c.trim = if shown { arch } else { none };
+                c.trim = arch.max(foot).max(q.z);
                 c.second = foot;
                 c.seam = foot;
                 if self.on == On::Airbag {
@@ -180,7 +178,7 @@ impl Cut {
                     let flap = q.y - 0.60 * half.y + 0.25 * q.x.abs();
                     c.second = foot.max(flap);
                     c.seam = seams(&[foot, flap]);
-                    c.trim = if flap < 0. { c.trim } else { none };
+                    c.trim = c.trim.max(flap);
                 }
             }
             On::Lid => {

@@ -120,7 +120,8 @@ const BIBS: Cut = Cut {
     long: 0.004,
     cargo: false,
     piping: 0.0028,
-    panels: |s| (s.scuff(0.320), s.outer),
+    // Two lines, with the zip between them.
+    panels: |s| (s.scuff(0.320), 0.034 - s.outer.abs()),
 };
 
 const CUTS: [&Cut; 4] = [&SHELL, &BAGGY, &SLIM, &BIBS];
