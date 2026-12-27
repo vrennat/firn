@@ -32,7 +32,10 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 #[test]
 fn the_shovels_cannot_pass_through_each_other_on_compression() {
     let hill = TestHill::default();
-    for ski in SkiPreset::ALL {
+    for (ski, splaying) in SkiPreset::ALL
+        .into_iter()
+        .flat_map(|ski| [(ski, true), (ski, false)])
+    {
         let mut sim = Sim::with_tuning(
             &hill,
             Spawn {
@@ -45,7 +48,7 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
                 ski,
                 ..Setup::default()
             },
-            crate::splaying(),
+            crate::gains(splaying),
         );
         let mut least = f64::INFINITY;
         let mut flew = false;
@@ -63,7 +66,9 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
             least = least.min(a.x - b.x);
         }
         assert!(flew && sim.snapshot().mode == SkierMode::Skiing);
-        assert!((0.0..0.05).contains(&least), "{ski:?} gap {least} m");
+        // Only skis that splay are pressed together here.
+        let most = if splaying { 0.05 } else { f64::INFINITY };
+        assert!((0.0..most).contains(&least), "{ski:?} gap {least} m");
     }
 }
 

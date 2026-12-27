@@ -1597,9 +1597,11 @@ fn a_hard_landing_folds_the_legs() {
 fn a_bump_cannot_drive_one_boot_through_the_other() {
     use firn_sim::test_hill::{Lane, TestHill};
     let hill = TestHill::default();
-    for (ski, side, speed) in [
-        (SkiPreset::AllMountain, -0.65, 12.),
-        (SkiPreset::Carver, 0., 20.),
+    for (ski, side, speed, splaying) in [
+        (SkiPreset::AllMountain, -0.65, 12., true),
+        (SkiPreset::Carver, 0., 20., true),
+        (SkiPreset::AllMountain, -0.65, 12., false),
+        (SkiPreset::Carver, 0., 20., false),
     ] {
         let spawn = Spawn {
             x: Lane::Moguls.centre() + side,
@@ -1614,7 +1616,7 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
                 ski,
                 ..Default::default()
             },
-            crate::splaying(),
+            crate::gains(splaying),
         );
         let mut nearest = f64::MAX;
         for _ in 0..5000 {
@@ -1623,8 +1625,10 @@ fn a_bump_cannot_drive_one_boot_through_the_other() {
             nearest = nearest.min(a.p.distance(b.p));
         }
         assert!(sim.fall().is_none(), "{ski:?}");
+        // Only skis that splay press the boots together here.
+        let most = if splaying { 0.22 } else { f64::INFINITY };
         assert!(
-            (0.17..0.22).contains(&nearest),
+            (0.17..most).contains(&nearest),
             "{ski:?} ankle separation {nearest}"
         );
     }
