@@ -183,7 +183,7 @@ fn skis(w: &Wearer) -> Piece {
                 let a = base + row * w;
                 rim.extend_from_slice(&out.corners[a as usize..(a + w - 1) as usize]);
             }
-            for r in 0..rows as u32 - 1 {
+            for r in 0..rows - 1 {
                 for k in 0..w - 1 {
                     let (a, b) = (base + r * w + k, base + (r + 1) * w + k);
                     out.tris.extend([[a, a + 1, b + 1], [a, b + 1, b]]);
