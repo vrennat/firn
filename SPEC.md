@@ -645,7 +645,10 @@ The controller turns inputs into actuator targets:
    as firmly (500 instead of 250 N·m), or the waist folds. It pushes square to
    the snow, by at most 12 g and never along the path, so a cliff that ends on
    the flat is still a crash at 40 m/s. On curved walls it leaves this alone.
-5. Load shifts to the outside ski on firm snow and evens out in deep snow.
+5. Load shifts to the outside ski on firm snow and evens out in deep snow. There the balance is
+   gentler from the start of a turn (`deep_gentle`), or the outside leg swings; riding backward
+   and after a hard landing it stays quick. While the skis turn round into switch the body stays
+   over them (`steady.about`).
 
 There is no assist setting. A hidden hand always helps. Playtest, 2026-12-23, on
 the draft's ban on hidden help: "that's dumb skier who feels good matters much
@@ -741,25 +744,31 @@ lip. Without a pop, a sideways press in the first 0.10 s of flight counts as ste
 over the lip. Like a stick held over from the approach, it starts a spin only if held
 to the same side for 0.17 s in the air and a whole round still fits. A fresh sideways
 press later in flight can start a spin immediately. Such a held spin has no push
-off the snow, so the hidden throw is stronger. Held back it starts a backflip in a flight of 1 s or
-more, and ahead it needs the pop. Nothing starts with less
-than 0.25 s to the snow or by a rail, and no flip in a flight under 0.5 s. Over curved
-walls the rules are stricter, see there.
+off the snow, so the hidden throw is stronger. Back or ahead just before the lip flips only
+within half a second of a pop. A flip without a pop needs 1.1 s to the snow, or 1.25 s for a
+frontflip; pressed later, nothing starts. Nothing starts with less than 0.25 s to the snow or
+on a rail, and no flip in a flight under 0.5 s. Over curved walls the rules are stricter, see
+there.
+
+Every push in the air begins as a trim, at most 23° round and 17° over. After 0.15 s it is a
+spin, of at least a half turn if there is time, and after 0.25 s a flip. Off the end of a
+rail there are no trims: the stance for the rail brings the skis into line there.
 
 The real bodies turn. In the last 0.15 s before the lip the legs and shoulders throw the
 chest round or over against the skis on the snow, and what that gives goes on. In the
 first 0.35 s of the flight a hidden torque adds to it, as fast as a skier would throw who
-knows how long this jump is. A flip gets all of it, also when the stick is let go sooner. On open jumps, holding the stick
-keeps the skier tucked. Let go to open up, press against the rotation to slow
-it or tuck again to turn faster. The correction tapers off before a reversal.
+knows how long this jump is. A flip gets all of it, also when the stick is let go sooner. On
+open jumps, holding the stick keeps the skier tucked, and a spin winds up by about a quarter.
+Letting go opens the skier: a spin keeps about half its speed after a quarter second, a flip
+about two thirds. Press against the rotation to brake it. A braked turn can be thrown again,
+and one that was carried off a rail takes a new push to either side.
 **When to let go is up to the player.** A missed flip can land on the tails,
 back or head.
 
 The skier estimates touchdown with the boots below the hips even when
 inverted. Opening out after the throw extends the alignment window from
 0.4 to 0.81 s. Help fades out between 46° and 69° of predicted error for spins
-and 48° and 71° for flips. It aims a little early so the skier has time to
-slow the rotation. The halfpipe uses its own wall timing. For half a second
+and 48° and 71° for flips. The halfpipe uses its own wall timing. For half a second
 after the touch it helps the balance, and past 34° out of balance it and the rest of the
 hidden hand let go. A 180 landed on the tails rides away in switch. Another
 odd half-turn out of switch can land forward.
@@ -783,7 +792,7 @@ balance: with a spin that is nearly always a fall, straight ahead a "Sketchy". H
 0.2 s it goes into the name: "360 mute", or "tail" alone. None starts with less than
 0.4 s to the snow.
 
-Until three flips have been landed, "Let go to land" shows high in the picture when it is
+Until three spins or three flips have been landed, "Let go to land" shows high in the picture when it is
 time to let go of the stick (`due`: opened out now, the flip comes round), or with a hand
 on a ski 0.6 s before the snow. It only tells, and it goes with the button hints. A robot that lets go of a
 backflip 0.2 s after it stands on nearly every jump of 1.4 s of air or more.
@@ -936,6 +945,9 @@ chosen separately in Gameplay. Boots and skis keep their real size.
   still steps through individual edits.
 - A look packs into a text code of 57 characters: a version, the look and a
   check sum. Anything else is refused.
+- An outfit is made on a worker and has 10 s, twice. If it cannot be made, the clothes the
+  skier has on stay, or those of a new player show, and the wardrobe says so. It is tried again
+  when it is chosen anew, or after 1, 2, 4 minutes and so on.
 - `Renderer::others` is a list of other skiers, set per frame, each with a pose,
   a look, skis and a fade from 0 to 1.
 
