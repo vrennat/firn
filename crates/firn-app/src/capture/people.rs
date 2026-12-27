@@ -229,7 +229,7 @@ impl Wall {
         }
     }
 
-    /// Writes a number in the corner, three pixels for each dot.
+    /// Writes a number in the corner, as much of it as there is room for.
     fn label(&mut self, at: [usize; 2], text: &str) {
         const GLYPHS: [(char, [u8; 5]); 12] = [
             ('0', [7, 5, 5, 5, 7]),
@@ -253,8 +253,9 @@ impl Wall {
             for y in 0..5 * DOT {
                 for x in 0..3 * DOT {
                     let on = rows[y / DOT] >> (2 - x / DOT) & 1 > 0;
-                    let i = ((at[1] + y + 12) * self.size[0] + at[0] + 12 + x + k * 4 * DOT) * 4;
-                    if on {
+                    let to = [at[0] + 12 + x + k * 4 * DOT, at[1] + 12 + y];
+                    if on && to[0] < self.size[0] && to[1] < self.size[1] {
+                        let i = (to[1] * self.size[0] + to[0]) * 4;
                         self.pixels[i..i + 3].copy_from_slice(&[20, 24, 32]);
                     }
                 }
@@ -287,6 +288,11 @@ pub(super) fn run(out: &Path, gpu: &Gpu, mut renderer: Renderer) -> Result<(), S
     }
     let high = number("HIGH", 1000);
     let cell = [high * 4 / 5, high];
+    // The widest picture is five of them side by side.
+    let most = gpu.device.limits().max_texture_dimension_2d as usize / 4;
+    if !(2..=most).contains(&high) {
+        return Err(format!("HIGH={high} is not between 2 and {most}"));
+    }
     let studio = Studio::new(gpu, cell.map(|n| n as u32));
     if let Ok(names) = std::env::var("LOOKS") {
         return looks(&studio, renderer, &names, cell, out);
@@ -531,4 +537,11 @@ fn turned(pose: &mut crate::mesh::SkinPose, by: f64) {
     for bone in &mut pose.bones {
         *bone = spin * *bone;
     }
+}
+
+#[test]
+fn a_label_that_is_too_high_is_cut_off() {
+    let mut wall = Wall::new([25, 32]);
+    wall.label([0, 0], "88");
+    assert!(wall.pixels.contains(&20));
 }
