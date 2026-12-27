@@ -109,7 +109,7 @@ impl Walk<'_> {
         // A deck to stop on, then down the back.
         for i in 1..=(14.0 / STEP) as usize {
             let x = i as f64 * STEP;
-            self.speed = 1.0;
+            (self.speed, self.fast) = (1.0, 1.0);
             self.push(top - (height + 1.0) * smoothstep(5.0, 14.0, x));
         }
         self.angle = 0.0;

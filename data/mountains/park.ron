@@ -7,7 +7,7 @@
     name: "Terrain Park",
     about: "Jump lines, sweeping slopestyle, ski-cross berms, a rail garden, pipe and big air",
     kind: Park,
-    size: 736,
+    size: 832,
     heights: (1642, 1852),
     seed: 31,
     sun: 42,
@@ -18,7 +18,7 @@
             push: 2.5,
             friction: (0.04, 0.095),
             press: (0.9, 0.7),
-            range: (0.8, 1.05, 1.35),
+            slow: 0.8,
             late: 2.3,
             steady: (0.14, 2.0),
             step: 0.35,
@@ -63,7 +63,7 @@
                 ],
             ),
             (
-                name: "Gully", tagline: "Side hits left and right all the way down", level: Blue, x: 163, half: 14, drop: 94,
+                name: "Gully", tagline: "Side hits left and right all the way down", level: Blue, x: 163, half: 14, drop: 102,
                 parts: [
                     Slope(9.5, 40),
                     Hits((name: "Side hit", count: 6, pitch: 9, beat: 3.4, side: 5, width: 2, soft: 0.9)),
@@ -71,7 +71,7 @@
                 ],
             ),
             (
-                name: "Rail Garden", tagline: "Boxes on the right, steel in the middle, long ones on the left", level: Blue, x: 207, half: 14, drop: 102,
+                name: "Rail Garden", tagline: "Boxes on the right, steel in the middle, long ones on the left", level: Blue, x: 207, half: 14, drop: 116,
                 parts: [
                     Slope(9, 40),
                     Garden((name: "Rail garden", pitch: 5.6, length: 262, rails: [
@@ -99,7 +99,7 @@
                 ],
             ),
             (
-                name: "Halfpipe", tagline: "Two walls and a quarterpipe to finish", level: Blue, x: 262, half: 22, drop: 114,
+                name: "Halfpipe", tagline: "Two walls and a quarterpipe to finish", level: Blue, x: 262, half: 22, drop: 131,
                 parts: [
                     Slope(9, 40),
                     Pipe((name: "Halfpipe", pitch: 8, length: 200, floor: 7, height: 3.6, bend: 8, steep: 52)),
@@ -111,8 +111,8 @@
             (
                 name: "Slopestyle", tagline: "Rails into sweeping berms, a hip, a step-down gap, rhythm waves and a big spine", level: Red, x: 340, half: 12, drop: 152,
                 parts: [
-                    Slope(13, 32),
-                    Garden((name: "Slopestyle rails", pitch: 8.0, length: 74, rails: [
+                    Slope(13, 24),
+                    Garden((name: "Slopestyle rails", pitch: 8.0, length: 66, rails: [
                         (at: 18, side: -4.5, rail: (name: "Slopestyle box", style: Box, width: 0.75, height: 0.35, legs: [(long: 10)])),
                         (at: 18, side: 4.5, rail: (name: "Slopestyle rainbow", style: Tube, width: 0.14, height: 0.42, legs: [(long: 11, up: 9, to: Some(-10))])),
                         (at: 48, side: 0, rail: (name: "Slopestyle kink", style: Square, width: 0.12, height: 0.52, legs: [(long: 5, up: 2), (long: 8, up: -3.5)])),
@@ -124,40 +124,37 @@
                     Slope(14, 18),
                     Jump((name: "Slopestyle gap", lip: 8.5, air: 1.25, soft: 0.7, width: 4.5, hollow: 1.5)),
                     Sweep((name: "Return sweep", pitch: 12.0, to: 0.0, length: 38, bank: 30, wide: Some(8.0))),
-                    Rollers((name: "Slopestyle rhythm", count: 2, pitch: 9.0, beat: 0.95, lift: 0.7, build: 0.45)),
+                    Rollers((name: "Slopestyle rhythm", count: 2, pitch: 8.5, beat: 0.95, lift: 0.7, build: 0.45)),
                     Slope(8.5, 14),
-                    Jump((name: "Slopestyle spine", lip: 10, air: 1.1, soft: 0.65, width: 4.5, spine: 18)),
-                    Slope(7.5, 16),
+                    Jump((name: "Slopestyle spine", lip: 9, air: 1.05, soft: 0.65, width: 4.5, spine: 18)),
                 ],
             ),
             (
-                name: "Step Line", tagline: "A gap, a step up, a step down and a big gap. Too fast in a tuck", level: Red, x: 424, half: 12, drop: 162,
+                name: "Step Line", tagline: "A gap, a step up, a step down and a big gap, built for a tuck too", level: Red, x: 424, half: 12, drop: 225,
                 parts: [
                     Slope(12.5, 56),
-                    Jump((name: "Medium gap", lip: 9, air: 1, soft: 0.55, width: 4.5, hollow: 1.2)),
+                    Jump((name: "Medium gap", lip: 9, air: 1.05, soft: 0.55, width: 4.5, hollow: 1.2)),
                     Slope(9, 26),
                     Jump((name: "Step up", lip: 16, air: 0.95, soft: 0.5, width: 4.5, hollow: 0.8)),
-                    Slope(12, 44),
+                    Slope(11, 36),
                     Jump((name: "Step down", lip: 3, air: 1.3, soft: 0.65, width: 5)),
                     Slope(8, 70),
-                    Jump((name: "Large gap", lip: 12, air: 1.45, soft: 0.7, width: 5, hollow: 2)),
-                    Slope(10, 30),
+                    Jump((name: "Large gap", lip: 11.5, air: 1.08, soft: 0.65, width: 5, hollow: 2)),
                 ],
             ),
             (
-                name: "Table Line", tagline: "Medium, large and extra large. Too fast in a tuck", level: Red, x: 476, half: 12, drop: 168,
+                name: "Table Line", tagline: "Medium, large and extra large. A tuck flies the last one a long way", level: Red, x: 477, half: 12, drop: 230,
                 parts: [
                     Slope(12.5, 56),
                     Jump((name: "Medium table", lip: 8, air: 0.95, soft: 0.55, width: 4.5)),
-                    Slope(11, 56),
-                    Jump((name: "Large table", lip: 11, air: 1.35, soft: 0.65, width: 5)),
-                    Slope(11, 110),
-                    Jump((name: "Extra large table", lip: 10, air: 1.7, soft: 0.9, width: 5.5)),
-                    Slope(10, 30),
+                    Slope(10, 78),
+                    Jump((name: "Large table", lip: 11, air: 1.2, soft: 0.6, width: 5)),
+                    Slope(8, 90),
+                    Jump((name: "Extra large table", lip: 8, air: 1.05, soft: 0.55, width: 5.5)),
                 ],
             ),
             (
-                name: "Cliffs and Wind Lips", tagline: "Natural snow, two wind lips and three cliffs", level: Black, x: 532, half: 14, drop: 182, natural: true,
+                name: "Cliffs and Wind Lips", tagline: "Natural snow, two wind lips and three cliffs", level: Black, x: 532, half: 14, drop: 225, natural: true,
                 parts: [
                     Slope(15, 54),
                     Jump((name: "Wind lip", lip: 3, air: 0.9, soft: 0.6, width: 5, hollow: 0.6)),
@@ -168,32 +165,28 @@
                     Slope(14, 46),
                     Jump((name: "Medium cliff", lip: -9, air: 1.05, soft: 0.9, width: 5, cliff: true)),
                     Slope(14, 50),
-                    Jump((name: "Big cliff", lip: -8, air: 1.4, soft: 1, width: 5, cliff: true)),
-                    Slope(10, 30),
+                    Jump((name: "Big cliff", lip: -8, air: 1.35, soft: 0.75, width: 5, cliff: true)),
                 ],
             ),
             (
-                name: "Supercross", tagline: "Steep start drop, building whoops, sweeping chicanes and big gaps", level: Black, x: 598, half: 13, drop: 196,
+                name: "Supercross", tagline: "Steep start drop, building whoops, two sweeping chicanes and a big gap", level: Black, x: 598, half: 13, drop: 225,
                 parts: [
-                    Slope(31, 56),
-                    Jump((name: "Start step-down", lip: 3, air: 1.4, soft: 0.9, width: 5)),
+                    Slope(28, 50),
+                    Jump((name: "Start step-down", lip: 3, air: 1.4, soft: 0.8, width: 5)),
                     Slope(18, 22),
-                    Rollers((name: "Start whoops", count: 3, pitch: 16.0, beat: 0.95, lift: 0.65, build: 0.5)),
-                    Sweep((name: "Upper chicane", pitch: 14.5, to: -4.0, length: 40, bank: 38, wide: Some(7.5))),
-                    Slope(14, 18),
-                    Jump((name: "Cross hip", lip: 9, air: 1.3, soft: 0.85, width: 5, hip: 16)),
-                    Sweep((name: "Lower chicane", pitch: 11.5, to: 4.0, length: 48, bank: 36, wide: Some(7.5))),
+                    Rollers((name: "Start whoops", count: 3, pitch: 16.0, beat: 0.92, lift: 0.65, build: 0.5)),
+                    Slope(15, 14),
+                    Sweep((name: "Upper chicane", pitch: 14.0, to: -4.0, length: 40, bank: 38, wide: Some(7.5))),
+                    Sweep((name: "Lower chicane", pitch: 12.0, to: 4.0, length: 48, bank: 36, wide: Some(7.5))),
                     Slope(11, 18),
-                    Jump((name: "Cross gap", lip: 10, air: 1.3, soft: 0.85, width: 5, hollow: 1.6)),
-                    Sweep((name: "Finish sweep", pitch: 10.0, to: 0.0, length: 38, bank: 34, wide: Some(7.5))),
-                    Slope(9, 18),
+                    Jump((name: "Cross gap", lip: 10, air: 1.3, soft: 0.8, width: 5, hollow: 1.6, hip: 12)),
                 ],
             ),
             (
-                name: "Big Air", tagline: "One jump. Hold on", level: Black, x: 664, half: 14, drop: 205,
+                name: "Big Air", tagline: "One jump. Hold on", level: Black, x: 664, half: 14, drop: 215,
                 parts: [
                     Slope(36, 62),
-                    Jump((name: "Big air", lip: 9, air: 1.9, soft: 1.15, width: 5.5, press: Some(1.5))),
+                    Jump((name: "Big air", lip: 9, air: 1.45, soft: 0.6, width: 5.5, press: Some(1.5))),
                     Slope(12, 60),
                 ],
             ),
@@ -201,8 +194,8 @@
     )),
     scenery: (
         lifts: [
-            (kind: Gondola, from: (26, 690), to: (26, 28), towers: 7, height: 18),
-            (kind: Gondola, from: (712, 690), to: (712, 28), towers: 7, height: 18),
+            (kind: Gondola, from: (26, 786), to: (26, 28), towers: 8, height: 18),
+            (kind: Gondola, from: (712, 786), to: (712, 28), towers: 8, height: 18),
         ],
         scatter: [
             (what: [(Fir, 3), (Birch, 2), (OldPine, 1)], per_hectare: 140, size: (6, 15), slope: (0, 38), groups: (38, 0.58), off_line: (26, 95)),
@@ -228,11 +221,11 @@
             (what: Barn, at: At(304, 220), turn: -75),
             (what: Hut, at: At(450, 340), turn: 85),
             // Base village and park lodge apron at the foot of the hill.
-            (what: Refuge, at: At(304, 716), turn: 180),
-            (what: Chalet, at: At(450, 714), turn: 175),
-            (what: Chalet, at: At(562, 716), turn: 190),
-            (what: Barn, at: At(38, 716), turn: 140),
-            (what: Bell, at: At(300, 696), size: 1.3),
+            (what: Refuge, at: At(304, 812), turn: 180),
+            (what: Chalet, at: At(450, 810), turn: 175),
+            (what: Chalet, at: At(562, 812), turn: 190),
+            (what: Barn, at: At(38, 812), turn: 140),
+            (what: Bell, at: At(300, 792), size: 1.3),
         ],
         rows: [
             // Stagger the masts across the lanes. Leave Cliffs and Wind Lips

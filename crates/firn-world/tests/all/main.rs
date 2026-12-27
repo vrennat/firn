@@ -1,6 +1,7 @@
 mod course;
 mod halfmoon;
 mod hard_stops;
+mod jumps;
 mod lips;
 mod park;
 mod rails;

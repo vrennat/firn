@@ -181,6 +181,17 @@ impl Default for FallTuning {
     }
 }
 
+/// How hard a touch on open snow is, m/s: for a skier who comes in like this, `speed` of
+/// it straight into the face the ski has struck. Above [`FallTuning::landing`] they crash.
+pub fn touch_load(s: &Skier, incoming: DVec3, speed: f64) -> f64 {
+    // Both the broad landing the legs braced for and the actual face count.
+    let flight = &s.control.flight;
+    let felt = flight.through(&s.tune.flight, speed);
+    // Above 27 m/s the same runout gives less time to turn the velocity into the
+    // slope. From 31 m/s on that does not grow any more: a long steep landing holds.
+    fmax(flight.hit(), felt) * clamp(incoming.length() / 27., 1., 1.15)
+}
+
 /// What one ski has reported to the renderer so far.
 #[derive(Clone, Copy, Debug, Default)]
 struct MarkState {
@@ -675,19 +686,11 @@ impl Sim {
                 });
                 let incoming = self.snapshot.velocity;
                 let speed = fmax(-incoming.dot(normal), 0.0);
-                let predicted = s.control.flight.hit();
                 // A rail or a pipe wall has its own catch and miss rules.
-                // On open snow check both the broad landing the legs braced
-                // for and the actual face the loaded ski has just struck.
                 let load = if s.grind.touching() || s.ride.on() {
-                    predicted
+                    s.control.flight.hit()
                 } else {
-                    // Above 27 m/s the same runout gives less time to turn
-                    // the velocity into the slope. A tangential touchdown
-                    // still costs nothing, even after a long descent.
-                    let flight = &s.control.flight;
-                    let felt = flight.through(&s.tune.flight, speed);
-                    fmax(predicted, felt) * fmax(1., incoming.length() / 27.)
+                    touch_load(s, incoming, speed)
                 };
                 slammed |= load > self.falls.landing;
                 events.push(SimEvent::Landing { speed });
