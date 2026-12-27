@@ -4,6 +4,13 @@
 (
     flight_speed: 28.0, height_response: 5.0, clearance: 0.48,
 
+    // How the views answer speed, see camera/response.rs. Standing still each has its
+    // own numbers below, and at full speed also `widen`, `closer`, `lower` and `dip`.
+    // 5 m/s shows 2% of that, 10 m/s 13%, 16 m/s 37%, 24 m/s 67%, 30 m/s 80%, 45 m/s 93%.
+    pace: (half: 19.0, steep: 3.0, follow: (2.2, 1.3), zoom: 12.0),
+    // Motion blur: sharp this near the middle, all of it this far out, and its longest way.
+    smear: (0.18, 0.55, 0.020),
+
     // In a long flight, see camera/flight.rs. Each view takes its share, `aloft`.
     air: (
         from: (0.8, 2.6), ease: (0.9, 0.8),
@@ -13,43 +20,55 @@
 
     // A small wide camera on a pole behind the skier's shoulder.
     action: (
-        worn: false, back: 3.65, up: 1.54, side: 0.0, ahead: 3.6, tilt: 1.0, level: 0.22,
-        lens: (fov: 82.0, widen: 3.0, bend: 0.48),
-        spring: 7.4, carry: 7.0, roll: 0.064, inside: 0.80, aloft: 1.00,
-        shake: 0.07, sway: 0.018, press: 0.23, floor: 0.45, shutter: 0.44, stops: 0.0,
+        worn: false, back: 3.75, up: 1.54, side: 0.0, ahead: 3.6, tilt: 0.0, level: 0.22,
+        lens: (fov: 76.0, widen: 30.0, bend: 0.48),
+        closer: 1.5, lower: 0.47, dip: 11.0,
+        spring: 7.4, carry: 7.0, trail: 2.5, flex: 0.0028,
+        roll: 0.064, inside: 0.80, glance: 0.26, beside: 0.80, aloft: 1.00,
+        shake: 0.07, sway: 0.018, press: 0.23, floor: 0.45, shutter: 0.0040, stops: 0.0,
     ),
     // Further back with a plain lens. The horizon stays in the picture.
     chase: (
-        worn: false, back: 4.7, up: 1.42, side: 0.0, ahead: 3.0, tilt: 3.0, level: 0.28,
-        lens: (fov: 65.0, widen: 6.0, bend: 0.1),
-        spring: 8.0, carry: 9.0, roll: 0.046, inside: 0.85, aloft: 1.00,
-        shake: 0.08, sway: 0.0, press: 0.30, floor: 0.28, shutter: 0.42, stops: 0.0,
+        worn: false, back: 4.7, up: 1.42, side: 0.0, ahead: 3.0, tilt: 2.0, level: 0.28,
+        lens: (fov: 63.0, widen: 25.0, bend: 0.1),
+        closer: 1.5, lower: 0.24, dip: 6.0,
+        spring: 8.0, carry: 9.0, trail: 2.7, flex: 0.0020,
+        roll: 0.046, inside: 0.85, glance: 0.18, beside: 0.80, aloft: 1.00,
+        shake: 0.08, sway: 0.0, press: 0.30, floor: 0.28, shutter: 0.0043, stops: 0.0,
     ),
     helmet: (
         worn: true, back: 0.055, up: 0.29, side: 0.0, ahead: 0.0, tilt: -11.0, level: 0.1,
-        lens: (fov: 96.0, widen: 6.0, bend: 0.78),
-        spring: 20.0, carry: 24.0, roll: 0.34, inside: 0.0, aloft: 0.00,
-        shake: 0.008, sway: 0.0, press: 0.55, floor: 0.3, shutter: 0.27, stops: -0.04,
+        lens: (fov: 94.0, widen: 18.0, bend: 0.78),
+        closer: 0.0, lower: 0.0, dip: 9.0,
+        spring: 20.0, carry: 24.0, trail: 0.0, flex: 0.0,
+        roll: 0.34, inside: 0.0, glance: 0.0, beside: 0.0, aloft: 0.00,
+        shake: 0.008, sway: 0.0, press: 0.55, floor: 0.3, shutter: 0.0037, stops: -0.04,
     ),
     chest: (
         worn: true, back: 0.155, up: 0.035, side: 0.0, ahead: 0.0, tilt: -10.0, level: 0.12,
-        lens: (fov: 100.0, widen: 5.0, bend: 0.84),
-        spring: 24.0, carry: 26.0, roll: 0.74, inside: 0.0, aloft: 0.00,
-        shake: 0.012, sway: 0.0, press: 0.7, floor: 0.3, shutter: 0.32, stops: -0.06,
+        lens: (fov: 98.0, widen: 15.0, bend: 0.84),
+        closer: 0.0, lower: 0.0, dip: 9.0,
+        spring: 24.0, carry: 26.0, trail: 0.0, flex: 0.0,
+        roll: 0.74, inside: 0.0, glance: 0.0, beside: 0.0, aloft: 0.00,
+        shake: 0.012, sway: 0.0, press: 0.7, floor: 0.3, shutter: 0.0037, stops: -0.06,
     ),
     // Low over the snow beside the tails, looking along the skis.
     ski: (
         worn: false, back: 2.6, up: -0.30, side: 1.15, ahead: 6.0, tilt: 7.5, level: 0.36,
-        lens: (fov: 80.0, widen: 6.0, bend: 0.6),
-        spring: 9.0, carry: 0.0, roll: 0.04, inside: 0.0, aloft: 0.25,
-        shake: 0.05, sway: 0.0, press: 0.0, floor: 0.32, shutter: 0.3, stops: 0.0,
+        lens: (fov: 78.0, widen: 26.0, bend: 0.6),
+        closer: 0.7, lower: 0.0, dip: 6.0,
+        spring: 9.0, carry: 0.0, trail: 3.5, flex: 0.002,
+        roll: 0.04, inside: 0.0, glance: 0.12, beside: 0.0, aloft: 0.25,
+        shake: 0.05, sway: 0.0, press: 0.0, floor: 0.32, shutter: 0.0037, stops: 0.0,
     ),
     // Hangs high behind, follows cleanly without laggy overshoot.
     drone: (
         worn: false, back: 9.5, up: 3.2, side: 0.0, ahead: 1.0, tilt: 6.5, level: 0.5,
-        lens: (fov: 64.0, widen: 6.0, bend: 0.15),
-        spring: 4.0, carry: 4.2, roll: 0.0, inside: 0.0, aloft: 0.60,
-        shake: 0.0, sway: 0.04, press: 0.0, floor: 1.6, shutter: 0.35, stops: 0.0,
+        lens: (fov: 58.0, widen: 20.0, bend: 0.15),
+        closer: 2.5, lower: 1.0, dip: 2.0,
+        spring: 4.0, carry: 4.2, trail: 2.2, flex: 0.0,
+        roll: 0.0, inside: 0.0, glance: 0.12, beside: 0.0, aloft: 0.60,
+        shake: 0.0, sway: 0.04, press: 0.0, floor: 1.6, shutter: 0.0043, stops: 0.0,
     ),
 
     // During a fall every view steps back to here and watches, see camera/fall.rs.

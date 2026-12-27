@@ -12,6 +12,7 @@ mod partner;
 mod rails;
 mod robot;
 mod skier;
+mod speed;
 mod spray;
 mod trails;
 mod tricks;
@@ -137,6 +138,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "run" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return logged::run(out, &gpu, &texture, renderer);
+    }
+    if name == "speed" {
+        return speed::run(out, &gpu, &texture, renderer);
     }
     if name == "trails" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;

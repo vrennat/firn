@@ -707,7 +707,14 @@ impl Renderer {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t1 = std::time::Instant::now();
-        let shutter = (self.cfg.motion_blur * view.shot.shutter as f32).clamp(0., 0.5);
+        // Never integrate a pause, teleport or skipped stretch of a replay into one
+        // shutter. Without a step the picture before does not count at all.
+        let step = self.history.map(|(_, _, time)| s.time - time);
+        let passed = step.filter(|dt| (1e-4..=0.05).contains(dt));
+        // The shutter is open for a time, so a screen that shows twice as many pictures
+        // shows the same blur and not half of it.
+        let open = f64::from(self.cfg.motion_blur) * view.shot.shutter;
+        let shutter = passed.map_or(0., |dt| (open / dt).min(4.)) as f32;
         let tangent = ride.hill.grain(s.com.x, s.com.z);
         // Pivot the groomer's stripes about the local piste centre. Using
         // the map origin here sweeps them sideways as the trail bends.
@@ -720,7 +727,8 @@ impl Renderer {
             tangent.y as f32,
             -tangent.x as f32,
             firn_sim::snow::CORDUROY_SPACING as f32,
-            shutter,
+            // Ribs flicker by how far they go from one picture to the next.
+            shutter.min(0.5),
         );
         let sun = sun_over(self.cfg.sun, ride.hill.world());
         if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
@@ -824,15 +832,14 @@ impl Renderer {
             // Beyond the second map only the baked shadows of the mountain are left.
             lights[2] = Mat4::ZERO;
         }
-        // Never integrate a pause, teleport or skipped stretch of a replay into
-        // one shutter. Identity also disables temporal corduroy filtering.
+        // Identity also disables temporal corduroy filtering.
         let previous = self
             .history
-            .filter(|(_, _, time)| shutter > 0. && s.time > *time && s.time - time <= 0.05)
+            .filter(|_| shutter > 0.)
             .map_or(Mat4::IDENTITY, |(m, eye, _)| {
                 m * Mat4::from_translation((view.eye - eye).as_vec3()) * vp.inverse()
             });
-        let step = self.history.map(|(_, _, time)| (s.time - time) as f32);
+        let step = step.map(|dt| dt as f32);
         if let Some(dt) = step.filter(|dt| (0.0..0.5).contains(dt)) {
             self.particles.blown += wind.xz() * f64::from(dt);
         }
@@ -1074,6 +1081,7 @@ impl Renderer {
                 dof: self.dof,
                 lens,
                 shutter,
+                smear: view.shot.smear.map(|v| v as f32),
                 stops: view.shot.stops as f32,
                 glass: (view.shot.glass as f32).max(glass),
                 optics: view.shot.optics as f32,
