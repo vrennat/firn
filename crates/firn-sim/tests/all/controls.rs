@@ -32,8 +32,11 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 #[test]
 fn the_shovels_cannot_pass_through_each_other_on_compression() {
     let hill = TestHill::default();
-    for ski in SkiPreset::ALL {
-        let mut sim = Sim::new(
+    for (ski, splaying) in SkiPreset::ALL
+        .into_iter()
+        .flat_map(|ski| [(ski, true), (ski, false)])
+    {
+        let mut sim = Sim::with_tuning(
             &hill,
             Spawn {
                 x: Lane::Drop.centre(),
@@ -45,6 +48,7 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
                 ski,
                 ..Setup::default()
             },
+            crate::gains(splaying),
         );
         let mut least = f64::INFINITY;
         let mut flew = false;
@@ -62,7 +66,9 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
             least = least.min(a.x - b.x);
         }
         assert!(flew && sim.snapshot().mode == SkierMode::Skiing);
-        assert!((0.0..0.05).contains(&least), "{ski:?} gap {least} m");
+        // Only skis that splay are pressed together here.
+        let most = if splaying { 0.05 } else { f64::INFINITY };
+        assert!((0.0..most).contains(&least), "{ski:?} gap {least} m");
     }
 }
 
@@ -107,6 +113,48 @@ fn the_shovels_stay_apart_as_a_wedge_opens_and_closes() {
             closest.into_iter().all(|d| d > 0. && d < 0.15),
             "{ski:?} {closest:?}"
         );
+    }
+}
+
+/// Deep snow presses the skis of a wedge together. Forced to the full angle there, their
+/// tips crossed by 40 cm and more, and threw the skier where the snow was not even.
+#[test]
+fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
+    use SkiPreset::{AllMountain, Compact, Float, Powder};
+    for slope in [15., 22.] {
+        let hill = Plane::preset(slope, SnowPreset::ColdPowder);
+        for ski in [AllMountain, Compact, Float, Powder] {
+            let spawn = Spawn {
+                heading: DVec3::Z,
+                speed: 20.,
+                ..Spawn::default()
+            };
+            let mut sim = Sim::new(
+                &hill,
+                spawn,
+                Setup {
+                    ski,
+                    ..Setup::default()
+                },
+            );
+            let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+            let mut least = f64::INFINITY;
+            for _ in 0..5000 {
+                sim.step(&hill, &brake);
+                let shape = &sim.skier.skis[0].shape;
+                let z = shape.wide_tip;
+                let [a, b] = [0, 1].map(|i| {
+                    let x = [-1., 1.][i] * shape.half_width(z);
+                    sim.skier.feet[i]
+                        .pose
+                        .point(DVec3::new(x, shape.base(z), z))
+                });
+                least = least.min(a.x - b.x);
+            }
+            println!("{ski:?} on {slope} degrees: {least:.3} m between the tips");
+            assert!(sim.fall().is_none());
+            assert!(least > 0., "{ski:?} on {slope} degrees: tips {least:.2} m");
+        }
     }
 }
 

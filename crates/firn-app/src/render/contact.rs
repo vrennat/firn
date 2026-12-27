@@ -257,7 +257,7 @@ mod tests {
     /// The snow of the rings near the skis, 5 and 10 cm to a cell, as it is drawn.
     #[test]
     fn no_snow_lies_over_the_skis() {
-        use firn_sim::{input::InputFrame, sim::Setup, test_hill::Lane};
+        use firn_sim::{input::InputFrame, sim::Setup, snow::SurfaceKind, test_hill::Lane};
         let steer = |steer| InputFrame {
             steer,
             ..Default::default()
@@ -300,10 +300,10 @@ mod tests {
                     for spacing in [0.05, 0.1] {
                         let [all, shovel] = buried(&skis, &shape, s.com, spacing, &height);
                         // Deep powder may dust the skis, most of all under the boots.
-                        let [most, tip] = match lane {
-                            Lane::Powder => [0.025, 0.006],
-                            _ => [0.002; 2],
-                        };
+                        // A traverse of the ice ends in the powder beside it.
+                        let deep = lane == Lane::Powder
+                            || s.skis.iter().any(|k| k.surface == SurfaceKind::Powder);
+                        let [most, tip] = if deep { [0.025, 0.006] } else { [0.002; 2] };
                         assert!(
                             all < most && shovel < tip,
                             "{lane:?} {way} at {t:.2} s: {all} m over the skis, {shovel} m over a shovel"

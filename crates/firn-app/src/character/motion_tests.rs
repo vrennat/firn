@@ -306,7 +306,7 @@ fn dragging_a_pole_in_a_hard_stop_keeps_the_shaft_outside_the_shin() {
 
 #[test]
 fn getting_up_while_sliding_keeps_the_skis_with_the_feet() {
-    check_get_up(1.23, true);
+    check_get_up(1.36, true);
 }
 
 #[test]
