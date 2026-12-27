@@ -15,7 +15,10 @@ struct Cloth {
     // the noise repeats.
     passed: vec4f,
     // Top and lower edge of the skirt, size of the body, pack on the jacket.
-    span: vec4f
+    span: vec4f,
+    // The body as plain shapes, as if the hips had not moved: chest, seat, head, a spare,
+    // then three places down each arm and each leg. w is how thick it is there.
+    limbs: array<vec4f, 16>
 }
 
 struct Moved {
@@ -143,6 +146,43 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     let run = turned(real, back - vec3f(0., .6, 0.));
     out.n = normalize(out.n - (run - out.n * dot(run, out.n)) * depth * kind.y * climb(phase));
     return out;
+}
+
+// Distance to a line from `a` to `b`, as thick as each says.
+fn limb(p: vec3f, a: vec4f, b: vec4f) -> f32 {
+    let along = b.xyz - a.xyz;
+    let t = saturate(dot(p - a.xyz, along) / dot(along, along));
+    return length(p - a.xyz - along * t) - mix(a.w, b.w, t);
+}
+
+fn body(p: vec3f) -> f32 {
+    var d = min(limb(p, skier.cloth.limbs[0], skier.cloth.limbs[1]), length(p - skier.cloth.limbs[2].xyz) - skier.cloth.limbs[2].w);
+    for (var i = 4; i < 16; i += 3) {
+        let middle = skier.cloth.limbs[i + 1];
+        d = min(d, min(limb(p, skier.cloth.limbs[i], middle), limb(p, middle, skier.cloth.limbs[i + 2])));
+    }
+    return d;
+}
+
+// Light from around that a place on the clothes gets past the rest of the body. It goes by
+// the pose of this moment: what an arm or a leg covers on one who stands is dark there, and
+// light again as soon as they part. `p` is from the origin of the rig.
+fn unshaded(p: vec3f, n: vec3f, slot: u32) -> f32 {
+    // Everything else brings its own shade along.
+    if !(slot >= 9u && slot <= 13u || slot >= 19u && slot <= 21u) || skier.cloth.limbs[0].w == 0. {
+        return 1.;
+    }
+    let real = skier.bones[0][0];
+    let dual = skier.bones[0][1];
+    let moved = 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
+    let back = vec4f(-real.xyz, real.w);
+    let q = turned(back, p - moved);
+    let m = turned(back, n);
+    let size = max(skier.cloth.limbs[0].w / .155, .5);
+    let base = clamp(body(q), -.03 * size, .02 * size);
+    let near = saturate((body(q + m * .07 * size) - base) / (.07 * size));
+    let far = saturate((body(q + m * .17 * size) - base) / (.17 * size));
+    return max(1. - .35 * (1. - near) - .42 * (1. - far), .3);
 }
 
 // The height of a small fold where noise goes through its middle, 0 to 1. Its back is

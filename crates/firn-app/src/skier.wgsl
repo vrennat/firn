@@ -76,11 +76,12 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     dual -= real * dot(real, dual);
     let moved = 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
     let wind = blown(pos, n.xyz, real, turned(real, n.xyz), slot.x, j, wt);
-    let p = skier.origin.xyz + turned(real, pos) + moved + wind.by;
+    let place = turned(real, pos) + moved + wind.by;
+    let p = skier.origin.xyz + place;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
     return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
+        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.

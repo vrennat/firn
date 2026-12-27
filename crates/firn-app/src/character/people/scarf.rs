@@ -157,7 +157,7 @@ fn make(w: &Wearer) -> Piece {
         let mut c = Corner::new(p, n, Slot::Scarf, form.trunk_hold(p));
         let h = 0.022;
         let own = (field(p + n * h).min(coat.away(p + n * h) + 0.004) / h).clamp(0., 1.);
-        c.open = form.open(p, n) * mix(0.35, 1., own);
+        c.open = mix(0.42, 1., own);
         c.trim = -0.2;
         c.loose = 0.4;
         c.snow = 0.8;
@@ -289,7 +289,7 @@ fn point(w: &Wearer, out: &mut Piece) {
     skin.rest(&field);
     let corner = |p: Vec3, n: Vec3| {
         let mut c = Corner::new(p, n, Slot::Scarf, coat::hold(form, p));
-        c.open = form.open(p, n) * mix(0.6, 1., step(1.58, 1.52, p.y));
+        c.open = mix(0.6, 1., step(1.58, 1.52, p.y));
         c.cloth = Vec2::new(p.x, p.y);
         // A border along the hem.
         c.second = 0.010 + hem(p);

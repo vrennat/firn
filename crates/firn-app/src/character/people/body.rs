@@ -329,32 +329,4 @@ impl Form {
         const NAPE: Vec3 = Vec3::new(0., 1.60, -0.005);
         self.sized(NAPE) + (p - NAPE) * (self.small * (1. - 0.035 * self.woman))
     }
-
-    /// Light that a spot gets past the rest of the body: arms, legs, trunk and
-    /// head stand in the way as plain shapes.
-    pub fn open(&self, p: Vec3, n: Vec3) -> f32 {
-        use super::field::limb;
-        let body = |q: Vec3| {
-            let mut d = limb(
-                q,
-                Vec3::new(0., 1.42, -0.02),
-                Vec3::new(0., 0.98, -0.03),
-                0.155,
-                0.150,
-            );
-            d = d.min((q - Vec3::new(0., 1.73, 0.)).length() - 0.115);
-            for side in 0..2 {
-                d = d.min(limb(q, self.shoulder[side], self.wrist[side], 0.07, 0.045));
-                d = d.min(limb(q, self.hip[side], self.ankle[side], 0.10, 0.085));
-            }
-            d
-        };
-        let base = body(p).max(-0.03);
-        let mut lit = 1.;
-        for (h, w) in [(0.07, 0.35), (0.17, 0.45)] {
-            let free = (body(p + n * h) - base.min(0.02)) / h;
-            lit -= w * (1. - free).clamp(0., 1.);
-        }
-        lit.clamp(0.15, 1.)
-    }
 }

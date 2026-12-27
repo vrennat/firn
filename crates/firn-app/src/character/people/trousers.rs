@@ -244,6 +244,16 @@ impl Trousers {
         -blend(-d, -apart, 0.022)
     }
 
+    /// The seat with one leg.
+    fn half(&self, p: Vec3, side: usize) -> f32 {
+        let leg = self.leg[side].away(p);
+        if p.y > 0.72 {
+            blend(leg, self.seat.away(p).max(0.790 - p.y), 0.045)
+        } else {
+            leg
+        }
+    }
+
     fn beyond(&self, p: Vec3) -> f32 {
         let top = match self.bib {
             Some(_) => bib_beyond(p),
@@ -399,7 +409,7 @@ impl Trousers {
             let round = p.x.atan2(p.z + 0.022);
             let h = 0.035;
             let own = ((self.away(p + n * h) / h) * 1.15 - 0.10).clamp(0., 1.);
-            c.open = form.open(p, n) * mix(0.35, 1., own);
+            c.open = mix(0.42, 1., own);
             c.cloth = Vec2::new(round * BIB_GIRTH, p.y);
             c.snow = 0.8;
             // The lines at the outside of the legs go on up to the edge.
@@ -418,14 +428,18 @@ impl Trousers {
         let s = self.leg[chart].spot(p);
         c.cloth = Vec2::new(s.angle * self.leg[chart].girth, p.y);
         let h = 0.035;
-        let own = ((self.away(p + n * h) / h) * 1.15 - 0.10).clamp(0., 1.);
-        c.open = form.open(p, n) * mix(0.35, 1., own);
-        // Dark between the legs of one who stands, but not when they part.
-        let fork = bump(p.x / 0.05) * bump((p.y - 0.76) / 0.07);
-        c.open = c.open.max(0.6 * fork);
+        let q = p + n * h;
+        // Of its own folds. What the other leg hides changes with the pose, and the shader
+        // knows that.
+        let own = if p.y < 0.85 {
+            self.half(q, chart)
+        } else {
+            self.away(q)
+        };
+        c.open = mix(0.42, 1., ((own / h) * 1.15 - 0.10).clamp(0., 1.));
         if p.y > 0.87 && self.bib.is_none() {
             // In the shade of the coat.
-            c.open *= mix(1., 0.45, step(0.87, 0.93, p.y));
+            c.open *= mix(1., 0.55, step(0.87, 0.93, p.y));
         }
         c.snow = 0.8;
         let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
@@ -759,7 +773,6 @@ fn bib(w: &Wearer) -> Piece {
                 false,
                 |p, n, at| {
                     let mut c = Corner::new(p, n, Slot::Trousers, coat::hold(form, p));
-                    c.open = form.open(p, n);
                     (c.cloth, c.second, c.trim) = (at, 0.2, 0.2);
                     c
                 },

@@ -245,7 +245,7 @@ fn make(w: &Wearer) -> Piece {
             let mut c = Corner::new(p, n, Slot::Pack, carried(form, p));
             let h = 0.025;
             let own = (sack(p + n * h).min(coat.away(p + n * h) + 0.004) / h).clamp(0., 1.);
-            c.open = (0.3 + 0.7 * own) * form.open(p, n).max(0.5);
+            c.open = 0.4 + 0.6 * own;
             c.cloth = Vec2::new(q.x - q.z * q.x.signum(), p.y);
             cut.corner(&mut c, q);
             c.loose = 0.25;
@@ -258,7 +258,6 @@ fn make(w: &Wearer) -> Piece {
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
         let mut c = Corner::new(p, n, slot, coat::hold(form, p));
         c.trim = 0.2;
-        c.open = form.open(p, n).max(0.4);
         c.snow = 0.7;
         c
     };
@@ -450,7 +449,6 @@ fn load(w: &Wearer, cut: &Cut, out: &mut Piece) {
     let (mid, half) = (cut.middle, cut.half);
     let trim = |p: Vec3, n: Vec3, slot: Slot| {
         let mut c = Corner::new(p, n, slot, carried(form, p));
-        c.open = form.open(p, n).max(0.5);
         c.trim = 0.2;
         c
     };

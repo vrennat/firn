@@ -762,12 +762,18 @@ impl Coat {
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {
         let side = usize::from(p.x < 0.);
         let mut c = Corner::new(p, n, Slot::Jacket, hold(form, p));
-        // Hollows of the folds see less of the sky.
-        let h = 0.032;
-        let own = ((self.away(p + n * h) / h) * 1.15 - 0.10).clamp(0., 1.);
-        c.open = form.open(p, n) * mix(0.35, 1., own);
-        c.snow = 0.85;
         let armhole = self.armhole(form, p);
+        // Hollows of the folds see less of the sky. What a sleeve hides from the body
+        // beside it changes with the pose: the shader does that.
+        let h = 0.032;
+        let q = p + n * h;
+        let own = match step(-0.03, 0.03, armhole) {
+            t if t <= 0. => self.body(q),
+            t if t >= 1. => self.arms(q),
+            t => mix(self.body(q), self.arms(q), t),
+        };
+        c.open = mix(0.42, 1., ((own / h) * 1.15 - 0.10).clamp(0., 1.));
+        c.snow = 0.85;
         let cut = self.cut;
         let tube = match chart {
             0 => &self.trunk,
@@ -1073,7 +1079,7 @@ impl Coat {
                 let mut c = Corner::new(p, n, Slot::Hood, base.mix(hood, swing));
                 let h = 0.03;
                 let own = (field(p + n * h).min(self.away(p + n * h) + 0.01) / h).clamp(0., 1.);
-                c.open = form.open(p, n) * mix(0.3, 1., own);
+                c.open = mix(0.35, 1., own);
                 let around = p.x.atan2(-p.z - 0.02);
                 c.cloth = Vec2::new(around * 0.12, p.y * 1.2 + p.z);
                 c.seam = match self.cut.quilt {
