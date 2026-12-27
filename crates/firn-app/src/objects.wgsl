@@ -130,7 +130,8 @@ struct Corner {
     @location(1) n: vec3f,
     @location(2) color: vec4f,
     @location(6) uv: vec2f,
-    // Baked light, how loose it is, material, and roughness or kind of needles.
+    // Baked light, how loose it is, material, and roughness or kind of needles, or for the
+    // snow on a bough how much higher the wood is, below 0.
     @location(7) props: vec4f,
 }
 struct Copy {
@@ -191,11 +192,12 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
                 let bits = select(bitcast<u32>(atlas.z), u32(atlas.w), part >= 6u);
                 bareAmount = .1 * f32((bits >> (4u*(part%6u))) & 15u);
             }
-            // The snow cap filled the width between sprays of needles.
-            // Leave the narrower woody rib when it falls, keeping the
-            // length along the bough and the spread of the needles.
-            if u32(corner.props.z) != MAT_FOLIAGE {
-                xz -= (xz - dir*dot(xz,dir)) * (.76*saturate(bareAmount));
+            // The snow gets narrow and sinks into the branch as it falls. The wood and
+            // the needles stay.
+            if u32(corner.props.z) == MAT_SNOW {
+                let gone = saturate(bareAmount);
+                xz -= (xz - dir*dot(xz,dir)) * gone;
+                localPos.y += corner.props.w * gone;
             }
             let angle = bareAmount*.15;
             let c = cos(angle);
@@ -568,9 +570,11 @@ fn paint(t: Object) -> vec4f {
         }
         let tn = (fd.xy * 2. - 1.) * .55;
         n = normalize(n + tanX * tn.x + tanY * tn.y);
-        pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18);
+        // The sun hardly comes to what is deep in the crown.
+        let deep = smoothstep(0., .4, baseAo);
+        pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18) * deep;
         cardSnow = fd.z * smoothstep(-.15, .55, n.y) * (1. - t.surface.y);
-        foliageTrans = fd.w * (1. - cardSnow * .7);
+        foliageTrans = fd.w * (1. - cardSnow * .7) * deep * deep;
         rough = mix(.78, .55, cardSnow);
         metallic = 0.;
     } else if matId == MAT_WINDOW {

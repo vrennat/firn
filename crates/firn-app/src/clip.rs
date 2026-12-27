@@ -228,10 +228,11 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
         let radius = (rect.hi - rect.lo).as_dvec2().length() * spacing * 0.5 + 2.;
         hill.obstacles(mid.x, mid.y, radius, &mut |o| {
             if o.kind == firn_sim::terrain::ObstacleKind::Tree && o.is_whole() {
-                wells.push((
-                    DVec2::new(o.position.x, o.position.z),
-                    (o.height * 0.108).clamp(0.42, 1.8),
-                ));
+                // As far down as the snow there is deep, but for what blew in.
+                let radius = (o.height * 0.108).clamp(0.42, 1.8);
+                let snow = hill.height(o.position.x, o.position.z) - o.position.y;
+                let depth = (0.7 * snow).clamp(0., 0.6 * radius) * (1. - spacing / radius).max(0.);
+                wells.push((DVec2::new(o.position.x, o.position.z), radius, depth));
             }
         });
     }
@@ -241,7 +242,7 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
     let walls = hill.shapes().map_or(&[][..], |s| &s.list);
     let row = |j: usize| -> Row {
         let z = (rect.lo.y + j as i32) as f64 * spacing + 0.025;
-        let across = |w: &&(DVec2, f64)| (z - w.0.y).abs() < w.1;
+        let across = |w: &&(DVec2, f64, f64)| (z - w.0.y).abs() < w.1;
         let wells: Vec<_> = wells.iter().filter(across).copied().collect();
         let texel = |i: i32| {
             let x = i as f64 * spacing + 0.025;
@@ -266,11 +267,10 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
             };
             let under = walls.iter().find_map(|w| w.under(x, z, spacing * 1.5));
             s.height = under.unwrap_or(s.height);
-            for &(center, radius) in &wells {
+            for &(center, radius, depth) in &wells {
                 let offset = DVec2::new(x, z) - center;
                 let u = 1. - offset.length_squared() / (radius * radius);
                 if u > 0. {
-                    let depth = 0.38 * (radius - spacing).max(0.);
                     s.height -= depth * u * u;
                     let grad = offset * (4. * depth * u / (radius * radius));
                     s.dhdx += grad.x;
