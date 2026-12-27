@@ -80,7 +80,7 @@ On any other place they go in the list `rails:` as `(at: (x, z), turn: 0, rail: 
 | `width`, `height` | Across the top, and of its start over the snow, m. Under 0.3 m, and on tubes and logs, skis go across |
 | `legs` | Pieces in order. `long` in metres, `up` degrees flatter than the snow (negative is steeper), `to` the same at the end for an arc, `turn` degrees to the left |
 | `round` | Metres over which a corner is bent, 0.9 |
-| `lip` | The heap: `run` 6.5 m long, `gap` 0.5 m before the rail, `kick` 5° up, `half` 1.3 m wide each side, `over` 0.05 m above the rail |
+| `lip` | The heap: `run` 6.5 m long, `gap` 0.5 m before the rail, `kick` 5° up, `half` 1.3 m wide each side, `over` 0.05 m above the rail. Skis sink into soft snow: there it takes 0.15 to 0.3, or they run into the end of the rail |
 
 What works: 25 to 40 m from one row to the next and 8 m between neighbours, and no
 bend tighter than speed² / 5 m (24 m at 11 m/s). Give a curve 5 m of straight rail
