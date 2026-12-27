@@ -1,14 +1,15 @@
 //! The browser has no shared memory or Rust threads. A second instance of
 //! the same module makes the pieces in a Web Worker, and the page takes over what is
 //! finished for a millisecond each frame. A single slow piece only delays the worker.
+//! The page hands over its own copy of the module. Where the browser keeps no files the
+//! worker would load all 20 MB again.
 
-use super::orders::Tailor;
+use super::orders::{News, Tailor};
 use super::{
     BufferUsages, Closet, Detail, Gpu, Look, Mesh, Order, Sewing, Shape, SkiPreset, buffer,
 };
 use crate::shell::now;
 use std::cell::RefCell;
-use std::sync::mpsc::TryRecvError;
 use wasm_bindgen::prelude::*;
 
 thread_local! {
@@ -46,45 +47,61 @@ impl Outfit {
 // Leave the transferred arrays in JavaScript. Copy only the next small
 // write into the game's memory, even on a close-up of a whole new outfit.
 #[wasm_bindgen(inline_js = "
-let worker, parts, broken, serial = 0;
-function fail(error) {
-    console.warn('An outfit was not made:', error);
-    broken = true;
-}
-export function fit(code, ski, detail) {
+let worker, here, parts, serial = 0, begun = 0, broken = 0;
+export function fit(module, code, ski, detail) {
+    if (broken) dismiss();
     parts = undefined;
-    broken = false;
     ++serial;
     try {
         if (!worker) {
+            here = false;
             const own = worker = new Worker('./worker.js', { type: 'module' });
+            const fail = (why, over) => {
+                if (own !== worker || broken) return;
+                console.warn('An outfit was not made:', why);
+                broken = over;
+            };
             own.onmessage = ({data}) => {
-                if (data.serial !== serial) return;
-                if (data.error) fail(data.error);
-                else parts = data.parts;
+                if (own !== worker) return;
+                if (data.lost) return fail(data.lost, -1);
+                here = true;
+                if (data.error) return fail(data.error, data.serial);
+                begun = data.serial;
+                if (begun === serial) parts = data.parts;
             };
             own.onerror = own.onmessageerror = e => {
                 e.preventDefault();
-                if (own === worker) fail(e);
+                fail(e.message || e.type, begun || -1);
             };
+            own.postMessage({type:'game', module});
         }
         worker.postMessage({type:'fit', serial, code, ski, detail});
-    } catch (e) { fail(e); }
+    } catch (e) {
+        console.warn('No worker for outfits:', e);
+        dismiss();
+    }
 }
 export function dismiss() {
     worker?.terminate();
     worker = undefined;
+    begun = broken = 0;
 }
-export function failed() { return !!broken; }
-export function size(part) { return parts?.[part].length ?? 0; }
+export function news() {
+    if (!worker || broken < 0) return 0;
+    if (broken) return broken === serial ? 5 : 6;
+    if (!here) return 1;
+    if (begun !== serial) return 2;
+    return parts ? 4 : 3;
+}
+export function size(part) { return parts[part].length; }
 export function chunk(part, start, end) { return parts[part].subarray(start, end); }
 export function release() { parts = undefined; }
 export function note(outfit) { console.warn('No such outfit:', outfit); }
 ")]
 extern "C" {
-    fn fit(code: &str, ski: usize, detail: usize);
+    fn fit(module: JsValue, code: &str, ski: usize, detail: usize);
     fn dismiss();
-    fn failed() -> bool;
+    fn news() -> u8;
     fn size(part: usize) -> usize;
     fn chunk(part: usize, start: usize, end: usize) -> Vec<u8>;
     fn release();
@@ -113,22 +130,24 @@ impl Tailor for Worker {
     fn begin(&mut self, order: Order) {
         self.upload = None;
         fit(
+            wasm_bindgen::module(),
             &order.shape.look().code(),
             order.shape.skis as usize,
             order.detail as usize,
         );
     }
 
-    fn finished(&mut self) -> Result<Mesh, TryRecvError> {
-        if failed() {
-            return Err(TryRecvError::Disconnected);
+    fn news(&mut self) -> News<Mesh> {
+        match news() {
+            0 => return News::Nobody,
+            1 => return News::Expected,
+            2 => return News::Later,
+            3 => return News::InHand,
+            4 => {}
+            n => return News::Broken { this: n == 5 },
         }
         let until = now() + 0.001;
-        let vertices = size(0);
-        if vertices == 0 {
-            return Err(TryRecvError::Empty);
-        }
-        let indices = size(1);
+        let (vertices, indices) = (size(0), size(1));
         let (mesh, sent) = self.upload.get_or_insert_with(|| {
             (
                 Mesh {
@@ -151,15 +170,11 @@ impl Tailor for Worker {
             *sent += end - offset;
             if *sent == vertices + indices {
                 release();
-                let whole = self.upload.take().map(|(mesh, _)| mesh);
-                return whole.ok_or(TryRecvError::Disconnected);
+                let whole = self.upload.take();
+                return whole.map_or(News::Nobody, |(mesh, _)| News::Made(mesh));
             }
         }
-        Err(TryRecvError::Empty)
-    }
-
-    fn coming(&self) -> bool {
-        self.upload.is_some()
+        News::Sent
     }
 
     fn dismiss(&mut self) {

@@ -1,13 +1,13 @@
 //! One thread owns the closet and fills the graphics buffers. It looks for another order
 //! between two pieces, so whoever changes their mind waits for the piece in hand at most.
 
-use super::orders::Tailor;
+use super::orders::{News, Tailor};
 use super::{Closet, Gpu, Mesh, Order, Sewing, SkinMesh};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvError, Sender, TryRecvError, channel};
 
-/// An order, and where to bring what is made of it.
-type Errand<M> = (Order, Sender<M>);
+/// An order, and where to say that it is in hand, with nothing, and to bring what is made of it.
+type Errand<M> = (Order, Sender<Option<M>>);
 /// Nothing comes of it if the graphics card is gone.
 type Upload<M> = dyn Fn(&SkinMesh) -> Option<M> + Send + Sync;
 
@@ -15,12 +15,15 @@ pub(super) struct Worker<M = Mesh> {
     upload: Arc<Upload<M>>,
     step: fn(&mut Sewing, &mut Closet) -> bool,
     line: Option<Sender<Errand<M>>>,
-    made: Receiver<M>,
+    made: Receiver<Option<M>>,
+    /// Whether the thread has taken up the last order, or any at all.
+    in_hand: bool,
+    here: bool,
     /// Held by every thread that has not ended. One that is stuck in a piece never does.
     alive: Arc<()>,
 }
 
-/// Nobody can end a thread from outside. After so many no more are begun.
+/// Nobody can end a thread from outside. While so many have not ended, no more are begun.
 const MOST: usize = 4;
 
 impl Worker {
@@ -37,6 +40,8 @@ impl<M: Send + 'static> Worker<M> {
             step: Sewing::step,
             line: None,
             made: channel().1,
+            in_hand: false,
+            here: false,
             alive: Arc::default(),
         }
     }
@@ -71,6 +76,8 @@ fn work<M>(
     let mut closet = Closet::default();
     let mut next = errands.recv();
     while let Ok((order, bring)) = next {
+        // Nobody listens any more if the order was withdrawn just now. The same below.
+        let _ = bring.send(None);
         let mut work = Sewing::new(order.shape, order.detail);
         next = loop {
             match errands.try_recv() {
@@ -81,8 +88,7 @@ fn work<M>(
                 let Some(mesh) = upload(&work.mesh) else {
                     return;
                 };
-                // Nobody waits for it any more if the order was withdrawn just now.
-                let _ = bring.send(mesh);
+                let _ = bring.send(Some(mesh));
                 break errands.recv();
             }
         };
@@ -94,20 +100,43 @@ impl<M: Send + 'static> Tailor for Worker<M> {
 
     fn begin(&mut self, order: Order) {
         let (bring, made) = channel();
-        self.made = made;
-        self.line = self.line.take().or_else(|| self.hire());
-        // Whoever does not take the order drops `bring`, and `finished` tells.
+        (self.made, self.in_hand) = (made, false);
+        if self.line.is_none() {
+            (self.line, self.here) = (self.hire(), false);
+        }
+        // A thread that has ended drops `bring`, and `news` tells.
         if let Some(line) = &self.line {
             let _ = line.send((order, bring));
         }
     }
 
-    fn finished(&mut self) -> Result<M, TryRecvError> {
-        self.made.try_recv()
+    fn news(&mut self) -> News<M> {
+        if self.line.is_none() {
+            return News::Nobody;
+        }
+        loop {
+            return match self.made.try_recv() {
+                Ok(Some(mesh)) => News::Made(mesh),
+                Ok(None) => {
+                    (self.in_hand, self.here) = (true, true);
+                    continue;
+                }
+                Err(TryRecvError::Empty) if self.in_hand => News::InHand,
+                Err(TryRecvError::Empty) if self.here => News::Later,
+                Err(TryRecvError::Empty) => News::Expected,
+                Err(TryRecvError::Disconnected) => News::Broken { this: self.in_hand },
+            };
+        }
     }
 
     fn dismiss(&mut self) {
         self.line = None;
+    }
+
+    /// Half of the threads are kept for outfits that have never held one.
+    fn spare(&self) -> bool {
+        let stuck = Arc::strong_count(&self.alive) - 1;
+        stuck.saturating_sub(self.line.is_some().into()) < MOST / 2
     }
 }
 
@@ -163,8 +192,8 @@ mod tests {
         panic!("nothing after ten seconds");
     }
 
-    /// Each gets a second try with a new thread and is then given up. Everybody else gets
-    /// their clothes, and threads that never end do not become more and more.
+    /// An outfit that breaks or holds a thread is tried once more and then given up. Everybody
+    /// else gets their clothes, and threads that never end do not become more and more.
     #[test]
     fn a_thread_that_sleeps_or_breaks_holds_up_nobody() {
         let mut worker = Worker::with(|mesh| Some(mesh.indices.len()));
@@ -176,28 +205,42 @@ mod tests {
             shape: Shape::new(&tall(height), FAULTY),
             detail: Detail::Far,
         };
-        for (height, tries) in [(0, 2), (8, 0), (3, 2), (9, 0), (1, 2), (2, 0)] {
+        // The second and the third that hold a thread are not worth another.
+        for (height, tries) in [(0, 2), (8, 0), (3, 2), (9, 0), (1, 1), (10, 0), (2, 1)] {
             let order = order(height);
             let tried = || TRIES.get(height).map_or(0, |n| n.load(SeqCst));
             let mut seen = 0;
             wait(|| {
                 if height < SLEEPS && tried() > seen {
                     seen = tried();
-                    now += 1000.;
+                    orders.ask(order, false, now);
+                    now += 11.;
                 }
-                let made = orders.ask(order, now);
+                let made = orders.ask(order, false, now);
                 assert!(made.is_none() || height >= FAULTS);
-                made.is_some() || orders.gave_up(order.shape)
+                made.is_some() || orders.possible(order, now).is_none()
             });
-            assert_eq!(orders.gave_up(order.shape), height < FAULTS);
+            assert_eq!(orders.possible(order, now).is_none(), height < FAULTS);
             assert_eq!(tried(), tries, "{height}");
             assert!(alive.strong_count() <= 1 + MOST);
         }
-        // What they bring when they wake up at last is no longer wanted.
+        // Now none is left. A good one waits until they wake up at last.
+        let last = order(11);
+        for _ in 0..100 {
+            assert!(orders.ask(last, false, now).is_none());
+            now += 1.;
+        }
+        assert_eq!(alive.strong_count(), 1 + MOST);
+        assert_eq!(orders.possible(last, now), Some(last));
         AWAKE.store(true, SeqCst);
-        wait(|| alive.strong_count() == 1);
-        let last = order(10);
-        wait(|| orders.ask(last, now).is_some_and(|(made, _)| made == last));
+        wait(|| {
+            now += 0.1;
+            orders
+                .ask(last, false, now)
+                .is_some_and(|(made, _)| made == last)
+        });
+        wait(|| alive.strong_count() == 2);
+        assert!(orders.possible(order(0), now).is_some());
     }
 
     /// Neither a camera that goes back and forth between two distances nor the first one of
@@ -207,12 +250,12 @@ mod tests {
         let mut orders = Orders::new(Worker::with(|mesh| Some(mesh.indices.len())));
         let shape = Shape::new(&tall(8), FAULTY);
         let at = |detail| Order { shape, detail };
-        orders.ask(at(Detail::Near), 0.);
+        orders.ask(at(Detail::Near), false, 0.);
         let mut away = false;
         wait(|| {
             away = !away;
             let detail = if away { Detail::Far } else { Detail::Close };
-            let made = orders.ask(at(detail), 0.);
+            let made = orders.ask(at(detail), false, 0.);
             assert!(made.is_none_or(|(order, _)| order == at(Detail::Near)));
             made.is_some()
         });
@@ -222,9 +265,9 @@ mod tests {
         let g = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut skiers = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).skiers;
         skiers.start(&g, first, skis);
-        let orders = skiers.orders.as_mut().unwrap();
-        orders.tailor.dismiss();
-        orders.tailor.step = faulty;
+        let mut worker = Worker::new(&g);
+        worker.step = faulty;
+        skiers.orders = Some(Orders::new(worker));
         (g, skiers)
     }
 
@@ -282,10 +325,10 @@ mod tests {
         g.device.on_uncaptured_error(Arc::new(|_| {}));
         let mut model = Model::new(FAULTY);
         let mut dressed = false;
-        let mut play = |look: &Look, done: &dyn Fn(&Skiers) -> bool| {
+        let mut play = |look: &Look, away: f64, done: &dyn Fn(&Skiers) -> bool| {
             wait(|| {
                 let shown = model.show(skiers.fitting(0), look, 0.016, DVec3::ZERO, 0.);
-                skiers.place(&g, DVec3::Z * 5., Mat4::IDENTITY, Vec3::Y, [&shown]);
+                skiers.place(&g, DVec3::Z * away, Mat4::IDENTITY, Vec3::Y, [&shown]);
                 let place = &skiers.places[0];
                 let there = place.seen && place.meshes[place.detail as usize].is_some();
                 assert!(there || !dressed);
@@ -294,12 +337,17 @@ mod tests {
             });
             (skiers.worn(), skiers.gave_up())
         };
-        assert_eq!(play(&broken, &|_| true), (Some(Look::default()), true));
+        let plain = Some(Look::default());
+        assert_eq!(play(&broken, 5., &|_| true), (plain, true));
+        // What stays on has all its levels all the same.
+        let close = |s: &Skiers| s.places[0].detail == Detail::Close;
+        assert_eq!(play(&broken, 1., &close), (plain, true));
         let good = tall(9);
         let worn = |s: &Skiers| s.worn() == Some(good);
-        assert_eq!(play(&good, &worn), (Some(good), false));
-        assert_eq!(play(&broken, &Skiers::gave_up), (Some(good), true));
+        assert_eq!(play(&good, 5., &worn), (Some(good), false));
+        assert_eq!(play(&broken, 5., &Skiers::gave_up), (Some(good), true));
+        assert_eq!(play(&broken, 1., &close), (Some(good), true));
         g.device.destroy();
-        assert_eq!(play(&tall(10), &Skiers::gave_up), (Some(good), true));
+        assert_eq!(play(&tall(10), 5., &Skiers::gave_up), (Some(good), true));
     }
 }
