@@ -63,77 +63,86 @@ fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], co
         }
     }
 }
-// Closed 6-sided branch sections with smooth radial normals, baked interior-to-tip AO,
-// and cantilever flex weights so branches bend organically when brushed by the skier.
-fn bough(
-    m: &mut PropMesh,
-    dir: Vec3,
-    y: f32,
-    r: f32,
-    width: f32,
-    ice: [f32; 4],
-    pine: [f32; 4],
-    bare: bool,
-) {
+/// Height of the wood of a bough that starts at `y` and is `r` long, `t` of the way out.
+fn branch(y: f32, r: f32, t: f32) -> f32 {
+    y + r * (0.24 - 0.15 * t - 0.29 * t * t)
+}
+
+/// A bough close by: a thin branch, and on it a pillow of snow unless it is `bare`. Its
+/// needles are a [`foliage_card`].
+fn bough(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, pine: [f32; 4], bare: bool) {
     let side = Vec3::Y.cross(dir);
-    let profile: [(f32, f32); 6] = [
-        (-1., 0.),
-        (-0.58, 0.76),
-        (0.58, 0.76),
-        (1., 0.),
-        (0.58, -0.78),
-        (-0.58, -0.78),
-    ];
-    let row = |t: f32, scale: f32| {
-        let center = r * dir * t + Vec3::Y * (y + r * (0.24 - 0.15 * t - 0.29 * t * t));
-        let w = width * scale;
-        let h = (r * 0.117 + 0.005) * scale;
-        let pts = profile.map(|(u, v)| center + side * (u * w) + Vec3::Y * (v * h));
-        let nors =
-            profile.map(|(u, v)| (side * u + Vec3::Y * v + dir * (0.18 * t)).normalize_or(Vec3::Y));
-        let ao = (0.44 + 0.56 * t.clamp(0.0, 1.0)).clamp(0.42, 1.0);
-        let flex = (0.12 + 0.88 * t.clamp(0.0, 1.0).powi(2)).clamp(0.0, 1.0);
-        (pts, nors, ao, flex)
-    };
-    let mut prev = row(-0.09, 0.);
-    let mut from = 0.;
-    for (t, k) in [(0.42, 1.), (0.82, 0.60), (1., 0.)] {
-        let curr = row(t, k);
-        for j in 0..6 {
-            let i = (j + 1) % 6;
-            let snowy = j < 3 && !bare && (t < 0.9 || j == 1);
-            let color = if snowy { ice } else { pine };
-            let mat = if snowy { PropMat::Snow } else { PropMat::Bark };
-            let u0 = j as f32 / 6.0;
-            let u1 = (j + 1) as f32 / 6.0;
-            if t != 0.42 {
-                tri_ext(
-                    m,
-                    [prev.0[j], curr.0[j], prev.0[i]],
-                    [prev.1[j], curr.1[j], prev.1[i]],
-                    [[u0, from], [u0, t], [u1, from]],
-                    color,
-                    [prev.2, curr.2, prev.2],
-                    [prev.3, curr.3, prev.3],
-                    mat,
-                    0.0,
-                );
-            }
-            if t != 1. {
-                tri_ext(
-                    m,
-                    [prev.0[i], curr.0[j], curr.0[i]],
-                    [prev.1[i], curr.1[j], curr.1[i]],
-                    [[u1, from], [u0, t], [u1, t]],
-                    color,
-                    [prev.2, curr.2, curr.2],
-                    [prev.3, curr.3, curr.3],
-                    mat,
-                    0.0,
-                );
+    // Cross sections, each with how far out it is, half its width and its height, and the
+    // corners that they have in common. `up` is how much more the surface looks up.
+    let mut sweep = |outline: &[[f32; 2]], sections: &[[f32; 3]], up: f32, color, mat| {
+        for ends in sections.windows(2) {
+            for edge in outline.windows(2) {
+                let corner = |end: usize, k: usize| {
+                    let ([t, wide, high], [u, v]) = (ends[end], edge[k]);
+                    let middle = dir * (r * t) + Vec3::Y * branch(y, r, t);
+                    let normal = side * u + Vec3::Y * (v + up) + dir * (0.18 * t);
+                    let at = middle + side * (u * wide) + Vec3::Y * (v * high);
+                    let loose = 0.12 + 0.88 * t.max(0.).powi(2);
+                    (at, normal, [0.5 + 0.5 * u, t], 0.44 + 0.56 * t, loose)
+                };
+                let [a, b, c, d] = [corner(0, 0), corner(0, 1), corner(1, 0), corner(1, 1)];
+                for (tri, end) in [([a, c, b], 0), ([b, c, d], 1)] {
+                    // Both ends run out into a point.
+                    if ends[end][1] > 0. {
+                        tri_ext(
+                            m,
+                            tri.map(|c| c.0),
+                            tri.map(|c| c.1),
+                            tri.map(|c| c.2),
+                            color,
+                            tri.map(|c| c.3),
+                            tri.map(|c| c.4),
+                            mat,
+                            0.,
+                        );
+                    }
+                }
             }
         }
-        (prev, from) = (curr, t);
+    };
+    let wood = [[0., 0.018], [0.42, 0.012], [1., 0.]].map(|[t, thick]| [t, r * thick, r * thick]);
+    let round = [[0., -1.], [0.87, 0.5], [-0.87, 0.5], [0., -1.]];
+    sweep(&round, &wood, 0., [0.075, 0.036, 0.026, 0.], PropMat::Bark);
+    if !bare {
+        let high = r * 0.117 + 0.005;
+        let pillow = [[-0.09, 0.], [0.42, 1.], [0.82, 0.6], [1., 0.]]
+            .map(|[t, size]| [t, width * size, high * size]);
+        let top = [[-1., 0.], [-0.58, 0.76], [0.58, 0.76], [1., 0.]];
+        sweep(&top, &pillow, 0., kit::SNOW, PropMat::Snow);
+        sweep(&[[1., 0.], [-1., 0.]], &pillow, -1.5, pine, PropMat::Snow);
+    }
+}
+
+/// Needles around the trunk, so that one cannot see through the crown: a cone of `n` sprays
+/// that hang down from `top`. `low` is how far out and how high they end.
+fn skirt(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], top: f32, color: [f32; 4]) {
+    let mut rng = Pcg32::new(seed, 457);
+    let ends: Vec<Vec3> = (0..n)
+        .map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / n as f32 + seed as f32;
+            let dir = Vec3::new(a.cos(), 0., a.sin()) * rng.range(0.85, 1.14) as f32;
+            dir * low[0] + Vec3::Y * (low[1] + low[0] * (a * 3.1).sin() * 0.21)
+        })
+        .collect();
+    for i in 0..n {
+        let (a, b) = (ends[i], ends[(i + 1) % n]);
+        let out = |p: Vec3| p.with_y(0.).normalize() + Vec3::Y * 0.5;
+        tri_ext(
+            m,
+            [a, Vec3::Y * top, b],
+            [out(a), out(a + b), out(b)],
+            [[0., 1.], [0.5, 0.], [1., 1.]],
+            color,
+            [0.28, 0.17, 0.28],
+            [0.; 3],
+            PropMat::Foliage,
+            2.,
+        );
     }
 }
 
@@ -204,19 +213,9 @@ fn foliage_card(
     }
 }
 
-/// The snow on a bough, or the bare wood, as high and as wide as that of [`bough`]: a roof
-/// of four triangles, or flat with two.
-#[allow(clippy::too_many_arguments)]
-fn bough_cap(
-    m: &mut PropMesh,
-    dir: Vec3,
-    y: f32,
-    r: f32,
-    width: f32,
-    color: [f32; 4],
-    mat: PropMat,
-    peaked: bool,
-) {
+/// The snow on a bough, as high and as wide as that of [`bough`]: a roof of four triangles,
+/// or flat with two.
+fn bough_cap(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, peaked: bool) {
     let side = Vec3::Y.cross(dir);
     let middle = dir * (r * 0.42) + Vec3::Y * (y + r * 0.126);
     let h = Vec3::Y * (r * 0.117 + 0.005);
@@ -249,10 +248,10 @@ fn bough_cap(
             tri.map(|c| c.0),
             tri.map(|c| c.1),
             tri.map(|c| c.2),
-            color,
+            kit::SNOW,
             tri.map(|c| c.3),
             tri.map(|c| c.4),
-            mat,
+            PropMat::Snow,
             0.,
         );
     }
@@ -349,6 +348,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         let h = [0.76, 1.32, 0.98][shape - 3];
         let mut k = kit::Kit::new(seed + 71);
         let subdiv = [2, 1, 0, 0][lod];
+        k.blob = [80, 20, 8, 8][lod];
         let rock_col =
             |g: f32| kit::mix([0.042, 0.052, 0.084, 0.18], [0.22, 0.18, 0.15, 0.35], g * g);
         let dip = k.range(-0.24, 0.24);
@@ -414,22 +414,18 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
             let mut rng = Pcg32::new(seed, 85);
             for i in 0..layers {
                 let t = i as f32 / layers as f32;
-                let y = 0.13 + t * 0.845;
+                // From where the snow lies up to the tip. Below the widest a tree is as wide:
+                // see [`branches`].
+                let y = 0.05 + t * 0.925;
+                let taper = ((y - 0.13) / 0.845).max(0.);
                 let r = width
-                    * (1. - 0.87 * t.powf([1.18, 0.89, 1.67][shape]))
+                    * (1. - 0.87 * taper.powf([1.18, 0.89, 1.67][shape]))
                     * rng.range(0.85, 1.10) as f32;
                 let outer_shade = 0.78 + 0.28 * t;
                 let bough_pine = [
                     pine[0] * outer_shade,
                     pine[1] * outer_shade,
                     pine[2] * outer_shade,
-                    0.0,
-                ];
-                let core_shade = 0.42 + 0.34 * t;
-                let core_pine = [
-                    pine[0] * core_shade,
-                    pine[1] * core_shade,
-                    pine[2] * core_shade,
                     0.0,
                 ];
                 let count = 8 - i / 5;
@@ -452,16 +448,17 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                         0.0
                     };
                     let base_ao = 0.48 + 0.34 * t;
-                    let (cap, wood) = if bare {
-                        (bough_pine, PropMat::Bark)
-                    } else {
-                        (ice, PropMat::Snow)
-                    };
                     match lod {
-                        0 => bough(&mut m, dir, y, r, w, ice, bough_pine, bare),
-                        1 => bough_cap(&mut m, dir, y, r, w, cap, wood, true),
+                        0 => bough(&mut m, dir, y, r, w, bough_pine, bare),
                         _ if bare => {}
-                        _ => bough_cap(&mut m, dir, y, r, w, cap, wood, false),
+                        _ => bough_cap(&mut m, dir, y, r, w, lod == 1),
+                    }
+                    // How far the snow has to sink into the branch when it falls.
+                    for v in &mut m.vertices[first..] {
+                        if v.meta[2] == f32::from(PropMat::Snow as u8) {
+                            let out = dir.dot(v.position.into()) / r;
+                            v.meta[3] = branch(y, r, out) - v.position[1];
+                        }
                     }
                     // Two crossed sprays of needles, or one that leans to either side in turns.
                     let rows = if lod == 0 { FINE } else { COARSE };
@@ -493,13 +490,14 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     }
                     crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);
                 }
-                ring(
+                let low = [r * 0.5, y - r * 0.12];
+                skirt(
                     &mut m,
                     seed + i as u64,
                     n,
-                    [r * 0.44, y - r * 0.08],
-                    [0., (y + 0.112).min(1.)],
-                    core_pine,
+                    low,
+                    (y + 0.112).min(1.),
+                    bough_pine,
                 );
             }
             ring(&mut m, seed, 5, [0.009, 0.94], [0., 1.], ice);
@@ -806,7 +804,16 @@ mod tests {
                 }
                 let mesh = scenery(t.model, shape, 0);
                 let mut bounds = HashMap::new();
+                // The snow on a stone is a skin of its own, and what one hits is the stone.
+                let skin = |face: &[PropVertex; 3]| {
+                    let snow = f32::from(PropMat::Snow as u8);
+                    matches!(t.model, Crag | Fin | Needle | Chalk)
+                        && face.iter().all(|v| v.meta[2] == snow)
+                };
                 for (piece, face) in parts(&mesh) {
+                    if skin(&face) {
+                        continue;
+                    }
                     let (low, high) = bounds.entry(piece).or_insert((Vec3::MAX, Vec3::MIN));
                     for v in face {
                         let p = Vec3::from(v.position);

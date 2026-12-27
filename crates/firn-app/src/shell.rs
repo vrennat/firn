@@ -268,7 +268,7 @@ impl Game {
             self.window
                 .set_fullscreen(wanted.then_some(winit::window::Fullscreen::Borderless(None)));
         }
-        let mode = if self.goal().sync {
+        let mode = if self.pace.now(self.goal()).sync {
             wgpu::PresentMode::AutoVsync
         } else {
             self.no_vsync_mode
@@ -369,6 +369,11 @@ impl Game {
             {
                 self.refresh = 1e3 / f64::from(hz);
             }
+            // To save power macOS shows 60 pictures a second, and means it.
+            #[cfg(target_os = "macos")]
+            {
+                self.pace.sticky = self.focused && !crate::logbook::saves_power();
+            }
         }
         let real = time - self.previous;
         let dt = real.clamp(0.0, 0.1);
@@ -377,7 +382,8 @@ impl Game {
         (self.budget).adapt_blind(dt, 0.0185, &mut self.session.render_cfg);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let goal = self.goal();
+            let wanted = self.goal();
+            let goal = self.pace.now(wanted);
             let room = self.pace.room(goal);
             let waited = time - slept;
             let frame = crate::pace::Frame {
@@ -398,7 +404,7 @@ impl Game {
                 self.budget.adapt_silent(frame, goal, room, cfg);
             }
             let gpu = clock.map(|_| self.work[1]);
-            self.pace.observe(time, frame, goal, &self.budget);
+            self.pace.observe(time, frame, wanted, &self.budget);
             self.session.pacing = Some(crate::pace::Report {
                 goal,
                 frame: real,

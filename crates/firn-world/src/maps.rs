@@ -126,8 +126,8 @@ pub(crate) struct Placement {
     bins: Vec<Vec<(ObstacleKind, usize)>>,
 }
 /// Slopes from which snow no longer covers the ground, and where none holds, degrees.
-/// Playtest, 2026-12-24: "too much rocky and bare mountain surface". `snow.wgsl` draws
-/// rock from the same slopes on.
+/// Playtest, 2026-12-24: "too much rocky and bare mountain surface". `steep` in
+/// `light.wgsl` draws rock where hardly any snow is left.
 const BARE: (f64, f64) = (55., 66.);
 
 /// Where a loose rock still lies, as a slope in radians: 43 degrees.

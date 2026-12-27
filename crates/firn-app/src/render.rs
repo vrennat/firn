@@ -821,8 +821,8 @@ impl Renderer {
             tangent.y as f32,
             -tangent.x as f32,
             firn_sim::snow::CORDUROY_SPACING as f32,
-            // Ribs flicker by how far they go from one picture to the next.
-            shutter.min(0.5),
+            // Ribs and carved lines flicker by how far they go from one picture to the next.
+            shutter,
         );
         let sun = self.place(g, ride);
         let hour = self.hour;

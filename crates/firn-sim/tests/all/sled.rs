@@ -352,3 +352,20 @@ fn tumble(seed: u64) {
         last = s.body;
     }
 }
+
+/// The law of the snow gives a force for a depth, whoever pressed it there. A ski
+/// that is set down inside hard ground still has to come out of it gently.
+#[test]
+fn a_ski_set_down_deep_in_ice_does_not_shoot_out() {
+    let plane = Plane::preset(20.0, SnowPreset::Ice);
+    for deep in [0.05, 0.25] {
+        let mut s = sled(0.0, 90.0, SolverTuning::default());
+        s.place(&plane, 0.0, 0.0, DVec3::X, 0.0);
+        s.body.pose.p.y -= deep;
+        for i in 0..1000 {
+            s.step(&plane, 1.0e-3);
+            let v = s.body.velocity.length();
+            assert!(v < 8.0, "{deep} m deep: {v:.0} m/s at tick {i}");
+        }
+    }
+}

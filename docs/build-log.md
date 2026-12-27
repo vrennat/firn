@@ -277,6 +277,23 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **0.4.7, from the player's notes on 0.4.6** (2026-12-27). Decisions by the agent unless named:
+  - *Frame rate*: with VSync on, a MacBook screen that held one picture back could keep the
+    game at 60 of 120 Hz for minutes. After three such frames in a row, and for each try at a
+    higher rate, the game stops waiting for the screen for half a second; a picture can tear in
+    that time. Built from the player's logs and a simulated screen, NOT yet seen to work on the M2 Max.
+    In the session log `frames` must go from n=12 to n=24 soon after `waits_for_screen value=false`.
+    Known gap: a screen that holds back every fifth picture still pulls the rate down for a moment.
+  - *Getting up*: a place to stand must fit both skis, and snow pushes a ski out at 5 m/s at most.
+    Before, somebody wedged in a gully could leave it at 1,829 m/s.
+  - *Creeks* have one undercut bank and one ramp of about 23 degrees toward the run.
+  - *Skating* with the right trigger (the player asked for about 25 mph): firm flat 11 m/s after 8 s.
+    In 0.4.7 a long turn with the trigger held slowed to 4 m/s where 0.4.6 kept 8, since no
+    push began in a turn above 3 m/s. That limit is 7 m/s from 0.4.8 on (the player found it wonky):
+    7.5 m/s. A roll of 16 degrees can still stop the skier; that is open.
+  - *Snow, rock, trees*: one layer of snow on bridges, rock drawn from about 62 degrees, wind
+    lines that blur away at speed, firs that stand in the snow with needles close up.
+  - The check of the getting-up change by a second reader was stopped half way to save usage.
 - **Falls under a player's hands**: judged by numbers and still pictures only. How the
   timing of getting up, the step back of the camera and a press during a fall feel has
   not been tried with a controller. In powder the cloud still hides the body for about

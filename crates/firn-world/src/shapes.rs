@@ -41,6 +41,10 @@ impl Snowscape<'_> {
     }
 }
 
+/// How much wider than the far bank of a creek the near one is. A footbridge
+/// stands on both, so they are alike there.
+const RAMP: f64 = 2.6;
+
 pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     let scenery = &mountain.scenery;
     let seed = mountain.seed;
@@ -96,16 +100,26 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
             }
             Shape::Creek(line, from, to, side, width, depth) => {
                 let mut near = std::collections::BTreeMap::new();
+                let bridges = (scenery.places.iter())
+                    .filter(|p| p.what == Model::Footbridge)
+                    .map(|p| p.at.find(mountain).0);
+                let bridges: Vec<_> = bridges.collect();
                 for at in (from..to).step_by(2) {
                     let along = at as f64;
                     let bend = 0.55 * width * (sin(along / 23.) + 0.6 * sin(along / 9.7 + side));
-                    let (p, _) = beside(mountain, line, at, side + bend);
+                    let (p, down) = beside(mountain, line, at, side + bend);
+                    let home = DVec2::new(-down.y, down.x) * side.signum();
+                    let bridge = bridges.iter().map(|b| b.distance(p));
+                    let bridge = bridge.fold(f64::MAX, f64::min);
+                    let ramp = lerp(1., RAMP, smoothstep(9., 26., bridge));
                     let end = smoothstep(from as f64, from as f64 + 40., along)
                         * smoothstep(to as f64, to as f64 - 40., along);
-                    land.each(p, width, |_, k, q| {
-                        let t = (1. - q.distance_squared(p) / (width * width)).max(0.);
-                        // Undercut banks over a flat bed.
-                        let cut = depth * end * smoothstep(0., 0.62, t);
+                    land.each(p, ramp * width, |_, k, q| {
+                        // An undercut bank over a flat bed. The one toward the line
+                        // is a ramp, so that whoever drops in can ski out again.
+                        let over = (q - p).dot(home).max(0.) * (1. - 1. / ramp);
+                        let t = (q - home * over).distance_squared(p) / (width * width);
+                        let cut = depth * end * smoothstep(0., 0.62, 1. - t);
                         let best = near.entry(k).or_insert(0_f64);
                         *best = best.max(cut * open(&lines, q));
                     });

@@ -6,6 +6,7 @@ use crate::math::{PI, acos, clamp, cos, fmax, fmin, look_rotation, sin, smoothst
 use crate::sim::Spawn;
 use crate::snow::SurfaceKind;
 use crate::terrain::{ContactKind, ObstacleKind, Terrain};
+use crate::way::lodged;
 
 /// Seconds, m/s, metres and radians.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -298,6 +299,12 @@ impl Ragdoll {
                 }
                 y = next;
             }
+            // Nor up a bank, as every way leads out of a pit in a gully.
+            let ahead = [0., 1., 2., 3.].map(|s| at + way * s);
+            let ahead = ahead.map(|p| terrain.height(p.x, p.z));
+            if ahead.windows(2).any(|y| y[1] - y[0] > 0.3) {
+                free = fmin(free, -0.06);
+            }
             // Keep the boots and torso clear of spans, including the space
             // between fence posts. A high cable needn't block the way out.
             let mut path = None;
@@ -323,10 +330,21 @@ impl Ragdoll {
             }
             free
         };
+        let fits = |at: DVec3, way: DVec3| {
+            let slid = at + way * (speed * t.time[1]);
+            let deep = fmax(lodged(terrain, at, way), lodged(terrain, slid, way));
+            let room = 2. * (0.03 - deep);
+            // Nobody stands on the wall of a gully if there is flatter snow close by.
+            if speed > 1. {
+                return room;
+            }
+            fmin(room, terrain.surface(at.x, at.z).normal().y - 0.64)
+        };
         let map = terrain.bounds();
         let preferred = course(turn);
         let mut best = (f64::MIN, w.com, preferred);
-        for ring in 0..9 {
+        // Somebody who still glides has to get up right there.
+        for ring in 0..if speed > 1. { 1 } else { 9 } {
             for k in 0..if ring == 0 { 1 } else { 8 } {
                 let angle = f64::from(k) * PI / 4.;
                 let out = down * cos(angle) + across * sin(angle);
@@ -337,9 +355,9 @@ impl Ragdoll {
                 // On ice, prefer shuffling across the slope to climbing
                 // straight above the same tree and sliding back into it.
                 let climb = ice * fmax((w.com - at).dot(n), 0.);
-                for turn in [turn, -turn, turn + 0.5, -turn - 0.5, 1.4, -1.4] {
+                for turn in [turn, -turn, turn + 0.5, -turn - 0.5, 1.4, -1.4, 0.2, -0.2] {
                     let way = course(turn);
-                    let free = clear(at, way, 0.55);
+                    let free = fmin(clear(at, way, 0.55), fits(at, way));
                     // Room first, then close by, then the course it was on.
                     let score = fmin(free, 0.) * 100. - 0.5 * f64::from(ring) - climb
                         + way.dot(preferred) * 0.2;
@@ -352,7 +370,7 @@ impl Ragdoll {
                 break;
             }
         }
-        if speed > 1. && best.1 != w.com {
+        if speed > 1. && best.0 <= -5. {
             return None;
         }
         Some(Spawn {

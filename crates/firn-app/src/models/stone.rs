@@ -39,6 +39,7 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
     // All its blocks come from one bed and dip the same way.
     let (dip, roll) = (k.range(-0.3, 0.3), k.range(-0.2, 0.2));
     let subdiv: usize = [2, 1, 0][lod];
+    k.blob = [80, 20, 8][lod];
     let blocks = [
         (0., 0., 0.58, 0.52, 0.44),
         (-0.52, 0.06, 0.32, 0.38, 0.32),
@@ -61,6 +62,7 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
 /// A split fin, with broken shoulders and scree at its foot.
 pub fn fin(k: &mut Kit, shape: usize, lod: usize) {
     let subdiv = 1 - lod;
+    k.blob = [80, 20][lod];
     let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
     for (x, z, width, height) in [
         (-0.58, 0.03, 0.26, 0.21),

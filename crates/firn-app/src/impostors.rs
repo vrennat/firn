@@ -91,7 +91,8 @@ fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
                         n = n.map(|n| -n);
                     }
                     let t = ((n[1] + 0.15) / 0.7).clamp(0., 1.);
-                    let tint = 0.82 + 1.8 * color;
+                    let deep = (open / 0.4).clamp(0., 1.);
+                    let tint = (0.82 + 1.8 * color) * deep * deep * (3. - 2. * deep);
                     (needle * tint, snow * t * t * (3. - 2. * t), open)
                 } else if is(PropMat::Snow) {
                     // Under the snow it is green, for when it falls off.
