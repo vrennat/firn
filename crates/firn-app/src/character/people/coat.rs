@@ -492,9 +492,14 @@ impl Coat {
         self.shell(p, false)
     }
 
-    /// Height of the lower edge.
+    /// Height of the lower edge. The arms hang lower than a hem that is tucked in, and
+    /// have none.
     fn hem(&self, p: Vec3) -> f32 {
-        if self.tucked { TUCKED } else { self.cut.hem(p) }
+        match self.tucked {
+            _ if p.x.abs() > 0.30 => -1.,
+            true => TUCKED,
+            false => self.cut.hem(p),
+        }
     }
 
     /// The outer cloth, with or without its sleeves.
@@ -528,11 +533,16 @@ impl Coat {
         d
     }
 
-    /// Radius of the sleeves at a distance up from the wrist.
+    /// Radius of the sleeves at a distance up from the wrist, for the cuff of a glove. One
+    /// that goes inside has to clear the narrowest side, however the wrist bends.
     pub fn wrist(&self, up: f32) -> f32 {
         let sleeve = &self.sleeve[0];
         let round = (0..8).map(|k| sleeve.radius(sleeve.length - up, k as f32 * TAU / 8.));
-        round.sum::<f32>() / 8.
+        if self.gloved {
+            round.sum::<f32>() / 8.
+        } else {
+            round.fold(f32::MAX, f32::min) - 0.004
+        }
     }
 
     /// Below the hem or above the collar, which is folded down by `open`.
@@ -1534,7 +1544,7 @@ fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
         // An open cuff is round and stiff: the heel of the hand moves in it.
         tube.shape(|a, _, r| {
             let up = long - a;
-            mix(r, r.max(0.0485 * thick), step(0.055, 0.025, up))
+            mix(r, r.max(0.0560 * thick), step(0.080, 0.030, up))
         });
     }
     tube
