@@ -531,7 +531,7 @@ pub fn run(kind: &str) {
                     ..Wish::turns(*turns)
                 };
                 let one = |knows: Knows, seed: u64| fly(k, wish, knows, seed, false);
-                let row = row(k.site.name, k.air, name, *turns, &one);
+                let row = row(&k.site.name, k.air, name, *turns, &one);
                 sums[n] = [sums[n][0] + row[0], sums[n][1] + row[1], sums[n][2] + 1.0];
             }
         }

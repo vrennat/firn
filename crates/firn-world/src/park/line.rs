@@ -1,11 +1,11 @@
 //! Walks a skier down a lane and shapes the ground under them as they go, so
 //! that every part is built for the speed they really arrive at.
 
-use super::flight::{Flying, Glider, Landing, STEP, impact};
+use super::flight::{Crowd, Flying, Glider, Landing, STEP, impact};
 use super::parts::{Garden, Hits, Jump, Lane, Part, Pipe, Rollers, Spot, Sweep, Turns};
 use crate::rails::Placed;
 use firn_sim::math::{
-    G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt, tan,
+    G, PI, asin, atan, clamp, cos, fabs, fmax, fmin, lerp, pow, sin, smoothstep, sqrt, tan,
 };
 use serde::Deserialize;
 
@@ -21,11 +21,11 @@ pub struct Build {
     /// Most the ground presses back in a bend on the way to a lip, and anywhere
     /// else, in g on top of standing.
     pub press: [f64; 2],
-    /// Slowest and fastest skiers a landing is soft for, as shares of the speed
-    /// of one who just glides, and the fastest who still comes down on it.
-    pub range: [f64; 3],
-    /// The last of them lands as hard as from this many times the height that
-    /// the rest do.
+    /// Slowest skier a landing is made for, as a share of the speed of one who
+    /// just glides. The fastest tucks and pops.
+    pub slow: f64,
+    /// Whoever tucks lands as hard as from this many times the height that one
+    /// who glides does.
     pub late: f64,
     /// Straight run to the lip: seconds, and at least this many metres.
     pub steady: [f64; 2],
@@ -201,15 +201,23 @@ pub struct Line {
     /// middle the way down goes there, m.
     pub speeds: Vec<f64>,
     pub ways: Vec<f64>,
+    /// Speed of one in a tuck, see [`Walk::fast`].
+    pub fasts: Vec<f64>,
     pub(crate) rails: Vec<Placed>,
 }
 
 /// The skier on the way down, and the lane so far.
 pub(super) struct Walk<'a> {
     pub build: &'a Build,
-    pub glider: Glider,
+    /// One who only glides, and one in a tuck.
+    pub gliders: [Glider; 2],
     pub lane: &'a Lane,
     pub speed: f64,
+    /// Of the one who tucks from the start or from the last landing on. They stand up
+    /// where there is much to `steer`, and on rails, and come out of there faster than one
+    /// who only glides.
+    pub fast: f64,
+    pub steer: bool,
     /// Radians above level.
     pub angle: f64,
     /// Current lateral shift of the line from the lane's axis, + left, m.
@@ -224,9 +232,11 @@ impl Line {
         let friction = build.friction[usize::from(lane.natural)];
         let mut walk = Walk {
             build,
-            glider: Glider::skier(friction, height),
+            gliders: [false, true].map(|tuck| Glider::skier(friction, height, tuck)),
             lane,
             speed: build.push,
+            fast: build.push,
+            steer: false,
             angle: -2.0_f64.to_radians(),
             shift: 0.0,
             line: Self::default(),
@@ -237,6 +247,10 @@ impl Line {
             walk.push(-((i as f64) * STEP) * tan(-walk.angle));
         }
         for part in &lane.parts {
+            walk.steer = matches!(
+                part,
+                Part::Turns(_) | Part::Sweep(_) | Part::Hits(_) | Part::Pipe(_) | Part::Garden(_)
+            );
             match part {
                 Part::Slope(pitch, length) => walk.slope(-pitch.to_radians(), *length),
                 Part::Jump(jump) => walk.jump(jump),
@@ -289,6 +303,7 @@ impl Walk<'_> {
             shift: self.shift,
         });
         self.line.speeds.push(self.speed);
+        self.line.fasts.push(self.fast);
         self.line.ways.push(0.0);
     }
     /// One step on, ending at the given angle.
@@ -305,7 +320,10 @@ impl Walk<'_> {
         let press = (sqrt(1.0 + side * side) - 1.0) * G / square;
         let bend = (angle - self.angle) / run + press;
         let along = asin(sin(angle) / sqrt(1.0 + off * off));
-        self.speed = self.glider.glide(self.speed, along, bend, run);
+        let [glide, tuck] = self.gliders;
+        self.speed = glide.glide(self.speed, along, bend, run);
+        let low = if self.steer { glide } else { tuck };
+        self.fast = low.glide(self.fast, along, bend, run);
         self.angle = angle;
         let height = self.height() + STEP * tan(angle);
         self.push(height);
@@ -346,14 +364,12 @@ impl Walk<'_> {
         let [time, least] = self.build.steady;
         self.straight(fmax(time * self.speed, least));
         let (lip, top, speed) = (self.line.sections.len() - 1, self.height(), self.speed);
-        let landing = Landing::shape(
-            &self.glider,
-            speed,
-            angle,
-            jump.air,
-            [jump.soft, self.build.late * jump.soft],
-            self.build.range,
-        );
+        let crowd = Crowd {
+            gliders: self.gliders,
+            speeds: [speed, self.fast],
+        };
+        let soft = [jump.soft, self.build.late * jump.soft];
+        let landing = Landing::shape(&crowd, angle, jump.air, soft, self.build.slow);
         // From the lip to the first landing.
         let knuckle = landing.from as f64 * STEP;
         let step = fmin_step(self.build.step, jump.cliff);
@@ -392,7 +408,7 @@ impl Walk<'_> {
             from: z(lip) + 0.4 * knuckle,
             to: z(end) + 24.0,
             ease: [fmax(0.6 * knuckle, 3.0), 30.0],
-            form: form(slope.to_radians().tan()),
+            form: form(tan(slope.to_radians())),
         };
         if jump.hip != 0.0 {
             self.line.across.push(share(jump.hip, Form::Hip));
@@ -443,14 +459,19 @@ impl Walk<'_> {
         let mut angle = grade(&self.line.sections, touch);
         // The part of the speed into the snow is lost.
         let mut speed = sweet.speed() * cos(angle - sweet.angle());
+        let mut fast = speed;
+        let [glide, tuck] = self.gliders;
         for i in touch..end {
             let next = grade(&self.line.sections, i);
             let run = STEP / cos(next);
-            speed = self.glider.glide(speed, next, (next - angle) / run, run);
+            let bend = (next - angle) / run;
+            speed = glide.glide(speed, next, bend, run);
+            fast = tuck.glide(fast, next, bend, run);
             angle = next;
             self.line.speeds[i + 1] = speed;
+            self.line.fasts[i + 1] = fast;
         }
-        self.speed = speed;
+        (self.speed, self.fast) = (speed, fast);
         self.angle = angle;
     }
 
@@ -579,7 +600,7 @@ impl Walk<'_> {
             // Quintic ease: zero slope and zero curvature at both ends.
             let slope = (delta / length) * 30.0 * t * t * dt * dt;
             let d2 = (delta / (length * length)) * 60.0 * t * dt * (1.0 - 2.0 * t);
-            let curve = fabs(d2) / (1.0 + slope * slope).powf(1.5);
+            let curve = fabs(d2) / pow(1.0 + slope * slope, 1.5);
             self.swerve(self.angle, fabs(slope), curve);
         }
         for i in 0..steps {
@@ -624,8 +645,10 @@ impl Walk<'_> {
             let hop = (self.z() - start) / apart - 1.0;
             let landed = hop >= 0.0 && hop.fract() * apart < STEP && hop < h.count as f64;
             if landed {
-                let into = fmin(impact(h.soft) / self.speed, 0.6);
-                self.speed *= sqrt(1.0 - into * into);
+                for speed in [&mut self.speed, &mut self.fast] {
+                    let into = fmin(impact(h.soft) / *speed, 0.6);
+                    *speed *= sqrt(1.0 - into * into);
+                }
             }
         }
         let straight = |speed: f64| 0.1 * speed;
@@ -726,22 +749,42 @@ impl Walk<'_> {
         }
     }
 
-    /// Down to the bottom of the hill, and up a bank there to stop on.
+    /// The last `left` metres: plain slope, and from its foot on a `bank`.
+    fn foot(&mut self, left: f64, bank: f64) {
+        let end = self.z() + left;
+        if bank < left {
+            let level = atan((-self.lane.drop - self.height()) / (left - bank));
+            let pitch = clamp(level, -14.0_f64.to_radians(), -4.0_f64.to_radians());
+            self.slope(pitch, left - bank);
+        }
+        self.bend(BANK, self.build.press[1]);
+        while self.z() < end {
+            self.go(BANK);
+        }
+    }
+
+    /// Down to the foot of the hill and up a bank there. The bank is as long as it takes
+    /// to stop somebody who came in a tuck and lets the skis run after the last part, or
+    /// as there is room for.
     fn finish(&mut self, length: f64) {
-        let bank = 60.0;
-        let up = 7.0_f64.to_radians();
         let first = self.line.sections.len();
         let from_shift = self.shift;
-        let left = fmax(length - bank - self.z(), 1.0);
-        let level = atan((-self.lane.drop - self.height()) / left);
-        let pitch = clamp(level, -14.0_f64.to_radians(), -4.0_f64.to_radians());
-        self.slope(pitch, left);
-        self.bend(up, self.build.press[1]);
-        while self.z() < length {
-            self.go(up);
-        }
+        let left = length - self.z();
+        self.steer = true;
+        let stops = |bank: f64| {
+            let line = Line::default();
+            let mut walk = Walk { line, ..*self };
+            walk.push(self.height());
+            walk.foot(left, bank);
+            let still = walk.line.fasts.iter().position(|v| *v < 1.0);
+            still.is_some_and(|i| i as f64 * STEP < left - 20.0)
+        };
+        let banks = (12..).map(|i| 5.0 * f64::from(i));
+        let bank = banks.take_while(|b| *b < left).find(|b| stops(*b));
+        self.foot(left, bank.unwrap_or(left));
         self.line.sections.truncate((length / STEP) as usize + 1);
         self.line.speeds.truncate(self.line.sections.len());
+        self.line.fasts.truncate(self.line.sections.len());
         self.line.ways.truncate(self.line.sections.len());
         if from_shift != 0.0 {
             let tail = self.line.sections.len().saturating_sub(first);
@@ -754,6 +797,9 @@ impl Walk<'_> {
         }
     }
 }
+
+/// How steeply the bank at the foot of the hill rises: 9 degrees.
+const BANK: f64 = 0.157;
 
 /// Half width of the trough of a banked turn, m.
 const TROUGH: f64 = 7.0;

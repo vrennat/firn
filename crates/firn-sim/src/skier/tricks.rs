@@ -125,9 +125,10 @@ pub struct TrickTuning {
     /// Spinning, they begin to tip to the slope of the landing that long before it, s, and
     /// tip at most that fast, rad/s. Coming down backwards they lean uphill that far, rad.
     pub square: [f64; 3],
-    /// Tidying up for the landing over a wall, for a spin and a flip: hardest torque,
-    /// rad/s², and the miss up to which it does so and past which it does nothing, rad.
-    pub tidy: [[f64; 3]; 2],
+    /// Tidying up a flip for the landing on a wall: hardest torque, rad/s², and the miss
+    /// up to which it does so and past which it does nothing, rad. For a spin see
+    /// [`Wall::tidy`].
+    pub wall_flip: [f64; 3],
     /// Opened out, a spin and a flip have so many times more to turn than the bodies alone say.
     /// That slows them for as long as they stay open, and tucked again they get back what
     /// they had. And how quickly a spin and a flip open out, 1/s.
@@ -144,8 +145,10 @@ pub struct TrickTuning {
     /// one, and less and less of one that is larger than this. The rest is left over at
     /// the landing, so that it goes a little worse for every little error.
     pub reach: [[f64; 2]; 2],
+    /// The hardest torque of that for a spin and a flip, rad/s².
+    pub reach_hard: [f64; 2],
     /// That long before the snow they begin, s, tucked and opened out.
-    pub before: [f64; 2],
+    pub reach_from: [f64; 2],
     /// Opened out, a flip hurries to be round a little early and lands with less turn left:
     /// how much. A spin that gets faster by itself looks steered.
     pub early: f64,
@@ -160,9 +163,10 @@ pub struct TrickTuning {
     pub lead: f64,
     /// How firmly the parts go round together, 1/s and rad/s² at most.
     pub together: [f64; 2],
-    /// Inertia of the chest about its long axis with the arms in and out, kg·m², and how
-    /// quickly it changes, kg·m²/s.
-    pub arms: [f64; 3],
+    /// Inertia of the chest about its long axis with the arms in and out, kg·m².
+    pub arms: [f64; 2],
+    /// How quickly that changes, kg·m²/s.
+    pub arms_go: f64,
     /// Help with the balance after the landing: for how long, s, how firmly it rights
     /// the skier, 1/s², and slows their tipping, 1/s, and at most, rad/s².
     pub caught: [f64; 4],
@@ -177,9 +181,11 @@ pub struct TrickTuning {
     #[serde(default)]
     pub switch: bool,
     /// From here on a landing was sketchy: skis across the path, a body out of
-    /// balance, rad, turning left over, rad/s, and a spin that still went this fast at the
-    /// touch, rad/s. Nobody was ready for the snow in that, wherever the skis pointed.
-    pub sketchy: [f64; 4],
+    /// balance, rad, and turning left over, rad/s.
+    pub sketchy: [f64; 3],
+    /// So was one of a spin that still went this fast at the touch, rad/s. Nobody was ready
+    /// for the snow in that, wherever the skis pointed.
+    pub whirls: f64,
     /// It is over after this long without any of that, or at the latest after, s.
     pub settled: [f64; 2],
     /// How long after the landing the stick of the trick still steers nothing, s.
@@ -220,24 +226,27 @@ impl Default for TrickTuning {
             push_off: [0.15, 260.0, 350.0],
             torque: [16.0, 18.0, 22.0, 10.0, 0.03],
             square: [0.7, 2.5, 0.2],
-            tidy: [[9.0, 0.55, 0.7], [8.0, 0.4, 0.55]],
+            wall_flip: [8.0, 0.4, 0.55],
             opens: [1.4, 1.3, 12.0, 7.0],
             draws: [0.65, 2.0],
             brakes: [8.0, 6.0],
             reach: [[0.2, 0.25], [0.2, 0.35]],
-            before: [0.4, 0.8],
+            reach_hard: [9.0, 8.0],
+            reach_from: [0.4, 0.8],
             early: 0.49,
             level: [4.0, 2.5],
             tuck: [0.35, 0.8, 4.0],
             tucked: [0.58, 1.05, 0.35],
             lead: 0.45,
             together: [12.0, 90.0],
-            arms: [0.9, 3.2, 16.0],
+            arms: [0.9, 3.2],
+            arms_go: 16.0,
             caught: [0.5, 60.0, 10.0, 30.0],
             saved: [0.4, 0.6, 0.9],
             slide: [6.0, 6.0, 40.0, 0.7],
             switch: true,
-            sketchy: [0.45, 0.45, 2.5, 4.4],
+            sketchy: [0.45, 0.45, 2.5],
+            whirls: 4.4,
             settled: [0.2, 1.0],
             mute: 0.35,
             nothing: 2.1,
@@ -1327,7 +1336,7 @@ impl Tricks {
             } else {
                 0.0
             };
-            if left < lerp(t.before[0], t.before[1], open) && air.time > t.before[0] {
+            if left < lerp(t.reach_from[0], t.reach_from[1], open) && air.time > t.reach_from[0] {
                 // On a slope they stand square to it when they are round.
                 let angle = if i == 1 { angle - slope * open } else { angle };
                 let ends = angle + rate * left;
@@ -1343,12 +1352,12 @@ impl Tricks {
                     if !(i == 1 && aim == 0.0) {
                         good = 1.0 - smoothstep(0.8, 1.3, fabs(miss));
                     }
-                    (t.tidy[i][0], alone - most * libm::tanh(miss / most))
+                    (t.reach_hard[i], alone - most * libm::tanh(miss / most))
                 } else {
                     let aim = libm::round(ends / step) * step;
                     let [most, full, none] = match air.wall {
                         Some(wall) if i == 0 => wall.tidy,
-                        _ => t.tidy[i],
+                        _ => t.wall_flip,
                     };
                     good = 1.0 - smoothstep(full, none, fabs(ends - aim));
                     (most, aim)
@@ -1397,7 +1406,7 @@ impl Tricks {
         }
         self.tuck += clamp(tuck - self.tuck, -t.tuck[2] * dt, t.tuck[2] * dt);
         let now = self.arms.unwrap_or(CHEST);
-        self.arms = Some(now + clamp(arms - now, -t.arms[2] * dt, t.arms[2] * dt));
+        self.arms = Some(now + clamp(arms - now, -t.arms_go * dt, t.arms_go * dt));
 
         let free = whole.free();
         let upright = clamp(-t.level[0] * tipped, -t.level[1], t.level[1]);
@@ -1437,7 +1446,7 @@ impl Tricks {
         let wall = self.on && self.began != 0.0;
         if self.on {
             (trick, way) = (self.named(t), self.rate[0].signum());
-            rough = fabs(self.rate[0]) > t.sketchy[3];
+            rough = fabs(self.rate[0]) > t.whirls;
             self.settling = 0.15;
         }
         self.on = false;

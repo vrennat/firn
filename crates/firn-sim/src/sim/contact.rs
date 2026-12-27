@@ -85,6 +85,7 @@ impl Rider<'_> {
 #[derive(Default)]
 pub(super) struct Response {
     pub fall: bool,
+    pub trunk: Option<Obstacle>,
     push: DVec3,
     drag: f64,
     twist: f64,
@@ -196,6 +197,9 @@ pub(super) fn collide(
             let axis = o.axis();
             if let Some(hit) = rider.touch(axis, o.radius, Some(o.kind)) {
                 response.solid(hit, v, tuning.bump, p, rock);
+                if !rock && o.is_whole() && speed > 2.8 {
+                    response.trunk = Some(*o);
+                }
                 return;
             }
         }

@@ -27,6 +27,21 @@ impl Strap {
         };
     }
 
+    /// Leave the basket in its print through the push. The grip can
+    /// slide a few centimetres in the glove, just as in an edge change.
+    pub fn brace(
+        &self,
+        grip: DVec3,
+        length: f64,
+        ground: &dyn Fn(f64, f64) -> f64,
+        load: f64,
+    ) -> (DVec3, f64) {
+        let tip = self.tip.with_y(ground(self.tip.x, self.tip.z));
+        let to_tip = tip - grip;
+        let slide = (to_tip.length() - length).clamp(-0.045, 0.035);
+        (to_tip.normalize_or(DVec3::NEG_Y), slide * load)
+    }
+
     /// Lets it swing for `dt` seconds while the hand goes to `hand`. Returns the way
     /// from the hand to the tip.
     pub fn swing(
@@ -86,6 +101,16 @@ impl Strap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_basket_holds_when_a_braced_glove_moves_up_the_handle() {
+        let mut strap = Strap::default();
+        let axis = DVec3::new(0., -0.6, -0.8);
+        strap.hold(-axis * 1.2, axis, 1.2, DVec3::ZERO);
+        let hand = -axis * 1.23;
+        let (dir, slide) = strap.brace(hand, 1.2, &|_, _| 0., 1.);
+        assert!((hand + dir * (1.2 + slide)).length() < 1e-8);
+    }
 
     #[test]
     fn a_pole_comes_to_lie_on_the_snow() {

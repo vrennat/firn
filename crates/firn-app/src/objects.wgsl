@@ -5,7 +5,6 @@
 @group(2) @binding(4) var foliageAlbedo: texture_2d_array<f32>;
 @group(2) @binding(5) var foliageDetail: texture_2d_array<f32>;
 @group(2) @binding(6) var pbrSampler: sampler;
-@group(2) @binding(7) var foliageSampler: sampler;
 
 // One plant that the skier touches or touched, from `branches.rs`.
 struct Bent {
@@ -13,13 +12,21 @@ struct Bent {
     at: vec4f,
     // From the trunk to the skier; angle of the branches there, rad; way round, 1 or -1.
     turn: vec4f,
-    // Where to a small plant bends, how far, rad, and how bare of snow it is.
+    // Where a small plant bends and how far, rad.
     lean: vec4f,
 }
-@group(2) @binding(8) var<uniform> brushed: array<Bent, 32>;
+@group(2) @binding(7) var<uniform> brushed: array<Bent, 32>;
 // Up to the first size, m, a plant bends over as a whole. From the second on only
 // its branches move.
 const SMALL = vec2f(2.5, 4.5);
+// Height of the middle of the picture of a far tree and half its size, for a tree 1 high,
+// as in `impostors.rs`.
+const FAR_MIDDLE = .46;
+const FAR_HALF = vec2f(.34, .58);
+// Of the three pictures around a view, one that counts for less than this is left out, so
+// that many trees need only two. The more is left out, the faster the rest has to change
+// over as the skier passes, and from .25 on some of that could be seen.
+const FAR_LEAST = .12;
 
 const MAT_PLAIN = 0u;
 const MAT_BARK = 1u;
@@ -39,13 +46,62 @@ struct Object {
     @location(1) n: vec3f,
     @location(2) color: vec3f,
     @location(3) @interpolate(perspective, centroid) surface: vec4f,
-    @location(4) fade: vec2f,
-    @location(5) uv: vec2f,
-    @location(6) @interpolate(flat) bill: vec3f,
-    @location(7) pbrUv: vec2f,
-    // x: baked vertex AO (0..1), y: extra (roughness override or foliage card layer),
-    // z: prop material id, w: foot height for contact collars
-    @location(8) props: vec4f,
+    // Height above the foot and size, m.
+    @location(4) uv: vec2f,
+    @location(5) pbrUv: vec2f,
+    // Baked light, roughness or kind of needles, material.
+    @location(6) props: vec3f,
+    // Whether it covers the background.
+    @location(7) @interpolate(flat) covers: f32,
+}
+
+// The same for the passes that only want the depth. Every number that goes from the corners
+// to the pixels costs time, whether it is used or not.
+struct Cut {
+    @invariant @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+    // First and last share of the samples.
+    @location(1) @interpolate(flat) fade: vec2f,
+    // Kind of needles, or below 0 for all that has no gaps.
+    @location(2) @interpolate(flat) kind: f32,
+}
+
+// A far tree.
+struct Far {
+    @invariant @builtin(position) pos: vec4f,
+    @location(0) p: vec3f,
+    // How far across, and how far up in each of three pictures.
+    @location(1) at: vec4f,
+    // How much each picture counts, and how blurred they are.
+    @location(2) @interpolate(flat) share: vec4f,
+    @location(3) @interpolate(flat) fade: vec2f,
+    // Of the first picture and of the corner across from it.
+    @location(4) @interpolate(flat) layers: vec2i,
+    // How the tree is turned, and how much of its snow has fallen.
+    @location(5) @interpolate(flat) turn: vec3f,
+}
+
+// Whether a shadow map is drawn. Those have no perspective.
+fn forSun() -> bool {return frame.vp[3][3] > .5;}
+
+// How many pixels a metre at `p` takes up.
+fn pixelsPerMetre(p: vec3f) -> f32 {
+    let up = length(vec3f(frame.vp[0].y, frame.vp[1].y, frame.vp[2].y));
+    return up * select(.5 * frame.viewport.y / max(length(p), 1.), 768., forSun());
+}
+
+// Which of the smaller copies of a picture to take if each pixel covers so many of its
+// points. Always the next larger one: sampled between points it is as smooth, and sharper.
+fn blurOf(points: f32, most: f32) -> f32 {
+    return clamp(floor(log2(max(points, 1.))), 0., most);
+}
+
+// How much a tree is foreshortened in the picture in a corner of the grid, see `from` in
+// `impostors.rs`: 1 on the horizon and less from above.
+fn upright(corner: vec2f) -> f32 {
+    let at = corner / 3.5 - 1.;
+    let flat = .5 * vec2f(at.x + at.y, at.x - at.y);
+    return length(flat) / length(vec3f(flat, 1. - abs(flat.x) - abs(flat.y)));
 }
 
 // Rise per metre east and south, packed into one number. 0 is level.
@@ -54,159 +110,255 @@ fn slopeOf(packed: f32) -> vec2f {
     return select(vec2f(0.), (vec2f(east, packed - east * 2048.) - 1024.) / 256., packed > 0.);
 }
 
-@vertex fn prop(
+struct Corner {
     @location(0) pos: vec3f,
     @location(1) n: vec3f,
     @location(2) color: vec4f,
-    @location(6) vertUv: vec2f,
-    @location(7) vertMeta: vec4f,
+    @location(6) uv: vec2f,
+    // Baked light, how loose it is, material, and roughness or kind of needles.
+    @location(7) props: vec4f,
+}
+struct Copy {
     @location(3) origin: vec4f,
     @location(4) axis: vec4f,
     @location(5) atlas: vec4f,
-) -> Object {
+}
+struct Placed {
+    p: vec3f,
+    n: vec3f,
+    // Height above the foot.
+    high: f32,
+    // How much of the snow on it has fallen.
+    bare: f32,
+}
+
+// Where a corner of a mesh is, with wind, skiers and the slope that it stands on.
+fn placed(corner: Corner, copy: Copy) -> Placed {
+    let pos = corner.pos;
+    let n = corner.n;
+    let origin = copy.origin;
+    let axis = copy.axis;
+    let atlas = copy.atlas;
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
     var localPos = pos;
     let windVec = frame.look.yz;
     let windSpeed = length(windVec);
+    let blows = gust(origin.xz);
     // Pennant cloth flutter on bamboo lip/cliff markers (`0 < atlas.y < 0.6`).
     if atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
         let rate = 7.5 + windSpeed * .65;
         let wave = sin(frame.eye.w * rate - pos.x * 8.2 + atlas.w)
             + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
-        localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed, 18.));
+        localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed * blows, 24.));
     }
-    let isImpostor = atlas.x >= 0.;
-    var p: vec3f;
-    var normalOut: vec3f;
-    var uv: vec2f;
-    var shedAmt = 0.;
-
-    if isImpostor {
-        // 8x8 hemispherical octahedral impostor billboard facing camera from tree center.
-        let center = origin.xyz + vec3f(0., .48 * origin.w, 0.);
-        let toCam = normalize(vec3f(-center.x, max(-center.y, 0.), -center.z));
-        let upRef = select(vec3f(0., 1., 0.), vec3f(0., 0., 1.), toCam.y > .995);
-        let right = normalize(cross(upRef, toCam));
-        let up = normalize(cross(toCam, right));
-        let rad = .62 * origin.w;
-        p = center + (right * pos.x + up * pos.y) * rad;
-        normalOut = toCam;
-        uv = vertUv;
-    } else {
-        var xz = rot * localPos.xz;
-        let blows = gust(origin.xz);
-        let bend = .75 + .14 * min(windSpeed * blows, 24.);
-        let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + atlas.w + pos.y)
-            + .35 * sin(frame.eye.w * 3.1 + atlas.w * 1.9 + pos.y * 2.1);
-        let h2 = max(0., pos.y) * max(0., pos.y);
-        let flex = vertMeta.y;
-        // A branch has the length it has. Wind and skiers turn it about the trunk, most of
-        // that near the root, so that no part of it is pulled away from the rest.
-        let lever = length(xz);
-        var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + atlas.w * 2.3 + pos.x * 7. + pos.z * 5.)
-            * .0032 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
-        var over = vec3f(0.);
-        let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);
-        // Poles are as high as a skier, and plants on a slope lie along it: see `springy` in objects.rs.
-        let springs = atlas.x < -1.;
-        let whippy = select(1., -1. - atlas.x, springs);
-        if (atlas.y > 0. || springs) && (flex > .001 || small > 0.) {
-            for (var i = 0u; i < 32u; i++) {
-                let b = brushed[i];
-                if b.at.w <= 0. { break; }
-                if distance(origin.xz, b.at.xz) > .85 { continue; }
-                // Branches at the skier and ahead go along, those behind are free again.
-                let around = b.turn.w * atan2(b.turn.x * xz.y - b.turn.y * xz.x, dot(b.turn.xy, xz) + 1e-6);
-                let here = smoothstep(-.7, -.05, around) * (1. - smoothstep(.15, 1.5, around));
-                let level = 1. - smoothstep(.8, 1.8, abs(origin.y + localPos.y * origin.w - b.at.y));
-                yaw += b.turn.z * here * level * smoothstep(0., .35, flex) * (1. - small);
-                over = vec3f(b.lean.xy, b.lean.z * small);
-                shedAmt = max(shedAmt, b.lean.w * smoothstep(.15, .65, flex));
+    var bareAmount = max(atlas.z, 0.);
+    var xz = rot * localPos.xz;
+    let bend = .75 + .14 * min(windSpeed * blows, 24.);
+    let phase = select(atlas.w, axis.x * 3.1 + axis.y * 5.4, atlas.y == 1.);
+    let osc = sin(frame.eye.w * (1.52 + .06 * min(windSpeed, 15.)) + phase + pos.y)
+        + .35 * sin(frame.eye.w * 3.1 + phase * 1.9 + pos.y * 2.1);
+    let h2 = max(0., pos.y) * max(0., pos.y);
+    var flex = corner.props.y;
+    var normal = n;
+    if flex > 1. {
+        let hinge = u32(flex);
+        flex = f32(hinge & 31u) / 31.;
+        // The full load already hangs low in the mesh.
+        if atlas.z > 0. {
+            let radial = normalize(vec2f(f32(hinge >> 18u), f32((hinge >> 12u) & 63u)) - 31.5);
+            let root = f32((hinge >> 5u) & 127u) / 127.;
+            let dir = rot * radial;
+            if atlas.z >= 2. {
+                // Six nibbles per word, from the bottom up. A bare tip
+                // can overshoot its resting angle as it springs back.
+                let band = u32(root > .34) + u32(root > .61);
+                let part = band * 4u + u32(dir.x < 0.) + 2u*u32(dir.y < 0.);
+                let bits = select(bitcast<u32>(atlas.z), u32(atlas.w), part >= 6u);
+                bareAmount = .1 * f32((bits >> (4u*(part%6u))) & 15u);
             }
+            // The snow cap filled the width between sprays of needles.
+            // Leave the narrower woody rib when it falls, keeping the
+            // length along the bough and the spread of the needles.
+            if u32(corner.props.z) != MAT_FOLIAGE {
+                xz -= (xz - dir*dot(xz,dir)) * (.76*saturate(bareAmount));
+            }
+            let angle = bareAmount*.15;
+            let c = cos(angle);
+            let s = sin(angle);
+            let v = vec2f(dot(xz, dir), localPos.y - root);
+            xz += dir * ((c-1.)*v.x - s*v.y);
+            localPos.y = root + s*v.x + c*v.y;
+            let side = dot(n.xz, radial);
+            let flat = n.xz + radial*((c-1.)*side - s*n.y);
+            normal = vec3f(flat.x,s*side+c*n.y,flat.y);
         }
-        let turned = mat2x2f(cos(yaw), sin(yaw), -sin(yaw), cos(yaw));
-        xz = turned * xz;
-        let flat = turned * (rot * n.xz);
-        normalOut = vec3f(flat.x, n.y, flat.y);
-        let sway = osc * .0045 * bend * h2 * atlas.y;
-        let windLean = windVec * (blows * blows * .00055 * h2 * max(atlas.y, 0.));
-        var stands = vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y);
-        // A small plant goes over like a fishing rod: along an arc as long as it is high.
-        let arc = over.z * whippy * max(localPos.y, 0.);
-        if abs(arc) > 1e-4 {
-            let side = dot(over.xy, stands.xz);
-            let to = stands.y * (1. - cos(arc)) / arc + side * cos(arc);
-            stands = vec3f(stands.x + over.x * (to - side), stands.y * sin(arc) / arc - side * sin(arc), stands.z + over.y * (to - side));
-            let into = dot(over.xy, normalOut.xz);
-            let tipped = into * cos(arc) + normalOut.y * sin(arc) - into;
-            normalOut = vec3f(normalOut.x + over.x * tipped, normalOut.y * cos(arc) - into * sin(arc), normalOut.z + over.y * tipped);
-        }
-        p = origin.xyz + stands * origin.w;
-        // What stands on a slope goes on below its foot as far as the snow falls away.
-        if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
-        // What lies there follows it. Only it has a slope and does not sway.
-        if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
-        // A cable is never thinner than a pixel.
-        if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
-        uv = vec2f(localPos.y * origin.w, origin.w);
+    } else if atlas.z >= 2. && corner.color.w == 1. {
+        // The cap on the leader shares the top four sectors.
+        let top = vec4u(u32(atlas.w)) >> vec4u(8,12,16,20);
+        bareAmount = dot(min(vec4f(top & vec4u(15)), vec4f(10.)), vec4f(.025));
     }
-    let bare = saturate(max(max(atlas.z, 0.), shedAmt)) * step(.85, color.w);
+    // A branch has the length it has. Wind and skiers turn it about the trunk, most of
+    // that near the root, so that no part of it is pulled away from the rest.
+    let lever = length(xz);
+    var yaw = sin(frame.eye.w * (4.1 + .15 * min(windSpeed, 16.)) + phase * 2.3 + pos.x * 7. + pos.z * 5.)
+        * .0052 * bend * flex * max(atlas.y, 0.) / max(lever, .12);
+    var over = vec3f(0.);
+    let small = 1. - smoothstep(SMALL.x, SMALL.y, origin.w);
+    // Poles are as high as a skier, and plants on a slope lie along it: see `springy` in objects.rs.
+    let springs = atlas.x < -1.;
+    let whippy = select(1., -1. - atlas.x, springs);
+    if (atlas.y > 0. || springs) && (flex > .001 || small > 0.) {
+        for (var i = 0u; i < 32u; i++) {
+            let b = brushed[i];
+            if b.at.w <= 0. { break; }
+            if distance(origin.xz, b.at.xz) > .85 { continue; }
+            // Branches at the skier and ahead go along, those behind are free again.
+            let around = b.turn.w * atan2(b.turn.x * xz.y - b.turn.y * xz.x, dot(b.turn.xy, xz) + 1e-6);
+            let here = smoothstep(-.7, -.05, around) * (1. - smoothstep(.15, 1.5, around));
+            let level = 1. - smoothstep(.8, 1.8, abs(origin.y + localPos.y * origin.w - b.at.y));
+            yaw += b.turn.z * here * level * smoothstep(0., .35, flex) * (1. - small);
+            over = vec3f(b.lean.xy, b.lean.z * small);
+        }
+    }
+    let turned = mat2x2f(cos(yaw), sin(yaw), -sin(yaw), cos(yaw));
+    xz = turned * xz;
+    let flat = turned * (rot * normal.xz);
+    var normalOut = vec3f(flat.x, normal.y, flat.y);
+    let sway = osc * .0045 * bend * h2 * atlas.y;
+    let windLean = windVec * (blows * blows * .0013 * h2 * max(atlas.y, 0.));
+    var stands = vec3f(xz.x + sway + windLean.x, localPos.y, xz.y + .32 * sway + windLean.y);
+    // A small plant goes over like a fishing rod: along an arc as long as it is high.
+    let arc = over.z * whippy * max(localPos.y, 0.);
+    if abs(arc) > 1e-4 {
+        let side = dot(over.xy, stands.xz);
+        let to = stands.y * (1. - cos(arc)) / arc + side * cos(arc);
+        stands = vec3f(stands.x + over.x * (to - side), stands.y * sin(arc) / arc - side * sin(arc), stands.z + over.y * (to - side));
+        let into = dot(over.xy, normalOut.xz);
+        let tipped = into * cos(arc) + normalOut.y * sin(arc) - into;
+        normalOut = vec3f(normalOut.x + over.x * tipped, normalOut.y * cos(arc) - into * sin(arc), normalOut.z + over.y * tipped);
+    }
+    var p = origin.xyz + stands * origin.w;
+    // What stands on a slope goes on below its foot as far as the snow falls away.
+    if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
+    // What lies there follows it. Only it has a slope and does not sway.
+    if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
+    // A cable is never thinner than a pixel.
+    if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
+    return Placed(p, normalOut, localPos.y * origin.w, bareAmount);
+}
+
+@vertex fn propCut(corner: Corner, copy: Copy) -> Cut {
+    let kind = select(-1., corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
+    return Cut(onScreen(placed(corner, copy).p), corner.uv, copy.axis.zw, kind);
+}
+
+@vertex fn prop(corner: Corner, copy: Copy) -> Object {
+    let at = placed(corner, copy);
+    let color = corner.color;
+    let bare = saturate(at.bare) * step(.85, color.w);
     let tint = mix(color.rgb, vec3f(.012, .074, .056), bare);
     // From 2 up it is not snow that lies on it but how much it shines.
     let metal = color.w >= 2.;
     let snow = select(max(color.w, 0.) * (1. - bare), 0., metal);
     let shine = select(.065, color.w - 2., metal);
     return Object(
-        onScreen(p),
-        p,
-        normalOut,
+        onScreen(at.p),
+        at.p,
+        at.n,
         tint,
-        vec4f(shine, saturate(max(max(atlas.z, 0.), shedAmt)), snow, max(-color.w, 0.)),
-        axis.zw,
-        uv,
-        vec3f(axis.xy, atlas.x),
-        vertUv,
-        vec4f(vertMeta.x, vertMeta.w, vertMeta.z, localPos.y * origin.w),
+        vec4f(shine, saturate(at.bare), snow, max(-color.w, 0.)),
+        vec2f(at.high, copy.origin.w),
+        corner.uv,
+        corner.props.xwz,
+        step(-1.5, copy.atlas.x),
     );
 }
 
-fn atlasSample(t: Object) -> vec4f {
-    if t.bill.z < 0. {
-        return vec4f(0.);
-    }
-    let texel = textureSampleLevel(trees, treeSampler, clamp(t.uv, vec2f(0.), vec2f(1.)), i32(t.bill.z), 0.);
-    if texel.w < .25 {
-        discard;
-    }
-    return texel;
+@vertex fn far(@location(0) pos: vec3f, @location(6) uv: vec2f, copy: Copy) -> Far {
+    let origin = copy.origin;
+    let axis = copy.axis;
+    // Turned to the camera, or to the sun for a shadow as wide as the tree.
+    let middle = origin.xyz + vec3f(0., FAR_MIDDLE * origin.w, 0.);
+    let toward = normalize(select(-middle, frame.sun.xyz, forSun()));
+    let dir = normalize(vec3f(toward.x, max(toward.y, 0.), toward.z));
+    let right = normalize(vec3f(dir.z + 1e-5, 0., -dir.x));
+    let up = cross(dir, right);
+    let half = pos.xy * FAR_HALF * origin.w;
+    let p = middle + right * half.x + up * half.y;
+
+    // Where that is on the grid of pictures, and the three corners around it.
+    let seen = vec3f(dot(dir.xz, axis.xy), dir.y, dot(dir.xz, vec2f(-axis.y, axis.x)));
+    let flat = seen.xz / (abs(seen.x) + seen.y + abs(seen.z));
+    let at = saturate(.5 * vec2f(flat.x + flat.y, flat.x - flat.y) + .5) * 7.;
+    let base = min(floor(at), vec2f(6.));
+    let f = at - base;
+    let beyond = f.x + f.y > 1.;
+    let across = base + select(0., 1., beyond);
+    var w = vec3f(abs(1. - f.x - f.y), select(f, 1. - f.yx, beyond));
+    let most = max(w.x, max(w.y, w.z));
+    w = select(max(w - FAR_LEAST, vec3f(0.)), step(vec3f(most), w), forSun());
+
+    // Each was taken from a little higher or lower. Stretched to the same height they
+    // have the tip and the foot in the same place.
+    let tall = vec3f(upright(across), upright(base + vec2f(1., 0.)), upright(base + vec2f(0., 1.)));
+    let rows = .5 + (uv.y - .5) * clamp(tall / max(up.y, .35), vec3f(.72), vec3f(1.38));
+    let blur = blurOf(128. / (2. * FAR_HALF.y * origin.w * pixelsPerMetre(middle)), 4.);
+    let first = i32(64. * copy.atlas.x + 8. * base.y + base.x);
+    return Far(
+        onScreen(p),
+        p,
+        vec4f(uv.x, rows),
+        vec4f(w / (w.x + w.y + w.z), blur),
+        axis.zw,
+        vec2i(first, first + select(0, 9, beyond)),
+        vec3f(axis.xy, saturate(copy.atlas.z)),
+    );
 }
 
-// Adjacent LODs own disjoint subsets of the four samples, jittered with blue-noise
-// IGN across the transition band for silky-smooth LOD crossfades with zero banding.
-fn coverage(t: Object) -> u32 {
-    let prefix = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
-    let jit = (ign(floor(t.pos.xy)) - .5) * .22;
-    let bounds = vec2u(round(saturate(t.fade + select(jit, 0., t.fade.y >= .999 && t.fade.x <= .001)) * 4.));
-    return prefix[bounds.y] ^ prefix[bounds.x];
-}
-
-// Whether a needle or twig is here. `mask` and `painted` have to agree to the pixel:
-// what is only in the depth hides the snow behind it and leaves a black hole.
-fn foliageThere(uv: vec2f, layer: i32) -> bool {
-    let at = clamp(uv, vec2f(0.), vec2f(1.));
-    return textureSampleLevel(foliageAlbedo, foliageSampler, at, layer, 0.).w >= .38;
-}
-
-@fragment fn mask(t: Object) -> @builtin(sample_mask) u32 {
-    _ = atlasSample(t);
-    let matId = u32(t.props.z + .5);
-    if matId == MAT_FOLIAGE {
-        let layer = i32(clamp(round(t.props.y), 0., 3.));
-        if !foliageThere(t.pbrUv, layer) {
-            discard;
+// A far tree out of the pictures nearest to the view: colour and cover, or with `part` .5
+// what is in their right half. See `Point` in `impostors.rs`.
+fn farTree(t: Far, part: f32) -> vec4f {
+    let across = .5 * clamp(t.at.x, .01, .99) + part;
+    let layers = vec3i(t.layers.y, t.layers.x + vec2i(1, 8));
+    var sum = vec4f(0.);
+    for (var i = 0; i < 3; i++) {
+        if t.share[i] > 0. {
+            sum += t.share[i] * textureSampleLevel(trees, treeSampler, vec2f(across, t.at[i + 1]), layers[i], t.share.w);
         }
     }
-    return coverage(t);
+    return sum;
+}
+
+// Which of the four samples of a pixel are drawn. Two versions that change over share them
+// out between them, and noise hides the steps from one sample to the next.
+fn coverage(fade: vec2f, pixel: vec4f) -> u32 {
+    if fade.x <= .001 && fade.y >= .999 {
+        return 15u;
+    }
+    let prefix = array<u32, 5>(0u, 4u, 5u, 13u, 15u);
+    let steps = vec2u(floor(fade * 4. + ign(floor(pixel.xy))));
+    return prefix[min(steps.y, 4u)] ^ prefix[min(steps.x, 4u)];
+}
+
+// How blurred a spray of needles is at a pixel that is so large on it. By the area, so that
+// a spray seen edge on is neither lost nor a bar.
+fn needleBlur(dx: vec2f, dy: vec2f) -> f32 {
+    return blurOf(256. * sqrt(abs(determinant(mat2x2f(dx, dy)))), 5.);
+}
+
+@fragment fn mask(t: Cut) -> @builtin(sample_mask) u32 {
+    let blur = needleBlur(dpdx(t.uv), dpdy(t.uv));
+    if t.kind >= 0. && textureSampleLevel(foliageAlbedo, treeSampler, t.uv, i32(t.kind), blur).w < .38 {
+        discard;
+    }
+    return coverage(t.fade, t.pos);
+}
+
+@fragment fn maskFar(t: Far) -> @builtin(sample_mask) u32 {
+    if farTree(t, 0.).w < .38 {
+        discard;
+    }
+    return coverage(t.fade, t.pos);
 }
 
 // GGX microfacet specular (NDF * Vis * Fresnel).
@@ -257,13 +409,84 @@ fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32) -> vec3f 
     return select(room, vec3f(.10, .055, .03) * (1. + .2 * litStrength), mullion > .5);
 }
 
-struct Paint {
-    @location(0) color: vec4f,
-    @builtin(sample_mask) samples: u32
+struct Surface {
+    p: vec3f,
+    n: vec3f,
+    color: vec3f,
+    rough: f32,
+    metal: f32,
+    // How much light reaches it.
+    open: f32,
+    // How much snow lies on it.
+    snow: f32,
+    // Light of its own.
+    glow: f32,
+    // How much light shines through, and the light in blue ice.
+    through: f32,
+    ice: vec3f,
+    // The room behind a window.
+    room: vec3f,
+    window: bool,
 }
 
-@fragment fn painted(t: Object) -> Paint {
-    let texel = atlasSample(t);
+fn lit(s: Surface) -> vec3f {
+    let n = s.n;
+    let v = normalize(-s.p);
+    let dist = length(s.p);
+    let sun = frame.sun.xyz;
+    let light = sunlight(s.p, n);
+    let svf = terrainSky(s.p);
+    let dye = mix(s.color, vec3f(.94, .98, 1.), s.snow);
+    let effRough = mix(s.rough, .56, s.snow);
+    let effMetal = s.metal * (1. - s.snow);
+
+    let ndv = max(dot(n, v), .02);
+    let ndl = saturate(dot(n, sun));
+    let wrapDiff = saturate(dot(n, sun) * .80 + .24);
+    let h = normalize(sun + v);
+    let ndh = saturate(dot(n, h));
+    let vdh = saturate(dot(v, h));
+
+    let f0 = mix(vec3f(.04), dye, effMetal);
+    let specDirect = ggxSpec(ndv, max(ndl, .001), ndh, vdh, effRough, f0) * ndl;
+    let r = reflect(-v, n);
+    let envSpec = envReflect(r, effRough);
+    let envDiff = envDiffuse(n);
+    let fresnelIbl = f0 + (max(vec3f(1. - effRough), f0) - f0) * pow(1. - ndv, 5.);
+
+    let ambBase = mix(vec3f(.235, .293, .46), frame.ambient.rgb, max(frame.sun.w, frame.head.w));
+    let amb = mix(ambBase, envDiff * .72 + ambBase * .35, .58) * svf * s.open;
+    let lamps = warmLamps(s.p, n, 1. - effRough);
+
+    var col: vec3f;
+    if s.window {
+        // Glass reflects the alpine environment while revealing the 3D parallax interior room.
+        let glassF = .05 + .95 * pow(1. - ndv, 4.);
+        let sunGlint = ggxSpec(ndv, max(ndl, .001), ndh, vdh, .06, vec3f(.06)) * ndl * light;
+        col = s.room * (1. - glassF * .45)
+            + (envSpec * svf * .85 + frame.direct.rgb * sunGlint) * glassF;
+    } else {
+        let kd = (1. - fresnelIbl) * (1. - effMetal);
+        let directDiff = frame.direct.rgb * 1.15 * wrapDiff * light;
+        // Backlit subsurface scattering for foliage cards & thin snow rims.
+        let backSun = pow(saturate(dot(v, -sun)), 2.8);
+        let foliageGlow = vec3f(.12, .28, .08) * s.through * (frame.direct.rgb * (.18 + .82 * light) * backSun + amb * .45);
+        let refractGlow = s.ice * (1. - s.snow) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
+        col = dye * kd * (amb + directDiff + lamps + s.glow)
+            + frame.direct.rgb * light * min(specDirect, vec3f(5.))
+            + envSpec * fresnelIbl * svf * s.open * mix(.55, 1.15, effMetal)
+            + foliageGlow
+            + refractGlow;
+    }
+
+    // The same haze as on the ground behind it.
+    var hazed = air(s.p, col);
+    if dist > 180. { hazed = mix(hazed, farAir(s.p, col), smoothstep(180., 510., dist)); }
+    return hazed;
+}
+
+// Only what `mask` has left in the depth comes here, so nothing has to be cut out again.
+@fragment fn painted(t: Object) -> @location(0) vec4f {
     var n = normalize(t.n);
     var pigment = t.color;
     let dist = length(t.p);
@@ -308,30 +531,11 @@ struct Paint {
     let tanX = normalize(cross(upRef, n));
     let tanY = cross(n, tanX);
 
-    if t.bill.z >= 0. {
-        let local = texel.xyz * 2. - 1.;
-        let crownAo = clamp(length(local), .48, 1.04);
-        let xz = mat2x2f(t.bill.xy, vec2f(-t.bill.y, t.bill.x)) * local.xz;
-        n = normalize(vec3f(xz.x, local.y, xz.y));
-        if texel.w > .8 {
-            pigment = mix(vec3f(.87, .95, 1.), vec3f(.012, .074, .056), t.surface.y);
-            rough = .62;
-        } else if texel.w < .35 {
-            pigment = vec3f(.13, .06, .045);
-            rough = .88;
-        } else {
-            rough = .78;
-            foliageTrans = .28;
-        }
-        baseAo *= crownAo;
-    } else if matId == MAT_FOLIAGE {
-        let layer = i32(clamp(round(t.props.y), 0., 3.));
-        let fUv = clamp(t.pbrUv, vec2f(0.), vec2f(1.));
-        if !foliageThere(t.pbrUv, layer) {
-            discard;
-        }
-        let fa = textureSampleGrad(foliageAlbedo, foliageSampler, fUv, layer, uvDx, uvDy);
-        let fd = textureSampleGrad(foliageDetail, foliageSampler, fUv, layer, uvDx, uvDy);
+    if matId == MAT_FOLIAGE {
+        let layer = i32(round(t.props.y));
+        let blur = needleBlur(uvDx, uvDy);
+        let fa = textureSampleLevel(foliageAlbedo, treeSampler, t.pbrUv, layer, blur);
+        let fd = textureSampleLevel(foliageDetail, treeSampler, t.pbrUv, layer, blur);
         // Two-sided normal flips toward the viewer so thin cards light naturally from both sides.
         if dot(n, v) < 0. {
             n = -n;
@@ -339,7 +543,7 @@ struct Paint {
         let tn = (fd.xy * 2. - 1.) * .55;
         n = normalize(n + tanX * tn.x + tanY * tn.y);
         pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18);
-        cardSnow = fd.z * (1. - t.surface.y) * smoothstep(-.15, .55, n.y);
+        cardSnow = fd.z * smoothstep(-.15, .55, n.y) * (1. - t.surface.y);
         foliageTrans = fd.w * (1. - cardSnow * .7);
         rough = mix(.78, .55, cardSnow);
         metallic = 0.;
@@ -377,9 +581,9 @@ struct Paint {
     }
 
     // Ground-contact snow collar and soft base occlusion where standing props meet the slope.
-    if t.bill.z < 0. && t.surface.w == 0. && !isWindow && matId != MAT_FOLIAGE && t.uv.y > .25 && t.surface.z < .85 {
+    if t.surface.w == 0. && !isWindow && matId != MAT_FOLIAGE && t.uv.y > .25 && t.surface.z < .85 {
         let driftNoise = field(w.xz * 1.7).x - .5;
-        let footH = t.props.w + driftNoise * .14;
+        let footH = t.uv.x + driftNoise * .14;
         // Cabins and chairs hang metres below the point that carries them.
         let stands = smoothstep(-1.1, -.7, footH);
         baseAo *= mix(1., mix(.76, 1., smoothstep(-.05, .55, footH)), stands);
@@ -388,58 +592,23 @@ struct Paint {
         }
     }
 
-    let sun = frame.sun.xyz;
-    let light = sunlight(t.p, n);
-    let svf = terrainSky(t.p);
     let stuck = saturate(max(max(collar, cardSnow), t.surface.z * (.42 + n.y + .4 * noise(w.xz * 22.))));
-    let dye = mix(pigment, vec3f(.94, .98, 1.), stuck);
-    let effRough = mix(rough, .56, stuck);
-    let effMetal = metallic * (1. - stuck);
-
-    let ndv = max(dot(n, v), .02);
-    let ndl = saturate(dot(n, sun));
-    let wrapDiff = saturate(dot(n, sun) * .80 + .24);
-    let h = normalize(sun + v);
-    let ndh = saturate(dot(n, h));
-    let vdh = saturate(dot(v, h));
-
-    let f0 = mix(vec3f(.04), dye, effMetal);
-    let specDirect = ggxSpec(ndv, max(ndl, .001), ndh, vdh, effRough, f0) * ndl;
-    let r = reflect(-v, n);
-    let envSpec = envReflect(r, effRough);
-    let envDiff = envDiffuse(n);
-    let fresnelIbl = f0 + (max(vec3f(1. - effRough), f0) - f0) * pow(1. - ndv, 5.);
-
-    let ambBase = mix(vec3f(.235, .293, .46), frame.ambient.rgb, max(frame.sun.w, frame.head.w));
     // Floodlights are off by day.
     let emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
-    let amb = mix(ambBase, envDiff * .72 + ambBase * .35, .58) * svf * baseAo;
-    let lamps = warmLamps(t.p, n, 1. - effRough);
-
-    var col: vec3f;
-    if isWindow {
-        // Glass reflects the alpine environment while revealing the 3D parallax interior room.
-        let glassF = .05 + .95 * pow(1. - ndv, 4.);
-        let sunGlint = ggxSpec(ndv, max(ndl, .001), ndh, vdh, .06, vec3f(.06)) * ndl * light;
-        col = windowCol * (1. - glassF * .45)
-            + (envSpec * svf * .85 + frame.direct.rgb * sunGlint) * glassF;
-    } else {
-        let kd = (1. - fresnelIbl) * (1. - effMetal);
-        let directDiff = frame.direct.rgb * 1.15 * wrapDiff * light;
-        // Backlit subsurface scattering for foliage cards & thin snow rims.
-        let backSun = pow(saturate(dot(v, -sun)), 2.8);
-        let foliageGlow = vec3f(.12, .28, .08) * foliageTrans * (frame.direct.rgb * (.18 + .82 * light) * backSun + amb * .45);
-        let refractGlow = iceGlow * (1. - stuck) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
-        col = dye * kd * (amb + directDiff + lamps + emission)
-            + frame.direct.rgb * light * min(specDirect, vec3f(5.))
-            + envSpec * fresnelIbl * svf * baseAo * mix(.55, 1.15, effMetal)
-            + foliageGlow
-            + refractGlow;
-    }
-
     // Spare resolved alpha carries background coverage through MSAA.
-    // The same haze as on the ground behind it.
-    var hazed = air(t.p, col);
-    if dist > 180. { hazed = mix(hazed, farAir(t.p, col), smoothstep(180., 510., dist)); }
-    return Paint(vec4f(hazed, step(-1.5, t.bill.z)), coverage(t));
+    return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow)), t.covers);
+}
+
+@fragment fn paintedFar(t: Far) -> @location(0) vec4f {
+    let seen = farTree(t, 0.);
+    let share = 1. / max(seen.w, .01);
+    let more = farTree(t, .5) * share;
+    let local = more.xyz * 2. - 1.;
+    let xz = mat2x2f(t.turn.xy, vec2f(-t.turn.y, t.turn.x)) * local.xz;
+    let n = normalize(vec3f(xz.x, local.y, xz.y));
+    let color = seen.rgb * share * seen.rgb * share;
+    let snow = more.w * (1. - t.turn.z);
+    let open = clamp(length(local), .45, 1.02);
+    let through = .38 * (1. - snow * .85);
+    return vec4f(lit(Surface(t.p, n, color, .78, 0., open, snow, 0., through, vec3f(0.), vec3f(0.), false)), 1.);
 }

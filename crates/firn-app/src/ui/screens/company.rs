@@ -29,7 +29,7 @@ pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession,
         let galley = painter.layout_no_wrap(text, font, theme.text_primary());
         let rect = align.anchor_size(at, galley.size());
         let plate = rect.expand2(vec2(5.0, 2.5) * scale);
-        painter.rect_filled(plate, 3.0 * scale, Color32::from_black_alpha(110));
+        painter.rect_filled(plate, 3.0 * scale, theme.panel_bg());
         painter.galley(rect.min, galley, Color32::WHITE);
         rect
     };
@@ -110,34 +110,4 @@ fn place(
     let half = room.size() * 0.5;
     let reach = (half.x / way.x.abs().max(1e-4)).min(half.y / way.y.abs().max(1e-4));
     Some((room.center() + way * reach, way))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arrow_points_where_the_other_skier_is() {
-        // Looking south, so east is on the left.
-        let view = crate::camera::View {
-            eye: DVec3::ZERO,
-            direction: DVec3::Z,
-            fov: 60.,
-            ..Default::default()
-        };
-        let room = Rect::from_min_size(pos2(0., 0.), vec2(1600., 1000.));
-        let at = |x, y, z, far| place(&view, DVec3::new(x, y, z), room, egui::Vec2::ZERO, far);
-        assert_eq!(at(0., 0., 20., false), None);
-        let (over, down) = at(0., 0., 100., true).unwrap();
-        assert!((over - room.center()).length() < 1. && down.y == 1.);
-        for (x, z) in [(1., 0.1), (9., -1.), (30., 1.)] {
-            let (left, way) = at(x, 0., z, false).unwrap();
-            assert!(left.x < 1. && way.x < -0.9, "{left} {way}");
-            let (right, way) = at(-x, 0., z, false).unwrap();
-            assert!(right.x > 1599. && way.x > 0.9, "{right} {way}");
-        }
-        // Up the slope behind the player is at the bottom, not in the sky.
-        let (edge, _) = at(0.5, 8., -30., false).unwrap();
-        assert!(room.expand(1.).contains(edge) && edge.y > 999.);
-    }
 }

@@ -10,7 +10,7 @@ use crate::{
     mountain::metres,
 };
 use firn_sim::{
-    math::{Pcg32, cos, lerp, sin, smoothstep},
+    math::{Pcg32, cos, hypot, lerp, sin, smoothstep},
     terrain::{Contact, Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DVec2, DVec3};
@@ -201,10 +201,15 @@ impl Model {
                 Ball(0.2, 0.1, -0.48, 0.4),
                 Ball(0.72, 0.05, -0.44, 0.32),
             ],
+            // The tower, the block that leans on it, and the two low ones.
             Self::Serac => &[
-                Ball(-0.2, 0.3, 0., 0.46),
-                Ball(0.25, 0.3, 0., 0.42),
-                Ball(-0.06, 0.71, 0., 0.255),
+                Ball(-0.1, 0.12, 0., 0.34),
+                Ball(-0.1, 0.42, 0., 0.33),
+                Ball(-0.1, 0.68, 0., 0.29),
+                Ball(0.32, 0.12, 0.04, 0.3),
+                Ball(0.26, 0.36, 0.04, 0.27),
+                Ball(-0.42, 0.14, 0.08, 0.25),
+                Ball(0.12, 0.06, 0.36, 0.19),
             ],
             Self::Hut | Self::RimeHut => &[
                 Post(-2.4, -1.1, 1.55, 4.5),
@@ -381,7 +386,7 @@ impl Model {
             return 4.2;
         }
         let far = |s: &Solid| match *s {
-            Solid::Post(x, z, r, _) | Solid::Ball(x, _, z, r) => x.hypot(z) + r,
+            Solid::Post(x, z, r, _) | Solid::Ball(x, _, z, r) => hypot(x, z) + r,
         };
         self.solids().iter().map(far).fold(0., f64::max)
     }
@@ -506,8 +511,6 @@ pub enum Haze {
     Smoke,
     /// White and thick, from warm water or a vent.
     Steam,
-    /// Snow that the wind tears off a crest.
-    Spindrift,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -833,7 +836,7 @@ impl Lines {
         for (x, z) in all {
             for b in posts(z, FAR) {
                 for a in posts(x, FAR) {
-                    let d = (a as f64 * 4. - x).hypot(b as f64 * 4. - z) as f32;
+                    let d = hypot(a as f64 * 4. - x, b as f64 * 4. - z) as f32;
                     let best = &mut lines.off[b * m + a];
                     *best = best.min(d);
                 }
@@ -855,7 +858,7 @@ impl Lines {
                 for b in posts(z, open) {
                     for a in posts(x, open) {
                         lines.clear[b * m + a] |=
-                            (a as f64 * 4. - x).hypot(b as f64 * 4. - z) <= open;
+                            hypot(a as f64 * 4. - x, b as f64 * 4. - z) <= open;
                     }
                 }
             }
@@ -869,7 +872,7 @@ impl Lines {
                     let side = (p * dz - q * dx).abs() - 1.6 * jump.width - 3.;
                     let past = (-44. - run).max(run - 74.).max(0.);
                     let free = &mut lines.free[b * m + a];
-                    let away = smoothstep(0., 16., past.hypot(side.max(0.)));
+                    let away = smoothstep(0., 16., hypot(past, side.max(0.)));
                     *free = free.min(away as f32);
                 }
             }
@@ -1171,7 +1174,7 @@ impl Props {
             }
             let scale = rule.size.0 + (rule.size.1 - rule.size.0) * grow * grow;
             let solid = model == Model::Fir || !model.solids().is_empty();
-            let start = starts.iter().map(|s| (x - s.0).hypot(z - s.1));
+            let start = starts.iter().map(|s| hypot(x - s.0, z - s.1));
             let start = start.fold(f64::MAX, f64::min);
             let at = DVec2::new(x, z);
             if solid {
@@ -1383,7 +1386,7 @@ impl Props {
         for cell in self.cells(x, z, r) {
             for &k in &self.bins[cell] {
                 let t = &self.things[k as usize];
-                if (t.position.x - x).hypot(t.position.z - z) <= r {
+                if hypot(t.position.x - x, t.position.z - z) <= r {
                     visit(t);
                 }
             }

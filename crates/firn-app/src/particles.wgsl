@@ -20,7 +20,7 @@ struct Grid {
 }
 
 const CLOD = 2.;
-const WIND = 4.;
+const SNOWFALL = 5.;
 // Width of the crumb texture on the snow, m.
 const TILE = .62;
 
@@ -79,6 +79,10 @@ fn clearOfSlope(p: vec3f) -> f32 {
 // Sun past trees, rocks, slopes and clouds. Uses mid (64 m) and far (240 m) cascades
 // so spray plumes stay shadowed cleanly without self-shadowing in cascade 0.
 fn openSun(p: vec3f) -> f32 {
+    let veil = veiled();
+    if veil == 1. {
+        return 1.;
+    }
     let open = clearOfSlope(p) * terrainLight(p);
     let step = 1.2 / vec2f(textureDimensions(shadows));
     for (var c = 1; c < 3; c++) {
@@ -93,9 +97,9 @@ fn openSun(p: vec3f) -> f32 {
             let at = uv + step * vec2f(f32(k & 1) - .5, f32(k>>1) - .5) * 1.6;
             light += .25 * textureSampleCompareLevel(shadows, comparison, at, c, q.z + bias);
         }
-        return open * light;
+        return mix(open * light, 1., veil);
     }
-    return open;
+    return mix(open, 1., veil);
 }
 
 fn hidden() -> vec4f {
@@ -193,14 +197,17 @@ fn nothing() -> Soft {
 
 // The same puffs seen from the sun.
 @vertex fn puff_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32) -> Soft {
-    // Half of them, each twice as thick, make the same shadow.
+    // Sample half the puffs. Doubling the optical depth made even the
+    // last thin wisps leave scattered, fully opaque shadow texels.
     var f = puffs[instance];
     if fract(f.info.y * 37.3) < .5 {
         return nothing();
     }
     // Not cut off where the near map ends.
     let q = frame.lights[0] * vec4f(f.p.xyz, 1.);
-    f.info.x *= 2. * smoothstep(.97, .7, max(abs(q.x), abs(q.y)));
+    // The ski trail already shades the snow that has settled onto it.
+    let loft = smoothstep(0., .5, f.p.y - ground(f.p.xz));
+    f.info.x *= (1. - smoothstep(.7, .97, max(abs(q.x), abs(q.y)))) * loft;
     let x = normalize(cross(frame.sun.xyz, vec3f(0., 1., 0.)));
     return body(i, f, x, cross(x, frame.sun.xyz));
 }
@@ -216,7 +223,7 @@ fn depth(t: Soft, thread: f32) -> f32 {
 @fragment fn mask(t: Soft) {
     let thread = textureSample(crumbs, wrap, t.tile).x;
     // Snow in the air lets part of the light through, a thin veil nearly all.
-    if smoothstep(.1, .9, 1. - exp(-.9 * depth(t, thread))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
+    if smoothstep(.28, .9, 1. - exp(-.9 * depth(t, thread))) < .02 + .98 * hash(floor(t.pos.xy) + t.how.y * 97.) {
         discard;
     }
 }
@@ -246,7 +253,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     // In the shade the snow already gets the blue light of the sky. Only
     // brighten sunlit grains and the translucent edges of a plume.
     let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + .25 * thin)
-        + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * daylight();
+        + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * sunshine();
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
@@ -336,29 +343,14 @@ struct Speck {
     var cover = f.info.x;
     var v = f.v.xyz;
     let random = f.info.z;
-    if kind <= WIND {
-        let floorY = ground(p.xz);
-        if kind == WIND {
-            // Ribbons that snake across the slope, thin at their edges.
-            let along = normalize(v.xz + vec2f(.0001, 0.));
-            let w = p.xz + frame.eye.xz;
-            let q = vec2f(dot(w, vec2f(-along.y, along.x)), dot(w, along));
-            let ribbon = noise(vec2f(q.x * .9 + 1.4 * noise(q * .22 - frame.eye.w * .3), q.y * .12 - frame.eye.w * .9));
-            cover *= smoothstep(.48, .78, ribbon);
-            p.y = floorY + .01 + f.p.y * .16 * ribbon;
-            // Follow the slope, or the streaks would cut into it.
-            let ahead = p.xz + along * .4;
-            v.y = (ground(ahead) - floorY) * 2.5 * length(v.xz);
-        } else {
-            let rest = floorY + max(.004, .4 * r);
-            let under = rest - p.y;
-            if under > 0. {
-                // Down on the snow: it stops, and quickly merges into it.
-                p.y = rest;
-                v = vec3f(0.);
-                cover *= 1. - smoothstep(.02, .30, under);
-                r *= 1. - select(0., smoothstep(.05, .45, under), clod);
-            }
+    if kind < SNOWFALL {
+        let rest = ground(p.xz) + max(.004, .4 * r);
+        let under = rest - p.y;
+        if under > 0. {
+            p.y = rest;
+            v = vec3f(0.);
+            cover *= 1. - smoothstep(.02, .30, under);
+            r *= 1. - select(0., smoothstep(.05, .45, under), clod);
         }
     }
     if cover < .03 {
@@ -382,10 +374,7 @@ struct Speck {
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
-    var trail = select(min(speed * .0035, .045), min(speed * .0014, .4 * r), kind == 5.) * f32(!clod);
-    if kind == WIND {
-        trail = min(speed * .005, .09);
-    }
+    let trail = select(min(speed * .0035, .045), min(speed * .0021, .05), kind == SNOWFALL) * f32(!clod);
     let q = QUAD[i];
     let corner = p + (dir.x * right + dir.y * up) * q.x * (r + trail) + (dir.x * up - dir.y * right) * q.y * r;
     // The body of the spray shades the grains in and behind it.
@@ -417,4 +406,375 @@ struct Speck {
         discard;
     }
     return Paint(vec4f(color, 0.), samples);
+}
+
+// Each source feeds a short train of overlapping wisps. A train travels
+// through the gust field. Its phase never depends on the instantaneous gust.
+@group(2) @binding(6) var<storage,read> sources: array<vec4f>;
+
+struct Drift {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) tile: vec2f,
+    @location(2) tint: vec4f,
+}
+
+// The nearest sample alone steps up and down as the snow moves. Continue
+// along its tangent to the wisp, including on the coarse rings.
+fn driftHeight(p: vec2f) -> f32 {
+    let far = max(abs(p.x), abs(p.y));
+    var l = 0;
+    while l < 9 && far > 54. * frame.levels[l].z {l++;}
+    return slopeSample(p,l).x;
+}
+
+fn slopeSample(p: vec2f, l: i32) -> vec3f {
+    let level = frame.levels[l];
+    let texel = (frame.eye.xz + p - .025) / level.z;
+    let cell = round(texel);
+    let base = textureLoad(terrain, vec2i(cell) & vec2i(127), l, 0);
+    return vec3f(base.x + level.w + dot(base.yz, (texel-cell)*level.z),base.yz);
+}
+
+// Three broken ribbons start at different times. Each has four links so
+// its ends can follow the bed and the middle can arc around a boulder.
+@vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
+    let slot = 1u + 3u*(id/12u);
+    let source = sources[slot];
+    let site = sources[slot+1u];
+    let rock = sources[slot+2u];
+    let hip = sources[0];
+    let mean = frame.look.yz;
+    let speed = length(mean);
+    let along = mean / max(.01, speed);
+    let across = vec2f(-along.y,along.x);
+    let strand = f32((id/4u)%3u);
+    let seed = fract(site.y + strand*.38197);
+    let crest = max(0.,site.x);
+    let life = 1.35 + .6*site.y;
+    let age = fract(frame.eye.w/life + site.y*17. - .33*strand);
+    let reach = life*min(10.,speed*(.58+.27*seed));
+    // Reject a whole strand at once. Clipping individual corners can
+    // stretch a triangle from a hidden corner across the screen.
+    let middle = source.xy + along*age*reach;
+    let clip = straight(vec3f(middle.x,site.z,middle.y));
+    if site.w >= .75 || clip.w < -10. || length(middle) > 41. {
+        return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.));
+    }
+    let q = QUAD[i];
+    let u = (f32(id%4u)+.5+.5*q.x)*.25;
+    let span = min(reach*.66, 1.9+seed*4.8);
+    let distance = age*reach+(u-.5)*span;
+    let wave = seed*53. + distance*.83 + frame.eye.w*1.3;
+    let curl = sin(wave);
+    var xz = source.xy + along*distance + across*(curl*.28 + .5*sin(seed*31.));
+    let local = gust(xz);
+    let pull = speed*local*(1.+.3*site.x);
+    let scoured = smoothstep(7.,12.,speed);
+    let lift = smoothstep(source.z-2.4,source.z+2.5,pull);
+    let cover = (1.-smoothstep(.05,.75,site.w)) * (.33+.67*smoothstep(-1.,-.15,site.x));
+    let front = smoothstep(.62,1.42,local);
+    // A hard wind crust has little to give at any one spot, but
+    // collects streamers from across the whole exposed fetch.
+    let hard = smoothstep(8.,13.,source.z);
+    let fetch = hard * smoothstep(5.,10.,speed) * smoothstep(-.24,.12,site.x);
+    let supply = min(1.,source.w*(1.05+.65*crest+10.*hard)+.88*scoured*smoothstep(.07,.18,source.w));
+    var density = supply*cover*max((.9+.22*fetch)*scoured,lift)*(.5+.64*front+.39*crest)*hip.w;
+    density *= smoothstep(0.,.17,age)*(1.-smoothstep(.64,1.,age));
+    density *= smoothstep(2.,5.,length(xz))*(1.-smoothstep(22.,35.,length(xz)));
+    // Part on the upwind shoulder and join again in the wake.
+    if rock.z > 0. {
+        let side = dot(source.xy-rock.xy,across)+.5*sin(seed*31.);
+        let width = rock.z+.32;
+        let turn = 1.-smoothstep(0.,width*2.4,abs(dot(xz-rock.xy,along)));
+        xz += across*turn*sign(side)*max(0.,width-abs(side));
+    }
+    let off = xz-hip.xz;
+    let part = dot(off,across);
+    let gap = (1.-smoothstep(.16,1.15,abs(part)))*(1.-smoothstep(.1,2.4,abs(dot(off,along)-.36)));
+    xz += across*gap*clamp(part*6.,-1.,1.)*.78;
+    density *= 1.-.84*gap;
+    let y = driftHeight(xz);
+    // Hold a little height over a convex break in the slope.
+    let fall = max(0.,site.z-y-.35*max(0.,distance));
+    let lee = min(1.45,fall)*(.16+.73*crest)*(1.-smoothstep(.45,1.,age));
+    let radius = .21+.26*seed+.12*front+.32*lee+.13*hard;
+    let p = vec3f(xz.x,y+.16+radius*(.24+.18*curl)+lee,xz.y);
+    let view = normalize(-p);
+    let normal = normalize(cross(vec3f(along.x,0.,along.y),view) + vec3f(0.,.001,0.));
+    let corner = p + normal*radius*q.y;
+    let lit = terrainLight(p);
+    let color = snowLight(vec3f(0.,1.,0.),lit,0.,1.,.86) + through(p,lit);
+    let tile = vec2f(u*1.1+seed*37.,q.y*.30+seed*19.+curl*.065);
+    return Drift(onScreen(corner),vec2f(2.*u-1.,q.y),tile,vec4f(air(p,color*1.37),density));
+}
+
+@fragment fn drift_paint(t: Drift) -> @location(0) vec4f {
+    let tex = textureSample(crumbs,wrap,t.tile);
+    let inside = saturate(1.-dot(t.uv,t.uv));
+    let depthHere = .06/max(t.pos.z,.00001);
+    let groundDepth = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
+    let alpha = t.tint.a * inside * inside * (.08+1.07*tex.x+.24*tex.y) * smoothstep(0.,.26,groundDepth-depthHere);
+    return vec4f(t.tint.rgb,1.)*min(.68,alpha);
+}
+
+// Clip rings are centred ahead of the eye. A front passing behind it
+// must change rings before any vertex samples the opposite, wrapped edge.
+// Otherwise even an offscreen triangle can throw a long shadow.
+fn slideBed(p: vec2f) -> vec3f {
+    let world = frame.eye.xz + p;
+    var l = 0;
+    while l < 9 {
+        let level = frame.levels[l];
+        let local = (world - .025) / level.z - level.xy;
+        if all(abs(local) < vec2f(54.)) {break;}
+        l++;
+    }
+    let sample = slopeSample(p,l);
+    return vec3f(sample.x + dug(world,l),sample.yz);
+}
+
+// A small swell under the clods. Both the height and its gradient
+// vanish at the margins. The clods ride the same moving surface.
+fn swell(uv: vec2f, phase: f32, t: f32) -> f32 {
+    let x = uv.x;
+    let y = uv.y + .10 * sin(5.*x + phase + t*2.);
+    let wave = 7.*y - 6.*t + phase;
+    let roll = .85 + .23*sin(wave + 2.*sin(6.*x)) + .16*sin(14.*x + wave*.7);
+    let r = vec2f(x, y);
+    let fall = 1. - smoothstep(.02, .93, dot(r,r));
+    return roll * fall * fall;
+}
+
+struct Front {
+    @builtin(position) pos: vec4f,
+    @location(0) p: vec3f,
+    @location(1) slope: vec2f,
+    @location(2) height: f32,
+}
+
+@vertex fn front(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Front {
+    return waveVertex(i,id,false);
+}
+
+@vertex fn front_shadow(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> @builtin(position) vec4f {
+    return waveVertex(i,id,true).pos;
+}
+
+fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
+    let at = arrayLength(&sources) - 6u + id*2u;
+    let head = sources[at];
+    if head.w <= 0. {return Front(hidden(),vec3f(0.),vec2f(0.),0.);}
+    let along = normalize(sources[at+1u].xz + vec2f(.0001,0.));
+    let across = vec2f(-along.y, along.x);
+    let cell = vec2u((i/6u)%16u, i/96u);
+    let corner = array<vec2u,6>(vec2u(0,0),vec2u(1,0),vec2u(1,1),
+        vec2u(0,0),vec2u(1,1),vec2u(0,1))[i%6u];
+    let uv = vec2f(cell+corner)/vec2f(8.,6.) - 1.;
+    let size = min(1.,sqrt(head.w*.12));
+    let span = vec2f(.89,.79) * (.68+.32*size);
+    let offset = uv * span;
+    let phase = f32(id)*2.39;
+    let h = .19*size*swell(uv,phase,frame.eye.w);
+    let xz = head.xz + across*offset.x + along*(offset.y-.09);
+    let bed = slideBed(xz);
+    let rise = select(h, .6*h-.065, shadow);
+    let p = vec3f(xz.x,bed.x+rise,xz.y);
+    // Interpolate the slope of the swell instead of lighting each
+    // triangle separately. At the edge only the bed normal remains.
+    var slope = bed.yz;
+    if !shadow && h > 0. {
+        let dx = swell(uv+vec2f(.06,0.),phase,frame.eye.w) - swell(uv-vec2f(.06,0.),phase,frame.eye.w);
+        let dy = swell(uv+vec2f(0.,.06),phase,frame.eye.w) - swell(uv-vec2f(0.,.06),phase,frame.eye.w);
+        let tilt = .19*size*vec2f(dx,dy)/(.12*span);
+        slope += (across*tilt.x+along*tilt.y)*(.63*smoothstep(.0,.12,h));
+    }
+    return Front(onScreen(p),p,slope,h);
+}
+
+@fragment fn front_paint(f: Front) -> Paint {
+    let n = normalize(vec3f(-f.slope.x,1.,-f.slope.y));
+    let weight = smoothstep(.005,.18,f.height);
+    // Let the actual bed show through the thinning edge. The same
+    // powder albedo, diffuse sun and bounced skylight as snow.wgsl.
+    let grain = hash(floor(f.pos.xy));
+    let samples = covered(weight*(.89+.10*grain),grain);
+    if samples == 0u {discard;}
+    let lit = softSunlight(f.p,n,.5);
+    let sky = frame.ambient.rgb*skyOn(n)
+        + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
+    let key = frame.direct.rgb * sunOn(dot(n,frame.sun.xyz)) * lit;
+    let snow = vec3f(.89,.972,1.)*(sky+key+warmLamps(f.p,n,.07));
+    return Paint(vec4f(air(f.p,snow*(1.-.11*weight)),0.),samples);
+}
+
+// Turn over loose chips as the sliding snow runs beneath them. Keep
+// only the large ones in the distance. Reuse the spray clod painter.
+@vertex fn roller(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Speck {
+    let finger = id / 72u;
+    let at = arrayLength(&sources) - 6u + 2u*finger;
+    let head = sources[at];
+    let seed = fract((f32(id)+.5)*vec3f(.7548777,.5698403,.4142136));
+    let thin = max(.55*frame.effects.w, smoothstep(10.,25.,length(head.xyz)));
+    if head.w <= 0. || seed.x < .74*thin {
+        return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
+    }
+    let velocity = sources[at+1u].xz;
+    let along = normalize(velocity + vec2f(.0001,0.));
+    let across = vec2f(-along.y,along.x);
+    let cycle = seed.y + frame.eye.w*(1.2+seed.z*1.5);
+    let age = fract(cycle);
+    let random = fract(seed*vec3f(43.3,19.7,71.5) + floor(cycle)*vec3f(.39,.61,.77));
+    let size = min(1.,sqrt(head.w*.12));
+    let radius = (.014+.048*seed.x*seed.x)*(.7+.3*size);
+    let side = (random.y-.5)*1.41 + (random.z-.5)*age*.26;
+    // A few clods shed speed and settle. The derivative of the lag
+    // reaches the speed of the front, leaving these at rest in the cut.
+    let shed = random.x < .27;
+    let seconds = 1./(1.2+seed.z*1.5);
+    let slowing = max(0.,age-.25);
+    let drift = min(slowing,.50);
+    let lag = select(.33*age,length(velocity)*seconds*(drift*drift+slowing-drift),shed);
+    let off = vec2f(side,.56-.81*random.z) * (.68+.32*size) - vec2f(0.,lag);
+    let xz = head.xz + across*off.x + along*(off.y-.09);
+    let bed = slideBed(xz);
+    let uv = off / (vec2f(.89,.79)*(.68+.32*size));
+    let h = .19*size*swell(uv,f32(finger)*2.39,frame.eye.w);
+    // One ballistic hop and a shorter rebound before settling.
+    let flight = .18+.18*random.x;
+    let time = age*seconds;
+    let hop = select(time,time-flight,time>flight);
+    let duration = select(flight,flight*.48,time>flight);
+    let bounce = 4.905*hop*max(0.,duration-hop);
+    let p = vec3f(xz.x,bed.x+h+radius*.42+bounce*size,xz.y);
+    let turn = seed.y*6.28 + (random.x-.5)*14.*age*(2.-age);
+    let axis = vec2f(cos(turn),sin(turn));
+    let q = QUAD[i];
+    let local = axis*q.x + vec2f(-axis.y,axis.x)*q.y*(.66+.34*random.y);
+    let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
+    let face = normalize(vec3f(-bed.y,1.,-bed.z) + vec3f(axis.x,.1,axis.y)*.9);
+    let lit = openSun(p);
+    let color = snowLight(face,lit,0.,.03,.09) * (.78+.29*random.z);
+    let cover = smoothstep(0.,.09,age)*(1.-smoothstep(.78,1.,age))*smoothstep(0.,1.,head.w);
+    return Speck(onScreen(corner),q,air(p,color),vec3f(cover,random.x,1.));
+}
+
+// Fines loft behind the rolling front, lose height and settle in its wake.
+@vertex fn tumble(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
+    let at = arrayLength(&sources)-6u+2u*(id/32u);
+    let head = sources[at];
+    if head.w <= 0. {return Drift(hidden(),vec2f(0.),vec2f(0.),vec4f(0.));}
+    let v = sources[at+1u].xyz;
+    let along = normalize(v.xz + vec2f(.0001,0.));
+    let across = vec2f(-along.y,along.x);
+    let seed = fract(f32(id)*vec3f(.618034,.41421,.7398)+.31);
+    let age = fract(seed.y+frame.eye.w*(1.32+.2*seed.z));
+    let size = .55 + .45*min(1.,sqrt(.12*head.w));
+    let back = (-.12+age*age*min(3.65,.81*length(v.xz)))*size;
+    let offset = across*((seed.x-.5)*size*(1.13+.46*age))-along*back;
+    let xz = head.xz+offset;
+    let r = (.22+.29*age+.16*seed.z)*size;
+    let h = (.12+.20*sin(3.14*age)+.12*seed.x-.10*age)*size;
+    let p = vec3f(xz.x,slideBed(xz).x+h,xz.y);
+    let q = QUAD[i];
+    let turn = seed.x*6.+age;
+    let tangent = vec2f(cos(turn),sin(turn));
+    let local = tangent*q.x+vec2f(-tangent.y,tangent.x)*q.y;
+    let corner = p+r*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
+    let lit = openSun(p);
+    let bed = normalize(vec3f(-grid.lean.x,1.,-grid.lean.y));
+    let color = snowLight(bed,lit,0.,.92,.8)+through(p,lit)*.45;
+    let opacity = smoothstep(0.,1.8,head.w)*smoothstep(1.,2.5,length(p));
+    let veil = .24*smoothstep(0.,.10,age)*(1.-smoothstep(.22,1.,age));
+    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil));
+}
+
+@fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
+    let tex = textureSample(crumbs,wrap,t.tile);
+    return powder(t, .15+1.35*tex.x);
+}
+
+@fragment fn shaken_paint(t:Drift) -> @location(0) vec4f {
+    let tex = textureSample(crumbs,wrap,t.tile);
+    return powder(t, .61+.22*tex.x+.21*tex.y);
+}
+
+fn powder(t: Drift, density: f32) -> vec4f {
+    let d = .06/max(t.pos.z,.00001);
+    let scene = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
+    let inside = saturate(1.-dot(t.uv,t.uv));
+    let alpha = t.tint.a*inside*inside*density*smoothstep(0.,.14,scene-d);
+    return vec4f(t.tint.rgb,1.)*alpha;
+}
+
+// A branchful leaves together. Split it along a few seams first. The
+// crumbs drift apart more slowly than the powder picked up by the wind.
+@vertex fn falling(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Speck {
+    let at = arrayLength(&sources) - 6u - 3u*(id/24u+1u);
+    let core = sources[at];
+    let age = sources[at+1u].w;
+    let info = sources[at+2u];
+    if age >= info.x+.03 {
+        return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
+    }
+    let k = f32(id%24u);
+    let seed = fract((k+info.z)*vec3f(.7548777,.5698403,.4142136));
+    let split = smoothstep(.055,.33,age);
+    let wide = clamp(sqrt(core.w),.4,1.8);
+    let radius = (.013+.042*seed.x*seed.x)*wide*(1.-.26*split);
+    let v = fract((floor(k*.25)+info.z)*vec3f(.5698,.235,.7548))-.5;
+    let off = (v*(.12+.42*age)+(seed-.5)*(.085+.20*split))*wide
+        + vec3f(0., (.5-seed.x)*min(age,.6)*.7, 0.);
+    let p = core.xyz + off;
+    let turn = seed.z*6.28 + (seed.y-.5)*age*13.;
+    let axis = vec2f(cos(turn),sin(turn));
+    let q = QUAD[i];
+    let local = axis*q.x + vec2f(-axis.y,axis.x)*q.y*(.64+.35*seed.y);
+    let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
+    let face = normalize(vec3f(axis.x,1.18,axis.y));
+    let lit = openSun(p);
+    let color = snowLight(face,lit,0.,.05,.1) * (.76+.16*seed.z);
+    let cover = smoothstep(0.,.05,age)*smoothstep(-.03,.025,info.x-age)*smoothstep(.15,.55,length(p));
+    return Speck(onScreen(corner),q,air(p,color),vec3f(cover,seed.x,1.));
+}
+
+// In the veil, without writing a hard edge into the depth used to
+// composite it. Otherwise each clod punches a hole through its own mist.
+@fragment fn falling_paint(t: Speck) -> @location(0) vec4f {
+    let flake = textureSample(crumbs,wrap,t.uv*.27+t.how.y*8.).x;
+    let cut = chip(t.uv, t.how.y);
+    let depth = mix(cut.x,.75-length(t.uv),.48) + .28*(flake-.5);
+    let inside = smoothstep(-.16,.26,depth);
+    let color = t.color * (.79+.13*flake+.21*depth+.13*dot(t.uv,vec2f(.4,.7)));
+    let d = .06/max(t.pos.z,.00001);
+    let scene = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
+    return vec4f(color,1.)*(t.how.x*inside*smoothstep(0.,.035,scene-d));
+}
+
+@vertex fn shaken(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
+    let at = arrayLength(&sources) - 6u - 3u*(id/3u+1u);
+    let core = sources[at];
+    let wind = sources[at+1u];
+    let info = sources[at+2u];
+    let seed = fract((f32(id%3u)+info.z)*vec3f(.33333,.41421,.7398));
+    let age = wind.w;
+    // The fines start at the same height, fall more slowly and keep
+    // settling after the core has reached the ground.
+    let flight = min(age,info.x);
+    let dust = min(info.x,age*(.35+.58*seed.x));
+    let lift = max(0.,4.905*(flight*flight-dust*dust));
+    let swept = age-dust;
+    let p = core.xyz+vec3f(0.,lift,0.)+wind.xyz*(.5*swept*swept/(1.+swept))
+        + (seed.yzx-.5)*(.22+.44*age);
+    // Limit screen area when several loads cross the lens together.
+    let r = min((.24+.11*seed.y+.17*age)*clamp(sqrt(core.w),.6,1.35),.14*length(p));
+    let q = QUAD[i];
+    let corner = p+r*(q.x*normalize(frame.inverse[0].xyz)+q.y*normalize(frame.inverse[1].xyz)*(1.+.64*flight));
+    let lit = openSun(p);
+    let color = snowLight(vec3f(0.,1.,0.),lit,0.,.92,.8)+through(p,lit)*.45;
+    let opacity = .41*smoothstep(.65,1.7,length(p))*smoothstep(0.,.13,age)*(1.-smoothstep(info.x*.86,info.x+.67,age));
+    let roll = seed.z*6.28 + .8*age;
+    let axis = vec2f(cos(roll), sin(roll));
+    let tile = seed.xy*13. + 1.24*(axis*q.x + vec2f(-axis.y,axis.x)*q.y);
+    return Drift(onScreen(corner),q,tile,vec4f(air(p,color*1.02),opacity));
 }

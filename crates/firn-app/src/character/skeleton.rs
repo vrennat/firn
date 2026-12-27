@@ -1,4 +1,4 @@
-//! Skier skeleton definition: 50 bones, bind poses, inverse bind transforms,
+//! Skier skeleton definition: 47 bones, bind poses, inverse bind transforms,
 //! and joint limits.
 //!
 //! Conventions (from `SPEC.md` section 10.1 and `firn-sim`):
@@ -75,20 +75,18 @@ pub enum Bone {
     Scarf2 = 39,
     Scarf3 = 40,
 
-    Hood0 = 41,
-    Hood1 = 42,
+    Hood = 41,
 
-    HemFront = 43,
-    HemBack = 44,
-    HemLeft = 45,
-    HemRight = 46,
+    Hair0 = 42,
+    Hair1 = 43,
+    Hair2 = 44,
 
-    Hair0 = 47,
-    Hair1 = 48,
-    Hair2 = 49,
+    /// Fingers and thumb round the grip. They turn with the pole.
+    FistL = 45,
+    FistR = 46,
 }
 
-pub const BONE_COUNT: usize = 50;
+pub const BONE_COUNT: usize = 47;
 
 const _: () = assert!(BONE_COUNT <= MAX_BONES);
 
@@ -135,15 +133,12 @@ impl Bone {
         Bone::Scarf1,
         Bone::Scarf2,
         Bone::Scarf3,
-        Bone::Hood0,
-        Bone::Hood1,
-        Bone::HemFront,
-        Bone::HemBack,
-        Bone::HemLeft,
-        Bone::HemRight,
+        Bone::Hood,
         Bone::Hair0,
         Bone::Hair1,
         Bone::Hair2,
+        Bone::FistL,
+        Bone::FistR,
     ];
 
     #[inline]
@@ -204,14 +199,14 @@ impl Bone {
             Scarf2 => Some(Scarf1),
             Scarf3 => Some(Scarf2),
 
-            Hood0 => Some(Spine3),
-            Hood1 => Some(Hood0),
-
-            HemFront | HemBack | HemLeft | HemRight => Some(Spine1),
+            Hood => Some(Spine3),
 
             Hair0 => Some(Head),
             Hair1 => Some(Hair0),
             Hair2 => Some(Hair1),
+
+            FistL => Some(HandL),
+            FistR => Some(HandR),
         }
     }
 }
@@ -235,10 +230,6 @@ pub struct JointLimits {
     pub shoulder_cone: f64,
     /// Max hip swing angle from neutral down-forward cone.
     pub hip_cone: f64,
-    /// Max spring bone deflection from rest orientation.
-    pub scarf_max_angle: f64,
-    pub hood_max_angle: f64,
-    pub hem_max_angle: f64,
 }
 
 impl Default for JointLimits {
@@ -254,9 +245,6 @@ impl Default for JointLimits {
             head_roll: 0.52,
             shoulder_cone: 1.92,
             hip_cone: 1.40,
-            scarf_max_angle: 1.35,
-            hood_max_angle: 0.65,
-            hem_max_angle: 0.50,
         }
     }
 }
@@ -471,6 +459,8 @@ impl Skeleton {
             // Pole grip sits inside the hand, extending along local -Y.
             let grip_p = hand_p + fore_q * DVec3::new(0.0, -0.075, 0.02);
             bind[b_pole.idx()] = RigidTransform::new(grip_p, DQuat::IDENTITY);
+            let fist = [Bone::FistL, Bone::FistR][side_idx];
+            bind[fist.idx()] = RigidTransform::new(grip_p, fore_q);
         }
 
         // Skis along Z at boot X, y = 0 (ski base).
@@ -501,8 +491,7 @@ impl Skeleton {
         }
 
         // Folded jacket hood resting behind the collar.
-        bind[Bone::Hood0.idx()] = RigidTransform::new(at(0.0, 1.54, -0.12), DQuat::IDENTITY);
-        bind[Bone::Hood1.idx()] = RigidTransform::new(at(0.0, 1.46, -0.20), DQuat::IDENTITY);
+        bind[Bone::Hood.idx()] = RigidTransform::new(at(0.0, 1.54, -0.12), DQuat::IDENTITY);
 
         // Hair that hangs from the back of the head: ponytail, braids, locks.
         for (bone, y, z) in [
@@ -512,12 +501,6 @@ impl Skeleton {
         ] {
             bind[bone.idx()] = RigidTransform::new(at(0.0, y, z), DQuat::IDENTITY);
         }
-
-        // Four jacket hem spring bones around the lower skirt flare.
-        bind[Bone::HemFront.idx()] = RigidTransform::new(at(0.0, 0.96, 0.14), DQuat::IDENTITY);
-        bind[Bone::HemBack.idx()] = RigidTransform::new(at(0.0, 0.96, -0.16), DQuat::IDENTITY);
-        bind[Bone::HemLeft.idx()] = RigidTransform::new(at(0.19, 0.96, -0.02), DQuat::IDENTITY);
-        bind[Bone::HemRight.idx()] = RigidTransform::new(at(-0.19, 0.96, -0.02), DQuat::IDENTITY);
 
         let thigh_len = (bind[Bone::ShankL.idx()].p - bind[Bone::ThighL.idx()].p).length();
         let shank_len = (bind[Bone::BootL.idx()].p - bind[Bone::ShankL.idx()].p).length();

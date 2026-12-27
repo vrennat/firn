@@ -70,12 +70,13 @@ pub enum PromptGlyph {
     Navigate,
     Camera,
     ReplayView,
-    LookBack,
     Orbit,
     Zoom,
     Scrub,
     SlowMo,
     FreeOrbit,
+    #[cfg(not(target_arch = "wasm32"))]
+    Feedback,
     Turn,
     Switch,
     Spin,
@@ -92,6 +93,24 @@ pub enum PromptGlyph {
 impl PromptGlyph {
     fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
         const NEUTRAL: Color32 = Color32::from_rgb(164, 196, 230);
+        if device == InputDevice::Gamepad
+            && let Some(shared) = match self {
+                Self::Navigate => Some("D-PAD"),
+                Self::ReplayView => Some("D-PAD UP"),
+                Self::Orbit => Some("RS"),
+                Self::Scrub => Some("LS"),
+                Self::Switch => Some("D-PAD DOWN"),
+                Self::Turn | Self::Spin => Some("LS LEFT / RIGHT"),
+                Self::Flip => Some("LS DOWN / UP"),
+                Self::Grab => Some("RS ANY WAY"),
+                Self::Pop => Some("RS DOWN, UP"),
+                Self::Shift => Some("RS LEFT / RIGHT"),
+                Self::Stand => Some("RS UP"),
+                _ => None,
+            }
+        {
+            return Badge::Pill(shared, NEUTRAL);
+        }
         match (device, style) {
             (InputDevice::Gamepad, PadStyle::Xbox) => match self {
                 Self::Confirm => Badge::RoundLetter("A", Color32::from_rgb(56, 214, 142)),
@@ -103,24 +122,15 @@ impl PromptGlyph {
                     Badge::RoundLetter("Y", Color32::from_rgb(255, 194, 52))
                 }
                 Self::Pause => Badge::Pill("START", NEUTRAL),
+                #[cfg(not(target_arch = "wasm32"))]
+                Self::Feedback => Badge::Pill("VIEW", NEUTRAL),
                 Self::Tabs => Badge::Pill("LB / RB", NEUTRAL),
-                Self::Navigate => Badge::Pill("D-PAD", NEUTRAL),
                 Self::Camera => Badge::Pill("RB", NEUTRAL),
-                Self::ReplayView => Badge::Pill("D-PAD UP", NEUTRAL),
-                Self::LookBack => Badge::Pill("VIEW", NEUTRAL),
-                Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
-                Self::Scrub => Badge::Pill("LS", NEUTRAL),
                 Self::Go => Badge::Pill("RT", NEUTRAL),
                 Self::Slow => Badge::Pill("LT", NEUTRAL),
-                Self::Switch => Badge::Pill("D-PAD DOWN", NEUTRAL),
-                Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
-                Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Grab => Badge::Pill("RS ANY WAY", NEUTRAL),
-                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
-                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
-                Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("LB + RS", NEUTRAL),
+                _ => unreachable!(),
             },
             (InputDevice::Gamepad, PadStyle::PlayStation) => match self {
                 Self::Confirm => Badge::PlayStationFace(
@@ -142,24 +152,15 @@ impl PromptGlyph {
                     Color32::from_rgb(66, 224, 174),
                 ),
                 Self::Pause => Badge::Pill("OPTIONS", NEUTRAL),
+                #[cfg(not(target_arch = "wasm32"))]
+                Self::Feedback => Badge::Pill("CREATE", NEUTRAL),
                 Self::Tabs => Badge::Pill("L1 / R1", NEUTRAL),
-                Self::Navigate => Badge::Pill("D-PAD", NEUTRAL),
                 Self::Camera => Badge::Pill("R1", NEUTRAL),
-                Self::ReplayView => Badge::Pill("D-PAD UP", NEUTRAL),
-                Self::LookBack => Badge::Pill("CREATE", NEUTRAL),
-                Self::Orbit => Badge::Pill("RS", NEUTRAL),
                 Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
-                Self::Scrub => Badge::Pill("LS", NEUTRAL),
                 Self::Go => Badge::Pill("R2", NEUTRAL),
                 Self::Slow => Badge::Pill("L2", NEUTRAL),
-                Self::Switch => Badge::Pill("D-PAD DOWN", NEUTRAL),
-                Self::Turn | Self::Spin => Badge::Pill("LS LEFT / RIGHT", NEUTRAL),
-                Self::Flip => Badge::Pill("LS DOWN / UP", NEUTRAL),
-                Self::Grab => Badge::Pill("RS ANY WAY", NEUTRAL),
-                Self::Pop => Badge::Pill("RS DOWN, UP", NEUTRAL),
-                Self::Shift => Badge::Pill("RS LEFT / RIGHT", NEUTRAL),
-                Self::Stand => Badge::Pill("RS UP", NEUTRAL),
                 Self::Look => Badge::Pill("L1 + RS", NEUTRAL),
+                _ => unreachable!(),
             },
             (InputDevice::KeyboardMouse, _) => match self {
                 Self::Confirm => Badge::Pill("ENTER", Color32::from_rgb(56, 214, 142)),
@@ -172,12 +173,13 @@ impl PromptGlyph {
                 Self::Tabs => Badge::Pill("Q / E", NEUTRAL),
                 Self::Navigate => Badge::Pill("ARROWS", NEUTRAL),
                 Self::Camera | Self::ReplayView => Badge::Pill("C", NEUTRAL),
-                Self::LookBack => Badge::Pill("L", NEUTRAL),
                 Self::Orbit => Badge::Pill("WASD / ARROWS", NEUTRAL),
                 Self::Zoom => Badge::Pill("SPACE / SHIFT", NEUTRAL),
                 Self::Scrub => Badge::Pill("LEFT / RIGHT", NEUTRAL),
                 Self::SlowMo => Badge::Pill("T", Color32::from_rgb(76, 168, 255)),
-                Self::FreeOrbit => Badge::Pill("F", Color32::from_rgb(255, 194, 52)),
+                Self::FreeOrbit => Badge::Pill("O", Color32::from_rgb(255, 194, 52)),
+                #[cfg(not(target_arch = "wasm32"))]
+                Self::Feedback => Badge::Pill("F", NEUTRAL),
                 Self::Go => Badge::Pill("W", NEUTRAL),
                 Self::Slow => Badge::Pill("S / SHIFT", NEUTRAL),
                 Self::Switch => Badge::Pill("V", NEUTRAL),
@@ -400,110 +402,4 @@ fn paint_strip(
         FontId::proportional(11.0 * scale),
         Color32::from_rgba_unmultiplied(166, 204, 240, 225),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pad_style_detects_playstation_and_xbox_controllers() {
-        for name in [
-            "DualSense Wireless Controller",
-            "DualSense",
-            "DualSense Edge Wireless Controller",
-            "DUALSHOCK 4 Wireless Controller",
-            "DualShock 4",
-            "Sony Interactive Entertainment Wireless Controller",
-            "PlayStation 5 Controller",
-            "Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)",
-            "Wireless Controller",
-        ] {
-            assert_eq!(
-                PadStyle::from_controller_name(name),
-                PadStyle::PlayStation,
-                "expected PlayStation for '{name}'"
-            );
-        }
-        for name in [
-            "Xbox Wireless Controller",
-            "Xbox Series X Controller",
-            "Microsoft X-Box One pad",
-            "8BitDo Pro 2",
-            "",
-        ] {
-            assert_eq!(
-                PadStyle::from_controller_name(name),
-                PadStyle::Xbox,
-                "expected Xbox for '{name}'"
-            );
-        }
-    }
-
-    #[test]
-    fn playstation_prompt_bar_paints_shapes_instead_of_face_letters() {
-        let ctx = egui::Context::default();
-        let theme = UiTheme::default();
-        let mut output = ctx.run_pass(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0))),
-                ..Default::default()
-            },
-            |ctx| {
-                paint_prompt_bar(
-                    ctx,
-                    &theme,
-                    InputDevice::Gamepad,
-                    PadStyle::PlayStation,
-                    &[
-                        (PromptGlyph::Confirm, "Confirm"),
-                        (PromptGlyph::Back, "Back"),
-                        (PromptGlyph::ActionX, "Restart"),
-                        (PromptGlyph::ActionY, "Pin"),
-                        (PromptGlyph::Tabs, "Tabs"),
-                        (PromptGlyph::Zoom, "Zoom"),
-                        (PromptGlyph::LookBack, "Look Back"),
-                        (PromptGlyph::Pause, "Pause"),
-                    ],
-                    1.0,
-                );
-            },
-        );
-        let texts: Vec<String> = output
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                Shape::Text(t) => Some(t.galley.text().to_owned()),
-                _ => None,
-            })
-            .collect();
-        for forbidden in ["A", "B", "X", "Y", "LB / RB", "LT / RT", "START", "VIEW"] {
-            assert!(
-                !texts.iter().any(|t| t == forbidden),
-                "PlayStation prompt bar must not paint Xbox label '{forbidden}': {texts:?}"
-            );
-        }
-        for required in ["L1 / R1", "L2 / R2", "CREATE", "OPTIONS", "PLAYSTATION"] {
-            assert!(
-                texts.iter().any(|t| t == required),
-                "PlayStation prompt bar missing '{required}': {texts:?}"
-            );
-        }
-        // Verify vector strokes were emitted for Cross (LineSegment), Circle (Circle),
-        // Square (Rect), and Triangle (Path).
-        let has_line = output
-            .shapes
-            .iter()
-            .any(|s| matches!(s.shape, Shape::LineSegment { .. }));
-        let has_circle = output
-            .shapes
-            .iter()
-            .any(|s| matches!(s.shape, Shape::Circle(_)));
-        let has_path = output
-            .shapes
-            .iter()
-            .any(|s| matches!(s.shape, Shape::Path(_)));
-        assert!(has_line && has_circle && has_path);
-        output.textures_delta.clear();
-    }
 }

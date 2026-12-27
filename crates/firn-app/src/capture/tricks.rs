@@ -6,7 +6,7 @@
 //! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
 //! | `PLACE` | Another mountain with jumps than the park |
 //! | `TAP` | One tap in all of them: when after the lip and how long, s, and how far to the right and forward |
-//! | `VIEW` | `chase`, the view of the game, or `beside` |
+//! | `VIEW` | A view of the game by name, usually `chase`, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: more pictures of each, with the hint to let go and with its name. `known`: for a player who has landed some |
 use super::save;
@@ -99,6 +99,9 @@ pub(super) fn run(
         ride.restart(Some(spawn));
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+        if let Some(mode) = set("VIEW").and_then(|v| crate::camera::Mode::named(&v)) {
+            camera.set_mode(mode);
+        }
         renderer.camera_cut();
         renderer.new_skier();
         let mut sheet = Sheet::new(extent, 6);

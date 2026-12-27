@@ -29,12 +29,17 @@ fn squeeze(r: f64, bend: f64) -> f64 {
 /// look behind the camera.
 pub fn edge(fov: f64, bend: f64, aspect: f64) -> (f64, f64) {
     let top = (fov.to_radians() * 0.5).tan();
-    let across = aspect.hypot(1.0);
-    let most = |bend: f64| squeeze(top, bend) * across <= squeeze(CORNER, bend);
-    let mut bend = bend.clamp(0.0, 1.0);
-    while bend > 0.0 && !most(bend) {
-        bend = (bend - 0.05).max(0.0);
-    }
+    // The bend that puts `CORNER` just into the corner: squeeze(top) * across there is
+    // squeeze(CORNER). It has to follow the field of view evenly, which changes with speed.
+    let corner = top * aspect.hypot(1.0);
+    let far = |r: f64| (1.0 + r * r).sqrt();
+    let least = corner * far(CORNER) - CORNER * far(top);
+    let most = if least > 0.0 {
+        ((CORNER - corner) / least).max(0.0)
+    } else {
+        1.0
+    };
+    let bend = bend.clamp(0.0, 1.0).min(most);
     (squeeze(top, bend), bend)
 }
 
@@ -86,6 +91,16 @@ mod tests {
                     let corner = place(DVec2::splat(wide), lens);
                     assert!(corner.min_element() > 0.999, "{aspect} {fov} {bend}");
                 }
+            }
+            // The lens opens with speed. Nothing jumps across the picture on the way.
+            let spot = |fov: f64| {
+                let (half, bend) = edge(fov, 0.8, aspect);
+                squeeze(1.5, bend) / half
+            };
+            for tenth in 600..1150 {
+                let fov = f64::from(tenth) * 0.1;
+                let step = (spot(fov + 0.1) - spot(fov)).abs();
+                assert!(step < 0.005, "{aspect} at {fov}: {step}");
             }
         }
     }

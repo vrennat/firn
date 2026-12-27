@@ -32,6 +32,10 @@ pub(super) struct Scene {
     pub ride: Ride,
     pub snapshot: Snapshot,
     chase: View,
+    camera: Camera,
+    /// What the skier sees, by a camera of its own.
+    first: View,
+    helmet: Camera,
 }
 
 impl Scene {
@@ -67,21 +71,27 @@ impl Scene {
             heading: DVec3::Z,
         }));
         let mut pilot = Pilot::new(plan, 43);
-        let mut camera = Camera::default();
-        let mut snapshot = ride.snapshot().clone();
-        let mut chase = camera.update(
-            &snapshot,
-            &*ride.hill,
-            0.,
-            Default::default(),
-            Default::default(),
-        );
+        let Self {
+            mut ride,
+            mut snapshot,
+            mut chase,
+            mut camera,
+            mut first,
+            mut helmet,
+        } = Self::of(ride);
         renderer.new_skier();
         let mut fell = None;
         for frame in 0..(seconds / DT) as usize {
             snapshot = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
             renderer.animate(&snapshot, &*ride.hill);
             chase = camera.update(
+                &snapshot,
+                &*ride.hill,
+                DT,
+                Default::default(),
+                Default::default(),
+            );
+            first = helmet.update(
                 &snapshot,
                 &*ride.hill,
                 DT,
@@ -124,6 +134,8 @@ impl Scene {
                 });
                 s.com += move_by;
                 renderer.animate(&s, &*ride.hill);
+                let still = Default::default();
+                first = helmet.update(&s, &*ride.hill, DT, still, Default::default());
                 let ski = s.skis[0].pose.p;
                 let low = ski.y - ride.hill.height(ski.x, ski.z) < 0.5 && t > 0.5;
                 chase.eye += (move_by - rise * 0.4) * f64::from(low || i == frames);
@@ -137,7 +149,38 @@ impl Scene {
             ride,
             snapshot,
             chase,
+            camera,
+            first,
+            helmet,
         })
+    }
+
+    /// The first moment of a ride.
+    pub fn of(ride: Ride) -> Self {
+        let mut camera = Camera::default();
+        let snapshot = ride.snapshot().clone();
+        let still = Default::default();
+        let chase = camera.update(&snapshot, &*ride.hill, 0., still, Default::default());
+        let mut helmet = Camera::default();
+        helmet.set_mode(crate::camera::Mode::Helmet);
+        let first = helmet.update(&snapshot, &*ride.hill, 0., still, Default::default());
+        Self {
+            ride,
+            snapshot,
+            chase,
+            camera,
+            first,
+            helmet,
+        }
+    }
+
+    /// Goes on to the next moment, and the camera with it.
+    pub fn follow(&mut self, snapshot: Snapshot, dt: f64) {
+        let still = Default::default();
+        let hill = &*self.ride.hill;
+        self.chase = (self.camera).update(&snapshot, hill, dt, still, Default::default());
+        self.first = (self.helmet).update(&snapshot, hill, dt, still, Default::default());
+        self.snapshot = snapshot;
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
@@ -180,12 +223,54 @@ impl Scene {
             "hands" => from(1.6, 1.6, 0.5, 20., middle + front * 0.42 + left * 0.33),
             "far" => from(-11., 5., 3., 28., middle),
             "chase" => self.chase,
+            "first" => self.first,
             _ => {
                 return Err(format!(
-                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands or far"
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, or a glove as in {GLOVE:?}"
                 ));
             }
         })
+    }
+}
+
+/// Sides from which a view shows the right glove: as the skier sees it, on its back,
+/// from ahead, and the fingertips from the inside.
+const GLOVE: [&str; 4] = ["glove", "knuckles", "fist", "palm"];
+
+/// One of them, 40 cm away as an arm would hold it.
+fn glove(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
+    use crate::character::Bone;
+    let grip = renderer.part(Bone::FistR);
+    let ahead = (s.pelvis.q * DVec3::Z).with_y(0.).normalize_or(DVec3::Z);
+    let right = ahead.cross(DVec3::Y);
+    let way = match name {
+        "glove" => renderer.part(Bone::Head) + ahead * 0.1 - grip,
+        "knuckles" => right * 1.1 + DVec3::Y * 0.5 + ahead * 0.25,
+        "fist" => ahead + DVec3::Y * 0.25 + right * 0.2,
+        "palm" => ahead * 0.4 + DVec3::Y * 0.3 - right,
+        _ => return None,
+    };
+    Some(View {
+        eye: grip + way.normalize() * 0.4,
+        direction: -way.normalize(),
+        fov: 34.,
+        ..Default::default()
+    })
+}
+
+/// Copy a single RGBA picture without changing the rest of the sheet.
+/// Rails write straight into a fixed grid as each frame arrives.
+pub(super) fn place_cell(
+    sheet: &mut [u8],
+    columns: usize,
+    [w, h]: [usize; 2],
+    i: usize,
+    cell: &[u8],
+) {
+    let (left, top) = (i % columns * w, i / columns * h);
+    for (y, row) in cell.chunks_exact(w * 4).enumerate() {
+        let at = ((top + y) * w * columns + left) * 4;
+        sheet[at..at + w * 4].copy_from_slice(row);
     }
 }
 
@@ -215,11 +300,7 @@ impl Sheet {
         let rows = self.cells.len().div_ceil(columns);
         let mut all = vec![255; w * columns * h * rows * 4];
         for (i, cell) in self.cells.iter().enumerate() {
-            let (left, top) = (i % columns * w, i / columns * h);
-            for (y, row) in cell.chunks_exact(w * 4).enumerate() {
-                let at = ((top + y) * w * columns + left) * 4;
-                all[at..at + w * 4].copy_from_slice(row);
-            }
+            place_cell(&mut all, columns, self.cell, i, cell);
         }
         let extent = wgpu::Extent3d {
             width: (w * columns) as u32,
@@ -243,7 +324,7 @@ fn setup() -> Result<Setup, String> {
 }
 
 /// A comma-separated list from the environment.
-fn list(name: &str, all: &[&str]) -> Vec<String> {
+pub(super) fn list(name: &str, all: &[&str]) -> Vec<String> {
     match std::env::var(name) {
         Ok(v) => v.split(',').map(|s| s.trim().to_owned()).collect(),
         Err(_) => all.iter().map(|s| (*s).to_owned()).collect(),
@@ -252,7 +333,7 @@ fn list(name: &str, all: &[&str]) -> Vec<String> {
 
 /// A place in the list of presets, the name of a part for all its styles,
 /// `random` with a seed, `bodies`, `patterns`, or a text code.
-fn look(name: &str) -> Result<Vec<Look>, String> {
+pub(super) fn look(name: &str) -> Result<Vec<Look>, String> {
     if let Some(seed) = name.strip_prefix("random") {
         return Ok(vec![Look::random(seed.parse().unwrap_or(0))]);
     }
@@ -350,7 +431,12 @@ pub(super) fn run(
     mut renderer: Renderer,
 ) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    if std::env::var_os("SHADE").is_some() || std::env::var_os("TIME").is_some() {
+        super::daylight(&mut renderer);
+    }
     let views = list("VIEWS", &VIEWS);
+    // The pose for the skier's own eyes is not the one for a camera behind.
+    renderer.worn(views.iter().all(|v| v == "first"));
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let looks = match std::env::var("LOOKS").as_deref() {
@@ -369,7 +455,10 @@ pub(super) fn run(
         renderer.wear(look);
         let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
-            let view = scene.view(name)?;
+            let view = match glove(name, &renderer, &scene.snapshot) {
+                Some(view) => view,
+                None => scene.view(name)?,
+            };
             // The second picture has settled light and shadows, and each skier
             // of a crowd takes a picture to dress.
             for _ in 0..2 + renderer.others.len() {
@@ -396,6 +485,19 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_cell_leaves_the_other_pictures_and_padding_alone() {
+        let picture = [1; 8].into_iter().chain([2; 8]).collect::<Vec<_>>();
+        for pad in [0, 255] {
+            let mut grid = [pad; 96];
+            place_cell(&mut grid, 3, [2, 2], 4, &picture);
+            let mut expected = [pad; 96];
+            expected[56..64].fill(1);
+            expected[80..88].fill(2);
+            assert_eq!(grid, expected);
+        }
+    }
 
     const SIZE: [u32; 2] = [800, 800];
     /// Pixels from one sample of a patch to the next, and samples each way.

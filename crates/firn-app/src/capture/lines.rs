@@ -3,13 +3,14 @@
 //! takes the picture from their own camera. `line-3 --frames 40` also times
 //! that many frames at each place. `STEP=metres` moves the places closer,
 //! `ONLY=metres` takes one of them, `SPEED=m/s` sets the pace, `LIGHT=0..4` the
-//! time of day and `WEATHER=0..3` the conditions.
+//! time of day, `WEATHER=0..` the conditions and `WHEN=s` a moment of them, at which
+//! the sky then stands still over the mean wind.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{game::loader::load_or_build, settings::TimeOfDay};
 use firn_sim::{
     sim::{Setup, Spawn},
     ski::SkiPreset,
-    weather::presets,
+    weather::{Now, Outlook, presets},
 };
 use glam::DVec3;
 use std::{fmt::Write, path::Path, time::Instant};
@@ -40,21 +41,34 @@ pub(super) fn run(
     let light = TimeOfDay::ALL
         .get(number("LIGHT", 0.) as usize)
         .ok_or("LIGHT is 0 to 5")?;
-    let cfg = &mut renderer.cfg;
-    light.apply(cfg);
+    light.apply(&mut renderer.cfg);
     let weathers = presets();
     let preset = weathers
         .get(number("WEATHER", 0.) as usize)
         .ok_or("no such weather")?;
-    cfg.storm = preset.murk as f32;
-    cfg.snowfall = preset.falling_snow as f32;
     let snow = Default::default();
     let world = load_or_build(place, preset, &snow)?;
     let start = world.drop_points().get(line).ok_or("unknown drop")?;
     let route: Vec<_> = std::iter::once((start.position.x, start.position.z))
         .chain(place.route(line))
         .collect();
-    let setup = Setup::in_weather(SkiPreset::Powder, preset);
+    let mut setup = Setup::in_weather(SkiPreset::Powder, preset);
+    if std::env::var("WHEN").is_ok() {
+        let when = number("WHEN", 0.);
+        let Now {
+            murk,
+            snow,
+            cloud,
+            sea,
+        } = setup.weather(when);
+        setup.sky = Outlook {
+            murk,
+            snow,
+            cloud,
+            sea,
+            change: 0.,
+        };
+    }
     let spawn = crate::ride::drop_spawn(&world, line)?;
     let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
     let target = texture.create_view(&Default::default());

@@ -10,8 +10,11 @@
 //! at once. `TUNE='(tricks:(hop:0.6))'` tries other gains without a new build.
 //! `DETAIL=1` prints how each came down and `TRACE=1,0,0.85,0.5` one flight step by step:
 //! the stick to the right and forward, how far it goes over, and when it is let go.
-//! `LOG=file` skis approaches with recorded input instead, and `KEYS=1` is a player with
-//! a keyboard, see [`keys`].
+//! `PUSH=0.8` pushes the stick only that long after the lip, s.
+//! `SIZE=102` is the skier's weight, kg, and `PLACE=skyline` takes all jumps of that
+//! mountain or park instead, in the weather `WEATHER` and at `SPEED`, m/s, off a natural one.
+//! `LOG=file` skis approaches with recorded input instead, and with `TRACE=1` those that
+//! `SITE` picks step by step. `KEYS=1` is a player with a keyboard, see [`keys`].
 
 mod keys;
 
@@ -25,6 +28,7 @@ use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::weather::presets;
+use firn_world::park::line::Sort;
 use firn_world::park::trial::share;
 use firn_world::{Mountain, World, mountain};
 use glam::DVec3;
@@ -35,7 +39,7 @@ const THUMB: f64 = 0.08;
 const STEP: f64 = 0.05;
 
 struct Site {
-    name: &'static str,
+    name: String,
     world: Arc<World>,
     setup: Setup,
     size: f64,
@@ -43,6 +47,10 @@ struct Site {
     /// When the skis leave the snow with hands off, s.
     lip: f64,
     air: f64,
+}
+
+fn number(name: &str, usual: f64) -> f64 {
+    std::env::var(name).map_or(usual, |v| v.parse().expect("a number"))
 }
 
 /// Ground that was built before is kept in the target folder.
@@ -60,12 +68,33 @@ fn world(place: &Arc<Mountain>, weather: usize) -> Arc<World> {
     Arc::new(world)
 }
 
+/// The gains of the game with those of `TUNE` laid over them. Read by themselves some that
+/// are left out would be off, as they were in the oldest run logs.
+fn gains() -> SkierTuning {
+    fn lay(over: ron::Value, all: &mut ron::Value) {
+        match (over, all) {
+            (ron::Value::Map(over), ron::Value::Map(all)) => {
+                for (key, value) in over {
+                    lay(value, all.get_mut(&key).expect("a gain of that name"));
+                }
+            }
+            (over, all) => *all = over,
+        }
+    }
+    let usual = SkierTuning::default();
+    let Ok(text) = std::env::var("TUNE") else {
+        return usual;
+    };
+    let usual = ron::to_string(&usual).expect("gains");
+    let mut all = ron::from_str(&usual).expect("gains");
+    lay(ron::from_str(&text).expect("TUNE"), &mut all);
+    all.into_rust().expect("TUNE")
+}
+
 fn start(world: &World, spawn: Spawn, setup: Setup, size: f64) -> Sim {
-    let tune = std::env::var("TUNE").ok();
-    let tune = tune.map(|text| ron::from_str(&text).expect("TUNE"));
     let tune = SkierTuning {
         size: size.into(),
-        ..tune.unwrap_or_default()
+        ..gains()
     };
     Sim::with_tuning(world, spawn, setup, tune)
 }
@@ -101,28 +130,77 @@ fn hit(place: &Mountain, line: usize, at: usize, speed: f64) -> Spawn {
     }
 }
 
-/// The jumps that go by these names, of those `SITE` asks for.
-fn sites(names: &[&'static str]) -> Vec<Site> {
-    let only = std::env::var("SITE").unwrap_or_default();
+/// Skis it once with hands off, to see where the lip is and how long the flight.
+fn site(name: &str, world: &Arc<World>, spawn: Spawn) -> Site {
+    let mut site = Site {
+        name: name.into(),
+        world: world.clone(),
+        setup: Setup::default(),
+        size: number("SIZE", 87.0),
+        spawn,
+        lip: 0.0,
+        air: 0.0,
+    };
+    let mut sim = start(&site.world, spawn, site.setup, site.size);
+    let mut up = None;
+    for tick in 0..12_000 {
+        let input = Try::glide(1.0).press(f64::from(tick) * TICK, 1.0e9);
+        sim.step(&*site.world, &input);
+        let now = f64::from(tick) * TICK;
+        let flying = sim.skier.skis.iter().all(|k| k.report.load <= 0.0);
+        match up {
+            None if flying => up = Some(now),
+            Some(from) if !flying && now - from < 0.35 => up = None,
+            Some(from) if !flying => {
+                (site.lip, site.air) = (from, now - from);
+                break;
+            }
+            _ => {}
+        }
+    }
+    println!("{name}: lip at {:.2} s, {:.2} s of air", site.lip, site.air);
+    site
+}
+
+/// The jumps that go by these names, or all of the `PLACE`, of those `SITE` asks for.
+fn sites(names: &[&str]) -> Vec<Site> {
+    let only = std::env::var("SITE").unwrap_or_default().to_lowercase();
+    let asked = |name: &str| name.to_lowercase().contains(&only);
+    if let Ok(id) = std::env::var("PLACE") {
+        let place = mountain(&id).expect("a place");
+        let world = world(place, number("WEATHER", 0.0) as usize);
+        let natural = place.jumps().iter().map(|j| {
+            let name = format!("line {} at {}", j.line, j.at);
+            (name, hit(place, j.line, j.at, number("SPEED", 19.0)))
+        });
+        let tracks = world.park().map(|park| park.tracks());
+        let built = (tracks.iter().flat_map(|t| t.iter()))
+            .flat_map(|t| t.features())
+            .filter(|f| matches!(f.sort, Sort::Jump(_)))
+            .map(|f| (f.name.to_string(), part(&world, &f.name)));
+        return (natural.chain(built))
+            .filter(|(name, _)| asked(name))
+            .map(|(name, spawn)| site(&name, &world, spawn))
+            .collect();
+    }
     let mut worlds: Vec<(&str, Arc<World>)> = Vec::new();
     let mut sites = Vec::new();
     for &name in names {
-        if !name.to_lowercase().contains(&only.to_lowercase()) {
+        if !asked(name) {
             continue;
         }
         let id = match name {
             "Big Bang" => "supernova",
             "Flywheel, second hit" | "Flywheel, step down" => "cinderbank",
             "Firn, natural lip" => "firn",
-            "The Abyss" => "skyline",
-            "The Cannonball" => "bigtop",
+            "The Abyss" | "The Cannonball" => "skyline",
             _ => "park",
         };
         let place = mountain(id).expect("a place");
         if !worlds.iter().any(|(k, _)| *k == id) {
             worlds.push((id, world(place, usize::from(id == "cinderbank"))));
         }
-        let world = worlds.iter().find(|(k, _)| *k == id).unwrap().1.clone();
+        let world = &worlds.iter().find(|(k, _)| *k == id).unwrap().1;
         let spawn = match name {
             "Flywheel, second hit" => hit(place, 1, 704, 19.0),
             "Flywheel, step down" => hit(place, 1, 988, 19.0),
@@ -133,37 +211,9 @@ fn sites(names: &[&'static str]) -> Vec<Site> {
                 heading: DVec3::new(-0.030, 0.0, 1.0),
                 speed: 25.7,
             },
-            _ => part(&world, name),
+            _ => part(world, name),
         };
-        let setup = Setup::default();
-        let mut site = Site {
-            name,
-            world,
-            setup,
-            size: 87.0,
-            spawn,
-            lip: 0.0,
-            air: 0.0,
-        };
-        let mut sim = start(&site.world, spawn, setup, site.size);
-        let mut up = None;
-        for tick in 0..12_000 {
-            let input = Try::glide(1.0).press(f64::from(tick) * TICK, 1.0e9);
-            sim.step(&*site.world, &input);
-            let now = f64::from(tick) * TICK;
-            let flying = sim.skier.skis.iter().all(|k| k.report.load <= 0.0);
-            match up {
-                None if flying => up = Some(now),
-                Some(from) if !flying && now - from < 0.35 => up = None,
-                Some(from) if !flying => {
-                    (site.lip, site.air) = (from, now - from);
-                    break;
-                }
-                _ => {}
-            }
-        }
-        println!("{name}: lip at {:.2} s, {:.2} s of air", site.lip, site.air);
-        sites.push(site);
+        sites.push(site(name, world, spawn));
     }
     sites
 }
@@ -187,7 +237,7 @@ impl Try {
             way: [0.0; 2],
             far,
             // Over already at the lip, as the player has it in nearly every log.
-            push: -0.12,
+            push: number("PUSH", -0.12),
             until: 0.0,
             pop: false,
             told: None,
@@ -218,6 +268,8 @@ struct Told {
     turned: [f64; 2],
     rate: [f64; 2],
     into: f64,
+    /// How far they were over forward or back at most, rad.
+    tipped: f64,
 }
 
 /// Skis it. `press` gives the input of each tick and `lip` is when the flight begins.
@@ -235,6 +287,7 @@ fn fly(
         let (s, now) = (sim.snapshot(), tick as f64 * TICK - lip);
         if s.trick.on && now > 0.0 && told.down.is_none() {
             (told.turned, told.rate) = (s.trick.turned, s.trick.rate);
+            told.tipped = told.tipped.max(s.trick.turned[1].abs());
             if s.trick.due {
                 told.due.get_or_insert(now);
             }
@@ -277,7 +330,45 @@ fn attempt(site: &Site, a: &Try) -> Told {
     )
 }
 
-/// Prints one flight step by step, closer together around the landing.
+/// Prints how the skier stands now, closer together around the landing.
+fn show(site: &Site, sim: &Sim, told: &Told, now: f64, seen: &mut f64) {
+    let near = told.down.is_some() || sim.skier.control.flight.left < 0.15;
+    if now - *seen < if near { 0.0195 } else { 0.0595 } {
+        return;
+    }
+    *seen = now;
+    let (s, f) = (sim.snapshot(), &sim.skier.control.sense);
+    let d = f64::to_degrees;
+    let n = site.world.surface(s.com.x, s.com.z).normal();
+    let path = s.velocity.reject_from(n);
+    let skis = s.boots[0].forward().reject_from(n);
+    let skew = skis.cross(path).dot(n).atan2(skis.dot(path));
+    let skis = skis.normalize();
+    let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
+    let from = s.pelvis.p - feet;
+    let side = skis.cross(n);
+    println!(
+        "{now:5.2} {:?} turned {:4.0} {:4.0} | skis off {:4.0} | chest {:5.2} hips {:5.2} | hips over boots: ahead {:5.2} side {:5.2} up {:4.2} | snow {:5.2} | lean {:4.0} | legs {:.2?} load {:5.0} {:5.0} | {:4.1} m/s, into {:4.1}",
+        s.mode,
+        d(s.trick.turned[0]),
+        d(s.trick.turned[1]),
+        d(skew),
+        s.upper.up().dot(n),
+        s.pelvis.up().dot(n),
+        from.dot(skis),
+        from.dot(side),
+        from.dot(n),
+        (s.pelvis.p.y - site.world.height(s.pelvis.p.x, s.pelvis.p.z)) * n.y,
+        d(f.lean),
+        s.control.leg_extension,
+        s.skis[0].load,
+        s.skis[1].load,
+        s.velocity.length(),
+        -s.velocity.dot(n),
+    );
+}
+
+/// Prints one flight step by step.
 fn trace(site: &Site, text: &str) {
     let n: Vec<f64> = text.split(',').map(|v| v.parse().unwrap()).collect();
     let a = Try {
@@ -287,45 +378,15 @@ fn trace(site: &Site, text: &str) {
         pop: true,
         ..Try::glide(1.0)
     };
-    let mut seen = -1.0;
+    let mut seen = -9.0;
     let told = fly(
         site,
         site.lip,
         site.lip + site.air + 4.0,
         |sim, tick, told| {
-            let (s, now) = (sim.snapshot(), tick as f64 * TICK - site.lip);
-            let f = &sim.skier.control.sense;
-            let near = told.down.is_some() || sim.skier.control.flight.left < 0.15;
-            if now > -0.2 && now < 1.5 && now - seen > if near { 0.0195 } else { 0.0595 } {
-                seen = now;
-                let d = f64::to_degrees;
-                let n = site.world.surface(s.com.x, s.com.z).normal();
-                let path = s.velocity.reject_from(n);
-                let skis = s.boots[0].forward().reject_from(n);
-                let skew = skis.cross(path).dot(n).atan2(skis.dot(path));
-                let skis = skis.normalize();
-                let feet = (s.boots[0].p + s.boots[1].p) * 0.5;
-                let from = s.pelvis.p - feet;
-                let side = skis.cross(n);
-                println!(
-                    "{now:5.2} {:?} turned {:4.0} {:4.0} | skis off {:4.0} | chest {:5.2} hips {:5.2} | hips over boots: ahead {:5.2} side {:5.2} up {:4.2} | snow {:5.2} | lean {:4.0} | legs {:.2?} load {:5.0} {:5.0} | {:4.1} m/s, into {:4.1}",
-                    s.mode,
-                    d(s.trick.turned[0]),
-                    d(s.trick.turned[1]),
-                    d(skew),
-                    s.upper.up().dot(n),
-                    s.pelvis.up().dot(n),
-                    from.dot(skis),
-                    from.dot(side),
-                    from.dot(n),
-                    (s.pelvis.p.y - site.world.height(s.pelvis.p.x, s.pelvis.p.z)) * n.y,
-                    d(f.lean),
-                    s.control.leg_extension,
-                    s.skis[0].load,
-                    s.skis[1].load,
-                    s.velocity.length(),
-                    -s.velocity.dot(n),
-                );
+            let now = tick as f64 * TICK - site.lip;
+            if now > -0.2 && now < 1.5 {
+                show(site, sim, told, now, &mut seen);
             }
             a.press(tick as f64 * TICK, site.lip)
         },
@@ -495,7 +556,7 @@ fn logged(file: &str) {
             inputs.extend(std::iter::repeat_n(frame, many.parse().unwrap()));
         }
         let site = Site {
-            name: "",
+            name: String::new(),
             world,
             setup: Setup {
                 ski,
@@ -522,8 +583,9 @@ fn logged(file: &str) {
         ));
     }
     println!(
-        "flight              place       | then                     | now: lip    speed air  | stick: from lip, held s, most | let go: left s, angle, rate | end: angle, rate, into m/s | wobble | result"
+        "flight              place       | then                     | now: lip    speed air  | stick: from lip, held s, most | let go: left s, angle, rate | end: angle, rate, into m/s, tipped | wobble | result"
     );
+    let trace = std::env::var("TRACE").is_ok();
     let rows = share(&jobs, |(name, place, speed, then, site, inputs)| {
         // Real flight, not a hop over a roll before it.
         let (mut up, mut lip, mut fast) = (0.0, None, 0.0);
@@ -539,9 +601,13 @@ fn logged(file: &str) {
         let mut down = -9.0;
         let mut pop = false;
         let from = site.lip - 0.45;
-        let told = fly(site, from, inputs.len() as f64 * TICK, |sim, tick, _| {
+        let mut seen = -9.0;
+        let told = fly(site, from, inputs.len() as f64 * TICK, |sim, tick, told| {
             let i = inputs[tick.min(inputs.len() - 1)];
             let (s, now) = (sim.snapshot(), tick as f64 * TICK);
+            if trace && now > from {
+                show(site, sim, told, now - site.lip, &mut seen);
+            }
             if i.body() < -0.5 {
                 down = now;
             }
@@ -593,7 +659,7 @@ fn logged(file: &str) {
         let axis = push.map_or(0, |p| p.1);
         let lip_now = lip.unwrap_or(0.0);
         format!(
-            "{name:19} {place:11} | {then:18} {speed:4.1} {:4.2} | {lip_now:4.2} {fast:4.1} {air:4.2} {} | {} {:+5.2} {held:4.2} {most:4.2} x{presses} | {} | {:5.0} {:5.0} {:4.1} | {:3} | {}",
+            "{name:19} {place:11} | {then:18} {speed:4.1} {:4.2} | {lip_now:4.2} {fast:4.1} {air:4.2} {} | {} {:+5.2} {held:4.2} {most:4.2} x{presses} | {} | {:5.0} {:5.0} {:4.1} {:4.0} | {:3} | {}",
             site.air,
             if pop { "pop" } else { "   " },
             ["spin", "flip"][axis],
@@ -606,6 +672,7 @@ fn logged(file: &str) {
             d(told.turned[axis]),
             d(told.rate[axis]),
             told.into,
+            d(told.tipped),
             (0..2)
                 .filter(|k| !asked[*k])
                 .map(|k| d(wobble[k]))

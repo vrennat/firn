@@ -39,8 +39,8 @@ impl Mountain {
         for bed in &mut self.air {
             bed.set(air);
         }
-        for bed in &mut self.trees {
-            bed.set(a.foliage * env.trees_nearby);
+        for (bed, gust) in self.trees.iter_mut().zip(s.listener.rustle) {
+            bed.set(a.foliage * env.trees_nearby + a.rustle * gust);
         }
         let speed = (s.speed / c.glide.full_speed).min(1.3);
         for (bed, close) in self.rush.iter_mut().zip(s.listener.passing) {

@@ -84,7 +84,10 @@ fn patterns() -> Vec<(String, Input)> {
     };
     let part = |part: &str| -> Option<(usize, InputFrame)> {
         let (n, axes) = part.split_once('*')?;
-        let axes: Vec<i64> = axes.split('/').filter_map(|x| x.parse().ok()).collect();
+        let axes: Vec<i64> = axes
+            .split('/')
+            .map(|x| x.parse().ok())
+            .collect::<Option<_>>()?;
         let frame = InputFrame {
             buttons: Buttons::default(),
             ..InputFrame::from_log(&axes)?

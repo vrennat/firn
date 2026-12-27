@@ -15,7 +15,7 @@
             push: 2.5,
             friction: (0.04, 0.095),
             press: (1.0, 0.8),
-            range: (0.8, 1.06, 1.35),
+            slow: 0.8,
             late: 2.4,
             steady: (0.14, 2.0),
             step: 0.35,
@@ -75,10 +75,9 @@
                     Rollers((name: "Weightless 1", count: 5, pitch: 10.0, beat: 1.15, lift: 0.92, build: 0.65)),
                     Slope(10.5, 22),
                     Jump((name: "Airtime table", lip: 11, air: 1.25, soft: 0.65, width: 5.5)),
-                    Rollers((name: "Weightless 2", count: 5, pitch: 10.0, beat: 1.15, lift: 0.96, build: 0.7)),
-                    Slope(10.5, 22),
-                    Jump((name: "Airtime gap", lip: 11, air: 1.35, soft: 0.7, width: 5.5, hollow: 1.8)),
-                    Slope(9, 26),
+                    Rollers((name: "Weightless 2", count: 5, pitch: 8.5, beat: 1.15, lift: 0.96, build: 0.7)),
+                    Slope(9, 18),
+                    Jump((name: "Airtime gap", lip: 7, air: 1.1, soft: 0.7, width: 5.5, hollow: 1.8)),
                 ],
             ),
             (
@@ -93,9 +92,10 @@
                     Slope(11.5, 20),
                     Jump((name: "Whiplash spine", lip: 10.5, air: 1.35, soft: 0.75, width: 5.5, spine: 22)),
                     Sweep((name: "Whiplash center", pitch: 10.0, to: 0.0, length: 46, bank: 32, wide: Some(8.5))),
-                    Slope(4, 34),
-                    Slope(-3, 20),
-                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 62, reach: 0.62)),
+                    // A climb that takes the speed off, or the wall throws one onto its deck.
+                    Slope(1, 44),
+                    Slope(-8, 44),
+                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 66, reach: 0.72)),
                 ],
             ),
         ],
@@ -129,9 +129,6 @@
         ],
         flocks: [
             (at: At(512, 420), height: 48, radius: 66, birds: 10),
-        ],
-        plumes: [
-            (what: Spindrift, at: At(794, 42), size: 1.7),
         ],
     ),
 )

@@ -43,8 +43,22 @@ impl Model {
         }
         let mut standing = sim.snapshot().clone();
         standing.events.clear();
+        // Athletic ski ready-stance: ankles and knees flexed, weight forward
+        // over the balls of the feet rather than bolt-upright.
+        standing.pelvis.p += DVec3::new(0., -0.030, 0.018);
+        standing.pelvis.q = DQuat::from_rotation_x(0.045) * standing.pelvis.q;
+        standing.upper.p += DVec3::new(0., -0.038, 0.052);
+        standing.upper.q = DQuat::from_rotation_x(0.115) * standing.upper.q;
+        let mut animator = Animator::new(&Default::default());
+        // A breeze from ahead and a little from the side.
+        animator.air = firn_sim::air::Air {
+            mean: DVec3::new(-2.2, 0., -3.4),
+            gusts: 0.7,
+            change: 0.,
+            seed: 5,
+        };
         Self {
-            animator: Animator::new(&Default::default()),
+            animator,
             standing,
             skis,
         }
@@ -53,7 +67,7 @@ impl Model {
     /// The skier `dt` seconds on, in the middle of a block of snow at `at` and
     /// turned by `turn` radians from +Z toward +X.
     pub fn show(&mut self, look: &Look, dt: f64, at: DVec3, turn: f64) -> Shown {
-        self.animator.fit(look.body);
+        self.animator.wear(look);
         self.standing.time += dt;
         let ground = |_: f64, _: f64| 0.;
         let view = AnimView {

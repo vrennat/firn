@@ -468,6 +468,7 @@ impl Strip {
                 [edge(1), edge(0)]
             };
             Band {
+                weather: 0.,
                 at: ((a + b) * 0.5 + shift).as_vec2().to_array(),
                 path: path.as_vec2().to_array(),
                 half_width: half as f32,

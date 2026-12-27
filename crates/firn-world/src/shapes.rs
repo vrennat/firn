@@ -5,7 +5,7 @@ use crate::{
     generate::{CARVED, GROOM, noise},
     scenery::{Lines, Model, OPEN, Scenery, Shape, beside, turned},
 };
-use firn_sim::math::{lerp, sin, smoothstep};
+use firn_sim::math::{hypotf, lerp, sin, smoothstep};
 use glam::DVec2;
 
 /// How much of the drifts is left in the middle of a line, below its opening.
@@ -168,7 +168,10 @@ fn drift(mountain: &Mountain, lines: &Lines, land: &mut Snowscape) {
             if side <= 0. {
                 continue;
             }
-            let steep = f64::from((bed[k + 2] - bed[k - 2]).hypot(bed[k + 2 * n] - bed[k - 2 * n]));
+            let steep = f64::from(hypotf(
+                bed[k + 2] - bed[k - 2],
+                bed[k + 2 * n] - bed[k - 2 * n],
+            ));
             let gentle = smoothstep(0.95, 0.6, steep / 8.);
             // The opening of a drop stays as even as its run made it.
             let start = starts.iter().map(|s| s.distance(DVec2::new(x, z)));

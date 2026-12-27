@@ -1,10 +1,13 @@
 //! The mountains and parks of Firn. Positions are metres from the NW corner,
 //! heights ASL.
 #![forbid(unsafe_code)]
+// See `clippy.toml`.
+#![deny(clippy::disallowed_methods)]
 pub use firn_sim;
 pub mod course;
 mod generate;
 mod laps;
+pub mod leaps;
 mod markers;
 mod miniature;
 mod mountain;
@@ -122,6 +125,7 @@ impl World {
             }
         };
         let side = mountain.shape(relief, &|done| tell(GROUND * done));
+        side.park.as_ref().map_or(Ok(()), |park| park.check())?;
         tell(GROUND);
         let horizon = maps::skyline(&side);
         tell(0.85);
@@ -264,7 +268,7 @@ impl World {
     pub fn flocks(&self) -> &[(scenery::Flock, DVec3)] {
         &self.props.flocks
     }
-    /// Smoke, steam and blown snow, with the snow below where they rise.
+    /// Chimney mouths and steam vents, with their locations.
     pub fn plumes(&self) -> &[(scenery::Plume, DVec3)] {
         &self.props.plumes
     }
@@ -288,6 +292,24 @@ impl Terrain for World {
             };
         }
         point
+    }
+    fn openness(&self, x: f64, z: f64, from: f64) -> f64 {
+        let m = self.side.m();
+        let bearing = (from * 8. / std::f64::consts::TAU).round().rem_euclid(8.) as usize;
+        let cell = |v: f64| {
+            let v = (v * 0.25).clamp(0., (m - 1) as f64);
+            let i = (v as usize).min(m - 2);
+            (i, v - i as f64)
+        };
+        let ((i, u), (j, v)) = (cell(x), cell(z));
+        let at = |i: usize, j: usize| {
+            let land = &self.land[j * m + i];
+            let open = f64::from(land.exposure[bearing]) / 127.;
+            let relief = if open > 0. { 0.35 * open } else { 0.55 * open };
+            (1. + relief) * (1. - 0.6 * f64::from(land.tree_density).min(1.))
+        };
+        let row = |j| at(i, j) * (1. - u) + at(i + 1, j) * u;
+        row(j) * (1. - v) + row(j + 1) * v
     }
     fn rails(&self) -> &[Rail] {
         &self.rails.all

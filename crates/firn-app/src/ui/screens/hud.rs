@@ -2,6 +2,7 @@ use super::*;
 use crate::game::TURNED_OVER;
 use crate::ui::prompts::paint_badge;
 use firn_sim::grind::{Exit, Mode as RailMode};
+use glam::DVec2;
 
 pub(super) fn draw_skiing(
     ctx: &egui::Context,
@@ -52,20 +53,29 @@ pub(super) fn draw_skiing(
         expedition::hud(&fg, theme, session, e, scale);
     }
 
-    // 2. Minimal HUD (speed and slope angle) when enabled.
+    // 2. Minimal HUD (speed, slope angle and live wind/weather) when enabled.
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
-        let (speed, speed_unit) = session
-            .settings
-            .units
-            .speed(session.last_snapshot.velocity.length());
-        let surf = session
-            .ride
-            .hill
-            .surface(session.last_snapshot.com.x, session.last_snapshot.com.z);
-        let slope_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees().round() as i32;
+        let snap = &session.last_snapshot;
+        let (speed, speed_unit) = session.settings.units.speed(snap.velocity.length());
+        let surf = session.ride.hill.surface(snap.com.x, snap.com.z);
+        let ahead = if snap.velocity.length() > 1. {
+            snap.velocity
+        } else {
+            snap.pelvis.forward()
+        };
+        // Bumps and quick turns would make the number flicker.
+        let pitch = ctx.animate_value_with_time(
+            egui::Id::unique("hud_pitch"),
+            pitch(DVec2::new(surf.dhdx, surf.dhdz), ahead) as f32,
+            0.2,
+        );
+        let wind = session.ride.air().at(snap.com, snap.time);
+        let wind_speed = wind.x.hypot(wind.z);
+        let show_wind = wind_speed >= 0.5 || session.ride.weather(snap.time).snow > 0.05;
 
         let hud_w = 216.0 * scale;
-        let hud_h = 66.0 * scale;
+        let top_h = if show_wind { 22.0 * scale } else { 0.0 };
+        let hud_h = 66.0 * scale + top_h;
         let rect = Rect::from_min_size(
             pos2(
                 screen.left() + 24.0 * scale,
@@ -89,9 +99,70 @@ pub(super) fn draw_skiing(
             Stroke::NONE,
         );
 
+        let body_top = rect.top() + top_h;
+        if show_wind {
+            let cy = rect.top() + top_h * 0.5 + 1.0 * scale;
+            let weather = session.active_weather().name.to_uppercase();
+            fg.text(
+                pos2(rect.left() + 22.0 * scale, cy),
+                Align2::LEFT_CENTER,
+                weather,
+                FontId::proportional(10.2 * scale),
+                Color32::from_rgb(204, 226, 248),
+            );
+            if wind_speed >= 0.5 {
+                let speed_txt = session.settings.units.speed_text(wind_speed);
+                let text_x = rect.right() - 10.0 * scale;
+                let g = fg.layout_no_wrap(
+                    speed_txt,
+                    FontId::monospace(10.0 * scale),
+                    theme.text_primary(),
+                );
+                let tw = g.size().x;
+                fg.galley(
+                    pos2(text_x - tw, cy - g.size().y * 0.5),
+                    g,
+                    theme.text_primary(),
+                );
+                // Wind arrow relative to camera view heading (up = tailwind, down = headwind).
+                let fwd = session
+                    .last_view
+                    .direction
+                    .with_y(0.0)
+                    .normalize_or(DVec3::Z);
+                let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+                let wx = (wind.dot(right) / wind_speed) as f32;
+                let wy = -(wind.dot(fwd) / wind_speed) as f32;
+                let dir = vec2(wx, wy).normalized();
+                let perp = dir.rot90();
+                let center = pos2(text_x - tw - 11.0 * scale, cy);
+                let r = 5.0 * scale;
+                let tip = center + dir * r;
+                let tail = center - dir * r;
+                let head = center + dir * (r * 0.15);
+                let col = theme.accent();
+                fg.line_segment([tail, tip], Stroke::new(1.5 * scale, col));
+                fg.line_segment(
+                    [tip, head + perp * (r * 0.55)],
+                    Stroke::new(1.5 * scale, col),
+                );
+                fg.line_segment(
+                    [tip, head - perp * (r * 0.55)],
+                    Stroke::new(1.5 * scale, col),
+                );
+            }
+            fg.line_segment(
+                [
+                    pos2(rect.left() + 14.0 * scale, body_top),
+                    pos2(rect.right() - 8.0 * scale, body_top),
+                ],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 70)),
+            );
+        }
+
         // Speed number + label.
         fg.text(
-            pos2(rect.left() + 22.0 * scale, rect.top() + 28.0 * scale),
+            pos2(rect.left() + 22.0 * scale, body_top + 28.0 * scale),
             Align2::LEFT_CENTER,
             format!("{speed:02.0}"),
             FontId::monospace(30.0 * scale),
@@ -119,15 +190,15 @@ pub(super) fn draw_skiing(
         let div_x = rect.left() + 114.0 * scale;
         fg.line_segment(
             [
-                pos2(div_x + 4.0 * scale, rect.top() + 12.0 * scale),
+                pos2(div_x + 4.0 * scale, body_top + 12.0 * scale),
                 pos2(div_x, rect.bottom() - 12.0 * scale),
             ],
             Stroke::new(1.2, Color32::from_rgba_unmultiplied(110, 160, 220, 110)),
         );
         fg.text(
-            pos2(div_x + 16.0 * scale, rect.top() + 28.0 * scale),
+            pos2(div_x + 16.0 * scale, body_top + 28.0 * scale),
             Align2::LEFT_CENTER,
-            format!("{slope_deg}°"),
+            signed(pitch.to_degrees()),
             FontId::monospace(26.0 * scale),
             theme.accent_warm(),
         );
@@ -137,6 +208,20 @@ pub(super) fn draw_skiing(
             "SLOPE",
             FontId::proportional(10.5 * scale),
             theme.text_muted(),
+        );
+        // The ground from the side, on the way to the right.
+        let (mid, half) = (
+            pos2(rect.right() - 26.0 * scale, rect.bottom() - 13.0 * scale),
+            10.0 * scale,
+        );
+        let lean = vec2(pitch.cos(), -pitch.sin()) * half;
+        fg.line_segment(
+            [mid - vec2(half, 0.0), mid + vec2(half, 0.0)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 110)),
+        );
+        fg.line_segment(
+            [mid - lean, mid + lean],
+            Stroke::new(2.0 * scale, theme.accent_warm()),
         );
     }
 
@@ -313,11 +398,26 @@ pub(super) fn draw_skiing(
     // About 90 m on the mountain, and 10 m on the narrow test hill.
     let near = 0.028 * (map.max_x - map.min_x);
     if room < near && session.last_snapshot.mode != SkierMode::Crashed {
-        fg.text(
+        let msg = "EDGE OF THE MAP  -  TURN BACK";
+        let galley = fg.layout_no_wrap(
+            msg.to_owned(),
+            FontId::proportional(18.0 * scale),
+            theme.accent_warm(),
+        );
+        let box_rect = Rect::from_center_size(
             pos2(screen.center().x, screen.top() + 84.0 * scale),
-            Align2::CENTER_CENTER,
-            "EDGE OF THE MAP  -  TURN BACK",
-            FontId::proportional(20.0 * scale),
+            vec2(galley.size().x + 44.0 * scale, 36.0 * scale),
+        );
+        paint_slant_rect(
+            &fg,
+            box_rect,
+            theme.slant * 0.6 * scale,
+            theme.panel_bg(),
+            Stroke::new(1.8 * scale, theme.accent_warm()),
+        );
+        fg.galley(
+            box_rect.center() - galley.size() * 0.5,
+            galley,
             theme.accent_warm(),
         );
     }
@@ -377,9 +477,6 @@ pub(super) fn draw_skiing(
                     if slant_tab(ui, theme, "WATCH REPLAY", false, scale).clicked() {
                         cmd = UiCommand::EnterReplay;
                     }
-                    if slant_tab(ui, theme, "LOOK BACK", false, scale).clicked() {
-                        cmd = UiCommand::EnterLookBack;
-                    }
                 });
             });
     }
@@ -409,7 +506,6 @@ pub(super) fn draw_skiing(
                 (PromptGlyph::Confirm, "Get Up"),
                 (PromptGlyph::TapRestart, "Restart Now"),
                 (PromptGlyph::ActionY, "Watch Replay"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,
@@ -423,7 +519,6 @@ pub(super) fn draw_skiing(
             session.pad_style(),
             &[
                 (PromptGlyph::HoldRestart, "Again from the Top"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,
@@ -473,14 +568,10 @@ pub(super) fn draw_skiing(
             "Restart"
         };
         if session.expedition.is_none() {
-            items.extend([
-                (PromptGlyph::HoldRestart, restart),
-                (PromptGlyph::SetPin, "Set Pin"),
-            ]);
+            items.push((PromptGlyph::HoldRestart, restart));
         }
         items.extend([
             (PromptGlyph::Camera, "Camera"),
-            (PromptGlyph::LookBack, "Look Back"),
             (PromptGlyph::Pause, "Pause"),
         ]);
         paint_prompt_bar(ctx, theme, device, session.pad_style(), &items, scale);
@@ -539,4 +630,30 @@ fn draw_note(
     let after = start + vec2(name.size().x + gap, 0.0);
     fg.galley(start - vec2(0.0, 0.5 * name.size().y), name, Color32::WHITE);
     fg.galley(after - vec2(0.0, 0.5 * word.size().y), word, Color32::WHITE);
+}
+
+/// How steep the ground is on the way `ahead`, rad. Below zero it goes down.
+fn pitch(grade: DVec2, ahead: DVec3) -> f64 {
+    let way = DVec2::new(ahead.x, ahead.z).normalize_or_zero();
+    grade.dot(way).atan()
+}
+
+/// Whole degrees with a sign, and none on the flat.
+fn signed(degrees: f32) -> String {
+    match degrees.round() as i32 {
+        0 => "0°".into(),
+        d if d < 0 => format!("−{}°", -d),
+        d => format!("+{d}°"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn slope_has_the_sign_of_the_way_ahead() {
+    let falls_to_z = DVec2::new(0., -1.);
+    let shown = |ahead| signed(pitch(falls_to_z, ahead).to_degrees() as f32);
+    assert_eq!(
+        [DVec3::Z, -DVec3::Z, DVec3::X].map(shown),
+        ["−45°", "+45°", "0°"]
+    );
 }

@@ -3,25 +3,29 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Firn Freestyle</string>
+    <string>Firn</string>
     <key>CFBundleDisplayName</key>
-    <string>Firn Freestyle</string>
+    <string>Firn</string>
     <key>CFBundleExecutable</key>
     <string>Firn</string>
     <key>CFBundleIconFile</key>
     <string>Firn.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>local.firn.freestyle</string>
+    <string>local.firn.integration</string>
     <key>CFBundleVersion</key>
     <string>5</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.2</string>
+    <string>0.4.5</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.sports-games</string>
+    <key>LSSupportsGameMode</key>
+    <true/>
+    <key>GCSupportsGameMode</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>

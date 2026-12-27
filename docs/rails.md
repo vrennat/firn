@@ -24,10 +24,10 @@ Help only ever acts across the way the skier goes, so a rail never adds speed:
 off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
 `grind/tuning.rs` except the upper hold time in `skier/tuning.rs`.
 
-Start on Sidecar in Switchyard for five boxes in a row. Third Rail links
+Start on Sidecar in Sidetrack for five boxes in a row. Third Rail links
 six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
-The tests in `crates/firn-world/tests/switchyard.rs` start at the actual
-drop points so each dismount sets up the approach to the next feature.
+The tests in `crates/firn-world/tests/all/sidetrack.rs` check the last
+line’s two airs and the bank at the end of lane three.
 
 ## Writing one
 
@@ -59,7 +59,7 @@ to land on.
 
 ```bash
 cargo run --release -p firn-world --example rails
-cargo test --release -p firn-world --test rails
+cargo test --locked -p firn-world --test all rails::
 cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
 ```
 

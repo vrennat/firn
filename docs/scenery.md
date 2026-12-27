@@ -85,11 +85,11 @@ little below 0: only what is below 0 is drawn down to lower snow.
   ground dug into the slope.
 - Nothing hangs over a slope. What stands goes on down to the lowest snow under its
   foot, also where a skier hits it. What lies (`Log`, `Lumps`, `Dwarf`, `FallenChair`)
-  is tilted with the slope. The test `nothing_hangs_over_its_slope` measures it.
+  is tilted with the slope.
 - Drifts and ribs keep their edges under new snow. They fade out on pistes and in
   the opening of a drop, and leave a quarter of their height in the middle of a run.
 
-What you place by hand is up to you. `cargo test --release -p firn-world scenery`
+What you place by hand is up to you. `cargo test --locked -p firn-world --lib`
 names whatever is solid within 12 m of a line or in the way of a jump, and every
 place where a lift hangs low.
 
@@ -111,12 +111,14 @@ and both skis from tip to tail.
   use the same geometry or placement for drawing and collisions. Gate poles
   have their own spring response in `course::poles`.
 
-`every_scenery_model_has_a_collider` checks every model in isolation.
+`every_place_is_sound` samples solids and small props across all maps.
+It checks that the skier can hit them where the map puts them.
 `the_small_parts_of_the_mesh_have_contacts` checks the centres of individual
-stones, clumps of snow and branches against the shapes on the mountain.
+stones, clumps of snow and branches against the shapes on the mountain. It also
+checks how closely their feet meet the snow on Mount Firn and Cinderbank.
 `hit_spans_and_spires_but_leave_space_above_and_below` skis into exposed parts
 and through the gaps around them.
-`every_tree_that_can_be_hit_is_drawn` checks that the forest draws its solids.
+The walk over all places also compares the visible trees to the solid ones.
 
 ## Looking at it
 

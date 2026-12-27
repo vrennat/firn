@@ -41,7 +41,9 @@ pub(super) fn draw_controls(
         (PromptGlyph::SetPin, "Drop a pin to restart from"),
         (PromptGlyph::Look, "Look around"),
         (PromptGlyph::Camera, "Change camera"),
-        (PromptGlyph::LookBack, "Look back at your line"),
+        (PromptGlyph::FreeOrbit, "Free camera in replay"),
+        #[cfg(not(target_arch = "wasm32"))]
+        (PromptGlyph::Feedback, "Feedback"),
         (PromptGlyph::Pause, "Pause"),
         (PromptGlyph::Navigate, "Move through menus"),
     ];

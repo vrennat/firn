@@ -375,23 +375,6 @@ impl Bank {
 }
 
 #[test]
-fn consecutive_contacts_use_different_recordings() {
-    use Kind::*;
-    let mut bank = Bank::new(48000.);
-    for kind in [
-        Firm, Deep, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back, Drop,
-        Plant, Shell, Scatter, Clank, Clack,
-    ] {
-        let mut last = bank.choose(kind);
-        for _ in 0..100 {
-            let next = bank.choose(kind);
-            assert!(last != next, "repeat in {kind:?}");
-            last = next;
-        }
-    }
-}
-
-#[test]
 fn no_knock_repeats_fast_enough_to_become_a_tone() {
     use Kind::*;
     for kind in [

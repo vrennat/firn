@@ -1,0 +1,1027 @@
+//! Clothes in the wind. What hangs loose, the skirt of the jacket, the hood and a
+//! scarf, are points with weight that hang from the body and swing by themselves.
+//! What is sewn tight, sleeves, trouser legs and the back of the jacket, ripples in
+//! the vertex shader (`cloth.wgsl`), which gets the wind over each part from here.
+//!
+//! There is one wind for all of it: the air of the run less the way that very part
+//! of the body moves, so that the far arm of a spinning skier feels more of it.
+//!
+//! Points are kept from the centre of mass, in world axes. A skier who is put down
+//! elsewhere takes the clothes along at rest, and only a change of speed swings them.
+
+use super::look::{Look, Part};
+use super::skeleton::{BONE_COUNT, Bone, RigidTransform, Skeleton};
+use super::wear::{self, Held};
+use bytemuck::{Pod, Zeroable};
+use firn_sim::air::Air;
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
+use glam::{DQuat, DVec3, Quat, Vec3, Vec4};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::f32::consts::TAU;
+use std::sync::LazyLock;
+
+/// Points around the skirt of a jacket, from the front to the left.
+pub const COLUMNS: usize = 16;
+/// Rings of them that swing. One more above holds still.
+pub const ROWS: usize = 3;
+const POINTS: usize = COLUMNS * ROWS;
+/// Bones with a wind of their own: the body and its limbs.
+const PARTS: usize = Bone::BootR as usize + 1;
+
+/// The motion of cloth goes on in steps of this length whatever the frame rate, s.
+const STEP: f64 = 1. / 240.;
+/// A longer gap between two pictures is a cut, s.
+const CUT: f64 = 0.25;
+/// Steps in which cloth finds its place after a cut.
+const SETTLE: usize = 90;
+/// Half the density of the air at height, kg/m³, against the weight of a shell with
+/// all that is sewn to it, kg/m².
+const PUSH: f32 = 0.5 / 1.6;
+const GRAVITY: f32 = 9.81;
+/// How far the wind presses the skirt in, m. Trousers lie close under it.
+const PRESS: f32 = 0.002;
+
+/// How one kind of cloth moves. What the numbers mean is in `data/cloth.ron`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+struct Fabric {
+    loose: f32,
+    weight: f32,
+    stiff: f32,
+    flutter: f32,
+}
+
+#[derive(Debug, Deserialize)]
+struct Fabrics {
+    jackets: BTreeMap<String, Fabric>,
+    trousers: BTreeMap<String, Fabric>,
+    hood: Fabric,
+    scarf: Fabric,
+}
+
+static FABRICS: LazyLock<Fabrics> = LazyLock::new(|| {
+    ron::from_str(include_str!("../../../../data/cloth.ron")).expect("data/cloth.ron is valid")
+});
+
+/// What moves the clothes on the graphics card. Directions are in the frame of the
+/// hips, so that whoever turns the pose turns them as well.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Blown {
+    /// The wind that meets each part of the body, m/s.
+    wind: [Vec4; PARTS],
+    /// How far the skirt hangs from where the hips and thighs hold it, m.
+    skirt: [[Vec4; COLUMNS]; ROWS],
+    /// Of jacket and trousers: depth of the ripples, m, how close they are, rad/m,
+    /// where they have got to, rad, and how far the cloth fills with air, m.
+    ripple: [Vec4; 2],
+    /// And how many ripples have passed since the start.
+    passed: Vec4,
+    /// Top and lower edge of the skirt on the 1.80 m skier, size of the body
+    /// against that one, and whether a pack lies on the jacket. A size of 0 leaves
+    /// all cloth as the bones hold it.
+    span: Vec4,
+}
+
+/// Points that swing: where they are and how fast, from the centre of mass.
+#[derive(Clone, Copy, Debug)]
+struct Swing<const N: usize> {
+    at: [Vec3; N],
+    speed: [Vec3; N],
+    /// How far they were from where the body holds them after each of the last two
+    /// steps. Pictures fall between steps and show a mix of these.
+    off: [[Vec3; N]; 2],
+}
+
+impl<const N: usize> Swing<N> {
+    fn still(at: [Vec3; N]) -> Self {
+        Self {
+            at,
+            speed: [Vec3::ZERO; N],
+            off: [[Vec3::ZERO; N]; 2],
+        }
+    }
+
+    fn keep(&mut self, home: impl Fn(usize) -> Vec3) {
+        self.off = [self.off[1], std::array::from_fn(|i| self.at[i] - home(i))];
+    }
+
+    /// `t` from the last step but one to the last.
+    fn shown(&self, i: usize, t: f32) -> Vec3 {
+        self.off[0][i].lerp(self.off[1][i], t)
+    }
+}
+
+/// How the body holds the clothes at one moment, from the centre of mass.
+#[derive(Clone, Copy, Debug)]
+struct Body {
+    /// The still ring above the skirt, then the skirt as the body holds it.
+    rings: [[Vec3; COLUMNS]; ROWS + 1],
+    out: [[Vec3; COLUMNS]; ROWS],
+    hips: Vec3,
+    neck: Vec3,
+    head: Vec3,
+    /// Where a scarf and a hood are sewn on, and the way they lie at rest.
+    scarf: [Vec3; SCARF],
+    hood: [Vec3; 2],
+    /// Lower and upper end of a pack.
+    pack: [Vec3; 2],
+    parts: [Vec3; PARTS],
+}
+
+/// Points of a scarf: the knot, and the end of each of its bones.
+const SCARF: usize = 5;
+const SCARF_BONES: [Bone; SCARF - 1] = [Bone::Scarf0, Bone::Scarf1, Bone::Scarf2, Bone::Scarf3];
+
+/// The clothes of one skier.
+#[derive(Clone, Debug)]
+pub(super) struct Cloth {
+    /// Jacket and trousers.
+    fabrics: [Fabric; 2],
+    /// The rings of the skirt from the top down. `None` if tucked into a bib.
+    skirt: Option<Box<[[Held; COLUMNS]; ROWS + 1]>>,
+    /// Top and lower edge of it on the 1.80 m skier.
+    span: [f32; 2],
+    has_scarf: bool,
+    pack: bool,
+    /// So far off that nobody sees the skirt swing or a sleeve ripple.
+    far: bool,
+    last: Option<Last>,
+    ring: Swing<POINTS>,
+    scarf: Swing<SCARF>,
+    hood: Swing<2>,
+    /// How many ripples have run over jacket and trousers, and how many eddies have
+    /// passed behind the skier.
+    passed: [f64; 2],
+    eddies: f64,
+    flow: [Vec3; PARTS],
+    /// How much of the air that meets the skier is wind and not their own speed, 0 to
+    /// 1. A storm is rough, still air is not, however fast one skis through it.
+    rough: f32,
+}
+
+impl Body {
+    /// The same body from an origin that lies `by` further on.
+    fn seen_from(mut self, by: Vec3) -> Self {
+        let rings = self.rings.iter_mut().flatten();
+        let trunk = [&mut self.hips, &mut self.neck, &mut self.head];
+        let more = (self.scarf.iter_mut())
+            .chain(&mut self.hood)
+            .chain(&mut self.pack)
+            .chain(&mut self.parts);
+        rings.chain(trunk).chain(more).for_each(|p| *p -= by);
+        self
+    }
+}
+
+/// The moment before.
+#[derive(Clone, Copy, Debug)]
+struct Last {
+    time: f64,
+    com: DVec3,
+    velocity: DVec3,
+    wind: Vec3,
+    body: Body,
+}
+
+impl Cloth {
+    pub fn new(look: &Look, skeleton: &Skeleton) -> Self {
+        let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
+        let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
+        let skirt = wear::skirt(look, skeleton);
+        Self {
+            fabrics: [
+                of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
+                of(&FABRICS.trousers, Part::Trousers).unwrap_or_default(),
+            ],
+            span: skirt.as_ref().map_or([1., 0.99], |s| s.1),
+            skirt: skirt.map(|s| Box::new(s.0)),
+            has_scarf: name(Part::Scarf) == "Long",
+            pack: name(Part::Pack) != "None",
+            far: false,
+            last: None,
+            ring: Swing::still([Vec3::ZERO; POINTS]),
+            scarf: Swing::still([Vec3::ZERO; SCARF]),
+            hood: Swing::still([Vec3::ZERO; 2]),
+            passed: [0.; 2],
+            eddies: 0.,
+            flow: [Vec3::ZERO; PARTS],
+            rough: 0.,
+        }
+    }
+
+    /// The wind over the head, m/s, for the hair.
+    pub fn over_head(&self) -> DVec3 {
+        self.flow[Bone::Head.idx()].as_dvec3()
+    }
+
+    /// Leaves out what is not seen from afar. Coming near, the cloth hangs in the
+    /// wind at once.
+    pub fn stay_far(&mut self, far: bool) {
+        if self.far && !far {
+            self.last = None;
+        }
+        self.far = far;
+    }
+
+    fn body(&self, skel: &Skeleton, world: &[RigidTransform; BONE_COUNT], com: DVec3) -> Body {
+        let place = |p: DVec3| (p - com).as_vec3();
+        // From the bind pose to now.
+        let skin = |bone: usize| {
+            let m = world[bone].compose(skel.inv_bind_rigid[bone]);
+            (m.q.as_quat(), place(m.p))
+        };
+        let mut rings = [[Vec3::ZERO; COLUMNS]; ROWS + 1];
+        let mut out = [[Vec3::ZERO; COLUMNS]; ROWS];
+        if let Some(skirt) = &self.skirt {
+            let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
+            let holds = holds.map(|b| (b.idx(), skin(b.idx())));
+            for (r, ring) in skirt.iter().enumerate() {
+                for (c, held) in ring.iter().enumerate() {
+                    let mut way = Vec3::ZERO;
+                    for (bone, share) in held.hold.shares() {
+                        // Only these four reach so low.
+                        let Some((_, (q, p))) = holds.iter().find(|h| h.0 == bone) else {
+                            continue;
+                        };
+                        rings[r][c] += (*q * held.p + *p) * share;
+                        way += *q * held.out * share;
+                    }
+                    if r > 0 {
+                        out[r - 1][c] = way.normalize_or(Vec3::Y);
+                    }
+                }
+            }
+        }
+        let chest = world[Bone::Spine3.idx()];
+        let at = |bone: Bone| chest.point(skel.local_offset(Bone::Spine3, bone));
+        let tail = SCARF_BONES.map(at);
+        let end = tail[3] + (tail[3] - tail[2]);
+        let hood = at(Bone::Hood);
+        let pack = at(Bone::Pack);
+        let mut parts: [Vec3; PARTS] = std::array::from_fn(|i| place(world[i].p));
+        // Of limbs the middle.
+        for (bone, next) in [
+            (Bone::UpperArmL, Bone::ForearmL),
+            (Bone::ForearmL, Bone::HandL),
+            (Bone::UpperArmR, Bone::ForearmR),
+            (Bone::ForearmR, Bone::HandR),
+            (Bone::ThighL, Bone::ShankL),
+            (Bone::ShankL, Bone::BootL),
+            (Bone::ThighR, Bone::ShankR),
+            (Bone::ShankR, Bone::BootR),
+        ] {
+            parts[bone.idx()] = (parts[bone.idx()] + parts[next.idx()]) * 0.5;
+        }
+        Body {
+            rings,
+            out,
+            hips: place(world[Bone::Pelvis.idx()].p),
+            neck: place(world[Bone::Neck.idx()].p),
+            head: place(world[Bone::Head.idx()].point(DVec3::Y * 0.09)),
+            scarf: [tail[0], tail[1], tail[2], tail[3], end].map(place),
+            hood: [
+                hood,
+                hood + chest.q * DVec3::new(0., -0.08, -0.08) * skel.scale,
+            ]
+            .map(place),
+            pack: [-0.11, 0.09].map(|y| place(pack + chest.q * DVec3::Y * y)),
+            parts,
+        }
+    }
+
+    /// Moves the clothes on to the moment of `s`, hangs the bones of scarf and hood
+    /// on them and tells the shader about the rest.
+    pub fn step(
+        &mut self,
+        skel: &Skeleton,
+        world: &mut [RigidTransform; BONE_COUNT],
+        s: &Snapshot,
+        air: &Air,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) -> Blown {
+        let body = self.body(skel, world, s.com);
+        let wind = air.at(s.com, s.time).as_vec3();
+        let now = Last {
+            time: s.time,
+            com: s.com,
+            velocity: s.velocity,
+            wind,
+            body,
+        };
+        let restarted = s.events.contains(&SimEvent::Restart);
+        let mut before = self.last;
+        if let Some(last) = &mut before {
+            // When a fallen skier is up again, the centre of mass is from then on that of
+            // the skiing body, up to 9 cm from the one before. The body itself has not
+            // moved, and neither do its clothes.
+            let went = (s.velocity + last.velocity) * (0.5 * (s.time - last.time));
+            let slip = (s.com - last.com - went).as_vec3();
+            if slip.length() < 0.6 {
+                last.body = last.body.seen_from(slip);
+                let points = self.ring.at.iter_mut().chain(&mut self.scarf.at);
+                points.chain(&mut self.hood.at).for_each(|p| *p -= slip);
+            }
+        }
+        let rough = wind.length() / (wind - s.velocity.as_vec3()).length().max(1.);
+        let rough = rough.min(1.);
+        let before = before.filter(|last| {
+            !restarted && (0. ..CUT).contains(&(s.time - last.time))
+                // The body itself is somewhere else, as when a run starts at a pin.
+                && (last.body.neck - body.neck).length() < 0.6
+        });
+        // Lying in the snow, nothing hangs through it.
+        let floor = |p: Vec3| {
+            let at = s.com + p.as_dvec3();
+            (ground(at.x, at.z) - s.com.y) as f32 + 0.012
+        };
+        let low = s.mode == SkierMode::Crashed || s.rise > 0.;
+        let floors = Floors {
+            ring: std::array::from_fn(|i| {
+                if low && self.skirt.is_some() {
+                    floor(body.rings[ROWS][i])
+                } else {
+                    f32::MIN
+                }
+            }),
+            scarf: if low && self.has_scarf {
+                self.scarf.at.map(floor)
+            } else {
+                [f32::MIN; SCARF]
+            },
+        };
+        match before {
+            Some(last) if s.time > last.time => {
+                let gone = s.time - last.time;
+                // Steps begin at whole multiples of their length, so that they are
+                // the same ones at any frame rate.
+                let from = (last.time / STEP).floor();
+                let steps = ((s.time / STEP).floor() - from) as usize;
+                let jolt = (s.velocity - last.velocity).as_vec3() / gone as f32;
+                let jolt = jolt.clamp_length_max(400.);
+                for k in 1..=steps {
+                    let t = ((from + k as f64) * STEP - last.time) / gone;
+                    self.swing(&last, &now, t as f32, gone as f32, jolt, &floors);
+                }
+                let share = 1. - (-gone as f32 / 0.05).exp();
+                for (i, flow) in self.flow.iter_mut().enumerate() {
+                    let moved = (body.parts[i] - last.body.parts[i]) / gone as f32;
+                    let to = wind - s.velocity.as_vec3() - moved.clamp_length_max(20.);
+                    *flow += (to - *flow) * share;
+                }
+                self.rough += (rough - self.rough) * share;
+            }
+            Some(_) => {}
+            None => {
+                self.ring = Swing::still(std::array::from_fn(|i| {
+                    body.rings[1 + i / COLUMNS][i % COLUMNS]
+                }));
+                self.scarf = Swing::still(body.scarf);
+                self.hood = Swing::still(body.hood);
+                self.flow = [wind - s.velocity.as_vec3(); PARTS];
+                self.rough = rough;
+                // From the time alone, so that a moment of a replay always looks the same.
+                self.passed = self.fabrics.map(|f| s.time * f64::from(f.flutter) * 0.5);
+                self.eddies = s.time * 9.;
+                for _ in 0..SETTLE {
+                    self.swing(&now, &now, 1., 1., Vec3::ZERO, &floors);
+                }
+            }
+        }
+        self.last = Some(now);
+        let t = (s.time / STEP).fract() as f32;
+        self.hang(skel, world, &body, s.com, t);
+        self.blown(world[Bone::Pelvis.idx()].q.as_quat(), skel.scale as f32, t)
+    }
+
+    /// One step of [`STEP`] at the share `t` of the way from one moment to the next,
+    /// which is `gone` later. `jolt` is how the body speeds up, m/s².
+    fn swing(&mut self, a: &Last, b: &Last, t: f32, gone: f32, jolt: Vec3, floors: &Floors) {
+        const H: f32 = STEP as f32;
+        let mix = |a: Vec3, b: Vec3| a + (b - a) * t;
+        // What the body feels: the wind, and the pull of the ground less its own way.
+        let flow = mix(a.wind - a.velocity.as_vec3(), b.wind - b.velocity.as_vec3());
+        let pull = Vec3::NEG_Y * GRAVITY - jolt;
+        let speed = flow.length();
+        let way = flow / speed.max(0.1);
+        self.eddies += f64::from(speed * H) / 1.1;
+        for (passed, fabric) in self.passed.iter_mut().zip(&self.fabrics) {
+            // As far as the eye can follow, however hard it blows.
+            *passed += f64::from(fabric.flutter * speed / (speed + 9.) * H);
+        }
+        let [hips, neck] = [mix(a.body.hips, b.body.hips), mix(a.body.neck, b.body.neck)];
+        let up = (neck - hips).normalize_or(Vec3::Y);
+
+        if self.skirt.is_some() && !self.far && self.fabrics[0].loose > 0. {
+            let fabric = self.fabrics[0];
+            // Air that comes from below fills the jacket.
+            let rising = way.dot(up);
+            let inside = -0.42 + 0.9 * rising.max(0.) + 0.3 * rising.min(0.);
+            // The cut has the pull of the ground on a standing skier in it.
+            let pull = pull + up * GRAVITY;
+            let eddies = self.eddies * f64::from(fabric.flutter / 8.);
+            let held = |r: usize, c: usize| mix(a.body.rings[r][c], b.body.rings[r][c]);
+            for r in 0..ROWS {
+                // Hardly any under the belt, most at the hem.
+                let share = ((r + 1) as f32 / ROWS as f32).powf(1.5);
+                let loose = fabric.loose * share;
+                for c in 0..COLUMNS {
+                    let i = r * COLUMNS + c;
+                    let home = held(r + 1, c);
+                    let out = b.body.out[r][c];
+                    let carried = (b.body.rings[r + 1][c] - a.body.rings[r + 1][c]) / gone;
+                    let v = self.ring.speed[i];
+                    let wind = flow - v;
+                    let blows = wind.length();
+                    let facing = -out.dot(wind) / blows.max(0.1);
+                    let shake = eddy(eddies - f64::from(r as f32 * 0.35), c as i32 / 2)
+                        + 0.6 * eddy(eddies * 1.9, 40 + c as i32);
+                    // Little of it where the wind holds the cloth against the body.
+                    let shake = 1. + (1.1 + 1.2 * self.rough) * shake * (1. - facing.max(0.));
+                    let press = inside - outside(facing);
+                    // Swelling that a gale cannot tear off.
+                    let push = PUSH / fabric.weight * blows * blows / (1. + blows / 14.);
+                    let off = self.ring.at[i] - home;
+                    let taut = 1. + 3. * (off.length() / loose).powi(2);
+                    let back = fabric.stiff * fabric.stiff;
+                    let mut force = out * (push * press * shake) + pull;
+                    force += (wind - out * out.dot(wind)) * (0.012 * blows / fabric.weight);
+                    force -= off * (back * taut);
+                    force -= (v - carried) * (2. * 0.24 * fabric.stiff * taut.sqrt());
+                    let v = v + force * H;
+                    let off = self.ring.at[i] + v * H - home;
+                    self.ring.speed[i] = v;
+                    self.ring.at[i] = home + off.clamp_length_max(loose * 1.5);
+                }
+            }
+            // Cloth folds but does not stretch: down from the belt, and around.
+            let old = self.ring.at;
+            for c in 0..COLUMNS {
+                let (mut above, mut from) = (held(0, c), held(0, c));
+                for r in 0..ROWS {
+                    let to = held(r + 1, c);
+                    let most = (to - from).length() * 1.01;
+                    let at = &mut self.ring.at[r * COLUMNS + c];
+                    *at = above + (*at - above).clamp_length_max(most);
+                    (above, from) = (*at, to);
+                }
+            }
+            for r in 0..ROWS {
+                for c in (0..COLUMNS).step_by(2).chain((1..COLUMNS).step_by(2)) {
+                    let d = (c + 1) % COLUMNS;
+                    let most = (held(r + 1, c) - held(r + 1, d)).length() * 1.10;
+                    let [i, j] = [c, d].map(|c| r * COLUMNS + c);
+                    let between = self.ring.at[j] - self.ring.at[i];
+                    let long = between.length();
+                    if long > most {
+                        let by = between * (0.5 * (1. - most / long));
+                        self.ring.at[i] += by;
+                        self.ring.at[j] -= by;
+                    }
+                }
+            }
+            for i in 0..POINTS {
+                // Never through what is under it.
+                let (r, c) = (i / COLUMNS, i % COLUMNS);
+                let out = b.body.out[r][c];
+                let at = &mut self.ring.at[i];
+                let home = held(r + 1, c);
+                *at += out * (-PRESS - (*at - home).dot(out)).max(0.);
+                // Nor through the snow, but a body that has sunk in takes it along.
+                at.y = at.y.max(floors.ring[c].min(home.y));
+                self.ring.speed[i] += (self.ring.at[i] - old[i]) / H;
+                self.ring.speed[i] = self.ring.speed[i].clamp_length_max(25.);
+            }
+            self.ring.keep(|i| held(1 + i / COLUMNS, i % COLUMNS));
+        }
+
+        // The hood: a bag on a hinge, half in the lee of head and shoulders.
+        let fabric = FABRICS.hood;
+        let [from, home] = [0, 1].map(|i| mix(a.body.hood[i], b.body.hood[i]));
+        let carried = (b.body.hood[1] - a.body.hood[1]) / gone;
+        let v = self.hood.speed[1];
+        let shake = 0.35 * eddy(self.eddies * 0.8, 91);
+        let wind = flow * (0.55 + shake) - v;
+        let blows = wind.length();
+        let force =
+            pull + up * GRAVITY + wind * (PUSH / fabric.weight * blows / (1. + blows / 14.))
+                - (self.hood.at[1] - home) * fabric.stiff.powi(2)
+                - (v - carried) * (2. * 0.35 * fabric.stiff);
+        let v = v + force * H;
+        let reach = home - from;
+        let link = self.hood.at[1] + v * H - from;
+        let link = within(link, reach, fabric.loose);
+        self.hood.speed[1] = ((from + link) - self.hood.at[1]) / H;
+        self.hood.at = [from, from + link];
+        self.hood.keep(|_| from);
+
+        if self.has_scarf {
+            self.stream(a, b, t, flow, pull);
+            for (at, floor) in self.scarf.at.iter_mut().zip(floors.scarf) {
+                at.y = at.y.max(floor);
+            }
+            let knot = self.scarf.at[0];
+            self.scarf.keep(|_| knot);
+        }
+    }
+
+    /// One step of the scarf: a chain that the wind pulls along.
+    fn stream(&mut self, a: &Last, b: &Last, t: f32, flow: Vec3, pull: Vec3) {
+        const H: f32 = STEP as f32;
+        let mix = |a: Vec3, b: Vec3| a + (b - a) * t;
+        let fabric = FABRICS.scarf;
+        let home: [Vec3; SCARF] = std::array::from_fn(|i| mix(a.body.scarf[i], b.body.scarf[i]));
+        let [hips, neck, head] = [
+            mix(a.body.hips, b.body.hips),
+            mix(a.body.neck, b.body.neck),
+            mix(a.body.head, b.body.head),
+        ];
+        let speed = flow.length();
+        let way = flow / speed.max(0.1);
+        let old = self.scarf.at;
+        self.scarf.at[0] = home[0];
+        for i in 1..SCARF {
+            let along = (old[i] - old[i - 1]).normalize_or(way);
+            // Slower and unsteady air behind the body.
+            let behind = old[i] - (hips + neck) * 0.5;
+            let beside = (behind - way * behind.dot(way)).length();
+            let lee = smooth((0.42 - beside) / 0.25) * smooth(behind.dot(way) / 0.2);
+            let k = self.eddies * f64::from(fabric.flutter / 5.) - f64::from(i as f32) * 0.30;
+            let shake = Vec3::new(eddy(k, 61), 0.8 * eddy(k, 67), eddy(k, 73));
+            let wind = flow * (1. - 0.45 * lee) + shake * (speed * (0.16 + 0.18 * lee))
+                - self.scarf.speed[i];
+            let blows = wind.length();
+            // It gives way across, and slips along itself.
+            let across = wind - along * wind.dot(along);
+            let drag = (across + (wind - across) * 0.22) * (0.30 * blows / fabric.weight);
+            // Wind takes hold at once, but cannot throw the cloth faster than it blows.
+            let slow = 1. + 0.30 * blows / fabric.weight * H;
+            // The first link is folded over the collar.
+            let sewn = if i == 1 {
+                (home[1] - old[1]) * 60.
+            } else {
+                Vec3::ZERO
+            };
+            let v = self.scarf.speed[i] * (1. - fabric.stiff * H) + (pull + drag + sewn) * H / slow;
+            self.scarf.at[i] = old[i] + v * H;
+        }
+        let links: [f32; SCARF] =
+            std::array::from_fn(|i| home[i].distance(home[i.saturating_sub(1)]));
+        for _ in 0..3 {
+            for i in 1..SCARF {
+                // Around the body, with what is on it, and the head.
+                let at = &mut self.scarf.at[i];
+                let axis = neck - hips;
+                let k = ((*at - hips).dot(axis) / axis.length_squared()).clamp(0., 1.);
+                *at = beyond(*at, hips + axis * k, 0.205);
+                *at = beyond(*at, head, 0.165);
+                for arm in [Bone::UpperArmL, Bone::UpperArmR] {
+                    *at = beyond(*at, b.body.parts[arm.idx()], 0.10);
+                }
+                if self.pack {
+                    let [low, high] = b.body.pack;
+                    let axis = high - low;
+                    let k = ((*at - low).dot(axis) / axis.length_squared()).clamp(0., 1.);
+                    *at = beyond(*at, low + axis * k, 0.17);
+                }
+            }
+            for i in 1..SCARF {
+                let from = self.scarf.at[i - 1];
+                let link = (self.scarf.at[i] - from).normalize_or(way) * links[i];
+                if i == 1 {
+                    self.scarf.at[i] = from + link;
+                    continue;
+                }
+                let off = from + link - self.scarf.at[i];
+                self.scarf.at[i] += off * 0.65;
+                self.scarf.at[i - 1] -= off * 0.35 * f32::from(u8::from(i > 2));
+            }
+        }
+        for i in 1..SCARF {
+            // Exact in the end, from the knot on.
+            let from = self.scarf.at[i - 1];
+            self.scarf.at[i] = from + (self.scarf.at[i] - from).normalize_or(way) * links[i];
+            let v = (self.scarf.at[i] - old[i]) / H;
+            self.scarf.speed[i] = v.clamp_length_max(30.);
+        }
+    }
+
+    /// Turns the bones of scarf and hood the way their cloth lies.
+    fn hang(
+        &self,
+        skel: &Skeleton,
+        world: &mut [RigidTransform; BONE_COUNT],
+        body: &Body,
+        com: DVec3,
+        t: f32,
+    ) {
+        let chest = world[Bone::Spine3.idx()].q;
+        let turned = |frame: DQuat, rest: Vec3, now: Vec3| {
+            // Both in world axes. The rest has turned along with the bone before.
+            DQuat::from_rotation_arc(
+                rest.as_dvec3().normalize_or(DVec3::NEG_Y),
+                now.as_dvec3().normalize_or(DVec3::NEG_Y),
+            ) * frame
+        };
+        let mut at = com + body.scarf[0].as_dvec3();
+        let mut frame = chest;
+        for (i, &bone) in SCARF_BONES.iter().enumerate() {
+            let rest = body.scarf[i + 1] - body.scarf[i];
+            let rest = ((frame * chest.conjugate()) * rest.as_dvec3()).as_vec3();
+            let now = self.scarf.shown(i + 1, t) - self.scarf.shown(i, t);
+            if self.has_scarf {
+                frame = turned(frame, rest, now);
+            }
+            world[bone.idx()] = RigidTransform::new(at, frame);
+            at += frame * (chest.conjugate() * (body.scarf[i + 1] - body.scarf[i]).as_dvec3());
+        }
+        let [from, to] = body.hood;
+        let q = turned(chest, to - from, self.hood.shown(1, t));
+        let place = world[Bone::Spine3.idx()].point(skel.local_offset(Bone::Spine3, Bone::Hood));
+        world[Bone::Hood.idx()] = RigidTransform::new(place, q);
+    }
+
+    fn blown(&self, hips: Quat, size: f32, t: f32) -> Blown {
+        if self.far {
+            return Blown::default();
+        }
+        let own = hips.conjugate();
+        let mut skirt = [[Vec4::ZERO; COLUMNS]; ROWS];
+        if self.skirt.is_some() {
+            for i in 0..POINTS {
+                skirt[i / COLUMNS][i % COLUMNS] = (own * self.ring.shown(i, t)).extend(0.);
+            }
+        }
+        let [top, hem] = self.span;
+        Blown {
+            wind: self.flow.map(|v| (own * v).extend(0.)),
+            skirt,
+            ripple: std::array::from_fn(|i| {
+                let f = self.fabrics[i];
+                // Beats run over the cloth at about 1.5 m/s.
+                let close = TAU * f.flutter / 1.5;
+                let depth = f.loose * (0.32 + 0.20 * self.rough) / f.weight.sqrt();
+                // The shader multiplies the phase by quarters.
+                let phase = (self.passed[i] % 4.) as f32 * TAU;
+                Vec4::new(depth, close, phase, f.loose * 0.40)
+            }),
+            passed: {
+                let [jacket, trousers] = self.passed.map(|p| (p % 1024.) as f32);
+                Vec4::new(jacket, trousers, 0., 0.)
+            },
+            span: Vec4::new(top, hem, size, f32::from(u8::from(self.pack))),
+        }
+    }
+}
+
+/// Height of the snow under the hem and under the scarf.
+struct Floors {
+    ring: [f32; COLUMNS],
+    scarf: [f32; SCARF],
+}
+
+/// Pressure on the outside of a round body, as a share of that of the wind, where
+/// the surface faces into it by `facing`, from 1 to -1. It pulls at the sides,
+/// where the air has to hurry around, and in the lee.
+fn outside(facing: f32) -> f32 {
+    if facing > 0.25 {
+        -0.9 + 1.9 * smooth((facing - 0.25) / 0.75)
+    } else {
+        -0.6 - 0.3 * smooth((facing + 0.3) / 0.55)
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// `p`, or the nearest place at a distance `r` from `from`.
+fn beyond(p: Vec3, from: Vec3, r: f32) -> Vec3 {
+    let off = p - from;
+    let far = off.length();
+    if far >= r || far < 1e-5 {
+        p
+    } else {
+        from + off * (r / far)
+    }
+}
+
+/// `link` as long as `rest` and at most `angle` away from its direction.
+fn within(link: Vec3, rest: Vec3, angle: f32) -> Vec3 {
+    let long = rest.length();
+    let (rest, way) = (rest / long, link.normalize_or(rest / long));
+    let near = rest.dot(way);
+    if near >= angle.cos() {
+        return way * long;
+    }
+    let side = (way - rest * near).normalize_or(rest.any_orthonormal_vector());
+    (rest * angle.cos() + side * angle.sin()) * long
+}
+
+/// Unsteady air, from -1 to 1, as it passes by. Every `lane` has its own.
+fn eddy(x: f64, lane: i32) -> f32 {
+    let i = x.floor();
+    let t = (x - i) as f32;
+    let at = |i: i64| {
+        let mut h = (i as u32)
+            .wrapping_mul(0x8da6_b343)
+            .wrapping_add((lane as u32).wrapping_mul(0xd816_3841));
+        h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+        (h ^ (h >> 15)) as f32 / (u32::MAX / 2) as f32 - 1.
+    };
+    let (a, b) = (at(i as i64), at(i as i64 + 1));
+    a + (b - a) * smooth(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A skier who stands as in the bind pose while the world blows past.
+    struct Doll {
+        skel: Skeleton,
+        cloth: Cloth,
+        s: Snapshot,
+        air: Air,
+    }
+
+    impl Doll {
+        fn new(jacket: &str) -> Self {
+            let mut look = Look::default();
+            for (part, name) in [(Part::Jacket, jacket), (Part::Scarf, "Long")] {
+                let style = part.styles().iter().position(|s| s.name == name);
+                look.part_mut(part).style = style.unwrap() as u8;
+            }
+            let skel = Skeleton::default();
+            Self {
+                cloth: Cloth::new(&look, &skel),
+                skel,
+                s: Snapshot {
+                    com: DVec3::new(900., 1.1, -40.),
+                    ..Default::default()
+                },
+                air: Air::default(),
+            }
+        }
+
+        fn step(&mut self, dt: f64) -> Blown {
+            self.turned(dt, DQuat::IDENTITY)
+        }
+
+        fn turned(&mut self, dt: f64, q: DQuat) -> Blown {
+            self.s.time += dt;
+            self.s.com += self.s.velocity * dt;
+            let foot = self.s.com.with_y(self.s.com.y - 1.1);
+            let mut world = self
+                .skel
+                .bind
+                .map(|b| RigidTransform::new(foot + q * b.p, q * b.q));
+            let floor = |_: f64, _: f64| -99.;
+            (self.cloth).step(&self.skel, &mut world, &self.s, &self.air, &floor)
+        }
+
+        fn run(&mut self, secs: f64, dt: f64) -> Blown {
+            let mut last = Blown::default();
+            for _ in 0..(secs / dt).round() as usize {
+                last = self.step(dt);
+            }
+            last
+        }
+    }
+
+    fn hem(b: &Blown) -> [Vec3; COLUMNS] {
+        b.skirt[ROWS - 1].map(|v| v.truncate())
+    }
+
+    fn farthest(a: &Blown, b: &Blown) -> f32 {
+        let pairs = a.skirt.iter().flatten().zip(b.skirt.iter().flatten());
+        pairs.map(|(a, b)| a.distance(*b)).fold(0., f32::max)
+    }
+
+    #[test]
+    fn everything_in_the_wardrobe_has_a_fabric() {
+        for (part, all) in [
+            (Part::Jacket, &FABRICS.jackets),
+            (Part::Trousers, &FABRICS.trousers),
+        ] {
+            for style in part.styles() {
+                let f = all
+                    .get(style.name)
+                    .unwrap_or_else(|| panic!("{}", style.name));
+                assert!(f.loose > 0. && f.weight > 0. && f.stiff > 0. && f.flutter > 0.);
+            }
+            assert_eq!(all.len(), part.styles().len());
+        }
+    }
+
+    #[test]
+    fn cloth_hangs_still_on_a_skier_who_stands_in_still_air() {
+        let mut doll = Doll::new("Shell");
+        let mut last = doll.run(2., 1. / 60.);
+        assert!(hem(&last).iter().all(|v| v.length() < 0.004), "{last:?}");
+        for _ in 0..120 {
+            let next = doll.step(1. / 60.);
+            assert!(farthest(&last, &next) < 1e-4, "{}", farthest(&last, &next));
+            last = next;
+        }
+    }
+
+    /// The front of the skirt is pressed on, the lee swells, and more so the faster.
+    /// Shells give more than quilts, and a race suit does not move.
+    #[test]
+    fn the_wind_swells_a_loose_jacket_in_the_lee() {
+        let lee = |jacket: &str, speed: f64| {
+            let mut doll = Doll::new(jacket);
+            doll.s.velocity = DVec3::Z * speed;
+            let (mut front, mut back) = (0., 0.);
+            doll.run(1., 1. / 60.);
+            for _ in 0..120 {
+                let hem = hem(&doll.step(1. / 60.));
+                front += hem[0].z / 120.;
+                back -= hem[COLUMNS / 2].z / 120.;
+            }
+            assert!(front < 0.004, "{jacket} {front} at {speed}");
+            back
+        };
+        let [slow, fast] = [8., 25.].map(|v| lee("Shell", v));
+        assert!(slow > 0.006 && fast > slow * 1.4, "{slow} {fast}");
+        assert!(fast < 0.08, "{fast}");
+        assert!(lee("Puffer", 25.) < fast * 0.6);
+        assert!(lee("Racer", 25.) < 0.012);
+    }
+
+    #[test]
+    fn a_standing_skier_moves_in_a_gust() {
+        let mut doll = Doll::new("Shell");
+        doll.air = Air {
+            mean: DVec3::new(9., 0., -9.),
+            gusts: 0.6,
+            change: 0.,
+            seed: 3,
+        };
+        let first = doll.run(1., 1. / 60.);
+        let mut most = 0_f32;
+        for _ in 0..180 {
+            most = most.max(farthest(&first, &doll.step(1. / 60.)));
+        }
+        assert!(most > 0.015, "{most}");
+    }
+
+    #[test]
+    fn from_afar_the_jacket_stays_as_the_bones_hold_it() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 15.;
+        let near = doll.run(1., 1. / 60.);
+        doll.cloth.stay_far(true);
+        assert_eq!(doll.run(1., 1. / 60.), Blown::default());
+        // Near again it has the wind in it from the first picture on.
+        doll.cloth.stay_far(false);
+        let first = doll.step(1. / 60.);
+        assert!(farthest(&near, &first) < 0.03);
+        assert!(farthest(&first, &doll.step(1. / 60.)) < 0.02);
+    }
+
+    #[test]
+    fn a_drop_lifts_the_hem_and_the_landing_slams_it_down() {
+        let mut doll = Doll::new("Shell");
+        let up = |b: &Blown| hem(b).iter().map(|v| v.y).sum::<f32>() / COLUMNS as f32;
+        let rest = up(&doll.run(1., 1. / 60.));
+        let mut last = Blown::default();
+        for _ in 0..60 {
+            doll.s.velocity.y -= 9.81 / 60.;
+            last = doll.step(1. / 60.);
+        }
+        assert!(up(&last) > rest + 0.006, "{} from {rest}", up(&last));
+        doll.s.velocity.y = 0.;
+        let lowest = (0..20).map(|_| up(&doll.step(1. / 60.)));
+        assert!(lowest.fold(f32::MAX, f32::min) < rest + 0.002);
+    }
+
+    #[test]
+    fn a_teleport_or_a_cut_gives_the_cloth_no_energy() {
+        let mut doll = Doll::new("Anorak");
+        doll.s.velocity = DVec3::Z * 12.;
+        let before = doll.run(1., 1. / 60.);
+        doll.s.com += DVec3::new(400., -60., 900.);
+        let after = doll.step(1. / 60.);
+        assert!(farthest(&before, &after) < 0.03);
+        // Back in time, as in a replay: at rest in the wind of that moment.
+        doll.s.time -= 0.7;
+        let again = doll.step(1. / 60.);
+        assert!(hem(&again).iter().all(|v| v.length() < 0.12));
+        assert!(farthest(&again, &doll.step(1. / 60.)) < 0.03);
+    }
+
+    /// The body stays, only the point from which it is measured is another.
+    #[test]
+    fn another_centre_of_mass_moves_no_cloth() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 3.;
+        let before = doll.run(1., 1. / 60.);
+        let mut other = doll;
+        other.s.time += 1. / 60.;
+        other.s.com += other.s.velocity / 60. - DVec3::Y * 0.09;
+        let foot = other.s.com - DVec3::Y * 1.01;
+        let mut world = (other.skel.bind).map(|b| RigidTransform::new(foot + b.p, b.q));
+        let floor = |_: f64, _: f64| -99.;
+        let after = (other.cloth).step(&other.skel, &mut world, &other.s, &other.air, &floor);
+        let far = farthest(&before, &after);
+        assert!(far < 0.004, "{far}");
+    }
+
+    /// Lying in deep snow, the surface is above the jacket. That must not press it
+    /// into the back.
+    #[test]
+    fn snow_over_a_sunken_body_leaves_its_clothes_in_place() {
+        let mut doll = Doll::new("Shell");
+        doll.s.mode = SkierMode::Crashed;
+        let lying = |doll: &mut Doll| {
+            doll.s.time += 1. / 60.;
+            let q = DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+            let com = doll.s.com;
+            let world = doll.skel.bind;
+            let mut world = world.map(|b| RigidTransform::new(com + q * b.p, q * b.q));
+            // The back is lowest and lies 30 cm down.
+            let floor = |_: f64, _: f64| com.y + 0.1;
+            (doll.cloth).step(&doll.skel, &mut world, &doll.s, &doll.air, &floor)
+        };
+        for _ in 0..60 {
+            let b = lying(&mut doll);
+            for (r, ring) in b.skirt.iter().enumerate() {
+                for (c, v) in ring.iter().enumerate() {
+                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let v = v.truncate();
+                    assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_motion_is_the_same_at_any_frame_rate() {
+        let at = |dt: f64| {
+            let mut doll = Doll::new("Shell");
+            doll.s.velocity = DVec3::Z * 9.;
+            let mut last = doll.run(0.5, dt);
+            // Once around, in 1 s.
+            for i in 1..=(1. / dt).round() as usize {
+                last = doll.turned(dt, DQuat::from_rotation_y(i as f64 * dt * f64::from(TAU)));
+            }
+            last
+        };
+        let best = at(1. / 240.);
+        for fps in [30., 60., 120., 480.] {
+            let far = farthest(&best, &at(1. / fps));
+            assert!(far < 0.012, "{far} at {fps}");
+        }
+    }
+
+    /// Also when thrown about: cloth stays on the body, whole and finite.
+    #[test]
+    fn a_tumble_neither_tears_nor_turns_the_skirt_inside_out() {
+        let mut doll = Doll::new("Anorak");
+        doll.s.velocity = DVec3::new(4., -3., 14.);
+        for i in 0..600 {
+            let t = f64::from(i) / 60.;
+            if i % 37 == 0 {
+                doll.s.velocity = DVec3::new(6. * t.sin(), -4. + 9. * (3. * t).cos(), 9.);
+            }
+            let q = DQuat::from_rotation_x(7. * t) * DQuat::from_rotation_z(4. * t.sin());
+            let b = doll.turned(1. / 60., q);
+            for (r, ring) in b.skirt.iter().enumerate() {
+                for (c, v) in ring.iter().enumerate() {
+                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let v = v.truncate();
+                    assert!(v.is_finite() && v.length() < 0.15, "{v}");
+                    assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
+                }
+            }
+            for i in 1..SCARF {
+                let link = doll.cloth.scarf.at[i] - doll.cloth.scarf.at[i - 1];
+                assert!((0.05..0.25).contains(&link.length()), "{link}");
+            }
+        }
+    }
+
+    /// `cargo test --release what_the_clothes_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a clock"]
+    fn what_the_clothes_cost() {
+        for fps in [60., 120.] {
+            let mut doll = Doll::new("Shell");
+            doll.s.velocity = DVec3::Z * 18.;
+            doll.run(1., 1. / fps);
+            let mut spent: Vec<f64> = (0..4000)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    std::hint::black_box(doll.step(1. / fps));
+                    began.elapsed().as_secs_f64() * 1e6
+                })
+                .collect();
+            spent.sort_by(f64::total_cmp);
+            let [half, most] = [0.5, 0.99].map(|k| spent[(4000. * k) as usize]);
+            println!("{fps} fps: {half:.1} us a frame, 99 % under {most:.1}");
+        }
+    }
+}

@@ -1,4 +1,4 @@
-// Character animation, IK, spring bones and snow cling. Looks are in looks.ron.
+// Character animation, IK and snow cling. Looks are in looks.ron, clothes in the wind in cloth.ron.
 (
     ski_half_length: 0.88,
     leg_soft_ratio: 0.978,
@@ -21,13 +21,6 @@
     pole_carry: 0.13,
     pole_swing_omega: 8.5,
     pole_swing_zeta: 0.65,
-    scarf_omega: 11.0,
-    scarf_zeta: 0.42,
-    hood_omega: 13.0,
-    hood_zeta: 0.58,
-    hem_omega: 15.0,
-    hem_zeta: 0.62,
-    hem_wind: (0.016, 1.6, 0.16),
     ragdoll_blend_secs: 0.15,
     rise_blend_secs: 0.4,
     snow_cling_fade_secs: 20.0,
@@ -64,7 +57,7 @@
         ),
         down: (
             boots: (0.0, 0.0, 0.0), tips: 0.0, hips: (0.0, 0.0), fold: 0.12,
-            hands: (0.53, -0.05, 0.36), poles: (0.26, 0.60, 0.70),
+            hands: (0.45, -0.20, 0.46), poles: (0.26, 0.60, 0.70),
         ),
         spin: (
             boots: (-0.02, 0.17, -0.06), tips: 0.04, hips: (0.04, 0.02), fold: 0.34,

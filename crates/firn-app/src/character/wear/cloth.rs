@@ -38,6 +38,12 @@ impl Hold {
         all.strongest()
     }
 
+    /// The bones, by their place in the skeleton, and their shares.
+    pub fn shares(&self) -> impl Iterator<Item = (usize, f32)> {
+        let all = self.bone.into_iter().zip(self.share);
+        all.filter(|s| s.1 > 0.).map(|(b, s)| (usize::from(b), s))
+    }
+
     /// Bones and shares out of 255, which sum to exactly 255.
     pub(super) fn packed(&self) -> ([u8; 4], [u8; 4]) {
         let mut share = self.share.map(|s| (s * 255.).round() as i32);
@@ -813,13 +819,16 @@ pub fn noise(p: Vec2) -> f32 {
     )
 }
 
-/// Loose cloth around a limb, from about -0.6 to 0.6: long soft hollows with
-/// sharper ridges between them. `at` is metres around and along.
+/// Loose cloth around a limb, from about -0.5 to 0.5: coherent circumferential
+/// compression pleats that wrap smoothly around `at.x` and stack along `at.y`,
+/// avoiding high-frequency triangle faceting on coarse meshes.
 pub fn gather(at: Vec2) -> f32 {
-    let q = Vec2::new(at.x * 8. + at.y * 2.5, at.y * 19. + at.x * 5.);
-    let q = q + Vec2::splat(1.4 * noise(q * 0.45 + 3.));
-    let ridge = |v: f32| 1. - (2. * v - 1.).abs();
-    ridge(noise(q)) + 0.35 * noise(q * 2.3 + 9.) - 0.7
+    let phase =
+        at.y * 26. + 2.2 * (at.x * 4.5).sin() + 1.6 * noise(Vec2::new(at.x * 2.2, at.y * 5.5));
+    let pleat = phase.sin();
+    let second = (phase * 1.85 + 1.1).sin();
+    let mod_env = 0.55 + 0.45 * noise(Vec2::new(at.x * 2.8 + 4., at.y * 6.2 + 2.));
+    (0.68 * pleat + 0.24 * second * second - 0.12) * mod_env * 0.65
 }
 
 /// The value at `x` of a smooth line through `(place, value)` points.

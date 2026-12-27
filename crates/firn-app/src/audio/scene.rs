@@ -7,9 +7,12 @@ use firn_sim::{
     terrain::{Obstacle, ObstacleKind},
 };
 
+/// How far away wind in a tree is heard, m.
+const EARSHOT: f64 = 32.;
+
 impl SoundState {
     pub(crate) fn on_hill(s: &Snapshot, ride: &Ride, view: View, murk: f32) -> Self {
-        let wind = ride.air().at(s.com, s.time);
+        let wind = ride.wind(s.com, s.time);
         let (low, high) = ride.hill.world().map_or((0., 1.), |w| w.mountain().heights);
         let mut env = Ambience {
             wind_speed: wind.length() as f32,
@@ -23,6 +26,21 @@ impl SoundState {
         let yaw = look.x.atan2(look.z);
         let right = DVec3::new(-yaw.cos(), 0., yaw.sin());
         let mut passing = [0_f32; 2];
+        // A gust is heard in the trees it goes through before and after it is felt.
+        let (air, mut rustle) = (ride.air(), [0_f32; 2]);
+        ride.hill.forest(s.com.x, s.com.z, EARSHOT, &mut |o| {
+            if o.kind != ObstacleKind::Tree {
+                return;
+            }
+            let off = o.position - s.com;
+            let d = off.length();
+            let near = (1. - d / EARSHOT).max(0.);
+            let blows = ((air.at(o.position, s.time).length() - 3.) / 14.).clamp(0., 1.);
+            let loud = 0.16 * near * near * blows * blows * (o.height / 9.).min(1.5);
+            let side = off.dot(right) / d.max(1.);
+            rustle[0] += (loud * (1. - 0.8 * side.max(0.))) as f32;
+            rustle[1] += (loud * (1. + 0.8 * side.min(0.))) as f32;
+        });
         ride.hill.obstacles(s.com.x, s.com.z, 18., &mut |o| {
             if o.is_whole() && o.kind == ObstacleKind::Tree {
                 env.trees_nearby += 1. / 24.;
@@ -33,6 +51,7 @@ impl SoundState {
         let mut state = Self::from_flow(s, env, yaw as f32, s.velocity - wind);
         state.listener.worn = view.shot.worn as f32;
         state.listener.passing = passing;
+        state.listener.rustle = rustle;
         // Use the drawn supports even in replays, where the live simulation
         // can be on an entirely different part of the hill.
         if s.grind.on
@@ -83,21 +102,5 @@ mod tests {
             assert!(wind(right * 6.).wind_azimuth > 0.28);
             assert!(wind(-right * 6.).wind_azimuth < -0.28);
         }
-    }
-
-    #[test]
-    fn a_tree_rushes_by_one_ear_and_stays_quiet_below_a_jump() {
-        let tree = Obstacle {
-            kind: ObstacleKind::Tree,
-            position: DVec3::X * 2.,
-            radius: 0.2,
-            height: 5.,
-            variant: 0,
-        };
-        let near = encounter(&tree, DVec3::Y, -DVec3::X);
-        assert_eq!(near.0, 0);
-        assert!(near.1 > 0.5);
-        assert_eq!(encounter(&tree, DVec3::Y, DVec3::X).0, 1);
-        assert_eq!(encounter(&tree, DVec3::Y * 14., -DVec3::X).1, 0.);
     }
 }

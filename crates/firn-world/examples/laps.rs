@@ -37,25 +37,56 @@ fn habits(seed: u64) -> Habits {
     }
 }
 
+/// Parses a semicolon-separated run-log input cell (`count*a/b/c/d/e/f/g;...`) strictly.
+fn parse_batches(input: &str) -> Result<Vec<InputFrame>, String> {
+    let mut out = Vec::new();
+    for part in input.split(';').filter(|s| !s.is_empty()) {
+        let (times, numbers) = part
+            .split_once('*')
+            .ok_or_else(|| format!("missing '*' in input batch {part:?}"))?;
+        let times: usize = times
+            .parse()
+            .map_err(|_| format!("invalid repeat count in {part:?}"))?;
+        let numbers: Vec<i64> = numbers
+            .split('/')
+            .map(|n| n.parse::<i64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| format!("non-numeric axis in {part:?}"))?;
+        let key = InputFrame::from_log(&numbers)
+            .ok_or_else(|| format!("invalid input fields in {part:?}"))?;
+        out.extend(std::iter::repeat_n(key, times));
+    }
+    Ok(out)
+}
+
 /// The keys of a logged run, one for each tick.
 fn logged(file: &str) -> Vec<InputFrame> {
     let text = std::fs::read_to_string(file).expect("a log");
     let mut keys = Vec::new();
-    for line in text.lines().skip(2) {
+    for (line_no, line) in text.lines().enumerate().skip(2) {
         let Some(input) = line.split(',').nth(2) else {
             continue;
         };
-        for part in input.split_whitespace() {
-            let Some((times, numbers)) = part.split_once('*') else {
-                continue;
-            };
-            let numbers: Vec<i64> = numbers.split('/').filter_map(|n| n.parse().ok()).collect();
-            if let (Ok(times), Some(key)) = (times.parse(), InputFrame::from_log(&numbers)) {
-                keys.extend(std::iter::repeat_n(key, times));
-            }
-        }
+        let batch = parse_batches(input).unwrap_or_else(|e| panic!("{file}:{}: {e}", line_no + 1));
+        keys.extend(batch);
     }
     keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_semicolon_batches_and_rejects_malformed_fields() {
+        let ticks = parse_batches("1*0/0/0/0/4/0/0;2*0/0/0/0/0/0/0").unwrap();
+        assert_eq!(ticks.len(), 3);
+        assert_eq!(ticks[0].buttons.0, 4);
+        assert_eq!(ticks[1].buttons.0, 0);
+        assert_eq!(ticks[2].buttons.0, 0);
+        assert!(parse_batches("1*0/0/0/0/bad/0/0").is_err());
+        assert!(parse_batches("1*0/0/0").is_err());
+    }
 }
 
 struct Tally(Vec<f64>);

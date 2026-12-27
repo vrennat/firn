@@ -5,7 +5,7 @@ use crate::{
     Mountain, Mountainside,
     mountain::{Ground, POST, Ridge, Wear, metres},
 };
-use firn_sim::math::{cos, lerp, sin, smoothstep as ease};
+use firn_sim::math::{cos, exp, hypot, hypotf, lerp, sin, smoothstep as ease, tan};
 use firn_sim::transition::Shape;
 use serde::{Deserialize, Serialize};
 use std::{collections::BinaryHeap, sync::Arc};
@@ -190,9 +190,9 @@ impl Ridge {
                 for &(mid, width, amp) in &lines {
                     let t = (x + warp - mid) / width;
                     let profile = if amp > 0. {
-                        libm::exp(-1.58 * (t * t + 0.003).sqrt())
+                        exp(-1.58 * (t * t + 0.003).sqrt())
                     } else {
-                        libm::exp(-t * t)
+                        exp(-t * t)
                     };
                     ribs += amp * profile
                 }
@@ -686,7 +686,7 @@ impl Entry {
     fn sculpt(&self, land: &mut Grid, (x, z): (f64, f64), (u, v): (f64, f64), seed: u64) {
         let Grid { h, mask, n, m } = land;
         let (n, m) = (*n, *m);
-        let length = (u - x).hypot(v - z);
+        let length = hypot(u - x, v - z);
         let (dx, dz) = ((u - x) / length, (v - z) / length);
         let p = &self.profile;
         let start = p[0].0;
@@ -781,7 +781,7 @@ impl Jump {
 fn even_out(values: &[f64], spread: f64) -> Vec<f64> {
     let reach = (3. * spread).ceil() as isize;
     let weights: Vec<f64> = (-reach..=reach)
-        .map(|k| libm::exp(-0.5 * (k as f64 / spread).powi(2)))
+        .map(|k| exp(-0.5 * (k as f64 / spread).powi(2)))
         .collect();
     let total: f64 = weights.iter().sum();
     let last = values.len() as isize - 1;
@@ -808,7 +808,7 @@ fn even_out(values: &[f64], spread: f64) -> Vec<f64> {
 /// Heights a metre apart, changed as little as possible so that they fall by an
 /// angle between the two, degrees. The first and last stay where they are.
 fn grade(heights: &[f64], (gentle, steep): (f64, f64)) -> Vec<f64> {
-    let fall = |degrees: f64| libm::tan(degrees.to_radians());
+    let fall = |degrees: f64| tan(degrees.to_radians());
     let (low, high) = (fall(gentle), fall(steep));
     let last = heights.len() - 1;
     // Fill below the start, cut above the end and do half of each in between.
@@ -885,7 +885,7 @@ impl Run {
         let along = |k: usize| {
             let (a, b) = (k.saturating_sub(1), (k + 1).min(xs.len() - 1));
             let (dx, dz) = (xs[b] - xs[a], zs[b] - zs[a]);
-            let length = dx.hypot(dz).max(1e-9);
+            let length = hypot(dx, dz).max(1e-9);
             (dx / length, dz / length)
         };
         let ground = |x: f64, z: f64| {
@@ -937,7 +937,7 @@ impl Run {
             let reach = (width * self.clearing(k as f64)).max(width + shoulder[k]);
             for j in posts(zs[k], reach) {
                 for i in posts(xs[k], reach) {
-                    let d = (i as f64 * 2. - xs[k]).hypot(j as f64 * 2. - zs[k]);
+                    let d = hypot(i as f64 * 2. - xs[k], j as f64 * 2. - zs[k]);
                     let best = &mut near[j * n + i];
                     if d < best.0 {
                         *best = (d, k);
@@ -976,7 +976,7 @@ impl Run {
             let (dx, dz) = along(k);
             let past = (i as f64 * 2. - xs[k]) * dx + (j as f64 * 2. - zs[k]) * dz;
             let (a, b) = (k.saturating_sub(1), (k + 1).min(floor.len() - 1));
-            let grade = (floor[b] - floor[a]) / (xs[b] - xs[a]).hypot(zs[b] - zs[a]).max(1e-9);
+            let grade = (floor[b] - floor[a]) / hypot(xs[b] - xs[a], zs[b] - zs[a]).max(1e-9);
             let bed = floor[k] + grade * past.clamp(-1., 1.) + edge * bank;
             h[post] = lerp(h[post] as f64, bed, weight) as f32;
         }
@@ -992,7 +992,7 @@ fn fracture_rock(h: &mut [f32], n: usize, seed: u64, r: Relief) {
             let k = j * n + i;
             let dx = bed[k + 2] - bed[k - 2];
             let dz = bed[k + 2 * n] - bed[k - 2 * n];
-            let amount = ease(0.84, 1.32, dx.hypot(dz) as f64 / 8.);
+            let amount = ease(0.84, 1.32, hypotf(dx, dz) as f64 / 8.);
             if amount == 0. {
                 continue;
             }
@@ -1101,7 +1101,7 @@ fn erode(h: &mut [f32], n: usize, wear: Wear) {
             if i % n == 0 || i % n == n - 1 {
                 continue;
             }
-            let rise = (h[i + 1] - h[i - 1]).hypot(h[i + n] - h[i - n]) * 0.5;
+            let rise = hypotf(h[i + 1] - h[i - 1], h[i + n] - h[i - n]) * 0.5;
             h[i] -= (0.004 * area[i].sqrt()).min(0.082) * rise;
         }
     }

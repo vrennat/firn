@@ -289,13 +289,14 @@ impl Contacts {
                 } else {
                     0.
                 };
-            // Nobody stays on a wall. They go on to where one can stand.
+            // Nobody stays on a wall. They go on to where one can stand. A wall
+            // without an end gets a hold on them little by little.
             let [wall, slope] = t.walls;
-            let hold = if rag.elapsed < t.timeout {
-                crate::math::smoothstep(wall, slope, p.n.y)
-            } else {
-                1.
-            };
+            let hold = crate::math::smoothstep(wall, slope, p.n.y).max(crate::math::smoothstep(
+                t.timeout,
+                3. * t.timeout,
+                rag.elapsed,
+            ));
             let loss = (p.loss(&t.slides, before.length()) + late) * rag.grip * hold;
             slide = p.brake(slide, before, loss * h, rag.elapsed < rag.separating_until);
             if let Some((_, index)) = self.support {

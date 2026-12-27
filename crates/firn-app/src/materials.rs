@@ -18,9 +18,8 @@ pub struct Materials {
     pub foliage_albedo: TextureView,
     pub foliage_detail: TextureView,
     pub repeat: Sampler,
-    pub clamp: Sampler,
-    /// CPU copy of foliage card `[alpha, snow_mask]` per layer (256x256) for exact impostor baking.
-    pub foliage_cpu: Vec<Vec<[u8; 2]>>,
+    /// For the pictures of far trees.
+    pub foliage: Vec<Foliage>,
 }
 
 impl Materials {
@@ -32,20 +31,8 @@ impl Materials {
             pbr_a.push(a);
             pbr_d.push(d);
         }
-        let mut fol_a = Vec::with_capacity(FOLIAGE_LAYERS as usize);
-        let mut fol_d = Vec::with_capacity(FOLIAGE_LAYERS as usize);
-        let mut foliage_cpu = Vec::with_capacity(FOLIAGE_LAYERS as usize);
-        for layer in 0..FOLIAGE_LAYERS {
-            let (a, d) = bake_foliage(layer);
-            let mask: Vec<[u8; 2]> = a
-                .iter()
-                .zip(d.iter())
-                .map(|(al, dt)| [al[3], dt[2]])
-                .collect();
-            foliage_cpu.push(mask);
-            fol_a.push(a);
-            fol_d.push(d);
-        }
+        let foliage = foliage();
+        let (fol_a, fol_d): (Vec<_>, Vec<_>) = foliage.iter().cloned().unzip();
 
         let pbr_albedo = upload_array(g, "pbr albedo", &pbr_a, false);
         let pbr_detail = upload_array(g, "pbr detail", &pbr_d, false);
@@ -62,16 +49,6 @@ impl Materials {
             anisotropy_clamp: 4,
             ..Default::default()
         });
-        let clamp = g.device.create_sampler(&SamplerDescriptor {
-            label: Some("foliage clamp"),
-            address_mode_u: AddressMode::ClampToEdge,
-            address_mode_v: AddressMode::ClampToEdge,
-            min_filter: FilterMode::Linear,
-            mag_filter: FilterMode::Linear,
-            mipmap_filter: MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
-            ..Default::default()
-        });
 
         Self {
             pbr_albedo,
@@ -79,33 +56,29 @@ impl Materials {
             foliage_albedo,
             foliage_detail,
             repeat,
-            clamp,
-            foliage_cpu,
+            foliage,
         }
     }
 }
 
-/// CPU-side foliage alpha/snow sampler for software impostor baking.
-pub fn sample_foliage_cpu(masks: &[Vec<[u8; 2]>], layer: usize, u: f32, v: f32) -> (f32, f32) {
-    let buf = &masks[layer.min(masks.len() - 1)];
-    let x = ((u.clamp(0.0, 1.0) * (SIZE - 1) as f32).round() as usize).min(SIZE - 1);
-    let y = ((v.clamp(0.0, 1.0) * (SIZE - 1) as f32).round() as usize).min(SIZE - 1);
-    let [a, s] = buf[y * SIZE + x];
-    (f32::from(a) / 255.0, f32::from(s) / 255.0)
+/// Colour and cover, then normal, snow and how light shines through, of a spray of needles.
+pub type Foliage = (Vec<[u8; 4]>, Vec<[u8; 4]>);
+
+/// The sprays, one for each layer.
+pub fn foliage() -> Vec<Foliage> {
+    (0..FOLIAGE_LAYERS).map(bake_foliage).collect()
 }
 
-/// Bakes only the lightweight CPU foliage masks (used by unit tests without a GPU).
-#[cfg(test)]
-pub fn foliage_cpu_masks() -> Vec<Vec<[u8; 2]>> {
-    (0..FOLIAGE_LAYERS)
-        .map(|layer| {
-            let (a, d) = bake_foliage(layer);
-            a.iter()
-                .zip(d.iter())
-                .map(|(al, dt)| [al[3], dt[2]])
-                .collect()
-        })
-        .collect()
+/// Colour, cover and snow at a place on a spray.
+pub fn needles((albedo, detail): &Foliage, u: f32, v: f32) -> (glam::Vec3, f32, f32) {
+    let [x, y] = [u, v].map(|v| (v.clamp(0., 1.) * (SIZE - 1) as f32).round() as usize);
+    let i = y * SIZE + x;
+    let [r, g, b, there] = albedo[i].map(|v| f32::from(v) / 255.);
+    (
+        glam::Vec3::new(r, g, b),
+        there,
+        f32::from(detail[i][2]) / 255.,
+    )
 }
 
 fn upload_array(

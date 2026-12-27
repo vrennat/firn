@@ -1,7 +1,6 @@
 (
     schema_version: 1,
     camera: Action,
-    camera_set: 1,
     fov: 57.0,
     tier: High,
     volumes: (
@@ -16,6 +15,7 @@
     reduced_motion: false,
     invert_look_x: false,
     invert_look_y: false,
+    place: "firn",
     drop_index: 3,
     ski: AllMountain,
     weather_index: 0,

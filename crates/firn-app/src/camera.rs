@@ -8,12 +8,13 @@ mod mount;
 mod response;
 pub mod rig;
 
+use crate::character::springs::DampedSpring1;
 use crate::game::trail::Trail;
 use crate::replay::ReplayFrame;
 use crate::settings::CameraPreset;
 use firn_sim::{
     input::InputFrame,
-    math::{smoothstep, wrap_angle},
+    math::{lerp, smoothstep, wrap_angle},
     skier::Landed,
     snapshot::{SimEvent, SkierMode, Snapshot},
     terrain::{ObstacleKind, Terrain},
@@ -27,6 +28,22 @@ use serde::{Deserialize, Serialize};
 /// setting makes every view wider or narrower by its difference from this.
 pub const PLAIN_FOV: f64 = 57.0;
 
+/// How much of what speed does to a view shows all the time under Reduced Motion. The snow
+/// then runs about as fast as it did before the views answered speed.
+const STEADY: f64 = 0.05;
+
+/// The hardest a skier pulls away from the camera or runs up on it, m/s2. A landing or a
+/// knock changes the speed much faster, and is not meant to throw the camera about.
+const PULL: f64 = 14.;
+
+/// The skier runs up on the camera, or pulls away from it, by no more than this share of
+/// the arm.
+const CLOSE: f64 = 0.22;
+const AWAY: f64 = 0.30;
+
+/// The furthest the arm stands to the side to look past the skier, m.
+const ASIDE: f64 = 1.2;
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Settings {
     /// Speed of the scout camera, m/s.
@@ -35,10 +52,12 @@ pub struct Settings {
     pub height_response: f64,
     /// Room kept to trees and rocks, m.
     pub clearance: f64,
+    pub pace: response::Pace,
+    /// See [`Shot::smear`].
+    pub smear: [f64; 3],
     pub air: flight::Tuning,
     pub action: Rig,
     pub chase: Rig,
-    pub close: Rig,
     pub helmet: Rig,
     pub chest: Rig,
     pub ski: Rig,
@@ -52,7 +71,6 @@ impl Settings {
         match mode {
             Mode::Action => &self.action,
             Mode::Chase | Mode::Scout => &self.chase,
-            Mode::Close => &self.close,
             Mode::Helmet => &self.helmet,
             Mode::Chest => &self.chest,
             Mode::Ski => &self.ski,
@@ -87,8 +105,12 @@ pub struct Shot {
     pub optics: f64,
     /// See [`lens::Lens::bend`].
     pub bend: f64,
-    /// Share of the time between two frames that the shutter is open.
+    /// How long the shutter is open, s. What is on the way through the picture is drawn
+    /// as long as it goes in that time, at any frame rate.
     pub shutter: f64,
+    /// The picture is sharp this near its middle and shows all of the blur this far
+    /// from it, both with 1 for its width and its height. And the longest blur, in widths.
+    pub smear: [f64; 3],
     /// Brighter or darker than metered, in stops.
     pub stops: f64,
     /// Snow stuck to the glass, 0 to 1.
@@ -101,7 +123,8 @@ impl Default for Shot {
             worn: 0.0,
             optics: 0.0,
             bend: 0.0,
-            shutter: 0.5,
+            shutter: 1. / 120.,
+            smear: [0.0, 0.01, 0.02],
             stops: 0.0,
             glass: 0.0,
         }
@@ -178,7 +201,6 @@ pub enum Mode {
     #[default]
     Action,
     Chase,
-    Close,
     Helmet,
     Chest,
     Ski,
@@ -208,7 +230,6 @@ impl Mode {
         match preset {
             CameraPreset::Action => Self::Action,
             CameraPreset::Chase => Self::Chase,
-            CameraPreset::Close => Self::Close,
             CameraPreset::First => Self::Helmet,
             CameraPreset::Chest => Self::Chest,
             CameraPreset::Ski => Self::Ski,
@@ -251,13 +272,30 @@ pub struct Camera {
     ready: bool,
     height: f64,
     boom: f64,
+    /// How far the arm stands to the left of the skier, m.
     side: f64,
+    /// The side it keeps to while he would hide a tree or rock, 1 for the left and 0 with
+    /// nothing ahead, and how far it has to stand there, m.
+    keep: f64,
+    clear: DampedSpring1,
+    /// Lifts the end of the arm over a lip or a bank behind the skier, m.
+    raised: f64,
     mount: mount::Mount,
     /// Steepness of the slope ahead, smoothed, radians.
     steep: f64,
-    /// Where the camera hangs behind its place, and how fast that changes.
+    /// Where the camera hangs beside its place, and how fast that changes.
     drag: DVec3,
     drift: DVec3,
+    /// The way the skier travels, and how far he has pulled away along it, m.
+    course: DVec3,
+    behind: DampedSpring1,
+    /// Which side of him the camera keeps to, -1 to 1 for the right, and how far it
+    /// looks into the turn.
+    shoulder: f64,
+    into: DampedSpring1,
+    fov: f64,
+    /// The player's settings that shape the view, at the last picture.
+    asked: (Option<f64>, bool),
     last_velocity: DVec3,
     glass: f64,
     witness: fall::Witness,
@@ -293,10 +331,19 @@ impl Default for Camera {
             height: 0.0,
             boom: 1.0,
             side: 0.0,
+            keep: 0.0,
+            clear: DampedSpring1::new(0.),
+            raised: 0.0,
             mount: mount::Mount::default(),
             steep: 0.0,
             drag: DVec3::ZERO,
             drift: DVec3::ZERO,
+            course: DVec3::Z,
+            behind: DampedSpring1::new(0.),
+            shoulder: 0.0,
+            into: DampedSpring1::new(0.),
+            fov: PLAIN_FOV,
+            asked: (None, false),
             last_velocity: DVec3::ZERO,
             glass: 0.0,
             witness: fall::Witness::default(),
@@ -352,6 +399,12 @@ impl Camera {
         self.lookback_pitch = 0.14;
         self.lookback_zoom = 1.0;
         self.lookback_ready = false;
+    }
+
+    /// Has the next overview begin at its drop. The last one was of another mountain, and
+    /// from there it would be a flight.
+    pub fn leave_overview(&mut self) {
+        self.overview_ready = false;
     }
 
     /// Smoothly frames the 3D mountain overview around the selected drop point,
@@ -474,17 +527,31 @@ impl Camera {
         input: InputFrame,
         look: DVec2,
     ) -> View {
-        let dt = dt.min(0.05);
-        self.response.update(s, dt, !self.ready);
+        // A replay that starts over or is wound back goes to an earlier time.
+        let dt = dt.clamp(0., 0.05);
+        let cut = !self.ready;
+        self.response.update(&self.cfg.pace, s, dt, cut);
         self.feel(s, dt);
         if self.mode != Mode::Scout && self.ready {
             let (c, last) = (self.cfg.fall, [self.free, self.way]);
             self.witness.step(&c, s, terrain, dt, last, self.next, look);
         }
         self.flight.step(&self.cfg.air, s, terrain, dt);
-        let rig = self.rig();
         let share = self.witness.weight();
-        let calm = if self.reduced_motion { 0.0 } else { 1.0 };
+        let (calm, fast) = if self.reduced_motion {
+            (0.0, STEADY)
+        } else {
+            (1.0, self.response.fast.pos)
+        };
+        // Where the player's own setting leaves less room, all of the change gets smaller
+        // instead of stopping short, or he would grow as he goes faster. A third of it stays
+        // with the widest lens too, which has nothing else to show speed with.
+        let rig = self.rig();
+        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
+        let lens = |fov: f64| (fov + wider).clamp(25., 115.);
+        let (slow, full) = (lens(rig.lens.fov), lens(rig.lens.fov + rig.lens.widen));
+        let part = (full - slow) / rig.lens.widen.max(1e-6);
+        let rig = rig.at(fast * lerp(0.33, 1., part.clamp(0., 1.)));
         let mut eye;
         let mut direction;
         let mut roll = rig.roll * self.response.lean * calm;
@@ -521,6 +588,12 @@ impl Camera {
         }
         self.ready = true;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
+        let flex = rig.flex * self.shake * calm * (1. - share);
+        let [aside, up] = self.response.give.map(|g| g.pos * flex);
+        if self.mode != Mode::Scout && up != 0. {
+            // The end of the pole sags when he is thrown up, and so it looks up.
+            direction = Self::raise(direction, up);
+        }
         (self.free, self.way) = (eye, direction);
         // The mount flexes along the camera axes. Start a knock at its
         // contact time so the first kick never depends on the replay clock.
@@ -546,6 +619,7 @@ impl Camera {
             optics: worn * self.curve * calm,
             bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
             shutter: rig.shutter,
+            smear: self.cfg.smear,
             stops: rig.stops,
             glass: self.glass * calm,
         };
@@ -558,16 +632,25 @@ impl Camera {
                 shot,
             };
         }
-        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let widen = rig.lens.widen * calm * self.response.wide
-            + self.cfg.air.wide * calm * self.flight.share(rig.aloft);
-        let widen = widen * (1. - share);
-        let fov = rig.lens.fov + (self.cfg.fall.fov - rig.lens.fov) * share;
+        let aloft = self.cfg.air.wide * calm * self.flight.share(rig.aloft);
+        let fov = lerp(slow, full, fast) + aloft;
+        let fov = lerp(fov, lens(self.cfg.fall.fov), share);
+        // A fall moves the whole camera, and the lens goes with it, or he would look small
+        // until it has closed. The player's own change of it shows at once.
+        let asked = (self.user_fov, self.reduced_motion);
+        let cut = cut || std::mem::replace(&mut self.asked, asked) != asked;
+        let step = self.cfg.pace.zoom * (1. + 5. * share) * dt;
+        let step = if cut { f64::MAX } else { step };
+        self.fov += (fov - self.fov).clamp(-step, step);
         View {
             eye,
             direction,
-            roll: roll * (1. - share) + 0.22 * jolt * (24. * age).cos(),
-            fov: (fov + wider + widen).clamp(25., 115.),
+            roll: if self.reduced_motion {
+                0.0
+            } else {
+                roll * (1. - share) + aside + 0.22 * jolt * (24. * age).cos()
+            },
+            fov: self.fov.clamp(25., 115.),
             shot,
         }
     }
@@ -600,11 +683,12 @@ impl Camera {
             self.impact_age = 0.;
             self.trauma = hit;
         }
-        // Deep snow at speed flies into the lens. The wind clears it again.
+        // Snow over the knees at speed flies into the lens, not every ride in
+        // powder. The wind clears it again.
         let deep = s.skis.iter().map(|k| k.sinkage).fold(0., f64::max);
         let speed = s.velocity.length();
         let plume = smoothstep(3., 24., s.skis[0].spray_rate + s.skis[1].spray_rate);
-        let hit = smoothstep(0.11, 0.36, deep) * smoothstep(4., 17., speed) * plume;
+        let hit = smoothstep(0.24, 0.5, deep) * smoothstep(4., 17., speed) * plume;
         // In a fall it steps back out of the snow, and has to show the skier.
         let (hit, dry) = if s.mode == SkierMode::Crashed {
             (0., 3.5)
@@ -649,9 +733,12 @@ impl Camera {
         if !self.ready {
             self.height = p.y;
             self.boom = 1.;
-            self.side = 0.;
+            (self.side, self.keep, self.raised) = (0., 0., 0.);
             self.drag = DVec3::ZERO;
             self.drift = DVec3::ZERO;
+            self.course = heading.normalize_or(DVec3::Z);
+            self.behind = DampedSpring1::new(0.);
+            (self.shoulder, self.into) = (0., self.behind);
             self.last_velocity = s.velocity;
         }
         let aloft = self.flight.share(rig.aloft);
@@ -662,8 +749,15 @@ impl Camera {
         self.height = self.height.clamp(p.y - slack, p.y + slack);
         // Off the snow the slope below says nothing about the way.
         let pitch = self.flight.pitch(pitch, rig.aloft);
-        let inside = -rig.inside * self.response.lean;
-        self.side += (inside - self.side) * (1. - (-dt * 7.).exp());
+        let lean = self.response.lean;
+        let turning = s.mode == SkierMode::Skiing;
+        // After a turn it stays on the inside of it. A small correction does not count. It
+        // changes over in about a third of a second: on the way it is right behind him.
+        if turning && lean.abs() > 0.2 {
+            self.shoulder += (lean.signum() - self.shoulder) * (1. - (-dt * 3.5).exp());
+        }
+        let into = if turning { lean } else { 0. };
+        self.into.step(into, 6., 1., dt);
         let target = DVec2::new(yaw - look.x * 1.65, pitch + look.y * 0.68);
         if !self.ready {
             self.angles = target;
@@ -718,6 +812,7 @@ impl Camera {
             tilt: rig.tilt - c.air.tilt * air,
             ..*rig
         };
+        self.stand_aside(s, terrain, dt, rig, [p, f], calm);
         let sway =
             rig.sway * self.shake * calm * (0.35 + 0.65 * (s.velocity.length() / 25.).min(1.));
         let wave = |a: f64, b: f64| (a * s.time).sin() * 0.6 + (b * s.time + 1.3).sin() * 0.4;
@@ -725,10 +820,27 @@ impl Camera {
             * (rig.up - rig.press * self.response.compression * self.shake * calm
                 + sway * wave(2.9, 5.3))
             - f * rig.back
-            + q * DVec3::X * (self.side * calm - rig.side + sway * wave(2.1, 3.7))
-            + self.drag;
+            + q * DVec3::X * (self.side - rig.side + sway * wave(2.1, 3.7))
+            + self.drag
+            - self.course * soft(self.behind.pos, [CLOSE, AWAY].map(|k| k * rig.back));
         // The end of the arm hangs this far above an even slope at the least.
         let room = c.clearance.min(0.5 * (0.9 + rig.up).max(0.1));
+        // Snow between him and the end of the arm lifts the end over it. Coming closer
+        // would put his back before everything just as he flies off a lip.
+        let over = |end: DVec3| {
+            (1..=12).fold(0_f64, |most, k| {
+                let t = f64::from(k) / 12.;
+                let point = s.com.lerp(end, t);
+                let snow = terrain.height(point.x, point.z) + lerp(0.2, room, t);
+                most.max((snow - point.y) / t)
+            })
+        };
+        let lift = over(p + arm).min(rig.back.max(0.));
+        let rate = if lift > self.raised { 10. } else { 2.5 };
+        self.raised += (lift - self.raised) * (1. - (-dt * rate).exp());
+        // A wall too high for that still brings it in.
+        let steep = over(p + arm + DVec3::Y * lift) > 0.05;
+        let arm = arm + DVec3::Y * self.raised;
         let mut reach = 1.0_f64;
         terrain.obstacles(p.x, p.z, arm.length() + 3., &mut |o| {
             let v = o.position - p;
@@ -746,7 +858,7 @@ impl Camera {
             let f = smoothstep(c.clearance, c.clearance + 1.5, r);
             reach = reach.min((t - 0.18).max(0.34) * (1. - f) + f);
         });
-        for k in 1..=12 {
+        for k in (1..=12).filter(|_| steep) {
             let t = k as f64 / 12.;
             let point = p + arm * t;
             let gap = point.y - terrain.height(point.x, point.z);
@@ -761,22 +873,106 @@ impl Camera {
         let mut eye = p + arm * self.boom;
         eye.y = eye.y.max(terrain.height(eye.x, eye.z) + rig.floor);
         let way = (p + f * (rig.ahead * self.boom) - eye).normalize_or(DVec3::Z);
+        // Into the turn, where the way goes on.
+        let way = DQuat::from_rotation_y(-rig.glance * self.into.pos * calm) * way;
         let lift = rig.tilt.to_radians() + rig.level * (-slope).max(0.);
         (eye, Self::raise(way, lift))
     }
 
-    /// The arm or the drone gives way when the skier changes speed, then catches
-    /// up. At a steady speed it stands exactly in its place.
+    /// Moves the arm to the inside of a turn and a little beside him on the straight, and
+    /// far enough to one side that he does not hide a tree or rock he is about to reach.
+    fn stand_aside(
+        &mut self,
+        s: &Snapshot,
+        terrain: &dyn Terrain,
+        dt: f64,
+        rig: &Rig,
+        [p, f]: [DVec3; 2],
+        calm: f64,
+    ) {
+        let lean = self.response.lean;
+        let straight = (1. - lean.abs()).max(0.) * self.response.fast.pos;
+        let inside = -(rig.inside * lean + rig.beside * straight * self.shoulder) * calm;
+        let mut need: Option<f64> = None;
+        if rig.inside > 0. && s.mode == SkierMode::Skiing {
+            let speed = s.velocity.length();
+            let ahead = f.with_y(0.).normalize_or(DVec3::Z);
+            let left = DVec3::Y.cross(ahead);
+            // The arm takes most of a second to get there, and has to be there a second
+            // before he is.
+            let far = (speed * 2.).clamp(10., 60.);
+            let middle = p + ahead * (far * 0.5);
+            terrain.obstacles(middle.x, middle.z, far * 0.5 + 3., &mut |o| {
+                let off = o.position - p;
+                let (along, beside) = (off.dot(ahead), off.dot(left));
+                if !(2.5..far).contains(&along) || beside.abs() > o.radius + 1.8 {
+                    return;
+                }
+                if self.keep == 0. {
+                    // To the side of him where it shows already, unless he would cover it
+                    // from there just before he is at it.
+                    let shows = beside * rig.back + self.side * along;
+                    let side = if shows < 0. { -1. } else { 1. };
+                    let last = (speed * 0.3).max(3.);
+                    let ends = (0.27 * (rig.back + last) - side * beside * rig.back) / last;
+                    let other = ends > 0.7 * ASIDE && side * beside < 0.;
+                    self.keep = if other { -side } else { side };
+                    self.clear = DampedSpring1::new(self.keep * self.side);
+                }
+                // From the end of the arm he covers a strip as wide as his arms, which gets
+                // wider with the distance. It has to leave the middle of the thing free, and
+                // a little more, when the arm has come round.
+                let soon = (along - speed * 0.3).max(3.);
+                let half = 0.36;
+                let free = half + 0.5 * o.radius - self.keep * beside;
+                let stand = half + rig.back * free / soon;
+                need = Some(need.map_or(stand, |n| n.max(stand)).min(ASIDE));
+            });
+        }
+        let mut target = inside;
+        if self.keep != 0. {
+            // In a turn trees come and go before him many times a second. It takes its time
+            // to go back.
+            let (to, rate) = need.map_or((-ASIDE, 2.), |n| (n, 4.));
+            self.clear.step(to, rate, 1., dt);
+            if need.is_none() && self.clear.pos < self.keep * inside {
+                self.keep = 0.;
+            } else {
+                target = self.keep * self.clear.pos.max(self.keep * inside);
+            }
+        }
+        self.side += (target - self.side) * (1. - (-dt * 7.).exp());
+    }
+
+    /// The arm or the drone gives way when the skier changes speed, then catches up. A
+    /// skier who speeds up pulls away from it, and one who brakes comes closer. At a
+    /// steady speed it stands exactly in its place.
     fn hang(&mut self, s: &Snapshot, dt: f64, rig: &Rig, calm: f64) {
-        let change = s.velocity - self.last_velocity;
-        self.last_velocity = s.velocity;
+        let last = std::mem::replace(&mut self.last_velocity, s.velocity);
+        let (change, speed) = (s.velocity - last, s.velocity.length());
+        if speed > 1. {
+            // The way over the last eighth of a second. A single bump does not turn it.
+            let way = s.velocity / speed;
+            let turned = self.course.lerp(way, 1. - (-dt * 8.).exp());
+            self.course = turned.normalize_or(way);
+        }
+        if rig.trail <= 0. || calm == 0. {
+            self.behind = DampedSpring1::new(0.);
+        } else {
+            // Off the snow both of them fall, and nothing pulls them apart.
+            if s.mode == SkierMode::Skiing {
+                let gain = speed - last.length();
+                self.behind.vel += gain.clamp(-PULL * dt, PULL * dt);
+            }
+            self.behind.step(0., rig.trail, 1., dt);
+        }
         if rig.carry <= 0. || calm == 0. {
             (self.drag, self.drift) = (DVec3::ZERO, DVec3::ZERO);
             return;
         }
         // A crash or a new start is a jump in speed and no push on the camera.
         if change.length() < 6. {
-            self.drift -= change;
+            self.drift -= change - self.course * change.dot(self.course);
         }
         let e = (-rig.carry * dt).exp();
         let b = self.drift + rig.carry * self.drag;
@@ -805,11 +1001,22 @@ impl Camera {
     }
 }
 
+/// Goes on more and more slowly, and never past the first limit below 0 or the second
+/// above it.
+fn soft(x: f64, [below, above]: [f64; 2]) -> f64 {
+    let most = if x < 0. { below } else { above };
+    most * (x / most.max(1e-6)).tanh()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ride::Ride;
-    use firn_sim::test_hill::Lane;
+    use firn_sim::{
+        snow::{ContactProfile, SurfaceDesc},
+        terrain::{Bounds, Obstacle, SurfacePoint},
+        test_hill::Lane,
+    };
 
     #[test]
     fn steadying_a_flip_keeps_the_jacket_out_of_the_lens() {
@@ -879,8 +1086,21 @@ mod tests {
                 (0., 0., 0.)
             );
             assert!(full.shot.optics > 0.);
-            assert!(still.direction.distance(plain.direction) < 1e-12);
+            // It looks further down with speed, but not under Reduced Motion.
+            let calm = view(true, 0., 0.);
+            assert!(still.direction.distance(calm.direction) < 1e-12);
             assert_ne!(full.direction, plain.direction);
+            // A lens the player has just chosen shows in the next picture.
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            let mut fov = |own| {
+                camera.user_fov = own;
+                let still = InputFrame::default();
+                (camera.update(&s, &*ride.hill, 1. / 60., still, DVec2::ZERO)).fov
+            };
+            assert!((fov(None) - 10. - fov(Some(PLAIN_FOV - 10.))).abs() < 0.3);
         }
     }
 
@@ -1018,6 +1238,112 @@ mod tests {
                 }
             }
             eprintln!("{lane:?} largest absolute NDC {worst}");
+        }
+    }
+
+    /// A start, a fast stretch, turns and a hard stop on an even slope. `side` is 1, or -1
+    /// for the same ride seen in a mirror. Gives time, speed, skier and view.
+    fn sprint(mode: Mode, hz: f64, side: f64, steady: bool) -> Vec<(f64, f64, DVec3, View)> {
+        use firn_sim::{snow::SnowPreset, test_hill::Plane};
+        let hill = Plane::preset(18., SnowPreset::FirmGroomed);
+        let mut camera = Camera {
+            mode,
+            reduced_motion: steady,
+            ..Camera::default()
+        };
+        // The slow sway of the arm does not know left from right.
+        camera.cfg.action.sway = 0.;
+        let (dt, mut speed, mut yaw, mut at) = (1. / hz, 3_f64, 0_f64, DVec3::ZERO);
+        (0..(20. * hz) as usize)
+            .map(|i| {
+                let t = i as f64 * dt;
+                let gain = match t {
+                    2.0..7.4 => 5.,
+                    15.0.. => -8.,
+                    _ => 0.,
+                };
+                speed = (speed + gain * dt).max(0.);
+                let turn = if (10.0..15.).contains(&t) {
+                    -0.4 * side * ((t - 10.) * 1.26).sin()
+                } else {
+                    0.
+                };
+                yaw += turn * dt;
+                let flat = DVec3::new(yaw.sin(), 0., yaw.cos());
+                let velocity = (flat - DVec3::Y * flat.z * hill.slope.tan()).normalize() * speed;
+                at += velocity * dt;
+                let mut s = Snapshot {
+                    time: t,
+                    velocity,
+                    com: at + DVec3::Y * 0.95,
+                    ..Default::default()
+                };
+                s.pelvis.p = s.com;
+                s.control.edge_target = -turn / 0.4;
+                let view = camera.update(&s, &hill, dt, InputFrame::default(), DVec2::ZERO);
+                (t, speed, s.com, view)
+            })
+            .collect()
+    }
+
+    /// The old lens went from 82 to 85 degrees and the arm gave way by 10 cm. The player did
+    /// not feel the speed.
+    #[test]
+    fn speed_shows_and_the_camera_never_whips() {
+        for mode in [Mode::Action, Mode::Chase] {
+            let ride = sprint(mode, 60., 1., false);
+            let at = |t: f64| &ride[(t * 60.).round() as usize];
+            let away = |t: f64| (at(t).3.eye - at(t).2).length();
+            let [slow, fast] = [1.9, 9.9].map(|t| at(t).3);
+            assert!(
+                fast.fov - slow.fov > 18.,
+                "{mode:?} {} {}",
+                slow.fov,
+                fast.fov
+            );
+            // The skier pulls away from a push, and comes close when he brakes.
+            let push = (120..444).map(|i| (ride[i].3.eye - ride[i].2).length());
+            let push = push.fold(0., f64::max) - away(1.9);
+            assert!((0.15..1.1).contains(&push), "{mode:?} falls {push} m back");
+            let brake = away(14.9) - away(15.8);
+            assert!(
+                (0.2..1.).contains(&brake),
+                "{mode:?} closes in by {brake} m"
+            );
+            let most = Camera::default().cfg.pace.zoom / 60. + 1e-9;
+            for w in ride.windows(2) {
+                let ([a, b], t) = ([&w[0], &w[1]], w[1].0);
+                assert!((b.3.fov - a.3.fov).abs() <= most, "{mode:?} zooms at {t}");
+                assert!(
+                    (b.3.eye - b.2).length() > 1.5,
+                    "{mode:?} in the skier at {t}"
+                );
+                let step = ((b.3.eye - b.2) - (a.3.eye - a.2)).length();
+                let turn = a.3.direction.angle_between(b.3.direction);
+                assert!(step < 0.06 && turn < 0.02, "{mode:?} {step} {turn} at {t}");
+            }
+            let mirror = |v: DVec3| DVec3::new(-v.x, v.y, v.z);
+            for (a, b) in ride.iter().zip(sprint(mode, 60., -1., false)) {
+                assert!(
+                    a.3.eye.distance(mirror(b.3.eye)) < 1e-6,
+                    "{mode:?} at {}",
+                    a.0
+                );
+                assert!(a.3.direction.distance(mirror(b.3.direction)) < 1e-6);
+            }
+            for (a, b) in ride
+                .iter()
+                .zip(sprint(mode, 120., 1., false).iter().step_by(2))
+            {
+                let off = ((a.3.eye - a.2) - (b.3.eye - b.2)).length();
+                assert!(
+                    off < 0.08,
+                    "{mode:?}: {off} m between 60 and 120 Hz at {}",
+                    a.0
+                );
+            }
+            let calm = sprint(mode, 60., 1., true);
+            assert!(calm.iter().all(|c| c.3.fov == calm[0].3.fov));
         }
     }
 
@@ -1211,6 +1537,247 @@ mod tests {
                     clip.w > 0.06 && clip.x.abs().max(clip.y.abs()) < 0.8 * clip.w,
                     "tick {} {clip:?}",
                     s.tick
+                );
+            }
+        }
+    }
+
+    /// Steadiness and framing of every camera over logged runs.
+    /// `LOGS=a.csv:b.csv cargo test --release -p firn-app camera_audit -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the run logs named in LOGS"]
+    fn camera_audit_metrics() {
+        use firn_sim::sim::TICK;
+        let logs = std::env::var("LOGS").expect("LOGS names run logs, parted by colons");
+        let dt = 1. / 60.;
+        let ticks = (dt / TICK).round() as usize;
+        for name in logs.split(':') {
+            let run = crate::runlog::Run::parse(&std::fs::read_to_string(name).unwrap()).unwrap();
+            let tape = run.tape();
+            let max_ticks = tape.inputs.len().min(45_000);
+            let gains = firn_sim::skier::SkierTuning {
+                size: run.header.skier.size,
+                ..Default::default()
+            };
+            let mut ride = run.ride(&gains).unwrap();
+            let mut snaps = Vec::with_capacity(max_ticks / ticks);
+            for t in (0..max_ticks).step_by(ticks) {
+                let mut events = Vec::new();
+                for k in t..(t + ticks).min(max_ticks) {
+                    tape.step(&mut ride, k);
+                    events.extend(ride.snapshot().events.iter().cloned());
+                }
+                let mut s = ride.snapshot().clone();
+                s.events = events;
+                snaps.push(s);
+            }
+            eprintln!(
+                "=== CAMERA METRICS on {name} (n={} frames) ===",
+                snaps.len()
+            );
+            for preset in CameraPreset::ALL {
+                let mode = Mode::from_preset(preset);
+                let (mut cam, mut cam_rm) = (
+                    Camera {
+                        mode,
+                        ..Default::default()
+                    },
+                    Camera {
+                        mode,
+                        reduced_motion: true,
+                        ..Default::default()
+                    },
+                );
+                let (mut prev_d, mut prev_v, mut prev_a) =
+                    (None::<DVec3>, None::<f64>, None::<f64>);
+                let (mut jerks, mut ski_f, mut occ, mut hor, mut min_c, mut rm_roll) =
+                    (Vec::new(), 0usize, 0usize, 0usize, f64::INFINITY, 0.0_f64);
+                for s in &snaps {
+                    let v = cam.update(s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO);
+                    rm_roll = rm_roll.max(
+                        cam_rm
+                            .update(s, &*ride.hill, dt, InputFrame::default(), DVec2::ZERO)
+                            .roll
+                            .abs(),
+                    );
+                    min_c = min_c.min(v.eye.y - ride.hill.height(v.eye.x, v.eye.z));
+                    if let Some(pd) = prev_d {
+                        let av = pd.angle_between(v.direction) / dt;
+                        if let Some(pv) = prev_v {
+                            let aa = (av - pv) / dt;
+                            if let Some(pa) = prev_a {
+                                jerks.push((aa - pa).abs());
+                            }
+                            prev_a = Some(aa);
+                        }
+                        prev_v = Some(av);
+                    }
+                    prev_d = Some(v.direction);
+                    if s.mode == SkierMode::Skiing && s.velocity.length() > 4.0 {
+                        ski_f += 1;
+                        let level = v.direction.with_y(0.).normalize_or(DVec3::Z);
+                        hor += usize::from(
+                            on_picture(&v, v.eye + level * 9e4)
+                                .is_some_and(|y| (0.5..1.0).contains(&y)),
+                        );
+                        let axz = s.com + s.velocity.with_y(0.) * 2.0;
+                        let ahead = DVec3::new(axz.x, ride.hill.height(axz.x, axz.z) + 0.8, axz.z);
+                        if !cam.rig().worn
+                            && let (Some((ax, ay)), Some((sx, sy)), Some((_, hy))) = (
+                                v.project_uv(ahead, 16. / 9.),
+                                v.project_uv(s.com, 16. / 9.),
+                                v.project_uv(s.upper.p + DVec3::Y * 0.45, 16. / 9.),
+                            )
+                        {
+                            let hw = (0.42
+                                / ((s.com - v.eye).length().max(0.5)
+                                    * (v.fov.to_radians() * 0.5).tan()
+                                    * (16. / 9.))) as f32;
+                            occ += usize::from(
+                                (ax - sx).abs() < hw && ay >= hy.min(sy) - 0.02 && ay <= sy + 0.08,
+                            );
+                        }
+                    }
+                }
+                jerks.sort_by(f64::total_cmp);
+                let p95 = jerks.get(jerks.len() * 95 / 100).copied().unwrap_or(0.);
+                let max = jerks.last().copied().unwrap_or(0.);
+                eprintln!(
+                    "  {mode:7?}: jerk_p95={p95:6.1} max={max:7.1} rad/s3 | 2s_occ={:5.1}% ({occ}/{ski_f}) | hor={:5.1}% | min_clr={min_c:4.2}m | rm_roll={rm_roll:.4}",
+                    100. * occ as f64 / ski_f.max(1) as f64,
+                    100. * hor as f64 / ski_f.max(1) as f64
+                );
+                assert_eq!(
+                    rm_roll, 0.0,
+                    "{mode:?} had non-zero roll under Reduced Motion"
+                );
+            }
+        }
+    }
+
+    /// A slope with one rock on it, this far to the left of the way, or with a kicker
+    /// 8 m long and 2.5 m high. Both are 60 m from the start.
+    #[derive(Clone, Copy, Debug)]
+    enum Course {
+        Rock(f64),
+        Kicker,
+    }
+
+    impl Course {
+        const AT: f64 = 60.;
+        const ROCK: f64 = 1.2;
+    }
+
+    impl Terrain for Course {
+        fn surface(&self, _: f64, z: f64) -> SurfacePoint {
+            let up = match self {
+                Self::Kicker if z < Self::AT => ((z - Self::AT) / 8. + 1.).max(0.),
+                _ => 0.,
+            };
+            SurfacePoint {
+                height: -0.25 * z + 2.5 * up * up,
+                dhdx: 0.,
+                dhdz: -0.25 + 0.625 * up,
+            }
+        }
+        fn profile(&self, _: f64, _: f64, _: &mut ContactProfile) {}
+        fn appearance(&self, _: f64, _: f64) -> SurfaceDesc {
+            Default::default()
+        }
+        fn obstacles(&self, _: f64, _: f64, _: f64, f: &mut dyn FnMut(&Obstacle)) {
+            if let Self::Rock(x) = *self {
+                f(&Obstacle {
+                    kind: ObstacleKind::Rock,
+                    position: DVec3::new(x, -0.25 * Self::AT, Self::AT),
+                    radius: Self::ROCK,
+                    height: 2.,
+                    variant: 0,
+                });
+            }
+        }
+        fn bounds(&self) -> Bounds {
+            Bounds {
+                min_x: -500.,
+                min_z: -500.,
+                max_x: 500.,
+                max_z: 500.,
+            }
+        }
+    }
+
+    /// The new camera stood to one side of him and then moved to the other for a block of
+    /// ice, which put him right before it. And on a kicker it ran into his back.
+    #[test]
+    fn he_never_covers_a_rock_or_the_landing() {
+        let rocks = [-0.9, -0.4, 0., 0.4, 0.9].map(Course::Rock);
+        for mode in [Mode::Action, Mode::Chase] {
+            for (course, speed) in (rocks.map(|r| (r, 15.)).into_iter())
+                .chain(rocks.map(|r| (r, 30.)))
+                .chain([(Course::Kicker, 21.)])
+            {
+                let mut camera = Camera {
+                    mode,
+                    ..Default::default()
+                };
+                let (dt, mut feet, mut fall) = (1. / 60., DVec3::ZERO, 0_f64);
+                let mut nearest = f64::MAX;
+                let mut usual = 0.;
+                for i in 0.. {
+                    let on = course.surface(0., feet.z);
+                    let air = matches!(course, Course::Kicker) && feet.z >= Course::AT;
+                    fall = if air {
+                        fall - 9.81 * dt
+                    } else {
+                        on.dhdz * speed
+                    };
+                    let velocity = DVec3::new(0., fall, speed);
+                    feet += velocity * dt;
+                    if !air {
+                        feet.y = course.height(0., feet.z);
+                    }
+                    let mut s = Snapshot {
+                        time: f64::from(i) * dt,
+                        mode: [SkierMode::Skiing, SkierMode::Airborne][usize::from(air)],
+                        com: feet + DVec3::Y * 0.95,
+                        velocity,
+                        ..Default::default()
+                    };
+                    s.pelvis.p = s.com;
+                    let v = camera.update(&s, &course, dt, Default::default(), DVec2::ZERO);
+                    if i == 0 {
+                        // As after a turn to the right.
+                        camera.shoulder = 1.;
+                    }
+                    let away = v.eye.distance(s.com);
+                    let left = (Course::AT - feet.z) / speed;
+                    if left > 0.6 {
+                        usual = away;
+                    }
+                    nearest = nearest.min(away);
+                    if let Course::Rock(x) = course {
+                        // Nobody turns away in the last quarter of a second.
+                        if left < 0.25 {
+                            break;
+                        }
+                        // To the left of the way it looks, for each metre away.
+                        let side = |p: DVec3| {
+                            let off = p - v.eye;
+                            off.dot(DVec3::Y.cross(v.direction).normalize()) / off.dot(v.direction)
+                        };
+                        let rock = DVec3::new(x, course.height(x, Course::AT) + 0.6, Course::AT);
+                        let covers = 0.27 / away;
+                        let off = (side(rock) - side(s.com)).abs();
+                        assert!(
+                            left > 1. || off > covers,
+                            "{mode:?}, {course:?} at {speed} m/s: hidden {left:.2} s before"
+                        );
+                    } else if left < -0.6 {
+                        break;
+                    }
+                }
+                assert!(
+                    nearest > (1. - CLOSE) * usual,
+                    "{mode:?}, {course:?}: {nearest:.2} m from his back, and {usual:.2} before"
                 );
             }
         }

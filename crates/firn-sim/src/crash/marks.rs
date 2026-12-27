@@ -101,6 +101,7 @@ impl Trace {
             sqrt(radius * radius - up * up)
         };
         Some(SkiMark {
+            weather: 0.,
             position: ((at + from) * 0.5).with_y(ground.height - depth),
             along,
             across,
