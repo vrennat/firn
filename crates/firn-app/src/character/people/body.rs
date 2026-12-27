@@ -293,7 +293,8 @@ impl Form {
         // Cloth sags between two lifted thighs.
         let lap = 0.55 * step(0.085, 0.01, p.x.abs()) * step(0.755, 0.83, p.y) * front;
         let own = Hold::of(&pull).mix(Hold::one(Bone::Pelvis), lap);
-        let coat = step(mix(0.93, 0.79, front), mix(1.02, 0.895, front), p.y);
+        let behind = step(-0.03, -0.12, p.z + 0.03);
+        let coat = step(mix(0.79, 0.93, behind), mix(0.895, 1.02, behind), p.y);
         own.mix(self.skirt_hold(p), coat)
     }
 
