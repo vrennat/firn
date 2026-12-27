@@ -5,7 +5,6 @@
 use super::{
     BufferUsages, Closet, Detail, Gpu, Look, Mesh, Order, Sewing, Shape, SkiPreset, buffer,
 };
-use crate::character::cloth::hem::{self, Hem};
 use crate::shell::now;
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -31,10 +30,6 @@ impl Outfit {
 
     pub fn piece(&mut self) -> bool {
         CLOSET.with_borrow_mut(|closet| self.0.step(closet))
-    }
-
-    pub fn hem(&self) -> Vec<u8> {
-        Hem::make(&self.0.shape.look()).map_or_else(Vec::new, |h| bytemuck::bytes_of(&h).to_vec())
     }
 
     pub fn vertices(&self) -> Vec<u8> {
@@ -86,7 +81,7 @@ export function release() { parts = undefined; }
 extern "C" {
     fn fit(code: &str, ski: usize, detail: usize);
     fn failed() -> bool;
-    fn made(vertices: Vec<u8>, indices: Vec<u8>, hem: Vec<u8>);
+    fn made(vertices: Vec<u8>, indices: Vec<u8>);
     fn size(part: usize) -> usize;
     fn chunk(part: usize, start: usize, end: usize) -> Vec<u8>;
     fn release();
@@ -124,7 +119,7 @@ impl Worker {
                 .get_or_insert_with(|| Box::new(Outfit(Sewing::new(order.shape, order.detail))));
             while now() < until {
                 if outfit.piece() {
-                    made(outfit.vertices(), outfit.indices(), outfit.hem());
+                    made(outfit.vertices(), outfit.indices());
                     self.page = None;
                     break;
                 }
@@ -157,9 +152,6 @@ impl Worker {
                 .write_buffer(target, offset as u64, &chunk(part, offset, end));
             *sent += end - offset;
             if *sent == vertices + indices {
-                let len = size(2);
-                let hem = (len != 0).then(|| bytemuck::pod_read_unaligned(&chunk(2, 0, len)));
-                hem::deliver(&order.shape.look(), hem);
                 release();
                 self.wanted = None;
                 return self.upload.take().map(|(mesh, _)| mesh);

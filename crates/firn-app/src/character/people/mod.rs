@@ -39,13 +39,12 @@ mod trousers;
 use super::look::{Body, Look, PARTS, Part};
 use super::skeleton::Skeleton;
 use body::Form;
-pub(super) use body::Hold;
 pub use closet::Closet;
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub use closet::build;
 pub(super) use closet::{Sewing, Shape};
 use coat::Coat;
-pub use coat::skirt;
+pub(super) use coat::{Held, skirt};
 use firn_sim::ski::{SkiPreset, SkiShape};
 pub(super) use gear::RACE as RACE_POLE;
 use material::{Material, SLOTS, Slot};

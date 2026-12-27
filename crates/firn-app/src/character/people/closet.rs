@@ -17,6 +17,7 @@ pub(in crate::character) struct Shape {
 }
 
 impl Shape {
+    #[cfg(target_arch = "wasm32")]
     pub fn look(self) -> Look {
         let mut look = Look {
             body: self.body,

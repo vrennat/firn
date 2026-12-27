@@ -11,7 +11,6 @@
 
 use super::look::{Look, Part};
 use super::people;
-pub(crate) mod hem;
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, Skeleton};
 use bytemuck::{Pod, Zeroable};
 use firn_sim::air::Air;
@@ -139,9 +138,8 @@ const SCARF_BONES: [Bone; SCARF - 1] = [Bone::Scarf0, Bone::Scarf1, Bone::Scarf2
 pub(super) struct Cloth {
     /// Jacket and trousers.
     fabrics: [Fabric; 2],
-    /// The rings of the skirt from the top down. `None` if tucked into a bib.
-    skirt: Option<std::sync::Arc<hem::Hem>>,
-    waiting: Option<hem::Cut>,
+    /// The rings of the skirt from the top down.
+    skirt: [[people::Held; COLUMNS]; ROWS + 1],
     /// Top and lower edge of it on the 1.80 m skier.
     span: [f32; 2],
     has_scarf: bool,
@@ -190,15 +188,14 @@ impl Cloth {
     pub fn new(look: &Look) -> Self {
         let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
         let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
-        let (waiting, skirt) = hem::fitting(look);
+        let (skirt, span) = people::skirt(look);
         Self {
             fabrics: [
                 of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
                 of(&FABRICS.trousers, Part::Trousers).unwrap_or_default(),
             ],
-            span: skirt.as_ref().map_or([1., 0.99], |s| s.span),
+            span,
             skirt,
-            waiting,
             has_scarf: name(Part::Scarf) == "Long",
             pack: name(Part::Pack) != "None",
             far: false,
@@ -236,23 +233,21 @@ impl Cloth {
         };
         let mut rings = [[Vec3::ZERO; COLUMNS]; ROWS + 1];
         let mut out = [[Vec3::ZERO; COLUMNS]; ROWS];
-        if let Some(skirt) = &self.skirt {
-            let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
-            let holds = holds.map(|b| (b.idx(), skin(b.idx())));
-            for (r, ring) in skirt.rings.iter().enumerate() {
-                for (c, held) in ring.iter().enumerate() {
-                    let mut way = Vec3::ZERO;
-                    for (bone, share) in held.hold.shares() {
-                        // Only these four reach so low.
-                        let Some((_, (q, p))) = holds.iter().find(|h| h.0 == bone) else {
-                            continue;
-                        };
-                        rings[r][c] += (*q * held.p + *p) * share;
-                        way += *q * held.out * share;
-                    }
-                    if r > 0 {
-                        out[r - 1][c] = way.normalize_or(Vec3::Y);
-                    }
+        let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
+        let holds = holds.map(|b| (b.idx(), skin(b.idx())));
+        for (r, ring) in self.skirt.iter().enumerate() {
+            for (c, held) in ring.iter().enumerate() {
+                let mut way = Vec3::ZERO;
+                for (bone, share) in held.hold.shares() {
+                    // Only these four reach so low.
+                    let Some((_, (q, p))) = holds.iter().find(|h| h.0 == bone) else {
+                        continue;
+                    };
+                    rings[r][c] += (*q * held.p + *p) * share;
+                    way += *q * held.out * share;
+                }
+                if r > 0 {
+                    out[r - 1][c] = way.normalize_or(Vec3::Y);
                 }
             }
         }
@@ -303,16 +298,6 @@ impl Cloth {
         air: &Air,
         ground: &dyn Fn(f64, f64) -> f64,
     ) -> Blown {
-        if let Some(cut) = self.waiting
-            && let Some(skirt) = hem::ready(cut)
-        {
-            self.waiting = None;
-            if let Some(hem) = skirt {
-                self.span = hem.span;
-                self.skirt = Some(hem);
-                self.last = None;
-            }
-        }
         let body = self.body(skel, world, s.com);
         let wind = air.at(s.com, s.time).as_vec3();
         let now = Last {
@@ -351,7 +336,7 @@ impl Cloth {
         let low = s.mode == SkierMode::Crashed || s.rise > 0.;
         let floors = Floors {
             ring: std::array::from_fn(|i| {
-                if low && self.skirt.is_some() {
+                if low {
                     floor(body.rings[ROWS][i])
                 } else {
                     f32::MIN
@@ -425,7 +410,7 @@ impl Cloth {
         let [hips, neck] = [mix(a.body.hips, b.body.hips), mix(a.body.neck, b.body.neck)];
         let up = (neck - hips).normalize_or(Vec3::Y);
 
-        if self.skirt.is_some() && !self.far && self.fabrics[0].loose > 0. {
+        if !self.far && self.fabrics[0].loose > 0. {
             let fabric = self.fabrics[0];
             // Air that comes from below fills the jacket.
             let rising = way.dot(up);
@@ -660,10 +645,8 @@ impl Cloth {
         }
         let own = hips.conjugate();
         let mut skirt = [[Vec4::ZERO; COLUMNS]; ROWS];
-        if self.skirt.is_some() {
-            for i in 0..POINTS {
-                skirt[i / COLUMNS][i % COLUMNS] = (own * self.ring.shown(i, t)).extend(0.);
-            }
+        for i in 0..POINTS {
+            skirt[i / COLUMNS][i % COLUMNS] = (own * self.ring.shown(i, t)).extend(0.);
         }
         let [top, hem] = self.span;
         Blown {
@@ -963,7 +946,7 @@ mod tests {
             let b = lying(&mut doll);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap().rings[r + 1][c].out;
+                    let out = doll.cloth.skirt[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
                 }
@@ -1004,7 +987,7 @@ mod tests {
             let b = doll.turned(1. / 60., q);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap().rings[r + 1][c].out;
+                    let out = doll.cloth.skirt[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.is_finite() && v.length() < 0.15, "{v}");
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));

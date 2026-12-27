@@ -525,10 +525,9 @@ pub struct Held {
 
 /// The jacket below the belt: rings of places from the top to the hem, each from
 /// the front to the left and around, and the heights of both on the 1.80 m skier.
-/// There is none when the jacket is tucked in.
 pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
     look: &Look,
-) -> Option<([[Held; COLUMNS]; ROWS], [f32; 2])> {
+) -> ([[Held; COLUMNS]; ROWS], [f32; 2]) {
     const ENDS: [f32; 2] = [1.10, 0.885];
     let form = Form::new(look.body);
     let worn_pack = look.part(Part::Pack).style != 0;
@@ -556,7 +555,7 @@ pub fn skirt<const COLUMNS: usize, const ROWS: usize>(
             }
         })
     });
-    Some((rings, ENDS))
+    (rings, ENDS)
 }
 
 /// Height of the seam between the coat and its collar.

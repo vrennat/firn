@@ -224,7 +224,6 @@ impl Skiers {
     /// Begin fitting the player while the first hill loads.
     pub fn start(&mut self, g: &Gpu, look: &Look, skis: SkiPreset) {
         self.live = true;
-        super::cloth::hem::live();
         #[cfg(not(target_arch = "wasm32"))]
         self.worker.start(g.device.clone());
         self.worker.request(
