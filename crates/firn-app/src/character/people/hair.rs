@@ -150,6 +150,9 @@ fn hair(p: Vec3, n: Vec3) -> Corner {
 /// The hair on the skull, from the hairline to the top.
 fn cap(w: &Wearer, scalp: &Scalp, cut: &Cut) -> Piece {
     let (cols, rows) = match w.detail {
+        // Only its edge is seen under a hat.
+        Detail::Close if hats::worn(w) => (48, 8),
+        Detail::Near if hats::worn(w) => (28, 5),
         Detail::Close => (64, 12),
         Detail::Near => (44, 9),
         Detail::Middle => (26, 6),
@@ -159,7 +162,7 @@ fn cap(w: &Wearer, scalp: &Scalp, cut: &Cut) -> Piece {
     let mut out = Piece::default();
     for r in 0..=rows {
         for k in 0..cols {
-            let a = (k as f32 / cols as f32 * 2. - 1.) * PI;
+            let a = ((k as f32 + 0.5) / cols as f32 * 2. - 1.) * PI;
             let y = line(a.abs().to_degrees(), w.form.woman)
                 + 3. * (noise(Vec2::new(k as f32 * 1.7, 3.)) - 0.5);
             // Straight up from the hairline to the top of the head.
@@ -346,7 +349,7 @@ fn make(w: &Wearer) -> Piece {
         bunches: 0.,
     };
     match w.style(Part::Hair) {
-        SHAVED => out = cap(w, &scalp, &close(&|_| 2.4)),
+        SHAVED => out = cap(w, &scalp, &close(&|_| 3.6)),
         BALD => {
             out = cap(w, &scalp, &close(&|_| 0.3));
             for c in &mut out.corners {
@@ -452,11 +455,18 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     if !w.detail.small() {
         return;
     }
-    let parts = if w.detail == Detail::Close { 7 } else { 5 };
+    let parts = if w.detail == Detail::Close { 7 } else { 4 };
     let mut seed = 0;
     // Sides and back: short, down and backward.
     let down = |p: Vec3, _: f32| Vec3::new(0., -1., -0.55 * step(-60., 20., p.z));
-    for (y, many, from) in [(72., 7, 126.), (112., 10, 60.), (140., 10, 52.)] {
+    let rows = [(72., 7, 126.), (112., 10, 60.), (140., 10, 52.)];
+    // The upper ones do not come out of a hat.
+    let rows: &[_] = if hats::worn(w) {
+        &[(72., 5, 128.)]
+    } else {
+        &rows
+    };
+    for &(y, many, from) in rows {
         for i in 0..many {
             for side in [1., -1.] {
                 seed += 1;
@@ -547,8 +557,8 @@ fn parted(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         curtain(w.detail, scalp, out);
     }
     let (parts, share) = match w.detail {
-        Detail::Close => (11, 1.),
-        Detail::Near => (8, 1.),
+        Detail::Close => (10, 1.),
+        Detail::Near => (7, 1.),
         Detail::Middle => (5, 0.6),
         Detail::Far => return,
     };
@@ -651,16 +661,16 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         scalp,
         &Cut {
             from: CROWN,
-            thick: &|_| full * 0.7,
+            thick: &|_| full * 0.78,
             rise: 14.,
             furrow: 1.5,
             bunches: 19.,
         },
     );
     let (many, parts, size) = match w.detail {
-        Detail::Close => (270, 6, 1.),
-        Detail::Near => (230, 4, 1.05),
-        Detail::Middle => (90, 3, 1.6),
+        Detail::Close => (205, 5, 1.12),
+        Detail::Near => (195, 3, 1.15),
+        Detail::Middle => (75, 3, 1.75),
         Detail::Far => return,
     };
     for i in 0..many {
@@ -712,13 +722,14 @@ fn locs(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         },
     );
     let (many, parts, cols, fat) = match w.detail {
-        Detail::Close => (13, 11, 7, 1.),
-        Detail::Near => (13, 8, 5, 1.),
-        Detail::Middle => (8, 5, 4, 1.4),
-        Detail::Far => (5, 3, 3, 2.4),
+        Detail::Close => (11, 9, 4, 1.15),
+        Detail::Near => (10, 6, 4, 1.25),
+        Detail::Middle => (6, 4, 3, 1.8),
+        Detail::Far => (4, 3, 3, 2.8),
     };
     let mut seed = 900;
-    for row in 0..3 {
+    // The upper ones do not come out of a hat.
+    for row in 0..if hats::worn(w) { 1 } else { 3 } {
         for i in 0..many {
             for side in [1., -1.] {
                 seed += 1;
@@ -816,9 +827,9 @@ fn fall(w: &Wearer, out: &mut Piece) {
         (p, out)
     };
     let (cols, rows) = match w.detail {
-        Detail::Close => (22, 14),
-        Detail::Near => (18, 10),
-        Detail::Middle => (10, 6),
+        Detail::Close => (20, 11),
+        Detail::Near => (16, 8),
+        Detail::Middle => (8, 5),
         Detail::Far => (5, 4),
     };
     for inside in [false, true] {
@@ -850,8 +861,8 @@ fn fall(w: &Wearer, out: &mut Piece) {
         }
     }
     let (many, parts) = match w.detail {
-        Detail::Close => (17, 12),
-        Detail::Near => (15, 9),
+        Detail::Close => (15, 10),
+        Detail::Near => (13, 7),
         Detail::Middle => (7, 5),
         Detail::Far => return,
     };

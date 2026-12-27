@@ -480,7 +480,7 @@ const VENTS: [(f32, f32, f32); 4] = [
 fn helmet(w: &Wearer, style: u8, out: &mut Piece) {
     let (cols, runs, more): (usize, &[f32], usize) = match w.detail {
         Detail::Close => (48, &[0., 6., 26., 50.], 8),
-        Detail::Near => (36, &[0., 6., 30.], 7),
+        Detail::Near => (28, &[0., 6., 30.], 5),
         Detail::Middle => (20, &[0., 6.], 4),
         Detail::Far => (12, &[0.], 3),
     };
@@ -586,8 +586,8 @@ fn pad(w: &Wearer, side: f32, out: &mut Piece) {
     // Over a knitted cover where there is one.
     let room = if face::free(w) { 0. } else { 6. };
     let cols = match w.detail {
-        Detail::Close => 26,
-        Detail::Near => 18,
+        Detail::Close => 24,
+        Detail::Near => 14,
         _ => 8,
     };
     let line = |a: f32| {
@@ -658,7 +658,7 @@ fn webbing(w: &Wearer, out: &mut Piece) {
     let whole: Vec<Vec3> = (half.iter().copied())
         .chain(half[..4].iter().rev().map(|&p| p * Vec3::new(-1., 1., 1.)))
         .collect();
-    let line = path(&whole, 19);
+    let line = path(&whole, if w.detail == Detail::Close { 19 } else { 13 });
     let mut stops = vec![];
     for &p in &line {
         let mut p = head::at(p);
@@ -677,8 +677,10 @@ fn webbing(w: &Wearer, out: &mut Piece) {
         (c.open, c.snow) = (0.8, 0.1);
         c
     });
-    let (p, up, _) = stops[12];
-    let along = (stops[13].0 - stops[11].0).normalize();
+    // The buckle, a little to the right of the chin.
+    let at = stops.len() * 2 / 3;
+    let (p, up, _) = stops[at];
+    let along = (stops[at + 1].0 - stops[at - 1].0).normalize();
     let side = up.cross(along).normalize();
     let turn = Quat::from_mat3(&glam::Mat3::from_cols(side, along, side.cross(along)));
     out.brick(p, turn, Vec3::new(0.0095, 0.014, 0.0035), 0.0015, |p, n| {

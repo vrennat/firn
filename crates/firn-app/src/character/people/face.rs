@@ -60,8 +60,8 @@ pub fn skin_tone(look: &Look) -> [f32; 3] {
     // Bright snow all around takes the palest to white otherwise, and the darkest,
     // which are mostly red, to brick.
     let (pale, dark) = (step(0.35, 0.70, light), step(0.16, 0.03, light));
-    let c = c.map(|v| mix(v, light, 0.09 + 0.19 * dark) * mix(0.86, 0.70, pale));
-    [c[0], c[1] * mix(1., 0.95, pale), c[2] * mix(1., 0.88, pale)]
+    let c = c.map(|v| mix(v, light, 0.09 + 0.19 * dark) * mix(0.84, 0.54, pale));
+    [c[0], c[1] * mix(1., 0.94, pale), c[2] * mix(1., 0.85, pale)]
 }
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {

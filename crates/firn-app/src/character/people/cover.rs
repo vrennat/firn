@@ -122,8 +122,8 @@ pub fn make(w: &Wearer) -> Piece {
         1.
     };
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0095, 900. * more),
-        Detail::Near => (0.012, 540. * more),
+        Detail::Close => (0.0105, 700. * more),
+        Detail::Near => (0.0145, 320. * more),
         Detail::Middle => (0.019, 320. * more),
         Detail::Far => (0.034, 120. * more),
     };

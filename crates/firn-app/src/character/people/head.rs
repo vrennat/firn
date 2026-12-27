@@ -7,7 +7,7 @@
 //! is 140 mm wide at the cheekbones and 108 mm at the corners of the jaw.
 //!
 //! All numbers here are the middle face. What makes it somebody's own stands in
-//! [`Traits`].
+//! [`Traits`](super::traits::Traits).
 
 use super::body::{Form, SIDES};
 use super::cage::Cage;
@@ -15,7 +15,6 @@ use super::field::{bump, mix, noise, step};
 use super::hats::HEAD;
 use super::material::Slot;
 use super::sew::{Corner, Piece};
-use super::traits::Traits;
 use super::{Detail, Wearer, cover, eyewear, face, hats};
 use crate::character::look::Part;
 use glam::{Vec2, Vec3};
@@ -295,8 +294,8 @@ pub fn skin(w: &Wearer) -> Piece {
     });
     cage.fit();
     let (rounds, target) = match w.detail {
-        Detail::Close => (2, 4200),
-        Detail::Near => (2, 2600),
+        Detail::Close => (2, 3700),
+        Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
         Detail::Far => (1, 260),
     };
@@ -321,7 +320,7 @@ pub fn skin(w: &Wearer) -> Piece {
         c.p -= c.n * (deep * behind.max(step(158., 172., p.y)));
     }
     let beard = if w.style(Part::Face) == face::BEARD && w.detail != Detail::Far {
-        grown(w.detail, &out)
+        grown(w.detail, &mut out)
     } else {
         Piece::default()
     };
@@ -362,7 +361,7 @@ pub fn skin(w: &Wearer) -> Piece {
 }
 
 /// A full beard: the skin of the jaw once more, as far out as the hair is long.
-fn grown(detail: Detail, skin: &Piece) -> Piece {
+fn grown(detail: Detail, skin: &mut Piece) -> Piece {
     let mut out = skin.clone();
     let inside: Vec<f32> = (out.corners.iter_mut())
         .map(|c| {
@@ -370,7 +369,7 @@ fn grown(detail: Detail, skin: &Piece) -> Piece {
             let q = c.cloth * 1000.;
             let z = (c.p.z - at(Vec3::ZERO).z) * 1000.;
             let x = q.x.abs();
-            let cheek = mix(29., 5., step(10., 36., x)) + 76. * step(53., 71., x);
+            let cheek = mix(29., 9., step(20., 42., x)) + 76. * step(46., 71., x);
             let low = q.y + 20. + 40. * step(0., 60., z);
             let lips = -c.second * 1000. - 0.6;
             // Free of the middle of the upper lip and of the corners of the mouth.
@@ -379,7 +378,7 @@ fn grown(detail: Detail, skin: &Piece) -> Piece {
                 + 0.5 * noise(Vec2::new(q.x * 0.29 + 3., q.y * 0.08 + 1.));
             let long = mix(5.5, 12., step(6., -30., q.y) * step(40., 90., z));
             // The moustache is narrow and as full.
-            let lip = step(9., 14., q.y) * step(34., 26., x);
+            let lip = step(4., 12., q.y) * step(40., 32., x);
             let full = mix(step(-1., 13., inside), step(-1., 3.5, inside), lip);
             // Its edge goes into the skin.
             let far = long * full * (0.62 + 0.5 * clump) - 2.5 * step(0.5, -3., inside);
@@ -402,6 +401,10 @@ fn grown(detail: Detail, skin: &Piece) -> Piece {
         _ => 240,
     };
     out.thin(target, |_| 1.);
+    // The skin gives way under it.
+    for (c, inside) in skin.corners.iter_mut().zip(inside) {
+        c.p -= c.n * 0.004 * step(3., 8., inside);
+    }
     out
 }
 
@@ -566,7 +569,7 @@ pub fn ears(w: &Wearer) -> Piece {
         }
         cage.close(&last);
         let mut ear = cage.smoothed().piece();
-        ear.thin(if w.detail == Detail::Middle { 130 } else { 340 }, |_| 1.);
+        ear.thin(if w.detail == Detail::Middle { 120 } else { 260 }, |_| 1.);
         out.add(ear);
     }
     out.sized_head(w.form)

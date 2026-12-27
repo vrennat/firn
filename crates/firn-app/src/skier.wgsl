@@ -548,7 +548,7 @@ struct Shade {
     var lit = sunlight(t.p + sun * past, flat_n);
     if weave == SKIN {
         // Beside the nose, where they lie, half of the light comes from farther out.
-        let beside = smoothstep(.036, .028, abs(t.cloth.x)) * smoothstep(.036, .028, abs(t.cloth.y - .062));
+        let beside = smoothstep(.036, .028, abs(t.cloth.x)) * smoothstep(.042, .034, abs(t.cloth.y - .060));
         if beside > 0. {
             lit = mix(lit, sunlight(t.p + sun * .032, flat_n), .7 * beside);
         }

@@ -105,7 +105,9 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
         // A face and hair take more than helmet, goggles and buff.
         let drawn = look.drawn();
         let covered = [(Part::Headwear, 0), (Part::Eyewear, 0), (Part::Face, 2)];
-        let covered = covered.iter().all(|&(p, s)| drawn.part(p).style == s);
+        // Long hair hangs out below.
+        let covered = covered.iter().all(|&(p, s)| drawn.part(p).style == s)
+            && [0, 1, 8].contains(&drawn.part(Part::Hair).style);
         let most = if covered {
             [36_000, 23_000, 12_800, 5_400]
         } else {

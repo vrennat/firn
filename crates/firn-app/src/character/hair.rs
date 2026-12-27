@@ -59,7 +59,7 @@ impl Hair {
             let q = chest.q.conjugate() * (p - middle);
             let deep = (q / egg).length();
             // Before the middle of it is the neck, so there only the way back is free.
-            let free = -0.12 + 2.2 * q.x.abs() / broad;
+            let free = -0.12 + 1.2 * q.x.abs() / broad;
             let way = q.with_z(q.z.min(free * broad));
             (deep < 1.).then(|| chest.q * (way / (way / egg).length().max(0.3) - q))
         };
