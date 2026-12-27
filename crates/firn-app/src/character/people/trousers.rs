@@ -71,9 +71,11 @@ struct Place {
 }
 
 impl Place {
-    /// The lower end, highest on the inside where the edges of the skis rub.
+    /// A guard at the lower end, only on the inside where the edges of the skis rub.
+    /// All the way round it would look like the shaft of the boot, and the trousers
+    /// too short.
     fn scuff(&self, high: f32) -> f32 {
-        high + 0.085 * step(1.35, 0.25, self.inner) - self.y
+        mix(0.09, high, step(1.45, 0.75, self.inner)) - self.y
     }
 }
 
@@ -86,7 +88,7 @@ const SHELL: Cut = Cut {
     // The knee and the lower end are of a tougher cloth.
     panels: |s| {
         let knee = Vec2::new(s.front, (s.y - 0.575) * 0.62).length();
-        ((0.075 - knee).max(s.scuff(0.225)), 0.2)
+        ((0.075 - knee).max(s.scuff(0.300)), 0.2)
     },
 };
 
@@ -96,7 +98,7 @@ const BAGGY: Cut = Cut {
     long: 0.012,
     cargo: true,
     piping: 0.,
-    panels: |s| (s.scuff(0.190), 0.2),
+    panels: |s| (s.scuff(0.270), 0.2),
 };
 
 const SLIM: Cut = Cut {
@@ -118,7 +120,7 @@ const BIBS: Cut = Cut {
     long: 0.004,
     cargo: false,
     piping: 0.0028,
-    panels: |s| (s.scuff(0.250), s.outer),
+    panels: |s| (s.scuff(0.320), s.outer),
 };
 
 const CUTS: [&Cut; 4] = [&SHELL, &BAGGY, &SLIM, &BIBS];

@@ -118,10 +118,10 @@ fn make(w: &Wearer) -> Piece {
     };
     let wrap = Wrap::new(coat, full, low);
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0105, 1500),
-        Detail::Near => (0.013, 660),
+        Detail::Close => (0.0105, 1450),
+        Detail::Near => (0.016, 560),
         Detail::Middle => (0.020, 460),
-        Detail::Far => (0.036, 150),
+        Detail::Far => (0.042, 120),
     };
     // What hangs from it takes its share.
     let target = if style == LOOP {
@@ -263,10 +263,10 @@ fn tails(w: &Wearer, out: &mut Piece) {
 fn point(w: &Wearer, out: &mut Piece) {
     let (form, coat) = (w.form, w.coat());
     let (gap, target) = match w.detail {
-        Detail::Close => (0.012, 340),
-        Detail::Near => (0.015, 170),
+        Detail::Close => (0.012, 310),
+        Detail::Near => (0.019, 110),
         Detail::Middle => (0.022, 120),
-        Detail::Far => (0.036, 40),
+        Detail::Far => (0.042, 30),
     };
     // It hangs from both sides of the neck in slack folds that meet in the middle.
     let field = |p: Vec3| {

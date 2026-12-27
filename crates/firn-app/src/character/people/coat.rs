@@ -507,7 +507,7 @@ impl Coat {
             Detail::Close => (0.0165, 5400),
             Detail::Near => (0.0185, 3700),
             Detail::Middle => (0.026, 2600),
-            Detail::Far => (0.045, 800),
+            Detail::Far => (0.045, 790),
         };
         // Without a pack the whole back is seen.
         let target = if self.worn_pack {
@@ -574,7 +574,7 @@ impl Coat {
             // One looks deeper into the collar than into a sleeve, and in a crouch
             // from below through the whole skirt.
             for (end, [thick, deep]) in [
-                (End::Neck, [0.007, 0.062]),
+                (End::Neck, [0.007, 0.074]),
                 (End::Hem, [0.007, 0.120]),
                 (End::Cuff, [0.007, 0.045]),
                 (End::Arm, [0.012, 0.045]),
@@ -586,7 +586,7 @@ impl Coat {
                     let hem = self.cut.hem(p);
                     let inside = match end {
                         End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
-                        End::Neck => 0.016 * step(1.60, 1.56, p.y),
+                        End::Neck => 0.016 * step(1.60, 1.56, p.y) + 0.016 * step(1.56, 1.52, p.y),
                         _ => 0.,
                     };
                     let p = if lining { p + n * inside } else { p };
