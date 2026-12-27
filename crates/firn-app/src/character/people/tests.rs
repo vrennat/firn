@@ -64,6 +64,18 @@ fn cuts() -> impl Iterator<Item = (String, Look)> {
 }
 
 #[test]
+fn the_heel_clamps_fade_with_their_own_ski() {
+    for detail in [Detail::Close, Detail::Near, Detail::Middle, Detail::Far] {
+        let mesh = made(&Look::default(), detail);
+        for (bone, ski) in [(Bone::HeelL, 1), (Bone::HeelR, 2)] {
+            let mut jaw = mesh.vertices.iter().filter(|v| v.joints[0] == bone as u8);
+            assert!(jaw.clone().next().is_some(), "{detail:?} {bone:?}");
+            assert!(jaw.all(|v| v.slot[3] == ski), "{detail:?} {bone:?}");
+        }
+    }
+}
+
+#[test]
 fn tour_pack_keeps_the_axe_when_the_camera_pulls_back() {
     let mut closet = Closet::default();
     let look = with(Part::Pack, 3);

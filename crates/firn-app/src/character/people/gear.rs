@@ -209,17 +209,18 @@ fn skis(w: &Wearer) -> Piece {
 fn binding(w: &Wearer, side: usize, out: &mut Piece) {
     let (skeleton, ski) = (w.skeleton, w.ski);
     let bone = Bone::ski_bone(side, 3);
+    let heel = [Bone::HeelL, Bone::HeelR][side];
     let middle = skeleton.bind[bone.idx()].p.x as f32;
     let ankle = skeleton.bind[Bone::BootL.idx()].p.z as f32;
     let waist = (ski.half_width(0.) as f32).min(0.046);
-    let mut brick = |x: f32, y: f32, z: f32, half: [f32; 3], lean: f32, kind: u8| {
+    let mut brick = |joint, x: f32, y: f32, z: f32, half: [f32; 3], lean: f32, kind: u8| {
         out.brick(
             Vec3::new(middle + x, y, ankle + z),
             Quat::from_rotation_x(lean),
             Vec3::from_array(half),
             0.0035_f32.min(half[0].min(half[1]).min(half[2]) * 0.6),
             |p, n| {
-                let mut c = Corner::new(p, n, Slot::Binding, Hold::one(bone));
+                let mut c = Corner::new(p, n, Slot::Binding, Hold::one(joint));
                 c.second = if kind == 1 { 0.2 } else { -0.2 };
                 c.trim = if kind == 2 { 0.2 } else { -0.2 };
                 c.snow = 0.6;
@@ -228,18 +229,37 @@ fn binding(w: &Wearer, side: usize, out: &mut Piece) {
             },
         );
     };
-    brick(0., 0.0280, 0.042, [waist * 0.87, 0.0120, 0.201], 0., 0);
-    brick(0., 0.0500, 0.224, [0.031, 0.0200, 0.030], 0.14, 1);
-    brick(0., 0.0520, -0.142, [0.032, 0.0260, 0.034], -0.12, 1);
+    brick(
+        bone,
+        0.,
+        0.0280,
+        0.042,
+        [waist * 0.87, 0.0120, 0.201],
+        0.,
+        0,
+    );
+    brick(bone, 0., 0.0500, 0.224, [0.031, 0.0200, 0.030], 0.14, 1);
+    // The pedestal stays on the plate as the upper jaw and lever tip back.
+    brick(bone, 0., 0.0400, -0.144, [0.032, 0.0140, 0.031], 0., 1);
+    brick(heel, 0., 0.0620, -0.142, [0.032, 0.0160, 0.032], -0.12, 1);
     if !w.detail.small() {
         return;
     }
-    brick(0., 0.0670, 0.213, [0.021, 0.0060, 0.027], 0.24, 2);
-    brick(0., 0.0830, -0.161, [0.014, 0.0070, 0.036], -0.55, 2);
-    brick(0., 0.0660, -0.109, [0.032, 0.0080, 0.015], 0., 0);
+    brick(bone, 0., 0.0670, 0.213, [0.021, 0.0060, 0.027], 0.24, 2);
+    brick(heel, 0., 0.0830, -0.161, [0.014, 0.0070, 0.036], -0.55, 2);
+    brick(heel, 0., 0.0660, -0.109, [0.032, 0.0080, 0.015], 0., 0);
     for s in SIDES {
-        brick(s * 0.032, 0.0590, 0.198, [0.0075, 0.0115, 0.027], 0., 0);
         brick(
+            bone,
+            s * 0.032,
+            0.0590,
+            0.198,
+            [0.0075, 0.0115, 0.027],
+            0.,
+            0,
+        );
+        brick(
+            bone,
             s * (waist + 0.011),
             0.0330,
             -0.150,

@@ -573,6 +573,48 @@ fn a_released_ski_leaves_and_returns_at_the_boot() {
 }
 
 #[test]
+fn each_heel_clamp_closes_with_its_own_boot() {
+    let (mut ride, _) = single_tree(Lane::Groomed, SkiPreset::AllMountain, 60., 13., 0., 0.16);
+    let mut anim = Animator::new(&Default::default());
+    let mut hit = None;
+    let mut open = [false; 2];
+    let mut closing = [false; 2];
+    for _ in 0..240 {
+        let s = get_up(&mut ride, DT, &mut hit);
+        let pose = anim.on_hill(&s, &*ride.hill, DT);
+        let skel = anim.skeleton();
+        let q = |b| skel.world_bone_rotation(b, &pose.bones);
+        let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        for (i, (heel, boot)) in [(Bone::HeelL, Bone::BootL), (Bone::HeelR, Bone::BootR)]
+            .into_iter()
+            .enumerate()
+        {
+            let ski = Bone::ski_bone(i, SKI_BONES / 2);
+            let turn = (q(ski).conjugate() * q(heel)).to_scaled_axis();
+            let pivot = at(ski) + q(ski) * skel.local_offset(ski, heel);
+            assert!(at(heel).distance(pivot) < 0.0001);
+            if s.skis[i].attached {
+                assert!(turn.length() < 0.0001, "open jaw under a latched boot");
+            } else if s.rise > 0. && pose.retrieving[i] == 0. {
+                let lug = DVec3::new(0., -0.10, -0.109);
+                let gap = (at(boot) + q(boot) * lug).distance(at(ski) + q(ski) * (ANKLE + lug));
+                if gap > 0.04 {
+                    assert!(turn.x < -0.95, "blocked heel at {gap}");
+                    open[i] = true;
+                } else if (-0.95..-0.05).contains(&turn.x) {
+                    closing[i] = open[i];
+                }
+            }
+        }
+        if s.events.contains(&SimEvent::BackUp) {
+            assert_eq!(closing, [true; 2]);
+            return;
+        }
+    }
+    panic!("did not get back up");
+}
+
+#[test]
 fn the_toe_finds_the_binding_before_each_heel_steps_down() {
     for hz in [30, 60, 120] {
         let both = tree_recovery(13., 0., 0.16, hz);

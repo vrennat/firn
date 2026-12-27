@@ -155,6 +155,7 @@ pub struct Animator {
     settle: f64,
     ski_offset: RigidTransform,
     binding: [Option<DQuat>; 2],
+    heels: [ski::Heel; 2],
     at_pin: bool,
     last_ragdoll: [Pose; RAGDOLL_BODIES],
     snow_cling: f64,
@@ -232,6 +233,7 @@ impl Animator {
             settle: tuning.ragdoll_blend_secs,
             ski_offset: RigidTransform::IDENTITY,
             binding: [None; 2],
+            heels: Default::default(),
             at_pin: false,
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
             snow_cling: 0.0,
@@ -437,6 +439,7 @@ impl Animator {
             self.pole_plants = [Plant::default(); 2];
             self.pole_axes = [None; 2];
             self.binding = [None; 2];
+            self.heels = Default::default();
             self.plant_cooldown = 0.0;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
@@ -1893,10 +1896,10 @@ impl Animator {
         for side_idx in 0..2 {
             let ski = &snapshot.skis[side_idx];
             let mut ski_tf = RigidTransform::new(ski.pose.p, ski.pose.q);
+            let boot = world[[Bone::BootL, Bone::BootR][side_idx].idx()];
             if ski.attached {
                 // Keep the entire binding in the boot frame when IK limits
                 // a grab. Loose skis have their own independent trajectory.
-                let boot = world[[Bone::BootL, Bone::BootR][side_idx].idx()];
                 ski_tf = RigidTransform::new(boot.point(-firn_sim::skier::ANKLE), boot.q);
                 if snapshot.mode == SkierMode::Crashed {
                     self.trunk.bound(side_idx, ski_tf.p - ski.pose.p);
@@ -1904,6 +1907,13 @@ impl Animator {
             } else if snapshot.mode == SkierMode::Crashed {
                 ski_tf.p += self.trunk.loose(side_idx, snapshot.rise);
             }
+            let heel = [Bone::HeelL, Bone::HeelR][side_idx];
+            let pivot = self
+                .skeleton
+                .local_offset(Bone::ski_bone(side_idx, SKI_BONES / 2), heel);
+            let turn = self.heels[side_idx].turn(ski_tf, boot, ski.attached, snapshot.rise, dt);
+            world[heel.idx()] = ski_tf.compose(RigidTransform::new(pivot, turn));
+
             // Only the residual bend needs interpolating. The unloaded
             // profile is already in the mesh. Crash skis are rigid.
             let mut bend = ski.nodes;

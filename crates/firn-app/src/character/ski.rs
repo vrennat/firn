@@ -8,6 +8,34 @@ use glam::{DQuat, DVec3};
 
 use super::{skeleton::RigidTransform, springs::DampedSpring3};
 
+/// Angle of the spring-loaded jaw at the back of the binding, radians.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Heel(f64);
+
+impl Heel {
+    pub fn turn(
+        &mut self,
+        ski: RigidTransform,
+        boot: RigidTransform,
+        attached: bool,
+        rise: f64,
+        dt: f64,
+    ) -> DQuat {
+        // Spring open in about two frames at 60 Hz. Once the ski is
+        // back on the snow the last 3 cm of heel travel close the jaw.
+        self.0 = if attached {
+            0.
+        } else if rise < firn_sim::crash::Ragdoll::SKI_RETURN[1] {
+            (self.0 + 32. * dt).min(1.)
+        } else {
+            let lug = DVec3::new(0., -0.10, -0.109);
+            let plate = ski.point(firn_sim::skier::ANKLE + lug);
+            smoothstep(0., 0.03, boot.point(lug).distance(plate))
+        };
+        DQuat::from_rotation_x(-self.0)
+    }
+}
+
 /// Snapshots give us the length. Each preset has one of its own.
 pub fn preset(ski: &SkiSnap) -> Option<SkiPreset> {
     let length = ski.nodes[SKI_NODES - 1].s - ski.nodes[0].s;

@@ -90,7 +90,7 @@ fn stage7_demo_60s_foot_lock_limits_continuity_and_rigidity() {
         assert!(pose.origin.is_finite());
         assert!(pose.snow_cling.is_finite());
 
-        // Check rigidity of all bone matrices every 10th frame (360 frames * 47 bones = 16,920 checks).
+        // Check rigidity of all bone matrices every 10th frame.
         if frame % 10 == 0 {
             for (b_idx, &m) in pose.bones.iter().enumerate() {
                 assert_rigid_matrix(m, &format!("frame {frame} bone {:?}", Bone::ALL[b_idx]));
