@@ -376,9 +376,10 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
     if forest > .05 && rough < .35 {
         let lon = atan2(d.x, d.z);
-        let crown = .03 + .11 * forest * (.55 + .45 * noise(vec2f(lon * 19., 4.)));
+        // A soft line of tree tops. Single ones look like teeth on so small a mirror.
+        let crown = .03 + .11 * forest * (.62 + .30 * noise(vec2f(lon * 7., 4.)));
         let pineCol = vec3f(.025, .07, .065) * (frame.ambient.rgb * 1.4 + frame.direct.rgb * .22);
-        let mask = (1. - smoothstep(crown - .02 - rough * .18, crown + .02 + rough * .18, d.y)) * saturate(forest * 1.4) * (1. - rough * 2.5);
+        let mask = (1. - smoothstep(crown - .08 - rough * .18, crown + .08 + rough * .18, d.y)) * saturate(forest * 1.4) * (1. - rough * 2.5);
         env = mix(env, pineCol, saturate(mask));
     }
     return env;

@@ -137,7 +137,7 @@ struct Cut<'a> {
 }
 
 const CROWN: Vec3 = Vec3::new(10., 187., -40.);
-const TIE: Vec3 = Vec3::new(0., 104., -106.);
+const TIE: Vec3 = Vec3::new(0., 58., -103.);
 const LOW_TIE: Vec3 = Vec3::new(0., 4., -86.);
 
 /// A corner of hair on the head at `p` mm.
@@ -316,26 +316,18 @@ fn leaf(
 
 /// What the head and the bones of the hair hold of hair that hangs, by its height.
 fn hang(p: Vec3) -> Hold {
-    const LINKS: [(Bone, f32); 4] = [
-        (Bone::Head, 150.),
-        (Bone::Hair0, 60.),
-        (Bone::Hair1, -25.),
-        (Bone::Hair2, -110.),
+    // Where each of them turns, and how far above and below it bends.
+    const LINKS: [(Bone, f32, f32); 3] = [
+        (Bone::Hair0, 40., 30.),
+        (Bone::Hair1, -50., 42.),
+        (Bone::Hair2, -150., 46.),
     ];
-    let share: [(Bone, f32); 4] = std::array::from_fn(|i| {
-        let (bone, y) = LINKS[i];
-        let above = if i == 0 {
-            1.
-        } else {
-            step(LINKS[i - 1].1, y, p.y)
-        };
-        let below = if i == 3 {
-            0.
-        } else {
-            step(y, LINKS[i + 1].1, p.y)
-        };
-        (bone, above * (1. - below))
-    });
+    let mut share = [(Bone::Head, 1.); 4];
+    for (i, (bone, y, bend)) in LINKS.into_iter().enumerate() {
+        let below = step(y + bend, y - bend, p.y);
+        share[i].1 *= 1. - below;
+        share[i + 1] = (bone, below);
+    }
     // Only what is behind the ears swings with them.
     HEAD.mix(Hold::of(&share), step(-5., -60., p.z))
 }
@@ -672,7 +664,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         Detail::Far => return,
     };
     for i in 0..many {
-        // Evenly over the head, from the top down.
+        // Rings with a hollow middle, evenly over the head from the top down.
         let own = |k: u32| hash(i * 11 + k) - 0.5;
         let up = mix(1., -0.62, (i as f32 + 0.5) / many as f32);
         let turn = i as f32 * 2.399_963;
@@ -689,7 +681,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         let other = way.cross(side);
         let middle = on + n * (mix(1., full - 3., deep) + 5. * own(5));
         let base = out.corners.len() as u32;
-        for (row, (wide, high)) in [(1.05f32, -0.35f32), (0.86, 0.45), (0.34, 0.90)]
+        for (row, (wide, high)) in [(1.05f32, -0.35f32), (0.74, 0.66), (0.24, 0.26)]
             .into_iter()
             .enumerate()
         {
@@ -700,7 +692,7 @@ fn curls(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 // Wound around its middle.
                 c.cloth =
                     Vec2::new((wide - 0.25 * a / TAU) * r + 40. * own(6), a * r * 0.4) * 0.001;
-                c.open = [0.40, 0.85, 1.][row] * mix(0.8, 1., own(7) + 0.5);
+                c.open = [0.45, 1., 0.30][row] * mix(0.8, 1., own(7) + 0.5);
                 out.push(c);
             }
         }
@@ -847,12 +839,15 @@ fn fall(w: &Wearer, out: &mut Piece) {
             for k in 0..=cols {
                 let (u, v) = (k as f32 / cols as f32 * 2. - 1., r as f32 / rows as f32);
                 let wave = 2.5 * (u * 17. + v * 3.).sin() * step(0.1, 0.5, v);
-                let (p, n) = sheet(u, v * 0.97, if inside { -9. } else { wave });
-                let mut c = hair(p, if inside { -n } else { n });
+                // Locks on the inner side too.
+                let fold = if k % 2 == 0 { 1. } else { -1. };
+                let (p, n) = sheet(u, v * 0.88, if inside { -9. + 2. * fold } else { wave });
+                let across = Vec3::Y.cross(n) * 0.6 * fold;
+                let mut c = hair(p, if inside { (across - n).normalize() } else { n });
                 c.hold = hang(p);
                 c.cloth = Vec2::new(u * 0.12, p.y * 0.001);
                 c.open = if inside { 0.3 } else { 0.78 };
-                c.second = (v - 0.72) * 0.15;
+                c.second = if inside { -0.2 } else { (v - 0.72) * 0.15 };
                 out.push(c);
             }
         }
@@ -915,12 +910,12 @@ fn tail(w: &Wearer, out: &mut Piece) {
     } else {
         vec![
             tie + Vec3::new(0., -2., 10.),
-            tie + Vec3::new(0., 3., -14.),
-            tie + Vec3::new(1., -6., -36.),
-            tie + Vec3::new(3., -48., -56.),
-            tie + Vec3::new(6., -112., -70.),
-            tie + Vec3::new(7., -180., -84.),
-            tie + Vec3::new(5., -244., -96.),
+            tie + Vec3::new(0., 2., -13.),
+            tie + Vec3::new(1., -9., -31.),
+            tie + Vec3::new(3., -50., -46.),
+            tie + Vec3::new(6., -114., -58.),
+            tie + Vec3::new(7., -182., -68.),
+            tie + Vec3::new(5., -262., -78.),
         ]
     };
     for p in &mut spine[2..] {
