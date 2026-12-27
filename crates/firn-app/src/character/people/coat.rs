@@ -256,8 +256,8 @@ const RACER: Cut = Cut {
             let flank = wide - between(s.at.angle, side).abs() * s.girth;
             let flank = blend(flank, 1.385 - s.p.y, 0.05);
             let up = s.p.y - 1.285 - 0.46 * s.p.x.hypot(0.022);
-            // It ends at the seam along the top of the shoulder.
-            flank.max((0.91 * up).min(-0.020 - s.p.z))
+            // It ends at the seam along the top of the shoulder, and takes in the collar.
+            (flank.max((0.91 * up).min(-0.020 - s.p.z))).max(s.p.y - COLLAR - 0.004)
         };
         (into, into + 0.010)
     },
@@ -664,6 +664,16 @@ impl Coat {
                 0.014
             },
         );
+        if self.gloved && w.detail == Detail::Far {
+            // So few corners would come through the cuff of the glove in spikes.
+            for p in &mut skin.p {
+                let (end, way) = self.cuff[usize::from(p.x < 0.)];
+                let up = (end - *p).dot(way);
+                if p.x.abs() > 0.40 && up < 0.10 {
+                    *p = p.lerp(end - way * up, 0.35 * step(0.10, 0.05, up));
+                }
+            }
+        }
         skin
     }
 
@@ -898,7 +908,7 @@ impl Coat {
         let (count, more) = match detail {
             Detail::Close | Detail::Near => (count, 0.),
             Detail::Middle => (count / 3, 0.004),
-            Detail::Far => (count / 4, 0.008),
+            Detail::Far => (count / 3, 0.007),
         };
         let stops: Vec<Vec3> = path(&stops, count)
             .into_iter()

@@ -327,7 +327,7 @@ fn make(w: &Wearer) -> Piece {
     let (count, lift) = match w.detail {
         Detail::Close | Detail::Near => (40, 0.0055),
         Detail::Middle => (18, 0.012),
-        Detail::Far => (14, 0.020),
+        Detail::Far => (16, 0.026),
     };
     let ring: Vec<Vec3> = (0..count)
         .map(|i| {
@@ -363,7 +363,7 @@ fn make(w: &Wearer) -> Piece {
         })
         .collect();
     let (chest_line, high) = match w.detail {
-        Detail::Far => (chest.iter().copied().step_by(4).collect(), 0.016),
+        Detail::Far => (chest.iter().copied().step_by(2).collect(), 0.026),
         _ => (chest.clone(), 0.0090),
     };
     out.band(

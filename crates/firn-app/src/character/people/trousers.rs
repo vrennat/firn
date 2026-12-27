@@ -194,6 +194,8 @@ pub struct Trousers {
     leg: [Tube; 2],
     /// The fleece under a bib that goes on over it.
     bib: Option<Coat>,
+    /// Too coarse for narrow edges and for the seams round a knee.
+    far: bool,
 }
 
 fn odd(seed: u32, k: u32) -> f32 {
@@ -208,6 +210,7 @@ impl Trousers {
             seat: seat(w.form, cut),
             leg: [0, 1].map(|side| leg(w.form, side, cut)),
             bib: None,
+            far: w.detail == Detail::Far,
         }
     }
 
@@ -431,7 +434,7 @@ impl Trousers {
             );
             (c.second, c.trim) = (-0.2, 0.034 - side.abs());
             // Two halves, and bound along the top. The seam between them ends below that:
-            // where two cross, the triangles there show neither.
+            // where two cross, the binding would have a notch.
             let under = -self.beyond(p) - 0.014;
             let middle = p.x.abs().max(0.03 - under) * p.x.signum();
             c.seam = seams(&[under, middle]);
@@ -458,7 +461,7 @@ impl Trousers {
         let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
         let place = Place {
             y: p.y,
-            up: p.y - self.hem(p),
+            up: p.y - self.hem(p) + if self.far { 0.05 } else { 0. },
             front: round(0.05),
             outer: round(FRAC_PI_2),
             inner: between(s.angle, -FRAC_PI_2).abs(),
@@ -466,7 +469,11 @@ impl Trousers {
         (c.second, c.trim) = (self.cut.panels)(&place);
         // A seam runs down the middle of the seat as far as the fork, and round the panels.
         let middle = p.x.abs().max(1.5 * (0.795 - p.y)) * p.x.signum();
-        let knee = if self.cut.knee { place.knee() } else { -0.2 };
+        let knee = if self.cut.knee && !self.far {
+            place.knee()
+        } else {
+            -0.2
+        };
         c.seam = seams(&[-c.second, middle, -knee]);
         c.loose = 0.5 + 0.3 * step(0.40, 0.25, p.y);
         c
