@@ -82,7 +82,46 @@ fn whole() -> f32 {
     1.0
 }
 
+/// What the hour of the day gives a picture, see [`TimeOfDay::apply`].
+#[derive(Clone, Copy)]
+pub struct Hour {
+    pub night: bool,
+    pub sun: [f32; 3],
+    pub direct: [f32; 3],
+    pub ambient: [f32; 3],
+    pub exposure: f32,
+}
+
 impl Settings {
+    pub fn hour(&self) -> Hour {
+        Hour {
+            night: self.night,
+            sun: self.sun,
+            direct: self.direct,
+            ambient: self.ambient,
+            exposure: self.exposure,
+        }
+    }
+
+    /// The same picture at another hour.
+    pub fn at(self, hour: Hour) -> Self {
+        let Hour {
+            night,
+            sun,
+            direct,
+            ambient,
+            exposure,
+        } = hour;
+        Self {
+            night,
+            sun,
+            direct,
+            ambient,
+            exposure,
+            ..self
+        }
+    }
+
     /// Whether there are shade in hollows and shafts of light.
     pub fn shaded(&self) -> bool {
         !self.low && self.effects > 0.

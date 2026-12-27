@@ -46,6 +46,20 @@ pub fn error(source: &str) {
     writer::event(&format!("error source={source}"), false);
 }
 
+pub fn prepared(ms: f64) {
+    writer::event(&format!("place_upload ms={ms:.2}"), false);
+}
+
+/// Another hour was shown once the ground was ready for it, this long after it was chosen.
+pub fn relit(ms: f64, frames: u32) {
+    writer::event(&format!("relit ms={ms:.2} frames={frames}"), false);
+}
+
+pub fn audio_open(elapsed: std::time::Duration, retries: u32) {
+    let ms = elapsed.as_secs_f64() * 1e3;
+    writer::event(&format!("audio_open ms={ms:.2} retries={retries}"), false);
+}
+
 /// Which computer this is, as far as the standard library knows.
 #[cfg(not(target_os = "macos"))]
 pub fn host() -> String {
@@ -66,11 +80,6 @@ pub fn graphics(adapter: &wgpu::Adapter) -> String {
     let i = adapter.get_info();
     let word = |text: String| text.replace(' ', "_");
     format!("gpu={} driver={} ", word(i.name), word(i.driver_info))
-}
-
-/// Passes of the graphics chip that came back without a clock, each once in a session.
-pub fn no_clock(passes: &str) {
-    writer::event(&format!("gpu_no_clock passes={passes}"), false);
 }
 
 pub fn attach_wgpu(device: &wgpu::Device) {
@@ -162,6 +171,7 @@ pub struct Logbook {
     clock: Instant,
     sleep: f32,
     wait: f32,
+    pub input_ms: f32,
 }
 
 impl Logbook {
@@ -212,6 +222,7 @@ impl Logbook {
             acquired: None,
             clock: Instant::now(),
             wait: 0.,
+            input_ms: 0.,
             sleep: 0.,
         };
         book.watch(game, false);
@@ -276,8 +287,9 @@ impl Logbook {
         } else if self.loading.is_some() || self.ground != game.ride.ground() {
             self.ground = game.ride.ground();
             let elapsed = ms - self.loading.take().unwrap_or(ms);
+            let [_, upload, encode, submit] = self.previous.stages;
             self.sink.send(Msg::Line(format!(
-                "{ms} place id={} drop={} load_ms={elapsed}\n",
+                "{ms} place id={} drop={} load_ms={elapsed} upload_ms={upload:.2} encode_ms={encode:.2} submit_ms={submit:.2}\n",
                 game.ride.place(),
                 s.drop_index
             )));
@@ -327,10 +339,10 @@ impl Logbook {
         let present = self
             .acquired
             .map_or(0., |_| self.clock.elapsed().as_secs_f32() * 1e3);
-        let stages = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
-            [0.; 4]
+        let (stages, ground) = if matches!(game.screen, Screen::Loading { .. } | Screen::Places) {
+            ([0.; 4], [0.; 2])
         } else {
-            renderer.stage_ms
+            (renderer.stage_ms, renderer.ground_ms)
         };
         let passes = renderer
             .timer
@@ -342,8 +354,10 @@ impl Logbook {
             pad,
             Frame {
                 sim,
+                input: self.input_ms,
                 present,
                 stages,
+                ground,
                 passes,
                 ..Default::default()
             },

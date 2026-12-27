@@ -424,6 +424,8 @@ pub struct Budget {
     /// Without a clock only trying tells which size fits. Until the smallest did not, the
     /// rate stays.
     searching: bool,
+    /// Whether [`Budget::first_picture`] had its say. It has one in a session.
+    begun: bool,
 }
 
 impl Default for Budget {
@@ -452,6 +454,7 @@ impl Default for Budget {
             effects: true,
             fading: false,
             searching: false,
+            begun: false,
         }
     }
 }
@@ -473,6 +476,26 @@ fn next(than: f32) -> Option<f32> {
 }
 
 impl Budget {
+    /// The size of the first picture of a session, before anybody has measured one. A
+    /// screen with a high rate gets about as many pixels a second as 1080p at 120 Hz.
+    /// Every later place starts with the size that was found by then.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn first_picture(&mut self, goal: Goal, [w, h]: [u32; 2], c: &mut RenderSettings) {
+        if !c.dynamic || std::mem::replace(&mut self.begun, true) || self.ms.is_some() {
+            return;
+        }
+        // Many a screen of 60 Hz says 60.003.
+        if goal.period() > 0.95 / 60. {
+            return;
+        }
+        let pixels = f64::from(w) * f64::from(h);
+        let budget = 1920. * 1080. * 120. * goal.period();
+        let fits = |&s: &f32| pixels * f64::from(s).powi(2) <= budget;
+        c.scale = c
+            .scale
+            .min(SIZES.into_iter().find(fits).unwrap_or(SMALLEST));
+    }
+
     /// Takes the last frame, a new measurement of what the chip worked on one, if there
     /// is any, and the time there is for a frame, s.
     pub fn adapt(
@@ -570,7 +593,10 @@ impl Budget {
     /// Leaves out nothing of a picture whose size was chosen. Returns whether it was.
     fn fixed(&mut self, c: &mut RenderSettings) -> bool {
         if !c.dynamic {
-            *self = Self::default();
+            *self = Self {
+                begun: self.begun,
+                ..Self::default()
+            };
             (c.particles, c.effects) = (1.0, 1.0);
         }
         !c.dynamic
@@ -972,6 +998,59 @@ mod tests {
                 size: self.c.scale,
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_first_picture_does_not_fill_the_queue_while_waiting_for_the_clock() {
+        let mut cold = Machine::new(120., false, FrameRate::Display);
+        let mut warm = Machine::new(120., false, FrameRate::Display);
+        let screen = [3024, 1964];
+        (warm.budget).first_picture(warm.goal, screen, &mut warm.c);
+        let before = cold.play(0.5, 11.5);
+        let after = warm.play(0.5, 11.5);
+        println!("first half second {before:?} -> {after:?}");
+        assert!(after.rate > before.rate && after.rate > 110.);
+        // What was found by then stays for the next place.
+        warm.play(4., 5.);
+        let found = warm.c.scale;
+        assert!(found > 0.9);
+        (warm.budget).first_picture(warm.goal, screen, &mut warm.c);
+        assert_eq!(warm.c.scale, found);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_fast_large_screen_begins_with_a_smaller_picture_and_only_once() {
+        let first = |hz: f64, screen, dynamic| {
+            let goal = Goal {
+                refresh: 1. / hz,
+                sync: true,
+                limit: FrameRate::Display,
+            };
+            let mut c = RenderSettings {
+                dynamic,
+                scale: 1.,
+                ..Default::default()
+            };
+            let mut budget = Budget::default();
+            budget.first_picture(goal, screen, &mut c);
+            let first = c.scale;
+            // The clock of this chip says nothing, and it grew by trying.
+            c.scale = 1.;
+            budget.adapt_blind(1. / hz, 0.02, &mut c);
+            budget.first_picture(goal, screen, &mut c);
+            assert_eq!(c.scale, 1., "again at {hz} Hz");
+            first
+        };
+        let [laptop, tv] = [[3024, 1964], [3840, 2160]];
+        assert!(first(120., laptop, true) < 0.6);
+        assert_eq!(first(120., laptop, false), 1.);
+        assert_eq!(first(120., [1920, 1080], true), 1.);
+        for hz in [59.94, 60., 60.003, 61.] {
+            assert_eq!(first(hz, tv, true), 1., "{hz} Hz");
+        }
+        assert!(first(75., tv, true) < 0.9);
     }
 
     /// The usual 12.4 ms of the player's logs on a 120 Hz screen. The first pacing stood at

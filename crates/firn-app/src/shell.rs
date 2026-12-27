@@ -470,6 +470,10 @@ impl Game {
         }
 
         let sim_t0 = now();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.logbook.input_ms = ((sim_t0 - time) * 1000.) as f32;
+        }
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
@@ -553,6 +557,12 @@ impl Game {
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
         if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.session.preparing {
+                let (goal, size) = (self.goal(), [self.cfg.width, self.cfg.height]);
+                (self.budget).first_picture(goal, size, &mut self.renderer.cfg);
+                (self.renderer).prepare_place(&self.gpu, &mut self.session.ride, size);
+            }
             let mut enc = self.gpu.device.create_command_encoder(&Default::default());
             {
                 let clear = wgpu::Color {

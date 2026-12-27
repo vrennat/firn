@@ -362,6 +362,8 @@ pub struct GameSession {
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
     // Internals
+    /// One final loading frame to upload the hill before the first view.
+    pub(crate) preparing: bool,
     loader: Option<WorldLoader>,
     weather_key: Option<WeatherKey>,
     attract: AttractPilot,
@@ -467,6 +469,7 @@ impl GameSession {
             company: None,
             custom_focus: 0,
             scroll_to_focus: false,
+            preparing: false,
             loader: None,
             weather_key: None,
             attract: AttractPilot::default(),

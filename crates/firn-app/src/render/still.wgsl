@@ -16,8 +16,9 @@ fn ringId(i:u32)->u32{
     return Face(terrainVertex(ids[i%3u],layer).pos,ids);
 }
 fn peak(i:u32)->Summit{
-    let k=7u*i;
-    return rangeVertex(vec3f(peaks[k],peaks[k+1u],peaks[k+2u]),vec3f(peaks[k+3u],peaks[k+4u],peaks[k+5u]),peaks[k+6u]);
+    let k=6u*i;
+    let horizon=arrayLength(&peaks)/7u*6u+i;
+    return rangeVertex(vec3f(peaks[k],peaks[k+1u],peaks[k+2u]),vec3f(peaks[k+3u],peaks[k+4u],peaks[k+5u]),peaks[horizon]);
 }
 @vertex fn peakFace(@builtin(vertex_index) i:u32)->Face{
     let j=i-i%3u;

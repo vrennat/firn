@@ -58,9 +58,6 @@ pub struct Timer {
     // A browser goes by late frames alone, whatever its clock says.
     #[cfg(not(target_arch = "wasm32"))]
     silence: Silence,
-    /// Passes the log already told of that came back without a clock.
-    #[cfg(not(target_arch = "wasm32"))]
-    named: u32,
 }
 
 /// How long the clock has said nothing.
@@ -220,8 +217,6 @@ impl Timer {
             told: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             silence: Silence::new(crate::shell::now()),
-            #[cfg(not(target_arch = "wasm32"))]
-            named: 0,
         })
     }
     pub fn writes(&self, slot: u32) -> Option<RenderPassTimestampWrites<'_>> {
@@ -277,14 +272,6 @@ impl Timer {
             // Another thread that saves a picture may tell of the second frame first.
             self.resolve_ready(g);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let new = self.told.lock().unwrap().dumb & !self.named;
-            if new != 0 {
-                crate::logbook::no_clock(&names(new));
-                self.named |= new;
-            }
-        }
     }
     /// Whatever keeps the clock from telling, a new one does not have it. What the old one
     /// still says goes nowhere.
@@ -304,11 +291,7 @@ impl Timer {
         }
         let silence = std::mem::replace(&mut self.silence, Silence::new(0.));
         if let Some(new) = Self::new(&g.device) {
-            *self = Self {
-                silence,
-                named: self.named,
-                ..new
-            };
+            *self = Self { silence, ..new };
         }
     }
     /// Reads back what the chip is done with, be it only one frame.

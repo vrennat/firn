@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 /// A mountain and what is needed to draw it, if that is worked out already.
 pub struct Loaded {
     pub world: World,
-    pub groundwork: Option<Arc<Groundwork>>,
+    pub groundwork: Option<Box<Groundwork>>,
 }
 
 /// How a mountain will be seen when it is there. A browser looks when it draws it.

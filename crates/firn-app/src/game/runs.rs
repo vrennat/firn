@@ -9,7 +9,7 @@ use crate::ride::place_of;
 
 impl GameSession {
     fn prepare_test_hill(&mut self, setup: Setup) {
-        let old = std::mem::replace(
+        let mut old = std::mem::replace(
             &mut self.ride,
             Ride::real_test_hill(
                 Lane::Groomed,
@@ -18,7 +18,7 @@ impl GameSession {
                 self.snow_tune.clone(),
             ),
         );
-        let groundwork = old.groundwork.clone();
+        let groundwork = old.groundwork.take();
         if let Some(world) = old.into_world() {
             self.cached_world = Some(Loaded { world, groundwork });
         }
@@ -372,6 +372,11 @@ impl GameSession {
     }
 
     pub(super) fn step_loading(&mut self, next: PostLoadTarget) {
+        if std::mem::take(&mut self.preparing) {
+            self.loader = None;
+            self.show_place(next);
+            return;
+        }
         let Some(loader) = self.loader.as_mut() else {
             // Start a retry only on the loading screen. Quitting beforehand
             // must not launch another background generation.
@@ -381,38 +386,19 @@ impl GameSession {
             return;
         };
         if let Some(res) = loader.poll() {
-            self.loader = None;
             match res {
                 Ok(Loaded { world, groundwork }) => {
                     self.install_world(world);
                     self.ride.groundwork = groundwork;
-                    match next {
-                        PostLoadTarget::Title => {
-                            self.camera.set_mode(CamMode::Chase);
-                            self.camera.reset_cut();
-                            self.last_view = self.camera.update(
-                                &self.last_snapshot,
-                                &*self.ride.hill,
-                                0.,
-                                InputFrame::default(),
-                                DVec2::ZERO,
-                            );
-                            self.set_screen(if self.expedition.is_some() {
-                                Screen::Expedition
-                            } else {
-                                Screen::Title
-                            });
-                        }
-                        PostLoadTarget::Overview => {
-                            self.set_screen(Screen::Overview);
-                            // This frame shows the new mountain already, so not from where
-                            // the view was on the last one.
-                            self.step_overview(0., DVec2::ZERO, MenuActions::default());
-                        }
-                        PostLoadTarget::DropIn => self.finish_enter_skiing(),
+                    if cfg!(target_arch = "wasm32") {
+                        self.loader = None;
+                        self.show_place(next);
+                    } else {
+                        self.preparing = true;
                     }
                 }
                 Err(err) => {
+                    self.loader = None;
                     #[cfg(not(target_arch = "wasm32"))]
                     crate::logbook::error("loader");
                     log::error!("world load error: {err}");
@@ -421,6 +407,34 @@ impl GameSession {
                     self.set_screen(Screen::Title);
                 }
             }
+        }
+    }
+
+    fn show_place(&mut self, next: PostLoadTarget) {
+        match next {
+            PostLoadTarget::Title => {
+                self.camera.set_mode(CamMode::Chase);
+                self.camera.reset_cut();
+                self.last_view = self.camera.update(
+                    &self.last_snapshot,
+                    &*self.ride.hill,
+                    0.,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+                self.set_screen(if self.expedition.is_some() {
+                    Screen::Expedition
+                } else {
+                    Screen::Title
+                });
+            }
+            PostLoadTarget::Overview => {
+                self.set_screen(Screen::Overview);
+                // This frame shows the new mountain already, so not from where
+                // the view was on the last one.
+                self.step_overview(0., DVec2::ZERO, MenuActions::default());
+            }
+            PostLoadTarget::DropIn => self.finish_enter_skiing(),
         }
     }
 }
@@ -502,4 +516,27 @@ fn test_hill_info() -> DropInfo {
         is_test_hill: true,
         profile: None,
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn one_loading_picture_has_the_new_hill_before_skiing() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut loader = WorldLoader::new();
+    loader.spawn_for_test(|| World::build(&loader::tests::dummy("Dummy", "new hill")));
+    game.loader = Some(loader);
+    let next = PostLoadTarget::DropIn;
+    game.set_screen(Screen::Loading { next });
+    let start = std::time::Instant::now();
+    while !game.preparing {
+        game.step_loading(next);
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::yield_now();
+    }
+    assert_eq!(game.screen, Screen::Loading { next });
+    assert_eq!(game.ride.place(), "dummy");
+    game.step_loading(next);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert!(!game.preparing && game.loader.is_none());
+    assert_eq!(game.last_snapshot.tick, 0);
 }

@@ -102,7 +102,7 @@ fn trench(d: Dug) -> f32 {
 
 // Height change and trench for a vertex of ring `l`, averaged over about as
 // much ground as the vertex stands for.
-fn dent(p: vec2f, l: i32) -> vec2f {
+fn fineDent(p: vec2f, l: i32) -> vec2f {
     if l == 0 {
         let m = mass(p);
         return vec2f(m.x, trench(Dug(m.x, m.y, vec2f(0.))));
@@ -119,6 +119,20 @@ fn dent(p: vec2f, l: i32) -> vec2f {
         m = .25 * (block(p + u).x + block(p - u).x + block(p + u.yx).x + block(p - u.yx).x);
     }
     return vec2f(m, smoothstep(.01, .05, abs(m)));
+}
+
+// How far the 5 cm map of the tracks has given way to the 20 cm one. After a cut, while
+// old tracks come back to it, that begins close to the skis.
+fn coarse(p: vec2f) -> f32 {
+    let r = abs(p - frame.relief.xy);
+    return smoothstep(frame.air.z, frame.air.w, max(r.x, r.y));
+}
+
+fn dent(p: vec2f, l: i32) -> vec2f {
+    let fine = fineDent(p, l);
+    // The two finest rings end 6 m from the skis.
+    if l > 1 || frame.air.z >= 20. {return fine;}
+    return mix(fine, fineDent(p, 2), coarse(p));
 }
 
 // Clear the grid vertices that carry the base, out to the rocker
@@ -501,8 +515,7 @@ fn surfaceColor(t:Tile)->vec4f{
     }
     // The cells show shape and colour as long as pixels are finer than they are.
     let hill=normalize(vec3f(-t.ground.y,1.,-t.ground.z));
-    let range=abs(p-frame.relief.xy);
-    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),smoothstep(66.,75.,max(range.x,range.y)));
+    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),coarse(p));
     var worn=block(p);
     if pixelFoot.length>.3 {
         let n=samples(pixelFoot,.4);
