@@ -11,7 +11,7 @@ use super::{Detail, Kind, Style, Wearer, face, gloves, pack};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const SHELL: u8 = 0;
 
@@ -54,7 +54,8 @@ pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves];
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
-    let shell = Material::of(choice, Weave::Shell).folds(0.0042).gloss(0.09);
+    let shell = Material::of(choice, Weave::Shell).cloth();
+    let shell = shell.folds(0.0042).gloss(0.09);
     let shell = shell.piping(0.002).fit(form.up(0.87), form.up(1.625));
     let accent = choice.dyes[2].linear();
     vec![
@@ -226,7 +227,9 @@ impl Coat {
             if self.worn_pack && p.z < -0.11 && (1.12..1.46).contains(&p.y) && p.x.abs() < 0.12 {
                 0.1
             } else {
-                1. + 0.8 * step(1.36, 1.42, p.y)
+                // It bends at the shoulder and in the crease of the hip.
+                let lap = bump((p.y - 0.95) / 0.13) * step(-0.08, 0., p.z);
+                1. + 0.8 * step(1.36, 1.42, p.y) + 1.5 * lap
             }
         });
         skin.rest(&away);
@@ -279,23 +282,25 @@ impl Coat {
         }
     }
 
-    /// Metres past the seam that holds the sleeve: across the top of the shoulder,
-    /// and under the arm in the fold between sleeve and body.
+    /// Metres past the seam that holds the sleeve. It runs from the top of the
+    /// shoulder down to the armpit, and under it between sleeve and body.
     fn armhole(&self, form: &Form, p: Vec3, side: usize) -> f32 {
-        if (p.x - form.shoulder[side].x) * SIDES[side] < -0.10 {
-            return -0.05;
-        }
-        let past = self.sleeve[side].spot(p).along - 0.015;
-        let fold = (self.trunk.away(p) - self.sleeve[side].away(p)) * 0.6;
-        past.min(fold + 0.05 * step(0.0, 0.05, p.y - form.shoulder[side].y))
+        const PIT: f32 = 1.392;
+        let s = SIDES[side];
+        let deep = step(0.02, 0.10, (p.z + 0.018).abs());
+        let wide = self.trunk.radius(TOP - PIT, s * FRAC_PI_2);
+        let top = form.shoulder[side].x * s - 0.016 - wide;
+        let way = Vec2::new(1., -top / 0.135).normalize();
+        let way = way.lerp(Vec2::new(0.92, 0.39), step(0., -0.05, p.y - PIT));
+        let q = Vec2::new(p.x * s - wide + 0.016 * deep, p.y - PIT);
+        q.dot(way)
     }
 
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {
         let side = usize::from(p.x < 0.);
-        let low = p.y < 1.03 && p.x.abs() < 0.26;
-        let hold = if p.x.abs() > 0.10 && p.y > 1.10 || p.x.abs() > 0.30 {
+        let hold = if p.x.abs() > 0.10 && p.y > 1.18 || p.x.abs() > 0.30 {
             form.arm_hold(p, side)
-        } else if low || p.y < 1.13 {
+        } else if p.y < 1.18 {
             form.skirt_hold(p)
         } else {
             form.trunk_hold(p)
@@ -456,6 +461,7 @@ impl Coat {
         skin.cut(&field, &hidden);
         skin.thin(target, |_| 1.);
         skin.rest(&field);
+        skin.soften(&field, gap * 0.7);
         Piece::from_skin(
             &skin,
             |_| 0,

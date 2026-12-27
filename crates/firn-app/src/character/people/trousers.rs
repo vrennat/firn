@@ -38,12 +38,14 @@ pub const KIND: Kind = Kind {
 };
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
-    let shell = Material::of(look.part(Part::Trousers), Weave::Shell);
+    let shell = Material::of(look.part(Part::Trousers), Weave::Shell).cloth();
     let shell = shell.folds(0.0042).gloss(0.09).piping(0.002);
     vec![(Slot::Trousers, shell.fit(form.up(0.145), form.up(0.985)))]
 }
 
 const TOP: f32 = 1.12;
+/// Where the trousers end under the jacket.
+const WAIST: f32 = 1.055;
 const LOW: f32 = 0.77;
 
 struct Trousers {
@@ -72,14 +74,15 @@ impl Trousers {
             }
             d = blend(d, self.seat.away(p), 0.045);
         }
-        // Tucked in where the coat covers it.
-        d + 0.018 * step(0.900, 0.945, p.y)
+        // Tucked in where the coat covers it, and well inside of it in the crease
+        // of the hip.
+        d + 0.018 * step(0.900, 0.945, p.y) + 0.030 * step(0.955, 1.03, p.y)
     }
 
     fn beyond(&self, p: Vec3) -> f32 {
         let a = p.x.abs() - 0.145;
         let cuff = 0.150 + 0.020 * step(-0.02, 0.06, p.z) + 0.006 * (a * 40. + p.x * 11.).sin();
-        (p.y - 0.985).max(cuff - p.y)
+        (p.y - WAIST).max(cuff - p.y)
     }
 
     fn make(&self, w: &Wearer) -> Piece {
@@ -92,7 +95,7 @@ impl Trousers {
         };
         // Closer lines in the fork, where the cloth stacks and behind the knees.
         let x = lines(-0.30, 0.30, |x| gap * mix(1., 0.55, bump(x / 0.07)));
-        let y = lines(0.12, 1.01, |y| {
+        let y = lines(0.12, WAIST + 0.03, |y| {
             let knee = bump((y - 0.60) / 0.12);
             let fork = bump((y - 0.77) / 0.07);
             gap * mix(1.05, 0.72, step(0.46, 0.38, y).max(knee).max(fork))
@@ -102,8 +105,11 @@ impl Trousers {
         let beyond = |p: Vec3| self.beyond(p);
         let mut skin = Skin::net([&x, &y, &z], &away);
         skin.cut(&away, &beyond);
-        // The coat covers the seat.
-        skin.thin(target, |p| if p.y > 0.92 { 0.12 } else { 1. });
+        // The coat covers the seat, but the crease of the hip bends it.
+        skin.thin(target, |p| {
+            let crease = step(-0.06, 0.02, p.z);
+            mix(1., mix(0.15, 0.9, crease), step(0.90, 0.94, p.y))
+        });
         skin.rest(&away);
         skin.soften(&away, gap * 0.45);
         let round = [self.leg[0].girth * TAU, self.leg[1].girth * TAU];

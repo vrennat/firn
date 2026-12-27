@@ -136,14 +136,13 @@ fn turn(x: f32, y: f32) -> f32 {
 /// Columns of every table.
 const COLS: usize = 96;
 
-/// Where a point is on a tube: along it, round it, and away from the axis.
+/// Where a point is on a tube: along it and round it.
 #[derive(Clone, Copy, Debug)]
 pub struct Spot {
     /// Metres from the start of the axis.
     pub along: f32,
     /// Radians: 0 in front, a quarter on the outer (or left) side.
     pub angle: f32,
-    pub out: f32,
 }
 
 /// Radii round an axis that is straight but for small shifts.
@@ -318,7 +317,6 @@ impl Tube {
         Spot {
             along,
             angle: turn(aside, ahead) * TAU,
-            out: ahead.hypot(aside),
         }
     }
 

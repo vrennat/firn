@@ -222,15 +222,17 @@ impl Form {
     /// In front it lies on the thighs, behind it hangs from the seat.
     pub fn skirt_hold(&self, p: Vec3) -> Hold {
         let front = step(-0.11, 0.06, p.z + 0.03);
-        let down = step(1.06, 0.88, p.y);
-        let thigh = down * mix(0.20, 0.80, front);
+        // The further out a place lies, the longer the way over which it has to
+        // bend, or the cloth would turn over itself in the crease of the hip.
+        let down = step(mix(1.06, 1.17, front), mix(0.88, 0.83, front), p.y);
+        let thigh = down * mix(0.20, 0.78, front);
         let left = step(-0.075, 0.075, p.x);
         let own = Hold::of(&[
             (Bone::Pelvis, 1. - thigh),
             (Bone::ThighL, thigh * left),
             (Bone::ThighR, thigh * (1. - left)),
         ]);
-        self.trunk_hold(p).mix(own, step(1.13, 1.05, p.y))
+        self.trunk_hold(p).mix(own, step(1.18, 1.06, p.y))
     }
 
     /// Bones that move an arm and its sleeve. The armpit stays with the ribs.

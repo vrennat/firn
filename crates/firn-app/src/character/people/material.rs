@@ -141,6 +141,16 @@ impl Material {
         Self::new(choice.dyes.map(|d| d.linear()), weave).pattern(choice.pattern)
     }
 
+    /// Black cloth is a dark grey, or nobody would see a fold in it.
+    pub fn cloth(mut self) -> Self {
+        for c in [&mut self.main, &mut self.second, &mut self.trim] {
+            let light = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+            let dark = (-light / 0.10).exp();
+            *c = c.map(|v| v * (1. + 0.3 * dark) + 0.013 * dark);
+        }
+        self
+    }
+
     /// One plain colour.
     pub fn plain(colour: [f32; 3], weave: Weave) -> Self {
         Self::new([colour; 3], weave)
