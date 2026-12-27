@@ -167,11 +167,10 @@ fn slopeOf(packed: f32) -> vec2f {
         if isShadow {
             w = vec3f(1., 0., 0.);
         } else {
-            // Continuous deadzone trims negligible 2nd/3rd views everywhere, and distance
-            // shedding smoothly collapses far valley impostors from 3 -> 2 -> 1 view taps.
-            w = max(w - vec3f(0., .10, .10), vec3f(0.));
-            w.z *= 1. - smoothstep(130., 180., dist);
-            w.y *= 1. - smoothstep(190., 260., dist);
+            // Keep full 3-view blend below 140 m (zero view snaps), then smoothly shed
+            // low-weight taps on distant valley impostors (3 -> 2 -> 1 view taps).
+            w.z *= 1. - smoothstep(140., 200., dist);
+            w.y *= 1. - smoothstep(210., 280., dist);
             w /= max(w.x + w.y + w.z, 1e-5);
         }
         let shapeBase = u32(round(atlas.x)) * 64u;
