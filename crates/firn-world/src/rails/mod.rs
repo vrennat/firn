@@ -46,6 +46,12 @@ pub(crate) struct Rails {
 
 const ROW: f64 = 4.0;
 
+/// Nothing grows or lies so close to the line of a rail, m: a pop to either side comes down
+/// up to 1.5 m beside it and goes on that way.
+const ROOM: f64 = 5.0;
+/// From so long before a rail until so long behind it, m.
+const AROUND: [f64; 2] = [12.0, 22.0];
+
 impl Rails {
     pub fn build(world: &World) -> Self {
         let mut placed: Vec<_> = world.mountain().rails.iter().collect();
@@ -91,6 +97,22 @@ impl Rails {
                 heaps.iter().filter(within).copied().collect()
             })
             .collect();
+    }
+
+    /// Whether something that reaches so far around this spot, m, would be in the way of
+    /// skiers on their way to a rail or off it.
+    pub fn need(&self, x: f64, z: f64, reach: f64) -> bool {
+        let [before, behind] = AROUND;
+        let level = |p: DVec3| p.with_y(0.0);
+        let (at, room) = (DVec3::new(x, 0.0, z), ROOM + reach);
+        self.all.iter().any(|rail| {
+            let (middle, half) = rail.ball();
+            if at.distance(level(middle)) > half + fmax(before, behind) + room {
+                return false;
+            }
+            let steps = (before + rail.length() + behind) as usize;
+            (0..=steps).any(|k| at.distance(level(rail.at(k as f64 - before).p)) < room)
+        })
     }
 
     /// Adds the snow in front of a rail to the ground.

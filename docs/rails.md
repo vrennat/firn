@@ -79,6 +79,9 @@ Garden((name: "Rail Garden", pitch: 5.6, length: 262, rails: [
 
 On any other place they go in the list `rails:` as `(at: (x, z), turn: 0, rail: (..))`,
 `turn` in degrees with 0 south and 90 east.
+Trees, rocks and strewn things keep 5 m away from the line of a rail, from 12 m before it
+to 22 m behind it (`need` in `rails/mod.rs`), so there is room for a pop to either side.
+What a place's file puts down by hand does not.
 
 | Field | Meaning |
 | --- | --- |

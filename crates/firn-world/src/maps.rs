@@ -189,13 +189,18 @@ impl Placement {
                 )
             };
             let position = DVec3::new(x, y + if tree { 0. } else { 0.42 * radius }, z);
+            let variant = rng.next_u32();
+            // Only now, so that one tree less leaves all others where they are.
+            if world.rails.need(x, z, radius) {
+                continue;
+            }
             p.bins[cell(z, side) * side + cell(x, side)].push((kind, list.len()));
             list.push(Obstacle {
                 kind,
                 position,
                 radius,
                 height,
-                variant: rng.next_u32(),
+                variant,
             })
         }
         p
