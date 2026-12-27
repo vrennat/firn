@@ -46,6 +46,11 @@ pub fn error(source: &str) {
     writer::event(&format!("error source={source}"), false);
 }
 
+pub fn audio_open(elapsed: std::time::Duration, retries: u32) {
+    let ms = elapsed.as_secs_f64() * 1e3;
+    writer::event(&format!("audio_open ms={ms:.2} retries={retries}"), false);
+}
+
 /// Which computer this is, as far as the standard library knows.
 #[cfg(not(target_os = "macos"))]
 pub fn host() -> String {
