@@ -697,6 +697,56 @@ fn layers_keep_their_order_on_the_move() {
     assert!(bad.is_empty(), "{} layers: {bad:#?}", bad.len());
 }
 
+/// The shaft of a boot is as wide on a small skier as on a big one, and slim trousers
+/// have to go over it.
+#[test]
+fn slim_trousers_go_over_the_boots_of_a_small_skier() {
+    let boots = [Slot::BootShell, Slot::BootCuff, Slot::Buckle];
+    let body = Body {
+        height: 0,
+        build: 0,
+        shape: 0,
+    };
+    let look = with(Part::Trousers, 2);
+    let mesh = made(&Look { body, ..look }, Detail::Near);
+    // Those of the runs: at random, a foot is turned out of the leg of its trousers.
+    let poses = extreme(body).skiing;
+    let real = &poses[..poses.len() - 16];
+    let shafts = corners(&mesh, &boots);
+    let (worst, share) = holes(&mesh, &shafts, &[Slot::Trousers], real);
+    assert!(worst > -0.006, "{worst} m, share {share}");
+}
+
+/// A bent back does not leave the foot of the pack in the air.
+#[test]
+fn the_pack_stays_on_the_back() {
+    let look = with(Part::Pack, 1);
+    let mesh = made(&look, Detail::Near);
+    let form = Form::new(look.body);
+    let mut inside = corners(&mesh, &[Slot::Pack]);
+    // The side that lies on the back, near its foot.
+    let foot = form.up(1.06)..form.up(1.20);
+    inside.retain(|(p, ..)| p.x.abs() < 0.08 && p.z > -0.165 && foot.contains(&p.y));
+    assert!(!inside.is_empty());
+    let coat = corners(&mesh, &[Slot::Jacket]);
+    for pose in &extreme(look.body).skiing {
+        let rig = Rig::new(pose);
+        let at = |c: &Under| rig.moved(c.2, c.3, c.0, c.1).0;
+        let coat: Vec<Vec3> = coat.iter().map(at).collect();
+        for c in &inside {
+            let near = |p: Vec3, all: &mut dyn Iterator<Item = Vec3>| {
+                all.map(|q| q.distance(p)).fold(f32::MAX, f32::min)
+            };
+            let rest = near(
+                c.0,
+                &mut corners(&mesh, &[Slot::Jacket]).iter().map(|c| c.0),
+            );
+            let now = near(at(c), &mut coat.iter().copied());
+            assert!(now < rest + 0.016, "{} m off the back, {rest} at rest", now);
+        }
+    }
+}
+
 /// The sharp rise of a short carver used to pull the middle of its top
 /// sheet through a groomer, leaving the tip and tail floating separately.
 #[test]

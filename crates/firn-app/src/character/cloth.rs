@@ -833,6 +833,28 @@ mod tests {
         }
     }
 
+    /// The shade on the clothes goes by where arms and legs are now. When it went by the
+    /// skier at rest, a thigh that was lifted had a burnt mark.
+    #[test]
+    fn what_keeps_light_off_moves_with_the_limbs() {
+        let skel = Skeleton::default();
+        let rest = limbs(&skel, &skel.bind);
+        let turn = DQuat::from_rotation_y(0.7);
+        let mut lifted = skel
+            .bind
+            .map(|b| RigidTransform::new(turn * b.p + DVec3::X * 30., turn * b.q));
+        let whole = limbs(&skel, &lifted);
+        for (a, b) in rest.iter().zip(&whole) {
+            assert!(a.distance(*b) < 1e-3, "{a} moved to {b} with the hips");
+        }
+        let knee = Bone::ShankL.idx();
+        lifted[knee].p += turn * DVec3::new(0., 0.3, 0.3);
+        let after = limbs(&skel, &lifted);
+        let by = (after[11] - rest[11]).truncate();
+        assert!(by.distance(Vec3::new(0., 0.3, 0.3)) < 1e-3, "{by}");
+        assert_eq!(after[14], whole[14]);
+    }
+
     fn hem(b: &Blown) -> [Vec3; COLUMNS] {
         b.skirt[ROWS - 1].map(|v| v.truncate())
     }
