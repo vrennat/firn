@@ -288,8 +288,9 @@ deny `unsafe_op_in_unsafe_fn`:
     Before, somebody wedged in a gully could leave it at 1,829 m/s.
   - *Creeks* have one undercut bank and one ramp of about 23 degrees toward the run.
   - *Skating* with the right trigger (the player asked for about 25 mph): firm flat 11 m/s after 8 s.
-    A long turn with the trigger held slows to 3 to 5 m/s where 0.4.6 kept 8, and a roll of 16
-    degrees can stop the skier. Both are open.
+    In 0.4.7 a long turn with the trigger held slowed to 4 m/s where 0.4.6 kept 8, since no
+    push began in a turn above 3 m/s. That limit is 7 m/s from 0.4.8 on (the player found it wonky):
+    7.5 m/s. A roll of 16 degrees can still stop the skier; that is open.
   - *Snow, rock, trees*: one layer of snow on bridges, rock drawn from about 62 degrees, wind
     lines that blur away at speed, firs that stand in the snow with needles close up.
   - The check of the getting-up change by a second reader was stopped half way to save usage.
