@@ -7,7 +7,7 @@ use crate::{
     ride::{Hill, Ride},
 };
 use firn_sim::terrain::{SurfacePoint, Terrain};
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Mat4, Vec2, Vec3};
 use wgpu::{util::DeviceExt, *};
 
 fn ease(x: f32) -> f32 {
@@ -227,7 +227,46 @@ fn filter_relief(h: &mut [f32], axis: &[f32]) {
     }
 }
 
-fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
+/// A square of the grid that is drawn or left out as a whole.
+struct Tile {
+    indices: std::ops::Range<u32>,
+    middle: Vec3,
+    radius: f32,
+}
+
+/// Cells on each side of a tile.
+const TILE: usize = 24;
+
+/// Cuts a grid of `n` by `n` vertices into tiles.
+fn tiles(vertices: &[[f32; 7]], n: usize) -> (Vec<u32>, Vec<Tile>) {
+    let mut indices = Vec::with_capacity(6 * n * n);
+    let mut tiles = vec![];
+    let starts = || (0..n - 1).step_by(TILE);
+    for (z, x) in starts().flat_map(|z| starts().map(move |x| (z, x))) {
+        let start = indices.len() as u32;
+        let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+        for j in z..(z + TILE).min(n - 1) {
+            for i in x..(x + TILE).min(n - 1) {
+                let a = (j * n + i) as u32;
+                let b = a + n as u32;
+                for k in [a, b, a + 1, a + 1, b, b + 1] {
+                    let p = Vec3::from_slice(&vertices[k as usize]);
+                    (low, high) = (low.min(p), high.max(p));
+                    indices.push(k);
+                }
+            }
+        }
+        tiles.push(Tile {
+            indices: start..indices.len() as u32,
+            middle: (low + high) * 0.5,
+            // `rangeVertex` lowers it by up to 180 m near the eye.
+            radius: low.distance(high) * 0.5 + 180.,
+        });
+    }
+    (indices, tiles)
+}
+
+fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, usize) {
     let real = matches!(hill, Hill::Mountain(_));
     let lift = lift(&**hill) as f32;
     let center = if real {
@@ -282,7 +321,6 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
     erode(&mut h, &axis);
     filter_relief(&mut h, &axis);
     let mut vertices = Vec::with_capacity(h.len());
-    let mut indices = Vec::with_capacity(6 * n * n);
     let key = Vec2::new(sun.x, sun.z).normalize_or_zero();
     for i in 0..h.len() {
         let (x, z) = (i % n, i / n);
@@ -305,13 +343,8 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, Vec<u32>) {
         }
         let q = p + center;
         vertices.push([q.x, h[i], q.y, -dx, 1., -dz, horizon]);
-        if x + 1 < n && z + 1 < n {
-            let a = i as u32;
-            let b = a + n as u32;
-            indices.extend([a, b, a + 1, a + 1, b, b + 1]);
-        }
     }
-    (vertices, indices)
+    (vertices, n)
 }
 
 /// Where trees stop on a mountain, in steps of 10 m from 500 m below the tree
@@ -326,6 +359,9 @@ pub struct Range {
     pipe: RenderPipeline,
     depth: RenderPipeline,
     pub mesh: Option<(Buffer, Buffer, u32)>,
+    tiles: Vec<Tile>,
+    /// Indices of the tiles in view.
+    seen: Vec<std::ops::Range<u32>>,
     /// The ground and the sun the mesh was made for.
     made_for: (u64, Vec3),
 }
@@ -366,6 +402,8 @@ impl Range {
             pipe,
             depth,
             mesh: None,
+            tiles: vec![],
+            seen: vec![],
             made_for: (0, Vec3::ZERO),
         }
     }
@@ -376,7 +414,9 @@ impl Range {
         }
         self.made_for = made_for;
         let hill = &ride.hill;
-        let (v, i) = grid(hill, sun);
+        let (v, n) = grid(hill, sun);
+        let (i, tiles) = tiles(&v, n);
+        self.tiles = tiles;
         let upload = |contents, usage| {
             g.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("high country"),
@@ -477,19 +517,38 @@ impl Range {
             light.open_sky(&g.device);
         }
     }
+    /// Finds the tiles in view of `eye`. `vp` takes places relative to it to the screen.
+    pub fn look(&mut self, eye: DVec3, vp: Mat4) {
+        let planes = crate::objects::planes(vp);
+        self.seen.clear();
+        for tile in &self.tiles {
+            let at = (tile.middle.as_dvec3() - eye).as_vec3();
+            if planes
+                .iter()
+                .any(|p| p.truncate().dot(at) + p.w < -tile.radius)
+            {
+                continue;
+            }
+            match self.seen.last_mut() {
+                Some(last) if last.end == tile.indices.start => last.end = tile.indices.end,
+                _ => self.seen.push(tile.indices.clone()),
+            }
+        }
+    }
     pub fn draw_depth(&self, p: &mut RenderPass) {
-        let (v, i, n) = self.mesh.as_ref().unwrap();
-        p.set_pipeline(&self.depth);
-        p.set_vertex_buffer(0, v.slice(..));
-        p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
-        p.draw_indexed(0..*n, 0, 0..1);
+        self.draw_with(p, &self.depth);
     }
     pub fn draw(&self, p: &mut RenderPass) {
-        let (v, i, n) = self.mesh.as_ref().unwrap();
-        p.set_pipeline(&self.pipe);
+        self.draw_with(p, &self.pipe);
+    }
+    fn draw_with(&self, p: &mut RenderPass, pipe: &RenderPipeline) {
+        let (v, i, _) = self.mesh.as_ref().unwrap();
+        p.set_pipeline(pipe);
         p.set_vertex_buffer(0, v.slice(..));
         p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
-        p.draw_indexed(0..*n, 0, 0..1);
+        for part in &self.seen {
+            p.draw_indexed(part.clone(), 0, 0..1);
+        }
     }
 }
 
@@ -553,6 +612,24 @@ pub fn fringe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tiles_hold_every_triangle_once() {
+        let n = 2 * TILE + 8;
+        let at = |i: usize| [(i % n) as f32 * 20., (i % 7) as f32, (i / n) as f32 * 20.];
+        let vertices: Vec<[f32; 7]> = (0..n * n)
+            .map(|i| std::array::from_fn(|k| at(i).get(k).copied().unwrap_or(0.)))
+            .collect();
+        let (indices, tiles) = tiles(&vertices, n);
+        assert_eq!(tiles.len(), 9);
+        let faces: std::collections::HashSet<_> = indices.as_chunks::<3>().0.iter().collect();
+        assert_eq!(faces.len(), 2 * (n - 1) * (n - 1));
+        assert_eq!(indices.len(), 3 * faces.len());
+        for tile in &tiles {
+            for &i in &indices[tile.indices.start as usize..tile.indices.end as usize] {
+                assert!(tile.middle.distance(Vec3::from(at(i as usize))) <= tile.radius - 180.);
+            }
+        }
+    }
     #[test]
     fn relief_filter_preserves_faces_and_suppresses_subcell_channels() {
         let axis = [

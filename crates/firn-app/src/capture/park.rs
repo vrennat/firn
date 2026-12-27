@@ -34,12 +34,14 @@ pub(super) fn run(
     let snow = Default::default();
     let weather = &presets()[weather.unwrap_or(0)];
     let world = load_or_build(place, weather, &snow)?;
-    // The light the game gives this weather.
-    renderer.cfg.storm = weather.murk as f32;
     let park = world.park().ok_or("not a park")?;
     let index = lane.wrapping_sub(1);
     let track = park.tracks().get(index).ok_or("no such lane")?.clone();
-    let setup = Setup::default();
+    // The sky of this weather, without its wind.
+    let setup = Setup {
+        sky: weather.sky,
+        ..Setup::default()
+    };
     let mut ride = Ride::real_mountain(world, track.start(), setup, SkierTuning::default(), snow);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let target = texture.create_view(&Default::default());

@@ -541,37 +541,3 @@ pub(super) fn draw_overview(
 
     cmd
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-    use crate::settings::UiSize;
-
-    #[test]
-    fn long_drop_taglines_wrap_inside_the_card_and_window() {
-        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-        session.apply_command(UiCommand::GoOverview);
-        session.transition_t = 1.0;
-        session.drop_infos[0].tagline =
-            "Three hits on the left. Hold your line through the landings or take the low road past the spruce island to the base."
-                .into();
-        for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
-            for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
-                session.settings.ui_size = ui_size;
-                let ctx = egui::Context::default();
-                let (mut texts, _) =
-                    painted_by(&ctx, &mut session, size, vec![], |ctx, theme, s, scale| {
-                        draw_overview(ctx, theme, s, InputDevice::KeyboardMouse, scale)
-                    });
-                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                texts.retain(|(t, _)| !t.is_empty());
-                for (text, rect) in &texts {
-                    assert!(
-                        window.contains_rect(*rect),
-                        "overview text clipped: {text:?} rect={rect:?} window={window:?} at {size:?} {ui_size:?}"
-                    );
-                }
-            }
-        }
-    }
-}

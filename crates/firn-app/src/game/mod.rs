@@ -35,7 +35,6 @@ use crate::{
     ui::prompts::PadStyle,
 };
 use firn_sim::{
-    air::Air,
     input::{Buttons, InputFrame},
     sim::Setup,
     ski::SkiPreset,
@@ -356,6 +355,10 @@ pub struct GameSession {
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
     pub fps: f32,
+    /// True while the native feedback note box is open (freezes gameplay & network pose sending like Pause).
+    pub note_open: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pacing: Option<crate::pace::Report>,
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
     // Internals
@@ -461,6 +464,9 @@ impl GameSession {
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
+            note_open: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pacing: None,
             company: None,
             custom_focus: 0,
             scroll_to_focus: false,
@@ -529,6 +535,9 @@ impl GameSession {
     }
 
     pub fn active_weather(&self) -> WeatherPreset {
+        if let Some(e) = &self.expedition {
+            return e.weather();
+        }
         active_weather_preset(&self.weather_presets, &self.settings)
     }
 
@@ -562,7 +571,8 @@ impl GameSession {
     }
 
     pub fn controller_name(&self) -> Option<&str> {
-        self.controller_name.as_deref()
+        let name = self.controller_name.as_deref()?;
+        Some(if self.note_open { "Controller" } else { name })
     }
 
     pub fn drain_ui_sounds(&mut self) -> Vec<UiSound> {
@@ -651,18 +661,9 @@ impl GameSession {
     /// Pushes `UserSettings`, active weather, and time-of-day into `render_cfg`,
     /// `camera`, and the live `Sim.setup`.
     pub fn sync_settings_to_subsystems(&mut self) {
-        let preset = self.active_weather();
         self.settings.time_of_day.apply(&mut self.render_cfg);
-        self.render_cfg.medium = self.settings.tier.is_medium();
-        self.render_cfg.storm = preset.murk as f32;
-        self.render_cfg.snowfall = preset.falling_snow as f32;
-        let mut air = Air::of(&preset);
-        if self.expedition.is_none() && still_air(&self.settings) {
-            air.mean = DVec3::ZERO;
-        }
-        let wind_mag = air.mean.length() as f32;
-        self.render_cfg.wind = wind_mag.max(0.8);
-        self.render_cfg.spindrift = 1.;
+        self.settings.tier.apply(&mut self.render_cfg);
+        self.settings.resolution.apply(&mut self.render_cfg);
         self.light_wardrobe();
 
         self.camera.user_fov = Some(f64::from(self.settings.fov));
@@ -680,14 +681,22 @@ impl GameSession {
         if self.ride.is_playing_back() {
             return;
         }
+        let preset = self.active_weather();
+        let next = if self.expedition.is_some() {
+            Setup::in_weather(self.settings.ski, &preset)
+        } else {
+            build_setup(&self.settings, &preset)
+        };
+        let weather = |s: &Setup| (s.wind, s.gusts, s.sky);
         #[cfg(not(target_arch = "wasm32"))]
-        if self.ride.is_recording() && self.ride.sim().is_some_and(|s| s.setup.air() != air) {
+        if self.ride.is_recording()
+            && (self.ride.sim()).is_some_and(|s| weather(&s.setup) != weather(&next))
+        {
             self.ride.stop_recording();
             self.show_banner("Recording ended before settings changed", 2.0);
         }
         if let Some(sim) = self.ride.sim_mut() {
-            (sim.setup.wind, sim.setup.gusts) = (air.mean, air.gusts);
-            sim.setup.snowfall = preset.falling_snow;
+            (sim.setup.wind, sim.setup.gusts, sim.setup.sky) = weather(&next);
         }
     }
 
@@ -857,7 +866,7 @@ fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> 
     }
 }
 
-/// The wind of the weather. On a race hill the air is still: a head wind took 10 km/h
+/// On a race hill the air is still and the sky stays as it is: a head wind took 10 km/h
 /// off a slalom run, and times would only mean something in the same weather.
 fn still_air(settings: &UserSettings) -> bool {
     (settings.mountain()).is_some_and(|m| !m.courses.is_empty())
@@ -865,8 +874,12 @@ fn still_air(settings: &UserSettings) -> bool {
 
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {
     let mut setup = Setup::in_weather(settings.ski, preset);
+    // Every drop of every mountain has its own squalls, and the same again on the next try.
+    let place: u64 = settings.place.bytes().map(u64::from).sum();
+    setup.seed += 16 * place + settings.drop_index as u64;
     if still_air(settings) {
         setup.wind = DVec3::ZERO;
+        setup.sky.change = 0.0;
     }
     setup
 }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Firn
+Comment=Freeride skiing
+Exec=firn
+Icon=firn
+Terminal=false
+Categories=Game;SportsGame;
+StartupWMClass=firn
+PrefersNonDefaultGPU=true

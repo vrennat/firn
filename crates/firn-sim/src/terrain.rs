@@ -179,6 +179,12 @@ pub trait Terrain {
         None
     }
 
+    /// How many times the free wind blows close to the snow: more over a ridge, less in
+    /// the lee of one and among trees. `_from` is the compass bearing it comes from.
+    fn openness(&self, _x: f64, _z: f64, _from: f64) -> f64 {
+        1.0
+    }
+
     /// Height of the valley floor, m, for a place with land around it. A test
     /// surface has none.
     fn valley(&self) -> Option<f64> {

@@ -67,10 +67,14 @@
         (line:3,at:397,side:-11,width:6,height:4.8,ramp:30,lip:Drop),
     ],
     scenery: (
-        drifts: 0.24,
+        drifts: 0.28,
         scatter: [
-            (what:[(Crag,3),(Fin,1)],per_hectare:5,size:(3,10),height:(2490,3220),slope:(25,65),groups:(100,0.5),off_line:(38,380)),
-            (what:[(Snag,1),(OldPine,3)],per_hectare:6,size:(6,18),height:(1960,2670),slope:(5,36),groups:(38,0.3),off_line:(36,220)),
+            (what:[(Crag,3),(Fin,1)],per_hectare:10,size:(2.5,10),height:(2420,3220),slope:(18,65),groups:(80,0.48),off_line:(17,380)),
+            (what:[(Crag,1)],per_hectare:20,size:(0.7,2.2),height:(1950,3200),slope:(0,44),groups:(34,0.36),off_line:(14,140)),
+            (what:[(Fir,2),(OldPine,2),(Snag,1)],per_hectare:110,size:(6,18),height:(1920,2700),slope:(0,36),groups:(42,0.48),off_line:(16,220)),
+            (what:[(Dwarf,1)],per_hectare:50,size:(1.0,3.0),height:(2450,2950),slope:(0,42),groups:(30,0.44),off_line:(14,180)),
+            (what:[(Bush,1),(Straw,2)],per_hectare:180,size:(0.35,1.2),height:(1920,2850),groups:(18,0.3),off_line:(4,65)),
+            (what:[(Lumps,1)],per_hectare:190,size:(0.12,0.34),height:(2200,3200),slope:(0,45),groups:(18,0.34),off_line:(2.5,44)),
         ],
         places: [
             (what:Cairn,at:By(0,45,50),size:2.0),
@@ -87,8 +91,14 @@
             (what:Fin,at:By(3,608,-41),size:17,turn:12),
             (what:Crag,at:By(3,686,45),size:18),
         ],
-        shapes: [Rib(By(0,386,-55),85,13,4,22),Rib(By(2,720,43),110,14,5,8)],
-        plumes: [(what:Spindrift,at:By(0,67,-49),size:1.7),(what:Spindrift,at:By(3,248,40),size:1.1)],
+        shapes: [
+            Rib(By(0,386,-55),85,13,4,22),
+            Rib(By(0,1180,44),110,11,4.0,-10),
+            Rib(By(0,2240,-44),105,10,3.6,8),
+            Rib(By(2,720,43),110,14,5,8),
+            Rib(By(2,1480,-38),100,10,3.8,-10),
+            Rib(By(3,520,38),95,9,4.0,10),
+        ],
         flocks: [(at:By(0,1220,110),height:55,radius:45,birds:8)],
     ),
 )

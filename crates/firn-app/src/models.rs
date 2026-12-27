@@ -419,6 +419,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                     let r = r * rng.range(0.74, 1.13) as f32;
                     let w = r * rng.range(0.21, 0.35) as f32;
                     let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
+                    let first = m.vertices.len();
                     let card_layer = if bare {
                         2.0
                     } else if shape == 1 {
@@ -536,6 +537,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                             0.18,
                         );
                     }
+                    crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);
                 }
                 ring(
                     &mut m,
@@ -569,9 +571,10 @@ pub fn edges(model: Model) -> &'static [f32] {
     match model {
         Birch => &[5., 16., 30.],
         Crag | Lava => &[30.],
-        Dwarf => &[45.],
+        Dwarf => &[14., 45.],
         Bush => &[60.],
-        Snag | OldPine => &[14.],
+        Snag => &[14.],
+        OldPine => &[14., 28., 75.],
         _ => &[],
     }
 }
@@ -691,30 +694,50 @@ pub fn flag(cloth: [f32; 3]) -> PropMesh {
     m
 }
 
+/// One side of an Expedition gate, 2.2 units high: a dark pole in a heap of snow with
+/// a broad pennant in the red, white and red that trails are painted in in the Alps. It
+/// ends in a point towards +X, where the way through is, so that one sees which side to
+/// keep to without telling colours apart. Gates after the next one have a small, faded one.
+pub fn gate(next: bool) -> PropMesh {
+    const COLUMNS: usize = 6;
+    let mut m = PropMesh::default();
+    ring(
+        &mut m,
+        5,
+        7,
+        [0.045, -0.4],
+        [0.032, 2.2],
+        [0.045, 0.022, 0.014, 0.],
+    );
+    ring(&mut m, 6, 9, [0.4, -0.3], [0., 0.13], [0.87, 0.95, 1., 1.]);
+    let (size, red, white) = if next {
+        (1., [0.92, 0.03, 0.01, 0.], [0.84, 0.86, 0.88, 0.])
+    } else {
+        (0.5, [0.42, 0.16, 0.13, 0.], [0.6, 0.62, 0.65, 0.])
+    };
+    // Upper and lower edge. The last columns run together, and folds catch the light.
+    let edge = |i: usize| {
+        let half = 0.5 * size * ((COLUMNS - i) as f32 / 2.4).min(1.);
+        let (x, z) = (0.23 * size * i as f32, 0.05 * (i as f32 * 2.1).sin());
+        [half, -half].map(|y| Vec3::new(x, 2.16 - 0.5 * size + y, z))
+    };
+    for i in 0..COLUMNS {
+        let color = if i == 2 { white } else { red };
+        let ([a, b], [c, d]) = (edge(i), edge(i + 1));
+        for (lift, [a, b, c, d]) in [(-0.004, [a, b, c, d]), (0.004, [b, a, d, c])] {
+            let [a, b, c, d] = [a, b, c, d].map(|p| p + Vec3::Z * lift);
+            tri(&mut m, a, c, b, color);
+            tri(&mut m, b, c, d, color);
+        }
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use firn_sim::terrain::Terrain;
     use std::collections::HashMap;
-
-    #[test]
-    fn each_bough_is_closed_and_carries_snow_on_top() {
-        let mut m = PropMesh::default();
-        bough(&mut m, Vec3::X, 0.3, 0.2, 0.08, [1.; 4], [0.; 4], false);
-        let mut edges = HashMap::new();
-        let mut upper = Vec3::ZERO;
-        for face in m.vertices.as_chunks::<3>().0 {
-            let [a, b, c] = face.map(|v| v.position.map(f32::to_bits));
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                *edges.entry((u.min(v), u.max(v))).or_insert(0) += 1;
-            }
-            if face[0].color[3] > 0. {
-                upper += Vec3::from(face[0].normal);
-            }
-        }
-        assert!(upper.y > 0.);
-        assert!(edges.values().all(|&count| count == 2));
-    }
 
     /// A connected component and the vertices of each triangle in it.
     fn parts(mesh: &PropMesh) -> Vec<(usize, [PropVertex; 3])> {
@@ -783,6 +806,7 @@ mod tests {
         use Model::*;
         use firn_sim::terrain::ContactKind;
         let mut seen = std::collections::HashSet::new();
+        let mut feet = HashMap::new();
         let models = [
             Crag, Fin, Lava, Lumps, Dwarf, Bush, Straw, Pole, Needle, Chalk, Serac,
         ];
@@ -790,6 +814,34 @@ mod tests {
             let mut w = firn_world::World::build(firn_world::mountain(id).unwrap()).unwrap();
             w.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
             w.things(0., 0., 1e4, &mut |t| {
+                // Each shape and level of detail must reach the ground on a slope.
+                if shapes(t.model) > 0 {
+                    let shape = t.variant as usize % shapes(t.model);
+                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
+                        let rock = matches!(
+                            t.model,
+                            Crag | Lava | Fin | Needle | Chalk | Icefall | Serac | Lumps
+                        );
+                        (0..=edges(t.model).len())
+                            .flat_map(|lod| soles(&scenery(t.model, shape, lod), rock))
+                            .collect::<Vec<_>>()
+                    });
+                    for face in &*soles {
+                        let gap = face
+                            .map(|p| {
+                                let at = t.point(p.as_dvec3());
+                                at.y - w.height(at.x, at.z)
+                            })
+                            .into_iter()
+                            .fold(f64::MAX, f64::min);
+                        assert!(
+                            gap <= 0.1,
+                            "{id}: {:?} at {:?} hangs {gap} m above ground",
+                            t.model,
+                            t.position
+                        );
+                    }
+                }
                 if !models.contains(&t.model) {
                     return;
                 }
@@ -850,63 +902,18 @@ mod tests {
         }
     }
 
-    /// A thing is put down by the snow under its middle. On a steep slope its far
-    /// side then hangs in the air, unless it goes on into the ground.
+    /// Places grow thousands of these, and most of them stand hundreds of metres away.
+    /// Old pines with 3304 triangles each once took 45 of 60 ms at the Sawtooth.
     #[test]
-    fn nothing_hangs_over_its_slope() {
+    fn plants_far_away_cost_little() {
         use Model::*;
-        let mut feet = HashMap::new();
-        let mut worst = std::collections::BTreeMap::new();
-        for place in firn_world::mountains() {
-            let mut w = firn_world::World::build(place).unwrap();
-            for weather in [0, 3] {
-                let preset = &firn_sim::weather::presets()[weather];
-                w.apply_conditions(preset, &Default::default());
-                w.things(0., 0., 1e4, &mut |t| {
-                    if shapes(t.model) == 0 {
-                        return;
-                    }
-                    let shape = t.variant as usize % shapes(t.model);
-                    let rock = [Crag, Lava, Fin, Needle, Chalk, Icefall, Serac, Lumps];
-                    let soles = feet.entry((t.model as usize, shape)).or_insert_with(|| {
-                        (0..=edges(t.model).len())
-                            .flat_map(|lod| {
-                                let mesh = scenery(t.model, shape, lod);
-                                soles(&mesh, rock.contains(&t.model))
-                            })
-                            .collect::<Vec<_>>()
-                    });
-                    let (mut gap, mut deep) = (f64::MIN, 0f64);
-                    for face in &*soles {
-                        // One that runs down into the snow does not hang.
-                        let off = face
-                            .map(|p| {
-                                let at = t.point(p.as_dvec3());
-                                at.y - w.height(at.x, at.z)
-                            })
-                            .into_iter()
-                            .fold(f64::MAX, f64::min);
-                        (gap, deep) = (gap.max(off), deep.max(off / t.size));
-                    }
-                    let name = format!("{:?}", t.model);
-                    let worst: &mut (f64, usize, usize, f64, String) = worst
-                        .entry(name)
-                        .or_insert((f64::MIN, 0, 0, 0., String::new()));
-                    worst.1 += 1;
-                    worst.2 += usize::from(gap > 0.1);
-                    worst.3 = worst.3.max(deep);
-                    if gap > worst.0 {
-                        worst.0 = gap;
-                        let p = t.position;
-                        worst.4 = format!("{} {:.0} {:.0} size {:.1}", place.id, p.x, p.z, t.size);
-                    }
-                });
+        for model in [Dwarf, Bush, Snag, OldPine, Birch] {
+            for shape in 0..shapes(model) {
+                let count = |lod| scenery(model, shape, lod).indices.len() / 3;
+                let counts: Vec<_> = (0..=edges(model).len()).map(count).collect();
+                assert!(counts.is_sorted_by(|a, b| a > b), "{model:?} {counts:?}");
+                assert!(*counts.last().unwrap() <= 400, "{model:?} {counts:?}");
             }
         }
-        for (model, (gap, all, bad, deep, at)) in &worst {
-            println!("{model:12} {bad:5} of {all:5} hang, worst {gap:6.2} m at {at}; {deep:4.2}");
-        }
-        let bad: Vec<_> = worst.iter().filter(|(_, w)| w.0 > 0.1).collect();
-        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

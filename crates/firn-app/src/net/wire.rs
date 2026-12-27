@@ -628,40 +628,44 @@ pub mod tests {
     }
 
     /// A skier in every state, from a real run.
-    fn moments() -> Vec<Moment> {
-        let (spins, flips) = (-3, 1);
-        let grab = Some(Grab::TruckDriver);
-        let trick = Trick { spins, flips, grab };
-        let mut out = vec![];
-        crate::net::tests::ski(12., true, |s| {
-            if s.tick % 50 == 0 {
-                out.push(Moment {
-                    stretch: 7,
-                    time: s.tick as u32,
-                    knocks: Knocks {
-                        landing: 4.2,
-                        crash: s.tick % 100 == 0,
-                        body: 0.,
-                        up: s.tick % 150 == 0,
-                        trick: (s.tick % 200 == 0).then_some((trick, Landed::Sketchy)),
-                    },
-                    skier: Snapshot {
-                        trick: TrickSnap {
-                            on: s.tick % 100 == 0,
-                            turned: [-9.4, 6.2],
-                            rate: [4.5, -8.1],
-                            grab: GRABS.get((s.tick / 50 % 5) as usize).copied(),
-                            tuck: 0.6,
-                            due: false,
+    fn moments() -> &'static [Moment] {
+        use std::sync::LazyLock;
+        static MOMENTS: LazyLock<Vec<Moment>> = LazyLock::new(|| {
+            let (spins, flips) = (-3, 1);
+            let grab = Some(Grab::TruckDriver);
+            let trick = Trick { spins, flips, grab };
+            let mut out = vec![];
+            crate::net::tests::ski(12., true, |s| {
+                if s.tick % 50 == 0 {
+                    out.push(Moment {
+                        stretch: 7,
+                        time: s.tick as u32,
+                        knocks: Knocks {
+                            landing: 4.2,
+                            crash: s.tick % 100 == 0,
+                            body: 0.,
+                            up: s.tick % 150 == 0,
+                            trick: (s.tick % 200 == 0).then_some((trick, Landed::Sketchy)),
                         },
-                        ..s.clone()
-                    },
-                });
-            }
+                        skier: Snapshot {
+                            trick: TrickSnap {
+                                on: s.tick % 100 == 0,
+                                turned: [-9.4, 6.2],
+                                rate: [4.5, -8.1],
+                                grab: GRABS.get((s.tick / 50 % 5) as usize).copied(),
+                                tuck: 0.6,
+                                due: false,
+                            },
+                            ..s.clone()
+                        },
+                    });
+                }
+            });
+            assert!(out.iter().any(|m| m.skier.mode == SkierMode::Skiing));
+            assert!(out.iter().any(|m| m.skier.mode == SkierMode::Crashed));
+            out
         });
-        assert!(out.iter().any(|m| m.skier.mode == SkierMode::Skiing));
-        assert!(out.iter().any(|m| m.skier.mode == SkierMode::Crashed));
-        out
+        &MOMENTS
     }
 
     #[test]
@@ -734,7 +738,7 @@ pub mod tests {
 
     #[test]
     fn a_body_stays_together() {
-        let good = moments().swap_remove(0);
+        let good = &moments()[0];
         let read = |change: &dyn Fn(&mut Snapshot)| {
             let mut m = good.clone();
             change(&mut m.skier);
@@ -793,9 +797,9 @@ pub mod tests {
     fn nonsense_cut_off_and_too_long_messages_do_no_harm() {
         let mut rng = Pcg32::new(7, 11);
         let mut good: Vec<_> = moments()
-            .into_iter()
+            .iter()
             .step_by(9)
-            .map(|m| Message::Skier(Box::new(m)).bytes())
+            .map(|m| Message::Skier(Box::new(m.clone())).bytes())
             .collect();
         good.push(Message::Greeting(Box::new(greeting())).bytes());
         for bytes in &good {

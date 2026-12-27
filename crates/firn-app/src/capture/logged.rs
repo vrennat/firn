@@ -6,11 +6,13 @@
 //! | `AT` | One or more moments, s, with commas between them |
 //! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
-//! | `MURK` | How thick the weather is, 0 to 1. The skier's run stays the same |
+//! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `LOOK` | Who skis, as for `--capture skier` |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
+//! | `HZ` | With `TIMES`: frames follow each other as in play, this many a second, in place of waiting for each |
+//! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1. Several take turns every half second, to see what a change costs |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
 use firn_sim::{
@@ -19,7 +21,11 @@ use firn_sim::{
     snow::CELL,
 };
 use glam::DVec3;
-use std::{fmt::Write, path::Path, time::Instant};
+use std::{
+    fmt::Write,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// Drawn before the picture, s, so that the snow and the powder clouds hold
 /// everything they would in play.
@@ -126,20 +132,28 @@ pub(super) fn run(
     if let Some(name) = set("SUN") {
         daylight(&mut renderer, &name)?;
     }
-    if let Some(murk) = set("MURK") {
-        renderer.cfg.storm = murk.parse().map_err(|_| "MURK is a number")?;
-        renderer.cfg.snowfall = renderer.cfg.storm;
-    }
+    let scales = set("SCALE").unwrap_or(renderer.cfg.scale.to_string());
+    let scales = (scales.split(',').map(str::parse::<f32>)).collect::<Result<Vec<_>, _>>();
+    let scales = scales.map_err(|_| "SCALE is a number, or several")?;
+    let hz = set("HZ").map(|hz| hz.parse::<f64>()).transpose();
+    let hz = hz.map_err(|_| "HZ is a number")?;
+    let ticks = hz.map_or(TICKS, |hz| (1. / hz / TICK).round() as usize);
+    let turn = (0.5 / TICK) as usize / ticks;
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
-    let run = Run::parse(&text)?;
+    let mut run = Run::parse(&text)?;
+    if let Some(number) = set("WEATHER") {
+        let number = number.parse::<usize>().ok();
+        let weather = number.and_then(|n| firn_sim::weather::presets().into_iter().nth(n));
+        run.header.setup.sky = weather.ok_or("no such weather")?.sky;
+    }
     let mut ride = run.ride(&super::gains(&run))?;
     let tape = run.tape();
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
-    let last = *moments.last().ok_or("AT is empty")? + strip * TICKS;
+    let last = *moments.last().ok_or("AT is empty")? + strip * ticks;
     let last = last.min(tape.inputs.len());
     let first = moments[0].saturating_sub((LEAD / TICK) as usize);
     if first >= last {
@@ -154,15 +168,21 @@ pub(super) fn run(
             .map_err(|e| e.to_string())
     };
     let mut table = format!(
-        "time,speed_mps,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{}\n",
+        "time,speed_mps,sim_ms,clip_ms,cpu_ms,gpu_ms,frame_ms,{},size\n",
         crate::timing::NAMES.join(",")
     );
     let mut tick = first;
-    for n in 0..(last - first).div_ceil(TICKS) {
-        let frame = tick..(tick + TICKS).min(last);
+    let (mut due, mut shown) = (Instant::now(), Instant::now());
+    let mut sent = [None, None];
+    for n in 0..(last - first).div_ceil(ticks) {
+        let frame = tick..(tick + ticks).min(last);
         let timed = times.is_some() && n >= SETTLE;
-        if timed {
+        if timed && (hz.is_none() || renderer.timer.is_none()) {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
+        }
+        if let Some(hz) = hz {
+            due = (due + Duration::from_secs_f64(1. / hz)).max(Instant::now());
+            std::thread::sleep(due - Instant::now());
         }
         let began = Instant::now();
         let ms = || began.elapsed().as_secs_f64() * 1e3;
@@ -171,6 +191,8 @@ pub(super) fn run(
             tape.step(&mut ride, tick);
             events.extend(ride.snapshot().events.iter().cloned());
         }
+        tick = frame.end;
+        renderer.cfg.scale = scales[(n / turn) % scales.len()];
         // The game hands over all that happened since the last frame as well.
         let mut s = ride.snapshot().clone();
         s.events = events;
@@ -178,6 +200,45 @@ pub(super) fn run(
         let view = eye.view(&s, &ride, TICK * frame.len() as f64);
         renderer.draw(gpu, &target, size, &mut ride, &s, view);
         let cpu = ms();
+        let mut row = |ms: [f64; 5], passes: &[f32]| {
+            let all = ms
+                .iter()
+                .copied()
+                .chain(passes.iter().map(|&v| f64::from(v)));
+            let all: String = all.map(|v| format!(",{v:.4}")).collect();
+            let (time, speed) = (s.time, s.velocity.length());
+            _ = writeln!(
+                table,
+                "{time:.3},{speed:.2}{all},{}",
+                scales[(n / turn) % scales.len()]
+            );
+        };
+        if hz.is_some() {
+            // Two frames on their way, as with a screen.
+            let [oldest, last] = &mut sent;
+            let before = std::mem::replace(oldest, last.take());
+            *last = Some(gpu.queue.submit([]));
+            if let Some(index) = &before {
+                gpu.device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(index.clone()),
+                        timeout: None,
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            let whole = shown.elapsed().as_secs_f64() * 1e3;
+            shown = Instant::now();
+            if let Some(timer) = &renderer.timer
+                && let Some(span) = timer.take_span_ms()
+                && let Some(passes) = timer.sample()
+            {
+                row(
+                    [sim, renderer.fill_ms, cpu, f64::from(span), whole],
+                    &passes,
+                );
+            }
+            continue;
+        }
         wait()?;
         let whole = ms();
         if timed {
@@ -188,21 +249,15 @@ pub(super) fn run(
             let (Some(span), Some(passes)) = (timer.span_ms(), timer.sample()) else {
                 continue;
             };
-            writeln!(
-                table,
-                "{:.3},{:.2},{sim:.4},{:.4},{cpu:.4},{span:.4},{whole:.4},{}",
-                s.time,
-                s.velocity.length(),
-                renderer.fill_ms,
-                passes.map(|x| format!("{x:.4}")).join(",")
-            )
-            .map_err(|e| e.to_string())?;
+            row(
+                [sim, renderer.fill_ms, cpu, f64::from(span), whole],
+                &passes,
+            );
         }
-        tick += frame.len();
         let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
             continue;
         };
-        let k = (tick - at) / TICKS;
+        let k = (tick - at) / ticks;
         if times.is_some() || k >= strip {
             continue;
         }

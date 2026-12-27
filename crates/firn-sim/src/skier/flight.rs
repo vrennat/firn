@@ -9,6 +9,7 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::math::{G, acos, clamp, exp, fmax, fmin, lerp, smoothstep, sqrt};
+use crate::snow::ContactProfile;
 use crate::terrain::Terrain;
 
 /// Ticks between two looks at the landing.
@@ -43,6 +44,9 @@ pub struct FlightTuning {
     pub steep: [f64; 2],
     /// The hand lets go of a landing that is still harder than this, m/s.
     pub worst: [f64; 2],
+    /// Deep snow takes part of a landing before the legs do. Pressure under the skis
+    /// while they go down into it, Pa, and what that brakes a skier by, m/s².
+    pub sink: [f64; 2],
     /// What the legs and waist take where the ground bends up under the skier
     /// before the hand helps, in g.
     pub legs: f64,
@@ -84,6 +88,7 @@ impl Default for FlightTuning {
             spare: [0.0, 4.0],
             steep: [0.1, 0.4],
             worst: [8.0, 9.5],
+            sink: [20.0e3, 90.0],
             legs: 1.5,
             soft_legs: 0.8,
             cushion: [9.0, 2.0],
@@ -107,6 +112,8 @@ pub struct Flight {
     from: DVec3,
     /// Slope of the ground around the landing.
     pub(super) landing: DVec3,
+    /// How far the skis will go down into the snow there, m.
+    soft: f64,
     look: u32,
     /// Speed the hand has taken out of this fall, m/s.
     taken: f64,
@@ -127,6 +134,12 @@ impl Flight {
     /// help already taken off.
     pub fn hit(&self) -> f64 {
         self.hit
+    }
+
+    /// What the legs still have to take of a speed straight into the snow, m/s, when the
+    /// skis are through the soft part of it.
+    pub fn through(&self, t: &FlightTuning, into: f64) -> f64 {
+        sqrt(fmax(into * into - 2.0 * t.sink[1] * self.soft, 0.0))
     }
 
     /// How much the hand still helps with a landing, 0 to 1. One that is too hard
@@ -157,11 +170,14 @@ impl Flight {
         if self.look == 0 {
             self.look = LOOK;
             self.left = time_to_ground(terrain, at, v, pull);
-            self.landing = slope_around(
-                terrain,
-                at + v * self.left + pull * (0.5 * self.left * self.left),
-                v,
-            );
+            let down = at + v * self.left + pull * (0.5 * self.left * self.left);
+            self.landing = slope_around(terrain, down, v);
+            // Only just before the touch, as it takes a while to work out.
+            if self.left < 0.1 {
+                let mut snow = ContactProfile::default();
+                terrain.profile(down.x, down.z, &mut snow);
+                self.soft = fmin(snow.depth_at(t.sink[0]), snow.depth);
+            }
         }
         self.look -= 1;
         let straight = smoothstep(t.upright[0], t.upright[1], self.air);
@@ -191,7 +207,7 @@ impl Flight {
         let into = -v.dot(self.landing);
         // The skis bounce off a hard landing for a moment. That is still the same one.
         if self.air > t.upright[0] {
-            self.hit = fmax(into, 0.0);
+            self.hit = self.through(t, fmax(into, 0.0));
         }
         let steep = smoothstep(t.steep[0], t.steep[1], acos(self.landing.y));
         let spare = lerp(t.spare[0], t.spare[1], steep) * ready;

@@ -1,6 +1,7 @@
 mod cloth;
 mod course;
 mod falls;
+pub mod feedback;
 mod jolts;
 mod lines;
 mod logged;
@@ -19,6 +20,7 @@ use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
     ride::Ride,
+    settings::GraphicsTier,
 };
 use firn_sim::test_hill::Lane;
 use wgpu::*;
@@ -34,8 +36,13 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
             [flag, n] if flag == "--frames" => {
                 frames = n.parse().map_err(|_| "expected frame count")?
             }
-            [flag, value] if flag == "--tier" && matches!(value.as_str(), "high" | "medium") => {
-                tier = Some(value == "medium")
+            [flag, value] if flag == "--tier" => {
+                tier = Some(match value.as_str() {
+                    "high" => GraphicsTier::High,
+                    "medium" => GraphicsTier::Medium,
+                    "low" => GraphicsTier::Low,
+                    _ => return Err("expected high, medium or low".into()),
+                })
             }
             [flag, id] if flag == "--mountain" => place = crate::find_mountain(id)?,
             [flag, n] if flag == "--drop" => drop_scene = format!("drop-{n}"),
@@ -58,7 +65,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut renderer = Renderer::new(&gpu, format);
     crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
     crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
-    renderer.cfg.medium = tier.unwrap_or(renderer.cfg.medium);
+    if let Some(tier) = tier {
+        tier.apply(&mut renderer.cfg);
+    }
     let extent = Extent3d {
         width,
         height,
@@ -141,6 +150,15 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);
+    }
+    if let Some(leg) = name.strip_prefix("expedition-") {
+        let leg: usize = leg
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < crate::game::expedition::LEGS)
+            .ok_or("expected expedition-1..expedition-6")?;
+        return capture_expedition(leg, out, &gpu, &texture, renderer);
     }
     // A lip as a skier sees it from 35 m up the line, numbered down the list.
     let lip = match name.strip_prefix("jump-") {
@@ -427,16 +445,111 @@ fn daylight(renderer: &mut Renderer) {
     }
 }
 
-fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
+/// The approach to the second gate of a leg as one sees it in play, steered by a robot, at
+/// 100, 60 and 25 m or `AWAY=80,40`. `SEED=` picks another trip, and `WEATHER="Storm day"`
+/// another weather than that of the leg.
+fn capture_expedition(
+    leg: usize,
+    out: &std::path::Path,
+    gpu: &Gpu,
+    texture: &Texture,
+    mut renderer: Renderer,
+) -> Result<(), String> {
+    use crate::game::expedition::{Expedition, leg_weather, mountain};
+    use firn_sim::pilot::{Pilot, Plan};
+    use firn_sim::{sim::Setup, ski::SkiPreset, weather::presets};
+    let var = |name| std::env::var(name).ok();
+    let seed = var("SEED").and_then(|s| s.parse().ok());
+    let seed = seed.unwrap_or(3_723_703_601);
+    let away = var("AWAY").unwrap_or("100,60,25".into());
+    let away: Vec<f64> = away.split(',').filter_map(|m| m.parse().ok()).collect();
+    let weather = match var("WEATHER") {
+        Some(name) => {
+            let found = presets().into_iter().find(|p| p.name == name);
+            found.ok_or("no such weather")?
+        }
+        None => leg_weather(leg),
+    };
+    let mut world = firn_world::World::build(&mountain(seed))?;
+    let snow = Default::default();
+    world.apply_conditions(&weather, &snow);
+    let (trip, spawn) = Expedition::preview(seed, leg, &world);
+    let gate = trip.next_gate().unwrap();
+    daylight(&mut renderer);
+    renderer.route_flags(&trip.flags, trip.next);
+    let setup = Setup::in_weather(SkiPreset::AllMountain, &weather);
+    let mut ride = Ride::real_mountain(world, spawn, setup, Default::default(), snow);
+    let mut camera = Camera::default();
+    crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+    renderer.camera_cut();
+    let target = texture.create_view(&Default::default());
+    let extent = texture.size();
+    let mut pilot = Pilot::new(Plan::Glide, 2);
+    let mut left = away.into_iter().peekable();
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    // Every frame is drawn, so that the snow in the air is there.
+    for _ in 0..60 * 40 {
+        pilot.plan = Plan::Reach {
+            x: gate.x,
+            z: gate.z + 5.,
+            speed: 13.5,
+        };
+        let input = pilot.drive(ride.sim().unwrap(), &*ride.hill);
+        let s = ride.advance(1. / 60., input);
+        renderer.animate(&s, &*ride.hill);
+        let (hill, _, spray) = ride.snow();
+        renderer.particles.emit(&gpu.queue, hill, spray, s.time);
+        let still = Default::default();
+        let view = camera.update(&s, &*ride.hill, 1. / 60., still, Default::default());
+        let size = [extent.width, extent.height];
+        renderer.draw(gpu, &target, size, &mut ride, &s, view);
+        gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+        let Some(&next) = left.peek() else {
+            return Ok(());
+        };
+        if gate.z - s.com.z <= next {
+            left.next();
+            let pixels = read_pixels(gpu, texture, extent);
+            let path = out.join(format!("expedition-{}-{next}m.png", leg + 1));
+            save(&path, extent, &pixels)?;
+            eprintln!("{} in {}", path.display(), weather.name);
+        }
+    }
+    Err("the robot never got there".into())
+}
+
+pub(crate) fn save(path: &std::path::Path, extent: Extent3d, pixels: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut png = png::Encoder::new(std::io::BufWriter::new(file), extent.width, extent.height);
+    encode_png(file, extent, pixels, png::Compression::default())
+}
+
+pub(crate) fn encode_png(
+    file: std::fs::File,
+    extent: Extent3d,
+    pixels: &[u8],
+    compression: png::Compression,
+) -> Result<(), String> {
+    let mut output = std::io::BufWriter::new(file);
+    let mut png = png::Encoder::new(&mut output, extent.width, extent.height);
+    png.set_compression(compression);
     png.set_color(png::ColorType::Rgba);
     let mut writer = png.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(pixels).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())
+    writer.finish().map_err(|e| e.to_string())?;
+    std::io::Write::flush(&mut output).map_err(|e| e.to_string())
 }
 
 pub(crate) fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec<u8> {
+    try_read_pixels(gpu, texture, extent, || true).expect("offscreen readback")
+}
+
+pub(crate) fn try_read_pixels(
+    gpu: &Gpu,
+    texture: &Texture,
+    extent: Extent3d,
+    blocking: impl Fn() -> bool,
+) -> Result<Vec<u8>, String> {
+    use std::{sync::mpsc, time::Duration};
     let Extent3d { width, height, .. } = extent;
     let stride = (width * 4).next_multiple_of(256);
     let buffer = gpu.device.create_buffer(&BufferDescriptor {
@@ -459,17 +572,35 @@ pub(crate) fn read_pixels(gpu: &Gpu, texture: &Texture, extent: Extent3d) -> Vec
         extent,
     );
     gpu.queue.submit([enc.finish()]);
-    buffer.map_async(MapMode::Read, .., |r| r.unwrap());
-    gpu.device.poll(PollType::wait_indefinitely()).unwrap();
-    let data = buffer.get_mapped_range(..).unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    buffer.map_async(MapMode::Read, .., move |r| {
+        let _ = tx.send(r);
+    });
+    // Submissions service the callback during play. A blocking device poll
+    // shares a lock with present, so only use it offscreen or at shutdown.
+    loop {
+        if blocking() {
+            gpu.device
+                .poll(PollType::wait_indefinitely())
+                .map_err(|e| e.to_string())?;
+        }
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(e) => return Err(e.to_string()),
+            Ok(result) => {
+                result.map_err(|e| e.to_string())?;
+                break;
+            }
+        }
+    }
+    let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for row in data.chunks_exact(stride as usize) {
         pixels.extend_from_slice(&row[..width as usize * 4]);
     }
     drop(data);
     buffer.unmap();
-    drop(buffer);
-    pixels
+    Ok(pixels)
 }
 
 #[cfg(test)]

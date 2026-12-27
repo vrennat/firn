@@ -337,7 +337,7 @@ fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32) -> ve
     let ndl = dot(n, sun);
     let direct = frame.direct.rgb * sunOn(ndl) * lit;
     let ibl = envDiffuse(n) * .68;
-    let sky = mix(frame.ambient.rgb * max(skyOn(n), .12) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
+    let sky = mix(frame.ambient.rgb * skyOn(n) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
     // Soft backlit icy-cyan subsurface glow through thin powder edges on shoulders & knees.
     let sss = vec3f(.48, .82, 1.0) * pow(saturate(dot(v, -sun)), 2.5) * (.08 + .16 * lit) * (1. - .45 * thick) * daylight();
     // Crisp micro-crystal snow glint in direct sunlight.
@@ -431,8 +431,9 @@ struct Shade {
     // staying thin and translucent at the rim and sparse on vertical cloth.
     let lowHem = smoothstep(.30, .10, t.bind.y);
     let cloth = weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE;
-    let affinity = mix(t.state.y, sqrt(t.state.y), select(.0, .48, cloth));
-    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), affinity * skier.state.z);
+    // A fall packs it on from all sides, and most of all into cloth.
+    let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * skier.state.z;
+    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), packed);
     var snow = 0.;
     var thick = 0.;
     var snowBlend = 0.;
@@ -446,8 +447,9 @@ struct Shade {
         let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
         let foldHollow = saturate((1. - hollow) * 3.2 + t.state.z * .75) * .56;
         let upShelf = smoothstep(.42, .88, t.ledge) * .64;
-        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(t.ledge, lowHem)));
-        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap));
+        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
+        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap))
+            + .42 * packed;
         let want = saturate(load * lie * 1.25);
         let thresh = .74 - .54 * want;
         let raw = smoothstep(thresh, thresh + .46, crystal) * smoothstep(.04, .32, want);

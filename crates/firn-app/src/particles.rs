@@ -18,7 +18,7 @@ use firn_sim::{
     snow::{FINGERS, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec2, DVec3, Vec3, Vec4};
 use wgpu::*;
 
 /// Throws kept, and pieces drawn for each.
@@ -38,6 +38,7 @@ const BINS: u64 = 256 * 4;
 const VEIL: f64 = 7.;
 
 const SOURCES: usize = 23 * 23;
+const LOADS: usize = 96;
 /// Two triangles per cell of the moving surface in `front`.
 const FRONT: u32 = 6 * 16 * 12;
 
@@ -61,6 +62,9 @@ fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
 }
 
 pub struct Particles {
+    falling: RenderPipeline,
+    shaken: RenderPipeline,
+    loads: u32,
     rollers: RenderPipeline,
     front: RenderPipeline,
     front_shadow: RenderPipeline,
@@ -70,6 +74,10 @@ pub struct Particles {
     sources: Buffer,
     streams: u32,
     rocks: Vec<(DVec3, f64)>,
+    /// How far the wind has carried the falling snow, m, to the east and south.
+    pub blown: DVec2,
+    /// How large its flakes are, 1 in a storm.
+    pub flake: f32,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -199,7 +207,7 @@ impl Particles {
         };
         let sources = buffer(
             d,
-            (1 + 3 * SOURCES + FINGERS * 2) * size_of::<Vec4>(),
+            (1 + 3 * (SOURCES + LOADS) + FINGERS * 2) * size_of::<Vec4>(),
             BufferUsages::STORAGE,
         );
         let resources = layout(
@@ -280,11 +288,16 @@ impl Particles {
             ..HDR.into()
         };
         Self {
+            blown: Default::default(),
+            flake: 1.,
             looks: Default::default(),
             sources,
             streams: 0,
             rocks: Vec::new(),
             sliding: false,
+            falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
+            shaken: make("shaken", "shaken_paint", &soft_lit, soft.clone(), None, 1),
+            loads: 0,
             rollers: make(
                 "roller",
                 "grain_paint",
@@ -489,6 +502,48 @@ impl Particles {
         );
     }
 
+    /// Just the loads still in the air, immediately before the sluff
+    /// fingers. The GPU splits them into lumps and windblown fines.
+    pub fn falling(
+        &mut self,
+        q: &Queue,
+        eye: DVec3,
+        events: &[crate::branches::Release],
+        time: f64,
+    ) {
+        self.loads = 0;
+        let mut data = Vec::new();
+        for e in events.iter().rev() {
+            let age = time - e.time;
+            if age > 4. {
+                break;
+            }
+            if age > e.flight + 0.67 || e.place.distance_squared(eye) > 65. * 65. {
+                continue;
+            }
+            let seed = (e.place.x * 15. + e.place.z * 31.).rem_euclid(177.);
+            data.push([
+                (e.at(age.min(e.flight)) - eye)
+                    .as_vec3()
+                    .extend(e.mass as f32),
+                e.wind.as_vec3().extend(age as f32),
+                Vec4::new(e.flight as f32, e.height as f32, seed as f32, 0.),
+            ]);
+            if data.len() == LOADS {
+                break;
+            }
+        }
+        if !data.is_empty() {
+            self.loads = data.len() as u32;
+            let offset = 1 + 3 * (SOURCES + LOADS - data.len());
+            q.write_buffer(
+                &self.sources,
+                (offset * size_of::<Vec4>()) as u64,
+                bytemuck::cast_slice(&data),
+            );
+        }
+    }
+
     /// The solid front, its shadow and the trailing powder read the same
     /// heads. The tiles hold the cut and the fallen debris, even on replay.
     pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
@@ -504,7 +559,7 @@ impl Particles {
         });
         q.write_buffer(
             &self.sources,
-            ((1 + 3 * SOURCES) * size_of::<Vec4>()) as u64,
+            ((1 + 3 * (SOURCES + LOADS)) * size_of::<Vec4>()) as u64,
             bytemuck::cast_slice(&data),
         );
     }
@@ -527,7 +582,7 @@ impl Particles {
         let share = c.particles.clamp(0.2, 1.) * if c.medium { 0.4 } else { 1. };
         let copies = ((COPIES as f32 * share).round() as usize).max(4);
         let weather = WEATHER as f32 * share;
-        let flakes = (weather * (c.snowfall + c.storm * 0.72).clamp(0., 1.)) as usize;
+        let flakes = (weather * c.snowfall.clamp(0., 1.)) as usize;
         let count = self.count * copies + flakes;
         let wind = air.mean.as_vec3();
         let waves = air
@@ -542,8 +597,13 @@ impl Particles {
                 flakes as f32,
                 count as f32,
             ),
-            Vec4::new(0., 0., c.plume, 0.),
-            Vec4::new(wind.x, wind.z, air.gusts as f32, c.wind),
+            Vec4::new(
+                self.flake,
+                air.gusts as f32,
+                c.plume,
+                air.swell(time) as f32,
+            ),
+            Vec4::new(wind.x, wind.z, self.blown.x as f32, self.blown.y as f32),
             from_eye(subject.hip).extend(1.),
             from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
@@ -652,6 +712,12 @@ impl Particles {
         if self.streams > 0 {
             pass.set_pipeline(&self.drift);
             pass.draw_indexed(0..6, 0, 0..self.streams * 12);
+        }
+        if self.loads > 0 {
+            pass.set_pipeline(&self.falling);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 24);
+            pass.set_pipeline(&self.shaken);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 3);
         }
         if self.sliding {
             pass.set_pipeline(&self.tumble);
@@ -971,6 +1037,7 @@ mod tests {
             .map(|seed| Air {
                 mean: DVec3::X * 15.,
                 gusts: 0.7,
+                change: 0.,
                 seed,
             })
             .find(|a| a.at(at, 0.).distance(a.at(at, age)) > 5.)

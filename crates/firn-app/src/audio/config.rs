@@ -140,6 +140,7 @@ pub struct AmbienceConfig {
     pub wind: f32,
     pub full_wind: f32,
     pub foliage: f32,
+    pub rustle: f32,
     pub pass: f32,
     pub width: f32,
 }

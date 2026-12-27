@@ -603,11 +603,12 @@ impl Camera {
             self.impact_age = 0.;
             self.trauma = hit;
         }
-        // Deep snow at speed flies into the lens. The wind clears it again.
+        // Snow over the knees at speed flies into the lens, not every ride in
+        // powder. The wind clears it again.
         let deep = s.skis.iter().map(|k| k.sinkage).fold(0., f64::max);
         let speed = s.velocity.length();
         let plume = smoothstep(3., 24., s.skis[0].spray_rate + s.skis[1].spray_rate);
-        let hit = smoothstep(0.11, 0.36, deep) * smoothstep(4., 17., speed) * plume;
+        let hit = smoothstep(0.24, 0.5, deep) * smoothstep(4., 17., speed) * plume;
         // In a fall it steps back out of the snow, and has to show the skier.
         let (hit, dry) = if s.mode == SkierMode::Crashed {
             (0., 3.5)

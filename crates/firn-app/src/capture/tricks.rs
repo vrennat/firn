@@ -4,7 +4,7 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `TRICK` | Lane, part, turns to the right and forward, and when the stick is let go after the lip, s, or never. `/2` or `/2,1.1` behind it: grab 1 to 4, and when that is let go. More with `;` between |
-//! | `VIEW` | `chase`, the view of the game, or `beside` |
+//! | `VIEW` | A view of the game by name, usually `chase`, or `beside` |
 //! | `EVERY` | Seconds from one picture to the next |
 //! | `HUD` | Set: one more picture of each, with its name and how it was landed |
 use super::save;
@@ -86,6 +86,9 @@ pub(super) fn run(
         ride.restart(Some(spawn));
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
+        if let Some(mode) = set("VIEW").and_then(|v| crate::camera::Mode::named(&v)) {
+            camera.set_mode(mode);
+        }
         renderer.camera_cut();
         renderer.new_skier();
         let mut sheet = Sheet::new(extent, 6);

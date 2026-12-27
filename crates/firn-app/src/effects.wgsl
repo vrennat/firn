@@ -10,6 +10,18 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     return (clip.xy / clip.w * vec2f(.5, -.5) + .5) * size;
 }
 
+// Whether the sun reaches a point in the air. One look into the finest shadow map that
+// holds it is enough: a shaft is the mean of many, and its edges are soft anyway.
+fn sunAt(p: vec3f) -> f32 {
+    for (var i = 0; i < 3; i++) {
+        let q = frame.lights[i] * vec4f(p, 1.);
+        if max(abs(q.x), abs(q.y)) < .98 && q.z > 0. && q.z < 1. {
+            return textureSampleCompareLevel(shadows, comparison, q.xy * vec2f(.5, -.5) + .5, i, q.z + .0009);
+        }
+    }
+    return 1.;
+}
+
 // Half-res depth neighbourhood. Opposite samples cancel a planar slope.
 @fragment fn effects(s: Screen) -> @location(0) vec4f {
     let size = vec2f(textureDimensions(zbuf));
@@ -26,7 +38,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
     let radius = clamp(size.y * .068 / d, 1., 22.);
     // Contact shadows are the sun's. Without it a slope that faces away would
     // shade itself, with an edge wherever the snow grid changes its step.
-    let sunny = terrainLight(p) * (1. - frame.sun.w);
+    let sunny = terrainLight(p) * (1. - veiled());
     if d<36. {
         for (var i = 0; i < steps; i++) {
             let f = (f32(i) + jitter) / f32(steps);
@@ -44,7 +56,7 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
         }
     }
     let towards = pow(saturate(dot(normalize(look), frame.sun.xyz)), 7.);
-    let strength = towards * frame.effects.z * saturate(d / 60.) * (1. - frame.sun.w);
+    let strength = towards * frame.effects.z * saturate(d / 60.) * (1. - veiled());
     var shafts = 0.;
     // Fully lit air bounds the possible contribution. Avoid walking the
     // cascades for rays whose maximum scatter is below 1/4096 linear.
@@ -52,8 +64,10 @@ fn project(p: vec3f, size: vec2f) -> vec2f {
         let fogRay = look * min(d, 240.);
         for (var i = 0; i < steps; i++) {
             let point = fogRay * ((f32(i) + jitter) / f32(steps));
-            shafts += sunlight(point, vec3f(0, 1, 0));
+            shafts += sunAt(point) * (1. - terrainMap(point).x);
         }
+        // Clouds are far larger than the piece of air looked at.
+        shafts *= cloudShade(fogRay * .5);
     }
     let intensity = 1. - (1. - smoothstep(8., 36., d)) * (frame.effects.x * occlusion + frame.effects.y * sunny * contact) / f32(steps);
     return vec4f(intensity, shafts / f32(steps) * strength, 0., 1.);

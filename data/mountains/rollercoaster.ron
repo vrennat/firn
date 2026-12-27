@@ -35,6 +35,7 @@
                     Jump((name: "Surf lip", lip: 9, air: 0.95, soft: 0.55, width: 5.5)),
                     Rollers((name: "Aftershock", count: 4, pitch: 8.0, beat: 1.2, lift: 0.78, build: 0.5)),
                     Slope(8, 28),
+                    Slope(-2.5, 120),
                 ],
             ),
             (
@@ -66,6 +67,7 @@
                     Rollers((name: "Finish pump", count: 4, pitch: 8.5, beat: 1.15, lift: 0.85, build: 0.55)),
                     Sweep((name: "Center return", pitch: 8.5, to: 0.0, length: 48, bank: 30, wide: Some(9.0))),
                     Slope(8, 24),
+                    Slope(-4, 120),
                 ],
             ),
             (
@@ -93,9 +95,10 @@
                     Slope(11.5, 20),
                     Jump((name: "Whiplash spine", lip: 10.5, air: 1.35, soft: 0.75, width: 5.5, spine: 22)),
                     Sweep((name: "Whiplash center", pitch: 10.0, to: 0.0, length: 46, bank: 32, wide: Some(8.5))),
-                    Slope(4, 34),
-                    Slope(-3, 20),
-                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 62, reach: 0.62)),
+                    // A climb that takes the speed off, or the wall throws one onto its deck.
+                    Slope(1, 44),
+                    Slope(-8, 44),
+                    Wall((name: "Loop wall", width: 8, bend: 10, steep: 66, reach: 0.72)),
                 ],
             ),
         ],
@@ -129,9 +132,6 @@
         ],
         flocks: [
             (at: At(512, 420), height: 48, radius: 66, birds: 10),
-        ],
-        plumes: [
-            (what: Spindrift, at: At(794, 42), size: 1.7),
         ],
     ),
 )

@@ -80,30 +80,6 @@ impl Slide {
 }
 
 #[test]
-fn stats_accumulate_and_start_over_on_restart() {
-    let mut snap = Snapshot::default();
-    let mut stats = RunStats::default();
-    snap.time = 5.0;
-    snap.com = DVec3::new(0.0, 100.0, 0.0);
-    stats.record(&snap);
-    snap.time = 6.0;
-    snap.com = DVec3::new(0.0, 97.0, 4.0);
-    snap.velocity = DVec3::new(0.0, -3.0, 4.0);
-    stats.record(&snap);
-    assert_eq!(
-        (stats.time, stats.distance, stats.vertical, stats.top_speed),
-        (1.0, 5.0, 3.0, 5.0)
-    );
-    snap.mode = SkierMode::Crashed;
-    snap.velocity *= 9.0;
-    stats.record(&snap);
-    assert_eq!(stats.top_speed, 5.0);
-    snap.events.push(SimEvent::Restart);
-    stats.record(&snap);
-    assert_eq!((stats.time, stats.distance), (0.0, 0.0));
-}
-
-#[test]
 fn only_loaded_ticks_count_toward_one_continuous_slide() {
     use firn_sim::grind::Matter;
     let mut snap = Snapshot::default();

@@ -401,7 +401,15 @@ impl Ragdoll {
     pub fn finished(&self) -> bool {
         // Let an in-progress sleep check finish instead of timing out
         // a stationary rig a few ticks before it would settle.
-        self.at_rest() || (self.elapsed >= self.tune.timeout && self.quiet == 0.)
+        self.at_rest() || (self.quiet == 0. && self.late(0.8))
+    }
+
+    /// Long enough down, on the snow and slower than `speed`. Somebody who still
+    /// flies or slides down a face is not done, however long it takes.
+    fn late(&self, speed: f64) -> bool {
+        self.elapsed >= self.tune.timeout
+            && self.grip > 0.5
+            && self.whole().velocity.length() < speed
     }
 
     /// Hurls the whole body away at `velocity`, limp and tumbling. It counts as
@@ -461,6 +469,10 @@ impl Ragdoll {
             return;
         }
         if self.finished() {
+            for b in &mut self.bodies {
+                b.velocity = DVec3::ZERO;
+                b.spin = DVec3::ZERO;
+            }
             self.elapsed += dt;
             self.rested += dt;
             self.mind.tone += (1. - self.mind.tone) * (dt / self.tune.mind.recover).min(1.);

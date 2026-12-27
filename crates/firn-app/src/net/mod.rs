@@ -188,7 +188,10 @@ impl Net {
         Ok(match way {
             Way::Host => {
                 let (link, at) = tcp::Tcp::host(tcp::PORT)?;
-                println!("Hosting. On the other Mac: firn-app --join {}", at.ip());
+                println!(
+                    "Hosting. Start the game on the other computer with --join {}",
+                    at.ip()
+                );
                 Self::new(
                     Box::new(link),
                     format!("Waiting for a friend at {}", at.ip()),
@@ -237,19 +240,19 @@ impl Net {
         self.tracks.look(&game.ride, jumped);
         self.listen(game, now);
         self.speak(game, now);
-        let live = game.screen == Screen::Skiing && !game.scout_from_overview;
-        let still = matches!(
-            game.screen,
-            Screen::Pause
-                | Screen::LookBack
-                | Screen::Settings {
-                    return_to: ReturnTo::Pause
-                }
-                | Screen::Controls {
-                    return_to: ReturnTo::Pause
-                }
-        );
-        self.seen = live || still;
+        // Feedback freezes a ski run in place without changing which screens show a friend.
+        self.seen = (game.screen == Screen::Skiing && !game.scout_from_overview)
+            || matches!(
+                game.screen,
+                Screen::Pause
+                    | Screen::LookBack
+                    | Screen::Settings {
+                        return_to: ReturnTo::Pause
+                    }
+                    | Screen::Controls {
+                        return_to: ReturnTo::Pause
+                    }
+            );
         if self.seen {
             self.partner.wind(game.ride.air(), game.last_view.eye);
             self.partner.step(now, &*game.ride.hill);
@@ -433,7 +436,7 @@ impl Net {
             self.link.send(message.bytes());
             self.greeted = Some((now, greeting));
         }
-        if game.screen == Screen::Skiing && !game.scout_from_overview {
+        if game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open {
             // Without the same ground under them a pose means nothing.
             if !self.same_world() {
                 self.voice.on = false;
@@ -464,6 +467,7 @@ impl Net {
         let Some(peer) = &self.peer else {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
+                None if game.note_open => "Waiting for a friend".into(),
                 None => self.alone.clone(),
             };
         };

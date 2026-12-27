@@ -54,6 +54,7 @@ impl Model {
         animator.air = firn_sim::air::Air {
             mean: DVec3::new(-2.2, 0., -3.4),
             gusts: 0.7,
+            change: 0.,
             seed: 5,
         };
         Self {

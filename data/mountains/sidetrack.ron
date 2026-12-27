@@ -95,7 +95,7 @@
                     Slope(9, 52),
                     Jump((name: "Turntable", lip: 10, air: 1.10, soft: 0.55, width: 7)),
                     Slope(11, 60),
-                    Jump((name: "Reverse", lip: 12, air: 1.38, soft: 0.65, width: 7)),
+                    Jump((name: "Reverse", lip: 12, air: 1.2, soft: 0.65, width: 7)),
                     Slope(10, 52),
                     Slope(-18, 222), Slope(0, 70),
                 ],
@@ -106,7 +106,7 @@
                     Slope(19, 60),
                     Jump((name: "Flyover", lip: 9, air: 1.45, soft: 1.0, width: 7, hollow: 2.2, press: Some(1.35))),
                     Slope(7, 46),
-                    Jump((name: "Departure", lip: 10, air: 2, soft: 1.33, width: 8, press: Some(1.45))),
+                    Jump((name: "Departure", lip: 10, air: 1.9, soft: 1.33, width: 8, press: Some(1.45))),
                     Slope(12, 28),
                     Slope(-22, 293), Slope(0, 70),
                 ],
@@ -168,10 +168,6 @@
         flocks: [
             (at: At(113, 268), height: 29, radius: 27, birds: 7),
             (at: At(412, 375), height: 36, radius: 48, birds: 11),
-        ],
-        plumes: [
-            (what: Steam, at: At(189, 531), size: 1.5),
-            (what: Spindrift, at: At(420, 149), size: 1.9),
         ],
     ),
 )

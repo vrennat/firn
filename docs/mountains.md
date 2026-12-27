@@ -15,7 +15,7 @@ do not change it later.
 
    ```sh
    cargo xtask world <id>                            # maps and views in evidence/<id>
-   cargo test --release -p firn-world --lib          # names any mistake in the file
+   cargo test --locked -p firn-world --lib          # names any mistake in the file
    PLACE=<id> cargo run --release -p firn-world --example descents # and jumps, lines
    cargo run --release -p firn-app -- --capture drop-1 --mountain <id> --out DIR
    cargo run --release -p firn-app -- --capture over-south --mountain <id> --out DIR # all of it
@@ -172,19 +172,12 @@ of place or snow and levels off near 1 GB after a hundred.
 ## Keeping a place as it is
 
 `cargo run --release -p firn-world --example checksum <id>` prints checksums of
-the built world: ground, trails, skyline, trees and rocks, and the snow of each
-weather. Run it before and after a change to the builder. Recorded runs only replay on
-the ground they were skied on. For `firn` they are:
+the built world: ground, trails, skyline, trees and rocks, the snow of each
+weather, rails and scenery, and where a fallen skier goes on. Run it before and
+after a change to the builder. Recorded runs only replay on the ground they were
+skied on.
 
-| Part | Checksum |
-| --- | --- |
-| Ground | `4b412f75e8d8349d` |
-| Trails | `358a5f869fd8806a` |
-| Skyline | `0f0331beb5817cad` |
-| 34,230 trees and 3,250 rocks | `772968ab28db1df3` |
-| Snow, Bluebird Powder | `15a1cf8ec24c87c1` |
-| Snow, Spring Corn | `65857fcd25ab18e2` |
-| Snow, Storm Day | `d3d5e8b061003fe9` |
-| Snow, Boilerplate | `dfa793c04ec7b560` |
-
-These are from macOS on Apple silicon. Another system may round differently.
+macOS, Windows and Linux print the same numbers. That holds because `firn-world` and
+`firn-sim` take `hypot`, `tan` and the like from `firn_sim::math` and never from the
+C library of the system, where the last digit differs. Lint refuses those, see
+`crates/firn-world/clippy.toml`.

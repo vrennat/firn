@@ -20,7 +20,8 @@ const SECTIONS: [(f64, f64); LEGS] = [
 ];
 const GATES: [f64; 4] = [0.20, 0.45, 0.72, 0.90];
 pub const REQUIRED: usize = 3;
-const HALF_WIDTH: f64 = 18.;
+/// Gate half-width tightens leg by leg from open summit bowls to the valley gale.
+const HALF_WIDTHS: [f64; LEGS] = [11.5, 10.8, 10.2, 9.6, 9.0, 8.5];
 const LINES: [&str; 6] = [
     "BELLWETHER",
     "NEEDLE GATE",
@@ -29,6 +30,33 @@ const LINES: [&str; 6] = [
     "CHALK FLUTE",
     "LANTERN ROAD",
 ];
+
+/// The weather of each leg, worse and worse: the first of these presets that there is, and
+/// the least wind, m/s. From leg four one no longer sees the ground, and the last leg goes
+/// down through the thickest snow in a gale.
+const WEATHER: [(&[&str], f64); LEGS] = [
+    (&["Bluebird powder"], 0.),
+    (&["Spring corn"], 0.),
+    (&["Boilerplate"], 0.),
+    (&["Flat light", "Storm day"], 0.),
+    (&["Storm day"], 12.5),
+    (&["Heavy snowfall", "Storm day"], 14.),
+];
+
+pub fn leg_weather(leg: usize) -> WeatherPreset {
+    let (names, wind) = WEATHER[leg.min(LEGS - 1)];
+    let mut all = firn_sim::weather::presets();
+    let index = names
+        .iter()
+        .find_map(|name| all.iter().position(|p| p.name == *name));
+    let mut weather = all.swap_remove(index.expect("a leg names weather there is"));
+    if let Some(now) = weather.hours.last_mut().filter(|now| now.wind < wind) {
+        now.wind = wind;
+        // From the side, as the legs run south.
+        now.wind_from = 4.71;
+    }
+    weather
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -71,21 +99,64 @@ pub struct Expedition {
     pub passed: usize,
     pub flags: [[DVec3; 2]; GATES.len()],
     gates: [DVec3; GATES.len()],
-    next: usize,
+    pub next: usize,
     runout: f64,
     line: usize,
     start: DVec3,
     branch: u64,
+    weather_leg: Option<usize>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn mountain(seed: u32) -> Arc<Mountain> {
     // Reuse Firn's sculpted ridgeline, pistes and jumps. The terrain builder
     // uses the new seed for the relief, snow features and obstacle placement.
+    // Add seeded cross-slope rollers and wind lips along the centerlines so
+    // carving gate to gate feels lively while straight-tucking gets bucked off.
     let mut m = mountains()[0].as_ref().clone();
     m.seed = u64::from(seed);
     m.id = format!("expedition-{seed}");
     m.name = format!("Expedition {seed}");
+    let mut rng = Pcg32::new(u64::from(seed), 0xE571_D107);
+    let mut extra = Vec::new();
+    for line in 0..m.drops.len() {
+        let route: Vec<_> = m.route(line).collect();
+        let jump_ats: Vec<usize> = m
+            .jumps()
+            .iter()
+            .filter(|j| j.line == line)
+            .map(|j| j.at)
+            .collect();
+        let mut at = 280 + (rng.next_u32() as usize % 120);
+        while at + 160 < route.len() {
+            if jump_ats.iter().all(|&ja| at.abs_diff(ja) > 65) {
+                let (x, z) = route[at];
+                let jitter_x = rng.range(-4.0, 4.0);
+                let width = rng.range(26.0, 34.0);
+                let length = rng.range(26.0, 34.0);
+                let height = rng.range(0.75, 1.15);
+                if rng.next_u32() & 1 == 0 {
+                    extra.push(firn_world::Stamp::Roller(
+                        x + jitter_x,
+                        z,
+                        width,
+                        length,
+                        height,
+                    ));
+                } else {
+                    extra.push(firn_world::Stamp::WindLip(
+                        x + jitter_x,
+                        z,
+                        width,
+                        length,
+                        height * 0.85,
+                    ));
+                }
+            }
+            at += 360 + (rng.next_u32() as usize % 130);
+        }
+    }
+    m.stamps.extend(extra);
     Arc::new(m)
 }
 
@@ -111,7 +182,16 @@ impl Expedition {
             line: 0,
             start: DVec3::ZERO,
             branch: 1,
+            weather_leg: None,
         }
+    }
+
+    pub fn weather(&self) -> WeatherPreset {
+        leg_weather(self.cleared)
+    }
+
+    pub fn gate_half_width(&self) -> f64 {
+        HALF_WIDTHS[self.cleared.min(LEGS - 1)]
     }
 
     pub fn line_name(&self) -> &'static str {
@@ -185,24 +265,76 @@ impl Expedition {
         }
     }
 
-    fn begin(&mut self, mountain: &Mountain, start: DVec3, height: impl Fn(f64, f64) -> f64) {
+    fn begin(
+        &mut self,
+        mountain: &Mountain,
+        start: DVec3,
+        height: impl Fn(f64, f64) -> f64,
+        safe: impl Fn(f64, f64, f64) -> bool,
+    ) {
         self.start = start;
         self.outcome = None;
         self.runout = 0.;
         self.next = 0;
         self.passed = 0;
+        let hw = self.gate_half_width();
         let distance = self.remaining(start.z);
-        let mut path = mountain.route(self.line);
-        self.gates = GATES.map(|fraction| {
-            let target = start.z + fraction * distance;
-            let (x, z) = path
-                .find(|&(_, z)| z >= target)
-                .expect("line extends past finish");
-            DVec3::new(x, height(x, z), z)
+        let route: Vec<_> = mountain.route(self.line).collect();
+        let mut rng = Pcg32::new(self.seed.into(), self.branch ^ 0x4741_5445);
+        let first_side = if rng.next_u32() & 1 == 0 { 1. } else { -1. };
+        // Gates sit off the centre line on alternating sides so a straight tuck
+        // misses them, while staying inside the skiable corridor on clean snow.
+        let line_cap = match self.line {
+            0 | 3 => 15.5,
+            2 => 14.0,
+            _ => 13.0,
+        };
+        let base_offset = (12.8 + 0.65 * (self.cleared as f64)).min(line_cap);
+        let jump_zs: Vec<f64> = mountain
+            .jumps()
+            .iter()
+            .filter(|j| j.line == self.line)
+            .filter_map(|j| route.get(j.at).map(|p| p.1))
+            .collect();
+        self.gates = std::array::from_fn(|i| {
+            let target = start.z + GATES[i] * distance;
+            let base_idx = route
+                .partition_point(|&(_, z)| z < target)
+                .min(route.len() - 1);
+            // Step slightly up or down the line if the nominal spot sits on a jump lip.
+            let idx = [0isize, -24, 24, -44, 44]
+                .into_iter()
+                .map(|d| (base_idx as isize + d).clamp(0, (route.len() - 1) as isize) as usize)
+                .find(|&k| {
+                    let z = route[k].1;
+                    z > start.z + 40.
+                        && z < SECTIONS[self.cleared.min(LEGS - 1)].1 - 25.
+                        && jump_zs.iter().all(|&jz| (z - jz).abs() > 28.)
+                })
+                .unwrap_or(base_idx);
+            let (cx, cz) = route[idx];
+            let side = if i % 2 == 0 { first_side } else { -first_side };
+            let jitter = rng.range(0.92, 1.08);
+            let want = side * base_offset * jitter;
+            let margin = (mountain.size as f64) - hw - 12.;
+            let chosen_x = [
+                want,
+                want * 0.86,
+                want * 0.72,
+                -want,
+                -want * 0.86,
+                -want * 0.72,
+                want * 0.55,
+                0.,
+            ]
+            .into_iter()
+            .map(|off| (cx + off).clamp(hw + 12., margin))
+            .find(|&gx| safe(gx, cz, hw))
+            .unwrap_or_else(|| cx.clamp(hw + 12., margin));
+            DVec3::new(chosen_x, height(chosen_x, cz), cz)
         });
         self.flags = self.gates.map(|gate| {
-            [gate.x - HALF_WIDTH, gate.x + HALF_WIDTH]
-                .map(|x| DVec3::new(x, height(x, gate.z), gate.z))
+            [gate.x - hw, gate.x + hw].map(|x| DVec3::new(x, height(x, gate.z), gate.z))
         });
         self.set(Phase::Riding);
     }
@@ -239,11 +371,11 @@ impl Expedition {
             let ready = match outcome {
                 Outcome::Fall => {
                     self.runout >= 4.
-                        || (self.runout >= 1.6 && (snap.velocity.length() < 1.5 || snap.rise > 0.))
+                        || (self.runout >= 1.8 && (snap.velocity.length() < 1.5 || snap.rise > 0.))
                 }
-                Outcome::Missed => self.runout >= 1.5,
-                Outcome::Clear if self.cleared + 1 == LEGS => self.runout >= 2.25,
-                Outcome::Clear => self.runout >= 1.5,
+                Outcome::Missed => self.runout >= 1.8,
+                Outcome::Clear if self.cleared + 1 == LEGS => self.runout >= 2.6,
+                Outcome::Clear => self.runout >= 1.8,
             };
             if ready {
                 if outcome == Outcome::Clear {
@@ -268,12 +400,13 @@ impl Expedition {
         self.top_speed = self.top_speed.max(snap.velocity.length());
         // Check the first southbound crossing only. A jump through the
         // opening counts, but the finish still requires weight on a ski.
+        let hw = self.gate_half_width();
         while let Some(gate) = self.next_gate() {
             if snap.com.z < gate.z {
                 break;
             }
             self.next += 1;
-            if (snap.com.x - gate.x).abs() <= HALF_WIDTH {
+            if (snap.com.x - gate.x).abs() <= hw {
                 self.passed += 1;
             } else if self.passed + GATES.len() - self.next < REQUIRED {
                 self.outcome = Some(Outcome::Missed);
@@ -310,6 +443,38 @@ impl Expedition {
             Phase::Lost => "EXPEDITION OVER",
             Phase::Riding => "EXPEDITION",
         }
+    }
+
+    /// A leg of the trip that `seed` leads to if one always takes the open line, and a
+    /// start above its second gate from which the gate is as far as in play. For pictures.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn preview(seed: u32, leg: usize, world: &World) -> (Self, Spawn) {
+        let mut e = Self::new(seed, SkiPreset::AllMountain);
+        loop {
+            e.line = e.fork()[0];
+            if e.cleared == leg {
+                break;
+            }
+            e.advance();
+        }
+        let start = e.spawn(world, e.line);
+        e.begin(
+            world.mountain(),
+            DVec3::new(start.x, world.height(start.x, start.z), start.z),
+            |x, z| world.height(x, z),
+            |x, z, hw| gate_is_clear(world, x, z, hw),
+        );
+        e.next = 1;
+        let above = e.gates[1].z - 125.;
+        let mut route = world.mountain().route(e.line);
+        let (x, z) = route.find(|p| p.1 >= above).unwrap();
+        let spawn = Spawn {
+            x,
+            z,
+            heading: (e.gates[1] - DVec3::new(x, 0., z)).with_y(0.).normalize(),
+            speed: 10.,
+        };
+        (e, spawn)
     }
 }
 
@@ -453,19 +618,31 @@ impl GameSession {
             return;
         }
         let weather = self.active_weather();
-        let e = self.expedition.as_mut().unwrap();
-        match choice {
-            Choice::Equip(ski) => {
-                e.ski = ski;
-                e.set(Phase::Fork);
-                self.play_ui(UiSound::Select);
-                return;
+        let (ski, line, needs_weather) = {
+            let e = self.expedition.as_mut().unwrap();
+            match choice {
+                Choice::Equip(ski) => {
+                    e.ski = ski;
+                    e.set(Phase::Fork);
+                    self.play_ui(UiSound::Select);
+                    return;
+                }
+                Choice::Retry => e.recoveries -= 1,
+                Choice::Line(line) => e.line = line,
             }
-            Choice::Retry => e.recoveries -= 1,
-            Choice::Line(line) => e.line = line,
+            let needs = e.weather_leg != Some(e.cleared);
+            e.weather_leg = Some(e.cleared);
+            (e.ski, e.line, needs)
+        };
+        if needs_weather && let Some(world) = self.ride.world_mut() {
+            world.apply_conditions(&weather, &self.snow_tune);
         }
-        let spawn = e.spawn(self.ride.hill.world().unwrap(), e.line);
-        let setup = Setup::in_weather(e.ski, &weather);
+        let spawn = self
+            .expedition
+            .as_ref()
+            .unwrap()
+            .spawn(self.ride.hill.world().unwrap(), line);
+        let setup = Setup::in_weather(ski, &weather);
         self.skier_tune.size = self.settings.skier_size;
         self.ride.reset_sim(
             spawn,
@@ -474,9 +651,13 @@ impl GameSession {
             self.snow_tune.clone(),
         );
         let world = self.ride.hill.world().unwrap();
-        e.begin(world.mountain(), self.ride.snapshot().com, |x, z| {
-            world.height(x, z)
-        });
+        let e = self.expedition.as_mut().unwrap();
+        e.begin(
+            world.mountain(),
+            self.ride.snapshot().com,
+            |x, z| world.height(x, z),
+            |x, z, hw| gate_is_clear(world, x, z, hw),
+        );
         self.trick_note = None;
         self.play_ui(UiSound::Drop);
         self.finish_enter_skiing();
@@ -488,9 +669,33 @@ impl GameSession {
             .as_ref()
             .is_some_and(|e| e.phase != Phase::Riding)
         {
+            self.sync_settings_to_subsystems();
             self.set_screen(Screen::Expedition);
         }
     }
+}
+
+/// Keeps offset gates out of trees, rocks, steep cliffs, side banks and blind roll-overs.
+fn gate_is_clear(world: &World, x: f64, z: f64, hw: f64) -> bool {
+    let slope_deg = |px: f64, pz: f64| {
+        let s = world.surface(px, pz);
+        s.dhdx.hypot(s.dhdz).atan().to_degrees()
+    };
+    let s = world.surface(x, z);
+    let here = s.dhdx.hypot(s.dhdz).atan().to_degrees();
+    let uphill = slope_deg(x, (z - 22.).max(4.));
+    // Avoid cliffs, steep cross-slope banks, and blind convex drop-offs above a gate.
+    if here > 33. || uphill > 33. || here - uphill > 14. || s.dhdx.abs() > 0.42 {
+        return false;
+    }
+    let mut blocked = false;
+    for &(px, r) in &[(x, (hw * 0.55).min(5.5)), (x - hw, 1.8), (x + hw, 1.8)] {
+        world.obstacles(px, z, r, &mut |_| blocked = true);
+        if blocked {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -547,7 +752,7 @@ mod tests {
         let mut snap = game.last_snapshot.clone();
         let mut e = Expedition::new(1, game.settings.ski);
         let m = mountain(1);
-        e.begin(&m, DVec3::new(409., 0., 296.), |_, _| 0.);
+        e.begin(&m, DVec3::new(409., 0., 296.), |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -561,12 +766,12 @@ mod tests {
         e.observe(&snap);
         assert_eq!((e.phase, e.outcome), (Phase::Riding, Some(Outcome::Clear)));
         let seconds = e.seconds;
-        for _ in 0..1600 {
+        for _ in 0..1900 {
             e.observe(&snap);
         }
         assert_eq!(e.seconds, seconds);
         assert_eq!(e.phase, Phase::Fork);
-        e.begin(&m, DVec3::new(415., 0., 700.), |_, _| 0.);
+        e.begin(&m, DVec3::new(415., 0., 700.), |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -600,7 +805,7 @@ mod tests {
         let (x, z) = path.next().unwrap();
         let (ahead, south) = path.nth(24).unwrap();
         let start = DVec3::new(x, 0., z);
-        e.begin(&m, start, |_, _| 0.);
+        e.begin(&m, start, |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = DVec3::new(
                 start.x + (ahead - x) * (gate.z - start.z) / (south - z),
@@ -611,15 +816,16 @@ mod tests {
         }
         assert_eq!(e.outcome, Some(Outcome::Missed));
         assert_eq!(e.crashes, 0);
-        for _ in 0..1600 {
+        for _ in 0..1900 {
             e.observe(&snap);
         }
         assert_eq!(e.phase, Phase::Recover);
-        e.begin(&m, start, |_, _| 0.);
+        e.begin(&m, start, |_, _| 0., |_, _, _| true);
+        let hw = e.gate_half_width();
         for (i, gate) in e.gates.into_iter().enumerate() {
             snap.com = gate;
             if i == 0 {
-                snap.com.x += HALF_WIDTH + 1.;
+                snap.com.x += hw + 1.;
             }
             e.observe(&snap);
             e.observe(&snap);
@@ -685,11 +891,12 @@ mod tests {
             let mut pilot = Pilot::new(Plan::Glide, 2);
             for _ in 0..7500 {
                 let sim = game.ride.sim().unwrap();
-                let at = sim.snapshot().com.z;
-                let (x, z) = path[path
-                    .partition_point(|&(_, z)| z < at + 40.)
-                    .min(path.len() - 1)];
-                pilot.plan = Plan::Reach { x, z, speed: 16. };
+                let (x, z) = aim_for_gate(
+                    &path,
+                    sim.snapshot().com,
+                    game.expedition.as_ref().unwrap().next_gate(),
+                );
+                pilot.plan = Plan::Reach { x, z, speed: 13.5 };
                 let input = pilot.drive(sim, &*game.ride.hill);
                 game.step_frame(0.02, input, DVec2::ZERO, Default::default());
                 if game.screen != Screen::Skiing {
@@ -738,5 +945,287 @@ mod tests {
         assert_eq!(game.ride.sim().unwrap().setup.ski, original_ski);
         assert_eq!(game.settings.pins, pins);
         assert!(game.expedition.is_none());
+    }
+
+    const AUDIT_SEEDS: [u32; 10] = [
+        3723703601,
+        42,
+        101,
+        2026,
+        7777,
+        12345,
+        99999,
+        314159,
+        8675309,
+        0xCAFE_BABE,
+    ];
+
+    fn aim_for_gate(path: &[(f64, f64)], pos: DVec3, next_gate: Option<DVec3>) -> (f64, f64) {
+        let look_z = pos.z + 32.;
+        let idx = path
+            .partition_point(|&(_, z)| z < look_z)
+            .min(path.len() - 1);
+        let (rx, rz) = path[idx];
+        let Some(gate) = next_gate else {
+            return (rx, rz);
+        };
+        let ahead = gate.z - pos.z;
+        if ahead <= 16. {
+            (gate.x, gate.z.max(pos.z + 18.))
+        } else if ahead <= 135. {
+            let g_idx = path
+                .partition_point(|&(_, z)| z < gate.z)
+                .min(path.len() - 1);
+            let gate_offset = gate.x - path[g_idx].0;
+            let t = ((135. - ahead) / 119.).clamp(0., 1.);
+            let smooth = t * t * (3. - 2. * t);
+            (rx + gate_offset * smooth, rz.min(gate.z))
+        } else {
+            (rx, rz)
+        }
+    }
+
+    #[test]
+    fn every_leg_is_harder_than_the_one_before() {
+        // No leg has the weather of another, and the last two blow the most.
+        let weathers: Vec<_> = (0..LEGS).map(leg_weather).collect();
+        let wind = |leg: usize| weathers[leg].hours.last().unwrap().wind;
+        assert!((0..4).all(|leg| wind(leg) < wind(4)) && wind(4) < wind(5));
+        assert_ne!(weathers[3].name, weathers[2].name);
+        for leg in 0..LEGS - 1 {
+            assert!(HALF_WIDTHS[leg + 1] < HALF_WIDTHS[leg]);
+        }
+        let m = mountain(3723703601);
+        let mut e = Expedition::new(3723703601, SkiPreset::AllMountain);
+        e.line = 0;
+        let start = DVec3::new(409., 0., 296.);
+        e.begin(&m, start, |_, _| 0., |_, _, _| true);
+        let route: Vec<_> = m.route(0).collect();
+        let mut sides = Vec::new();
+        for gate in e.gates {
+            let idx = route
+                .partition_point(|&(_, z)| z < gate.z)
+                .min(route.len() - 1);
+            let off = gate.x - route[idx].0;
+            assert!(
+                off.abs() > e.gate_half_width(),
+                "gate too close to center: {off}"
+            );
+            sides.push(off.signum());
+        }
+        // Alternating left/right forces turns instead of one straight line.
+        assert!(sides.windows(2).all(|s| s[0] != s[1]), "{sides:?}");
+    }
+
+    #[derive(Clone, Copy)]
+    enum RobotKind {
+        Tuck,
+        Glide,
+        Steer,
+    }
+
+    fn run_leg(
+        world: &World,
+        weather: &WeatherPreset,
+        e_template: &Expedition,
+        line: usize,
+        kind: RobotKind,
+    ) -> Option<Outcome> {
+        let mut e = Expedition::new(e_template.seed, e_template.ski);
+        e.cleared = e_template.cleared;
+        e.branch = e_template.branch;
+        e.line = line;
+        let spawn = e.spawn(world, line);
+        let setup = Setup::in_weather(e.ski, weather);
+        let mut sim = firn_sim::sim::Sim::new(world, spawn, setup);
+        e.begin(
+            world.mountain(),
+            sim.snapshot().com,
+            |x, z| world.height(x, z),
+            |x, z, hw| gate_is_clear(world, x, z, hw),
+        );
+        let path: Vec<_> = world.mountain().route(line).collect();
+        let mut pilot = Pilot::new(Plan::Glide, u64::from(e.seed) ^ (line as u64 + 1));
+        let tuck = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
+        let glide = InputFrame::default();
+        let mut slow = 0usize;
+        for tick in 0..120_000 {
+            let input = match kind {
+                RobotKind::Tuck => tuck,
+                RobotKind::Glide => glide,
+                RobotKind::Steer => {
+                    if tick % 20 == 0 {
+                        let pos = sim.snapshot().com;
+                        let (tx, tz) = aim_for_gate(&path, pos, e.next_gate());
+                        let s = world.surface(pos.x, pos.z);
+                        let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees();
+                        let calm = if e.cleared >= 2 { 1.0 } else { 0.0 };
+                        let speed = if pitch > 25. {
+                            10.5 - calm * 0.5
+                        } else if pitch > 18. {
+                            12.2 - calm * 0.6
+                        } else {
+                            14.2 - calm * 0.5
+                        };
+                        pilot.plan = Plan::Reach {
+                            x: tx,
+                            z: tz,
+                            speed,
+                        };
+                    }
+                    pilot.drive(&sim, world)
+                }
+            };
+            sim.step(world, &input);
+            let snap = sim.snapshot();
+            e.observe(snap);
+            if e.outcome.is_some() {
+                return e.outcome;
+            }
+            if snap.velocity.length() < 0.5 && tick > 4_000 {
+                slow += 1;
+                if slow > 3_000 {
+                    return None;
+                }
+            } else {
+                slow = 0;
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn holding_forward_cannot_clear_expedition_legs() {
+        let seed = 3723703601;
+        let m = mountain(seed);
+        let mut world = World::build(&m).unwrap();
+        let mut e = Expedition::new(seed, SkiPreset::AllMountain);
+        let mut cleared_later = 0usize;
+        for leg in 0..LEGS {
+            e.cleared = leg;
+            let weather = e.weather();
+            world.apply_conditions(&weather, &SnowTuning::default());
+            let forks = e.fork();
+            for &line in &forks {
+                let out = run_leg(&world, &weather, &e, line, RobotKind::Tuck);
+                if leg > 0 && out == Some(Outcome::Clear) {
+                    cleared_later += 1;
+                }
+            }
+            e.line = forks[0];
+            e.branch = e.branch * 7 + e.line as u64 + 1;
+        }
+        assert_eq!(cleared_later, 0, "straight tuck cleared a later leg");
+    }
+
+    #[test]
+    #[ignore = "measures straight-tuck, glide and gate-steering robots across 10 seeds and all forks"]
+    fn expedition_robot_audit() {
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut out = Vec::new();
+                        loop {
+                            let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&seed) = AUDIT_SEEDS.get(idx) else {
+                                return out;
+                            };
+                            let m = mountain(seed);
+                            let mut world = World::build(&m).unwrap();
+                            let mut e = Expedition::new(seed, SkiPreset::AllMountain);
+                            let mut rows = Vec::new();
+                            for leg in 0..LEGS {
+                                e.cleared = leg;
+                                let weather = e.weather();
+                                world.apply_conditions(&weather, &SnowTuning::default());
+                                let forks = e.fork();
+                                for &line in &forks {
+                                    let tuck_out =
+                                        run_leg(&world, &weather, &e, line, RobotKind::Tuck);
+                                    let glide_out =
+                                        run_leg(&world, &weather, &e, line, RobotKind::Glide);
+                                    let steer_out =
+                                        run_leg(&world, &weather, &e, line, RobotKind::Steer);
+                                    rows.push((leg, line, tuck_out, glide_out, steer_out));
+                                }
+                                e.line = forks[0];
+                                e.branch = e.branch * 7 + e.line as u64 + 1;
+                            }
+                            let st = rows.iter().filter(|r| r.2 == Some(Outcome::Clear)).count();
+                            let sg = rows.iter().filter(|r| r.3 == Some(Outcome::Clear)).count();
+                            let ss = rows.iter().filter(|r| r.4 == Some(Outcome::Clear)).count();
+                            eprintln!(
+                                "seed {seed:10}: tuck {st:2}/{}  glide {sg:2}/{}  steer {ss:2}/{}",
+                                rows.len(),
+                                rows.len(),
+                                rows.len(),
+                            );
+                            out.push((idx, seed, rows));
+                        }
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap())
+                .collect()
+        });
+        let mut tuck_clear = [0usize; LEGS];
+        let mut tuck_missed = [0usize; LEGS];
+        let mut tuck_fall = [0usize; LEGS];
+        let mut glide_clear = [0usize; LEGS];
+        let mut steer_clear = [0usize; LEGS];
+        let mut steer_missed = [0usize; LEGS];
+        let mut steer_fall = [0usize; LEGS];
+        let mut total = [0usize; LEGS];
+        for (_, _, rows) in &results {
+            for &(leg, _, tuck_out, glide_out, steer_out) in rows {
+                total[leg] += 1;
+                match tuck_out {
+                    Some(Outcome::Clear) => tuck_clear[leg] += 1,
+                    Some(Outcome::Missed) => tuck_missed[leg] += 1,
+                    Some(Outcome::Fall) => tuck_fall[leg] += 1,
+                    None => {}
+                }
+                if glide_out == Some(Outcome::Clear) {
+                    glide_clear[leg] += 1;
+                }
+                match steer_out {
+                    Some(Outcome::Clear) => steer_clear[leg] += 1,
+                    Some(Outcome::Missed) => steer_missed[leg] += 1,
+                    Some(Outcome::Fall) => steer_fall[leg] += 1,
+                    None => {}
+                }
+            }
+        }
+        let n_all: usize = total.iter().sum();
+        let tc_all: usize = tuck_clear.iter().sum();
+        let gc_all: usize = glide_clear.iter().sum();
+        let sc_all: usize = steer_clear.iter().sum();
+        for leg in 0..LEGS {
+            eprintln!(
+                "leg {} ({:15}): tuck {:2}/{:2} (m {:2} f {:2}) | glide {:2}/{:2} | steer {:2}/{:2} (m {:2} f {:2})",
+                leg + 1,
+                leg_weather(leg).name,
+                tuck_clear[leg],
+                total[leg],
+                tuck_missed[leg],
+                tuck_fall[leg],
+                glide_clear[leg],
+                total[leg],
+                steer_clear[leg],
+                total[leg],
+                steer_missed[leg],
+                steer_fall[leg],
+            );
+        }
+        eprintln!(
+            "TOTAL: tuck {tc_all}/{n_all} ({:.1}%) | glide {gc_all}/{n_all} ({:.1}%) | steer {sc_all}/{n_all} ({:.1}%)",
+            100. * tc_all as f64 / n_all as f64,
+            100. * gc_all as f64 / n_all as f64,
+            100. * sc_all as f64 / n_all as f64,
+        );
     }
 }

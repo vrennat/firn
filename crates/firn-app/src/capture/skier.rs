@@ -33,6 +33,9 @@ pub(super) struct Scene {
     pub snapshot: Snapshot,
     chase: View,
     camera: Camera,
+    /// What the skier sees, by a camera of its own.
+    first: View,
+    helmet: Camera,
 }
 
 impl Scene {
@@ -75,6 +78,8 @@ impl Scene {
             mut snapshot,
             mut chase,
             mut camera,
+            mut first,
+            mut helmet,
         } = Self::of(ride);
         renderer.new_skier();
         let mut fell = None;
@@ -82,6 +87,13 @@ impl Scene {
             snapshot = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
             renderer.animate(&snapshot, &*ride.hill);
             chase = camera.update(
+                &snapshot,
+                &*ride.hill,
+                DT,
+                Default::default(),
+                Default::default(),
+            );
+            first = helmet.update(
                 &snapshot,
                 &*ride.hill,
                 DT,
@@ -128,6 +140,8 @@ impl Scene {
                 });
                 s.com += move_by;
                 renderer.animate(&s, &*ride.hill);
+                let still = Default::default();
+                first = helmet.update(&s, &*ride.hill, DT, still, Default::default());
                 let ski = s.skis[0].pose.p;
                 let low = ski.y - ride.hill.height(ski.x, ski.z) < 0.5 && t > 0.5;
                 chase.eye += (move_by - rise * 0.4) * f64::from(low || i == frames);
@@ -142,6 +156,8 @@ impl Scene {
             snapshot,
             chase,
             camera,
+            first,
+            helmet,
         })
     }
 
@@ -151,11 +167,16 @@ impl Scene {
         let snapshot = ride.snapshot().clone();
         let still = Default::default();
         let chase = camera.update(&snapshot, &*ride.hill, 0., still, Default::default());
+        let mut helmet = Camera::default();
+        helmet.set_mode(crate::camera::Mode::Helmet);
+        let first = helmet.update(&snapshot, &*ride.hill, 0., still, Default::default());
         Self {
             ride,
             snapshot,
             chase,
             camera,
+            first,
+            helmet,
         }
     }
 
@@ -164,14 +185,16 @@ impl Scene {
         let still = Default::default();
         let hill = &*self.ride.hill;
         self.chase = (self.camera).update(&snapshot, hill, dt, still, Default::default());
+        self.first = (self.helmet).update(&snapshot, hill, dt, still, Default::default());
         self.snapshot = snapshot;
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {
-        if name == "chase" {
-            return Ok(self.chase);
+        match name {
+            "chase" => Ok(self.chase),
+            "first" => Ok(self.first),
+            _ => Self::looking(&self.snapshot, &*self.ride.hill, name),
         }
-        Self::looking(&self.snapshot, &*self.ride.hill, name)
     }
 
     /// The skier of a snapshot from one of the fixed sides.
@@ -226,11 +249,36 @@ impl Scene {
             ),
             _ => {
                 return Err(format!(
-                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands or far"
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, or a glove as in {GLOVE:?}"
                 ));
             }
         })
     }
+}
+
+/// Sides from which a view shows the right glove: as the skier sees it, on its back,
+/// from ahead, and the fingertips from the inside.
+const GLOVE: [&str; 4] = ["glove", "knuckles", "fist", "palm"];
+
+/// One of them, 40 cm away as an arm would hold it.
+fn glove(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
+    use crate::character::Bone;
+    let grip = renderer.part(Bone::FistR);
+    let ahead = (s.pelvis.q * DVec3::Z).with_y(0.).normalize_or(DVec3::Z);
+    let right = ahead.cross(DVec3::Y);
+    let way = match name {
+        "glove" => renderer.part(Bone::Head) + ahead * 0.1 - grip,
+        "knuckles" => right * 1.1 + DVec3::Y * 0.5 + ahead * 0.25,
+        "fist" => ahead + DVec3::Y * 0.25 + right * 0.2,
+        "palm" => ahead * 0.4 + DVec3::Y * 0.3 - right,
+        _ => return None,
+    };
+    Some(View {
+        eye: grip + way.normalize() * 0.4,
+        direction: -way.normalize(),
+        fov: 34.,
+        ..Default::default()
+    })
 }
 
 /// Copy a single RGBA picture without changing the rest of the sheet.
@@ -411,6 +459,8 @@ pub(super) fn run(
         super::daylight(&mut renderer);
     }
     let views = list("VIEWS", &VIEWS);
+    // The pose for the skier's own eyes is not the one for a camera behind.
+    renderer.worn(views.iter().all(|v| v == "first"));
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let looks = match std::env::var("LOOKS").as_deref() {
@@ -429,7 +479,10 @@ pub(super) fn run(
         renderer.wear(look);
         let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
-            let view = scene.view(name)?;
+            let view = match glove(name, &renderer, &scene.snapshot) {
+                Some(view) => view,
+                None => scene.view(name)?,
+            };
             // The second picture has settled light and shadows, and each skier
             // of a crowd takes a picture to dress.
             for _ in 0..2 + renderer.others.len() {

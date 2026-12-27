@@ -5,7 +5,7 @@ use crate::{
     render::{bind, texture},
 };
 use firn_sim::{snow::CELL, terrain::Terrain};
-use glam::{DVec2, IVec2, Vec3Swizzles, Vec4};
+use glam::{DVec2, DVec3, IVec2, Vec3Swizzles, Vec4};
 use std::ops::Range;
 use wgpu::{util::DeviceExt, *};
 
@@ -23,6 +23,7 @@ pub struct Clip {
     base: Texture,
     material: Texture,
     grains: TextureView,
+    along: Sampler,
 }
 #[derive(Clone, Copy)]
 struct Rect {
@@ -115,7 +116,8 @@ fn upload<T: bytemuck::Pod>(q: &Queue, t: &Texture, r: Rect, l: usize, data: &[T
     );
 }
 impl Clip {
-    pub fn new(d: &Device, q: &Queue) -> Self {
+    pub fn new(g: &crate::render::Gpu) -> Self {
+        let d = &g.device;
         let mut indices = vec![];
         let mut ranges = vec![];
         for k in 0..5 {
@@ -151,14 +153,10 @@ impl Clip {
                 TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             )
         };
-        // Four independent value fields per filtered tap. The shader
-        // combines them in metres at unrelated scales and orientations.
-        let grains = make("snow grain", 512, 1, TextureFormat::Rgba8Unorm);
-        let mut rng = firn_sim::math::Pcg32::new(813, 291);
-        let grain: Vec<u32> = (0..512 * 512).map(|_| rng.next_u32().to_le()).collect();
-        upload(q, &grains, Rect::square(IVec2::ZERO, 512), 0, &grain);
+        let (grains, along) = crate::relief::bake(g);
         Self {
-            grains: grains.create_view(&Default::default()),
+            grains,
+            along,
             index,
             ranges,
             rings: [4; LEVELS],
@@ -199,6 +197,7 @@ impl Clip {
         items.push(BindingResource::TextureView(&self.grains));
         items.push(BindingResource::TextureView(&mid));
         items.push(BindingResource::TextureView(&grooves.far));
+        items.push(BindingResource::Sampler(&self.along));
         bind(d, layout, &items)
     }
     fn fill(&self, q: &Queue, hill: &dyn Terrain, l: usize, r: Rect, spacing: f64) {
@@ -287,10 +286,15 @@ impl Clip {
         q: &Queue,
         hill: &dyn Terrain,
         view: View,
+        skier: DVec3,
         medium: bool,
     ) -> [Vec4; LEVELS] {
         self.first = usize::from(medium);
-        let centre = (view.eye + view.direction * 2.8).xz();
+        // The finest ring reaches 3 m. From behind it has to lie round the skis,
+        // or snow drawn twice as coarse cuts across them. Seen from further off
+        // it only leans that way, so that it never jumps.
+        let ahead = view.eye + view.direction * 2.8;
+        let centre = (ahead + (skier - ahead).clamp_length_max(6.)).xz();
         let mut levels = [Vec4::ZERO; LEVELS];
         for l in 0..LEVELS {
             let spacing = CELL * (1 << l) as f64;

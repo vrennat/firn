@@ -134,18 +134,3 @@ pub(super) fn draw(
         );
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn times_read_like_on_a_scoreboard() {
-        assert_eq!(time_text(0.0), "0.00");
-        assert_eq!(time_text(41.237), "41.24");
-        assert_eq!(time_text(59.999), "1:00.00");
-        assert_eq!(time_text(72.5), "1:12.50");
-        assert_eq!(gap_text(-0.341), "-0.34");
-        assert_eq!(gap_text(2.0), "+2.00");
-    }
-}

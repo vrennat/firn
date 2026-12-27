@@ -8,8 +8,9 @@
 
 use glam::DVec3;
 
-use crate::math::{Pcg32, TAU, atan2, clamp, cos, floor, fmax, sin};
-use crate::weather::WeatherPreset;
+use crate::math::{Pcg32, TAU, atan2, clamp, cos, floor, fmax, lerp, sin, smoothstep};
+use crate::terrain::Terrain;
+use crate::weather::{WeatherPreset, outlook::swell};
 
 /// Waves in the gusts.
 pub const WAVES: usize = 4;
@@ -34,6 +35,10 @@ pub struct Air {
     pub mean: DVec3,
     /// 0 is steady. At 1 a gust is up to 2.5 times the mean and a lull half of it.
     pub gusts: f64,
+    /// How far it picks up and dies down with the squalls: see [`Outlook::change`].
+    ///
+    /// [`Outlook::change`]: crate::weather::Outlook::change
+    pub change: f64,
     pub seed: u64,
 }
 
@@ -49,7 +54,8 @@ impl Air {
         let from = last.wind_from;
         Self {
             mean: DVec3::new(-sin(from) * speed, 0.0, cos(from) * speed),
-            gusts: clamp(0.15 + 0.025 * speed + 0.2 * weather.falling_snow, 0.0, 0.7),
+            gusts: clamp(0.15 + 0.025 * speed + 0.2 * weather.sky.snow, 0.0, 0.7),
+            change: weather.sky.change,
             seed: weather.seed,
         }
     }
@@ -70,17 +76,35 @@ impl Air {
         })
     }
 
+    /// How many times the mean wind blows, gusts aside. Over a minute or so it picks up
+    /// and dies down.
+    pub fn swell(&self, time: f64) -> f64 {
+        swell(self.change, self.seed, time)
+    }
+
     /// The wind at a place and time, m/s.
     pub fn at(&self, p: DVec3, time: f64) -> DVec3 {
+        let steady = self.mean * self.swell(time);
         if self.gusts == 0.0 {
-            return self.mean;
+            return steady;
         }
         let waves = self.waves(p, time);
         let turn =
             VEER * self.gusts * (waves[1][3] * cos(waves[1][2]) + waves[2][3] * cos(waves[2][2]));
         let (s, c) = (sin(turn), cos(turn));
-        let v = self.mean * strength(self.gusts, waves.iter().map(|w| w[3] * sin(w[2])).sum());
+        let v = steady * strength(self.gusts, waves.iter().map(|w| w[3] * sin(w[2])).sum());
         DVec3::new(c * v.x - s * v.z, v.y, s * v.x + c * v.z)
+    }
+
+    /// The wind on a skier at a place and time, m/s: what the land leaves of it.
+    pub fn over(&self, terrain: &dyn Terrain, p: DVec3, time: f64) -> DVec3 {
+        if self.mean == DVec3::ZERO {
+            return DVec3::ZERO;
+        }
+        let near = terrain.openness(p.x, p.z, atan2(-self.mean.x, self.mean.z));
+        // High above the snow nothing is in the way.
+        let height = p.y - terrain.height(p.x, p.z);
+        self.at(p, time) * lerp(near, 1.0, smoothstep(4.0, 20.0, height))
     }
 }
 
@@ -97,6 +121,7 @@ mod tests {
     const AIR: Air = Air {
         mean: DVec3::new(6.0, 0.0, -8.0),
         gusts: 0.6,
+        change: 0.0,
         seed: 7,
     };
 

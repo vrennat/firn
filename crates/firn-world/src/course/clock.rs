@@ -2,6 +2,7 @@
 
 use super::Course;
 use super::set::Gate;
+use firn_sim::math::hypot;
 use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
 
 /// How a race goes.
@@ -56,7 +57,7 @@ fn through(gate: &Gate, a: (f64, f64), b: (f64, f64)) -> bool {
     }
     let t = from / (from - to);
     let (x, z) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-    let length = dx.hypot(dz);
+    let length = hypot(dx, dz);
     let along = ((x - p.0) * dx + (z - p.1) * dz) / length;
     (-LENIENT..length + LENIENT).contains(&along)
 }
