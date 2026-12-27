@@ -13,10 +13,9 @@ use glam::{DVec3, Mat4, Quat, Vec4};
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
-#[cfg(target_arch = "wasm32")]
-mod browser;
-#[cfg(not(target_arch = "wasm32"))]
-mod native;
+#[cfg_attr(target_arch = "wasm32", path = "draw/browser.rs")]
+#[cfg_attr(not(target_arch = "wasm32"), path = "draw/native.rs")]
+mod worker;
 
 /// One skier in the picture.
 #[derive(Clone, Debug)]
@@ -120,12 +119,7 @@ pub struct Skiers {
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
-    #[cfg(not(target_arch = "wasm32"))]
-    worker: Option<native::Worker>,
-    #[cfg(not(target_arch = "wasm32"))]
-    stills: Closet,
-    #[cfg(target_arch = "wasm32")]
-    worker: browser::Worker,
+    worker: worker::Worker,
     /// For a picture of all levels: whoever comes after the player's own is a
     /// level simpler than the one before.
     pub parade: bool,
@@ -184,8 +178,6 @@ impl Skiers {
             places: vec![],
             count: 0,
             worker: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            stills: Closet::default(),
             parade: false,
         }
     }
@@ -197,14 +189,17 @@ impl Skiers {
     }
 
     /// Begin fitting the player while the first hill loads.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn start(&mut self, device: &Device, look: &Look, skis: SkiPreset) {
-        let worker = native::Worker::new(device.clone());
-        worker.request(Some(Order {
-            shape: Shape::new(look, skis),
-            detail: Detail::Near,
-        }));
-        self.worker = Some(worker);
+    pub fn start(&mut self, g: &Gpu, look: &Look, skis: SkiPreset) {
+        super::cloth::hem::live();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.worker.start(g.device.clone());
+        self.worker.request(
+            g,
+            Some(Order {
+                shape: Shape::new(look, skis),
+                detail: Detail::Near,
+            }),
+        );
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
@@ -266,36 +261,26 @@ impl Skiers {
             place.on_plinth = skier.on_plinth;
             let shape = Shape::new(&skier.look, skier.skis);
             let same = place.made.is_some_and(|(s, _)| s == shape);
-            let fits = same && place.meshes[level].is_some();
+            let mut fits = same && place.meshes[level].is_some();
             if !fits && !ordered {
-                ordered = true;
-                let order = Some(Order { shape, detail });
-                #[cfg(not(target_arch = "wasm32"))]
-                let ready = match &self.worker {
-                    Some(worker) => worker.request(order),
-                    None => {
-                        let mesh = people::build(&skier.look, skier.skis, detail, &mut self.stills);
-                        Some(Mesh::new(&g.device, &mesh))
-                    }
-                };
-                #[cfg(target_arch = "wasm32")]
-                let ready = self.worker.request(g, order, &skier.look, skier.skis);
-                if let Some(mesh) = ready {
+                let order = Order { shape, detail };
+                if let Some(mesh) = self.worker.request(g, Some(order)) {
                     if !same {
                         place.clear();
                     }
                     place.meshes[level] = Some(mesh);
-                    place.detail = detail;
-                    place.paint(shape, skier);
+                    fits = true;
+                } else {
+                    // Only one skier can have an unfinished order.
+                    ordered = true;
                 }
             }
-            if same {
-                if fits {
-                    place.detail = detail;
-                }
-                if place.made != Some((shape, skier.look)) {
-                    place.paint(shape, skier);
-                }
+            if fits {
+                place.detail = detail;
+            }
+            if (same || fits) && place.made != Some((shape, skier.look)) {
+                place.table = people::table(&skier.look, skier.skis);
+                place.made = Some((shape, skier.look));
             }
             let cling = skier.pose.snow_cling;
             let mut data = Skier {
@@ -324,12 +309,7 @@ impl Skiers {
             place.clear();
         }
         if !ordered {
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(worker) = &self.worker {
-                worker.request(None);
-            }
-            #[cfg(target_arch = "wasm32")]
-            self.worker.cancel();
+            self.worker.request(g, None);
         }
     }
 
@@ -386,10 +366,5 @@ impl Place {
     fn clear(&mut self) {
         self.made = None;
         self.meshes = Default::default();
-    }
-
-    fn paint(&mut self, shape: Shape, skier: &Shown) {
-        self.table = people::table(&skier.look, skier.skis);
-        self.made = Some((shape, skier.look));
     }
 }

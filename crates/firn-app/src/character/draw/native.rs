@@ -1,7 +1,7 @@
 //! A single worker owns the closet and fills the graphics buffers. The drawing
 //! thread leaves one order, replacing it whenever the player changes their mind.
 
-use super::{Closet, Device, Mesh, Order, Sewing};
+use super::{Closet, Device, Gpu, Mesh, Order, Sewing};
 use crate::character::cloth::hem::{self, Hem};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -12,11 +12,17 @@ struct State {
     closed: bool,
 }
 
-pub(super) struct Worker(Arc<(Mutex<State>, Condvar)>);
+#[derive(Default)]
+pub(super) struct Worker {
+    shared: Option<Arc<(Mutex<State>, Condvar)>>,
+    stills: Closet,
+}
 
 impl Worker {
-    pub fn new(device: Device) -> Self {
-        hem::live();
+    pub fn start(&mut self, device: Device) {
+        if self.shared.is_some() {
+            return;
+        }
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let worker = shared.clone();
         std::thread::spawn(move || {
@@ -48,11 +54,15 @@ impl Worker {
                 }
             }
         });
-        Self(shared)
+        self.shared = Some(shared);
     }
 
-    pub fn request(&self, wanted: Option<Order>) -> Option<Mesh> {
-        let (lock, changed) = &*self.0;
+    pub fn request(&mut self, g: &Gpu, wanted: Option<Order>) -> Option<Mesh> {
+        let Some((lock, changed)) = self.shared.as_deref() else {
+            let order = wanted?;
+            let mesh = Sewing::new(order.shape, order.detail).finish(&mut self.stills);
+            return Some(Mesh::new(&g.device, &mesh));
+        };
         let mut state = lock.lock().unwrap();
         if state.wanted != wanted {
             state.wanted = wanted;
@@ -72,7 +82,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let (lock, changed) = &*self.0;
+        let Some((lock, changed)) = self.shared.as_deref() else {
+            return;
+        };
         let mut state = lock.lock().unwrap();
         state.closed = true;
         state.wanted = None;

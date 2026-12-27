@@ -17,7 +17,7 @@ thread_local! {
 /// Used only by the worker. The coat field lives until the last piece that
 /// needs it, or until another request takes its place.
 #[wasm_bindgen]
-pub struct Outfit(Sewing, Look);
+pub struct Outfit(Sewing);
 
 #[wasm_bindgen]
 impl Outfit {
@@ -26,7 +26,7 @@ impl Outfit {
         let look = Look::from_code(code).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let ski = SkiPreset::ALL.get(skis).ok_or("unknown ski")?;
         let detail = Detail::ALL.get(detail).ok_or("unknown detail")?;
-        Ok(Self(Sewing::new(Shape::new(&look, *ski), *detail), look))
+        Ok(Self(Sewing::new(Shape::new(&look, *ski), *detail)))
     }
 
     pub fn piece(&mut self) -> bool {
@@ -34,8 +34,7 @@ impl Outfit {
     }
 
     pub fn hem(&self) -> Vec<u8> {
-        Hem::make(&self.1.sanitized().drawn())
-            .map_or_else(Vec::new, |h| bytemuck::bytes_of(&h).to_vec())
+        Hem::make(&self.0.shape.look()).map_or_else(Vec::new, |h| bytemuck::bytes_of(&h).to_vec())
     }
 
     pub fn vertices(&self) -> Vec<u8> {
@@ -82,28 +81,23 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn cancel(&mut self) {
-        if self.wanted.take().is_some() {
-            self.upload = None;
-            fit("", 0, 0);
-        }
-    }
-
-    pub fn request(
-        &mut self,
-        g: &Gpu,
-        wanted: Option<Order>,
-        look: &Look,
-        skis: SkiPreset,
-    ) -> Option<Mesh> {
-        let order = wanted?;
-        let until = now() + 0.001;
+    pub fn request(&mut self, g: &Gpu, wanted: Option<Order>) -> Option<Mesh> {
         if self.wanted != wanted {
             self.wanted = wanted;
             self.upload = None;
-            fit(&look.code(), skis as usize, order.detail as usize);
+            if let Some(order) = wanted {
+                fit(
+                    &order.shape.look().code(),
+                    order.shape.skis as usize,
+                    order.detail as usize,
+                );
+            } else {
+                fit("", 0, 0);
+            }
             return None;
         }
+        let order = wanted?;
+        let until = now() + 0.001;
         let vertices = size(0);
         if vertices == 0 {
             return None;

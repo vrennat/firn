@@ -494,10 +494,9 @@ pub(super) fn run(
                 Some(view) => view,
                 None => scene.view(name)?,
             };
-            // The second picture has settled light and shadows, and each skier
-            // of a crowd takes a picture to dress.
-            for _ in 0..2 + renderer.others.len() {
-                crowd(&mut renderer, view, &*scene.ride.hill);
+            crowd(&mut renderer, view, &*scene.ride.hill);
+            // Let light and shadows settle.
+            for _ in 0..2 {
                 renderer.camera_cut();
                 renderer.draw(
                     gpu,

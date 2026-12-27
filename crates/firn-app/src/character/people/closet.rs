@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 pub(in crate::character) struct Shape {
     body: Body,
     styles: [u8; PARTS],
-    skis: SkiPreset,
+    pub(in crate::character) skis: SkiPreset,
 }
 
 impl Shape {
@@ -84,7 +84,7 @@ impl Closet {
 
 /// One outfit in progress. All pieces that rest on the coat share its field.
 pub(in crate::character) struct Sewing {
-    shape: Shape,
+    pub shape: Shape,
     detail: Detail,
     form: Form,
     skeleton: Skeleton,
@@ -107,6 +107,13 @@ impl Sewing {
             next: 0,
             mesh: SkinMesh::default(),
         }
+    }
+
+    /// Still pictures and tests wait for all the pieces.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub fn finish(mut self, closet: &mut Closet) -> SkinMesh {
+        while !self.step(closet) {}
+        self.mesh
     }
 
     /// Adds one piece. Returns true once the whole skier is ready.
@@ -171,12 +178,9 @@ impl Closet {
     }
 }
 
-/// Still pictures and tests wait for all the pieces.
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn build(look: &Look, skis: SkiPreset, detail: Detail, closet: &mut Closet) -> SkinMesh {
-    let mut work = Sewing::new(Shape::new(look, skis), detail);
-    while !work.step(closet) {}
-    work.mesh
+    Sewing::new(Shape::new(look, skis), detail).finish(closet)
 }
 
 #[cfg(test)]

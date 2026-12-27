@@ -12,7 +12,6 @@ use firn_sim::{
     test_hill::{Lane, TestHill},
 };
 use glam::{DVec3, Quat, Vec3, Vec4};
-use std::time::Instant;
 
 fn made(look: &Look, detail: Detail) -> SkinMesh {
     build(look, SkiPreset::AllMountain, detail, &mut Closet::default())
@@ -80,7 +79,6 @@ fn cuts() -> impl Iterator<Item = (String, Look)> {
 
 #[test]
 fn every_skier_is_sound_and_keeps_to_the_budget() {
-    let start = Instant::now();
     // Vary the combinations on one body. The size table checks the extremes.
     let mixes = (0..16).map(|i| {
         (
@@ -94,7 +92,6 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
     let mut closet = Closet::default();
     sound(cuts().chain(mixes), &mut closet);
     groomed_glide_keeps_both_ends_of_the_ski_connected(&mut closet);
-    eprintln!("Cuts took {:?}", start.elapsed());
 }
 
 fn sound(looks: impl Iterator<Item = (String, Look)>, closet: &mut Closet) {
@@ -156,7 +153,6 @@ fn sound(looks: impl Iterator<Item = (String, Look)>, closet: &mut Closet) {
 
 #[test]
 fn clothes_fit_each_size() {
-    let start = Instant::now();
     let mut closet = Closet::default();
     for (i, body) in BODIES.into_iter().enumerate() {
         let look = Look {
@@ -172,7 +168,6 @@ fn clothes_fit_each_size() {
         there_is_no_gap_round_the_neck(body, &mut closet);
         covers_lie_over_the_head(body, &mut closet);
     }
-    eprintln!("Bodies took {:?}", start.elapsed());
 }
 
 fn colours_and_patterns_need_no_new_pieces() {
@@ -670,7 +665,6 @@ fn layers_keep_their_order_on_the_move() {
     let boots = [Slot::BootShell, Slot::BootCuff, Slot::Buckle];
     let coat = [Slot::Jacket, Slot::Lining];
     let mut bad = vec![];
-    let start = Instant::now();
     let body = Look::default().body;
     let poses = ten_poses(body);
     hands_hold_the_poles(body, &poses.skiing);
@@ -723,13 +717,11 @@ fn layers_keep_their_order_on_the_move() {
             }
         }
     }
-    eprintln!("Motion took {:?}", start.elapsed());
     assert!(bad.is_empty(), "{} layers: {bad:#?}", bad.len());
 }
 
 #[test]
 fn cuffs_and_paint() {
-    let start = Instant::now();
     colours_and_patterns_need_no_new_pieces();
     a_closet_gives_what_would_be_made();
     seams_hold();
@@ -737,7 +729,6 @@ fn cuffs_and_paint() {
         boot_flex(body);
     }
     cuffs_and_sleeves_keep_their_order();
-    eprintln!("Gear took {:?}", start.elapsed());
 }
 
 /// Check the skis and both shells of the boots. Every edge,
@@ -821,7 +812,6 @@ fn groomed_glide_keeps_both_ends_of_the_ski_connected(closet: &mut Closet) {
                 sim.step(&hill, &Default::default());
             }
         }
-        eprintln!("{preset:?} top at {least:?}");
         assert!(
             least.0 > 0.,
             "{preset:?} top below groomer (height, z, frame) {least:?}"

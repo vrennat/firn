@@ -197,9 +197,8 @@ impl<'a> Studio<'a> {
     fn take(&self, renderer: &mut Renderer, ride: &mut Ride, s: &Snapshot, view: View) -> Vec<u8> {
         let extent = self.texture.size();
         let target = self.texture.create_view(&Default::default());
-        // The later pictures have settled light and shadows, and everybody
-        // beside the first has had time to dress.
-        for _ in 0..2 + renderer.others.len() {
+        // Let light and shadows settle.
+        for _ in 0..2 {
             renderer.camera_cut();
             let size = [extent.width, extent.height];
             renderer.draw(self.gpu, &target, size, ride, s, view);
