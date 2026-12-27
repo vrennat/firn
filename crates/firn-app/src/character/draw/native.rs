@@ -15,6 +15,7 @@ struct State {
 #[derive(Default)]
 pub(super) struct Worker {
     shared: Option<Arc<(Mutex<State>, Condvar)>>,
+    thread: Option<std::thread::JoinHandle<()>>,
     stills: Closet,
 }
 
@@ -25,7 +26,7 @@ impl Worker {
         }
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let worker = shared.clone();
-        std::thread::spawn(move || {
+        self.thread = Some(std::thread::spawn(move || {
             let (lock, changed) = &*worker;
             let mut closet = Closet::default();
             loop {
@@ -53,11 +54,16 @@ impl Worker {
                     }
                 }
             }
-        });
+        }));
         self.shared = Some(shared);
     }
 
     pub fn request(&mut self, g: &Gpu, wanted: Option<Order>) -> Option<Mesh> {
+        if self.thread.as_ref().is_some_and(|t| t.is_finished()) {
+            let _ = self.thread.take().unwrap().join();
+            self.shared = None;
+            log::warn!("Skier worker stopped. Finishing outfits here.");
+        }
         let Some((lock, changed)) = self.shared.as_deref() else {
             let order = wanted?;
             let mesh = Sewing::new(order.shape, order.detail).finish(&mut self.stills);

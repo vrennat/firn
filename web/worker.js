@@ -12,7 +12,7 @@ async function fit(msg) {
     moduleReady ??= import("./pkg/firn_app.js").then(async app => {
       await app.default();
       return app;
-    });
+    }).catch(error => { moduleReady = undefined; throw error; });
     const { Outfit } = await moduleReady;
     if (latest !== msg.serial) return;
     const outfit = new Outfit(msg.code, msg.ski, msg.detail);
