@@ -8,7 +8,7 @@
 //! | `SPEED` | At the start, m/s |
 //! | `CROSS`, `ALONG` | Wind from the right and from behind, m/s |
 //! | `GUSTS` | 0 to 1 |
-//! | `EYES` | `chase` closer up, or a view of `--capture skier` |
+//! | `EYES` | `play` for the game camera, `chase` closer up, or a view of `--capture skier` |
 //! | `FROM`, `EVERY`, `COUNT` | First moment, s, frames from one to the next, and how many |
 //! | `FPS` | Frames a second, 60 if not set |
 //! | `FRAMES` | Set: a picture for each moment too, for a clip |
@@ -96,7 +96,11 @@ impl Take {
         s.events.clear();
         s.time += t;
         s.tick += (t * 1000.) as u64;
-        if self.kind == "spin" {
+        if self.kind == "stand" {
+            // The pose has stopped travelling. Leaving the speed of the run
+            // here would give a standing skier a headwind even in still air.
+            s.velocity = DVec3::ZERO;
+        } else if self.kind == "spin" {
             // 1.4 s off a lip that the Test Hill does not have, once around.
             let up = 7.;
             let flat = start.velocity * DVec3::new(1., 0.3, 1.);
@@ -121,8 +125,11 @@ impl Take {
         self.scene.follow(s, dt);
     }
 
-    /// The camera of the game sees the skier small. Look only at them.
+    /// Compare the view in play with the same angle closer up.
     fn view(&self, eye: &str) -> Result<View, String> {
+        if eye == "play" {
+            return self.scene.view("chase");
+        }
         let mut view = self.scene.view(eye)?;
         if eye == "chase" {
             view.direction = (self.scene.snapshot.com - view.eye).normalize();
@@ -186,4 +193,17 @@ pub(super) fn run(
         sheet.save(&out.join(format!("{kind}.png")))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_pose_has_no_headwind_of_its_own() {
+        let mut take = Take::new("stand").unwrap();
+        take.scene.snapshot.velocity = DVec3::Z * 12.;
+        take.step(0.5, 1. / 60.);
+        assert_eq!(take.scene.snapshot.velocity, DVec3::ZERO);
+    }
 }

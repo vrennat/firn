@@ -72,10 +72,12 @@ pub struct Blown {
     wind: [Vec4; PARTS],
     /// How far the skirt hangs from where the hips and thighs hold it, m.
     skirt: [[Vec4; COLUMNS]; ROWS],
-    /// Of jacket and trousers: depth of the ripples, m, how close they are, rad/m,
-    /// where they have got to, rad, and how far the cloth fills with air, m.
-    ripple: [Vec4; 2],
-    /// And how many ripples have passed since the start.
+    /// Back, left and right sleeves, left and right trousers. Two broad folds
+    /// and a quick, narrow one for each. See `folds`.
+    folds: [[Vec4; 3]; 5],
+    /// How far air fills jacket and trousers, m. Bend of left and right knee, 0 to 1.
+    fill: Vec4,
+    /// The second component still drives the hair in `skier.wgsl`.
     passed: Vec4,
     /// Top and lower edge of the skirt on the 1.80 m skier, size of the body
     /// against that one, and whether a pack lies on the jacket. A size of 0 leaves
@@ -154,10 +156,9 @@ pub(super) struct Cloth {
     ring: Swing<POINTS>,
     scarf: Swing<SCARF>,
     hood: Swing<2>,
-    /// How many ripples have run over jacket and trousers, and how many eddies have
-    /// passed behind the skier.
-    passed: [f64; 2],
+    /// How many eddies have passed the skirt, hood and scarf.
     eddies: f64,
+    hair: f64,
     flow: [Vec3; PARTS],
     /// How much of the air that meets the skier is wind and not their own speed, 0 to
     /// 1. A storm is rough, still air is not, however fast one skis through it.
@@ -208,8 +209,8 @@ impl Cloth {
             ring: Swing::still([Vec3::ZERO; POINTS]),
             scarf: Swing::still([Vec3::ZERO; SCARF]),
             hood: Swing::still([Vec3::ZERO; 2]),
-            passed: [0.; 2],
             eddies: 0.,
+            hair: 0.,
             flow: [Vec3::ZERO; PARTS],
             rough: 0.,
         }
@@ -399,7 +400,7 @@ impl Cloth {
                 self.flow = [wind - s.velocity.as_vec3(); PARTS];
                 self.rough = rough;
                 // From the time alone, so that a moment of a replay always looks the same.
-                self.passed = self.fabrics.map(|f| s.time * f64::from(f.flutter) * 0.5);
+                self.hair = s.time * f64::from(self.fabrics[1].flutter) * 0.5;
                 self.eddies = s.time * 9.;
                 for _ in 0..SETTLE {
                     self.swing(&now, &now, 1., 1., Vec3::ZERO, &floors);
@@ -409,10 +410,18 @@ impl Cloth {
         self.last = Some(now);
         let t = (s.time / STEP).fract() as f32;
         self.hang(skel, world, &body, s.com, t);
-        Blown {
-            limbs: limbs(skel, world),
-            ..self.blown(world[Bone::Pelvis.idx()].q.as_quat(), skel.scale as f32, t)
+        let mut blown = self.blown(
+            world[Bone::Pelvis.idx()].q.as_quat(),
+            skel.scale as f32,
+            t,
+            s.time,
+        );
+        blown.limbs = limbs(skel, world);
+        if !self.far {
+            blown.fill.z = bend(&blown.limbs[10..13]);
+            blown.fill.w = bend(&blown.limbs[13..16]);
         }
+        blown
     }
 
     /// One step of [`STEP`] at the share `t` of the way from one moment to the next,
@@ -425,11 +434,8 @@ impl Cloth {
         let pull = Vec3::NEG_Y * GRAVITY - jolt;
         let speed = flow.length();
         let way = flow / speed.max(0.1);
+        self.hair += f64::from(self.fabrics[1].flutter * speed / (speed + 9.) * H);
         self.eddies += f64::from(speed * H) / 1.1;
-        for (passed, fabric) in self.passed.iter_mut().zip(&self.fabrics) {
-            // As far as the eye can follow, however hard it blows.
-            *passed += f64::from(fabric.flutter * speed / (speed + 9.) * H);
-        }
         let [hips, neck] = [mix(a.body.hips, b.body.hips), mix(a.body.neck, b.body.neck)];
         let up = (neck - hips).normalize_or(Vec3::Y);
 
@@ -672,7 +678,7 @@ impl Cloth {
         world[Bone::Hood.idx()] = RigidTransform::new(place, q);
     }
 
-    fn blown(&self, hips: Quat, size: f32, t: f32) -> Blown {
+    fn blown(&self, hips: Quat, size: f32, t: f32, time: f64) -> Blown {
         if self.far {
             return Blown::default();
         }
@@ -687,19 +693,30 @@ impl Cloth {
         Blown {
             wind: self.flow.map(|v| (own * v).extend(0.)),
             skirt,
-            ripple: std::array::from_fn(|i| {
-                let f = self.fabrics[i];
-                // Beats run over the cloth at about 1.5 m/s.
-                let close = TAU * f.flutter / 1.5;
-                let depth = f.loose * (0.32 + 0.20 * self.rough) / f.weight.sqrt();
-                // The shader multiplies the phase by quarters.
-                let phase = (self.passed[i] % 4.) as f32 * TAU;
-                Vec4::new(depth, close, phase, f.loose * 0.40)
+            folds: [
+                Bone::Spine3,
+                Bone::UpperArmL,
+                Bone::UpperArmR,
+                Bone::ShankL,
+                Bone::ShankR,
+            ]
+            .map(|bone| {
+                let speed = self.flow[bone.idx()].length();
+                folds(
+                    bone,
+                    self.fabrics[usize::from(bone.idx() >= Bone::ThighL.idx())],
+                    time,
+                    speed,
+                    self.rough,
+                )
             }),
-            passed: {
-                let [jacket, trousers] = self.passed.map(|p| (p % 1024.) as f32);
-                Vec4::new(jacket, trousers, 0., 0.)
-            },
+            fill: Vec4::new(
+                self.fabrics[0].loose * 0.30,
+                self.fabrics[1].loose * 0.30,
+                0.,
+                0.,
+            ),
+            passed: Vec4::Y * (self.hair % 1024.) as f32,
             span: Vec4::new(top, hem, size, f32::from(u8::from(self.pack))),
             ..Default::default()
         }
@@ -709,6 +726,84 @@ impl Cloth {
 /// Whether the ends of a scarf hang loose.
 fn scarf(look: &Look) -> bool {
     Part::Scarf.styles()[usize::from(look.part(Part::Scarf).style)].name == "Long"
+}
+
+/// Little slack behind a straight knee, all of it by a right angle.
+fn bend(leg: &[Vec4]) -> f32 {
+    let thigh = (leg[1] - leg[0]).truncate().normalize_or_zero();
+    let shin = (leg[2] - leg[1]).truncate().normalize_or_zero();
+    smooth(1. - thigh.dot(shin))
+}
+
+/// Centre along the cloth, slant across it, inverse half-width and height in metres.
+/// A fold has one short life. A faster wind shortens that life and pulls it flatter.
+/// Only the age within it changes with speed, never the time of the whole run.
+fn folds(bone: Bone, fabric: Fabric, time: f64, speed: f32, rough: f32) -> [Vec4; 3] {
+    if speed < 0.5 {
+        return [Vec4::ZERO; 3];
+    }
+    let tight = smooth((speed - 6.) / 24.);
+    let depth = fabric.loose * (0.51 + 0.16 * rough) * (1. - 0.62 * tight) / fabric.weight.sqrt();
+    let (low, high) = match bone {
+        Bone::Spine3 => (1.08, 1.29),
+        Bone::ShankL | Bone::ShankR => (0.42, 0.59),
+        _ => (0.18, 0.32),
+    };
+    let mut shapes: [Vec4; 3] = std::array::from_fn(|i| {
+        let lane = bone.idx() as i32 * 3 + i as i32;
+        let beat =
+            time * f64::from(fabric.flutter) * [0.31, 0.417, 0.239][i] + f64::from(lane) * 0.618;
+        // The time between folds can stretch or shrink, independently even
+        // on the same leg. The slope of the offset stays below one.
+        let beat = beat + 0.72 * f64::from(eddy(beat * 0.36, lane + 801));
+        let random = |k| sample(beat.floor() as i64, lane * 5 + k);
+        let quick = i == 2;
+        let span = if quick {
+            0.15
+        } else {
+            0.36 + 0.085 * random(0)
+        };
+        let mut age =
+            (beat.fract() as f32 - 0.5 - (0.48 - span) * random(1)) / span * (1. + 0.65 * tight);
+        // Air fills a fold more slowly than the cloth snaps back.
+        if !quick {
+            age *= if age > 0. { 1.47 } else { 1.0 };
+        }
+        if age.abs() >= 1. {
+            return Vec4::ZERO;
+        }
+        let (crest, width, lift) = if quick {
+            // A shiver starts near the cuff or behind the joint.
+            let centre = if random(4) < 0. {
+                low - 0.08
+            } else {
+                high - 0.02
+            };
+            (centre + 0.047 * random(3) - age * 0.115, 0.069, 0.39)
+        } else {
+            let centre = if i == 0 { low } else { high };
+            (
+                centre + 0.126 * random(3) - age * 0.065 * random(0),
+                0.146 + 0.034 * random(2),
+                0.64 + 0.36 * random(4),
+            )
+        };
+        let envelope = 1. - age * age;
+        Vec4::new(
+            crest,
+            0.55 * random(1),
+            (1. + 0.25 * tight) / width,
+            depth * lift * envelope * envelope,
+        )
+    });
+    // Two crests can meet. There is still only so much slack in the cut.
+    let total = shapes[0].w + shapes[1].w + shapes[2].w;
+    if total > depth {
+        for shape in &mut shapes {
+            shape.w *= depth / total;
+        }
+    }
+    shapes
 }
 
 /// [`Blown::limbs`] of a pose.
@@ -785,15 +880,16 @@ fn within(link: Vec3, rest: Vec3, angle: f32) -> Vec3 {
 fn eddy(x: f64, lane: i32) -> f32 {
     let i = x.floor();
     let t = (x - i) as f32;
-    let at = |i: i64| {
-        let mut h = (i as u32)
-            .wrapping_mul(0x8da6_b343)
-            .wrapping_add((lane as u32).wrapping_mul(0xd816_3841));
-        h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
-        (h ^ (h >> 15)) as f32 / (u32::MAX / 2) as f32 - 1.
-    };
-    let (a, b) = (at(i as i64), at(i as i64 + 1));
+    let (a, b) = (sample(i as i64, lane), sample(i as i64 + 1, lane));
     a + (b - a) * smooth(t)
+}
+
+fn sample(i: i64, lane: i32) -> f32 {
+    let mut h = (i as u32)
+        .wrapping_mul(0x8da6_b343)
+        .wrapping_add((lane as u32).wrapping_mul(0xd816_3841));
+    h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+    (h ^ (h >> 15)) as f32 / (u32::MAX / 2) as f32 - 1.
 }
 
 #[cfg(test)]
@@ -850,6 +946,74 @@ mod tests {
             }
             last
         }
+    }
+
+    #[test]
+    fn folds_leave_quiet_moments_and_do_not_keep_time_together() {
+        let shell = FABRICS.trousers["Shell"];
+        let mut quiet = 0;
+        let mut alone = 0;
+        let mut most = 0_f32;
+        for i in 0..1440 {
+            let time = f64::from(i) / 120.;
+            let [left, right] = [Bone::ShankL, Bone::ShankR].map(|leg| {
+                folds(leg, shell, time, 10., 0.)
+                    .iter()
+                    .map(|f| f.w)
+                    .sum::<f32>()
+            });
+            quiet += i32::from(left == 0.);
+            alone += i32::from(left == 0. && right > 0.005);
+            most = most.max(left);
+        }
+        assert!(
+            quiet > 60 && alone > 15,
+            "{quiet} still, {alone} with the other moving"
+        );
+        assert!(most > 0.014 && most <= shell.loose * 0.51 + 1e-6, "{most}");
+    }
+
+    #[test]
+    fn a_faster_wind_tightens_and_shortens_a_fold() {
+        let shell = FABRICS.trousers["Shell"];
+        let mut shorter = 0;
+        for i in 0..720 {
+            let at = |speed| folds(Bone::ShankL, shell, f64::from(i) / 120., speed, 0.);
+            assert_eq!(at(0.), [Vec4::ZERO; 3]);
+            for (easy, taut) in at(10.).into_iter().zip(at(30.)) {
+                if taut.w > 0. {
+                    assert!(taut.z > easy.z && taut.w < easy.w);
+                } else if easy.w > 0. {
+                    shorter += 1;
+                }
+            }
+        }
+        assert!(shorter > 100);
+    }
+
+    #[test]
+    fn folds_repeat_after_a_seek_in_steady_air() {
+        let mut doll = Doll::new("Shell");
+        doll.s.velocity = DVec3::Z * 10.;
+        let before = doll.run(1., 1. / 64.);
+        assert_ne!(before.folds[3], before.folds[4]);
+        doll.step(0.5);
+        let again = doll.step(-0.5);
+        assert_eq!(before.folds, again.folds);
+    }
+
+    #[test]
+    fn flexing_the_knee_gives_slack() {
+        let leg = |angle: f32| {
+            [
+                Vec4::Y,
+                Vec4::ZERO,
+                Vec4::new(0., -angle.cos(), -angle.sin(), 0.),
+            ]
+        };
+        assert_eq!(bend(&leg(0.)), 0.);
+        assert!(bend(&leg(0.7)) < bend(&leg(1.2)));
+        assert_eq!(bend(&leg(TAU * 0.25)), 1.);
     }
 
     /// The shade on the clothes goes by where arms and legs are now. When it went by the
