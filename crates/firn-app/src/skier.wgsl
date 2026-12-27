@@ -191,7 +191,7 @@ fn topsheet(design: u32, at: vec2f, ends: vec2f) -> vec2f {
 
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
 // the standing skier, `w` the width of a pixel and `line` that of its edges, m.
-fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f) -> vec3f {
+fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f, real: f32) -> vec3f {
     let kind = u32(m.pattern + .5);
     let size = abs(m.span.z);
     let q = at / size;
@@ -266,8 +266,12 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
         c = mix(c, m.second, inside(lines.x, w));
         return mix(c, m.trim, inside(lines.y, w));
     }
-    let trim = select(edge.y, m.span.w - abs(edge.y), m.span.w >= 0.);
-    return mix(c, m.trim, inside(trim, line.y));
+    if m.span.w < 0. {
+        return mix(c, m.trim, inside(edge.y, line.y));
+    }
+    // Piping, which stays as wide as a pixel from afar, up to twice its width.
+    let half = clamp(.55 * line.y, m.span.w, 2. * m.span.w);
+    return mix(c, m.trim, inside(half - abs(edge.y), line.y) * real * step(1e-5, m.span.w));
 }
 
 // Height of the small folds and of the weave, m. Macro textile structure
@@ -366,7 +370,11 @@ struct Shade {
     // Never far from its width in the world: at a crown the coordinates run
     // together, and where two pieces meet they jump.
     let w = clamp(length(fwidth(t.cloth)) * .7, 1e-5, 2. * pixel);
-    let line = clamp(fwidth(t.edge), vec4f(1e-5), vec4f(1.5 * pixel));
+    let step_ = fwidth(t.edge);
+    let line = clamp(step_, vec4f(1e-5), vec4f(1.5 * pixel));
+    // Metres to a line grow by one for each metre. Where they grow by far more, two panels
+    // meet that know of different lines, and there is none.
+    let real = select(vec4f(1.), smoothstep(vec4f(4.), vec4f(2.5), step_ / max(pixel, 1e-6)), weave < SKIN);
     let flat_n = normalize(t.n);
     var n = flat_n;
     let open = saturate(t.state.x);
@@ -402,18 +410,18 @@ struct Shade {
     if weave == SKIN {
         dye = visage(m, t.cloth, t.edge, t.bind.z, w, line.xy);
     } else {
-        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
+        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)), real.y);
     }
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
     if m.seam > 0. {
         // A dark join with a row of stitches beside it. The new people tell the
         // sides apart, and have the row on one of them.
-        let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.);
+        let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.) * real.z;
         dye *= 1. - .62 * join;
         if weave == SHELL || weave == NYLON || weave == LEATHER {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
-            let row = step(0., t.edge.z);
+            let row = step(0., t.edge.z) * real.z;
             let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
             dye = mix(dye, dye * .62 + .12, stitch);
         }

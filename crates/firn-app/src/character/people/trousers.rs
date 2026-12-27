@@ -58,6 +58,8 @@ struct Cut {
     piping: f32,
     /// Metres into the second colour, and from a line in the third.
     panels: fn(&Place) -> (f32, f32),
+    /// The knee is a panel of its own.
+    knee: bool,
 }
 
 /// A place on a leg, for its panels.
@@ -79,6 +81,13 @@ impl Place {
     fn scuff(&self, high: f32) -> f32 {
         (mix(0.255, high, step(1.5, 0.3, self.inner)) - self.y).min(self.up - 0.016)
     }
+
+    /// Metres into the panel over the knee. Both its edges are bowed and run into the seams
+    /// at the sides of the leg.
+    fn knee(&self) -> f32 {
+        let f = self.front * self.front;
+        (0.645 - 3.6 * f - self.y).min(self.y - 0.462 - 4.4 * f)
+    }
 }
 
 const SHELL: Cut = Cut {
@@ -86,12 +95,10 @@ const SHELL: Cut = Cut {
     folds: 1.,
     long: 0.,
     cargo: false,
-    piping: 0.,
-    // The knee and the lower end are of a tougher cloth.
-    panels: |s| {
-        let knee = Vec2::new(s.front, (s.y - 0.575) * 0.62).length();
-        ((0.075 - knee).max(s.scuff(0.300)), 0.2)
-    },
+    piping: 0.0030,
+    // The lower end is of a tougher cloth, and a line runs down the outside.
+    panels: |s| (s.scuff(0.300), s.outer),
+    knee: true,
 };
 
 const BAGGY: Cut = Cut {
@@ -101,6 +108,7 @@ const BAGGY: Cut = Cut {
     cargo: true,
     piping: 0.,
     panels: |s| (s.scuff(0.290), 0.2),
+    knee: true,
 };
 
 const SLIM: Cut = Cut {
@@ -114,6 +122,7 @@ const SLIM: Cut = Cut {
         let into = 0.030 - s.outer.abs();
         (into, into + 0.009)
     },
+    knee: false,
 };
 
 const BIBS: Cut = Cut {
@@ -124,6 +133,7 @@ const BIBS: Cut = Cut {
     piping: 0.0028,
     // Two lines, with the zip between them.
     panels: |s| (s.scuff(0.305), 0.034 - s.outer.abs()),
+    knee: false,
 };
 
 const CUTS: [&Cut; 4] = [&SHELL, &BAGGY, &SLIM, &BIBS];
@@ -381,7 +391,7 @@ impl Trousers {
             // A pocket under a flap.
             patch([24., 66.], 0.792, 0.026, 0.0045, 0.018);
             // A zip at the outside of the thigh lets air in.
-            let vent = path(&[at(96., 0.775), at(94., 0.72), at(93., 0.665)], 7);
+            let vent = path(&[at(110., 0.775), at(109., 0.72), at(108., 0.665)], 7);
             out.band(
                 &away,
                 &vent,
@@ -420,8 +430,11 @@ impl Trousers {
                 step(BIB_FROM, 1.08, p.y),
             );
             (c.second, c.trim) = (-0.2, 0.034 - side.abs());
-            // Two halves, and bound along the top.
-            c.seam = seams(&[-self.beyond(p) - 0.014, p.x]);
+            // Two halves, and bound along the top. The seam between them ends below that:
+            // where two cross, the triangles there show neither.
+            let under = -self.beyond(p) - 0.014;
+            let middle = p.x.abs().max(0.03 - under) * p.x.signum();
+            c.seam = seams(&[under, middle]);
             c.loose = 0.35;
             return c;
         }
@@ -443,16 +456,18 @@ impl Trousers {
         }
         c.snow = 0.8;
         let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
-        (c.second, c.trim) = (self.cut.panels)(&Place {
+        let place = Place {
             y: p.y,
             up: p.y - self.hem(p),
             front: round(0.05),
             outer: round(FRAC_PI_2),
             inner: between(s.angle, -FRAC_PI_2).abs(),
-        });
+        };
+        (c.second, c.trim) = (self.cut.panels)(&place);
         // A seam runs down the middle of the seat as far as the fork, and round the panels.
         let middle = p.x.abs().max(1.5 * (0.795 - p.y)) * p.x.signum();
-        c.seam = seams(&[-c.second, middle]);
+        let knee = if self.cut.knee { place.knee() } else { -0.2 };
+        c.seam = seams(&[-c.second, middle, -knee]);
         c.loose = 0.5 + 0.3 * step(0.40, 0.25, p.y);
         c
     }
@@ -519,10 +534,10 @@ fn seat(form: &Form, cut: &Cut) -> Tube {
 /// further down like an upturned V.
 #[rustfmt::skip]
 const LEG: [(f32, [f32; 4]); 12] = [
-    (0.14, [0.093, 0.090, 0.121, 0.116]),
-    (0.19, [0.092, 0.089, 0.112, 0.115]),
-    (0.24, [0.091, 0.087, 0.104, 0.112]),
-    (0.31, [0.089, 0.084, 0.097, 0.109]),
+    (0.14, [0.102, 0.097, 0.127, 0.123]),
+    (0.19, [0.099, 0.095, 0.118, 0.121]),
+    (0.24, [0.095, 0.091, 0.109, 0.117]),
+    (0.31, [0.090, 0.086, 0.099, 0.111]),
     (0.42, [0.086, 0.081, 0.090, 0.108]),
     (0.52, [0.081, 0.083, 0.093, 0.099]),
     (0.60, [0.082, 0.094, 0.104, 0.091]),
@@ -669,19 +684,22 @@ fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
             (0.011, 0.012),
         );
     }
-    // It stacks over the boot in a few broken rings that lean against each other.
-    for k in 0..5u32 {
-        let deg = 100. + 144. * k as f32 + 20. * j(k + 92);
-        let y = 0.352 - 0.036 * k as f32;
+    // It stacks over the boot in three soft folds: over the instep, behind over the
+    // calf and once more on the inside. Many small ones make the outline of the leg a saw.
+    for (k, (deg, y)) in [(-62., 0.318), (112., 0.352), (205., 0.268)]
+        .into_iter()
+        .enumerate()
+    {
+        let k = k as u32;
         press(
-            (deg, y + 0.012 * j(k + 101)),
+            (deg + 14. * j(k + 92), y + 0.010 * j(k + 101)),
             (
-                deg + 175. + 25. * j(k + 110),
-                y - 0.004 + 0.014 * j(k + 119),
+                deg + 135. + 20. * j(k + 110),
+                y - 0.016 + 0.012 * j(k + 119),
             ),
-            0.016 * j(k + 128),
-            (0.017, 0.021),
-            (0.015, 0.014),
+            0.014 * j(k + 128),
+            (0.028, 0.036),
+            (0.011, 0.010),
         );
     }
     tube

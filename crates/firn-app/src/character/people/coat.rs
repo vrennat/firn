@@ -4,7 +4,7 @@
 
 use super::body::{Form, Hold, SIDES};
 use super::field::{Fold, Spot, Tube, between, blend, bump, hash, limb, mix, noise, step};
-use super::material::{Material, RUBBER, Slot, Weave, shade};
+use super::material::{Material, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, face, gloves, pack, trousers};
@@ -129,15 +129,16 @@ const SHELL: Cut = Cut {
     vest: false,
     weave: Weave::Shell,
     gloss: 0.09,
-    piping: 0.,
+    piping: 0.0032,
     panels: |s| {
-        // A panel over the shoulders and the top of the arms, longer outside.
+        // A panel over the shoulders and the top of the arms, longer outside, with a line
+        // under its seam.
         let up = if s.sleeve > 0. {
             0.112 + 0.036 * s.at.angle.sin() - s.at.along
         } else {
             s.p.y - yoke(s.p)
         };
-        (up, 0.2)
+        (up, up + 0.006)
     },
 };
 
@@ -231,7 +232,7 @@ const RACER: Cut = Cut {
     hips: [0.202, 0.130, 0.174],
     waist: 0.07,
     cord: [0.008, 0.034],
-    folds: 0.7,
+    folds: 0.85,
     quilt: None,
     hood: false,
     collar: 1.618,
@@ -242,17 +243,34 @@ const RACER: Cut = Cut {
     vest: false,
     weave: Weave::Shell,
     gloss: 0.16,
-    piping: 0.0045,
-    // Dark sides up to the armpit, and a stripe down the outside of the arm. Each has
-    // one line all along its edge.
+    piping: 0.0050,
+    // Dark sides that run together over the shoulder blades and leave a tall arch free on
+    // the back, and a stripe down the outside of the arm. Each has one line all along its
+    // edge.
     panels: |s| {
         let into = if s.sleeve > 0. {
             0.019 - between(s.at.angle, FRAC_PI_2).abs() * s.girth
         } else {
-            let side = FRAC_PI_2 * s.p.x.signum();
+            let from_spine = between(s.at.angle, PI).abs() * s.girth;
             let wide = mix(0.082, 0.050, step(1.02, 1.30, s.p.y));
-            let flank = wide - between(s.at.angle, side).abs() * s.girth;
-            blend(flank, 1.385 - s.p.y, 0.05)
+            // In front they end in the armpit, higher up at the seam of the shoulder.
+            let ahead = FRAC_PI_2 * s.girth + wide * step(1.42, 1.35, s.p.y);
+            let line = [
+                (0.92, 0.135),
+                (1.06, 0.118),
+                (1.24, 0.104),
+                (1.34, 0.082),
+                (1.40, 0.046),
+                (1.43, 0.),
+            ];
+            let arch = from_spine - super::field::curve(&line, s.p.y);
+            // Its top is level.
+            let arch = if s.p.y > 1.34 {
+                blend(-arch, 1.425 - s.p.y, 0.05) * -1.
+            } else {
+                arch
+            };
+            blend(arch, ahead - from_spine, 0.02)
         };
         (into, into + 0.010)
     },
@@ -305,18 +323,25 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let cloth = Material::of(choice, cut.weave).cloth();
     let cloth = cloth.folds(folds).gloss(cut.gloss).piping(cut.piping);
     let cloth = cloth.fit(form.up(cut.hem[0]), form.up(1.625));
-    let dark = shade(choice.dyes[2].linear(), 0.35);
+    // The zip has the third colour, or a dark shade of it where it would not be seen.
+    let [main, second, third] = choice.dyes.map(|d| d.linear());
+    let apart = (0..3).map(|i| (main[i] - third[i]).abs()).sum::<f32>();
+    let whole = (0..3).map(|i| main[i] + third[i]).sum::<f32>();
+    let zip = shade(third, mix(0.35, 0.9, step(0.10, 0.35, apart / whole)));
     let lining = if cut.vest {
         // A knitted sweater, whose sleeves show.
-        Material::plain(shade(choice.dyes[1].linear(), 0.9), Weave::Knit).cloth()
+        Material::plain(shade(second, 0.9), Weave::Knit).cloth()
     } else {
-        Material::plain(shade(RUBBER, 1.3), Weave::Shell).folds(0.)
+        // Of the second colour. Little light gets in there.
+        Material::plain(shade(second, 0.75), Weave::Shell)
+            .cloth()
+            .folds(0.)
     };
     vec![
         (Slot::Jacket, cloth),
         (Slot::Hood, cloth),
         (Slot::Lining, lining),
-        (Slot::Zip, Material::plain(dark, Weave::Smooth).gloss(0.2)),
+        (Slot::Zip, Material::plain(zip, Weave::Smooth).gloss(0.2)),
     ]
 }
 
@@ -702,7 +727,6 @@ impl Coat {
                     if lining {
                         c.slot = Slot::Lining;
                         c.open = 0.4;
-                        (c.second, c.trim) = (-0.2, -0.2);
                     }
                     c.seam = 0.2;
                     c.loose = 0.1;
@@ -820,7 +844,7 @@ impl Coat {
                     None if cut.yoke => yoke(p) - p.y,
                     None => second,
                 };
-                c.seam = seams(&[hem, neck, own]);
+                c.seam = seams(&[hem, neck, own, armhole]);
                 c.loose = 0.35 + 0.65 * step(1.02, 0.90, p.y);
                 if cut.quilt.is_some() {
                     c.loose *= 0.4;
@@ -906,6 +930,8 @@ impl Coat {
                     let mut c = on(p, n, Slot::Jacket);
                     c.cloth = Vec2::new(at.x + 0.9, at.y);
                     c.seam = at.x + 0.010;
+                    // A line in the third colour along its free edge.
+                    c.trim = at.x - 0.0105;
                     c
                 },
             );
