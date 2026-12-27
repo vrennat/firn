@@ -492,9 +492,10 @@ mod tests {
             t.create_view(&Default::default())
         };
         let mut timer = Timer::new(&g.device).unwrap();
-        // Frames until it tells something new, each with these passes.
+        // Until it tells something new, frames with these passes. Returns the seconds.
         let play = |timer: &mut Timer, passes: &[u32]| {
-            for n in 0..400 {
+            let start = std::time::Instant::now();
+            for _ in 0..400 {
                 let mut enc = g.device.create_command_encoder(&Default::default());
                 for &slot in passes {
                     // Wipes and nothing else.
@@ -511,13 +512,13 @@ mod tests {
                 g.queue.submit([enc.finish()]);
                 timer.finish(&g);
                 if timer.take_span_ms().is_some() {
-                    return n;
+                    return start.elapsed().as_secs_f64();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(4));
             }
             panic!("it stays silent");
         };
-        let usual = play(&mut timer, &[3, LAST as u32]);
+        play(&mut timer, &[3, LAST as u32]);
         // A frame with nothing to time, first or second of the two.
         for _ in 0..2 {
             timer.finish(&g);
@@ -525,8 +526,8 @@ mod tests {
         }
         // A readback that never comes back.
         (timer.frame, timer.told.lock().unwrap().reading) = (READING, true);
-        let frames = play(&mut timer, &[3, LAST as u32]);
-        assert!(frames > 60 && frames > usual, "{usual} {frames}");
+        let took = play(&mut timer, &[3, LAST as u32]);
+        assert!(took > 0.6 * SILENT[0], "it was not lost: {took}");
         // Word of the second frame before the first, which never comes.
         (timer.frame, timer.done[1]) = (2, Arc::new(AtomicU32::new(8)));
         timer.done[0] = Default::default();
