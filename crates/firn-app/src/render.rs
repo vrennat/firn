@@ -1014,7 +1014,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
-            !self.cfg.low && self.cfg.effects > 0.,
+            self.cfg.shaded(),
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {

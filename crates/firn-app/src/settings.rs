@@ -82,6 +82,12 @@ fn whole() -> f32 {
     1.0
 }
 
+impl Settings {
+    /// Whether there are shade in hollows and shafts of light.
+    pub fn shaded(&self) -> bool {
+        !self.low && self.effects > 0.
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
         let mut cfg: Self = ron::from_str(include_str!("../../../data/render.ron")).unwrap();
