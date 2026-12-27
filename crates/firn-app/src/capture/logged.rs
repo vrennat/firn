@@ -4,7 +4,8 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `AT` | One or more moments, s, with commas between them |
-//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him, and `head:0,-2,0.5` looking at the head |
+//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him, and `head:0,-2,0.5` looking at the head. `back:1.5,2,4` looks at the tracks: at where he was 1.5 s before, from 2 m to the right of it and 4 m up |
+//! | `PIN` | The pin the run began with, `x,z` and the heading `x,z`, as in `settings.ron`. The log does not tell, and a restart goes there |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
 //! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
@@ -16,7 +17,7 @@
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
 use firn_sim::{
-    sim::TICK,
+    sim::{Spawn, TICK},
     snapshot::{SkierMode, Snapshot},
     snow::CELL,
 };
@@ -42,6 +43,9 @@ enum Eye {
     Beside([f64; 3]),
     /// The same from the head.
     Head([f64; 3]),
+    /// Seconds back along the way he came, then to the right of it and up, m. And
+    /// where he was in each frame so far.
+    Back([f64; 3], Vec<DVec3>),
     Game(Box<Camera>),
 }
 
@@ -53,6 +57,7 @@ impl Eye {
             return Ok(match kind {
                 "beside" => Self::Beside(at),
                 "head" => Self::Head(at),
+                "back" => Self::Back(at, vec![]),
                 _ => Self::Fixed(at),
             });
         }
@@ -76,6 +81,20 @@ impl Eye {
                     eye: s.com + offset,
                     direction: (DVec3::Y * -0.25 - offset).normalize(),
                     fov: 27.,
+                    roll: 0.,
+                    ..Default::default()
+                }
+            }
+            Self::Back([back, right, up], path) => {
+                path.push((s.skis[0].pose.p + s.skis[1].pose.p) * 0.5);
+                let i = path.len().saturating_sub(1 + (*back / dt) as usize);
+                let way = path[path.len().min(i + 2) - 1] - path[i.saturating_sub(1)];
+                let way = way.with_y(0.).normalize_or(DVec3::Z);
+                let offset = way.cross(DVec3::Y) * *right + DVec3::Y * *up;
+                crate::camera::View {
+                    eye: path[i] + offset,
+                    direction: -offset.normalize(),
+                    fov: 50.,
                     roll: 0.,
                     ..Default::default()
                 }
@@ -162,6 +181,20 @@ pub(super) fn run(
         run.header.setup.sky = weather.ok_or("no such weather")?.sky;
     }
     let mut ride = run.ride(&super::gains(&run))?;
+    if let Some(pin) = set("PIN") {
+        let pin: Vec<f64> = pin.split(',').filter_map(|v| v.parse().ok()).collect();
+        let [x, z, east, south] = pin[..] else {
+            return Err("PIN is x,z,x,z".into());
+        };
+        let heading = DVec3::new(east, 0., south);
+        let pin = Spawn {
+            x,
+            z,
+            heading,
+            speed: 0.,
+        };
+        ride.sim_mut().ok_or("no run")?.set_pin(Some(pin));
+    }
     let tape = run.tape();
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
