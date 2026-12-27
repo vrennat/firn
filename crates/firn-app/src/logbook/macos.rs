@@ -226,6 +226,11 @@ fn read_main_display_deci_hz() -> u32 {
     }
 }
 
+/// Whether the player, or an empty battery, turned on the Low Power Mode.
+pub fn saves_power() -> bool {
+    NSProcessInfo::processInfo().isLowPowerModeEnabled()
+}
+
 fn sample() -> [(&'static str, String); 7] {
     autoreleasepool(|_| {
         let (level, mute, kind) = read_audio_output();
@@ -251,7 +256,7 @@ fn sample() -> [(&'static str, String); 7] {
             ),
             ("audio_out", kind.into()),
             ("thermal", thermal.into()),
-            ("low_power", info.isLowPowerModeEnabled().to_string()),
+            ("low_power", saves_power().to_string()),
             ("power", read_power_source().into()),
             (
                 "main_hz",
