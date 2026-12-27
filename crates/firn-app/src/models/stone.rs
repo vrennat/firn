@@ -38,7 +38,7 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
     };
     // All its blocks come from one bed and dip the same way.
     let (dip, roll) = (k.range(-0.3, 0.3), k.range(-0.2, 0.2));
-    let subdiv: usize = if lod == 0 { 2 } else { 1 };
+    let subdiv: usize = [2, 1, 0][lod];
     let blocks = [
         (0., 0., 0.58, 0.52, 0.44),
         (-0.52, 0.06, 0.32, 0.38, 0.32),
@@ -54,16 +54,13 @@ pub fn crag(k: &mut Kit, black: bool, lod: usize) {
         let grow = k.range(0.85, 1.12);
         let turn = pose(k.range(-0.5, 0.5), dip, roll);
         let mid = v(x + k.range(-0.05, 0.05), h * 0.78 * grow, z);
-        let s = if idx < 2 {
-            subdiv
-        } else {
-            subdiv.saturating_sub(1).max(1)
-        };
+        let s = if idx < 2 { subdiv } else { subdiv.min(1) };
         k.rooted_rock(mid, v(w, h * grow, d), turn, s, 0.18, &paint, snow, false);
     }
 }
 /// A split fin, with broken shoulders and scree at its foot.
-pub fn fin(k: &mut Kit, shape: usize) {
+pub fn fin(k: &mut Kit, shape: usize, lod: usize) {
+    let subdiv = 1 - lod;
     let dip = k.range(0.16, 0.34) * if k.range(0., 1.) < 0.5 { -1. } else { 1. };
     for (x, z, width, height) in [
         (-0.58, 0.03, 0.26, 0.21),
@@ -81,7 +78,7 @@ pub fn fin(k: &mut Kit, shape: usize) {
         );
         let mid = v(x, tall * 0.8, z);
         let split = k.range(0.45, 0.83);
-        k.rooted_rock(mid, half, turn, 1, split, &stone, SNOW, false);
+        k.rooted_rock(mid, half, turn, subdiv, split, &stone, SNOW, false);
     }
     for (at, half) in firn_world::scenery::scree(shape) {
         let turn = pose(k.range(-0.65, 0.65), dip * 0.6, k.range(-0.26, 0.26));
@@ -89,7 +86,7 @@ pub fn fin(k: &mut Kit, shape: usize) {
             at.as_vec3(),
             half.as_vec3(),
             turn,
-            1,
+            subdiv,
             0.28,
             &stone,
             SNOW,

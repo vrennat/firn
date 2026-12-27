@@ -103,6 +103,28 @@ fn icosahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
     (verts, tris)
 }
 
+fn octahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    let verts = vec![
+        Vec3::X,
+        Vec3::Y,
+        Vec3::Z,
+        Vec3::NEG_X,
+        Vec3::NEG_Y,
+        Vec3::NEG_Z,
+    ];
+    let tris = vec![
+        [1, 2, 0],
+        [1, 0, 5],
+        [1, 5, 3],
+        [1, 3, 2],
+        [4, 0, 2],
+        [4, 5, 0],
+        [4, 3, 5],
+        [4, 2, 3],
+    ];
+    (verts, tris)
+}
+
 fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let (mut verts, mut tris) = icosahedron();
     for _ in 0..subdiv {
@@ -134,15 +156,15 @@ fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
 pub struct Kit {
     pub mesh: PropMesh,
     pub rng: Pcg32,
-    /// Seen from afar: blobs with a quarter of the triangles.
-    pub coarse: bool,
+    /// Triangles of a blob: 80, or 20 or 8 for what is seen from afar.
+    pub blob: usize,
 }
 impl Kit {
     pub fn new(seed: u64) -> Self {
         Self {
             mesh: PropMesh::default(),
             rng: Pcg32::new(seed, 457),
-            coarse: false,
+            blob: 80,
         }
     }
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
@@ -395,7 +417,11 @@ impl Kit {
     /// Smooth organic snow pillow or foliage cushion (subdivided sphere with soft lumpy
     /// contour and smooth vertex normals — no sharp low-poly origami facets).
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
-        let (unit_verts, tris) = subdivided_sphere(usize::from(!self.coarse));
+        let (unit_verts, tris) = match self.blob {
+            8 => octahedron(),
+            20 => icosahedron(),
+            _ => subdivided_sphere(1),
+        };
         let p1 = self.range(0.0, std::f32::consts::TAU);
         let p2 = self.range(0.0, std::f32::consts::TAU);
         let mut pts = Vec::with_capacity(unit_verts.len());
