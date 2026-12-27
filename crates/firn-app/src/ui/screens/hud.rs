@@ -1,6 +1,7 @@
 use super::*;
 use crate::ui::prompts::paint_badge;
 use firn_sim::grind::{Exit, Mode as RailMode};
+use glam::DVec2;
 
 pub(super) fn draw_skiing(
     ctx: &egui::Context,
@@ -56,10 +57,20 @@ pub(super) fn draw_skiing(
         let snap = &session.last_snapshot;
         let (speed, speed_unit) = session.settings.units.speed(snap.velocity.length());
         let surf = session.ride.hill.surface(snap.com.x, snap.com.z);
-        let slope_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees().round() as i32;
+        let ahead = if snap.velocity.length() > 1. {
+            snap.velocity
+        } else {
+            snap.pelvis.forward()
+        };
+        // Bumps and quick turns would make the number flicker.
+        let pitch = ctx.animate_value_with_time(
+            egui::Id::unique("hud_pitch"),
+            pitch(DVec2::new(surf.dhdx, surf.dhdz), ahead) as f32,
+            0.2,
+        );
         let wind = session.ride.air().at(snap.com, snap.time);
         let wind_speed = wind.x.hypot(wind.z);
-        let show_wind = wind_speed >= 0.5 || session.active_weather().falling_snow > 0.05;
+        let show_wind = wind_speed >= 0.5 || session.ride.weather(snap.time).snow > 0.05;
 
         let hud_w = 216.0 * scale;
         let top_h = if show_wind { 22.0 * scale } else { 0.0 };
@@ -186,7 +197,7 @@ pub(super) fn draw_skiing(
         fg.text(
             pos2(div_x + 16.0 * scale, body_top + 28.0 * scale),
             Align2::LEFT_CENTER,
-            format!("{slope_deg}°"),
+            signed(pitch.to_degrees()),
             FontId::monospace(26.0 * scale),
             theme.accent_warm(),
         );
@@ -196,6 +207,20 @@ pub(super) fn draw_skiing(
             "SLOPE",
             FontId::proportional(10.5 * scale),
             theme.text_muted(),
+        );
+        // The ground from the side, on the way to the right.
+        let (mid, half) = (
+            pos2(rect.right() - 26.0 * scale, rect.bottom() - 13.0 * scale),
+            10.0 * scale,
+        );
+        let lean = vec2(pitch.cos(), -pitch.sin()) * half;
+        fg.line_segment(
+            [mid - vec2(half, 0.0), mid + vec2(half, 0.0)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 110)),
+        );
+        fg.line_segment(
+            [mid - lean, mid + lean],
+            Stroke::new(2.0 * scale, theme.accent_warm()),
         );
     }
 
@@ -443,9 +468,6 @@ pub(super) fn draw_skiing(
                     if slant_tab(ui, theme, "WATCH REPLAY", false, scale).clicked() {
                         cmd = UiCommand::EnterReplay;
                     }
-                    if slant_tab(ui, theme, "LOOK BACK", false, scale).clicked() {
-                        cmd = UiCommand::EnterLookBack;
-                    }
                 });
             });
     }
@@ -475,7 +497,6 @@ pub(super) fn draw_skiing(
                 (PromptGlyph::Confirm, "Get Up"),
                 (PromptGlyph::TapRestart, "Restart Now"),
                 (PromptGlyph::ActionY, "Watch Replay"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,
@@ -489,7 +510,6 @@ pub(super) fn draw_skiing(
             session.pad_style(),
             &[
                 (PromptGlyph::HoldRestart, "Again from the Top"),
-                (PromptGlyph::LookBack, "Look Back"),
                 (PromptGlyph::Pause, "Pause"),
             ],
             scale,
@@ -601,4 +621,30 @@ fn draw_note(
     let after = start + vec2(name.size().x + gap, 0.0);
     fg.galley(start - vec2(0.0, 0.5 * name.size().y), name, Color32::WHITE);
     fg.galley(after - vec2(0.0, 0.5 * word.size().y), word, Color32::WHITE);
+}
+
+/// How steep the ground is on the way `ahead`, rad. Below zero it goes down.
+fn pitch(grade: DVec2, ahead: DVec3) -> f64 {
+    let way = DVec2::new(ahead.x, ahead.z).normalize_or_zero();
+    grade.dot(way).atan()
+}
+
+/// Whole degrees with a sign, and none on the flat.
+fn signed(degrees: f32) -> String {
+    match degrees.round() as i32 {
+        0 => "0°".into(),
+        d if d < 0 => format!("−{}°", -d),
+        d => format!("+{d}°"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn slope_has_the_sign_of_the_way_ahead() {
+    let falls_to_z = DVec2::new(0., -1.);
+    let shown = |ahead| signed(pitch(falls_to_z, ahead).to_degrees() as f32);
+    assert_eq!(
+        [DVec3::Z, -DVec3::Z, DVec3::X].map(shown),
+        ["−45°", "+45°", "0°"]
+    );
 }

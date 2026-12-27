@@ -125,11 +125,6 @@ impl ReplayPlayer {
         &self.clip
     }
 
-    #[cfg(test)]
-    pub fn plan(&self) -> &ShotPlan {
-        &self.plan
-    }
-
     pub fn replay_time(&self) -> f64 {
         self.replay_time
     }

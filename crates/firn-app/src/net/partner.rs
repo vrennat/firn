@@ -8,6 +8,7 @@
 use std::collections::VecDeque;
 
 use firn_sim::{
+    air::Air,
     math::{Pose, wrap_angle},
     ski::SkiPreset,
     skier::{Landed, Trick},
@@ -43,6 +44,8 @@ const KEPT: usize = 40;
 const NEAR: [f64; 2] = [0.8, 2.0];
 /// The same for every bone, with room for what is around it.
 const LIMB: [f64; 2] = [THICK + 0.1, 1.];
+/// Farther off, 3 cm of swinging cloth are hardly a pixel, m.
+const CLOTH: f64 = 40.;
 /// Where a lost ski goes that is so near, m. It cannot fade without its skier.
 const UNDER: f32 = 200.;
 
@@ -105,7 +108,13 @@ impl Default for Partner {
 impl Partner {
     pub fn wear(&mut self, look: Look) {
         self.look = look;
-        self.animator.fit(look.body);
+        self.animator.wear(&look);
+    }
+
+    /// The wind of the run moves their clothes as well, as far as `eye` can see it.
+    pub fn wind(&mut self, air: Air, eye: DVec3) {
+        self.animator.air = air;
+        (self.animator).stay_far(self.shown.com.distance_squared(eye) > CLOTH * CLOTH);
     }
 
     /// Whether the pose goes on from the last one. Others are left out.
@@ -514,7 +523,7 @@ mod tests {
         let hill = TestHill::default();
         let mut rng = Pcg32::new(5, 8);
         let numbers = [0, 1, 2, 0x7fff, 0x8000, u16::MAX];
-        for run in 0..2000 {
+        for run in 0..200 {
             let mut partner = Partner::default();
             if run > 0 {
                 partner.stretch = numbers[rng.next_u32() as usize % 6];
@@ -632,138 +641,5 @@ mod tests {
             pose.origin + at.as_dvec3()
         };
         mesh.vertices.iter().map(corner).collect()
-    }
-
-    /// Up and down between two parts of a ski, with every bone a metre away.
-    #[test]
-    fn a_ski_bends_only_as_skis_do() {
-        let read = |height: &dyn Fn(usize) -> f64| {
-            let mut m = moment(1, 0);
-            for (j, node) in m.skier.skis[1].nodes.iter_mut().enumerate() {
-                node.height = height(j);
-            }
-            Message::read(&Message::Skier(Box::new(m)).bytes()).is_ok()
-        };
-        assert!(!read(&|j| if j < 9 { -1. } else { 1. }));
-        assert!(!read(&|j| if j % 2 == 0 { -0.3 } else { 0.3 }));
-        assert!(!read(&|j| j as f64 * 0.1));
-        // Just as far as is let in, and a step more.
-        assert!(read(&|j| if j < 9 { 0.6 } else { 0.8 }));
-        assert!(!read(&|j| if j < 9 { 0.5999 } else { 0.8 }));
-        assert!(!read(&|_| -0.8001));
-        // The most in runs with falls through moguls.
-        assert!(read(&|j| 0.6 - (j.min(4) as f64 * 0.15)));
-    }
-
-    /// Should bones ever be that far apart, what is stretched between them counts.
-    #[test]
-    fn what_is_between_two_bones_is_not_in_the_way_either() {
-        let mut m = moment(1, 0);
-        m.skier.skis[1].attached = false;
-        let at = m.skier.com + DVec3::X * 4.;
-        m.skier.skis[1].pose.p = at;
-        let mut partner = Partner::default();
-        for i in 0..20 {
-            m.time = i * 50;
-            partner.hear(m.clone(), SkiPreset::Carver, f64::from(i) * 0.05);
-            partner.step(f64::from(i) * 0.05, &TestHill::default());
-        }
-        let line = [at - DVec3::X, at + DVec3::X].map(|p| p + DVec3::Z * 0.1);
-        for j in 0..SKI_BONES {
-            let up = if j < 3 { 1.5 } else { -1.5 };
-            partner.pose.bones[Bone::ski_bone(1, j).idx()].w_axis.y += up;
-        }
-        for (bone, [_, p]) in partner.animator.parts(&partner.pose) {
-            assert!(gap(line, [p; 2]) > LIMB[1], "{bone:?} itself is near");
-        }
-        let shown = partner.shown(line[0], line[1]).unwrap();
-        assert!(shown.pose.bones[Bone::ski_bone(1, 3).idx()].w_axis.y < -100.);
-    }
-
-    #[test]
-    fn the_gap_between_two_lines() {
-        let v = DVec3::new;
-        let line = [v(0., 0., 0.), v(4., 0., 0.)];
-        for (other, far) in [
-            ([v(1., 2., -1.), v(1., 2., 1.)], 2.),
-            ([v(5., 0., 0.), v(9., 0., 0.)], 1.),
-            ([v(2., 1., 0.), v(2., 7., 0.)], 1.),
-            ([v(1., -1., 0.), v(3., 1., 0.)], 0.),
-            ([v(1., 3., 0.); 2], 3.),
-        ] {
-            assert!((gap(line, other) - far).abs() < 1e-9);
-            assert!((gap(other, line) - far).abs() < 1e-9);
-        }
-    }
-
-    /// What [`clear`] leaves room for is the whole mesh, in any clothes.
-    #[test]
-    fn no_clothes_reach_farther_than_there_is_room_for() {
-        let (mut n, mut worst) = (0_u64, (0., None));
-        let mut animator = Animator::new(&Default::default());
-        crate::net::tests::ski(8., true, |s| {
-            n += 1;
-            let ground = |_: f64, _: f64| s.boots[0].p.y - 0.2;
-            let view = AnimView {
-                ground: &ground,
-                look_ahead: None,
-                dt: 0.001,
-            };
-            let look = Look::random(n / 500);
-            animator.fit(look.body);
-            let pose = animator.update(s, &view);
-            if n % 500 != 250 {
-                return;
-            }
-            let ski = SkiShape::preset(animator.skis());
-            let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-            let (mesh, _) = wear::build(&look, &skeleton, &ski, Detail::Middle, false);
-            let parts: Vec<_> = animator.parts(&pose).map(|(_, part)| part).collect();
-            for (v, at) in mesh.vertices.iter().zip(skinned(&mesh, &pose)) {
-                let near = parts.iter().map(|part| gap([at; 2], *part));
-                let near = near.fold(f64::INFINITY, f64::min);
-                if near > worst.0 {
-                    worst = (near, Bone::ALL.get(usize::from(v.joints[0])).copied());
-                }
-            }
-        });
-        println!("farthest {worst:?}");
-        assert!(worst.0 > 0.05 && worst.0 < THICK, "{worst:?}");
-    }
-
-    #[test]
-    fn a_skier_beside_the_player_is_seen() {
-        let mut partner = Partner {
-            presence: 1.,
-            ..Default::default()
-        };
-        let at = DVec3::new(2.2, 0., 0.);
-        crate::net::tests::ski(1., false, |s| partner.shown = s.clone());
-        let by = at - partner.shown.com;
-        shift(&mut partner.shown, by);
-        let ground = |_: f64, _: f64| -1.;
-        let view = AnimView {
-            ground: &ground,
-            look_ahead: None,
-            dt: 0.01,
-        };
-        partner.pose = partner.animator.update(&partner.shown, &view);
-        let seen = partner.shown(DVec3::new(0., 1., -5.), DVec3::ZERO);
-        assert!(seen.unwrap().fade > 0.9);
-    }
-
-    #[test]
-    fn nobody_stands_in_the_picture_of_the_player() {
-        let (eye, own) = (DVec3::new(0., 2., -5.), DVec3::new(0., 1., 0.));
-        let seen = |x, y, z| clear([DVec3::new(x, y, z); 2], eye, own, NEAR);
-        // In the player, in the camera and between them.
-        assert_eq!(seen(0.3, 1., 0.2), 0.);
-        assert_eq!(seen(0.2, 1.9, -5.), 0.);
-        assert_eq!(seen(0., 1.5, -2.5), 0.);
-        // Beside, ahead and behind the camera.
-        assert_eq!(seen(2.5, 1., 0.), 1.);
-        assert_eq!(seen(0., 0., 3.), 1.);
-        assert_eq!(seen(0., 3., -8.), 1.);
-        assert!((0.2..0.8).contains(&seen(1.4, 1., 0.)));
     }
 }

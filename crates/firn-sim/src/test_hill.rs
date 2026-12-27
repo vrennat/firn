@@ -237,6 +237,15 @@ impl TestHill {
         hill
     }
 
+    /// The hill with nothing on it but one tree, to look at that alone.
+    pub fn with_only(tree: Obstacle) -> Self {
+        Self {
+            trees: Vec::from([tree]),
+            west: Vec::new(),
+            ..Self::default()
+        }
+    }
+
     fn base(&self, z: f64) -> (f64, f64) {
         // Cubic Hermite with central slopes: continuous gradient.
         let u = clamp(z / STEP, 1.0, (self.heights.len() - 3) as f64);

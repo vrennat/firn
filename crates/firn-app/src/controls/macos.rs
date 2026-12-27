@@ -27,6 +27,12 @@ macro_rules! part {
     }};
 }
 
+/// Whether a Shift key is down right now, whatever events have arrived.
+pub fn shift_held() -> bool {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift)
+}
+
 pub(super) struct MacPads {
     class: &'static AnyClass,
     /// Name and gesture settings are read once per connection, not per frame.

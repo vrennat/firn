@@ -2,20 +2,18 @@
 //! crags, huts, lifts and birds from `firn_world::scenery`. It shares the
 //! pipelines and the instance layout of `objects.rs`.
 use crate::{
-    light::Light,
+    light::{Light, MAPS, first_map},
     models,
-    objects::{Mesh, springy},
+    objects::{Batch, Copies, Instance, Mesh, springy},
     render::*,
     ride::Ride,
     wisps::Wisps,
 };
-use firn_sim::{math::Pcg32, terrain::Terrain};
+use firn_sim::{air::Air, math::Pcg32, terrain::Terrain};
 use firn_world::scenery::{Model, Rope, Thing};
-use glam::{DVec2, DVec3, Vec2, Vec3, Vec4};
-use std::{f64::consts::TAU, ops::Range};
+use glam::{DVec2, DVec3, Vec3, Vec4};
+use std::f64::consts::TAU;
 use wgpu::*;
-
-pub type Instance = [Vec4; 3];
 
 /// Cells that are looked through each frame, m.
 const CELL: f64 = 128.;
@@ -109,13 +107,12 @@ pub struct Scenery {
     cables: Vec<Cable>,
     flock: Vec<Bird>,
     wisps: Wisps,
-    /// Instances of each mesh, those that cast shadows first.
-    lists: Vec<[Vec<Instance>; 2]>,
+    /// Instances of each mesh.
+    lists: Vec<Copies>,
     data: Vec<Instance>,
     instances: Buffer,
-    /// Mesh, its instances, and how many of them cast shadows. A cable has a
-    /// number after the last of the meshes.
-    draws: Vec<(usize, Range<u32>, u32)>,
+    /// Mesh and its instances. A cable has a number after the last of the meshes.
+    draws: Vec<(usize, Batch)>,
     /// Warm point lights (lanterns and lit mountain buildings) in world coordinates.
     lamps: Vec<(DVec3, f32)>,
     ground: Option<u64>,
@@ -181,7 +178,7 @@ impl Scenery {
             meshes.push(Mesh::new(d, &m.vertices, &m.indices));
         }
         Self {
-            lists: vec![Default::default(); meshes.len()],
+            lists: meshes.iter().map(|_| Copies::default()).collect(),
             meshes,
             kinds: kinds.into(),
             birds,
@@ -208,10 +205,10 @@ impl Scenery {
         self.flock.clear();
         self.lamps.clear();
         let Some(world) = ride.hill.world() else {
-            self.wisps.place(d, &[]);
+            self.wisps.place(d, None);
             return;
         };
-        self.wisps.place(d, world.plumes());
+        self.wisps.place(d, Some(world));
         let mut all = vec![];
         world.things(0., 0., 1e4, &mut |t| all.push(*t));
         self.show(&all);
@@ -345,22 +342,19 @@ impl Scenery {
         }
     }
     /// Sorts out what is seen. `planes` bound the view, `skier` is where the
-    /// skier stands, `wind` blows the smoke and `time` moves the lifts and the birds.
+    /// skier stands, `air` blows the smoke and `time` moves the lifts and the birds.
     pub fn update(
         &mut self,
         g: &Gpu,
         eye: DVec3,
         planes: &[Vec4; 5],
+        sun: Vec3,
         skier: DVec3,
-        wind: DVec3,
+        air: &Air,
         time: f64,
     ) {
-        let wind = Vec2::new(wind.x as f32, wind.z as f32);
-        self.wisps.update(&g.queue, eye, wind);
-        for [near, far] in &mut self.lists {
-            near.clear();
-            far.clear();
-        }
+        self.wisps.update(&g.queue, eye, air, time);
+        self.lists.iter_mut().for_each(Copies::clear);
         let hidden = |c: Vec3, r: f32| planes.iter().any(|p| p.truncate().dot(c) + p.w < -r);
         let arm = (skier - eye).as_vec3();
         for cell in &self.cells {
@@ -385,8 +379,14 @@ impl Scenery {
                 if dist > far {
                     continue;
                 }
-                let casts = dist < SHADOW + round;
-                if !casts && hidden(p + Vec3::Y * kind.middle * scale, round) {
+                let middle = p + Vec3::Y * kind.middle * scale;
+                let map = if dist < SHADOW + round {
+                    first_map(sun, middle, round)
+                } else {
+                    MAPS.len()
+                };
+                let hidden = hidden(middle, round);
+                if hidden && map == MAPS.len() {
                     continue;
                 }
                 let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
@@ -420,7 +420,7 @@ impl Scenery {
                     let part = ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
                     let high = if edge.is_finite() { fade * part } else { fade };
                     if high > low {
-                        self.lists[shape[lod]][usize::from(!casts)].push([
+                        self.lists[shape[lod]].of(!hidden, map).push([
                             p.extend(scale),
                             Vec4::new(turn[0], turn[1], low, high),
                             laid,
@@ -434,26 +434,22 @@ impl Scenery {
         self.fly(eye, time);
         self.data.clear();
         self.draws.clear();
-        for (mesh, [near, far]) in self.lists.iter().enumerate() {
-            let start = self.data.len() as u32;
-            self.data.extend_from_slice(near);
-            self.data.extend_from_slice(far);
-            if self.data.len() as u32 > start {
-                let casting = near.len() as u32;
-                self.draws
-                    .push((mesh, start..self.data.len() as u32, casting));
+        for (mesh, copies) in self.lists.iter().enumerate() {
+            let batch = Batch::new(copies, &mut self.data);
+            if !batch.is_empty() {
+                self.draws.push((mesh, batch));
             }
         }
         for (k, cable) in self.cables.iter().enumerate() {
-            let start = self.data.len() as u32;
-            self.data.push([
+            let mut copies = Copies::default();
+            copies.of(true, MAPS.len()).push([
                 (cable.start - eye).as_vec3().extend(1.),
                 Vec4::new(1., 0., 0., 1.),
                 // A thin line keeps its width on the screen.
                 Vec4::new(-1., -1., 0., 0.),
             ]);
-            self.draws
-                .push((self.meshes.len() + k, start..start + 1, 0));
+            let batch = Batch::new(&copies, &mut self.data);
+            self.draws.push((self.meshes.len() + k, batch));
         }
         let bytes: &[u8] = bytemuck::cast_slice(&self.data);
         if bytes.len() as u64 > self.instances.size() {
@@ -477,7 +473,8 @@ impl Scenery {
                 }
                 let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 let turn = t.front;
-                self.lists[kind.shapes[0][0]][usize::from(dist > SHADOW)].push([
+                let map = if dist > SHADOW { MAPS.len() } else { 0 };
+                self.lists[kind.shapes[0][0]].of(true, map).push([
                     p.extend(1.),
                     Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),
                     Vec4::new(-1., 0., 0., 0.),
@@ -502,22 +499,18 @@ impl Scenery {
                 [0, 1, 2, 1][(beat * 4. / 1.4) as usize % 4]
             };
             let size = 1.25 + 0.3 * (k % 3) as f32;
-            self.lists[self.birds + pose][1].push([
+            self.lists[self.birds + pose].of(true, MAPS.len()).push([
                 p.extend(size),
                 Vec4::new(front.y as f32, -front.x as f32, 0., 1.),
                 Vec4::new(-1., 0., 0., 0.),
             ]);
         }
     }
-    /// The pipeline for props is set already. `stage` counts as in `objects.rs`.
-    pub fn draw(&self, p: &mut RenderPass, stage: usize) {
+    /// The pipeline for props is set already. `stage` and `map` are as in `objects.rs`.
+    pub fn draw(&self, p: &mut RenderPass, stage: usize, map: Option<usize>) {
         p.set_vertex_buffer(1, self.instances.slice(..));
-        for (mesh, all, casting) in &self.draws {
-            let range = if stage == 0 {
-                all.start..all.start + casting
-            } else {
-                all.clone()
-            };
+        for (mesh, batch) in &self.draws {
+            let range = batch.part(map);
             if range.is_empty() {
                 continue;
             }

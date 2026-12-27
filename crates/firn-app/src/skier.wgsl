@@ -21,11 +21,12 @@ struct Material {
 struct Skier {
     // Place of the rig before the camera, and snow on the clothes.
     origin: vec4f,
-    // Opacity, airspeed, snow from a fall, wearer of the camera.
+    // Opacity, spare, snow from a fall, wearer of the camera.
     state: vec4f,
     visibility: vec4f,
     bones: array<array<vec4f, 2>, 96>,
-    table: array<Material, 31>
+    table: array<Material, 31>,
+    cloth: Cloth
 }
 
 @group(2) @binding(0) var<uniform> skier: Skier;
@@ -52,7 +53,9 @@ struct Body {
     @location(5) @interpolate(perspective, centroid) state: vec4f,
     @location(6) @interpolate(flat) slot: u32,
     @location(7) @interpolate(perspective, centroid) ledge: f32,
-    @location(8) @interpolate(flat) visible: f32
+    @location(8) @interpolate(flat) visible: f32,
+    // Ripples of the wind in the cloth: phase and depth.
+    @location(9) @interpolate(perspective, centroid) wave: vec2f
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
@@ -74,11 +77,12 @@ fn turned(q: vec4f, v: vec3f) -> vec3f {
     dual *= size;
     dual -= real * dot(real, dual);
     let moved = 2. * (real.w * dual.xyz - dual.w * real.xyz + cross(real.xyz, dual.xyz));
-    let p = skier.origin.xyz + turned(real, pos) + moved;
+    let wind = blown(pos, n.xyz, real, turned(real, n.xyz), cloth, slot.x, j, wt);
+    let p = skier.origin.xyz + turned(real, pos) + moved + wind.by;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
-    return Body(onScreen(p), p, turned(real, n.xyz), pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
+    return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
+        vec4f(n.w, f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], wind.wave);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
@@ -400,7 +404,7 @@ fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32) -> ve
     let ndl = dot(n, sun);
     let direct = frame.direct.rgb * sunOn(ndl) * lit;
     let ibl = envDiffuse(n) * .68;
-    let sky = mix(frame.ambient.rgb * max(skyOn(n), .12) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
+    let sky = mix(frame.ambient.rgb * skyOn(n) + vec3f(.16, .20, .25) * (.82 - .32 * n.y) * daylight(), ibl, .48);
     // Soft backlit icy-cyan subsurface glow through thin powder edges on shoulders & knees.
     let sss = vec3f(.48, .82, 1.0) * pow(saturate(dot(v, -sun)), 2.5) * (.08 + .16 * lit) * (1. - .45 * thick) * daylight();
     // Crisp micro-crystal snow glint in direct sunlight.
@@ -447,8 +451,8 @@ struct Shade {
         let fine = saturate(1.6 - w * 420.);
         let macro_w = saturate(1.95 - w * 220.);
         let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
-        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
-        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
+        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdx(t.wave));
+        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h + rippled(t.wave, dpdy(t.wave));
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
@@ -498,8 +502,9 @@ struct Shade {
     // staying thin and translucent at the rim and sparse on vertical cloth.
     let lowHem = smoothstep(.30, .10, t.bind.y);
     let cloth = weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE;
-    let affinity = mix(t.state.y, sqrt(t.state.y), select(.0, .48, cloth));
-    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), affinity * skier.state.z);
+    // A fall packs it on from all sides, and most of all into cloth.
+    let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * skier.state.z;
+    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), packed);
     var snow = 0.;
     var thick = 0.;
     var snowBlend = 0.;
@@ -513,8 +518,9 @@ struct Shade {
         let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
         let foldHollow = saturate((1. - hollow) * 3.2 + t.state.z * .75) * .56;
         let upShelf = smoothstep(.42, .88, t.ledge) * .64;
-        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(t.ledge, lowHem)));
-        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap));
+        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
+        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap))
+            + .42 * packed;
         let want = saturate(load * lie * 1.25);
         let thresh = .74 - .54 * want;
         let raw = smoothstep(thresh, thresh + .46, crystal) * smoothstep(.04, .32, want);

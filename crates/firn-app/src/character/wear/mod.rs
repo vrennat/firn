@@ -266,6 +266,55 @@ impl Maker<'_> {
     }
 }
 
+/// A place on the jacket: where it is on the standing skier, the way out of the
+/// body, and what holds it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Held {
+    pub p: Vec3,
+    pub out: Vec3,
+    pub hold: cloth::Hold,
+}
+
+/// The jacket below the belt: rings of places from the top to the hem, each from
+/// the front to the left and around, and the heights of both on the 1.80 m skier.
+/// There is none when the jacket is tucked into a bib.
+pub(super) fn skirt<const COLUMNS: usize, const ROWS: usize>(
+    look: &Look,
+    skeleton: &Skeleton,
+) -> Option<([[Held; COLUMNS]; ROWS], [f32; 2])> {
+    const TOP: f32 = 1.10;
+    let style = look.part(Part::Jacket).style;
+    if trousers::bib(look.part(Part::Trousers).style) && style == jacket::UNDER_BIB {
+        return None;
+    }
+    let fig = Figure::new(skeleton, look.body);
+    let coat = jacket::coat(&fig, style);
+    let hem = jacket::hem(style);
+    let rings = std::array::from_fn(|r| {
+        let y = cloth::mix(TOP, hem, r as f32 / (ROWS - 1) as f32);
+        let slice = coat.at(fig.up(y));
+        std::array::from_fn(|c| {
+            // The shader goes by the direction, which on a flat body is another
+            // angle than that of the slice.
+            let to = c as f32 / COLUMNS as f32 * std::f32::consts::TAU;
+            let way = glam::Vec2::from_angle(to);
+            let mut a = to;
+            for _ in 0..24 {
+                let p = slice.at(a);
+                let now = glam::Vec2::new(p.z + 0.03 * fig.scale, p.x);
+                a += 0.5 * now.angle_to(way);
+            }
+            let p = slice.at(a);
+            Held {
+                p,
+                out: slice.out(a),
+                hold: fig.coat_hold(p),
+            }
+        })
+    });
+    Some((rings, [TOP, hem]))
+}
+
 /// Only the materials, for a skier who changes colours and not clothes.
 pub fn table(look: &Look, skeleton: &Skeleton, ski: &SkiShape, on_plinth: bool) -> Table {
     build(look, skeleton, ski, Detail::Far, on_plinth).1

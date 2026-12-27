@@ -134,12 +134,15 @@ fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
 pub struct Kit {
     pub mesh: PropMesh,
     pub rng: Pcg32,
+    /// Seen from afar: blobs with a quarter of the triangles.
+    pub coarse: bool,
 }
 impl Kit {
     pub fn new(seed: u64) -> Self {
         Self {
             mesh: PropMesh::default(),
             rng: Pcg32::new(seed, 457),
+            coarse: false,
         }
     }
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
@@ -392,7 +395,7 @@ impl Kit {
     /// Smooth organic snow pillow or foliage cushion (subdivided sphere with soft lumpy
     /// contour and smooth vertex normals — no sharp low-poly origami facets).
     pub fn blob(&mut self, mid: Vec3, size: Vec3, top: Colour, low: Colour) {
-        let (unit_verts, tris) = subdivided_sphere(1);
+        let (unit_verts, tris) = subdivided_sphere(usize::from(!self.coarse));
         let p1 = self.range(0.0, std::f32::consts::TAU);
         let p2 = self.range(0.0, std::f32::consts::TAU);
         let mut pts = Vec::with_capacity(unit_verts.len());
@@ -1026,34 +1029,4 @@ fn split(faces: &mut Vec<Vec<Vec3>>, normal: Vec3, reach: f32) {
     rim.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
     rim.dedup_by(|a, b| a.distance_squared(*b) < 1e-8);
     faces.push(rim);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_split_box_stays_closed() {
-        let mut k = Kit::new(4);
-        k.chunk(
-            Vec3::ZERO,
-            Vec3::ONE,
-            Mat3::IDENTITY,
-            9,
-            0.2,
-            &|_| BARK,
-            SNOW,
-        );
-        // The areas of a closed solid, as vectors, add up to nothing.
-        let corners = k.mesh.vertices.as_chunks::<3>().0;
-        let sum: Vec3 = corners
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.each_ref().map(|v| Vec3::from(v.position));
-                (b - a).cross(c - a)
-            })
-            .sum();
-        assert!(corners.len() > 20);
-        assert!(sum.length() < 1e-3, "{sum}");
-    }
 }

@@ -15,6 +15,7 @@ mod capture;
 mod controls;
 mod game;
 mod gates;
+mod groundwork;
 mod render;
 mod ride;
 mod shell;
@@ -97,6 +98,7 @@ fn find_mountain(id: &str) -> Result<&'static std::sync::Arc<firn_world::Mountai
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
+    logbook::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (choice, rest) = Choice::parse(&args)?;
     match rest {
@@ -549,6 +551,8 @@ mod fall;
 mod grooves;
 mod impostors;
 mod light;
+#[cfg(not(target_arch = "wasm32"))]
+mod logbook;
 mod materials;
 mod models;
 #[cfg_attr(
@@ -558,6 +562,8 @@ mod models;
 mod net;
 mod objects;
 mod options;
+// Browsers set the pace themselves, and do not say what a frame cost.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod pace;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
@@ -568,6 +574,7 @@ mod post;
 mod progression;
 mod rails;
 mod range;
+mod relief;
 #[cfg(not(target_arch = "wasm32"))]
 mod runlog;
 mod scenery;
@@ -575,6 +582,8 @@ mod settings;
 mod spray;
 mod timing;
 mod trails;
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+pub mod trouble;
 mod wall_tracks;
 mod wisps;
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::math::{PI, Pcg32, TAU, clamp, cos, fmax, sin};
 use crate::snow::{Grain, Layer};
 
-use super::{BasePack, HourWeather, WeatherPreset};
+use super::{BasePack, HourWeather, Outlook, WeatherPreset};
 
 /// Sliders for the custom weather preset (SPEC section 14).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,9 +42,23 @@ impl Default for CustomWeather {
     }
 }
 
-/// Standard four presets from SPEC section 14.
+/// How many presets there are. In the settings the number after them is the custom
+/// weather.
+pub const PRESETS: usize = 8;
+
+/// The weathers to choose from. Saved runs name them by number, so new ones go last.
 pub fn presets() -> Vec<WeatherPreset> {
-    vec![bluebird_powder(), spring_corn(), storm_day(), boilerplate()]
+    let all: [_; PRESETS] = [
+        bluebird_powder(),
+        spring_corn(),
+        storm_day(),
+        boilerplate(),
+        windblown(),
+        valley_cloud(),
+        wet_snow(),
+        flat_light(),
+    ];
+    all.into()
 }
 
 /// Builds a seeded weather preset from user sliders.
@@ -150,8 +164,14 @@ pub fn custom(cfg: CustomWeather) -> WeatherPreset {
         latitude: 46.0,
         day_of_year,
         run_hour,
-        falling_snow,
-        murk,
+        sky: Outlook {
+            murk,
+            snow: falling_snow,
+            // Clouds break up as the sun wins, and the last of a storm comes in squalls.
+            cloud: 0.6 * (1.0 - murk),
+            sea: 0.0,
+            change: if falling_snow > 0.0 { 0.9 } else { 0.6 },
+        },
     }
 }
 
@@ -235,6 +255,22 @@ fn spring_base_packs() -> Vec<BasePack> {
     packs
 }
 
+/// Hours of weather up to `run_hour`, each made from its number, the time of the day as a
+/// wave from -1 at three in the night to 1 at three in the afternoon, and chance.
+fn history(
+    rng: &mut Pcg32,
+    total: usize,
+    run_hour: f64,
+    mut hour: impl FnMut(usize, f64, &mut Pcg32) -> HourWeather,
+) -> Vec<HourWeather> {
+    (0..total)
+        .map(|i| {
+            let time = run_hour - (total - i) as f64;
+            hour(i, -cos(TAU * (time - 3.0) / 24.0), rng)
+        })
+        .collect()
+}
+
 fn bluebird_powder() -> WeatherPreset {
     let seed = 1001;
     let mut rng = Pcg32::new(seed, 1);
@@ -298,8 +334,13 @@ fn bluebird_powder() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 38,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.04,
+        sky: Outlook {
+            murk: 0.04,
+            snow: 0.0,
+            cloud: 0.15,
+            sea: 0.0,
+            change: 0.6,
+        },
     }
 }
 
@@ -343,8 +384,13 @@ fn spring_corn() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 81,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.05,
+        sky: Outlook {
+            murk: 0.05,
+            snow: 0.0,
+            cloud: 0.35,
+            sea: 0.0,
+            change: 0.7,
+        },
     }
 }
 
@@ -393,8 +439,13 @@ fn storm_day() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 22,
         run_hour,
-        falling_snow: 0.85,
-        murk: 0.82,
+        sky: Outlook {
+            murk: 0.7,
+            snow: 0.55,
+            cloud: 0.55,
+            sea: 0.0,
+            change: 0.9,
+        },
     }
 }
 
@@ -449,7 +500,171 @@ fn boilerplate() -> WeatherPreset {
         latitude: 46.0,
         day_of_year: 40,
         run_hour,
-        falling_snow: 0.0,
-        murk: 0.10,
+        sky: Outlook {
+            murk: 0.1,
+            snow: 0.0,
+            cloud: 0.35,
+            sea: 0.0,
+            change: 0.5,
+        },
+    }
+}
+
+fn windblown() -> WeatherPreset {
+    let seed = 5005;
+    let mut rng = Pcg32::new(seed, 5);
+    let storm = 30;
+    let run_hour = 12.0;
+    // A cold storm, then a clear gale out of the northwest that carries what fell over
+    // the ridges: bare and hard to windward, deep and stiff behind them.
+    let mut hours = history(&mut rng, storm + 16, run_hour, |i, day, rng| {
+        let snowing = i < storm;
+        HourWeather {
+            air: -9.0 + 1.5 * day + rng.range(-0.4, 0.4),
+            precip: if snowing { rng.range(0.7, 1.3) } else { 0.0 },
+            wind: if snowing { 5.0 } else { 13.0 } + rng.range(-1.0, 1.0),
+            wind_from: 5.4 + rng.range(-0.15, 0.15),
+            cloud: if snowing { 0.95 } else { 0.15 },
+            humidity: if snowing { 0.85 } else { 0.5 },
+        }
+    });
+    normalize_precip(&mut hours[..storm], 38.0);
+    WeatherPreset {
+        name: String::from("Windblown"),
+        summary: String::from("A clear gale after the storm: hard ridges, deep lee slopes"),
+        seed,
+        base: winter_base_packs(false),
+        hours,
+        reference_elevation: 2300.0,
+        latitude: 46.0,
+        day_of_year: 30,
+        run_hour,
+        sky: Outlook {
+            murk: 0.06,
+            snow: 0.0,
+            cloud: 0.38,
+            sea: 0.0,
+            change: 0.9,
+        },
+    }
+}
+
+fn valley_cloud() -> WeatherPreset {
+    let seed = 6006;
+    let mut rng = Pcg32::new(seed, 6);
+    let storm = 14;
+    let run_hour = 10.0;
+    // Some snow, then three clear, still days. The cold air has run down into the valley
+    // and filled it with cloud, and frost has grown on the snow in the nights.
+    let mut hours = history(&mut rng, storm + 70, run_hour, |i, day, rng| {
+        let snowing = i < storm;
+        HourWeather {
+            air: if snowing { -8.0 } else { -5.0 + 2.5 * day } + rng.range(-0.3, 0.3),
+            precip: if snowing { rng.range(0.7, 1.3) } else { 0.0 },
+            wind: rng.range(0.6, 1.6),
+            wind_from: 3.4 + rng.range(-0.3, 0.3),
+            cloud: if snowing { 0.95 } else { 0.03 },
+            humidity: if snowing { 0.85 } else { 0.62 },
+        }
+    });
+    normalize_precip(&mut hours[..storm], 22.0);
+    WeatherPreset {
+        name: String::from("Valley cloud"),
+        summary: String::from("Sun up high, and a sea of cloud to ski down into"),
+        seed,
+        base: winter_base_packs(false),
+        hours,
+        reference_elevation: 2300.0,
+        latitude: 46.0,
+        day_of_year: 12,
+        run_hour,
+        sky: Outlook {
+            murk: 0.03,
+            snow: 0.0,
+            cloud: 0.06,
+            sea: 0.4,
+            change: 0.7,
+        },
+    }
+}
+
+fn wet_snow() -> WeatherPreset {
+    let seed = 7007;
+    let mut rng = Pcg32::new(seed, 7);
+    let sunny = 48;
+    let run_hour = 11.0;
+    // Two mild days that baked the sunny sides, and since yesterday thick, heavy snow
+    // hardly below freezing, with no wind.
+    let mut hours = history(&mut rng, sunny + 26, run_hour, |i, day, rng| {
+        let snowing = i >= sunny;
+        HourWeather {
+            air: if snowing {
+                -1.0 + 0.4 * day
+            } else {
+                1.0 + 4.5 * day
+            } + rng.range(-0.15, 0.15),
+            precip: if snowing { rng.range(0.7, 1.3) } else { 0.0 },
+            wind: rng.range(1.0, 2.2),
+            wind_from: 3.6 + rng.range(-0.3, 0.3),
+            cloud: if snowing { 1.0 } else { 0.1 },
+            humidity: if snowing { 0.96 } else { 0.6 },
+        }
+    });
+    normalize_precip(&mut hours[sunny..], 44.0);
+    WeatherPreset {
+        name: String::from("Heavy snowfall"),
+        summary: String::from("Big flakes, no wind and deep, damp snow that grabs the skis"),
+        seed,
+        base: winter_base_packs(false),
+        hours,
+        reference_elevation: 2300.0,
+        latitude: 46.0,
+        day_of_year: 60,
+        run_hour,
+        sky: Outlook {
+            murk: 0.97,
+            snow: 0.8,
+            cloud: 0.0,
+            sea: 0.0,
+            change: 0.3,
+        },
+    }
+}
+
+fn flat_light() -> WeatherPreset {
+    let seed = 8008;
+    let mut rng = Pcg32::new(seed, 8);
+    let storm = 10;
+    let run_hour = 13.0;
+    // A little snow four days ago that has settled since, now under a high grey lid.
+    let mut hours = history(&mut rng, storm + 90, run_hour, |i, day, rng| {
+        let snowing = i < storm;
+        HourWeather {
+            air: -2.0 + 4.0 * day + rng.range(-0.3, 0.3),
+            precip: if snowing { rng.range(0.7, 1.3) } else { 0.0 },
+            wind: rng.range(2.0, 4.0),
+            wind_from: 4.4 + rng.range(-0.3, 0.3),
+            cloud: if i < storm + 60 { 0.1 } else { 1.0 },
+            humidity: 0.7,
+        }
+    });
+    normalize_precip(&mut hours[..storm], 12.0);
+    WeatherPreset {
+        name: String::from("Flat light"),
+        summary: String::from("High grey cloud over settled snow, and no shadows to read it by"),
+        seed,
+        base: winter_base_packs(false),
+        hours,
+        reference_elevation: 2300.0,
+        latitude: 46.0,
+        day_of_year: 50,
+        run_hour,
+        sky: Outlook {
+            murk: 0.95,
+            snow: 0.0,
+            cloud: 0.0,
+            sea: 0.0,
+            change: 0.1,
+        },
     }
 }

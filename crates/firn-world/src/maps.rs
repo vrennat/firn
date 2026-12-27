@@ -3,7 +3,7 @@ use crate::{
     generate::{CLEAR, noise},
 };
 use firn_sim::{
-    math::{Pcg32, TAU, atan, atan2, cos, lerp, sin, smoothstep},
+    math::{Pcg32, TAU, atan, atan2, cos, hypot, lerp, sin, smoothstep},
     terrain::{Obstacle, ObstacleKind},
 };
 use glam::DVec3;
@@ -165,7 +165,7 @@ impl Placement {
             if !tree && land.slope > STEEPEST {
                 continue;
             }
-            let near = |(a, b): (f64, f64)| (x - a).hypot(z - b) < if tree { 45. } else { 90. };
+            let near = |(a, b): (f64, f64)| hypot(x - a, z - b) < if tree { 45. } else { 90. };
             if mountain.drops.iter().any(|d| near(d.at)) {
                 continue;
             }

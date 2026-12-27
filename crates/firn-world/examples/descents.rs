@@ -46,12 +46,7 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
     while out.seconds < LIMIT && at + 40 < path.len() {
         let s = sim.snapshot();
         let p = s.com;
-        // The nearest point of the line a little way on from the last one.
-        let far = |k: usize| (path[k].0 - p.x).hypot(path[k].1 - p.z);
-        at = (at..(at + 60).min(path.len()))
-            .min_by(|a, b| far(*a).total_cmp(&far(*b)))
-            .unwrap_or(at);
-        let (x, z) = path[(at + 45).min(path.len() - 1)];
+        let (x, z) = place::aim_ahead(path, &mut at, p.x, p.z);
         pilot.plan = Plan::Reach { x, z, speed: pace };
         out.top = out.top.max(s.velocity.length());
         let input = pilot.drive(&sim, world);

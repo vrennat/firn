@@ -82,24 +82,25 @@
             deck: 6,
             ends: (9, 9),
         ),
-        // Upper-east transfer arena: a big curved hip leading into a 78-degree quarterpipe.
+        // Upper-east transfer arena: a flowing curved hip leading into a quarterpipe, whose bend
+        // is wide enough for the 17 to 20 m/s at which one gets there.
         (
             name: "Canyon Hip",
             at: (340, 86, 1834.43),
             bearing: 180,
             pitch: 17.5,
-            form: Hip(angle: 35, length: 22, nose: 2.2),
-            wall: (height: 4.1, radius: 4.6, steep: 68, ease: 1.1, lip: 0.25),
+            form: Hip(angle: 28, length: 18, nose: 2.8),
+            wall: (height: 2.6, radius: 4.2, steep: 48, ease: 1.4, lip: 0.45),
             deck: 6,
-            ends: (10, 14),
+            ends: (12, 16),
         ),
         (
             name: "Deck Quarter",
-            at: (340, 172, 1807.31),
+            at: (340, 150, 1814.25),
             bearing: 180,
             pitch: 17.5,
             form: Quarter(width: 24, floor: 16),
-            wall: (height: 5.2, radius: 4.8, steep: 78, ease: 1.0, lip: 0.18),
+            wall: (height: 5.5, radius: 10, steep: 55, ease: 1.4, lip: 0.3),
             deck: 8,
             ends: (12, 12),
         ),
@@ -111,7 +112,7 @@
     rails: [
         (at: (264, 130), turn: 0, rail: (name: "Deck box", style: Box, width: 0.7, height: 0.35, legs: [(long: 11)])),
         (at: (264, 176), turn: 0, rail: (name: "Arena rainbow", style: Tube, width: 0.14, height: 0.42, legs: [(long: 13, up: 10, to: Some(-11))])),
-        (at: (264, 224), turn: 0, rail: (name: "Plaza wall", style: Wall, width: 0.34, height: 0.58, legs: [(long: 14, up: -2)])),
+        (at: (264, 224), turn: 0, rail: (name: "Plaza wall", style: Wall, width: 0.34, height: 0.62, legs: [(long: 14, up: -0.6)])),
     ],
     drops: [
         (
@@ -154,8 +155,8 @@
         (
             name: "Quarter Deck",
             note: "Launch the canyon hip into a 5 m quarterpipe, or drop left to the plaza rails",
-            at: (340, 40),
-            line: [(340, 86), (340, 172), (340, 212)],
+            at: (340, 56),
+            line: [(340, 86), (340, 150), (340, 218)],
             run: Some((width: 12, bank: 0, even: 12, groomed: true, clear: Some(28))),
         ),
     ],
@@ -189,7 +190,7 @@
         rows: [
             (what: Floodlight, line: 0, from: 21, to: 380, every: 34, sides: [18, -18]),
             (what: Floodlight, line: 2, from: 18, to: 183, every: 32, sides: [-16, 16]),
-            (what: Floodlight, line: 5, from: 28, to: 168, every: 32, sides: [18, -18]),
+            (what: Floodlight, line: 5, from: 20, to: 150, every: 32, sides: [18, -18]),
             (what: Lantern, line: 0, from: 26, to: 330, every: 36, sides: [22, -22]),
             (what: PaperLantern, line: 3, from: 26, to: 310, every: 38, sides: [22, -22]),
             (what: Lantern, line: 4, from: 24, to: 290, every: 42, sides: [24, -24]),
@@ -198,10 +199,6 @@
         flocks: [
             (at: At(200, 210), height: 40, radius: 42, birds: 8),
             (at: At(430, 290), height: 36, radius: 34, birds: 6),
-        ],
-        plumes: [
-            (what: Spindrift, at: At(155, 42), size: 1.5),
-            (what: Spindrift, at: At(430, 56), size: 1.4),
         ],
     ),
 )

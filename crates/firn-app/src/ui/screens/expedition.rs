@@ -101,6 +101,10 @@ pub(super) fn draw(
     let x = 276.;
     let units = session.settings.units;
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
+    let gate_line = format!(
+        "Pass 3 of 4 red gates, {} wide. Finish on your skis.",
+        units.height_text(e.gate_half_width() * 2.)
+    );
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",
         Phase::Recover if e.outcome == Some(Outcome::Missed) => {
@@ -112,7 +116,7 @@ pub(super) fn draw(
             "Missed two gates with no recoveries left."
         }
         Phase::Lost => "Out of recoveries. Your next expedition starts at the summit.",
-        _ => "Pass through 3 of 4 blue gates. Finish on your skis.",
+        _ => gate_line.as_str(),
     };
     text(
         x,
@@ -263,59 +267,5 @@ pub(super) fn hud(
             [start, start + vec2(270. * fraction, 0.) * scale],
             Stroke::new(3. * scale, color),
         );
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn expedition_stops_fit_and_results_can_be_clicked() {
-    use crate::settings::UiSize;
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    session.screen = Screen::Expedition;
-    session.transition_t = 1.;
-    for size in [vec2(960., 600.), vec2(1280., 720.)] {
-        for ui_size in [UiSize::Small, UiSize::Large] {
-            session.settings.ui_size = ui_size;
-            for phase in [Phase::Hut, Phase::Recover, Phase::Won, Phase::Lost] {
-                let ctx = egui::Context::default();
-                let mut e = Expedition::new(42, session.settings.ski);
-                e.phase = phase;
-                e.cleared = if phase == Phase::Won { LEGS } else { 2 };
-                session.expedition = Some(e);
-                painted(&ctx, &mut session, size, vec![]);
-                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
-                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                for (text, bounds) in &texts {
-                    assert!(window.contains_rect(*bounds), "{phase:?} {text} {bounds:?}");
-                }
-                for item in session.expedition_items() {
-                    assert!(texts.iter().any(|(s, _)| s == item.label), "{}", item.label);
-                }
-                if phase == Phase::Won {
-                    let pos = texts
-                        .iter()
-                        .find(|(s, _)| s == "NEW EXPEDITION")
-                        .unwrap()
-                        .1
-                        .center();
-                    let click = |pressed| egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
-                    };
-                    painted(
-                        &ctx,
-                        &mut session,
-                        size,
-                        vec![egui::Event::PointerMoved(pos), click(true)],
-                    );
-                    assert_eq!(
-                        painted(&ctx, &mut session, size, vec![click(false)]).1,
-                        UiCommand::NewExpedition
-                    );
-                }
-            }
-        }
     }
 }

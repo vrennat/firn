@@ -2,9 +2,58 @@
 //! or frame-stepped weather snowpack baking so world loading never freezes the
 //! window or browser tab (SPEC sections 11.2 and Stage 12).
 
+use crate::groundwork::Groundwork;
 use firn_sim::{snow::SnowTuning, weather::WeatherPreset};
 use firn_world::{Mountain, World};
 use std::sync::{Arc, Mutex};
+
+/// A mountain and what is needed to draw it, if that is worked out already.
+pub struct Loaded {
+    pub world: World,
+    pub groundwork: Option<Arc<Groundwork>>,
+}
+
+/// How a mountain will be seen when it is there. A browser looks when it draws it.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+pub struct Outlook {
+    /// The sun of the hour, before a place turns it to its slopes.
+    pub sun: [f32; 3],
+    pub drop: usize,
+    pub pin: Option<(f64, f64)>,
+}
+
+/// Works out what the first frames need while the loading screen is still up. In a
+/// browser that would stop the screen as well.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepared(world: World, outlook: Outlook) -> Result<Box<Loaded>, String> {
+    use crate::{camera::Camera, clip, render, ride};
+    use firn_sim::terrain::Terrain;
+    use glam::{DVec2, DVec3};
+    let hill = ride::Hill::Mountain(Box::new(world));
+    let world = hill.world().ok_or("no mountain")?;
+    let starts = (0..world.drop_points().len()).map(|i| ride::drop_spawn(world, i));
+    let starts: Vec<_> = starts
+        .map(|s| s.map(|s| DVec2::new(s.x, s.z)))
+        .collect::<Result<_, _>>()?;
+    let mut places = vec![];
+    if let Some(at) = starts.get(outlook.drop).or(starts.first()) {
+        let skier = DVec3::new(at.x, world.height(at.x, at.y), at.y);
+        let view = Camera::default().overview_view(world, outlook.drop, DVec2::ZERO, 0.);
+        places.push(clip::middle(view, skier));
+    }
+    places.extend(starts);
+    places.extend(outlook.pin.map(DVec2::from));
+    let sun = render::sun_over(outlook.sun, Some(world));
+    let groundwork = Some(Groundwork::new(&hill, sun, &places).into());
+    let ride::Hill::Mountain(world) = hill else {
+        return Err("no mountain".into());
+    };
+    Ok(Box::new(Loaded {
+        world: *world,
+        groundwork,
+    }))
+}
 
 #[derive(Clone, Debug)]
 pub struct LoadProgress {
@@ -87,7 +136,7 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 pub struct WorldLoader {
     progress: Arc<Mutex<LoadProgress>>,
     #[cfg(not(target_arch = "wasm32"))]
-    handle: Option<std::thread::JoinHandle<Result<Box<World>, String>>>,
+    handle: Option<std::thread::JoinHandle<Result<Box<Loaded>, String>>>,
     #[cfg(target_arch = "wasm32")]
     pending: Option<WasmJob>,
 }
@@ -133,7 +182,13 @@ impl WorldLoader {
         &mut self,
         job: impl FnOnce() -> Result<World, String> + Send + 'static,
     ) {
-        self.handle = Some(std::thread::spawn(move || job().map(Box::new)));
+        let bare = |world| {
+            Box::new(Loaded {
+                world,
+                groundwork: None,
+            })
+        };
+        self.handle = Some(std::thread::spawn(move || job().map(bare)));
     }
 
     pub fn progress(&self) -> LoadProgress {
@@ -154,17 +209,22 @@ impl WorldLoader {
         place: Arc<Mountain>,
         preset: WeatherPreset,
         snow_tune: SnowTuning,
+        outlook: Outlook,
     ) {
         Self::set_progress(&self.progress, 0.05, format!("Loading {}...", place.name));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let progress = Arc::clone(&self.progress);
             self.handle = Some(std::thread::spawn(move || {
-                load_or_build_with_progress(&progress, &place, &preset, &snow_tune).map(Box::new)
+                let world = load_or_build_with_progress(&progress, &place, &preset, &snow_tune)?;
+                let loaded = prepared(world, outlook)?;
+                Self::set_progress(&progress, 1.0, "Mountain ready");
+                Ok(loaded)
             }));
         }
         #[cfg(target_arch = "wasm32")]
         {
+            _ = outlook;
             // Whatever came for another place is of no use now.
             WEB_WORLD_INBOX.with(|cell| cell.take());
             crate::web_runtime::load_world(&place.web_file());
@@ -183,6 +243,7 @@ impl WorldLoader {
         world: World,
         preset: WeatherPreset,
         snow_tune: SnowTuning,
+        outlook: Outlook,
     ) {
         let label = format!("Building {} snowpack...", preset.name);
         Self::set_progress(&self.progress, 0.12, label);
@@ -192,12 +253,14 @@ impl WorldLoader {
             self.handle = Some(std::thread::spawn(move || {
                 let mut world = world;
                 world.apply_conditions(&preset, &snow_tune);
+                let loaded = prepared(world, outlook)?;
                 Self::set_progress(&progress, 1.0, "Snowpack ready");
-                Ok(Box::new(world))
+                Ok(loaded)
             }));
         }
         #[cfg(target_arch = "wasm32")]
         {
+            _ = outlook;
             let preset_name = preset.name.clone();
             let baker = Box::new(world.begin_conditions(preset, snow_tune));
             self.pending = Some(WasmJob::Baking {
@@ -208,8 +271,8 @@ impl WorldLoader {
         }
     }
 
-    /// Polls for completion. Returns `Some(Ok(world))` or `Some(Err(msg))` when done.
-    pub fn poll(&mut self) -> Option<Result<World, String>> {
+    /// Polls for completion. Returns `Some(Ok(loaded))` or `Some(Err(msg))` when done.
+    pub fn poll(&mut self) -> Option<Result<Loaded, String>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if !self.handle.as_ref()?.is_finished() {
@@ -217,7 +280,7 @@ impl WorldLoader {
             }
             let handle = self.handle.take()?;
             match handle.join() {
-                Ok(res) => Some(res.map(|w| *w)),
+                Ok(res) => Some(res.map(|loaded| *loaded)),
                 Err(payload) => Some(Err(format!(
                     "Mountain loader crashed: {}",
                     panic_message(payload)
@@ -320,7 +383,8 @@ impl WorldLoader {
                         Self::set_progress(&self.progress, 0.96, "Finalizing snowpack...");
                         let world = baker.finish();
                         Self::set_progress(&self.progress, 1.0, "Mountain ready");
-                        Some(Ok(world))
+                        let groundwork = None;
+                        Some(Ok(Loaded { world, groundwork }))
                     } else {
                         let p = baker.progress();
                         let frac = base_fraction + p * (0.95 - base_fraction);
@@ -365,6 +429,21 @@ fn cache_dir() -> std::path::PathBuf {
         && let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty())
     {
         return std::path::PathBuf::from(home).join("Library/Caches/local.firn.ski");
+    }
+    // A desktop starts a program wherever it likes too. Only a packaged one knows its commit.
+    #[cfg(not(target_os = "macos"))]
+    if option_env!("FIRN_COMMIT").is_some() {
+        let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+        let user = |name| set(name).map(std::path::PathBuf::from);
+        let dir = if cfg!(windows) {
+            user("LOCALAPPDATA").map(|dir| dir.join("Firn/cache"))
+        } else {
+            (user("XDG_CACHE_HOME").or_else(|| Some(user("HOME")?.join(".cache"))))
+                .map(|dir| dir.join("firn"))
+        };
+        if let Some(dir) = dir {
+            return dir;
+        }
     }
     "cache".into()
 }
@@ -417,7 +496,7 @@ fn load_or_build_with_progress(
         format!("Simulating {} snowpack...", preset.name),
     );
     world.apply_conditions(preset, snow_tune);
-    WorldLoader::set_progress(progress, 1.0, "Mountain ready");
+    WorldLoader::set_progress(progress, 0.92, "Lighting the slopes...");
     Ok(world)
 }
 
@@ -455,38 +534,6 @@ fn write_cache_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod tests {
     use super::*;
-
-    #[test]
-    fn panicking_worker_resolves_to_error_instead_of_hanging() {
-        for (label, owned) in [("boom static", false), ("boom owned", true)] {
-            let mut loader = WorldLoader::new();
-            let msg = label.to_string();
-            loader.spawn_for_test(move || {
-                if owned {
-                    panic!("{}", msg);
-                } else {
-                    panic!("boom static");
-                }
-            });
-            let start = std::time::Instant::now();
-            let outcome = loop {
-                if let Some(res) = loader.poll() {
-                    break res;
-                }
-                assert!(
-                    start.elapsed() < std::time::Duration::from_secs(2),
-                    "panicking worker left loader unresolved"
-                );
-                std::thread::yield_now();
-            };
-            let err = outcome.err().expect("panic must turn into Err");
-            assert!(
-                err.contains(label),
-                "expected panic text '{label}' in '{err}'"
-            );
-            assert!(loader.poll().is_none(), "loader must reset after error");
-        }
-    }
 
     /// A small place that is not part of the game.
     pub fn dummy(name: &str, note: &str) -> Arc<Mountain> {

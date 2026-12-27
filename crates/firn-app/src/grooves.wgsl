@@ -5,10 +5,11 @@ struct Slice {
     @location(2) across: vec4f,
     @location(3) contact: vec4f,
     @location(4) window: vec2f,
-    // 0 for a ski, 1 for a pole, 2 for a part of a fallen body.
+    // 0 for a ski, 1 for a pole, 2 for a limb, 3 for a runnel.
     @location(5) @interpolate(flat) kind: f32,
     // 0 on snow that a ski presses, 1 on ice that it only scratches.
     @location(6) @interpolate(flat) ice: f32,
+    @location(7) @interpolate(flat) left: f32,
 }
 
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
@@ -16,8 +17,8 @@ struct Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     let local = uv * (abs(path.zw) * .5 + across.z + .33);
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
-    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, relative.z,
-        relative.w);
+    return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, floor(relative.z),
+        relative.w, 1. - 4. * fract(relative.z));
 }
 
 // What a pole tip leaves: a narrow groove with round ends and a low lip.
@@ -103,10 +104,48 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
 @fragment fn imprint(s: Slice) -> @location(0) vec4f {
+    let d = freshPrint(s);
+    // Depth is stored as a square root. The dark part of the polish
+    // channel starts at .79, so fade its contrast above that threshold.
+    let line = .79 + (d.z - .79) * s.left;
+    // In powder the whole channel shows, not just the very top. Keep
+    // a filling trench from turning into a dark polished scratch.
+    let powder = smoothstep(.006, .020, d.x*d.x*.38);
+    let polish = select(d.z*s.left, mix(line, d.z*s.left, powder), d.z>.79);
+    return vec4f(d.x*sqrt(s.left), d.y*s.left, polish, d.w*sqrt(s.left));
+}
+
+fn freshPrint(s: Slice) -> vec4f {
     if any(abs(s.window) >= vec2f(s.across.w * .5)) {
         discard;
     }
     let width = s.across.z;
+    if s.kind > 2.5 {
+        // Flowing powder presses no polished edge. Match the rounded
+        // footprint used to lift the loose skin from the contact cells.
+        let r = length(s.local) / width;
+        if r >= 1. {discard;}
+        let w = saturate(1. - r*r);
+        if s.contact.x < 0. {
+            // The fan is raised in the cells. Draw the smaller crumbs
+            // on top, only in proportion to the snow deposited here.
+            let heap = min(1., -s.contact.x * 280.);
+            let chips = lumps(s.pos.xy, 3.);
+            let clods = smoothstep(.26, .78, lumps(s.pos.xy, 10.) + .32*(chips-.5));
+            let rough = heap*w*clods;
+            // Shallow hollows between the heaps pick up skylight.
+            return vec4f(0., rough, .79+.12*heap*w*(1.-clods), w);
+        }
+        // Cut in the middle, with a soft broken lip where the wave
+        // leaves crumbs on either shoulder. The sun lights the facing lip.
+        let grain = lumps(s.pos.xy, 7.);
+        let wash = w*w*(.7+.3*grain);
+        let side = abs(dot(s.local,s.across.xy))/width;
+        let lip = smoothstep(.35,.72,side)*(1.-smoothstep(.73,1.,r));
+        let loose = lip*(.12+.41*grain)*smoothstep(.003,.022,s.contact.x);
+        return vec4f(sqrt(min(.006,s.contact.x)/.38)*wash, loose,
+            .79+.07*wash, max(wash,lip));
+    }
     if s.kind > 1.5 {
         return smear(s);
     }
@@ -206,7 +245,8 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
         // In soft snow the cells show the trough from far away as well.
         strength = mix(.24, .11, s.ice) * mix(.5, 1., skid) * (1. - soft);
     }
+    if s.kind > 2.5 {strength = .035;}
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
-    return vec4f(strength * cover * end, 0., 0., 0.);
+    return vec4f(strength * cover * end * s.left, 0., 0., 0.);
 }

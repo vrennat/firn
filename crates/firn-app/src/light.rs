@@ -78,6 +78,18 @@ pub struct Light {
     pub place: Vec4,
     pub trees: f32,
 }
+/// How far the shadow maps reach to each side, m. The first is smaller around a plinth.
+pub const MAPS: [f32; 3] = [11., 64., 240.];
+
+/// The first shadow map that something within `r` of `p` can fall into, with `p` seen
+/// from the eye, or `MAPS.len()`. The ones after it are larger and hold it too.
+pub fn first_map(sun: Vec3, p: Vec3, r: f32) -> usize {
+    let x = sun.cross(Vec3::Y).normalize();
+    let y = x.cross(sun);
+    let off = x.dot(p).abs().max(y.dot(p).abs()) - r - 0.5;
+    MAPS.iter().position(|m| off < *m).unwrap_or(MAPS.len())
+}
+
 impl Light {
     pub fn new(d: &Device) -> Self {
         let shadow = texture(
@@ -414,8 +426,8 @@ impl Light {
         let elev = sun.y.max(0.18);
         let specs = [
             (near_radius, (420. / elev).min(1400.)),
-            (64., (520. / elev).min(1600.)),
-            (240., (900. / elev).min(2200.)),
+            (MAPS[1], (520. / elev).min(1600.)),
+            (MAPS[2], (900. / elev).min(2200.)),
         ];
         specs.map(|(radius, depth_span)| {
             let row = |axis: Vec3| {
@@ -449,4 +461,32 @@ pub fn skylight(elevation: f32) -> [Vec4; 32] {
         }
         sky.extend(0.)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_falls_into_a_shadow_map_is_drawn_into_it() {
+        let sun = Vec3::new(0.6, 0.35, -0.5).normalize();
+        let eye = Vec3::new(1312.7, 2204.1, 655.3);
+        let maps = Light::matrices(sun, eye, MAPS[0]);
+        let mut held = [0; 3];
+        for i in 0..4000 {
+            let part = |k: f32| (i as f32 * k).sin();
+            let far = [20., 90., 300.][i % 3];
+            let p = Vec3::new(part(1.7), 0.3 * part(2.3), part(0.9)) * far;
+            let first = first_map(sun, p, 2.);
+            for (k, map) in maps.iter().enumerate() {
+                let at = map.project_point3(p);
+                if at.x.abs().max(at.y.abs()) < 1. + 2. / MAPS[k] {
+                    held[k] += 1;
+                    assert!(first <= k, "{p} is left out of map {k}");
+                }
+            }
+        }
+        assert!(held.iter().all(|n| *n > 50), "{held:?}");
+        assert_eq!(first_map(sun, Vec3::X * 900., 2.), MAPS.len());
+    }
 }

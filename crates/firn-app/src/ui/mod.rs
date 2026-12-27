@@ -23,6 +23,8 @@ pub struct UiOverlay {
     last_command: UiCommand,
     #[cfg(not(target_arch = "wasm32"))]
     headless_time: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    paste_modifier: bool,
 }
 
 fn captures_keyboard(ctx: &egui::Context) -> bool {
@@ -50,6 +52,8 @@ impl UiOverlay {
             last_command: UiCommand::None,
             #[cfg(not(target_arch = "wasm32"))]
             headless_time: 1.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_modifier: false,
         }
     }
 
@@ -65,14 +69,65 @@ impl UiOverlay {
             winit_state: None,
             last_command: UiCommand::None,
             headless_time: 1.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_modifier: false,
         }
     }
 
     /// Forwards a winit event to egui. Returns `true` if egui consumed it.
-    pub fn on_window_event(&mut self, window: &Window, event: &winit::event::WindowEvent) -> bool {
+    pub fn on_window_event(
+        &mut self,
+        window: &Window,
+        event: &winit::event::WindowEvent,
+        modal_text_open: bool,
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let _ = modal_text_open;
+        #[cfg(not(target_arch = "wasm32"))]
+        match event {
+            winit::event::WindowEvent::ModifiersChanged(m) => {
+                self.paste_modifier = if cfg!(target_os = "macos") {
+                    m.state().super_key()
+                } else {
+                    m.state().control_key()
+                }
+            }
+            winit::event::WindowEvent::Focused(false) => self.paste_modifier = false,
+            _ => {}
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.paste_modifier
+            && (modal_text_open || self.wants_keyboard_input())
+            && let winit::event::WindowEvent::KeyboardInput { event: kev, .. } = event
+            && kev.state.is_pressed()
+            && matches!(
+                kev.physical_key,
+                winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyV)
+            )
+            && let Some(state) = &mut self.winit_state
+            && let Some(clip) = crate::clipboard::paste()
+        {
+            state.set_clipboard_text(clip);
+        }
         self.winit_state
             .as_mut()
             .is_some_and(|s| s.on_window_event(window, event).consumed)
+    }
+
+    // Quit can arrive between a keystroke and the next redraw. Let the
+    // existing editor consume its last events without touching the surface.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_feedback(&mut self, book: &mut crate::logbook::Logbook, game: &mut GameSession) {
+        if game.note_open
+            && let Some(state) = &mut self.winit_state
+        {
+            let raw = state.egui_input_mut().take();
+            let mut output = self.ctx.run_pass(raw, |ctx| {
+                book.show(ctx, &self.theme, game, Default::default(), None);
+            });
+            // Nothing is drawn any more, and egui asserts that textures are not lost.
+            output.textures_delta.clear();
+        }
     }
 
     pub fn wants_keyboard_input(&self) -> bool {
@@ -88,6 +143,7 @@ impl UiOverlay {
         target: &TextureView,
         session: &mut GameSession,
         device: InputDevice,
+        modal_text_open: bool,
         extra: impl FnMut(&egui::Context, &mut GameSession),
     ) -> UiCommand {
         let mut raw = self
@@ -97,7 +153,7 @@ impl UiOverlay {
             .take_egui_input(window);
         // The shell already handled navigation. Do not also activate or edit
         // the last clicked egui button or slider with the same keystroke.
-        if !self.wants_keyboard_input() {
+        if !self.wants_keyboard_input() && !modal_text_open {
             raw.events.retain(|event| {
                 !matches!(
                     event,
@@ -130,6 +186,18 @@ impl UiOverlay {
         std::mem::replace(&mut self.last_command, UiCommand::None)
     }
 
+    /// Registers a native `TextureView` temporarily for one-frame full-screen presentation.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_texture(&mut self, gpu: &Gpu, view: &TextureView) -> egui::TextureId {
+        self.paint
+            .register_native_texture(&gpu.device, view, wgpu::FilterMode::Nearest)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn free_texture(&mut self, id: egui::TextureId) {
+        self.paint.free_texture(&id);
+    }
+
     /// Renders the game UI onto an offscreen texture in headless capture mode.
     /// Runs one layout warm-up pass before painting so newly shown `egui::Area`s
     /// know their exact size on the first frame.
@@ -143,15 +211,41 @@ impl UiOverlay {
         session: &mut GameSession,
         device: InputDevice,
     ) {
+        self.draw_headless_with(
+            gpu,
+            target,
+            size,
+            pixels_per_point,
+            session,
+            device,
+            Vec::new(),
+            |_, _| {},
+        );
+    }
+
+    /// Headless UI pass with injected `egui::Event`s and an optional modal overlay callback.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn draw_headless_with(
+        &mut self,
+        gpu: &Gpu,
+        target: &TextureView,
+        size: [u32; 2],
+        pixels_per_point: f32,
+        session: &mut GameSession,
+        device: InputDevice,
+        events: Vec<egui::Event>,
+        mut extra: impl FnMut(&egui::Context, &mut GameSession),
+    ) {
         let logical_w = size[0] as f32 / pixels_per_point;
         let logical_h = size[1] as f32 / pixels_per_point;
-        let make_raw = |time: f64| {
+        let make_raw = |time: f64, evs: Vec<egui::Event>| {
             let mut raw = egui::RawInput {
                 time: Some(time),
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(logical_w, logical_h),
                 )),
+                events: evs,
                 ..Default::default()
             };
             raw.viewports.insert(
@@ -164,14 +258,14 @@ impl UiOverlay {
             raw
         };
         let theme = self.theme;
-        // Layout warm-up pass so newly opened Areas / ScrollAreas compute exact bounds.
-        // Always flush `textures_delta` so the font atlas stays synchronized with `self.paint`.
         self.headless_time += 0.25;
-        let mut warmup = self.ctx.run_pass(make_raw(self.headless_time), |ctx| {
-            let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
-            theme.apply_to_ctx(ctx, scale);
-            let _ = screens::draw_screen(ctx, &theme, session, device, scale);
-        });
+        let mut warmup = self
+            .ctx
+            .run_pass(make_raw(self.headless_time, Vec::new()), |ctx| {
+                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
+                theme.apply_to_ctx(ctx, scale);
+                let _ = screens::draw_screen(ctx, &theme, session, device, scale);
+            });
         for (id, image) in &warmup.textures_delta.set {
             for delta in image {
                 self.paint
@@ -187,10 +281,10 @@ impl UiOverlay {
             gpu,
             target,
             size,
-            make_raw(self.headless_time),
+            make_raw(self.headless_time, events),
             session,
             device,
-            |_, _| {},
+            &mut extra,
         );
         self.last_command = UiCommand::None;
     }

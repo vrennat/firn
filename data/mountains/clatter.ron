@@ -7,7 +7,7 @@
     about: "Two World Cup race courses against the clock, plus a banked ski-cross track",
     kind: Park,
     size: 832,
-    heights: (1655, 1808),
+    heights: (1657, 1808),
     seed: 73,
     sun: 70,
     trees: (full: 1960, none: 2160, density: 1.0),
@@ -17,7 +17,7 @@
             push: 1.0,
             friction: (0.04, 0.095),
             press: (0.9, 0.5),
-            range: (0.8, 1.05, 1.35),
+            slow: 0.8,
             late: 2.3,
             steady: (0.15, 2.0),
             step: 0.35,
@@ -52,7 +52,7 @@
                 ],
             ),
             (
-                name: "Ski Cross", tagline: "Progressive whoops, sweeping super-berms, hips and a table finale", level: Blue, x: 704, half: 20, drop: 122,
+                name: "Ski Cross", tagline: "Progressive whoops, sweeping super-berms, hips and a long gap", level: Blue, x: 704, half: 20, drop: 122,
                 parts: [
                     Slope(14, 34),
                     Rollers((name: "Gate whoops", count: 4, pitch: 8.5, beat: 1.2, lift: 0.72, build: 0.45)),
@@ -66,8 +66,9 @@
                     Slope(9.5, 20),
                     Jump((name: "Cross gap", lip: 10, air: 1.1, soft: 0.6, width: 5, hollow: 1.1)),
                     Sweep((name: "Finish sweep", pitch: 8.5, to: 0.0, length: 52, bank: 32, wide: Some(9.0))),
-                    Turns((name: "Finish berms", count: 2, pitch: 8.5, bank: 30, sweep: 28, wide: Some(10.0), mirror: true)),
-                    Slope(8.5, 24),
+                    Slope(4, 16),
+                    // Two more berms at this speed would end 400 m past the edge of the map.
+                    Slope(-12, 90),
                 ],
             ),
         ],
@@ -140,10 +141,6 @@
         flocks: [
             (at: At(423, 280), height: 44, radius: 55, birds: 9),
             (at: At(704, 360), height: 38, radius: 40, birds: 7),
-        ],
-        plumes: [
-            (what: Spindrift, at: At(358, 40), size: 1.5),
-            (what: Spindrift, at: At(632, 42), size: 1.6),
         ],
     ),
 )

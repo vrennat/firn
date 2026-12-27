@@ -63,6 +63,10 @@ pub struct TrickTuning {
     pub late: [f64; 3],
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
+    /// The same for a spin and a flip that no pop announced, s. In less than that nobody
+    /// comes round. Who pushes the stick so late, or the key that is `go` on the snow, is
+    /// getting ready to land.
+    pub needs: [f64; 2],
     /// Nobody throws a flip in a whole flight shorter than this, s.
     pub hop: f64,
     /// The throw that starts a turn goes on this long after the lip, s. From then on
@@ -89,11 +93,12 @@ pub struct TrickTuning {
     /// rad/s², how firmly it follows, 1/s, and how softly it comes and goes, s.
     pub torque: [f64; 5],
     /// Spinning, they begin to tip to the slope of the landing that long before it, s, and
-    /// no faster than that, rad/s.
-    pub square: [f64; 2],
-    /// Tidying up for the landing over a wall, for a spin and a flip: hardest torque,
-    /// rad/s², and the miss up to which it does so and past which it does nothing, rad.
-    pub tidy: [[f64; 3]; 2],
+    /// tip at most that fast, rad/s. Coming down backwards they lean uphill that far, rad.
+    pub square: [f64; 3],
+    /// Tidying up a flip for the landing on a wall: hardest torque, rad/s², and the miss
+    /// up to which it does so and past which it does nothing, rad. For a spin see
+    /// [`Wall::tidy`].
+    pub wall_flip: [f64; 3],
     /// Opened out, a flip has so much more to turn than the bodies alone say. That slows
     /// it for as long as they stay open, and tucked again they get back what they had.
     pub spread: f64,
@@ -105,8 +110,10 @@ pub struct TrickTuning {
     /// one, and less and less of one that is larger than this. The rest is left over at
     /// the landing, so that it goes a little worse for every little error.
     pub reach: [[f64; 2]; 2],
+    /// The hardest torque of that for a spin and a flip, rad/s².
+    pub reach_hard: [f64; 2],
     /// That long before the snow they begin, s, tucked and opened out.
-    pub before: [f64; 2],
+    pub reach_from: [f64; 2],
     /// The same for keeping a trick from tipping over sideways: 1/s and rad/s.
     pub level: [f64; 2],
     /// How far a whole spin and a whole flip tuck the skier up, 0 to 1, and how
@@ -157,6 +164,7 @@ impl Default for TrickTuning {
             stays: 0.17,
             late: [22.0, 9.5, 0.06],
             ahead: 0.25,
+            needs: [0.45, 0.8],
             hop: 0.5,
             throw: 0.35,
             // Leave room to open up on long backflips. Shorter jumps
@@ -168,12 +176,13 @@ impl Default for TrickTuning {
             means: [0.2, 0.7],
             push_off: [0.15, 260.0, 350.0],
             torque: [16.0, 18.0, 10.0, 10.0, 0.04],
-            square: [0.7, 3.0],
-            tidy: [[9.0, 0.55, 0.7], [8.0, 0.4, 0.55]],
+            square: [0.7, 3.0, 0.2],
+            wall_flip: [8.0, 0.4, 0.55],
             spread: 1.3,
             check: [5.8, 4.2],
             reach: [[0.3, 0.55], [0.2, 0.6]],
-            before: [0.4, 0.8],
+            reach_hard: [9.0, 8.0],
+            reach_from: [0.4, 0.8],
             level: [4.0, 2.5],
             tuck: [0.35, 0.8, 4.0],
             tucked: [0.58, 1.05, 0.35],
@@ -847,7 +856,8 @@ impl Tricks {
                     && long >= lip.trick_air
                     && clear
             });
-            let room = air.left > t.ahead && (i == 0 || long > t.hop);
+            let least = if meant && early { t.ahead } else { t.needs[i] };
+            let room = air.left > least && (i == 0 || long > t.hop);
             if free && start && room && !(self.on && self.asked[i] && !lines_up) {
                 if !self.on {
                     self.begin(s, &air);
@@ -1002,10 +1012,12 @@ impl Tricks {
         let mut tuck: f64 = 0.0;
         let mut arms = CHEST;
         let mut help = [0.0; 2];
-        // The long axis goes over with a flip, and a spin about it with that.
-        let along = -self.up.cross(self.spin) * self.rate[0];
+        // The axis they tip over sideways about goes round with a flip. Whoever spins
+        // meanwhile would tip over by that alone.
+        let goes = axes[1].cross(axes[2]) * self.rate[1];
+        let along = [0.0, 0.0, -self.spin.dot(goes)];
         let miss =
-            |to: f64, now: f64, i: usize| (to - now) * firm + (along - whole.free()).dot(axes[i]);
+            |to: f64, now: f64, i: usize| (to - now) * firm + along[i] - whole.free().dot(axes[i]);
         for i in 0..2 {
             let (angle, rate) = (self.angle[i], self.rate[i]);
             if !self.asked[i] {
@@ -1023,8 +1035,12 @@ impl Tricks {
                 // With a hand on a ski they are folded over it and cannot.
                 let bends = air.wall.is_none() && self.hands.folded < 0.5;
                 if i == 1 && bends && air.left < t.square[0] {
-                    let quick = t.square[1];
-                    to = clamp((slope - angle) / fmax(air.left, 0.1), -quick, quick);
+                    let [_, quick, lean] = t.square;
+                    // The snow brakes the skis. Forwards the hips are behind the boots and
+                    // ready for that, and backwards they would go over them.
+                    let back = 0.5 * (1.0 - cos(self.angle[0]));
+                    let square = slope - lean * back;
+                    to = clamp((square - angle) / fmax(air.left, 0.1), -quick, quick);
                 }
                 help[i] = clamp(miss(to, rate, i), -level, level);
                 continue;
@@ -1095,7 +1111,7 @@ impl Tricks {
                 0.0
             };
             help[i] -= rate.signum() * t.check[i] * against;
-            if left < lerp(t.before[0], t.before[1], open) && air.time > t.before[0] {
+            if left < lerp(t.reach_from[0], t.reach_from[1], open) && air.time > t.reach_from[0] {
                 // On a slope they stand square to it when they are round.
                 let angle = if i == 1 { angle - slope * open } else { angle };
                 let ends = angle + rate * left;
@@ -1111,12 +1127,12 @@ impl Tricks {
                     if !(i == 1 && aim == 0.0) {
                         good = 1.0 - smoothstep(0.8, 1.3, fabs(miss));
                     }
-                    (t.tidy[i][0], alone - most * libm::tanh(miss / most))
+                    (t.reach_hard[i], alone - most * libm::tanh(miss / most))
                 } else {
                     let aim = libm::round(ends / step) * step;
                     let [most, full, none] = match air.wall {
                         Some(wall) if i == 0 => wall.tidy,
-                        _ => t.tidy[i],
+                        _ => t.wall_flip,
                     };
                     good = 1.0 - smoothstep(full, none, fabs(ends - aim));
                     (most, aim)

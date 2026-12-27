@@ -55,10 +55,10 @@ Help only ever acts across the way the skier goes, so a rail never adds speed:
 off. Only a hit faster than 6 m/s (`trip`) is a fall. All numbers are in
 `grind/tuning.rs`, what the left stick means is in `grind/turning.rs`.
 
-Start on Sidecar in Switchyard for five boxes in a row. Third Rail links
+Start on Sidecar in Sidetrack for five boxes in a row. Third Rail links
 six narrow rails, ending on the 29 m Marathon. For a transfer, try Freight.
-The tests in `crates/firn-world/tests/switchyard.rs` start at the actual
-drop points so each dismount sets up the approach to the next feature.
+The tests in `crates/firn-world/tests/all/sidetrack.rs` check the last
+line’s two airs and the bank at the end of lane three.
 
 ## Writing one
 
@@ -91,7 +91,7 @@ to land on.
 ```bash
 cargo run --release -p firn-world --example rails
 TURNS=1 cargo run --release -p firn-world --example rails
-cargo test --release -p firn-world --test rails
+cargo test --locked -p firn-world --test all rails::
 cargo run --release -p firn-app -- --capture rail-7-3 --mountain park --out DIR
 ```
 
@@ -99,12 +99,12 @@ The first sends 51 robots at every rail with different speeds, offsets, angles a
 keys. The second tries every way to turn, to pop and to steer onto a rail on every rail,
 forward and in switch and to both sides, with thumbs up to 0.1 s apart, one line each.
 Both ride the park, `PLACE=firn,paperwood` rides other places and `PLACE=all` every one
-that has rails. Outside the parks many rails have no jump before them: ride those too. The third is a third of
-the first as a test. The picture
-shows one try from the player's camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop
-to the side, 4 hold, 5 pop a spin off to the side, 6 two taps, 7 spin in, 8 hold for
-0.6 s, 9 pop a spin out over the end). `SIDE=-1` is the same to the left, `SWITCH=1` comes
-in backward and `HOLD=0.4` holds that long. `OVER=-0.1,0.2` pops with the stick over from
-0.1 s before the flick to 0.2 s after it, `LOAD=0.06` after so short a crouch, and
-`LATE=1` in the last metre. `STEER=0.2,0.1` steers from 0.2 s before the rail until 0.1 s
-on it, `FAR=0.55` with the stick that far over.
+that has rails. Outside the parks many rails have no jump before them: ride those too.
+The third is a third of the first as a test. The picture shows one try from the player's
+camera: rail 7, trick 3 (0 nothing, 1 tap, 2 pop, 3 pop to the side, 4 hold, 5 pop a spin
+off to the side, 6 two taps, 7 spin in, 8 hold for 0.6 s, 9 pop a spin out over the end).
+`SIDE=-1` is the same to the left, `SWITCH=1` comes in backward and `HOLD=0.4` holds that
+long. `OVER=-0.1,0.2` pops with the stick over from 0.1 s before the flick to 0.2 s after
+it, `LOAD=0.06` after so short a crouch, and `LATE=1` in the last metre. `STEER=0.2,0.1`
+steers from 0.2 s before the rail until 0.1 s on it, `FAR=0.55` with the stick that far
+over.

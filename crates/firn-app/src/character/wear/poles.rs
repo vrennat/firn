@@ -1,13 +1,16 @@
 //! Ski poles. In the pole's own frame the hand is at the origin and the tip
 //! at `-pole_len` down Y.
 
-use super::cloth::{Hold, Node, Surface, mix, step};
-use super::material::{Material, RUBBER, STEEL, Slot, Weave, shade};
+use super::cloth::{Hold, Node, Surface, mix};
+use super::material::{Material, STEEL, Slot, Weave, shade};
 use super::{Detail, Maker, Style};
+use crate::character::hands::Hands;
 use crate::character::look::Part;
 use crate::character::skeleton::Bone;
 use glam::Vec3;
-use std::f32::consts::TAU;
+
+/// Straps for the wrists.
+const WEBBING: [f32; 3] = [0.050, 0.054, 0.062];
 
 struct Cut {
     /// Radius of the shaft at the grip, m.
@@ -68,7 +71,7 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
     );
     m.paint(
         Slot::PoleGrip,
-        Material::new([grip, RUBBER, RUBBER], Weave::Smooth).gloss(0.15),
+        Material::new([grip, WEBBING, basket], Weave::Smooth).gloss(0.15),
     );
     m.paint(
         Slot::Basket,
@@ -84,9 +87,9 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
         let y = |y: f32| at + Vec3::NEG_Y * y;
         // Shaft with a band near the top.
         let marks: &[f32] = if m.small() {
-            &[0.02, 0.2, 0.55, 0.9, 1.]
+            &[0.05, 0.2, 0.55, 0.9, 1.]
         } else {
-            &[0.02, 1.]
+            &[0.05, 1.]
         };
         let end = length - 0.055;
         let path: Vec<_> = (marks.iter())
@@ -106,21 +109,6 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
         ];
         s.cord(&path, Vec3::X, 1., cols, |_, _| {
             node(Slot::PoleShaft).panels(-0.2, 0.2)
-        });
-        // Grip shaped for four fingers.
-        let rows = m.n(13);
-        let path: Vec<_> = (0..rows)
-            .map(|i| {
-                let t = i as f32 / (rows - 1) as f32;
-                let along = mix(-0.076, 0.070, t);
-                let ring = 0.0014 * (t * 4. * TAU).cos() * step(0.2, 0.3, t);
-                let head = 0.0075 * step(0.24, 0.10, t);
-                (y(along), (0.0135 + ring + head) * m.fig.small)
-            })
-            .collect();
-        s.cord(&path, Vec3::X, 0.9, cols, |r, _| {
-            let t = r as f32 / (rows - 1) as f32;
-            node(Slot::PoleGrip).panels(0.03 - t.min(0.2), -0.2)
         });
         if cut.sleeve {
             let path = [
@@ -160,24 +148,12 @@ fn make(m: &mut Maker<'_>, cut: &Cut) {
             let rim: Vec<_> = hub.row(3).take(n).collect();
             s.cap(&rim, Vec3::NEG_Y, -0.004);
         }
-        if cut.strap && m.small() {
-            // A loop from the head of the grip around the wrist.
-            let n = 11;
-            let path: Vec<_> = (0..n)
-                .map(|i| {
-                    let a = i as f32 / (n - 1) as f32 * TAU;
-                    let hang = (1. - a.cos()) * 0.5;
-                    let p = Vec3::new(a.sin() * 0.017, 0.060 - hang * 0.085, -0.012 - hang * 0.022);
-                    (at + p, Vec3::new(0., 0.5, -1.))
-                })
-                .collect();
-            s.strap(
-                &path,
-                |_| 0.013,
-                0.0015,
-                |_| node(Slot::PoleGrip).panels(0.2, -0.2),
-            );
-        }
     }
     m.add(&s);
+    let hands = Hands {
+        skeleton: m.skeleton,
+        size: m.fig.small,
+        detail: m.detail,
+    };
+    hands.grips(&mut m.mesh, cut.strap);
 }

@@ -5,7 +5,7 @@ use super::Course;
 use super::clock::{Event, Race, State};
 use crate::World;
 use firn_sim::input::{Buttons, InputFrame};
-use firn_sim::math::{atan2, clamp, fmax, fmin, sin};
+use firn_sim::math::{atan2, clamp, fmax, fmin, hypot, sin};
 use firn_sim::sim::{Setup, Sim, TICK};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::SkierTuning;
@@ -154,7 +154,7 @@ pub(super) fn run(
         near = at.0;
         for (gate, room) in course.gates.iter().zip(&mut told.room) {
             let (x, z) = gate.poles[0];
-            *room = room.min((feet.x - x).hypot(feet.z - z));
+            *room = room.min(hypot(feet.x - x, feet.z - z));
         }
         told.full = full as f64 / (tick + 1) as f64;
         if tick % 50 == 0 {

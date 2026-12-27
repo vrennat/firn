@@ -84,12 +84,21 @@ type Area = [IVec2; 2];
 const ALL: Area = [IVec2::ZERO, IVec2::splat(TILE_CELLS as i32 - 1)];
 
 /// The smallest area with every cell in it that `is` holds for.
-fn area(is: impl Fn(usize) -> bool) -> Option<Area> {
+fn area(mut is: impl FnMut(usize) -> bool) -> Option<Area> {
     let cell = |i: usize| IVec2::new((i % TILE_CELLS) as i32, (i / TILE_CELLS) as i32);
     (0..TILE_CELLS * TILE_CELLS)
         .filter(|i| is(*i))
         .map(|i| [cell(i); 2])
         .reduce(both)
+}
+
+/// Compare a dirty tile in place. Its hash lookup belongs outside the
+/// loop over 4,096 cells. Mass changes alone need no texture update.
+fn changes(previous: &mut [[f32; 2]], cells: &[Cell]) -> Option<Area> {
+    area(|i| {
+        let now = [cells[i].packed, cells[i].loose];
+        std::mem::replace(&mut previous[i], now) != now
+    })
 }
 
 fn both(a: Area, b: Area) -> Area {
@@ -232,6 +241,8 @@ impl Window {
 }
 
 fn put(q: &Queue, t: &Texture, mip: u32, at: IVec2, size: [u32; 2], bytes: u32, data: &[u8]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::logbook::note_snow_tile();
     let origin = Origin3d {
         x: at.x as u32,
         y: at.y as u32,
@@ -274,11 +285,14 @@ pub struct Trails {
     archive: Texture,
     /// Every mip of the archive, the finest first.
     memory: Vec<u8>,
+    /// Where in the archive there are tracks, in tiles. The rest is blank.
+    filed: Option<Area>,
     /// Tiles the archive still lacks, and 60 Hz frame units since it was last
     /// brought up to date.
     waiting: Vec<IVec2>,
     waited: f32,
     pub step_frames: f32,
+    under: Underfoot,
     live: Session,
     replay: Session,
     replaying: bool,
@@ -306,13 +320,38 @@ impl Trails {
                 view_formats: &[],
             }),
             memory: vec![0; mip(MIPS).0],
+            filed: None,
             waiting: Vec::new(),
             waited: 0.0,
             step_frames: 1.0,
+            under: Underfoot::default(),
             live: Session::default(),
             replay: Session::default(),
             replaying: false,
         }
+    }
+
+    /// Walk the releases still aloft, not the whole run. A seek can
+    /// cross an arbitrary number of landings in either direction.
+    pub fn fallen(&mut self, events: &[crate::branches::Release], time: f64, moved: bool) {
+        let layer = &mut self.under;
+        if moved || time < layer.time || events.len() < layer.count {
+            layer
+                .dirty
+                .extend(layer.heaps.drain().map(|(key, _)| (key, ALL)));
+            layer.time = 0.;
+        }
+        for e in events.iter().rev() {
+            if e.time < layer.time - 4. {
+                break;
+            }
+            let t = e.time + e.flight;
+            if layer.time < t && t <= time {
+                layer.land(e);
+            }
+        }
+        layer.time = time;
+        layer.count = events.len();
     }
 
     pub fn views(&self) -> [TextureView; 3] {
@@ -353,32 +392,50 @@ impl Trails {
         self.seen.clear();
         self.mid.lo = None;
         self.waiting.clear();
-        self.memory.fill(0);
         let session = if self.replaying {
             &self.replay
         } else {
             &self.live
         };
-        for (key, tile) in &session.averages {
-            let at = key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32)) * COARSE as i32;
-            for (i, v) in tile.coarse.iter().enumerate() {
-                let x = at.x as usize + i % COARSE;
-                self.memory[(at.y as usize + i / COARSE) * ARCHIVE + x] = *v;
-            }
-        }
-        for level in 1..MIPS {
-            let (from, wide) = mip(level - 1);
-            let (to, side) = mip(level);
-            for i in 0..side * side {
-                let at = from + i / side * 2 * wide + i % side * 2;
-                self.memory[to + i] = quarter(&self.memory, at, wide);
-            }
-        }
+        let now = (session.averages.keys())
+            .map(|key| [filed(*key); 2])
+            .reduce(both);
+        let before = std::mem::replace(&mut self.filed, now);
+        let Some([first, last]) = before.into_iter().chain(now).reduce(both) else {
+            return;
+        };
+        // Tiles along a texel of the smallest mip.
+        let step = (1 << (MIPS - 1)) / COARSE as i32;
+        let [lo, hi] = [first / step, last / step + 1].map(|at| at * step * COARSE as i32);
+        let [lo, hi] = [lo, hi].map(|at| at.as_uvec2());
         for level in 0..MIPS {
-            let (from, side) = mip(level);
-            let n = side as u32;
-            let data = &self.memory[from..from + side * side];
-            put(q, &self.archive, level, IVec2::ZERO, [n, n], 1, data);
+            let (to, side) = mip(level);
+            let [lo, hi] = [lo, hi].map(|at| at >> level);
+            let [columns, lines] = [lo.x as usize..hi.x as usize, lo.y as usize..hi.y as usize];
+            if level == 0 {
+                for z in lines.clone() {
+                    self.memory[z * side..][columns.clone()].fill(0);
+                }
+                for (key, tile) in &session.averages {
+                    let at = filed(*key) * COARSE as i32;
+                    for (i, v) in tile.coarse.iter().enumerate() {
+                        let x = at.x as usize + i % COARSE;
+                        self.memory[(at.y as usize + i / COARSE) * side + x] = *v;
+                    }
+                }
+            } else {
+                let (from, wide) = mip(level - 1);
+                for z in lines.clone() {
+                    for x in columns.clone() {
+                        let v = quarter(&self.memory, from + 2 * z * wide + 2 * x, wide);
+                        self.memory[to + z * side + x] = v;
+                    }
+                }
+            }
+            let rows = lines.map(|z| &self.memory[to + z * side..][columns.clone()]);
+            let data = rows.collect::<Vec<_>>().concat();
+            let size = (hi - lo).to_array();
+            put(q, &self.archive, level, lo.as_ivec2(), size, 1, &data);
         }
     }
 
@@ -392,31 +449,39 @@ impl Trails {
     ) -> Vec4 {
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
-        let mut cells = vec![Cell::default(); TILE_CELLS * TILE_CELLS];
-        // Only what changed is smoothed again: a few steps of two skis, not
-        // whole tiles.
+        // Borrow open tiles. Only archived tracks need unpacking.
+        let mut unpacked = Vec::new();
         let mut near: HashMap<IVec2, Area> = HashMap::new();
-        for key in tiles.drain_dirty() {
-            let known = tiles.copy(key, &mut cells);
-            let key = IVec2::new(key.x, key.z);
-            let now: Vec<_> = cells.iter().map(|c| [c.packed, c.loose]).collect();
-            let averages = &mut self.session().averages;
-            let old = averages.get(&key).map(|a| a.extent);
-            let changed = if known {
-                let at = (key.as_dvec2() + 0.5) * TILE;
-                let averages = Averages::of(&cells, ice(hill.appearance(at.x, at.y).hardness));
-                let all = old.map_or(averages.extent, |old| both(old, averages.extent));
-                self.session().averages.insert(key, averages);
-                match self.seen.insert(key, now) {
-                    Some(was) => area(|i| self.seen[&key][i] != was[i]),
-                    None => Some(all),
-                }
+        for dirty in tiles.drain_dirty() {
+            let cells = if let Some(tile) = tiles.tile(dirty) {
+                Some(tile.cells.as_slice())
             } else {
-                averages.remove(&key);
-                self.seen.remove(&key);
-                Some(ALL)
+                unpacked.resize(TILE_CELLS * TILE_CELLS, Cell::default());
+                tiles
+                    .copy(dirty, &mut unpacked)
+                    .then_some(unpacked.as_slice())
             };
-            let Some(changed) = changed else { continue };
+            let key = IVec2::new(dirty.x, dirty.z);
+            let changed = if let Some(cells) = cells {
+                let previous = self.seen.entry(key).or_default();
+                let changed = if previous.is_empty() {
+                    previous.extend(cells.iter().map(|c| [c.packed, c.loose]));
+                    None
+                } else if let Some(bounds) = changes(previous, cells) {
+                    Some(bounds)
+                } else {
+                    continue;
+                };
+                let at = (key.as_dvec2() + 0.5) * TILE;
+                let averages = Averages::of(cells, ice(hill.appearance(at.x, at.y).hardness));
+                let extent = averages.extent;
+                let old = self.session().averages.insert(key, averages);
+                changed.unwrap_or_else(|| old.map_or(extent, |a| both(a.extent, extent)))
+            } else {
+                self.session().averages.remove(&key);
+                self.seen.remove(&key);
+                ALL
+            };
             self.waiting.push(key);
             if self.mid.has(key) && !mid.contains(&key) {
                 mid.push(key);
@@ -438,6 +503,13 @@ impl Trails {
         } else {
             &self.live
         };
+        for (key, area) in self.under.dirty.drain(..) {
+            if self.near.has(key) {
+                near.entry(key)
+                    .and_modify(|a| *a = both(*a, area))
+                    .or_insert(area);
+            }
+        }
         // Wipe what the map held of other ground at once. The tracks there come
         // in from the near side, a few in each frame.
         let jumped = new.len() * 4 > self.near.full.len();
@@ -449,7 +521,7 @@ impl Trails {
                 let near = session.averages.get(&(key - side));
                 near.is_some_and(|a| reached(a.extent, *side).is_some())
             });
-            if tracked {
+            if tracked || self.under.heaps.contains_key(&key) {
                 self.coming.push(key);
             }
         }
@@ -458,7 +530,10 @@ impl Trails {
         (self.coming).sort_by(|a, b| off(b).total_cmp(&off(a)));
         let rest = self.coming.len().saturating_sub(budget);
         near.extend(self.coming.drain(rest..).map(|key| (key, ALL)));
-        let mut open = Open::default();
+        let mut open = Open {
+            under: Some(&self.under),
+            ..Default::default()
+        };
         for (key, area) in near {
             let data = open.read(tiles, key, area);
             self.near.patch(q, key, area, &data);
@@ -484,7 +559,9 @@ impl Trails {
         for key in waiting {
             let coarse = self.session().averages.get(&key);
             let coarse = coarse.map_or([0; COARSE * COARSE], |a| a.coarse);
-            let at = key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32)) * COARSE as i32;
+            let at = filed(key);
+            self.filed = Some(self.filed.map_or([at; 2], |area| both(area, [at; 2])));
+            let at = at * COARSE as i32;
             for (i, v) in coarse.iter().enumerate() {
                 let x = at.x as usize + i % COARSE;
                 self.memory[(at.y as usize + i / COARSE) * ARCHIVE + x] = *v;
@@ -514,6 +591,11 @@ fn tile(key: IVec2) -> TileKey {
     TileKey { x: key.x, z: key.y }
 }
 
+/// Where a tile lies in the archive.
+fn filed(key: IVec2) -> IVec2 {
+    key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32))
+}
+
 /// Where a mip starts in the memory of the archive, and its side.
 fn mip(level: u32) -> (usize, usize) {
     let side = |l: u32| ARCHIVE >> l;
@@ -532,13 +614,83 @@ fn quarter(memory: &[u8], at: usize, wide: usize) -> u8 {
 /// Cells around a tile that its smoothed copy depends on.
 const REACH: usize = 8;
 
+/// An impact on the 5 cm snow tiles. Keep the relief apart from ski
+/// support: even a large dump must not steer the skier on a return visit.
+#[derive(Clone, Copy)]
+struct Heap {
+    center: glam::Vec2,
+    radius: f32,
+    depth: f32,
+    side: glam::Vec2,
+}
+
+impl Heap {
+    fn print(self, [first, last]: Area, cells: &mut [[f32; 2]]) {
+        let r = self.radius;
+        let lo = (self.center - 1.6 * r).floor().as_ivec2().max(first);
+        let hi = (self.center + 1.6 * r).ceil().as_ivec2().min(last);
+        let w = last.x - first.x + 1;
+        for z in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let cell = &mut cells[((z - first.y) * w + x - first.x) as usize];
+                let p = (IVec2::new(x, z).as_vec2() - self.center) / r;
+                let bump = |v: glam::Vec2| (1. - v.length_squared()).max(0.).powi(2);
+                // Broken core, a smaller pile beside it and the two
+                // hollows punched by the outer lumps.
+                let b = bump(p) + 0.47 * bump((p - self.side * 0.69) * 1.52);
+                let holes =
+                    bump((p + self.side * 0.94) * 2.52) + bump((p - self.side.perp()) * 2.86);
+                cell[0] += self.depth * 0.45 * holes;
+                cell[1] += self.depth * b;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Underfoot {
+    heaps: HashMap<IVec2, Vec<Heap>>,
+    dirty: Vec<(IVec2, Area)>,
+    time: f64,
+    count: usize,
+}
+
+impl Underfoot {
+    fn land(&mut self, r: &crate::branches::Release) {
+        let center = DVec2::new(r.landing.x, r.landing.z) / CELL - 0.5;
+        let radius = 0.215 * (r.mass as f32).cbrt();
+        let depth = (r.mass as f32 * 0.88 / 160.) / (1.26 * radius * radius);
+        let radius = radius / CELL as f32;
+        let angle = (r.place.x * 17. + r.place.z * 31.) as f32;
+        let side = glam::Vec2::from_angle(angle);
+        let n = TILE_CELLS as i32;
+        let bound = |sign: f64| (center + sign * 1.6 * f64::from(radius)).floor().as_ivec2();
+        let (a, b) = (bound(-1.), bound(1.) + 1);
+        for z in a.y.div_euclid(n)..=b.y.div_euclid(n) {
+            for x in a.x.div_euclid(n)..=b.x.div_euclid(n) {
+                let key = IVec2::new(x, z);
+                let origin = key * n;
+                self.heaps.entry(key).or_default().push(Heap {
+                    center: (center - origin.as_dvec2()).as_vec2(),
+                    radius,
+                    depth,
+                    side,
+                });
+                self.dirty
+                    .push((key, [(a - origin).max(ALL[0]), (b - origin).min(ALL[1])]));
+            }
+        }
+    }
+}
+
 /// Shelved tiles unpacked so far, so that neighbours do not unpack them again.
 #[derive(Default)]
-struct Open {
+struct Open<'a> {
+    under: Option<&'a Underfoot>,
     tiles: HashMap<IVec2, Option<Vec<Cell>>>,
 }
 
-impl Open {
+impl Open<'_> {
     /// Some cells of a tile, height change and loose snow, as snow that soft
     /// lies. See [`soften`].
     fn read(&mut self, tiles: &SnowTiles, key: IVec2, [first, last]: Area) -> Vec<Texel> {
@@ -583,6 +735,11 @@ impl Open {
         let mut shape = soften(&raw, wide);
         if let Some(depths) = slide {
             slump(depths, wide, &mut shape);
+        }
+        if let Some(heaps) = self.under.and_then(|u| u.heaps.get(&key)) {
+            for heap in heaps {
+                heap.print([first, last], &mut shape);
+            }
         }
         shape.into_iter().map(texel).collect()
     }
@@ -732,6 +889,22 @@ mod tests {
     use super::*;
 
     const PADDED: usize = TILE_CELLS + 2 * REACH;
+
+    #[test]
+    fn dirty_tiles_only_redraw_where_relief_changed() {
+        let mut last = vec![[0.; 2]; TILE_CELLS * TILE_CELLS];
+        let mut cells = vec![Cell::default(); last.len()];
+        cells[1].mass = 2.;
+        cells[3].packed = 0.04;
+        cells[TILE_CELLS + 7].loose = 0.03;
+        assert_eq!(
+            changes(&mut last, &cells),
+            Some([IVec2::new(3, 0), IVec2::new(7, 1)])
+        );
+        assert_eq!(changes(&mut last, &cells), None);
+        cells[3].packed = 0.;
+        assert_eq!(changes(&mut last, &cells), Some([IVec2::new(3, 0); 2]));
+    }
 
     #[test]
     fn a_cut_on_ice_stays_faint_from_afar() {

@@ -529,7 +529,8 @@ Starting design: four bodies and two actuated legs.
 | Left foot | 14.5 kg | Lower leg, boot, binding, ski |
 | Right foot | 14.5 kg | The same |
 
-These are the default 87 kg skier's masses. Gameplay also offers 72 and 102 kg
+These are the masses of the 87 kg skier, the only one in the game. Runs logged
+while weight was a choice, and comparisons, may also use 72 and 102 kg
 equipped. The upper body and pelvis share the change in proportion to their
 default masses, with their moments of inertia scaled in the same proportion.
 The foot assemblies and leg reach stay fixed.

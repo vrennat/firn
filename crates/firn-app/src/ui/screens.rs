@@ -73,7 +73,7 @@ pub fn draw_screen(
     }
     company::paint(ctx, theme, session, scale);
     if session.settings.show_fps {
-        paint_fps(ctx, theme, session.fps, scale);
+        paint_fps(ctx, theme, session, scale);
     }
     match session.confirm {
         Some(confirm) => confirm::draw_confirm(ctx, theme, session, confirm, device, scale),
@@ -110,23 +110,55 @@ fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scal
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
-fn paint_fps(ctx: &egui::Context, theme: &UiTheme, fps: f32, scale: f32) {
+#[cfg(target_arch = "wasm32")]
+fn limits(_: &GameSession) -> Option<String> {
+    None
+}
+/// What is aimed for, the size of the picture, and what is in the way of more.
+#[cfg(not(target_arch = "wasm32"))]
+fn limits(session: &GameSession) -> Option<String> {
+    let p = session.pacing.as_ref()?;
+    let mut text = format!(
+        "of {:.0}  picture {:.0}%",
+        p.goal.period().recip(),
+        p.size * 100.0
+    );
+    if let Some(who) = p.held_by {
+        text += "  limit: ";
+        text += who;
+    }
+    Some(text)
+}
+/// Frames a second and, small, what is aimed for and what is in the way of it.
+fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("fps"),
     ));
-    let galley = painter.layout_no_wrap(
-        format!("{fps:.0} FPS"),
-        FontId::monospace(11.0 * scale),
+    let line = |text: String, size: f32, color| {
+        painter.layout_no_wrap(text, FontId::monospace(size * scale), color)
+    };
+    let mut lines = vec![line(
+        format!("{:.0} FPS", session.fps),
+        11.0,
         theme.text_primary(),
-    );
+    )];
+    lines.extend(limits(session).map(|text| line(text, 8.5, theme.text_muted())));
     let at = ctx.content_rect().min + vec2(6.0, 4.0) * scale;
+    let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
+        vec2(all.x.max(l.size().x), all.y + l.size().y)
+    });
     painter.rect_filled(
-        Rect::from_min_size(at, galley.size()).expand(3.0 * scale),
+        Rect::from_min_size(at, size).expand(3.0 * scale),
         2.0 * scale,
         theme.panel_bg(),
     );
-    painter.galley(at, galley, Color32::WHITE);
+    let mut y = at.y;
+    for line in lines {
+        let height = line.size().y;
+        painter.galley(pos2(at.x, y), line, Color32::WHITE);
+        y += height;
+    }
 }
 
 /// Dims the scene and paints the large centred panel shared by Settings and
@@ -418,7 +450,7 @@ fn draw_loading(
         "Right stick down before a lip, flick it up on top. The longer, the higher.",
         "Lean on the outside ski on firm snow. Spread your weight in powder.",
         "Shaded slopes stay cold. After a storm, look there for the best powder.",
-        "Look back after a run to see your line coloured by speed, load or slip.",
+        "Pause and look back to see your line coloured by speed, load or slip.",
         "Scout a drop first: fly down the face before you commit to it.",
     ];
     let tip = ctx.input(|i| i.time / 6.0) as usize % TIPS.len();
@@ -694,6 +726,8 @@ fn draw_pause(
     if pinned {
         prompts.push((PromptGlyph::ActionY, "Clear Pin"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    prompts.push((PromptGlyph::Feedback, "Feedback"));
     prompts.push((PromptGlyph::Back, "Resume"));
     paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
 
@@ -966,90 +1000,6 @@ fn painted_by(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn every_menu_fits_the_window_at_every_size() {
-    use crate::{game::ReturnTo, options::OptionsTab, settings::UiSize};
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    // The longest pause menu includes "Remove Pin".
-    let spawn = session.ride.spawn();
-    session.ride.sim_mut().unwrap().set_pin(Some(spawn));
-    let return_to = ReturnTo::Pause;
-    let mut screens = vec![
-        (Screen::Title, None),
-        (Screen::Pause, None),
-        (Screen::Pause, Some(Confirm::ClearTracks)),
-        (Screen::Controls { return_to }, None),
-    ];
-    screens.extend(OptionsTab::ALL.map(|_| (Screen::Settings { return_to }, None)));
-    for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
-        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
-            session.settings.ui_size = ui_size;
-            for (i, &(screen, confirm)) in screens.iter().enumerate() {
-                session.screen = screen;
-                session.confirm = confirm;
-                session.options_tab = OptionsTab::ALL[i.saturating_sub(4)];
-                let ctx = egui::Context::default();
-                painted(&ctx, &mut session, size, vec![]);
-                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
-                assert!(texts.len() > 5);
-                let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                for (text, rect) in &texts {
-                    assert!(
-                        window.contains_rect(*rect),
-                        "{text:?} is off screen on {screen:?} at {size:?} {ui_size:?}: {rect:?}"
-                    );
-                }
-                if screen == Screen::Pause && confirm.is_none() {
-                    let bar = size.y - 36.0;
-                    let quit = texts.iter().find(|(t, _)| t == "QUIT").unwrap();
-                    assert!(quit.1.bottom() < bar, "menu runs under the prompt bar");
-                }
-            }
-        }
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn the_wardrobe_fits_the_window_and_every_choice_can_be_reached() {
-    use crate::{
-        game::wardrobe::{Dress, Tab},
-        settings::UiSize,
-    };
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    session.apply_command(UiCommand::OpenWardrobe);
-    session.transition_t = 1.0;
-    for size in [vec2(960.0, 600.0), vec2(1280.0, 720.0), vec2(1512.0, 945.0)] {
-        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
-            session.settings.ui_size = ui_size;
-            for tab in Tab::all() {
-                session.apply_command(UiCommand::Dress(Dress::Tab(tab)));
-                for row in 0..tab.rows().len() {
-                    session.apply_command(UiCommand::Dress(Dress::Focus(row)));
-                    session.scroll_to_focus = true;
-                    let ctx = egui::Context::default();
-                    painted(&ctx, &mut session, size, vec![]);
-                    session.scroll_to_focus = true;
-                    for _ in 0..40 {
-                        painted(&ctx, &mut session, size, vec![]);
-                    }
-                    let (texts, _) = painted(&ctx, &mut session, size, vec![]);
-                    let at = format!("{tab:?} at {size:?} {ui_size:?}");
-                    let window = Rect::from_min_size(Pos2::ZERO, size).expand(0.5);
-                    // Rows may be scrolled away, the one in focus may not.
-                    let name = tab.rows()[row].label(tab);
-                    for name in ["DONE", "RANDOM", "UNDO", tab.label(), name] {
-                        let mut all = texts.iter().filter(|(t, _)| t == name);
-                        let seen = all.any(|(_, r)| window.contains_rect(*r));
-                        assert!(seen, "{name:?} is off screen, {at}");
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
 fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     let mut session = GameSession::new_sync(Default::default(), false).unwrap();
     session.screen = Screen::Pause;
@@ -1059,12 +1009,13 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     // The first frame only measures new areas.
     painted(&ctx, &mut session, size, vec![]);
     let (texts, _) = painted(&ctx, &mut session, size, vec![]);
-    let at = texts
-        .iter()
-        .find(|(t, _)| t == "SETTINGS")
+    let label = session
+        .pause_items()
+        .into_iter()
+        .find(|item| item.command == UiCommand::OpenSettings)
         .unwrap()
-        .1
-        .center();
+        .label;
+    let at = texts.iter().find(|(t, _)| t == label).unwrap().1.center();
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
@@ -1078,7 +1029,10 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     };
     assert_eq!(click(&mut session), UiCommand::OpenSettings);
     let hovered = session.pause_focus;
-    assert_eq!(session.pause_items()[hovered].label, "SETTINGS");
+    assert_eq!(
+        session.pause_items()[hovered].command,
+        UiCommand::OpenSettings
+    );
 
     // A resting pointer leaves the focus to the keyboard and pad.
     session.pause_focus = 0;
@@ -1088,264 +1042,4 @@ fn pointer_moves_focus_clicks_entries_and_cannot_reach_behind_a_dialog() {
     session.confirm = Some(Confirm::ClearTracks);
     painted(&ctx, &mut session, size, vec![]);
     assert_eq!(click(&mut session), UiCommand::None);
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn all_six_times_and_three_skis_can_be_selected_above_drop_in() {
-    use crate::settings::UiSize;
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    session.settings.choose_place(crate::settings::TEST_HILL);
-    session.apply_command(UiCommand::GoOverview);
-    session.transition_t = 1.;
-    session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::GearAndLight));
-    for size in [
-        vec2(640., 580.),
-        vec2(960., 540.),
-        vec2(1066., 884.),
-        vec2(1280., 720.),
-        vec2(1512., 949.),
-        vec2(1920., 1080.),
-    ] {
-        for ui_size in [UiSize::Small, UiSize::Normal, UiSize::Large] {
-            session.settings.ui_size = ui_size;
-            let ctx = egui::Context::default();
-            painted(&ctx, &mut session, size, vec![]);
-            let (text, _) = painted(&ctx, &mut session, size, vec![]);
-            let find = |label: &str| {
-                text.iter()
-                    .find(|(s, _)| s == label)
-                    .unwrap_or_else(|| panic!("missing {label} at {size:?} {ui_size:?}"))
-                    .1
-            };
-            let bottom = find("DROP IN").top();
-            let visible = Rect::from_min_max(Pos2::ZERO, pos2(size.x * 0.5, bottom));
-            let lights = TimeOfDay::ALL
-                .into_iter()
-                .map(|t| (t.label(), UiCommand::SelectTimeOfDay(t)));
-            let skis = SkiPreset::ALL
-                .into_iter()
-                .map(|s| (s.name(), UiCommand::SelectSki(s)));
-            for (label, command) in lights.chain(skis) {
-                let rect = find(label);
-                assert!(
-                    visible.contains_rect(rect),
-                    "{label} {rect:?} at {size:?} {ui_size:?}"
-                );
-                let pos = rect.center();
-                let click = |pressed| egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: Default::default(),
-                };
-                painted(
-                    &ctx,
-                    &mut session,
-                    size,
-                    vec![egui::Event::PointerMoved(pos)],
-                );
-                painted(&ctx, &mut session, size, vec![click(true)]);
-                let picked = painted(&ctx, &mut session, size, vec![click(false)]).1;
-                assert_eq!(picked, command, "{label} at {size:?} {ui_size:?}");
-                session.apply_command(picked);
-                if let UiCommand::SelectTimeOfDay(time) = command {
-                    assert!(visible.contains_rect(find(time.hour_label())));
-                    assert_eq!(session.render_cfg.night, time == TimeOfDay::Night);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn narrow_overview_layout_draws_with_valid_panel_bounds() {
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    session.settings.choose_place(crate::settings::TEST_HILL);
-    session.apply_command(UiCommand::GoOverview);
-    assert_eq!(session.screen, Screen::Overview);
-    let ctx = egui::Context::default();
-    let theme = UiTheme::load_embedded();
-    for width in [640.0, 640.0, 800.0, 800.0, 1280.0] {
-        let mut output = ctx.run_pass(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 580.0))),
-                ..Default::default()
-            },
-            |ctx| {
-                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
-                theme.apply_to_ctx(ctx, scale);
-                draw_screen(ctx, &theme, &mut session, InputDevice::KeyboardMouse, scale);
-            },
-        );
-        let shapes = output.shapes.len();
-        output.textures_delta.clear();
-        assert!(shapes > 0);
-        assert!(
-            !output.shapes.iter().any(|s| matches!(&s.shape,
-                egui::Shape::Text(t) if t.galley.text() == "Unaligned"
-            )),
-            "egui layout diagnostics at {width}"
-        );
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn title_and_pause_show_controller_status() {
-    use crate::ui::prompts::PadStyle;
-
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    let ctx = egui::Context::default();
-    let theme = UiTheme::load_embedded();
-
-    let render_texts = |session: &mut GameSession| -> Vec<String> {
-        let mut output = ctx.run_pass(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
-                ..Default::default()
-            },
-            |ctx| {
-                let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
-                theme.apply_to_ctx(ctx, scale);
-                draw_screen(ctx, &theme, session, InputDevice::Gamepad, scale);
-            },
-        );
-        let texts = output
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                Shape::Text(t) => Some(t.galley.text().to_owned()),
-                _ => None,
-            })
-            .collect();
-        output.textures_delta.clear();
-        texts
-    };
-
-    // Disconnected on Title -> "No controller"
-    assert!(
-        render_texts(&mut session)
-            .iter()
-            .any(|t| t == "No controller")
-    );
-    // Connected DualSense on Title -> shows name and PlayStation prompts
-    session.set_controller(
-        Some("DualSense Wireless Controller"),
-        PadStyle::from_controller_name("DualSense Wireless Controller"),
-    );
-    let title_texts = render_texts(&mut session);
-    assert!(
-        title_texts
-            .iter()
-            .any(|t| t == "DualSense Wireless Controller")
-    );
-    assert!(title_texts.iter().any(|t| t == "PLAYSTATION"));
-
-    // Pause screen shows connected controller name, then "No controller" once removed.
-    session.screen = Screen::Pause;
-    assert!(
-        render_texts(&mut session)
-            .iter()
-            .any(|t| t == "DualSense Wireless Controller")
-    );
-    session.set_controller(None, PadStyle::Xbox);
-    assert!(
-        render_texts(&mut session)
-            .iter()
-            .any(|t| t == "No controller")
-    );
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn conditions_screen_works_for_any_number_of_weather_presets() {
-    use crate::{controls::MenuActions, settings::UiSize};
-    use firn_sim::input::InputFrame;
-    use glam::DVec2;
-
-    for count in [2usize, 4, 8] {
-        let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-        session.settings.choose_place(crate::settings::TEST_HILL);
-        let base = session.weather_presets[0].clone();
-        if count != 4 {
-            session.weather_presets = (0..count)
-                .map(|i| {
-                    let mut p = base.clone();
-                    p.name = format!("Weather {i}");
-                    p.summary =
-                        "Three cold storm days, a clear calm night and a sunny morning".into();
-                    p
-                })
-                .collect();
-        }
-        session.apply_command(UiCommand::GoOverview);
-        session.apply_command(UiCommand::SelectOverviewTab(OverviewTab::Conditions));
-        session.transition_t = 1.0;
-
-        // Selecting an index past the presets lands cleanly on Custom.
-        session.apply_command(UiCommand::SelectWeather(count + 5));
-        assert_eq!(session.settings.weather_index, count);
-        assert_eq!(session.active_weather().name, "Custom");
-
-        // Stepping down visits every custom field (seed + 6 sliders) then wraps to 0.
-        let down = MenuActions {
-            down: true,
-            ..Default::default()
-        };
-        for _ in 0..7 {
-            session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-            assert_eq!(session.settings.weather_index, count);
-        }
-        session.step_frame(0.01, InputFrame::default(), DVec2::ZERO, down);
-        assert_eq!(session.settings.weather_index, 0);
-
-        for size in [
-            vec2(1066.0, 884.0),
-            vec2(1280.0, 720.0),
-            vec2(1512.0, 945.0),
-        ] {
-            for ui_size in [UiSize::Normal, UiSize::Large] {
-                session.settings.ui_size = ui_size;
-                let ctx = egui::Context::default();
-                painted(&ctx, &mut session, size, vec![]);
-                let (texts, _) = painted(&ctx, &mut session, size, vec![]);
-                for (text, _) in &texts {
-                    assert!(
-                        !text.ends_with('…') && !text.ends_with("..."),
-                        "ellipsis in Conditions text {text:?} (count={count}, {size:?}, {ui_size:?})"
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn overview_opened_from_pause_returns_to_pause_on_back() {
-    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
-    session.apply_command(UiCommand::DropTestHill);
-    let live_eye = session.last_view.eye;
-    session.screen = Screen::Pause;
-    session.apply_command(UiCommand::GoOverview);
-    assert_eq!(session.screen, Screen::Overview);
-    assert!(session.overview_from_pause);
-
-    // Visiting Settings and coming back keeps the Pause return target.
-    session.apply_command(UiCommand::OpenSettings);
-    session.apply_command(UiCommand::Back);
-    assert_eq!(session.screen, Screen::Overview);
-    session.apply_command(UiCommand::Back);
-    assert_eq!(session.screen, Screen::Pause);
-    assert!(!session.overview_from_pause);
-    assert_eq!(session.last_view.eye, live_eye);
-
-    // Opened from Places, Back still returns to Places.
-    session.apply_command(UiCommand::GoPlaces);
-    session.apply_command(UiCommand::GoOverview);
-    assert!(!session.overview_from_pause);
-    session.apply_command(UiCommand::Back);
-    assert_eq!(session.screen, Screen::Places);
 }

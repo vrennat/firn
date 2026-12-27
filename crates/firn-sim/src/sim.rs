@@ -17,7 +17,7 @@ use crate::skier::{Landed, Scene, Skier, SkierTuning};
 use crate::snapshot::{ControlSnap, SKI_NODES, SimEvent, SkiNode, SkierMode, Snapshot};
 use crate::snow::{Marks, Parcel, SkiMark, SnowTiles, SnowTuning, Spray, Thrown};
 use crate::terrain::Terrain;
-use crate::weather::WeatherPreset;
+use crate::weather::{Now, Outlook, WeatherPreset};
 
 /// Seconds per tick.
 pub const TICK: f64 = 1.0e-3;
@@ -31,20 +31,42 @@ pub struct Setup {
     pub wind: DVec3,
     /// How hard it gusts, 0 to 1. See [`Air::gusts`].
     pub gusts: f64,
-    /// Seeds the crash motors. Nothing else is random.
+    /// Seeds the crash motors, the gusts and the squalls. Nothing else is random.
     pub seed: u64,
+    /// What the weather does during the run.
+    pub sky: Outlook,
+    /// Share of the branches left bare by the weather before the run.
+    pub branch_loss: f32,
 }
 
 impl Setup {
     /// A run in this weather.
     pub fn in_weather(ski: SkiPreset, weather: &WeatherPreset) -> Self {
-        let Air { mean, gusts, seed } = Air::of(weather);
+        let air = Air::of(weather);
+        // Snow on needles is lost to thaw and shaken off by wind. Count the
+        // last two days of actual precipitation (mm water equivalent).
+        let mut load = 0.;
+        for h in weather.hours.iter().rev().take(48).rev() {
+            let thaw = smoothstep(-3., 1., h.air);
+            let wind = smoothstep(4., 17., h.wind);
+            load = clamp(load + h.precip * (1. - thaw) / 12., 0., 1.)
+                * (1. - 0.30 * thaw - 0.20 * wind);
+        }
         Self {
             ski,
-            wind: mean,
-            gusts,
-            seed,
+            wind: air.mean,
+            gusts: air.gusts,
+            seed: air.seed,
+            sky: weather.sky,
+            branch_loss: (1. - load) as f32,
         }
+    }
+
+    /// Loss of relief per second. The wind moves loose grains into the
+    /// hollows, and fresh snow buries even a sheltered track.
+    pub fn weather_rate(&self) -> f64 {
+        let blowing = smoothstep(2.0, 15.0, self.wind.length());
+        0.009 * blowing + 0.012 * clamp(self.sky.snow, 0., 1.)
     }
 
     /// The wind of this run, at any place and time.
@@ -52,8 +74,14 @@ impl Setup {
         Air {
             mean: self.wind,
             gusts: self.gusts,
+            change: self.sky.change,
             seed: self.seed,
         }
+    }
+
+    /// The weather of this run at a time.
+    pub fn weather(&self, time: f64) -> Now {
+        self.sky.at(self.seed, time)
     }
 }
 
@@ -153,6 +181,17 @@ impl Default for FallTuning {
     }
 }
 
+/// How hard a touch on open snow is, m/s: for a skier who comes in like this, `speed` of
+/// it straight into the face the ski has struck. Above [`FallTuning::landing`] they crash.
+pub fn touch_load(s: &Skier, incoming: DVec3, speed: f64) -> f64 {
+    // Both the broad landing the legs braced for and the actual face count.
+    let flight = &s.control.flight;
+    let felt = flight.through(&s.tune.flight, speed);
+    // Above 27 m/s the same runout gives less time to turn the velocity into the
+    // slope. From 31 m/s on that does not grow any more: a long steep landing holds.
+    fmax(flight.hit(), felt) * clamp(incoming.length() / 27., 1., 1.15)
+}
+
 /// What one ski has reported to the renderer so far.
 #[derive(Clone, Copy, Debug, Default)]
 struct MarkState {
@@ -162,6 +201,9 @@ struct MarkState {
 
 #[derive(Clone, Debug)]
 pub struct Sim {
+    /// The trunk struck this tick. Even a fall which skips the brush
+    /// response can shake off the load of snow.
+    pub struck_tree: Option<crate::terrain::Obstacle>,
     pub tiles: SnowTiles,
     pub spray: Spray,
     pub marks: Marks,
@@ -214,6 +256,7 @@ impl Sim {
     ) -> Self {
         let solver = SolverTuning::default();
         let mut sim = Self {
+            struck_tree: None,
             tiles: SnowTiles::default(),
             spray: Spray::default(),
             marks: Marks::default(),
@@ -432,8 +475,13 @@ impl Sim {
     /// Advances one millisecond.
     pub fn step(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
         self.snapshot.events.clear();
+        self.struck_tree = None;
         self.snapshot.tick += 1;
         self.snapshot.time = self.snapshot.tick as f64 * TICK;
+        if self.snapshot.tick.is_multiple_of(16) {
+            self.tiles
+                .weather_by(self.setup.weather_rate() * 16. * TICK);
+        }
         let pressed = |b: Buttons, old: Buttons| input.buttons.has(b) && !old.has(b);
         let old = core::mem::replace(&mut self.last_buttons, input.buttons);
 
@@ -495,11 +543,14 @@ impl Sim {
                 self.skier.begin_pivot(input.steer());
             }
             self.push_off(input, pressed(Buttons::POLE_PUSH, old));
+            self.tiles.sluff.drag(&mut self.skier);
             self.ski(terrain, input);
         }
-        let wind = self.wind();
+        let wind = self.wind(terrain);
         self.spray.step(terrain, &mut self.tiles, wind, TICK);
         self.publish(terrain);
+        self.tiles
+            .advance_sluff(terrain, &self.snapshot, &mut self.marks);
     }
 
     /// Lets the fallen skier rise when they can, and ski on from there.
@@ -585,12 +636,12 @@ impl Sim {
     }
 
     /// The wind on the skier now.
-    fn wind(&self) -> DVec3 {
-        self.setup.air().at(self.snapshot.com, self.snapshot.time)
+    fn wind(&self, terrain: &dyn Terrain) -> DVec3 {
+        (self.setup.air()).over(terrain, self.snapshot.com, self.snapshot.time)
     }
 
     fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
-        let wind = self.wind();
+        let wind = self.wind(terrain);
         let mut scene = Scene {
             terrain,
             tiles: &mut self.tiles,
@@ -635,19 +686,11 @@ impl Sim {
                 });
                 let incoming = self.snapshot.velocity;
                 let speed = fmax(-incoming.dot(normal), 0.0);
-                let predicted = s.control.flight.hit();
                 // A rail or a pipe wall has its own catch and miss rules.
-                // On open snow check both the broad landing the legs braced
-                // for and the actual face the loaded ski has just struck.
                 let load = if s.grind.touching() || s.ride.on() {
-                    predicted
+                    s.control.flight.hit()
                 } else {
-                    // Above 27 m/s the same runout gives less time to turn
-                    // the velocity into the slope. A tangential touchdown
-                    // still costs nothing, even after a long descent.
-                    let flight = &s.control.flight;
-                    let felt = flight.through(&s.tune.flight, speed);
-                    fmax(predicted, felt) * fmax(1., incoming.length() / 27.)
+                    touch_load(s, incoming, speed)
                 };
                 slammed |= load > self.falls.landing;
                 events.push(SimEvent::Landing { speed });
@@ -734,6 +777,7 @@ impl Sim {
             || s.control.sense.lean.abs() > 1.35
             || s.grind.blow > s.grind.tune.trip;
         let contact = contact::collide(terrain, s, &self.falls, self.snapshot.time);
+        self.struck_tree = contact.trunk;
         fell |= contact.fall;
         if fell {
             if let Some(trick) = s.tricks.cut(&s.tune.tricks) {
@@ -945,6 +989,7 @@ fn slice(
     });
     let r = &ski.report;
     SkiMark {
+        weather: 0.,
         position: middle,
         along: pose.forward(),
         across,

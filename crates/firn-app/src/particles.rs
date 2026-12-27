@@ -13,11 +13,12 @@ use crate::{
     spray::{self, Burst, FRAME_LIMIT, SIDE, Seed, SprayLooks},
 };
 use firn_sim::{
+    air::Air,
     snapshot::{RagdollBone, SkierMode, Snapshot},
-    snow::{Spray, Thrown},
+    snow::{FINGERS, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
-use glam::{DVec3, Vec3, Vec4};
+use glam::{DVec2, DVec3, Vec3, Vec4};
 use wgpu::*;
 
 /// Throws kept, and pieces drawn for each.
@@ -36,7 +37,47 @@ const BINS: u64 = 256 * 4;
 /// Alpha of the picture behind solid spray, below 0. `post.wgsl` knows it too.
 const VEIL: f64 = 7.;
 
+const SOURCES: usize = 23 * 23;
+const LOADS: usize = 96;
+/// Two triangles per cell of the moving surface in `front`.
+const FRONT: u32 = 6 * 16 * 12;
+
+/// Threshold in m/s and the share of fines the wind can lift. The blended
+/// surface has no layer bond, so use its hardness as a proxy (weather/wind.rs).
+/// On a crest even a light wind can tease out a few unbonded crystals.
+fn loose(snow: firn_sim::snow::SurfaceDesc, exposure: f32) -> (f32, f32) {
+    use firn_sim::snow::SurfaceKind::*;
+    if snow.wetness > 0.02 || snow.depth <= 0. {
+        return (0., 0.);
+    }
+    let fresh = snow.weight(Powder) + snow.weight(Hoar);
+    let crest = exposure.max(0.);
+    let threshold = (4.5 + 8.5 * snow.hardness - 3. * crest).max(1.6);
+    let packed = snow.weight(WindPack) * 0.18 + snow.weight(Groomed) * 0.065;
+    let cold = (0.6 - snow.temperature * 0.08).clamp(0., 1.);
+    (
+        (threshold + (1. - fresh) * 4.).max(1.6),
+        (fresh + packed) * cold,
+    )
+}
+
 pub struct Particles {
+    falling: RenderPipeline,
+    shaken: RenderPipeline,
+    loads: u32,
+    rollers: RenderPipeline,
+    front: RenderPipeline,
+    front_shadow: RenderPipeline,
+    tumble: RenderPipeline,
+    sliding: bool,
+    drift: RenderPipeline,
+    sources: Buffer,
+    streams: u32,
+    rocks: Vec<(DVec3, f64)>,
+    /// How far the wind has carried the falling snow, m, to the east and south.
+    pub blown: DVec2,
+    /// How large its flakes are, 1 in a storm.
+    pub flake: f32,
     pub looks: SprayLooks,
     seeds: Buffer,
     indirect: Buffer,
@@ -118,7 +159,7 @@ impl Particles {
         let square = buffer(d, 12, BufferUsages::INDEX);
         g.queue
             .write_buffer(&square, 0, bytemuck::cast_slice(&[0u16, 1, 2, 2, 1, 3]));
-        let params = buffer(d, 144, BufferUsages::UNIFORM);
+        let params = buffer(d, 13 * size_of::<Vec4>(), BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
         let bins = buffer(d, BINS as usize, BufferUsages::STORAGE);
@@ -164,6 +205,11 @@ impl Particles {
             view_dimension: TextureViewDimension::D2,
             multisampled: false,
         };
+        let sources = buffer(
+            d,
+            (1 + 3 * (SOURCES + LOADS) + FINGERS * 2) * size_of::<Vec4>(),
+            BufferUsages::STORAGE,
+        );
         let resources = layout(
             d,
             &[
@@ -173,6 +219,7 @@ impl Particles {
                 stored(true),
                 picture,
                 BindingType::Sampler(SamplerBindingType::Filtering),
+                stored(true),
             ],
         );
         let crumbs = crumb_texture(g);
@@ -194,6 +241,7 @@ impl Particles {
                 grid.as_entire_binding(),
                 BindingResource::TextureView(&crumbs),
                 BindingResource::Sampler(&sampler),
+                sources.as_entire_binding(),
             ],
         );
         let module = shader(
@@ -240,7 +288,44 @@ impl Particles {
             ..HDR.into()
         };
         Self {
+            blown: Default::default(),
+            flake: 1.,
             looks: Default::default(),
+            sources,
+            streams: 0,
+            rocks: Vec::new(),
+            sliding: false,
+            falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
+            shaken: make("shaken", "shaken_paint", &soft_lit, soft.clone(), None, 1),
+            loads: 0,
+            rollers: make(
+                "roller",
+                "grain_paint",
+                &lit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                4,
+            ),
+            front: make(
+                "front",
+                "front_paint",
+                &lit,
+                HDR.into(),
+                Some((CompareFunction::GreaterEqual, true)),
+                4,
+            ),
+            front_shadow: pipeline(
+                d,
+                &module,
+                Some(&unlit),
+                "front_shadow",
+                None,
+                &[],
+                Some((CompareFunction::GreaterEqual, true)),
+                1,
+            ),
+            tumble: make("tumble", "tumble_paint", &soft_lit, soft.clone(), None, 1),
+            drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
             shadow: make(
                 "puff_shadow",
@@ -332,6 +417,153 @@ impl Particles {
         self.count = (self.count + data.len()).min(CAP);
     }
 
+    /// Loose snow at fixed places around the eye. Each place feeds a short
+    /// stream downwind. The shader follows it over the lip and into the lee.
+    pub fn drift(
+        &mut self,
+        q: &Queue,
+        hill: &crate::ride::Hill,
+        eye: DVec3,
+        wind: DVec3,
+        hip: DVec3,
+        cfg: &Settings,
+    ) {
+        self.streams = 0;
+        if wind.length_squared() < 2.6 * 2.6 || cfg.spindrift <= 0. {
+            return;
+        }
+        let bearing = ((-wind.x).atan2(wind.z) / std::f64::consts::FRAC_PI_4).round() as i32 & 7;
+        let mut data = [Vec4::ZERO; 1 + SOURCES * 3];
+        let along = wind.normalize();
+        self.rocks.clear();
+        hill.obstacles(eye.x, eye.z, 40., &mut |o| {
+            if o.kind == firn_sim::terrain::ObstacleKind::Rock && o.radius > 0.38 {
+                self.rocks.push(((o.position - eye).with_y(0.), o.radius));
+            }
+        });
+        data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
+        let radius = if cfg.medium { 7 } else { 11 };
+        for j in -radius..=radius {
+            for i in -radius..=radius {
+                let x = (eye.x / 3.).round() as i32 + i;
+                let z = (eye.z / 3.).round() as i32 + j;
+                let mut rng =
+                    firn_sim::math::Pcg32::new((x as u64).wrapping_mul(0x9e3779b9), z as u64);
+                let x = (x as f64 + rng.range(-0.48, 0.48)) * 3.;
+                let z = (z as f64 + rng.range(-0.48, 0.48)) * 3.;
+                let d = (x - eye.x).hypot(z - eye.z);
+                let fade = ((radius as f64 * 3. - d) / 6.).clamp(0., 1.) as f32;
+                if fade == 0. {
+                    continue;
+                }
+                let (exposure, canopy) = hill.world().map_or((0., 0.), |w| {
+                    let site = w.land(x, z);
+                    (
+                        f32::from(site.exposure[bearing as usize]) / 127.,
+                        site.tree_density,
+                    )
+                });
+                let (threshold, supply) = loose(hill.appearance(x, z), exposure);
+                if supply <= 0. {
+                    continue;
+                }
+                let at = 1 + self.streams as usize * 3;
+                data[at] = Vec4::new(
+                    (x - eye.x) as f32,
+                    (z - eye.z) as f32,
+                    threshold,
+                    supply * fade,
+                );
+                data[at + 1] = Vec4::new(
+                    exposure,
+                    rng.unit() as f32,
+                    (hill.height(x, z) - eye.y) as f32,
+                    canopy,
+                );
+                // Closest boulder along this stream. Centre and radius
+                // stay fixed in the world as the camera moves past.
+                let start = DVec3::new(x - eye.x, 0., z - eye.z);
+                let mut closest = 1.5;
+                for &(rock, radius) in &self.rocks {
+                    let to = rock - start;
+                    let off = (to - along * to.dot(along).clamp(0., 15.)).length() - radius;
+                    if off < closest {
+                        closest = off;
+                        data[at + 2] = Vec4::new(rock.x as f32, rock.z as f32, radius as f32, 0.);
+                    }
+                }
+                self.streams += 1;
+            }
+        }
+        q.write_buffer(
+            &self.sources,
+            0,
+            bytemuck::cast_slice(&data[..1 + self.streams as usize * 3]),
+        );
+    }
+
+    /// Just the loads still in the air, immediately before the sluff
+    /// fingers. The GPU splits them into lumps and windblown fines.
+    pub fn falling(
+        &mut self,
+        q: &Queue,
+        eye: DVec3,
+        events: &[crate::branches::Release],
+        time: f64,
+    ) {
+        self.loads = 0;
+        let mut data = Vec::new();
+        for e in events.iter().rev() {
+            let age = time - e.time;
+            if age > 4. {
+                break;
+            }
+            if age > e.flight + 0.67 || e.place.distance_squared(eye) > 65. * 65. {
+                continue;
+            }
+            let seed = (e.place.x * 15. + e.place.z * 31.).rem_euclid(177.);
+            data.push([
+                (e.at(age.min(e.flight)) - eye)
+                    .as_vec3()
+                    .extend(e.mass as f32),
+                e.wind.as_vec3().extend(age as f32),
+                Vec4::new(e.flight as f32, e.height as f32, seed as f32, 0.),
+            ]);
+            if data.len() == LOADS {
+                break;
+            }
+        }
+        if !data.is_empty() {
+            self.loads = data.len() as u32;
+            let offset = 1 + 3 * (SOURCES + LOADS - data.len());
+            q.write_buffer(
+                &self.sources,
+                (offset * size_of::<Vec4>()) as u64,
+                bytemuck::cast_slice(&data),
+            );
+        }
+    }
+
+    /// The solid front, its shadow and the trailing powder read the same
+    /// heads. The tiles hold the cut and the fallen debris, even on replay.
+    pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
+        self.sliding = slide.mass() > 0.;
+        if !self.sliding {
+            return;
+        }
+        let data = slide.fingers.map(|f| {
+            [
+                (f.position - eye).as_vec3().extend(f.mass as f32),
+                f.velocity.as_vec3().extend(0.),
+            ]
+        });
+        q.write_buffer(
+            &self.sources,
+            ((1 + 3 * (SOURCES + LOADS)) * size_of::<Vec4>()) as u64,
+            bytemuck::cast_slice(&data),
+        );
+    }
+
     /// Places every piece for this frame and lights the spray of `subject`. Run
     /// before the shadow maps.
     pub fn place(
@@ -342,7 +574,7 @@ impl Particles {
         time: f64,
         sun: Vec3,
         c: &Settings,
-        wind: DVec3,
+        air: Air,
         subject: Subject,
         hill: &dyn Terrain,
         timer: Option<&crate::timing::Timer>,
@@ -350,11 +582,12 @@ impl Particles {
         let share = c.particles.clamp(0.2, 1.) * if c.medium { 0.4 } else { 1. };
         let copies = ((COPIES as f32 * share).round() as usize).max(4);
         let weather = WEATHER as f32 * share;
-        let flakes = (weather * (c.snowfall + c.storm * 0.72).clamp(0., 1.)) as usize;
-        let blown = (weather * (c.spindrift + c.storm * 0.45).clamp(0., 1.)) as usize;
-        let blown = blown.min(WEATHER - flakes);
-        let count = self.count * copies + flakes + blown;
-        let wind = spray::breeze(wind, c.wind);
+        let flakes = (weather * c.snowfall.clamp(0., 1.)) as usize;
+        let count = self.count * copies + flakes;
+        let wind = air.mean.as_vec3();
+        let waves = air
+            .waves(view.eye, time)
+            .map(|wave| Vec4::from_array(wave.map(|v| v as f32)));
         let from_eye = |p: DVec3| (p - view.eye).as_vec3();
         let data = [
             view.eye.as_vec3().extend(time as f32),
@@ -364,13 +597,22 @@ impl Particles {
                 flakes as f32,
                 count as f32,
             ),
-            Vec4::new(0., 0., c.plume, 0.),
-            Vec4::new(wind.x, wind.z, 0., 0.),
+            Vec4::new(
+                self.flake,
+                air.gusts as f32,
+                c.plume,
+                air.swell(time) as f32,
+            ),
+            Vec4::new(wind.x, wind.z, self.blown.x as f32, self.blown.y as f32),
             from_eye(subject.hip).extend(1.),
             from_eye(subject.head).extend(subject.clear as f32),
             sun.extend(0.),
             view.direction.as_vec3().extend(0.),
             subject.velocity.as_vec3().extend(0.),
+            waves[0],
+            waves[1],
+            waves[2],
+            waves[3],
         ];
         g.queue
             .write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
@@ -419,6 +661,10 @@ impl Particles {
         pass.set_bind_group(2, &self.drawn, &[]);
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.draw_indexed_indirect(&self.indirect, 0);
+        if self.sliding {
+            pass.set_pipeline(&self.front_shadow);
+            pass.draw(0..FRONT, 0..FINGERS as u32);
+        }
     }
 
     /// Solid grains and clods in the 4× MSAA forward pass.
@@ -429,6 +675,12 @@ impl Particles {
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.set_pipeline(&self.grain);
         pass.draw_indexed_indirect(&self.indirect, 20);
+        if self.sliding {
+            pass.set_pipeline(&self.rollers);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 72);
+            pass.set_pipeline(&self.front);
+            pass.draw(0..FRONT, 0..FINGERS as u32);
+        }
     }
 
     /// Soft spray puffs in a 1× post-resolve pass with 4-sample MSAA soft-particle depth fading.
@@ -457,6 +709,20 @@ impl Particles {
             ..Color::TRANSPARENT
         });
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
+        if self.streams > 0 {
+            pass.set_pipeline(&self.drift);
+            pass.draw_indexed(0..6, 0, 0..self.streams * 12);
+        }
+        if self.loads > 0 {
+            pass.set_pipeline(&self.falling);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 24);
+            pass.set_pipeline(&self.shaken);
+            pass.draw_indexed(0..6, 0, 0..self.loads * 3);
+        }
+        if self.sliding {
+            pass.set_pipeline(&self.tumble);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 32);
+        }
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);
     }
@@ -504,6 +770,41 @@ mod tests {
         snow::Parcel,
         test_hill::{Lane, TestHill},
     };
+
+    #[test]
+    fn only_dry_fines_feed_the_drift() {
+        use firn_sim::snow::{SurfaceDesc, SurfaceKind::*};
+        let mut cold = SurfaceDesc::of(Powder);
+        cold.hardness = 0.05;
+        assert!(loose(cold, 1.).0 < loose(cold, 0.).0);
+        assert!(loose(cold, 0.).1 > 10. * loose(SurfaceDesc::of(Groomed), 0.).1);
+        for kind in [Rock, Ice, Crust, Wet] {
+            assert_eq!(loose(SurfaceDesc::of(kind), 1.).1, 0.);
+        }
+        cold.wetness = 0.25;
+        assert_eq!(loose(cold, 1.).1, 0.);
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn calm_blue_skies_clear_the_previous_streams() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut particles = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).particles;
+        let hill = crate::ride::Hill::Fixture(TestHill::default());
+        let p = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        let presets = firn_sim::weather::presets();
+        for (preset, expected) in [(2, true), (0, false)] {
+            particles.drift(
+                &g.queue,
+                &hill,
+                p,
+                Air::of(&presets[preset]).mean,
+                p,
+                &Settings::default(),
+            );
+            assert_eq!(particles.streams > 0, expected);
+        }
+    }
 
     /// What the graphics card made of a throw at `at`, seen from `eye`.
     struct Placed {
@@ -634,6 +935,22 @@ mod tests {
         age: f64,
         subject: Subject,
     ) -> Placed {
+        let air = Air {
+            mean: DVec3::X * 2.,
+            ..Air::default()
+        };
+        in_air(g, p, hill, [eye, at], age, subject, air)
+    }
+
+    fn in_air(
+        g: &Gpu,
+        p: &Particles,
+        hill: &TestHill,
+        [eye, at]: [DVec3; 2],
+        age: f64,
+        subject: Subject,
+        air: Air,
+    ) -> Placed {
         let cfg = Settings {
             snowfall: 0.,
             storm: 0.,
@@ -655,7 +972,7 @@ mod tests {
             age,
             sun(),
             &cfg,
-            DVec3::X * 2.,
+            air,
             subject,
             hill,
             None,
@@ -704,6 +1021,52 @@ mod tests {
 
     fn sun() -> Vec3 {
         Vec3::new(0.6, 0.6, 0.5).normalize()
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn powder_keeps_the_gust_it_was_thrown_into() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let x = Lane::Powder.centre();
+        let at = DVec3::new(x, hill.height(x, 200.) + 0.2, 200.);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 1, ..STOP });
+        let age = 0.48;
+        let air = (0..128)
+            .map(|seed| Air {
+                mean: DVec3::X * 15.,
+                gusts: 0.7,
+                change: 0.,
+                seed,
+            })
+            .find(|a| a.at(at, 0.).distance(a.at(at, age)) > 5.)
+            .unwrap();
+        let eye = at + DVec3::new(0., 2., -9.);
+        let hip = at - DVec3::X * 4.;
+        let subject = Subject {
+            hip,
+            head: hip + DVec3::Y,
+            velocity: DVec3::ZERO,
+            clear: 0.16,
+        };
+        let centre = |wind| {
+            let shot = in_air(&gpu, &p, &hill, [eye, at], age, subject, wind);
+            assert!(shot.grains.len() > 10);
+            shot.grains.iter().copied().sum::<Vec3>() / shot.grains.len() as f32
+        };
+        let steady = |mean| Air {
+            mean,
+            ..Air::default()
+        };
+        let launch = centre(steady(air.at(at, 0.)));
+        let later = centre(steady(air.at(at, age)));
+        let actual = centre(air);
+        assert!(launch.distance(later) > 0.1);
+        assert!(
+            actual.distance(launch) < 0.04,
+            "{actual} vs {launch} and {later}"
+        );
     }
 
     /// The player took the old trail for smoke: it hung in the air. Snow goes up

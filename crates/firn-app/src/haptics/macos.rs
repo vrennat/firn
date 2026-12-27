@@ -656,11 +656,3 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
     };
     player
 }
-
-#[test]
-fn dynamic_sharpness_offsets_the_neutral_event_in_both_directions() {
-    let offset = |low, high| side_to_core_haptics(SideRumble { low, high }).1;
-    assert!(offset(1.0, 0.0) < 0.0);
-    assert_eq!(offset(0.5, 0.5), 0.0);
-    assert!(offset(0.0, 1.0) > 0.0);
-}

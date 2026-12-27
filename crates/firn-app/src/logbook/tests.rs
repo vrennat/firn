@@ -1,0 +1,307 @@
+use super::*;
+use crate::{
+    controls::{Controls, MenuActions},
+    game::UiCommand,
+    pace::{Goal, Report},
+    settings::{FrameRate, UserSettings},
+    ui::theme::UiTheme,
+};
+use firn_sim::input::InputFrame;
+use std::fs;
+use winit::keyboard::KeyCode::*;
+
+fn trial(name: &str) -> (PathBuf, GameSession, Logbook) {
+    let root = std::env::temp_dir().join(format!(
+        "firn-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let book = Logbook::open(root.clone(), &game, String::new());
+    (root, game, book)
+}
+
+fn cost(book: &mut Logbook, game: &mut GameSession) {
+    game.pacing = Some(Report {
+        goal: Goal {
+            refresh: 1. / 120.,
+            sync: true,
+            limit: FrameRate::Display,
+        },
+        frame: 1. / 120.,
+        work: [0.002, 0.007],
+        waited: 0.,
+        room: 1. / 120.,
+        size: 0.85,
+        held_by: None,
+    });
+    let mut samples = [0.; 5];
+    for sample in &mut samples {
+        let start = Instant::now();
+        for _ in 0..20000 {
+            book.before_drawable(0.);
+            book.wait = book.clock.elapsed().as_secs_f32() * 1e3;
+            book.acquired = Some(book.sink.ms());
+            book.before_present();
+            let frame = Frame {
+                present: book.clock.elapsed().as_secs_f32() * 1e3,
+                sim: 0.8,
+                stages: [0.3; 4],
+                ..Default::default()
+            };
+            book.record(std::hint::black_box(game), false, frame);
+        }
+        *sample = start.elapsed().as_secs_f64() * 1000. / 20000.;
+        book.sink.flush();
+    }
+    println!("main thread ms/frame (5 x 20000): {samples:?}");
+    assert!(samples.iter().sum::<f64>() / 5. < 0.05);
+}
+
+#[test]
+fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
+    let (root, mut game, mut book) = trial("note");
+    cost(&mut book, &mut game);
+    game.apply_command(UiCommand::DropTestHill);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        Default::default(),
+        MenuActions::default(),
+    );
+    let frozen = game.ride.snapshot().clone();
+    let mut controls = Controls::new();
+    let ctx = egui::Context::default();
+    let theme = UiTheme::default();
+    let clicks = std::cell::Cell::new(0);
+    let hint = std::cell::Cell::new(0.);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 720.));
+    let draw = |book: &mut Logbook, game: &mut GameSession, events, pad| {
+        let mut output = ctx.run_pass(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::Area::new(egui::Id::unique("behind"))
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ctx, |ui| {
+                        if ui.allocate_rect(screen, egui::Sense::click()).clicked() {
+                            clicks.set(clicks.get() + 1);
+                        }
+                    });
+                book.show(ctx, &theme, game, pad, None);
+            },
+        );
+        output.textures_delta.clear();
+        hint.set(0.);
+        for shape in output.shapes {
+            if let egui::Shape::Text(t) = shape.shape
+                && t.galley.text() == "Enter saves, Esc cancels"
+            {
+                hint.set(t.pos.y);
+            }
+        }
+    };
+    controls.key_event(KeyF, true);
+    let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
+    assert!(actions.feedback);
+    let size = [1280, 720];
+    book.input(&mut game, &controls, &mut actions, size);
+    let ms = book.note.as_ref().unwrap().ms;
+    assert!(game.note_open);
+    for _ in 0..2 {
+        let repeat = egui::Event::Text("f".into());
+        draw(&mut book, &mut game, vec![repeat], Default::default());
+    }
+    assert!((350.0..420.0).contains(&hint.get()));
+    controls.key_event(KeyF, false);
+    book.input(&mut game, &controls, &mut actions, size);
+    let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
+    for key in keys {
+        controls.key_event(key, true);
+    }
+    let press = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let words = "srdpcof — élan 🎿";
+    draw(
+        &mut book,
+        &mut game,
+        vec![egui::Event::Paste(words.into()), press(egui::Key::Enter)],
+        Default::default(),
+    );
+    assert!(!game.note_open);
+    controls.disarm_after_modal();
+    for key in keys {
+        controls.key_event(key, true);
+    }
+    let (frame, _, actions) = controls.poll_frame(0.016, Default::default());
+    assert_eq!(frame, InputFrame::default());
+    assert_eq!(actions, MenuActions::default());
+    assert_eq!(game.ride.snapshot().tick, frozen.tick);
+    assert_eq!(game.ride.snapshot().com, frozen.com);
+    for key in keys {
+        controls.key_event(key, false);
+    }
+    controls.key_event(KeyF, true);
+    assert!(controls.poll_frame(0.016, Default::default()).2.feedback);
+    for cancel in [true, false] {
+        book.begin_note(&mut game, size);
+        draw(&mut book, &mut game, vec![], Default::default());
+        if cancel {
+            draw(
+                &mut book,
+                &mut game,
+                vec![egui::Event::Paste("W".repeat(500))],
+                Default::default(),
+            );
+            let pos = egui::pos2(100., 100.);
+            for pressed in [true, false, true, false] {
+                draw(
+                    &mut book,
+                    &mut game,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    Default::default(),
+                );
+            }
+            assert_eq!(clicks.get(), 0);
+            let edit = ctx
+                .read_response(egui::Id::unique("feedback_note_input"))
+                .unwrap();
+            assert!(edit.rect.bottom() < hint.get() && hint.get() < 700.);
+        }
+        let pad = MenuActions {
+            confirm: !cancel,
+            ..Default::default()
+        };
+        let events = if cancel {
+            vec![press(egui::Key::Escape)]
+        } else {
+            vec![]
+        };
+        draw(&mut book, &mut game, events, pad);
+        assert!(!game.note_open);
+    }
+    book.sink.flush();
+    book.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert_eq!(game.status_banner.as_ref().unwrap().0, "Noted");
+    drop(book);
+    let text = fs::read_to_string(root.join("notes.log")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(
+        text.contains(&format!("text={words:?}"))
+            && text.contains(&format!("tick={}", frozen.tick))
+            && text.starts_with(&format!("{ms} note ")),
+        "{text}"
+    );
+    assert!(root.join("sessions/running").exists());
+    let mut next = Logbook::open(root.clone(), &game, String::new());
+    // Force a failed append, then retry with the original text intact.
+    let notes = root.join("notes.log");
+    fs::rename(&notes, root.join("saved.log")).unwrap();
+    fs::create_dir(&notes).unwrap();
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let enter = press(egui::Key::Enter);
+    let save = vec![egui::Event::Paste("retry me".into()), enter.clone()];
+    draw(&mut next, &mut game, save, Default::default());
+    next.sink.flush();
+    next.input(&mut game, &controls, &mut MenuActions::default(), size);
+    assert!(game.note_open);
+    fs::remove_dir(&notes).unwrap();
+    draw(&mut next, &mut game, vec![], Default::default());
+    draw(&mut next, &mut game, vec![enter], Default::default());
+    next.begin_note(&mut game, size);
+    draw(&mut next, &mut game, vec![], Default::default());
+    let draft = "too slow @ the lip 👩‍👩‍👦";
+    let paste = egui::Event::Paste(draft.into());
+    draw(&mut next, &mut game, vec![paste], Default::default());
+    next.shutdown();
+    next.shutdown();
+    let saved = fs::read_to_string(notes).unwrap();
+    assert!(saved.contains("retry me"));
+    assert_eq!(saved.matches(draft).count(), 1, "{saved}");
+    assert!(!root.join("sessions/running").exists());
+    assert!(fs::read_dir(root.join("sessions")).unwrap().any(|f| {
+        fs::read_to_string(f.unwrap().path())
+            .unwrap()
+            .contains("prev_session status=unclean")
+    }));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn privacy() {
+    let (root, mut game, mut book) = trial("privacy");
+    game.set_controller(
+        Some("Alice’s Pad"),
+        crate::ui::prompts::PadStyle::PlayStation,
+    );
+    let delay: crate::net::pretend::Delay = std::rc::Rc::new(|_| 0.);
+    let [link, _] = crate::net::pretend::pair(&Default::default(), &delay);
+    let mut net = crate::net::Net::new(Box::new(link), "Waiting for a friend at 192.0.2.1".into());
+    assert!(net.frame(&game, 0.).line.contains("192.0.2.1"));
+    assert_eq!(game.controller_name(), Some("Alice’s Pad"));
+    book.begin_note(&mut game, [1280, 720]);
+    assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
+    assert_eq!(game.controller_name(), Some("Controller"));
+    book.watch(&game, true);
+    book.shutdown();
+    let mut sessions = fs::read_dir(root.join("sessions")).unwrap();
+    let file = sessions.next().unwrap().unwrap();
+    let text = fs::read_to_string(file.path()).unwrap();
+    assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
+    assert_eq!(
+        format::private_text(
+            "/Users/alice/w /home/bob/x 192.0.2.1:9 [::1]:55 ski.local 0xabc abc@test.dev\n"
+        ),
+        "~/w ~/x [private] [private] [private] [private] [private] "
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offscreen_errors_are_fatal() {
+    let gpu = pollster::block_on(crate::render::Gpu::new(&wgpu::Instance::default(), None));
+    let invalid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl("bad shader".into()),
+            });
+    }));
+    assert!(invalid.is_err());
+    // Only the live game installs this handler. Even a lost device must
+    // return a readback error without killing the thread saving notes.
+    attach_wgpu(&gpu.device);
+    let tex = crate::render::texture(
+        &gpu.device,
+        "lost",
+        2,
+        2,
+        1,
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureUsages::COPY_SRC,
+    );
+    gpu.device.destroy();
+    assert!(crate::capture::try_read_pixels(&gpu, &tex, tex.size(), || true).is_err());
+}

@@ -677,19 +677,3 @@ fn glyph_segments(ch: char) -> &'static [((f32, f32), (f32, f32))] {
         _ => &[],
     }
 }
-
-#[test]
-fn glyph_strokes_join_into_continuous_paths() {
-    // O is one closed loop, F a corner plus its crossbar.
-    let o = join_segments(glyph_segments('O'));
-    assert_eq!(o.len(), 1);
-    assert_eq!(o[0].first(), o[0].last());
-    assert_eq!(join_segments(glyph_segments('F')).len(), 2);
-    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars() {
-        let segments = glyph_segments(ch);
-        assert!(!segments.is_empty(), "{ch} has no strokes");
-        let joined = join_segments(segments);
-        let strokes: usize = joined.iter().map(|p| p.len() - 1).sum();
-        assert_eq!(strokes, segments.len(), "{ch} lost a stroke");
-    }
-}

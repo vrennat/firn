@@ -1,14 +1,15 @@
-//! Where the edges of lips are, so that they can be marked for a skier.
+//! Where the edges of lips are, and in a park the good landings below them, so that they
+//! can be marked for a skier.
 use crate::{Jump, Lip, Mountain, World};
 
-/// One of a pair of flexible markers at a lip.
+/// One of a pair of flexible markers at a lip, or where the landing of a jump begins.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marker {
     pub x: f64,
     pub z: f64,
     /// Level direction away from the skier's path, as (x, z).
     pub out: (f64, f64),
-    /// Marks a drop and not a kicker.
+    /// Stands at the edge of a drop, not at a kicker or a landing.
     pub cliff: bool,
 }
 
@@ -32,7 +33,7 @@ impl Mountain {
 }
 
 impl World {
-    /// The marked edges of every lip, a pair at a time.
+    /// The marked edges of every lip and landing, a pair at a time.
     pub fn markers(&self) -> Vec<Marker> {
         let mut all: Vec<_> = self.mountain().markers().collect();
         if let Some(park) = self.park() {

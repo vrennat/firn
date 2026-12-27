@@ -18,7 +18,7 @@ use crate::Marker;
 use crate::generate::{BUILT, CLEAR, GROOM, TRAIL, noise};
 use crate::rails::Placed;
 use crate::sample::cubic;
-use firn_sim::math::{fabs, fmax, lerp, smoothstep};
+use firn_sim::math::{atan, fabs, fmax, lerp, smoothstep};
 use firn_sim::sim::Spawn;
 use firn_sim::snow::{ContactProfile, SnowPreset, SnowTuning};
 use firn_sim::terrain::SurfacePoint;
@@ -117,6 +117,12 @@ impl Track {
         let (i, t) = self.line.along(z);
         lerp(self.line.speeds[i], self.line.speeds[i + 1], t)
     }
+    /// Speed of one who has been in a tuck since the start or the last landing, but for
+    /// the parts that have to be steered through, m/s.
+    pub fn fast(&self, z: f64) -> f64 {
+        let (i, t) = self.line.along(z);
+        lerp(self.line.fasts[i], self.line.fasts[i + 1], t)
+    }
     /// Middle of the ground at `z`, which snakes through banked turns.
     pub fn middle(&self, z: f64) -> f64 {
         let (i, t) = self.line.along(z);
@@ -167,6 +173,8 @@ impl Track {
     }
 }
 
+/// Shortest bank at the end of a lane, m.
+const ROOM: f64 = 35.0;
 /// Longest way back up from a part when starting it again, m.
 const RUN_IN: f64 = 45.0;
 /// Below the last part by this much a lane is done, m.
@@ -254,6 +262,25 @@ impl Park {
         &self.tracks
     }
 
+    /// A lane whose parts leave no room for a bank throws whoever lands its last jump
+    /// over the edge of the map.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let edge = (self.long - 1) as f64 * STEP;
+        for track in &self.tracks {
+            let heights = track.line.sections.iter().map(|s| s.mid).enumerate();
+            let foot = heights.min_by(|a, b| a.1.total_cmp(&b.1));
+            let room = edge - foot.map_or(0.0, |(i, _)| i as f64 * STEP);
+            if room < ROOM {
+                let name = &track.plan.name;
+                return Err(format!(
+                    "lane \"{name}\" goes down until {room:.0} m before the edge of the map, \
+                     and needs {ROOM} m of bank to stop on"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The steepest ground between each lane and the next: degrees, and how far
     /// down the hill it is, m.
     pub fn banks(&self) -> Vec<(f64, f64)> {
@@ -263,7 +290,7 @@ impl Park {
             let steps = ((to - from) / WIDE) as usize;
             let slope = |i: usize, z: f64| {
                 let point = self.surface(from + i as f64 * WIDE, z);
-                (point.dhdx.abs().atan().to_degrees(), z)
+                (atan(point.dhdx.abs()).to_degrees(), z)
             };
             (0..self.long / 8)
                 .flat_map(|j| (0..=steps).map(move |i| slope(i, j as f64 * 8.0 * STEP)))
@@ -371,7 +398,8 @@ impl Park {
         }
     }
 
-    /// The marked edge of every lip, a pair at a time.
+    /// The marked edge of every lip and where the good landing begins below it, a
+    /// pair at a time.
     pub(crate) fn markers(&self) -> Vec<Marker> {
         let mut all = Vec::new();
         for track in &self.tracks {
@@ -382,13 +410,18 @@ impl Park {
                     Sort::Jump(_) | Sort::Wall { .. } | Sort::Hit { .. } => f.half + 0.4,
                     _ => track.plan.half - 0.5,
                 };
-                for out in [-1.0, 1.0] {
-                    all.push(Marker {
-                        x: track.middle(f.at) + f.side + out * half,
-                        z: f.at,
+                let mut pair = |z: f64, side: f64, half: f64, cliff: bool| {
+                    all.extend([-1.0, 1.0].map(|out| Marker {
+                        x: track.middle(z) + side + out * half,
+                        z,
                         out: (out, 0.0),
                         cliff,
-                    });
+                    }));
+                };
+                pair(f.at, f.side, half, cliff);
+                // From the lip the ground there is out of sight behind the knuckle.
+                if let Sort::Jump(jump) = &f.sort {
+                    pair(f.at + jump.distance, 0.0, track.plan.half - 0.5, false);
                 }
             }
         }

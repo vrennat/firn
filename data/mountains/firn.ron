@@ -93,7 +93,7 @@
     rails: [
         (at: (754, 2650), turn: -4, rail: (name: "Bellwether log", style: Log, width: 0.4, height: 0.36, legs: [(long: 12)])),
         (at: (1704, 2720), turn: 8, rail: (name: "Village wall", style: Wall, width: 0.38, height: 0.48, legs: [(long: 13)])),
-        (at: (1748, 2810), turn: 8, rail: (name: "Apron table", style: Table, width: 0.85, height: 0.54, legs: [(long: 9)])),
+        (at: (1742, 2815), turn: 6, rail: (name: "Apron table", style: Table, width: 0.85, height: 0.44, legs: [(long: 9)])),
         (at: (2342, 2660), turn: 9, rail: (name: "Chalk Flute log", style: Log, width: 0.42, height: 0.38, legs: [(long: 13)])),
     ],
     // Places to leave the ground: metres down the line, metres left (+) or right of
@@ -105,7 +105,7 @@
         (line:0,at:1080,side:-16,width:9,height:4.9,ramp:28,lip:Drop),
         (line:0,at:1290,side:16,width:7,height:2.0,ramp:17,lip:Boot),
         (line:0,at:1530,side:-16,width:8,height:3.5,ramp:24,lip:Drop),
-        (line:0,at:1800,side:15,width:7,height:1.6,ramp:15,lip:Hip),
+        (line:0,at:1788,side:15,width:7,height:1.6,ramp:15,lip:Hip),
         (line:1,at:480,side:-15,width:7,height:1.6,ramp:15,lip:Hip),
         (line:1,at:660,side:15,width:8,height:3.5,ramp:24,lip:Drop),
         (line:1,at:860,side:-15,width:7,height:2.0,ramp:17,lip:Boot),
@@ -131,7 +131,7 @@
         (line:4,at:620,side:15,width:8,height:4.2,ramp:26,lip:Drop),
         (line:4,at:790,side:-15,width:7,height:2.0,ramp:17,lip:Boot),
         (line:4,at:1000,side:15,width:8,height:4.9,ramp:28,lip:Drop),
-        (line:4,at:1170,side:-15,width:7,height:1.8,ramp:16,lip:Hip),
+        (line:4,at:1170,side:-15,width:7,height:1.5,ramp:14,lip:Hip),
         (line:4,at:1360,side:15,width:8,height:3.5,ramp:24,lip:Drop),
         (line:4,at:1720,side:-15,width:7,height:1.7,ramp:15,lip:Boot),
         (line:5,at:330,side:11,width:5,height:1.2,ramp:13,lip:Kicker),
@@ -196,6 +196,8 @@
             // Needle Gate: ski between the two, then past the rest.
             (what:Needle,at:By(1,86,35),size:27),
             (what:Needle,at:By(1,88,-35),size:30),
+            (what:Fin,at:By(1,190,-32),turn:88,size:12),
+            (what:Fin,at:By(1,245,32),turn:78,size:11),
             (what:Needle,at:By(1,330,19.5),size:28),
             (what:Needle,at:By(1,331,-19.5),size:30),
             (what:Needle,at:By(1,300,-34),size:16),
@@ -312,18 +314,6 @@
             (at:By(3,640,20),height:44,radius:46,birds:8),
             (at:By(4,420,-20),height:38,radius:36,birds:6),
             (at:At(1500,3110),height:34,radius:40,birds:7),
-        ],
-        plumes: [
-            // Snow that the wind tears off the crests above the starts.
-            (what:Spindrift,at:At(1128,424),height:0,size:1.6),
-            (what:Spindrift,at:At(1106,470),height:0,size:1.3),
-            (what:Spindrift,at:At(1566,196),height:0,size:1.6),
-            (what:Spindrift,at:At(866,304),height:0,size:1.4),
-            (what:Spindrift,at:At(500,236),height:0,size:1.6),
-            (what:Spindrift,at:At(1420,300),height:0,size:1.5),
-            (what:Spindrift,at:By(2,300,30),height:6),
-            (what:Spindrift,at:By(1,335,-24),height:6),
-            (what:Spindrift,at:By(4,300,-27),height:6),
         ],
         // Ribs and rises of snow beside the lines.
         shapes: [

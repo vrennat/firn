@@ -5,6 +5,7 @@
 use crate::World;
 use firn_sim::grind::{Exit, Grind, Mode};
 use firn_sim::input::{Buttons, InputFrame};
+use firn_sim::math::{G, atan2};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::ski::SkiPreset;
 use firn_sim::skier::SkierTuning;
@@ -409,7 +410,7 @@ pub fn attempt(
         ..Setup::default()
     };
     let mut sim = Sim::with_tuning(world, spawn, setup, SkierTuning::default());
-    let weight = sim.skier.mass() * firn_sim::math::G;
+    let weight = sim.skier.mass() * G;
     let mut told = Told::default();
     let mut robot = Robot::new(*entry, world, index);
     let (mut load, mut down, mut last) = (0.0, 0.0, 0.0);
@@ -449,7 +450,7 @@ pub fn attempt(
             // Where the skis really are, whatever the rail believes.
             let f = rail.at(sim.skier.grind.s);
             let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
-            let yaw = ski.dot(f.left).atan2(ski.dot(f.along)).to_degrees();
+            let yaw = atan2(ski.dot(f.left), ski.dot(f.along)).to_degrees();
             let from = way.replace(yaw).unwrap_or(yaw);
             if down == 0.0 && !(snow && told.exit.is_some()) {
                 told.out += (yaw - from + 540.0).rem_euclid(360.0) - 180.0;
@@ -462,7 +463,7 @@ pub fn attempt(
                 told.turned += std::mem::take(&mut told.out);
                 told.skew = yaw.abs().min(180.0 - yaw.abs());
                 let waist = snap.pelvis.q.conjugate() * snap.upper.q;
-                let wrung = 2.0 * waist.y.abs().atan2(waist.w.abs()).to_degrees();
+                let wrung = 2.0 * atan2(waist.y.abs(), waist.w.abs()).to_degrees();
                 told.wrung = told.wrung.max(wrung);
                 told.across = [told.across[0].min(yaw), told.across[1].max(yaw)];
             } else if down == 0.0 && !snow && told.exit.is_some() {

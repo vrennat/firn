@@ -1,16 +1,18 @@
-//! Automated playtest bench across all 25 places in Firn:
+//! Automated playtest bench across all places in Firn:
 //! `cargo run --release -p firn-world --example playtest`
-//! Optional `PLACE=pinball,bigtop` filters to specific place ids.
+//! Optional `PLACE=supernova,timberyard` filters to specific place ids.
 //!
 //! For every place this verifies:
 //! - World builds cleanly and declared `heights` match built elevation bounds
-//! - Park lanes: inter-lane banks (< 64 deg), full robot laps top-to-bottom, rails
+//! - Park lanes: inter-lane banks (< 64 deg), full robot laps top to a stop below, rails
 //! - Curved shapes: seam-free transition into the surrounding hill
 //! - Mountains & slope parks: `Pilot` robot skis every drop start-to-finish,
 //!   jumps break cleanly over the slope, rails clear the snow, and lifts clear heads
 
 use std::io::Write;
 use std::sync::Arc;
+
+mod place;
 
 use firn_sim::input::InputFrame;
 use firn_sim::pilot::{Pilot, Plan};
@@ -21,6 +23,7 @@ use firn_sim::snow::SnowTuning;
 use firn_sim::terrain::Terrain;
 use firn_sim::walls::{Keys, ride};
 use firn_sim::weather::presets;
+use firn_world::leaps::WAYS;
 use firn_world::park::trial::{lap, share};
 use firn_world::rails::trial::{Entry as RailEntry, attempt as rail_attempt};
 use firn_world::{Mountain, World, mountains};
@@ -207,11 +210,7 @@ fn descend_drop(w: &World, m: &Mountain, idx: usize) -> (f64, usize, f64, f64) {
         let s = sim.snapshot();
         if step_n.is_multiple_of(20) {
             let p = s.com;
-            let far = |k: usize| (path[k].0 - p.x).hypot(path[k].1 - p.z);
-            at = (at..(at + 60).min(path.len()))
-                .min_by(|a, b| far(*a).total_cmp(&far(*b)))
-                .unwrap_or(at);
-            let (x, z) = path[(at + 45).min(path.len() - 1)];
+            let (x, z) = place::aim_ahead(&path, &mut at, p.x, p.z);
             pilot.plan = Plan::Reach { x, z, speed: 18.0 };
             input = pilot.drive(&sim, w);
         }
@@ -274,10 +273,14 @@ fn playtest_place(m: &Arc<Mountain>) -> Report {
             }
         }
         let tracks = park.tracks();
-        let results = share(tracks, |t| lap(&w, t, SkiPreset::AllMountain, false));
+        let results = share(tracks, |t| {
+            lap(&w, t, SkiPreset::AllMountain, WAYS[0], false)
+        });
         let mut clean = 0usize;
-        for (t, (told, time)) in tracks.iter().zip(&results) {
-            let ok = told.len() == t.features().len()
+        for (t, lap) in tracks.iter().zip(&results) {
+            let (told, time) = (&lap.told, lap.time);
+            let ok = lap.room.is_some()
+                && told.len() == t.features().len()
                 && told.iter().all(|f| f.through && f.fell.is_none());
             if ok {
                 clean += 1;
@@ -313,7 +316,12 @@ fn playtest_place(m: &Arc<Mountain>) -> Report {
             "lanes {clean}/{} clean, max bank {max_bank:.0}°, rails {rail_ok}/{rail_count}",
             tracks.len()
         )
-    } else if w.shapes().is_some() && m.laps {
+    } else if let Some(shapes) = w.shapes().filter(|_| m.laps)
+        && (0..m.drops.len()).all(|i| {
+            m.route(i)
+                .any(|(x, z)| shapes.list.iter().any(|s| s.covers(x, z, 6.0)))
+        })
+    {
         let drop_ids: Vec<usize> = (0..m.drops.len()).collect();
         let rides = share(&drop_ids, |&i| {
             let d = &w.drop_points()[i];

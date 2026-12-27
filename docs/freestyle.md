@@ -108,7 +108,7 @@ Rebuild its overview with `cargo xtask world sidetrack`.
 ## Local verification
 
 ```sh
-cargo test --locked --workspace
+cargo test --locked --workspace --tests --no-fail-fast
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked --target wasm32-unknown-unknown -p firn-sim -p firn-app --lib -- -D warnings
 bash packaging/macos/build.sh

@@ -95,9 +95,10 @@ AudioConfig(
     ambience: AmbienceConfig(
         exposure: 0.072, // Extra air near the summit.
         storm: 0.11, // Swell in poor visibility.
-        wind: 0.125, // Distant air in strong weather.
+        wind: 0.19, // Distant air in strong weather.
         full_wind: 18.0, // Weather wind speed in m/s for full level.
-        foliage: 0.15, // Needles rustling close to the listener.
+        foliage: 0.09, // Needles rustling close to the listener.
+        rustle: 0.62, // Trees that roar while a gust goes through them.
         pass: 0.43, // An obstacle flashes by one ear.
         width: 0.72, // Pan the two sides of the valley apart.
     ),
