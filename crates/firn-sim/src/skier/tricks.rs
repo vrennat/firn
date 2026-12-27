@@ -983,10 +983,11 @@ impl Tricks {
             };
             let room = air.left + since > least && (i == 0 || long > t.hop);
             let [out, over, slowest] = t.plan[kind];
-            // One who braked a turn until it nearly stood still may throw it on again.
+            // One who braked a turn until it nearly stood still may throw it on again. One that
+            // came off a rail was not thrown yet, and once let go it takes a push to either side.
             let stands = self.thrown[i] == 0.0 && fabs(self.kept[i]) < 0.35 * slowest * t.tight[i];
-            let again =
-                air.wall.is_none() && stands && self.fresh[i] && stick[i] * self.angle[i] > 0.0;
+            let onward = stands && stick[i] * self.angle[i] > 0.0 || self.fast[i] == 0.0;
+            let again = air.wall.is_none() && self.fresh[i] && onward;
             let may = free && start && room && !(self.on && self.asked[i] && !again && !lines_up);
             let sure = air.wall.is_some() || self.pressed[i] > t.tap[i];
             // Forward or back straight after a pop can hardly be anything but a flip, and a
