@@ -161,47 +161,76 @@ pub fn icefall(k: &mut Kit) {
         let turn = pose(k.range(-0.25, 0.25), 0.08, k.range(-0.05, 0.05));
         k.rooted_rock(v(x, h * 0.72, z), half, turn, 1, 0.1, &stone, SNOW, false);
     }
-    for i in 0..17 {
-        let x = -0.66 + 1.32 * (i as f32 + k.range(-0.3, 0.3)) / 16.;
-        let edge = 1. - (x / 0.75).powi(2);
-        let front = 0.2 + 0.13 * edge + k.range(-0.03, 0.03);
-        let high = 0.99 + k.range(-0.05, 0.02);
-        let low = if i % 4 == 1 { k.range(0.3, 0.6) } else { -0.12 };
-        let r = k.range(0.045, 0.085);
-        let shade = ice(k.range(0., 1.));
-        let mid = (high + low) * 0.5;
-        let bulge = v(x + k.range(-0.02, 0.02), mid, front + 0.05);
+    let from = k.mesh.vertices.len();
+    let bow = |x: f32| 0.2 + 0.13 * (1. - (x / 0.75).powi(2));
+    // The lip it runs over is uneven and falls away to both sides.
+    let lean = k.range(0., 6.);
+    let lip = |x: f32| 0.99 - 0.16 * (x / 0.7).powi(4) - 0.07 * (1. + (x * 6. + lean).sin());
+    // The curtain: columns grown into each other, thick where water ran for long.
+    for i in 0..15 {
+        let x = -0.68 + 1.36 * (i as f32 + k.range(-0.35, 0.35)) / 14.;
+        let front = bow(x) + k.range(-0.05, 0.02);
+        let wide = k.range(0.05, 0.095);
+        let mut at = v(x, lip(x) + k.range(-0.04, 0.03), front - 0.12);
+        let mut r = wide * 0.7;
+        for (y, out) in [(0.72, 0.), (0.5, 0.04), (0.26, 0.05), (-0.12, 0.06)] {
+            let low = v(
+                x + k.range(-0.015, 0.015),
+                y + k.range(-0.09, 0.09),
+                front + out,
+            );
+            let s = wide * k.range(0.75, 1.3);
+            k.smooth_bar(at, low, r, s, 8, SNOW, PropMat::Ice, [0.0, 0.0]);
+            (at, r) = (low, s);
+        }
+    }
+    // Icicles hang off the lip and off shoulders of the curtain, in clusters.
+    for i in 0..30 {
+        let x = -0.62 + 0.31 * (i % 5) as f32 + k.range(-0.09, 0.09);
+        let high = if i < 18 { lip(x) } else { k.range(0.45, 0.7) };
+        let front = bow(x) + k.range(0.02, 0.09);
+        let (r, long) = (k.range(0.014, 0.032), k.range(0.12, 0.48));
+        let tip = v(x, high - long, front + 0.01);
         k.smooth_bar(
-            v(x, high, front - 0.12),
-            bulge,
-            r * 0.8,
-            r * 1.1,
-            7,
-            shade,
+            v(x, high, front - 0.03),
+            tip,
+            r,
+            0.,
+            6,
+            SNOW,
             PropMat::Ice,
             [0.0, 0.0],
         );
-        let foot = if low > 0. { 0.004 } else { r * 1.35 };
-        k.smooth_bar(
-            bulge,
-            v(x, low, front + 0.05),
-            r * 1.1,
-            foot,
-            7,
-            shade,
-            PropMat::Ice,
-            [0.0, 0.0],
-        );
+    }
+    // Where it drips, cones grow back up from the snow.
+    for i in 0..6 {
+        let x = -0.55 + 0.22 * i as f32 + k.range(-0.06, 0.06);
+        let foot = v(x, -0.12, bow(x) + 0.1);
+        let top = foot + v(0., k.range(0.22, 0.42), -0.05);
+        let r = k.range(0.09, 0.14);
+        k.smooth_bar(foot, top, r, r * 0.3, 8, SNOW, PropMat::Ice, [0.0, 0.0]);
+    }
+    // Deep in the cracks the ice is blue; what stands out is white with frost.
+    for p in &mut k.mesh.vertices[from..] {
+        let [x, y, z] = p.position;
+        let out = ((z - bow(x) + 0.06) / 0.17).clamp(0., 1.);
+        let run = 0.12 * (x * 23.).sin() * (y * 7. + x * 5.).cos();
+        let frost = [0.86, 0.93, 0.98, 0.3];
+        let bare = ice((0.25 + 0.6 * out + run).clamp(0., 1.));
+        p.color = mix(bare, frost, (0.7 * out + run).clamp(0., 0.75));
     }
     // The frozen apron at its foot and a lip of snow over the edge.
-    for i in 0..5 {
-        let x = -0.5 + 0.25 * i as f32;
-        let tint = mix(ice(0.7), SNOW, 0.45);
-        let size = v(0.2, k.range(0.05, 0.12), 0.16);
-        k.blob(v(x, -0.02, 0.42), size, tint, tint);
-        k.blob(v(x, 1., 0.12), v(0.19, 0.05, 0.14), SNOW, SNOW);
+    for i in 0..7 {
+        let x = -0.6 + 0.2 * i as f32;
+        let tint = mix(ice(0.8), SNOW, 0.6);
+        let size = v(0.17, k.range(0.04, 0.1), 0.17);
+        k.blob(v(x, -0.02, 0.4), size, tint, tint);
+        let x = x * 0.8;
+        let cap = v(0.15, k.range(0.05, 0.07), k.range(0.1, 0.13));
+        k.blob(v(x, lip(x) - 0.03, 0.06), cap, SNOW, SNOW);
     }
 }
+
 /// Blocks broken from a glacier along its cracks: steep walls, flat tops with snow, and
 /// one that has sunk and leans on the tallest.
 pub fn serac(k: &mut Kit) {
