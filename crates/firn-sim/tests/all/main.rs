@@ -12,6 +12,17 @@ mod spray;
 mod switch;
 mod weather;
 
+/// Count calls independently of the simulation. A broken step can stop its clock too.
+#[track_caller]
+fn ski_until(ticks: usize, goal: &str, mut step: impl FnMut() -> bool) {
+    for _ in 0..ticks {
+        if step() {
+            return;
+        }
+    }
+    panic!("still waiting for {goal} after {ticks} steps");
+}
+
 /// The usual gains, or those of a skier whose skis may splay, so that bumps still press
 /// boots and shovels together and what holds those apart has work to do.
 fn gains(splaying: bool) -> firn_sim::skier::SkierTuning {

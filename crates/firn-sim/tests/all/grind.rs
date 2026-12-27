@@ -552,7 +552,7 @@ fn a_pop_out_of_a_turn_on_a_thin_rail_goes_to_its_side_at_once() {
         for side in [-1.0, 1.0] {
             let mut sim = Sim::new(&hill, start(0.02 * side, 9.0), Setup::default());
             let (mut on, mut off, mut after) = (0.0, None, 0.0);
-            while after < 1.0 {
+            crate::ski_until(9_000, "a pop off the tube and a second away", || {
                 let there = sim.skier.grind.mode == Mode::On;
                 on += if there { TICK } else { 0.0 };
                 after += if off.is_some() { TICK } else { 0.0 };
@@ -565,7 +565,8 @@ fn a_pop_out_of_a_turn_on_a_thin_rail_goes_to_its_side_at_once() {
                     }
                 }
                 assert_ne!(sim.snapshot().mode, SkierMode::Crashed);
-            }
+                after >= 1.0
+            });
             // Left is +x here, and the stick is negative to the left.
             let (exit, late) = off.unwrap();
             let x = -side * sim.snapshot().com.x;
@@ -692,7 +693,7 @@ fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
             long: 0.0,
         };
         let (mut down, mut was) = (0.0, DVec3::Z);
-        while down < 1.2 {
+        crate::ski_until(9_000, "a landing off the box", || {
             let g = &sim.skier.grind;
             let off = out.long;
             let spin = g.mode == Mode::On && g.s > from || off > 0.0 && off < 0.12;
@@ -720,10 +721,8 @@ fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
             }
             was = ski;
             // It is a big drop, and a flip that comes round too late ends on the head.
-            if snap.mode == SkierMode::Crashed {
-                break;
-            }
-        }
+            snap.mode == SkierMode::Crashed || down >= 1.2
+        });
         out
     };
     let fly = |from, steer| fly_over(&hill, from, steer, 0.0);
@@ -789,7 +788,7 @@ fn push(
     let (mut on, mut off, mut turned, mut most) = (0.0, 0.0, 0.0, 0.0_f64);
     let (mut exit, mut landed, mut after) = (Exit::End, None, 0.0);
     let mut was = DVec3::Z;
-    loop {
+    for _ in 0..9_000 {
         let g = &sim.skier.grind;
         let left = match g.mode {
             Mode::On => (long - g.s) / g.speed.max(1.0),
@@ -833,6 +832,7 @@ fn push(
             };
         }
     }
+    panic!("never came down after turning on the rail");
 }
 
 /// Wide and thin, short and long, so that a turn is at another point at the end of each.
@@ -939,7 +939,7 @@ fn a_crouch_over_a_rail_is_for_the_next_pop_and_no_grab() {
 fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
     let mut sim = Sim::new(hill, start(0.0, 5.0), Setup::default());
     let (mut on, mut stopped, mut exit, mut after) = (0.0, 0.0, None, 0.0);
-    while after < 1.5 {
+    crate::ski_until(15_000, "the skier to step down from the rail", || {
         let g = &sim.skier.grind;
         on += if g.mode == Mode::On { TICK } else { 0.0 };
         after += if exit.is_some() { TICK } else { 0.0 };
@@ -962,7 +962,8 @@ fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
                 exit = Some(*way);
             }
         }
-    }
+        after >= 1.5
+    });
     (exit, sim.snapshot().com.x)
 }
 
