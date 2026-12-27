@@ -39,28 +39,56 @@ pub enum Pass {
     Seen,
 }
 
-/// A wall ready for the chip.
+/// A wall, ready for the chip once it is lit.
 pub struct Woven {
     points: Vec<Point>,
     index: Vec<u32>,
     middle: DVec2,
     reach: f64,
+    /// Where the points on the snow are, which come first. The others are the skirt, and
+    /// `hung` tells from which of these each hangs.
+    places: Vec<DVec3>,
+    hung: Vec<u32>,
+    high: f64,
 }
 
+/// Points that are lit at once. Some shapes have so many in a row that it takes 6 ms.
+const PART: usize = 16;
+
 /// All walls of a hill.
-pub fn woven(hill: &Hill, sun: Vec3) -> Vec<Woven> {
+pub fn woven(hill: &Hill) -> Vec<Woven> {
     let shapes = hill.shapes().map_or(&[][..], |s| &s.list);
-    let wall = |s: &Shape| {
-        let (points, index) = weave(hill, s, &net(s), sun.as_dvec3());
-        let ((x, z), reach) = s.circle();
-        Woven {
-            points,
-            index,
-            middle: DVec2::new(x, z),
-            reach,
+    shapes.iter().map(|s| weave(hill, s, &net(s))).collect()
+}
+
+impl Woven {
+    pub fn parts(&self) -> usize {
+        self.places.len().div_ceil(PART)
+    }
+
+    /// How [`clear`] the points of a part are.
+    pub fn clear(&self, hill: &Hill, sun: Vec3, k: usize) -> Vec<f32> {
+        let part = self.places.chunks(PART).nth(k).unwrap_or_default();
+        (part.iter())
+            .map(|at| clear(&**hill, *at, sun.as_dvec3(), self.high))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.points)
+    }
+
+    /// Takes over all parts of that.
+    pub fn light(&mut self, parts: impl Iterator<Item = Vec<f32>>) {
+        let (snow, skirt) = self.points.split_at_mut(self.places.len());
+        for (point, clear) in snow.iter_mut().zip(parts.flatten()) {
+            point.more[2] = clear;
         }
-    };
-    shapes.iter().map(wall).collect()
+        for (point, k) in skirt.iter_mut().zip(&self.hung) {
+            point.more[2] = snow[*k as usize].more[2];
+        }
+    }
 }
 
 struct Mesh {
@@ -138,7 +166,10 @@ impl Pipes {
             })
         };
         let mesh = |w: &Woven| Mesh {
-            points: make(bytemuck::cast_slice(&w.points), BufferUsages::VERTEX),
+            points: make(
+                bytemuck::cast_slice(&w.points),
+                BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            ),
             index: make(bytemuck::cast_slice(&w.index), BufferUsages::INDEX),
             count: w.index.len() as u32,
             middle: w.middle,
@@ -146,6 +177,13 @@ impl Pipes {
             seen: true,
         };
         self.list = walls.iter().map(mesh).collect();
+    }
+
+    /// Takes over the light on the walls it has.
+    pub fn shine(&self, q: &Queue, walls: &[Woven]) {
+        for (mesh, wall) in self.list.iter().zip(walls) {
+            q.write_buffer(&mesh.points, 0, bytemuck::cast_slice(&wall.points));
+        }
     }
 
     /// Picks what is in view.
@@ -205,8 +243,9 @@ fn clear(hill: &dyn Terrain, at: DVec3, sun: DVec3, high: f64) -> f32 {
     let toward = level.normalize_or_zero();
     let mut most = -1f64;
     let mut far = 0.4;
-    // Nothing is taller than the wall by much, so nothing farther can matter.
-    while far * rise.max(0.05) < 1.4 * high {
+    // Nothing is taller than the wall by much, so nothing farther can matter. Nor does
+    // more snow make full shade any deeper.
+    while far * rise.max(0.05) < 1.4 * high && rise - most > -0.3 {
         let h = hill
             .surface(at.x + toward.x * far, at.z + toward.y * far)
             .height;
@@ -293,12 +332,7 @@ fn net(s: &Shape) -> Vec<Vec<(f64, f64, f64)>> {
 }
 
 /// Puts the net on the snow, hangs a skirt on its edge and joins it up.
-fn weave(
-    hill: &Hill,
-    s: &Shape,
-    net: &[Vec<(f64, f64, f64)>],
-    sun: DVec3,
-) -> (Vec<Point>, Vec<u32>) {
+fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
     let (down, across) = (net.len(), net[0].len());
     let point = |(a, b, u): (f64, f64, f64)| {
         let (x, z) = s.world(a, b);
@@ -309,25 +343,18 @@ fn weave(
         // How tall the wall is here, whatever part of it this is.
         let tall = s.stands(a, b);
         let weigh = |k: usize| std::array::from_fn(|i| (look.weights[k + i] * 255. + 0.5) as u8);
-        Point {
+        let point = Point {
             at: [x as f32, snow.height as f32, z as f32, to_lip as f32],
             normal: [n.x as f32, n.y as f32, n.z as f32, a as f32],
             a: weigh(0),
             b: weigh(4),
-            more: [
-                look.grain_mm,
-                tall as f32,
-                clear(
-                    &**hill,
-                    DVec3::new(x, snow.height, z),
-                    sun,
-                    s.plan.wall.height,
-                ),
-            ],
-        }
+            more: [look.grain_mm, tall as f32, 0.],
+        };
+        (point, DVec3::new(x, snow.height, z))
     };
     let row = |j: usize| net[j].iter().map(|p| point(*p)).collect::<Vec<_>>();
-    let mut points = each(0..down, row).concat();
+    let (mut points, places): (Vec<_>, Vec<_>) = each(0..down, row).concat().into_iter().unzip();
+    let mut hung = vec![];
     let mut index = Vec::new();
     // Which way round a triangle has to go to face up.
     let at = |p: &Point| DVec3::new(p.at[0].into(), p.at[1].into(), p.at[2].into());
@@ -378,6 +405,7 @@ fn weave(
             points.push(p);
             p.at[1] -= SKIRT as f32;
             points.push(p);
+            hung.extend([k as u32; 2]);
         }
         for i in 0..edge.len() as u32 - 1 {
             let k = first + 2 * i;
@@ -390,5 +418,14 @@ fn weave(
             }
         }
     }
-    (points, index)
+    let ((x, z), reach) = s.circle();
+    Woven {
+        points,
+        index,
+        middle: DVec2::new(x, z),
+        reach,
+        places,
+        hung,
+        high: s.plan.wall.height,
+    }
 }

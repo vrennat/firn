@@ -67,7 +67,7 @@ pub fn no_card(why: String) -> String {
     )
 }
 use crate::clip::Clip;
-use crate::groundwork::Groundwork;
+use crate::groundwork::{self, Groundwork};
 use glam::{DVec3, Mat4, Vec3Swizzles, Vec4};
 pub fn texture(
     d: &Device,
@@ -314,6 +314,13 @@ const GROUND: &str = concat!(
     include_str!("snow.wgsl"),
     include_str!("dye.wgsl")
 );
+/// Seconds of a frame for lighting the ground anew at another hour. A browser has one core
+/// for it, and most have a slower screen.
+const RELIGHT: f64 = if cfg!(target_arch = "wasm32") {
+    0.006
+} else {
+    0.0015
+};
 /// The widest shadow map as it was last drawn. It has a say from 51 m on, where the middle one
 /// begins to fade, so it is good for a few frames.
 #[derive(Clone, Copy)]
@@ -347,6 +354,10 @@ pub struct Renderer {
     ranges: crate::range::Range,
     /// The hill and the sun that the far ground and the walls were made for.
     made_for: Option<(u64, glam::Vec3)>,
+    /// The hour that is shown, and the light of the next one while the ground is not
+    /// ready for it.
+    hour: crate::settings::Hour,
+    coming: Option<groundwork::Light>,
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
@@ -500,6 +511,8 @@ impl Renderer {
             terrain,
             ranges: crate::range::Range::new(d, &forward, &depth),
             made_for: None,
+            hour: Settings::default().hour(),
+            coming: None,
             sky,
             caster,
             clip,
@@ -599,35 +612,54 @@ impl Renderer {
     pub(crate) fn prepare_place(&mut self, g: &Gpu, ride: &mut Ride, full: [u32; 2]) {
         let start = crate::shell::now();
         self.size_targets(g, self.picture_size(full));
-        let sun = sun_over(self.cfg.sun, ride.hill.world());
-        self.place(g, ride, sun);
+        self.place(g, ride);
         crate::logbook::prepared((crate::shell::now() - start) * 1e3);
     }
 
-    fn place(&mut self, g: &Gpu, ride: &mut Ride, sun: glam::Vec3) {
-        if self
-            .made_for
-            .is_none_or(|(ground, _)| ground != ride.ground())
-        {
+    /// Brings all that stands still to the chip. Returns where the sun is.
+    fn place(&mut self, g: &Gpu, ride: &mut Ride) -> glam::Vec3 {
+        let ground = ride.ground();
+        let known = self.made_for.is_some_and(|(last, _)| last == ground);
+        if !known {
             self.clip.reset();
         }
-        if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
+        let hour = self.cfg.hour();
+        let sun = sun_over(hour.sun, ride.hill.world());
+        let work =
+            (ride.groundwork).get_or_insert_with(|| Groundwork::new(&ride.hill, sun, &[]).into());
+        // In play the last hour stays until the ground is ready for this one. Then all of
+        // the picture changes at once. A first picture and a still wait for it.
+        let late = if known && self.clip.live {
+            crate::shell::now() + RELIGHT
+        } else {
+            f64::INFINITY
+        };
+        let coming = self.coming.take().filter(|l| known && l.sun == sun);
+        if work.sun != sun {
+            let light = coming.unwrap_or_else(|| groundwork::Light::new(sun));
+            self.coming = work.light(&ride.hill, light, late);
+        }
+        if work.sun == sun {
+            self.hour = hour;
+        }
+        let made = (ground, work.sun);
+        if self.made_for.replace(made) != Some(made) {
             self.far_map = None;
-            let work = match &ride.groundwork {
-                Some(work) if work.sun == sun => work.clone(),
-                Some(work) => work.lit(&ride.hill, sun).into(),
-                None => Groundwork::new(&ride.hill, sun, &[]).into(),
-            };
-            (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
-            self.pipes.take(&g.device, &work.walls);
-            self.clip.expect(work.rings.clone());
-            ride.groundwork = Some(work);
+            if known {
+                self.ranges.shine(&g.queue, &work.far);
+                self.pipes.shine(&g.queue, &work.walls);
+            } else {
+                (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
+                self.pipes.take(&g.device, &work.walls);
+                self.clip.expect(work.rings.clone());
+            }
         }
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
         self.objects.gates.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
+        made.1
     }
 
     pub fn camera_cut(&mut self) {
@@ -802,8 +834,8 @@ impl Renderer {
             // Ribs flicker by how far they go from one picture to the next.
             shutter.min(0.5),
         );
-        let sun = sun_over(self.cfg.sun, ride.hill.world());
-        self.place(g, ride, sun);
+        let sun = self.place(g, ride);
+        let hour = self.hour;
         let aspect = w as f32 / h as f32;
         let vp = view.matrix(aspect);
         let lens = view.lens(aspect);
@@ -940,11 +972,11 @@ impl Renderer {
         // Thin cloud lets the sun through pale. Behind thick cloud nothing has a shadow.
         let sunny = (1. - storm).powf(2.4);
         // A low sun is orange only while nothing hangs in front of it.
-        let bright = glam::Vec3::from(self.cfg.direct);
+        let bright = glam::Vec3::from(hour.direct);
         let pale = glam::Vec3::splat(bright.dot(glam::Vec3::new(0.3, 0.5, 0.2)));
         let direct = bright.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
-        let night = self.cfg.night;
-        let mut ambient = glam::Vec3::from(self.cfg.ambient);
+        let night = hour.night;
+        let mut ambient = glam::Vec3::from(hour.ambient);
         let (head, beam, cloud) = if night {
             let (head, beam) = headlamp(s, view.eye, hill);
             (head, beam, glam::Vec3::new(0.017, 0.029, 0.052))
@@ -1157,7 +1189,7 @@ impl Renderer {
             &mut enc,
             t,
             target,
-            self.cfg,
+            self.cfg.at(hour),
             full,
             Take {
                 previous,
@@ -1215,5 +1247,55 @@ mod tests {
         let mut renderer = Renderer::new(&gpu, TextureFormat::Bgra8UnormSrgb);
         renderer.freeze(&gpu);
         renderer.thaw();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn in_play_the_last_hour_stays_until_the_ground_is_ready_for_the_next() {
+        use crate::settings::TimeOfDay;
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut renderer = Renderer::new(&gpu, TextureFormat::Bgra8UnormSrgb);
+        renderer.in_play();
+        let ride = |name| {
+            let place = crate::game::loader::tests::dummy(name, "an hour");
+            let world = firn_world::World::build(&place).unwrap();
+            let spawn = crate::ride::drop_spawn(&world, 0).unwrap();
+            let setup = firn_sim::sim::Setup::default();
+            Ride::real_mountain(world, spawn, setup, Default::default(), Default::default())
+        };
+        let sun = |hour: TimeOfDay| glam::Vec3::from(hour.lighting().0).normalize();
+        let shown = |renderer: &Renderer, hour: TimeOfDay| {
+            renderer.hour.exposure == hour.lighting().3 && renderer.hour.sun == hour.lighting().0
+        };
+        let [mut one, mut two] = ["One", "Two"].map(ride);
+        TimeOfDay::Dawn.apply(&mut renderer.cfg);
+        // The first picture of a place has the right light.
+        assert_eq!(renderer.place(&gpu, &mut one), sun(TimeOfDay::Dawn));
+        assert!(shown(&renderer, TimeOfDay::Dawn));
+        TimeOfDay::Midday.apply(&mut renderer.cfg);
+        let mut pictures = 1;
+        while renderer.place(&gpu, &mut one) == sun(TimeOfDay::Dawn) {
+            assert!(shown(&renderer, TimeOfDay::Dawn) && renderer.coming.is_some());
+            pictures += 1;
+        }
+        assert!(pictures > 1);
+        assert!(shown(&renderer, TimeOfDay::Midday) && renderer.coming.is_none());
+        // Back before it was ready: nothing happens.
+        TimeOfDay::LowSun.apply(&mut renderer.cfg);
+        renderer.place(&gpu, &mut one);
+        assert!(renderer.coming.is_some());
+        TimeOfDay::Midday.apply(&mut renderer.cfg);
+        assert_eq!(renderer.place(&gpu, &mut one), sun(TimeOfDay::Midday));
+        assert!(renderer.coming.is_none());
+        // Another place does not wait for the light of this one, nor take it.
+        TimeOfDay::LowSun.apply(&mut renderer.cfg);
+        renderer.place(&gpu, &mut one);
+        assert_eq!(renderer.place(&gpu, &mut two), sun(TimeOfDay::LowSun));
+        assert!(shown(&renderer, TimeOfDay::LowSun) && renderer.coming.is_none());
+        // A still waits.
+        renderer.clip.live = false;
+        TimeOfDay::Dawn.apply(&mut renderer.cfg);
+        assert_eq!(renderer.place(&gpu, &mut two), sun(TimeOfDay::Dawn));
     }
 }

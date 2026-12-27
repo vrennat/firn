@@ -234,7 +234,7 @@ struct Tile {
 const TILE: usize = 24;
 
 /// Cuts a grid of `n` by `n` vertices into tiles.
-fn tiles(vertices: &[[f32; 7]], n: usize) -> (Vec<u32>, Vec<Tile>) {
+fn tiles(vertices: &[[f32; 6]], n: usize) -> (Vec<u32>, Vec<Tile>) {
     let mut indices = Vec::with_capacity(6 * n * n);
     let mut tiles = vec![];
     let starts = || (0..n - 1).step_by(TILE);
@@ -262,7 +262,8 @@ fn tiles(vertices: &[[f32; 7]], n: usize) -> (Vec<u32>, Vec<Tile>) {
     (indices, tiles)
 }
 
-fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, usize) {
+/// The place and the normal of each vertex, and where the rows and columns are.
+fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
     let real = matches!(hill, Hill::Mountain(_));
     let lift = lift(&**hill) as f32;
     let center = if real {
@@ -317,41 +318,27 @@ fn grid(hill: &Hill, sun: Vec3) -> (Vec<[f32; 7]>, usize) {
     let mut h = each(0..n, row).concat();
     erode(&mut h, &axis);
     filter_relief(&mut h, &axis);
-    let key = Vec2::new(sun.x, sun.z).normalize_or_zero();
     let vertex = |i: usize| {
         let (x, z) = (i % n, i / n);
         let (l, r) = (x.saturating_sub(1), (x + 1).min(n - 1));
         let (a, b) = (z.saturating_sub(1), (z + 1).min(n - 1));
         let dx = (h[z * n + r] - h[z * n + l]) / (axis[r] - axis[l]);
         let dz = (h[b * n + x] - h[a * n + x]) / (axis[b] - axis[a]);
-        let p = Vec2::new(axis[x], axis[z]);
-        let mut horizon = 0f32;
-        let mut d = ((axis[r] - axis[l]).max(axis[b] - axis[a])) * 0.8;
-        while d < 4200. {
-            let q = p + key * d;
-            let j = axis.partition_point(|v| *v < q.x).clamp(1, n - 1);
-            let k = axis.partition_point(|v| *v < q.y).clamp(1, n - 1);
-            let u = ((q.x - axis[j - 1]) / (axis[j] - axis[j - 1])).clamp(0., 1.);
-            let v = ((q.y - axis[k - 1]) / (axis[k] - axis[k - 1])).clamp(0., 1.);
-            let row = |z: usize| h[z * n + j - 1] * (1. - u) + h[z * n + j] * u;
-            horizon = horizon.max((row(k - 1) * (1. - v) + row(k) * v - h[i]) / d);
-            d *= 1.55;
-        }
-        let q = p + center;
-        [q.x, h[i], q.y, -dx, 1., -dz, horizon]
+        let q = Vec2::new(axis[x], axis[z]) + center;
+        [q.x, h[i], q.y, -dx, 1., -dz]
     };
     let row = |j: usize| (j * n..(j + 1) * n).map(vertex).collect::<Vec<_>>();
-    (each(0..n, row).concat(), n)
+    (each(0..n, row).concat(), axis)
 }
 
-/// A map of the whole mountain with a texel every 8 m: how much of the sun is hidden,
+/// The map of a mountain has a texel every so many metres.
+const STEP: f64 = 8.;
+
+/// A map of the whole mountain: how much of the sun is hidden, which is left open here,
 /// trees, pistes, and how much sky there is.
-fn baked(w: &firn_world::World, sun: Vec3) -> (u32, Vec<[u8; 4]>) {
-    const STEP: f64 = 8.;
+fn baked(w: &firn_world::World) -> (u32, Vec<[u8; 4]>) {
     let size = w.size();
     let n = (size / STEP) as u32 + 1;
-    let azimuth = sun.x.atan2(-sun.z) as f64;
-    let elevation = sun.y.asin() as f64;
     let row = |j: usize| -> Vec<f32> {
         let height = |i| w.height(f64::from(i) * STEP, j as f64 * STEP) as f32;
         (0..n).map(height).collect()
@@ -373,7 +360,6 @@ fn baked(w: &firn_world::World, sun: Vec3) -> (u32, Vec<[u8; 4]>) {
         let iz = (i / n) as i32;
         let x = f64::from(i % n) * STEP;
         let z = f64::from(i / n) * STEP;
-        let visible = w.sun_visibility(x, z, azimuth, elevation);
         let h0 = heights[i as usize];
         let mut sky_sum = 0.0f32;
         for (dx, dz, unit) in dirs {
@@ -392,7 +378,7 @@ fn baked(w: &firn_world::World, sun: Vec3) -> (u32, Vec<[u8; 4]>) {
         }
         let svf = ((sky_sum * 0.125).clamp(0.0, 1.0) * 255.0).round() as u8;
         [
-            ((1. - visible) * 255.) as u8,
+            0,
             (w.land(x, z).tree_density * 255.) as u8,
             u8::from(w.piste(x, z)) * 255,
             svf,
@@ -413,24 +399,92 @@ fn tree_line(mountain: &firn_world::Mountain) -> u8 {
     ((above + 500.) / 10.).round().clamp(0., 250.) as u8
 }
 
-/// The far ground of a hill under one sun, ready for the chip.
+/// The far ground of a hill, ready for the chip once it is lit.
 pub struct Far {
-    vertices: Vec<[f32; 7]>,
+    vertices: Vec<[f32; 6]>,
+    /// How steeply the ground rises towards the sun from each of them.
+    horizon: Vec<f32>,
     indices: Vec<u32>,
     tiles: Vec<Tile>,
+    /// Where the rows and columns of `vertices` are, m from its middle.
+    axis: Vec<f32>,
     /// Shade and forest for all of a mountain, see [`baked`].
     map: Option<(u32, Vec<[u8; 4]>)>,
 }
 
 impl Far {
-    pub fn new(hill: &Hill, sun: Vec3) -> Self {
-        let (vertices, n) = grid(hill, sun);
-        let (indices, tiles) = tiles(&vertices, n);
+    pub fn new(hill: &Hill) -> Self {
+        let (vertices, axis) = grid(hill);
+        let (indices, tiles) = tiles(&vertices, axis.len());
         Self {
+            horizon: vec![0.; vertices.len()],
             vertices,
             indices,
             tiles,
-            map: hill.world().map(|w| baked(w, sun)),
+            axis,
+            map: hill.world().map(baked),
+        }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.axis.len()
+    }
+
+    /// `horizon` for a row of vertices.
+    pub fn horizon(&self, sun: Vec3, j: usize) -> Vec<f32> {
+        let (axis, n) = (&self.axis, self.axis.len());
+        let key = Vec2::new(sun.x, sun.z).normalize_or_zero();
+        let h = |i: usize| self.vertices[i][1];
+        let (a, b) = (j.saturating_sub(1), (j + 1).min(n - 1));
+        let vertex = |x: usize| {
+            let (l, r) = (x.saturating_sub(1), (x + 1).min(n - 1));
+            let (p, own) = (Vec2::new(axis[x], axis[j]), h(j * n + x));
+            let mut horizon = 0f32;
+            let mut d = ((axis[r] - axis[l]).max(axis[b] - axis[a])) * 0.8;
+            while d < 4200. {
+                let q = p + key * d;
+                let [i, k] = [q.x, q.y].map(|q| axis.partition_point(|v| *v < q).clamp(1, n - 1));
+                let u = ((q.x - axis[i - 1]) / (axis[i] - axis[i - 1])).clamp(0., 1.);
+                let v = ((q.y - axis[k - 1]) / (axis[k] - axis[k - 1])).clamp(0., 1.);
+                let row = |z: usize| h(z * n + i - 1) * (1. - u) + h(z * n + i) * u;
+                horizon = horizon.max((row(k - 1) * (1. - v) + row(k) * v - own) / d);
+                d *= 1.55;
+            }
+            horizon
+        };
+        (0..n).map(vertex).collect()
+    }
+
+    pub fn map_rows(&self) -> usize {
+        self.map.as_ref().map_or(0, |(n, _)| *n as usize)
+    }
+
+    /// How much of the sun is hidden, for a row of the map.
+    pub fn shade(&self, hill: &Hill, sun: Vec3, j: usize) -> Vec<u8> {
+        let Some(w) = hill.world() else {
+            return vec![];
+        };
+        let azimuth = sun.x.atan2(-sun.z) as f64;
+        let elevation = sun.y.asin() as f64;
+        let texel = |i: usize| {
+            let (x, z) = (i as f64 * STEP, j as f64 * STEP);
+            ((1. - w.sun_visibility(x, z, azimuth, elevation)) * 255.) as u8
+        };
+        (0..self.map_rows()).map(texel).collect()
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> impl Iterator<Item = &u8> {
+        let map = self.map.iter().flat_map(|(_, map)| map.as_flattened());
+        bytemuck::cast_slice(&self.horizon).iter().chain(map)
+    }
+
+    /// Takes over all rows of both.
+    pub fn light(&mut self, horizon: Vec<Vec<f32>>, shade: Vec<Vec<u8>>) {
+        self.horizon = horizon.concat();
+        let map = self.map.iter_mut().flat_map(|(_, map)| map);
+        for (texel, shade) in map.zip(shade.iter().flatten()) {
+            texel[0] = *shade;
         }
     }
 }
@@ -438,7 +492,10 @@ impl Far {
 pub struct Range {
     pipe: RenderPipeline,
     depth: RenderPipeline,
+    /// The vertices with `horizon` behind them, the indices and how many there are.
     pub mesh: Option<(Buffer, Buffer, u32)>,
+    /// See [`baked`].
+    map: Option<Texture>,
     tiles: Vec<Tile>,
     /// Indices of the tiles in view.
     seen: Vec<std::ops::Range<u32>>,
@@ -449,11 +506,16 @@ impl Range {
             d,
             concat!(include_str!("light.wgsl"), include_str!("range.wgsl")),
         );
-        let attrs = [Some(VertexBufferLayout {
-            array_stride: 28,
-            step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32],
-        })];
+        let ground = vertex_attr_array![0=>Float32x3,1=>Float32x3];
+        let horizon = vertex_attr_array![2=>Float32];
+        let layout_of = |array_stride, attributes| {
+            Some(VertexBufferLayout {
+                array_stride,
+                step_mode: VertexStepMode::Vertex,
+                attributes,
+            })
+        };
+        let attrs = [layout_of(24, &ground), layout_of(4, &horizon)];
         let pipe = pipeline_culled(
             d,
             &module,
@@ -480,11 +542,12 @@ impl Range {
             pipe,
             depth,
             mesh: None,
+            map: None,
             tiles: vec![],
             seen: vec![],
         }
     }
-    /// Takes over another hill, or the same under another sun.
+    /// Takes over another hill.
     pub fn take(&mut self, g: &Gpu, hill: &Hill, far: &Far, light: &mut Light) {
         self.tiles = far.tiles.clone();
         let upload = |contents, usage| {
@@ -494,12 +557,21 @@ impl Range {
                 usage: usage | BufferUsages::STORAGE,
             })
         };
+        // The stills read both parts as one list.
+        let vertices = [
+            bytemuck::cast_slice::<_, u8>(&far.vertices),
+            bytemuck::cast_slice(&far.horizon),
+        ];
         self.mesh = Some((
-            upload(bytemuck::cast_slice(&far.vertices), BufferUsages::VERTEX),
+            upload(
+                &vertices.concat(),
+                BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            ),
             upload(bytemuck::cast_slice(&far.indices), BufferUsages::INDEX),
             far.indices.len() as u32,
         ));
-        if let (Hill::Mountain(w), Some((n, map))) = (hill, &far.map) {
+        self.map = None;
+        if let (Hill::Mountain(w), Some((n, _))) = (hill, &far.map) {
             // How high trees grow, for the forest painted far away, in steps of
             // 10 m. 50 is the first mountain's own line, 255 no tree at all.
             let trees = match w.trees().is_empty() {
@@ -516,7 +588,28 @@ impl Range {
                 1,
                 TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
             );
-            g.queue.write_texture(
+            light.baked(
+                &g.device,
+                &t.create_view(&Default::default()),
+                lift(&**w) as f32,
+                w.size() as f32,
+                trees,
+            );
+            self.map = Some(t);
+            self.shine(&g.queue, far);
+        } else {
+            light.open_sky(&g.device);
+        }
+    }
+
+    /// Takes over the light on the hill it has.
+    pub fn shine(&self, q: &Queue, far: &Far) {
+        if let Some((vertices, ..)) = &self.mesh {
+            let behind = size_of_val(&far.vertices[..]) as u64;
+            q.write_buffer(vertices, behind, bytemuck::cast_slice(&far.horizon));
+        }
+        if let (Some(t), Some((n, map))) = (&self.map, &far.map) {
+            q.write_texture(
                 t.as_image_copy(),
                 bytemuck::cast_slice(map),
                 TexelCopyBufferLayout {
@@ -526,17 +619,9 @@ impl Range {
                 },
                 t.size(),
             );
-            light.baked(
-                &g.device,
-                &t.create_view(&Default::default()),
-                lift(&**w) as f32,
-                w.size() as f32,
-                trees,
-            );
-        } else {
-            light.open_sky(&g.device);
         }
     }
+
     /// Finds the tiles in view of `eye`. `vp` takes places relative to it to the screen.
     pub fn look(&mut self, eye: DVec3, vp: Mat4) {
         let planes = crate::objects::planes(vp);
@@ -564,7 +649,10 @@ impl Range {
     fn draw_with(&self, p: &mut RenderPass, pipe: &RenderPipeline) {
         let (v, i, _) = self.mesh.as_ref().unwrap();
         p.set_pipeline(pipe);
-        p.set_vertex_buffer(0, v.slice(..));
+        // Six numbers of each vertex, then one of each.
+        let horizon = v.size() / 7 * 6;
+        p.set_vertex_buffer(0, v.slice(..horizon));
+        p.set_vertex_buffer(1, v.slice(horizon..));
         p.set_index_buffer(i.slice(..), IndexFormat::Uint32);
         for part in &self.seen {
             p.draw_indexed(part.clone(), 0, 0..1);
@@ -636,7 +724,7 @@ mod tests {
     fn tiles_hold_every_triangle_once() {
         let n = 2 * TILE + 8;
         let at = |i: usize| [(i % n) as f32 * 20., (i % 7) as f32, (i / n) as f32 * 20.];
-        let vertices: Vec<[f32; 7]> = (0..n * n)
+        let vertices: Vec<[f32; 6]> = (0..n * n)
             .map(|i| std::array::from_fn(|k| at(i).get(k).copied().unwrap_or(0.)))
             .collect();
         let (indices, tiles) = tiles(&vertices, n);

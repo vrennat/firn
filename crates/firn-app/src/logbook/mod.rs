@@ -50,6 +50,11 @@ pub fn prepared(ms: f64) {
     writer::event(&format!("place_upload ms={ms:.2}"), false);
 }
 
+/// Another hour was shown once the ground was ready for it, this long after it was chosen.
+pub fn relit(ms: f64, frames: u32) {
+    writer::event(&format!("relit ms={ms:.2} frames={frames}"), false);
+}
+
 pub fn audio_open(elapsed: std::time::Duration, retries: u32) {
     let ms = elapsed.as_secs_f64() * 1e3;
     writer::event(&format!("audio_open ms={ms:.2} retries={retries}"), false);

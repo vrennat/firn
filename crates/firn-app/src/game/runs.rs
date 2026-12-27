@@ -9,7 +9,7 @@ use crate::ride::place_of;
 
 impl GameSession {
     fn prepare_test_hill(&mut self, setup: Setup) {
-        let old = std::mem::replace(
+        let mut old = std::mem::replace(
             &mut self.ride,
             Ride::real_test_hill(
                 Lane::Groomed,
@@ -18,7 +18,7 @@ impl GameSession {
                 self.snow_tune.clone(),
             ),
         );
-        let groundwork = old.groundwork.clone();
+        let groundwork = old.groundwork.take();
         if let Some(world) = old.into_world() {
             self.cached_world = Some(Loaded { world, groundwork });
         }
