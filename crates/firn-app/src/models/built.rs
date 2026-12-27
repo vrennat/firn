@@ -426,14 +426,39 @@ pub fn footbridge(k: &mut Kit) {
         k.quad(mid, [p, q, s, r], TIMBER);
         k.quad(mid, [p, q, f, e], TIMBER);
         k.quad(mid, [r, s, h, g], TIMBER);
-        let snow = (a + b) * 0.5 + up * 0.36;
-        k.blob(snow, v(0.86, 0.17, 0.95), SNOW, SNOW);
         for z in [-1., 1.] {
             let rail = up * 1.25 + v(0., 0., z);
             k.bar(a + rail, b + rail, 0.06, 0.06, 4, PLANK);
             k.bar(a + v(0., 0., z), a + rail, 0.055, 0.055, 4, PLANK);
         }
     }
+    // One layer of snow along the whole deck, round at the sides and thin at both ends.
+    const SIDE: [(f32, f32); 7] = [
+        (-0.97, 0.),
+        (-0.94, 0.2),
+        (-0.8, 0.31),
+        (0., 0.35),
+        (0.8, 0.31),
+        (0.94, 0.2),
+        (0.97, 0.),
+    ];
+    let ends = [(0., 0.1), (0.02, 0.8)];
+    let rows = (ends.into_iter())
+        .chain((1..N).map(|i| (i as f32 / N as f32, 1.)))
+        .chain(ends.into_iter().rev().map(|(t, high)| (1. - t, high)));
+    let mut points = Vec::new();
+    for (t, high) in rows {
+        let high = high * k.range(0.92, 1.08);
+        points.extend(SIDE.map(|(z, y)| at(t) + v(0., y * high, z)));
+    }
+    let mut tris = Vec::new();
+    for i in (0..points.len() - SIDE.len()).filter(|i| i % SIDE.len() + 1 < SIDE.len()) {
+        let next = i + SIDE.len();
+        tris.extend([[i, i + 1, next], [i + 1, next + 1, next]]);
+    }
+    k.snow(&points, &tris, |i| {
+        [0, SIDE.len() - 1].contains(&(i % SIDE.len()))
+    });
     for x in [-6.5, 6.5] {
         k.block(v(x, -0.4, 0.), v(1.3, 2., 2.8), 0., MASONRY);
         for z in [-1., 1.] {

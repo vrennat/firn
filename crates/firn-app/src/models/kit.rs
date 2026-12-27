@@ -128,35 +128,44 @@ fn octahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
 fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let (mut verts, mut tris) = icosahedron();
     for _ in 0..subdiv {
-        let mut midpoints = std::collections::HashMap::<(usize, usize), usize>::new();
-        let mut next = Vec::with_capacity(tris.len() * 4);
-        let mut mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
-            let key = (a.min(b), a.max(b));
-            *midpoints.entry(key).or_insert_with(|| {
-                let m = (verts[a] + verts[b]).normalize();
-                verts.push(m);
-                verts.len() - 1
-            })
-        };
-        for [a, b, c] in tris {
-            let ab = mid(a, b, &mut verts);
-            let bc = mid(b, c, &mut verts);
-            let ca = mid(c, a, &mut verts);
-            next.push([a, ab, ca]);
-            next.push([b, bc, ab]);
-            next.push([c, ca, bc]);
-            next.push([ab, bc, ca]);
-        }
-        tris = next;
+        tris = halved(&mut verts, tris, |a, b| (a + b).normalize());
     }
     (verts, tris)
+}
+
+/// Cuts every triangle in four. `mid` says where the middle of an edge lies.
+fn halved(
+    verts: &mut Vec<Vec3>,
+    tris: Vec<[usize; 3]>,
+    mid: impl Fn(Vec3, Vec3) -> Vec3,
+) -> Vec<[usize; 3]> {
+    let mut midpoints = std::collections::HashMap::<(usize, usize), usize>::new();
+    let mut next = Vec::with_capacity(tris.len() * 4);
+    let mut mid = |a: usize, b: usize| -> usize {
+        let key = (a.min(b), a.max(b));
+        *midpoints.entry(key).or_insert_with(|| {
+            verts.push(mid(verts[a], verts[b]));
+            verts.len() - 1
+        })
+    };
+    for [a, b, c] in tris {
+        let ab = mid(a, b);
+        let bc = mid(b, c);
+        let ca = mid(c, a);
+        next.push([a, ab, ca]);
+        next.push([b, bc, ab]);
+        next.push([c, ca, bc]);
+        next.push([ab, bc, ca]);
+    }
+    next
 }
 
 /// A mesh in the making.
 pub struct Kit {
     pub mesh: PropMesh,
     pub rng: Pcg32,
-    /// Triangles of a blob: 80, or 20 or 8 for what is seen from afar.
+    /// Triangles of a blob: 80, or 20 or 8 for what is seen from afar. With less than 80
+    /// the snow on a rock is only a colour.
     pub blob: usize,
 }
 impl Kit {
@@ -463,6 +472,79 @@ impl Kit {
             );
         }
     }
+    /// Snow as one surface without edges through `points`. `rim` tells which of them lie at
+    /// its foot, where less light comes.
+    pub fn snow(&mut self, points: &[Vec3], tris: &[[usize; 3]], rim: impl Fn(usize) -> bool) {
+        let mut normals = vec![Vec3::ZERO; points.len()];
+        for t in tris {
+            let [a, b, c] = t.map(|i| points[i]);
+            for i in *t {
+                normals[i] += (b - a).cross(c - a);
+            }
+        }
+        for t in tris {
+            tri_ext(
+                &mut self.mesh,
+                t.map(|i| points[i]),
+                t.map(|i| normals[i].normalize_or(Vec3::Y)),
+                [[0.; 2]; 3],
+                SNOW,
+                t.map(|i| if rim(i) { 0.8 } else { 1. }),
+                [0.; 3],
+                PropMat::Snow,
+                0.,
+            );
+        }
+    }
+    /// The snow on top of a rock, `thick` deep: the faces `tris` of the rock, cut finer
+    /// `cuts` times, with their corners worn round and their rim let into the stone.
+    fn cap(&mut self, points: &[Vec3], mut tris: Vec<[usize; 3]>, cuts: usize, thick: f32) {
+        let mut points = points.to_vec();
+        for _ in 0..cuts {
+            tris = halved(&mut points, tris, |a, b| (a + b) * 0.5);
+        }
+        let mut edges = std::collections::BTreeMap::<(usize, usize), usize>::new();
+        for [a, b, c] in &tris {
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((*a.min(b), *a.max(b))).or_default() += 1;
+            }
+        }
+        // How many steps from the rim each point is.
+        let mut steps = vec![usize::MAX; points.len()];
+        for (&(a, b), _) in edges.iter().filter(|e| *e.1 == 1) {
+            (steps[a], steps[b]) = (0, 0);
+        }
+        for step in 1..=3 {
+            for &(a, b) in edges.keys() {
+                for (a, b) in [(a, b), (b, a)] {
+                    if steps[a] == step - 1 && steps[b] > step {
+                        steps[b] = step;
+                    }
+                }
+            }
+        }
+        for _ in 0..8 {
+            let mut sums = vec![(Vec3::ZERO, 0.); points.len()];
+            for (&(a, b), &faces) in &edges {
+                // The rim is worn along itself, or it would creep in.
+                for (a, b) in [(a, b), (b, a)] {
+                    if steps[a] > 0 || faces == 1 {
+                        sums[a].0 += points[b];
+                        sums[a].1 += 1.;
+                    }
+                }
+            }
+            for (p, (sum, n)) in points.iter_mut().zip(sums) {
+                if n > 0. {
+                    *p = p.lerp(sum / n, 0.5);
+                }
+            }
+        }
+        for (p, &step) in points.iter_mut().zip(&steps) {
+            p.y += thick * [-0.4, 0.55, 0.9, 1.][step.min(3)];
+        }
+        self.snow(&points, &tris, |i| steps[i] == 0);
+    }
     /// A block broken out of rock: a box, turned by `pose`, with `cuts` corners
     /// split off. Snow lies on what faces up. `taper` narrows it upwards.
     pub fn chunk(
@@ -617,6 +699,9 @@ impl Kit {
         }
 
         let base_mat = if is_ice { PropMat::Ice } else { PropMat::Stone };
+        // Close by, the snow is a layer of its own on the bare stone.
+        let capped = self.blob == 80 && snow == SNOW;
+        let mut cap = Vec::new();
         for &[ia, ib, ic] in &tris {
             let pa = positions[ia];
             let pb = positions[ib];
@@ -625,7 +710,10 @@ impl Kit {
             let avg_y = (pa.y + pb.y + pc.y) / 3.0;
             let is_snow_ledge = fn_unit.y > 0.64 && avg_y > mid.y;
             let g = (grains[ia] + grains[ib] + grains[ic]) / 3.0;
-            let (colour, mat) = if is_snow_ledge {
+            if capped && is_snow_ledge {
+                cap.push([ia, ib, ic]);
+            }
+            let (colour, mat) = if is_snow_ledge && !capped {
                 (
                     snow,
                     if snow == SNOW {
@@ -652,6 +740,10 @@ impl Kit {
                 mat,
                 0.0,
             );
+        }
+        if !cap.is_empty() {
+            let cuts = 3_usize.saturating_sub(subdiv).clamp(1, 2);
+            self.cap(&positions, cap, cuts, 0.16 * half.min_element());
         }
     }
     /// A [`Self::sculpted_rock`] rooted deep enough into the slope so its underside never hangs.
