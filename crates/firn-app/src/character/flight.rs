@@ -502,12 +502,13 @@ impl Flight {
         // --- The stance ---
         let rise = c.roll.to(&c.rise, size);
         let tucked = c.roll.to(&c.tucked, size);
-        let open = big * opened * (1. - hold);
+        // Going round, both arms stay where they are.
+        let open = big * opened * (1. - hold) * (1. - self.turning());
         let stance = rise
             .to(&tucked, together)
             .to(&c.float, open)
             // With the stick let go they open out of it, long and with the arms wide.
-            .to(&c.float, self.turning())
+            .to(&c.float, self.whirl.max(self.ball))
             .to(&c.spin, self.whirl * self.tuck)
             .to(&c.flip, self.ball * self.tuck)
             .to(&held.stance, hold)
@@ -603,9 +604,8 @@ impl Flight {
             let k = i as f64;
             let [x, y, z] = stance.hands;
             let small = a.hands * loose;
-            // Opened out, one arm is high and ahead and the other low and behind. Going
-            // round, both stay where they are.
-            let apart = sign * self.side * open * (1. - self.reach) * (1. - self.turning());
+            // Opened out, one arm is high and ahead and the other low and behind.
+            let apart = sign * self.side * open * (1. - self.reach);
             // Skis to the right leave the left hand behind and high.
             let left_behind = (-sign * turn).max(0.);
             let to = DVec3::new(

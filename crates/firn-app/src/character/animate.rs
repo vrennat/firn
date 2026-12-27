@@ -1486,10 +1486,10 @@ impl Animator {
             let trail_back = -travel_fwd;
             let trail_out = (spine3_tf.q * DVec3::X) * sign;
             let speed_sweep = (speed / 22.0).clamp(0.0, 1.0);
-            // On the snow the shafts trail along the path. In the air they go with
-            // the body: held to the path, a spin sweeps them once round the skier
-            // with every turn.
-            let trail_back = trail_back.lerp(pelvis_q * DVec3::NEG_Z, flight.aloft);
+            // The shafts trail along the path. In a spin or a flip they go with the body:
+            // held to the path, they are swept once round the skier with every turn.
+            let around = flight.aloft * flight.turning();
+            let trail_back = trail_back.lerp(pelvis_q * DVec3::NEG_Z, around);
             let desired_trail_dir = if tuck > 0.15 {
                 let natural = (DVec3::NEG_Y * (0.85 - 0.35 * speed_sweep)
                     + trail_back * (0.45 + 0.45 * speed_sweep)
@@ -1509,8 +1509,10 @@ impl Animator {
             // They lag a little behind a hand on the move.
             let lag = spine3_tf.q * self.hand_springs[side_idx].vel * -0.10;
             let body = (pelvis_q * flight.pole(sign) + lag).normalize_or(DVec3::NEG_Y);
+            // Hands in a tuck have the thighs right below them. From there the shafts
+            // stay along the back.
             let desired_trail_dir = desired_trail_dir
-                .lerp(body, flight.aloft)
+                .lerp(body, flight.aloft * (1. - tuck))
                 .normalize_or(body);
             let desired_trail_local = spine3_tf.q.conjugate() * desired_trail_dir;
             substep_spring(
