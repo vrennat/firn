@@ -3,6 +3,7 @@ mod course;
 mod falls;
 pub mod feedback;
 mod jolts;
+mod limbs;
 mod lines;
 mod load;
 mod logged;
@@ -131,6 +132,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name == "jolts" {
         return jolts::run(out);
+    }
+    if name == "limbs" {
+        return limbs::run(out);
     }
     if name == "load" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
