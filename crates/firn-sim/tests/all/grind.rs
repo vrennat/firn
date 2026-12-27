@@ -730,3 +730,67 @@ fn a_turn_held_to_the_snow_comes_down_in_line_and_alike_to_both_sides() {
         assert!((runs[0].turned - runs[1].turned).abs() < 20.0, "{case}");
     }
 }
+
+/// Brakes to a stop on the rail, where they step down by themselves. To `side` if the stick
+/// is over just then, and with a pop if they do one a moment earlier.
+fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
+    let mut sim = Sim::new(hill, start(0.0, 5.0), Setup::default());
+    let (mut on, mut stopped, mut exit, mut after) = (0.0, 0.0, None, 0.0);
+    while after < 1.5 {
+        let g = &sim.skier.grind;
+        on += if g.mode == Mode::On { TICK } else { 0.0 };
+        after += if exit.is_some() { TICK } else { 0.0 };
+        let there = g.mode == Mode::On && on > 0.5;
+        stopped += if there && g.speed < 0.6 { TICK } else { 0.0 };
+        assert!(stopped < 0.8, "{side} {pops}: still on it");
+        let now = there && g.speed < if pops { 0.75 } else { 0.62 };
+        let loads = pops && there && g.speed < 1.5;
+        let brake = if there { 1.0 } else { 0.0 };
+        let steer = if now { side } else { 0.0 };
+        let input = InputFrame::from_axes(steer, 0.0, 0.0, brake, Buttons::default());
+        sim.step(
+            hill,
+            &input.with_body(if loads { flick(now) } else { 0.0 }, 0.0),
+        );
+        let snap = sim.snapshot();
+        assert_ne!(snap.mode, SkierMode::Crashed, "{side} {pops}: fell");
+        for event in &snap.events {
+            if let SimEvent::RailOff { exit: way, .. } = event {
+                exit = Some(*way);
+            }
+        }
+    }
+    (exit, sim.snapshot().com.x)
+}
+
+#[test]
+fn a_skier_who_stops_on_a_rail_steps_down_and_can_pop_off_it() {
+    let mut rising = plan(Style::Tube, 0.1, 6.0);
+    rising.legs.push(Leg {
+        long: 12.0,
+        up: 14.0,
+        ..Leg::default()
+    });
+    let boxes = [0.4, 0.8].map(|width| plan(Style::Box, width, 22.0));
+    for hill in boxes.into_iter().chain([rising]).map(one) {
+        // Left is +x here, and where they go without the stick.
+        for (side, pops) in [
+            (0.0, false),
+            (-1.0, false),
+            (1.0, false),
+            (-1.0, true),
+            (1.0, true),
+        ] {
+            let (exit, x) = stop(&hill, side, pops);
+            let way = if pops { Exit::Pop } else { Exit::Side };
+            let far = if side > 0.0 { -x } else { x };
+            let rail = &hill.rails[0].plan;
+            assert!(
+                exit == Some(way) && far > 0.7,
+                "{:?} of {} m, {side}, {pops}: {exit:?}, {x:.2} m",
+                rail.style,
+                rail.width
+            );
+        }
+    }
+}

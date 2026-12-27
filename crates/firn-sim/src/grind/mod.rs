@@ -617,14 +617,16 @@ impl Grind {
     fn send(&self, s: &Skier, rail: &Rail, seen: &Seen, mut hop: Hop) -> Hop {
         let t = &self.tune;
         let side = self.pick.side;
-        if hop.exit != Exit::Pop || side == 0.0 {
+        if hop.swap || side == 0.0 {
             return hop;
         }
         let across = rail.half() + 0.3 - side * seen.side;
         if hop.aside == 0.0 {
-            hop.up = fmax(hop.up, fmin(t.pop[3] * (across + 0.3), t.pop[0]));
+            if hop.exit == Exit::Pop {
+                hop.up = fmax(hop.up, fmin(t.pop[3] * (across + 0.3), t.pop[0]));
+            }
             // Who comes down past the end anyway goes straight on.
-            let far = fmax(self.speed * self.down(s, &hop), 0.1);
+            let far = fmax(self.speed * self.down(s, &hop), 0.01);
             let [none, all] = t.short;
             hop.aside = side * smoothstep(none, all, (rail.length() - self.s) / far);
             if hop.aside == 0.0 {
@@ -667,13 +669,11 @@ impl Grind {
                 ..Hop::default()
             }
         } else if fabs(self.speed) < 0.6 && self.time > 0.3 {
-            // Leave room for the trailing boot to clear a wide box as
-            // the skis straighten. A step from a tube needs no extra reach.
-            let clearance = clamp((rail.plan.width - 0.6) / 0.4, 0.0, 1.0);
+            // To the side of the stick, and to the left without it.
             let side = self.turning.side();
+            self.pick.side = if side == 0.0 { 1.0 } else { side };
             Hop {
-                up: t.stopped[0] + 0.4 * clearance,
-                side: (t.stopped[1] + 0.5 * clearance) * if side == 0.0 { 1.0 } else { side },
+                up: t.stopped,
                 exit: Exit::Side,
                 ..Hop::default()
             }
@@ -728,13 +728,13 @@ impl Grind {
         }
         if let Some(hop) = self.hop.filter(|h| h.side != 0.0) {
             let now = s.velocity().dot(seen.frame.left);
-            let path = s.velocity().normalize_or(seen.frame.along);
+            let path = t.way(s.velocity(), seen.frame.along);
             let square = seen.frame.up.cross(path).normalize_or_zero();
             let most = 2.0 * t.pull[1];
             self.pull = square * clamp((hop.side - now) / 0.05, -most, most);
             // A thumb that came late asked for more when the legs were long already.
             let short = 2.0 / 3.0 * hop.up - s.velocity().dot(seen.frame.up);
-            if hop.exit == Exit::Pop && self.loose > 0.0 && hop.time < t.pop[1] {
+            if self.loose > 0.0 && hop.time < t.pop[1] {
                 self.pull += seen.frame.up * clamp(short / 0.03, 0.0, 40.0);
             }
         } else if self.loose > 0.02 {
@@ -835,11 +835,13 @@ impl Grind {
 
     /// In the air beside or past a rail: skis back along the way ahead.
     fn come_down(&mut self, s: &Skier, terrain: &dyn Terrain) {
+        let t = &self.tune;
         let v = s.velocity();
         let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
         let ground = terrain.surface(feet.x + 0.2 * v.x, feet.z + 0.2 * v.z);
         let n = ground.normal();
-        let along = v.reject_from(n).normalize_or(self.frame.along);
+        let rail = terrain.rails()[self.rail].at(self.s).along;
+        let along = t.way(v, rail).reject_from(n).normalize_or(rail);
         // Ease the stance round, and keep the skis where they are meanwhile.
         let old = self.frame;
         let up = old.up.lerp(n, 0.02).normalize();

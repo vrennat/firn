@@ -1,6 +1,9 @@
 //! Numbers a designer can change.
 
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
+
+use crate::math::fmax;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -111,8 +114,8 @@ pub struct GrindTuning {
     /// Rail that is left, over the way a pop goes: up to the first it goes straight on,
     /// from the second on all the way to the side.
     pub short: [f64; 2],
-    /// Upward and sideways speed for getting down from a rail after a stop on it, m/s.
-    pub stopped: [f64; 2],
+    /// Upward speed for getting down from a rail after a stop on it, m/s.
+    pub stopped: f64,
     /// Upward speed for swinging past straight on a narrow rail, m/s.
     pub skip: f64,
     /// Longest push of the legs for that, s.
@@ -137,6 +140,15 @@ pub struct GrindTuning {
     /// Time over which the rail stance takes over from skiing, and gives way to
     /// it, s.
     pub blend: [f64; 2],
+}
+
+impl GrindTuning {
+    /// The way ahead of a skier who goes at `v` on or beside a rail, not normalized. One who
+    /// has almost stopped has none, or one across the rail, and still looks `along` it. So it
+    /// counts at least as much along the rail as the fastest pop to the side.
+    pub(super) fn way(&self, v: DVec3, along: DVec3) -> DVec3 {
+        v + along * fmax(self.pop[4] - v.dot(along), 0.0)
+    }
 }
 
 impl Default for GrindTuning {
@@ -186,7 +198,7 @@ impl Default for GrindTuning {
             pop: [3.0, 0.25, 1.5, 3.5, 3.2],
             pick: [0.05, 0.12],
             short: [0.6, 1.0],
-            stopped: [1.6, 1.3],
+            stopped: 1.6,
             skip: 1.6,
             tucks: 0.09,
             settle: 0.05,
