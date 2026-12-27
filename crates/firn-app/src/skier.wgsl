@@ -147,6 +147,10 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let spots = smoothstep(.30, .12, length(uv * 330. - square - .3 - .4 * own) * (1. + 1.6 * own.x)) * own.y;
         c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * -m.pattern * fine);
     }
+    // The crease behind the wings of the nose, too fine for the mesh.
+    let wing = (length((vec2f(abs(uv.x), uv.y) - vec2f(.0135, .0372)) / vec2f(.0083, .0092)) - 1.) / .20;
+    let behind = smoothstep(.0135, .0185, abs(uv.x)) * smoothstep(.0290, .0330, uv.y) * smoothstep(.0490, .0425, uv.y);
+    c *= mix(vec3f(1.), vec3f(.62, .47, .42), .50 * exp(-wing * wing) * behind * step(.045, ahead));
     // Lines of age: from the wings of the nose around the mouth, under the eyes, at their
     // outer corners and over the brows.
     if m.span.w > 0. {

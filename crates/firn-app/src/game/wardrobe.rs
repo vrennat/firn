@@ -5,7 +5,7 @@
 use super::*;
 use crate::character::{
     draw::Shown,
-    look::{Body, DYES, Dye, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
+    look::{Body, DYES, Dye, FACES, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
     model::Model,
 };
 
@@ -79,7 +79,7 @@ impl Tab {
                 .map(Row::Preset)
                 .chain([Row::Copy, Row::Paste])
                 .collect(),
-            Self::Body => vec![Row::Height, Row::Build, Row::Shape, Row::Skin],
+            Self::Body => vec![Row::Height, Row::Build, Row::Shape, Row::Face, Row::Skin],
             Self::Part(part) => {
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
                 std::iter::once(Row::Style)
@@ -105,6 +105,7 @@ pub enum Row {
     Height,
     Build,
     Shape,
+    Face,
     Skin,
     Style,
     Pattern,
@@ -123,6 +124,7 @@ impl Row {
             (Self::Height, _) => "Height",
             (Self::Build, _) => "Build",
             (Self::Shape, _) => "Hips to shoulders",
+            (Self::Face, _) => "Face",
             (Self::Skin, _) => "Skin",
             (Self::Style, _) => "Style",
             (Self::Pattern, _) => "Pattern",
@@ -135,6 +137,7 @@ impl Row {
     pub fn count(self, tab: Tab) -> usize {
         match (self, tab) {
             (Self::Height | Self::Build | Self::Shape, _) => Body::STEPS.into(),
+            (Self::Face, _) => FACES.len(),
             (Self::Skin, _) => SKIN_TONES.len(),
             (Self::Style, Tab::Part(part)) => part.styles().len(),
             (Self::Pattern, Tab::Part(part)) => part.patterns().len(),
@@ -152,6 +155,7 @@ impl Row {
             (Self::Height, _) => look.body.height.into(),
             (Self::Build, _) => look.body.build.into(),
             (Self::Shape, _) => look.body.shape.into(),
+            (Self::Face, _) => look.features(),
             (Self::Skin, _) => look.skin.into(),
             // Styles that are drawn alike are one here.
             (Self::Style, Tab::Part(part)) => look.drawn().part(part).style.into(),
@@ -172,7 +176,12 @@ impl Row {
             (Self::Height, _) => look.body.height = small,
             (Self::Build, _) => look.body.build = small,
             (Self::Shape, _) => look.body.shape = small,
-            (Self::Skin, _) => look.skin = small,
+            (Self::Face, _) => look.set_features(value),
+            (Self::Skin, _) => {
+                let face = look.features();
+                look.skin = small;
+                look.set_features(face);
+            }
             // Whoever picks what is drawn already keeps the style that was saved.
             (Self::Style, Tab::Part(_)) if self.value(tab, look) == value => {}
             (Self::Style, Tab::Part(part)) => look.part_mut(part).style = small,

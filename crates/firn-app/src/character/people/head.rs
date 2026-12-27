@@ -312,7 +312,13 @@ pub fn skin(w: &Wearer) -> Piece {
         c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
         // It gives way under the hair.
         let behind = step(-28., -46., p.z) * step(78., 98., p.y);
-        c.p -= c.n * (0.008 * behind.max(step(158., 172., p.y)));
+        // Coarse hair cuts deeper.
+        let deep = if w.detail == Detail::Far {
+            0.016
+        } else {
+            0.008
+        };
+        c.p -= c.n * (deep * behind.max(step(158., 172., p.y)));
     }
     let beard = if w.style(Part::Face) == face::BEARD && w.detail != Detail::Far {
         grown(w.detail, &out)
@@ -329,6 +335,12 @@ pub fn skin(w: &Wearer) -> Piece {
     (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
     if hats::worn(w) {
         out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
+        if w.detail == Detail::Far {
+            // A coarse hat cuts deeper.
+            for c in &mut out.corners {
+                c.p -= c.n * 0.008 * step(0.004, -0.010, hats::bare(hat, c.p));
+            }
+        }
     }
     if !face::free(w) {
         out.under(&|p| cover::away(w, p), &|p| cover::past(w, p));
@@ -523,7 +535,12 @@ pub fn ears(w: &Wearer) -> Piece {
                 // The front of the ear lies on the cheek, the back stands off.
                 let back = step(14., -14., ahead);
                 let lobe = step(-12., -26., up);
-                let out = mix(out * 0.25, out * 0.95, back) * mix(1., 0.45, lobe);
+                let sunk = if n > 3 {
+                    0.
+                } else {
+                    3.5 * step(1., 8., ahead) * step(16., -4., up)
+                };
+                let out = mix(out * 0.25 - sunk, out * 0.95, back) * mix(1., 0.45, lobe);
                 let size = size * if n > 3 { mix(1., 0.6, lobe) } else { 1. };
                 let mut c = point(
                     Vec3::new(

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::{
-    character::look::{Body, DYES, Look, Part, SKIN_TONES, presets},
+    character::look::{Body, DYES, FACES, Look, Part, SKIN_TONES, presets},
     game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe},
     settings::Units,
 };
@@ -392,7 +392,7 @@ impl Page<'_> {
             let focused = self.room.row == i;
             let top = ui.cursor().top();
             let chosen = match row {
-                Row::Style | Row::Pattern => self.chips(ui, row, focused),
+                Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, focused),
                 Row::Skin => {
                     self.heading(ui, row, focused, None);
                     let tones = SKIN_TONES
@@ -486,15 +486,12 @@ impl Page<'_> {
 
     /// All values of a row as buttons, on as many lines as they need.
     fn chips(&self, ui: &mut Ui, row: Row, focused: bool) -> Option<Dress> {
-        let Tab::Part(part) = self.room.tab else {
-            return None;
-        };
         let (theme, scale) = (self.theme, self.scale);
         self.heading(ui, row, focused, None);
-        let names: Vec<&str> = if row == Row::Style {
-            part.styles().iter().map(|s| s.name).collect()
-        } else {
-            part.patterns().iter().map(|p| p.label()).collect()
+        let names: Vec<&str> = match (row, self.room.tab) {
+            (Row::Style, Tab::Part(part)) => part.styles().iter().map(|s| s.name).collect(),
+            (Row::Pattern, Tab::Part(part)) => part.patterns().iter().map(|p| p.label()).collect(),
+            _ => FACES.to_vec(),
         };
         let chosen = row.value(self.room.tab, self.look);
         let mut picked = None;
@@ -503,9 +500,11 @@ impl Page<'_> {
             ui.set_max_width(line_w);
             for (i, name) in names.into_iter().enumerate() {
                 // Styles that look the same are offered once.
-                let own = || usize::from(part.styles()[i].like) == i;
-                if row == Row::Style && !(own() && self.progress.style(part, i as u8)) {
-                    continue;
+                if let (Row::Style, Tab::Part(part)) = (row, self.room.tab) {
+                    let own = usize::from(part.styles()[i].like) == i;
+                    if !own || !self.progress.style(part, i as u8) {
+                        continue;
+                    }
                 }
                 let on = i == chosen;
                 let color = if on {

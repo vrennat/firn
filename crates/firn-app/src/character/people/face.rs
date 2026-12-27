@@ -70,7 +70,7 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let light = skin[1];
     // Dark skin shines more, and dark eyes go with it.
     let shine = mix(0.16, 0.30, step(0.16, 0.03, light));
-    const EYES: [[f32; 3]; FACES] = [
+    const EYES: [[f32; 3]; FACES.len()] = [
         [0.105, 0.060, 0.026],
         [0.060, 0.030, 0.014],
         [0.085, 0.125, 0.165],

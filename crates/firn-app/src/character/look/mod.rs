@@ -37,8 +37,8 @@ pub enum Part {
 
 pub const PARTS: usize = 12;
 
-/// How many faces there are, each as a man and as a woman.
-pub const FACES: usize = 4;
+/// The faces, each as a man and as a woman.
+pub const FACES: [&str; 4] = ["Even", "Broad", "Long", "Round"];
 
 impl Part {
     pub const ALL: [Self; PARTS] = [
@@ -242,7 +242,12 @@ impl Default for Look {
 impl Look {
     /// Which of the faces is drawn.
     pub fn features(&self) -> usize {
-        usize::from(self.face + self.skin) % FACES
+        usize::from(self.face + self.skin) % FACES.len()
+    }
+
+    pub fn set_features(&mut self, to: usize) {
+        let first = usize::from(self.skin) % FACES.len();
+        self.face = ((to + FACES.len() - first) % FACES.len()) as u8;
     }
 
     pub fn part(&self, part: Part) -> Choice {
@@ -261,7 +266,7 @@ impl Look {
         self.body.build = self.body.build.min(last);
         self.body.shape = self.body.shape.min(last);
         self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
-        self.face %= FACES as u8;
+        self.face %= FACES.len() as u8;
         for part in Part::ALL {
             let choice = self.part_mut(part);
             if usize::from(choice.style) >= part.styles().len() {
@@ -343,7 +348,7 @@ impl Look {
             out.part_mut(Part::Face).dyes = [hair; 3];
         }
         out.skin = roll(SKIN_TONES.len());
-        out.face = roll(FACES);
+        out.face = roll(FACES.len());
         out.body = Body {
             height: 3 + roll(10),
             build: 2 + roll(11),

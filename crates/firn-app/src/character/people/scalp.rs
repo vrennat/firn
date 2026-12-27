@@ -110,12 +110,6 @@ impl Scalp {
         let along = at(way + other * STEP) - at(way - other * STEP);
         (MIDDLE + at(way), across.cross(along).normalize_or(way))
     }
-
-    /// How far outside of the skin a place is.
-    pub fn away(&self, p: Vec3) -> f32 {
-        let v = p - MIDDLE;
-        v.length() - self.far(v)
-    }
 }
 
 /// Angle around the head from the face, 0 to 180 degrees on both sides.

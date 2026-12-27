@@ -107,10 +107,10 @@ fn line(at: f32, woman: f32) -> f32 {
             (63., 96.),
             (69., 76.),
             (76., 66.),
-            (83., 72.),
-            (90., 90.),
-            (98., 99.),
-            (108., 96.),
+            (83., 70.),
+            (90., 83.),
+            (98., 91.),
+            (108., 89.),
             (117., 76.),
             (127., 44.),
             (140., 16.),
@@ -182,7 +182,8 @@ fn cap(w: &Wearer, scalp: &Scalp, cut: &Cut) -> Piece {
             let wave = (turn * cut.bunches + 1.4 * (to.length() * 0.03 + 2. * turn).sin()).sin();
             let deep = step(0., cut.rise, far);
             let edge = if r == 0 { -3. } else { 0.5 };
-            let thick = mix(edge, (cut.thick)(on), deep) + cut.furrow * wave * deep;
+            let far_off = if w.detail == Detail::Far { 3. } else { 0. };
+            let thick = mix(edge, (cut.thick)(on) + far_off, deep) + cut.furrow * wave * deep;
             let mut c = hair(on + n * thick, n);
             c.cloth = Vec2::new(turn * 0.09, to.length() * 0.001);
             c.open = mix(0.8, 1., deep) * mix(1. - 0.12 * cut.furrow.min(3.), 1., 0.5 + 0.5 * wave);
@@ -300,7 +301,7 @@ fn leaf(
             c.cloth = Vec2::new(x * half + own * 700., run + own * 90.) * 0.001;
             // Darker where it goes under its neighbours and at its root.
             let root = mix(0.72, 1., step(0., 0.3, i as f32 / last as f32));
-            c.open = mix(1., 0.58, x * x) * root * mix(0.84, 1., own);
+            c.open = mix(1., 0.7, x * x) * root * mix(0.84, 1., own);
             out.push(c);
         }
     }
@@ -450,8 +451,8 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         scalp,
         &Cut {
             from: CROWN,
-            thick: &|p| mix(4.5, 9., step(100., 150., p.y)),
-            rise: 9.,
+            thick: &|p| mix(4.5, 13., step(112., 168., p.y)),
+            rise: 16.,
             furrow: 0.6,
             bunches: 17.,
         },
@@ -486,32 +487,35 @@ fn short(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     if hats::worn(w) {
         return;
     }
-    // The top: from the hairline back and over to the left, one layer over the other.
-    let over = |p: Vec3, t: f32| {
-        Vec3::new(mix(0.55, 0.85, t), 0., mix(-1., -0.7, t)) + Vec3::new(p.x * 0.004, -0.2 * t, 0.)
+    // The top: from the crown ahead and over to the left, the farthest back on top.
+    let over = |p: Vec3, _: f32| {
+        let from = p - CROWN;
+        let ahead = Vec3::new(from.x * 0.6, 0., from.z.max(20.)).normalize();
+        ahead + Vec3::new(0.35 + 0.5 * step(20., 85., p.z), -0.1, 0.)
     };
-    for (row, many) in [(3, 6), (2, 7), (1, 8), (0, 8)] {
+    for (z, many, wide) in [(44., 7, 50.), (22., 8, 56.), (0., 8, 58.), (-26., 7, 52.)] {
         for i in 0..many {
             seed += 1;
             let own = |k: u32| hash(seed * 7 + k) - 0.5;
-            let a = mix(-44., 44., (i as f32 + 0.5 + 0.6 * own(1)) / many as f32);
-            let start = spot(scalp, a, line(a.abs(), w.form.woman) + 1.);
-            let back = Vec3::new(-4., 0., -26. * row as f32 - 6. * own(2));
-            let from = scalp.on(start + back + Vec3::Y * 12. * row as f32).0;
+            let x = mix(
+                -wide,
+                wide * 0.8,
+                (i as f32 + 0.5 + 0.6 * own(1)) / many as f32,
+            );
+            let from = scalp.on(Vec3::new(x, 175., z + 12. * own(2))).0;
             // Flat at the temples, where it meets the sides.
-            let high =
-                ([15., 14., 13., 12.][row] + 4. * own(3)) * mix(1., 0.55, step(26., 44., a.abs()));
+            let high = (16. + 7. * own(3)) * mix(1., 0.6, step(34., 58., x.abs()));
             let bunch = Bunch {
                 from,
-                end: -99.,
-                long: 62. + 16. * own(4),
-                half: 13. + 4. * own(5),
-                lift: [if row == 0 { 0. } else { 6. }, high, high * 0.65],
+                end: 138. + 14. * own(6),
+                long: 74. + 22. * own(4),
+                half: 11. + 4. * own(5),
+                lift: [7., high, high * 0.7],
                 way: &over,
                 falls: -100.,
                 blunt: 0.,
             };
-            leaf(&bunch.stops(scalp, parts), 0.30, seed, &|_| HEAD, out);
+            leaf(&bunch.stops(scalp, parts), 0.24, seed, &|_| HEAD, out);
         }
     }
 }

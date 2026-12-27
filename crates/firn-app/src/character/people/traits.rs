@@ -56,7 +56,7 @@ const MIDDLE: Traits = Traits {
 };
 
 /// Man and woman of each face.
-const FACES: [[Traits; 2]; super::super::look::FACES] = [
+const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
     // Even and open.
     [
         MIDDLE,

@@ -251,26 +251,6 @@ impl Cage {
         }
     }
 
-    /// A place on the surface: `u` and `v` go from 0 to 1 along the first and the
-    /// last edge of face `f` of the cage that was smoothed `rounds` times to get
-    /// this one.
-    pub fn place(&self, mut f: usize, mut u: f32, mut v: f32, rounds: usize) -> (Vec3, Vec3) {
-        for _ in 0..rounds {
-            let (right, up) = (u > 0.5, v > 0.5);
-            f = f * 4 + [[0, 1], [3, 2]][usize::from(up)][usize::from(right)];
-            u = u * 2. - f32::from(right);
-            v = v * 2. - f32::from(up);
-        }
-        let shares = [(1. - u) * (1. - v), u * (1. - v), u * v, (1. - u) * v];
-        let mut out = (Vec3::ZERO, Vec3::ZERO);
-        for (&i, by) in self.faces[f].iter().zip(shares) {
-            let c = &self.points[i as usize];
-            out.0 += c.p * by;
-            out.1 += c.n * by;
-        }
-        (out.0, out.1.normalize_or(Vec3::Y))
-    }
-
     /// The smoothed cage as a piece, with less light in its hollows.
     pub fn piece(mut self) -> Piece {
         self.face_out();
