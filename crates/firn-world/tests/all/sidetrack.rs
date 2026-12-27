@@ -1,11 +1,14 @@
 //! Ski Redline from the top. Rewind needs the last two jumps together
 //! to reproduce the fall before the bank.
 use firn_sim::{
+    grind::Exit,
     input::{Buttons, InputFrame},
     sim::{Setup, Sim, Spawn},
     snapshot::SkierMode,
+    terrain::Terrain,
     weather::presets,
 };
+use firn_world::rails::trial::{Entry, Trick, attempt};
 use firn_world::{World, mountain};
 use std::sync::LazyLock;
 
@@ -78,4 +81,37 @@ fn the_bank_slows_lane_three_before_the_boundary() {
     let s = sim.snapshot();
     assert!(park.on_runout(s.com.x, s.com.z), "lane {lane}");
     assert!(s.velocity.length() < 7.5 && s.com.z < YARD.mountain().size as f64 - 60.);
+}
+
+/// How each of these robots leaves the rail of that name, upright.
+fn leaves(name: &str, entries: impl IntoIterator<Item = Entry>) {
+    let index = (YARD.rails().iter())
+        .position(|r| r.plan.name == name)
+        .unwrap();
+    for entry in entries {
+        let told = attempt(&YARD, index, &entry, |_, _| ());
+        let well = told.exit == Some(Exit::End) && told.fell.is_none();
+        assert!(well, "{name}: {entry:?} {told:?}");
+    }
+}
+
+#[test]
+fn light_skis_get_round_a_bend() {
+    // Taps at a quarter more than the usual pace. While the skis swing round they cannot
+    // push off from the bend, and without the help for that all of these lose the rail.
+    for (name, side, switch) in [
+        ("Crescent", -1.0, false),
+        ("Crescent", 1.0, false),
+        ("Outbound", 1.0, false),
+        ("Outbound", 1.0, true),
+    ] {
+        let entry = Entry {
+            trick: Trick::Taps(1),
+            side,
+            switch,
+            pace: 1.25,
+            ..Entry::default()
+        };
+        leaves(name, [entry]);
+    }
 }

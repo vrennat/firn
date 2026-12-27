@@ -749,13 +749,8 @@ impl Grind {
             // away. What they lack for that is made up for.
             let bend = seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed;
             let load = (self.load[0] + self.load[1]) / (s.mass() * G);
-            let turns = if self.loose > 0.02 {
-                1.0
-            } else {
-                let left = rail.length() - self.s;
-                self.turning.spins(left < t.unwind * fmax(self.speed, 1.0))
-            };
-            self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0) * turns);
+            let push = bend * fmax(1.0 - load, 0.0);
+            self.pull += seen.frame.left * clamp(push, -t.pull[1], t.pull[1]);
         }
 
         let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)

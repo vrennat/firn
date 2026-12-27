@@ -6,7 +6,7 @@
 //! run out into the first stance they can still stop in.
 
 use super::GrindTuning;
-use crate::math::{PI, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt};
+use crate::math::{PI, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, sqrt};
 
 /// From one stance to the next, rad.
 const QUARTER: f64 = 0.5 * PI;
@@ -297,16 +297,6 @@ impl Turning {
         let round = self.yaw * side / PI;
         let ahead = PI * (libm::ceil(round) - round);
         (self.running || fabs(go) > ahead + 0.3) && (0.3..1.7).contains(&ahead)
-    }
-
-    /// How fast the skis spin, 0 to 1. Those of a skier without a held turn who comes into
-    /// line because the rail `ends` do not count.
-    pub fn spins(&self, ends: bool) -> f64 {
-        if ends && !self.spun {
-            0.0
-        } else {
-            smoothstep(2.0, 6.0, fabs(self.rate))
-        }
     }
 
     /// How light the skis are for that, 0 to 1.
