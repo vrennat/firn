@@ -853,11 +853,9 @@ fn big_flights_onto_steep_slopes_land() {
                 );
                 falls += usize::from(f.fell);
             }
-            // Full steering can tip the skier over on the 28° landing.
-            // On the steeper face even a straight landing folds in powder.
-            match (snow, cliff, landing) {
-                (SnowPreset::ColdPowder, 10.0, 28.0) => assert!(falls <= 1),
-                (SnowPreset::ColdPowder, 10.0, 36.0) => assert_eq!(falls, 5),
+            // Ten metres down into deep powder one in five may fold.
+            match (snow, cliff) {
+                (SnowPreset::ColdPowder, 10.0) => assert!(falls <= 1),
                 _ => assert_eq!(falls, 0, "{snow:?}: fell off {cliff} m onto {landing}"),
             }
         }

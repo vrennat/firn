@@ -486,12 +486,13 @@ pub fn run(kind: &str) {
     let stick = kind == "stick";
     let only = std::env::var("ONLY").ok();
     let mut sites = sites(&[
-        "Medium table",
+        "Small table, tuck",
+        "Medium table, tuck",
         "Large table",
-        "The Abyss",
-        "Big Bang",
+        "Large table, tuck",
+        "Big Bang, tuck",
         "Firn, natural lip",
-        "The Cannonball",
+        "The Cannonball, tuck",
     ]);
     // From small to big.
     sites.sort_by(|a, b| a.air.total_cmp(&b.air));

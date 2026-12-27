@@ -64,7 +64,9 @@ fn a_spin_in_a_flip_does_not_tip_itself_over() {
     for (until, told) in told {
         assert!(!told.fell, "let go at {until} s: {told:?}");
         let (trick, _) = told.over.expect("a trick");
-        assert_eq!((trick.spins, trick.flips), (-3, 1), "let go at {until} s");
+        // Let go of early, it comes half a turn less far round.
+        assert_eq!(trick.flips, 1, "let go at {until} s");
+        assert!([-3, -2].contains(&trick.spins), "let go at {until} s");
     }
 }
 
@@ -343,7 +345,7 @@ fn letting_go_slows_a_spin_and_a_tap_only_trims() {
         .1
     };
     let none = ([0.0; 2], [0.0; 2]);
-    let seen = spin(0.7, [none; 2]);
+    let seen = spin(0.8, [none; 2]);
     let let_go = seen.iter().rposition(|s| s.0 > 0.3).expect("a tuck");
     let rate = |after: usize| seen[let_go + after].2[0].to_degrees();
     let (held, open) = (rate(0), rate(280));
@@ -361,7 +363,7 @@ fn letting_go_slows_a_spin_and_a_tap_only_trims() {
     }
     // A tap the other way leaves the spin alone. It used to stop it or to double it.
     for ahead in [1.0, -1.0] {
-        let tapped = spin(0.7, [([0.0, ahead], [0.9, 0.1]), none]);
+        let tapped = spin(0.8, [([0.0, ahead], [0.9, 0.1]), none]);
         for ms in [1000, 1150] {
             let [plain, now] = [&seen, &tapped].map(|s| s[ms].2[0]);
             assert!((now / plain - 1.0).abs() < 0.1, "{now:.2} for {plain:.2}");

@@ -7,8 +7,8 @@
 //! - It adds to the throw, for a third of a second from when a turn begins. One who has
 //!   braked a turn to a stand may throw it again.
 //! - It makes arms and legs count for more than they weigh, both when a skier opens up and,
-//!   in a spin that is held on, when they draw in. So a held spin winds up to about one
-//!   and a half times its pace, which is more than the drawn arms alone would give.
+//!   in a spin that is held on, when they draw in. So a held spin winds up by about a
+//!   quarter, which is more than the drawn arms alone would give.
 //! - It brakes a turn while the stick is held against it.
 //! - It keeps a spin flat and a flip straight.
 //! - Just before the snow it tidies up the last few degrees of a turn that nearly fits.
@@ -110,6 +110,10 @@ pub struct TrickTuning {
     /// No further than this it brings a skier round and over, rad, however often. Tipped by
     /// much more they fall. Half a stick does half of it.
     pub bends: [f64; 2],
+    /// A push forward or back that begins so close to the snow, s, tips nobody at all, and
+    /// from the second on as far as any. With keys that is `go` or the brake for the snow, and
+    /// whoever presses it then is getting ready to ski on.
+    pub close: [f64; 2],
     /// A stick that stays over is no tap any more: how long that takes to begin and to be
     /// complete, s.
     pub holds: [f64; 2],
@@ -212,7 +216,7 @@ impl Default for TrickTuning {
             throw: 0.35,
             // Leave room to open up on long backflips. Shorter jumps
             // still need a quick throw to get the skis back underneath.
-            plan: [[0.2, 1.15, 5.5], [0.64, 0.85, 3.5], [0.2, 1.17, 3.7]],
+            plan: [[0.2, 1.1, 5.2], [0.64, 0.85, 3.5], [0.2, 1.17, 3.7]],
             fastest: [7.5, 7.5],
             tight: [4.2, 20.0],
             thumb: 0.2,
@@ -221,6 +225,7 @@ impl Default for TrickTuning {
             tap: [0.15, 0.25],
             trim: [3.3, 3.0, 0.1],
             bends: [0.4, 0.3],
+            close: [0.35, 0.7],
             holds: [0.1, 0.3],
             means: [0.2, 0.7],
             push_off: [0.15, 260.0, 350.0],
@@ -228,9 +233,9 @@ impl Default for TrickTuning {
             square: [0.7, 2.5, 0.2],
             wall_flip: [8.0, 0.4, 0.55],
             opens: [1.4, 1.3, 12.0, 7.0],
-            draws: [0.65, 2.0],
+            draws: [0.8, 2.0],
             brakes: [8.0, 6.0],
-            reach: [[0.2, 0.25], [0.2, 0.35]],
+            reach: [[0.3, 0.55], [0.2, 0.6]],
             reach_hard: [9.0, 8.0],
             reach_from: [0.4, 0.8],
             early: 0.49,
@@ -1178,7 +1183,12 @@ impl Tricks {
             } else {
                 t.trim[i]
             };
-            let to = way * share * pace * (1.0 - fades) * part;
+            let near = if i == 1 && !self.asked[1] {
+                smoothstep(t.close[0], t.close[1], air.left + self.pressed[1])
+            } else {
+                1.0
+            };
+            let to = way * share * pace * (1.0 - fades) * part * near;
             // On a wall the stick steers the ride.
             let to = if self.thrown[i] > 0.0 || air.wall.is_some() {
                 0.0
@@ -1206,7 +1216,11 @@ impl Tricks {
                 };
                 let quick = fmax(half, most);
                 let most = if undecided { PI } else { t.bends[i] };
-                let trimmed = clamp(self.trimmed[i] + nudge * dt, -most, most);
+                let mut trimmed = clamp(self.trimmed[i] + nudge * dt, -most, most);
+                if i == 1 && !undecided && free {
+                    // Whoever still holds it then is getting ready to ski on.
+                    trimmed *= exp(-stays * dt / t.trim[2]);
+                }
                 self.trimmed[i] = trimmed;
                 let mut to = clamp(firmly * (trimmed - angle), -quick, quick) + nudge;
                 if undecided {
