@@ -141,7 +141,10 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     // Freckles over nose and cheeks.
     if m.pattern < 0. {
         let where_ = smoothstep(.052, .018, abs(uv.x)) * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
-        let spots = smoothstep(.70, .82, grain(vec3f(uv * 700., 9.))) * (.4 + .6 * grain(vec3f(uv * 160., 2.)));
+        // One dot in each square of 3 mm, somewhere in it and of any size.
+        let square = floor(uv * 330.);
+        let own = vec2f(hash(square), hash(square + 37.));
+        let spots = smoothstep(.30, .12, length(uv * 330. - square - .3 - .4 * own) * (1. + 1.6 * own.x)) * own.y;
         c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * -m.pattern * fine);
     }
     // Lines of age: from the wings of the nose around the mouth, under the eyes, at their
@@ -149,8 +152,8 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     if m.span.w > 0. {
         let x = abs(uv.x);
         let a = saturate((.036 - uv.y) / .036);
-        let smile = (x - .0205 - .0125 * a * (2. - a) ) / .0016;
-        var lines = .8 * exp(-smile * smile) * smoothstep(.038, .030, uv.y) * smoothstep(-.004, .008, uv.y);
+        let smile = (x - .0205 - .0125 * a * (2. - a)) / .0020;
+        var lines = .6 * exp(-smile * smile) * smoothstep(.038, .030, uv.y) * smoothstep(-.004, .008, uv.y);
         let bag = (uv.y - .0585 - 14. * (x - .032) * (x - .032)) / .0011;
         lines += .40 * exp(-bag * bag) * smoothstep(.016, .021, x) * smoothstep(.047, .040, x);
         let crow = abs(fract((uv.y - .0635 - .35 * (x - .052)) / .0055) - .5) * .0055;
@@ -174,7 +177,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     let out = abs(uv.x);
     let t = saturate((out - .014) / .039);
     let middle = .0932 + m.span.y + (.0046 + m.span.z) * sin(t * 2.5) - .0030 * t;
-    let ends = .5 * min(out - .0125, .0535 - out);
+    let ends = min(.28 * (out - .0118), .5 * (.0535 - out));
     let arch = min(m.span.x * mix(.80, 1., smoothstep(0., .3, t)) * mix(1., .30, smoothstep(.45, 1., t)) - abs(uv.y - middle), ends);
     // Single hairs break up the border of brows and lashes.
     let hairs = grain(vec3f((uv.x - uv.y * .8) * 1500., (uv.y + uv.x * .3) * 260., 8.));
@@ -308,6 +311,9 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
         let lines = topsheet(u32(max(m.span.w, 0.) + .5), at, m.span.xy);
         c = mix(c, m.second, inside(lines.x, w));
         return mix(c, m.trim, inside(lines.y, w));
+    }
+    if u32(m.weave + .5) == HAIR {
+        return c;
     }
     let trim = select(edge.y, m.span.w - abs(edge.y), m.span.w >= 0.);
     return mix(c, m.trim, inside(trim, line.y));
@@ -464,10 +470,17 @@ struct Shade {
         }
     }
     if weave == HAIR {
-        let strand = noise(vec2f(t.cloth.x * 900., t.cloth.y * 26.));
+        let near = noise(vec2f(t.cloth.x * 1500., t.cloth.y * 14.));
+        let strand = .6 * near + .4 * noise(vec2f(t.cloth.x * 420., t.cloth.y * 9.));
         let luma = dot(dye, vec3f(.299, .587, .114));
         dye = mix(vec3f(luma), dye, .76);
-        dye *= .76 + .46 * mix(.5, strand, saturate(1.5 - w * 500.));
+        dye *= .80 + .40 * mix(.5, strand, saturate(1.5 - w * 500.));
+        // Single hairs begin on the skin.
+        let bare = saturate(t.edge.y * 250.);
+        if bare > 0. {
+            let thread = mix(.5, noise(vec2f(t.cloth.x * 1500., t.cloth.y * 40.)), saturate(1.5 - w * 300.));
+            dye = mix(dye, m.trim, smoothstep(thread - .25, thread + .25, 1.3 * bare - .15));
+        }
     }
 
     // Snow settles softly on true upward ledges (shoulders, hood, hat crown),
@@ -523,7 +536,9 @@ struct Shade {
     gloss *= 1. - snow;
 
     let sun = frame.sun.xyz;
-    let lit = sunlight(t.p, flat_n);
+    // Lids and the wings of a nose are too fine for the map of shadows and only get spots.
+    let past = select(0., .012 * smoothstep(.66, .84, open), weave == SKIN || weave == EYE);
+    let lit = sunlight(t.p + sun * past, flat_n);
     let ndv = saturate(dot(n, v));
     let ndl = dot(n, sun);
     let storm = frame.sun.w;
@@ -537,7 +552,7 @@ struct Shade {
     var fill = mix(sky + bounce, iblFill, .45) * shut;
     if weave == SKIN {
         // Light that gets into a hollow has gone through skin.
-        fill *= pow(vec3f(max(shut, .05)), vec3f(-.35, .15, .25));
+        fill *= vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14));
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -558,7 +573,9 @@ struct Shade {
 
     // Pile and folds let a little sun around the edge; technical shell stays crisp.
     var wrap = .08;
-    if weave == SKIN || weave == FLEECE {
+    if weave == SKIN {
+        wrap = .42;
+    } else if weave == FLEECE {
         wrap = .34;
     } else if weave == KNIT {
         wrap = .26;
@@ -586,7 +603,8 @@ struct Shade {
         spark = (pow(ndh, 5.5) * .62 + pow(ndh, 18.) * .18) * saturate(ndl) * lit * mix(.50, 1., hollow);
     }
     if metal > .25 {
-        let along = normalize(cross(cross(vec3f(0., 1., 0.), n) + vec3f(1e-3), n));
+        let flow = normalize(dx * ay.x - dy * ax.x + n * 1e-12);
+        let along = normalize(flow - n * dot(flow, n) + n * 1e-9);
         let aniso = sqrt(max(0., 1. - pow(dot(along, half), 2.)));
         let brushed = (.72 * pow(aniso, mix(14., 42., gloss)) + .28 * pow(ndh, tight * .5)) * (5. + 15. * gloss) * .11 * saturate(ndl + .1) * lit;
         spark = mix(spark, brushed, metal);

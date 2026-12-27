@@ -32,6 +32,7 @@ mod material;
 mod net;
 mod pack;
 pub mod plinth;
+mod scalp;
 mod scarf;
 mod sew;
 mod traits;

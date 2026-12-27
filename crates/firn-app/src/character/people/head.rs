@@ -66,10 +66,10 @@ const ROWS: [[[f32; 3]; HALF + 1]; 16] = [
     [[0., 21.5, 102.5], [5., 21.5, 103.], [13., 21., 100.5], [22.5, 20.5, 94.], [37., 26., 88.], [52., 32., 76.5], [62.5, 35.5, 57.5],
      [68., 39., 33.5], [70.5, 43., 10.], [67., 46., -14.], [55., 45., -57.], [31., 44., -81.], [0., 43., -87.]],
     // Foot of the nose and its wings.
-    [[0., 31., 108.5], [6., 30.5, 109.], [14.2, 31.5, 102.], [20.2, 34., 93.4], [35.5, 39., 90.5], [52.5, 43., 80.], [64.5, 46., 60.5],
+    [[0., 31., 108.5], [6., 30.5, 109.], [13.8, 31.5, 102.6], [22.0, 34., 93.0], [35.5, 39., 90.5], [52.5, 43., 80.], [64.5, 46., 60.5],
      [70.5, 49., 35.], [73., 52., 10.], [69., 54., -16.], [56.5, 54., -61.], [32., 54., -86.], [0., 53., -92.]],
     // The tip, the cheekbones, and under the eyes.
-    [[0., 44., 123.], [6.4, 44., 118.5], [16., 39.5, 102.4], [19.8, 47., 93.4], [33., 54., 88.5], [50., 57., 80.], [65., 58., 60.],
+    [[0., 44., 123.], [6.4, 44., 118.5], [15.2, 39.5, 103.0], [21.8, 47., 93.0], [33., 54., 88.5], [50., 57., 80.], [65., 58., 60.],
      [71.5, 60., 35.], [74.5, 63., 9.], [71.5, 64., -19.], [58.5, 65., -65.], [33., 65., -90.], [0., 64., -96.]],
     // Middle of the eyes.
     [[0., 60., 110.], [4.6, 60., 107.5], [9., 62., 99.], [13.2, 69.5, 88.5], [32., 70., 86.], [55., 72., 71.5], [64.5, 72., 58.],
@@ -141,13 +141,10 @@ fn colour(c: &mut Corner) {
     let nose = near(Vec2::new(0., 38.), Vec2::new(20., 17.));
     let chin = near(Vec2::new(0., -26.), Vec2::new(22., 16.));
     c.loose = front * (0.85 * cheek + 0.75 * nose + 0.35 * chin);
-    let nostril = (Vec2::new(x, p.z) - Vec2::new(7.5, 107.)) / Vec2::new(5., 7.);
+    let nostril = (Vec2::new(x, p.z) - Vec2::new(7.8, 106.)) / Vec2::new(4., 6.);
     if (24.0..37.).contains(&p.y) {
-        c.open *= mix(
-            0.22,
-            1.,
-            step(0.4, 1.1, nostril.length()).max(step(31.5, 35., p.y)),
-        );
+        let out = step(0.3, 1.1, nostril.length()).max(step(31., 33.5, p.y));
+        c.open *= mix(0.25, 1., out);
     }
 }
 
@@ -314,13 +311,13 @@ pub fn skin(w: &Wearer) -> Piece {
         c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
         // It gives way under the hair.
         let behind = step(-28., -46., p.z) * step(78., 98., p.y);
-        c.p -= c.n * (0.008 * behind.max(step(150., 168., p.y)));
+        c.p -= c.n * (0.008 * behind.max(step(158., 172., p.y)));
     }
     let whole = out.tris.len();
     // Every hair covers the back and the top of the head.
     let bald = |p: Vec3| {
         let q = (p - at(Vec3::ZERO)) * 1000.;
-        q.y > 172. || (q.y > 40. && q.z < -48.)
+        q.y > 172. || (q.y > 40. && q.z < -60.)
     };
     let corners = &out.corners;
     (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
@@ -352,7 +349,7 @@ fn lashes(form: &Form, out: &mut Piece) {
         let line: Vec<Vec2> = (0..=STEPS)
             .map(|i| {
                 // From the outer corner over the upper lid nearly to the inner one.
-                let t = i as f32 / STEPS as f32 * 3.8;
+                let t = i as f32 / STEPS as f32 * 3.45;
                 let (k, f) = (t as usize, t.fract());
                 let at = |k: usize| Vec2::from(form.face.lid(LIDS[(k + 4).min(8) % 8]));
                 let before = if k == 0 {
@@ -381,11 +378,16 @@ fn lashes(form: &Form, out: &mut Piece) {
                 c.cloth = Vec2::new(0., 0.2);
                 out.push(c)
             };
+            // Thin where it ends beside the nose.
+            let full = step(1.05, 0.7, t);
             let edge = on_eye(p.into(), 2.2);
-            let low = on_eye([p.x * 0.99, p.y * 0.93], 0.9);
+            let low = on_eye([p.x * 0.99, p.y * mix(0.99, 0.93, full)], 0.9);
             let tip = edge + Vec3::new(away.x, away.y, long * 0.9);
             rows.push([
-                put(edge + Vec3::new(0., 0.9, 0.05), Vec3::new(0., 0.6, 0.8)),
+                put(
+                    edge + Vec3::new(0., 0.2 + 0.7 * full, 0.05),
+                    Vec3::new(0., 0.6, 0.8),
+                ),
                 put(tip, Vec3::Z),
                 put(low, Vec3::new(0., -0.6, 0.8)),
             ]);
@@ -453,8 +455,8 @@ const RIM: [(f32, f32, f32); 8] = [
     (0.94, 12.5, 1.),
     (0.80, 9.0, 0.66),
     (0.62, 10.5, 0.95),
-    (0.40, 3., 0.4),
-    (0.18, -2., 0.15),
+    (0.42, 5.0, 0.30),
+    (0.20, 3.6, 0.10),
 ];
 
 pub fn ears(w: &Wearer) -> Piece {

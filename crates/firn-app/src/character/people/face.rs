@@ -7,7 +7,7 @@ use super::hats::HEAD;
 use super::material::{Material, Slot, Weave, shade};
 use super::sew::{Corner, Piece};
 use super::{Detail, Kind, Style, Wearer, cover, head};
-use crate::character::look::{Look, Part, SKIN_TONES, linear};
+use crate::character::look::{FACES, Look, Part, SKIN_TONES, linear};
 use glam::{Vec2, Vec3};
 
 const BUFF: u8 = 2;
@@ -51,30 +51,40 @@ pub fn free(w: &Wearer) -> bool {
     w.style(Part::Face) != BUFF
 }
 
-fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
+pub fn skin_tone(look: &Look) -> [f32; 3] {
     let tone = SKIN_TONES[usize::from(look.skin)];
-    // Bright snow all around takes the palest to white otherwise.
-    let skin = shade(
-        linear([(tone >> 16) as u8, (tone >> 8) as u8, tone as u8]),
-        0.86,
-    );
+    let c = linear([(tone >> 16) as u8, (tone >> 8) as u8, tone as u8]);
+    let light = 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    // Bright snow all around takes the palest to white otherwise, and the darkest,
+    // which are mostly red, to brick.
+    let (pale, dark) = (step(0.35, 0.70, light), step(0.16, 0.03, light));
+    let c = c.map(|v| mix(v, light, 0.28 * dark) * mix(0.86, 0.70, pale));
+    [c[0], c[1] * mix(1., 0.95, pale), c[2] * mix(1., 0.88, pale)]
+}
+
+fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
+    let skin = skin_tone(look);
     let cold = [skin[0] * 0.95, skin[1] * 0.52, skin[2] * 0.50];
+    let light = skin[1];
+    // Dark skin shines more, and dark eyes go with it.
+    let shine = mix(0.16, 0.30, step(0.16, 0.03, light));
+    const EYES: [[f32; 3]; FACES] = [
+        [0.105, 0.060, 0.026],
+        [0.060, 0.030, 0.014],
+        [0.085, 0.125, 0.165],
+        [0.075, 0.090, 0.045],
+    ];
+    let own = EYES[look.features()];
+    let iris = std::array::from_fn(|i| mix(EYES[1][i], own[i], step(0.12, 0.34, light)));
     let hair = look.part(Part::Hair).dyes[0].linear();
     let beard = look.part(Part::Face).style == STUBBLE;
     // White of the eye, iris, pupil.
-    let eye = [
-        [0.44, 0.42, 0.385],
-        [0.085, 0.045, 0.020],
-        [0.006, 0.005, 0.005],
-    ];
+    let eye = [[0.44, 0.42, 0.385], iris, [0.006, 0.005, 0.005]];
+    let bare = Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
+        .gloss(shine)
+        .face(&form.face);
     vec![
-        (
-            Slot::Skin,
-            Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
-                .gloss(0.16)
-                .face(&form.face)
-                .stubble(if beard { 0.5 } else { 0. }),
-        ),
+        (Slot::Skin, if beard { bare.stubble(0.5) } else { bare }),
         (Slot::Eye, Material::new(eye, Weave::Eye).gloss(0.85)),
         (
             Slot::Face,
