@@ -954,8 +954,10 @@ impl Tricks {
             let start = over[i] && (self.fresh[i] || (meant || big || stays) && early);
             // Any push that began in this flight trims, also a small one of a thumb and one
             // too near the snow for a trick. Who only steers over the lip does not mean it.
+            // Behind a rail its stance brings the skis into line, and a trim would end that.
             let grace = if i == 0 { t.steer_grace } else { 0.0 };
             let trims = air.wall.is_none()
+                && s.grind.mode == Mode::Free
                 && self.pressed[i] > 0.0
                 && (self.pressed[i] + grace < air.time || over[i] && self.meant);
             if free && trims && long > t.hop && !self.on {

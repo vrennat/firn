@@ -765,6 +765,24 @@ struct Landing {
 /// Holds the stick to `side` from 0.1 s on the rail until `before` seconds before its end,
 /// less than nothing after it. `body` gets the same seconds for the right stick.
 fn turn(hill: &Garden, speed: f64, side: f64, before: f64, body: fn(f64) -> f64) -> Landing {
+    push(
+        hill,
+        speed,
+        side,
+        |on, left| on > 0.1 && left > before,
+        body,
+    )
+}
+
+/// The same with the stick over whenever `over` says so, from the seconds on the rail and the
+/// seconds to its end.
+fn push(
+    hill: &Garden,
+    speed: f64,
+    side: f64,
+    over: impl Fn(f64, f64) -> bool,
+    body: fn(f64) -> f64,
+) -> Landing {
     let long = hill.rails[0].length();
     // On a thin rail the skis lie across to the side where the skier comes from.
     let mut sim = Sim::new(hill, start(0.02 * side, speed), Setup::default());
@@ -780,7 +798,7 @@ fn turn(hill: &Garden, speed: f64, side: f64, before: f64, body: fn(f64) -> f64)
         };
         on += if g.mode == Mode::On { TICK } else { 0.0 };
         off += if g.mode == Mode::Away { TICK } else { 0.0 };
-        let over = on > 0.1 && left > before && landed.is_none();
+        let over = over(on, left) && landed.is_none();
         let extend = if on > 0.1 { body(left) } else { 0.0 };
         sim.step(hill, &keys(if over { side } else { 0.0 }, extend));
         let snap = sim.snapshot();
@@ -872,6 +890,30 @@ fn a_turn_let_go_shortly_before_the_end_comes_down_in_line() {
             run.stood && run.back < 20.0 && run.skew < 25.0,
             "{side}: {run:?}"
         );
+    }
+}
+
+#[test]
+fn a_stick_held_through_a_pop_off_a_rail_comes_down_in_line() {
+    // Across with a tap, and at the end a pop with the stick over, which brings them back.
+    // On a slope this steep the flight is long enough for the stick to count as one for the air.
+    let pop = |left: f64| match left {
+        0.1..0.5 => -1.0,
+        -0.02..0.1 => 1.0,
+        _ => 0.0,
+    };
+    for (style, width) in [(Style::Box, 0.8), (Style::Square, 0.28), (Style::Tube, 0.1)] {
+        let hill = Garden::new(20.0, &[(0.0, 14.0, plan(style, width, 13.6))]);
+        for side in [-1.0, 1.0] {
+            let over =
+                |on: f64, left: f64| (0.1..0.2).contains(&on) || (-0.35..0.15).contains(&left);
+            let run = push(&hill, 9.0, side, over, pop);
+            let across = run.turned + run.back;
+            assert!(
+                run.stood && run.exit == Exit::Pop && across > 60.0 && run.skew < 15.0,
+                "{style:?}, {side}: {run:?}"
+            );
+        }
     }
 }
 
