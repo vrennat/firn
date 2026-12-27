@@ -517,7 +517,8 @@ impl Flight {
         // --- The stance ---
         let rise = c.roll.to(&c.rise, size);
         let tucked = c.roll.to(&c.tucked, size);
-        let open = big * opened * (1. - hold);
+        // Going round, both arms stay where they are.
+        let open = big * opened * (1. - hold) * (1. - self.turning());
         let stance = rise
             .to(&tucked, together)
             .to(&c.float, open)

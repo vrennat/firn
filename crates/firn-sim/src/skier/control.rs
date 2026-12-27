@@ -151,7 +151,7 @@ pub struct Controller {
     /// leans against the turn, nothing is at rest.
     #[serde(default)]
     rest: [f64; 2],
-    /// How long this turn has gone on without an upset, s.
+    /// How long the body has leaned into this turn, s. Below 0 for a while after an upset.
     #[serde(default)]
     even: f64,
     /// Sideways pull of the hidden hand that starts the body across, m/s².
@@ -644,14 +644,18 @@ impl Controller {
         };
         let meant = smoothstep(t.keen[0], t.keen[1], fabs(self.turn));
         let settled = smoothstep(start, end, self.rest[1]) * meant;
-        // The thumb need not lie still for this one. Backward the balance stays quick:
-        // the gentle one made more falls there, at 25 m/s in cold powder most of all.
-        self.even = if upset || direction < 0.0 {
-            0.0
+        // The thumb need not lie still for this one. A new turn is even as soon as the
+        // body leans into it, but after a landing or a hard bump the legs need all their
+        // quickness for longer. Backward the balance stays quick: the gentle one made
+        // more falls there, at 25 m/s in cold powder most of all.
+        self.even = if ground < 0.5 || bends || direction < 0.0 {
+            -0.5
+        } else if f.lean * self.turn < 0.0 {
+            fmin(self.even + dt, 0.0)
         } else {
             self.even + dt
         };
-        let even = smoothstep(0.1, 0.4, self.even) * meant;
+        let even = smoothstep(0.0, 0.15, self.even) * meant;
         self.stance += (input.stance() - self.stance) * ease(dt, 0.08);
         // Slowing down shortens the legs, which takes weight off the skis and lets
         // them slip or swing. A tuck or a crouch only bends them.
