@@ -40,7 +40,7 @@ use super::cloth::Cloth;
 use super::draw::{Fitting, Shown};
 use super::fall::Strap;
 use super::flight::Flight;
-use super::hair::Hair;
+use super::hair::{Drape, Hair};
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
 use super::look::{Look, Part};
@@ -135,6 +135,8 @@ pub struct Animator {
     pole_axes: [Option<DVec3>; 2],
     cloth: Cloth,
     hair: Hair,
+    /// How the hair was made to lie on the jacket.
+    drape: Option<Drape>,
     flight: Flight,
     /// How each hand is turned against its forearm.
     wrists: [DQuat; 2],
@@ -209,6 +211,7 @@ impl Animator {
             pole_plants: [Plant::default(); 2],
             pole_axes: [None; 2],
             hair: Hair::default(),
+            drape: people::draped(&Look::default()),
             flight: Flight::default(),
             wrists: [DQuat::from_rotation_x(WRIST_REST); 2],
             held: [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2],
@@ -264,6 +267,10 @@ impl Animator {
                 .any(|&p| before.part(p).style != look.part(p).style)
         {
             self.cloth = Cloth::new(&look.sanitized().drawn());
+        }
+        let another = |&p: &Part| before.part(p).style != look.part(p).style;
+        if resized || people::DRAPED.iter().any(another) {
+            self.drape = people::draped(&look);
         }
     }
 
@@ -438,8 +445,7 @@ impl Animator {
         let skel = &self.skeleton;
         let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
         let wind = self.cloth.over_head();
-        let drape = people::draped(&self.look);
-        (self.hair).solve(skel, drape, &mut world, wind, -self.filtered_accel, dt);
+        (self.hair).solve(skel, self.drape, &mut world, wind, -self.filtered_accel, dt);
         if people::plaited(&self.look) {
             self.hair.plait(skel, &mut world, wind, dt);
         }

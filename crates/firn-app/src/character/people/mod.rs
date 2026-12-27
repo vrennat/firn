@@ -51,7 +51,7 @@ pub(super) use coat::{Held, skirt};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
 pub(super) use gear::RACE as RACE_POLE;
-pub use hair::{draped, plaited};
+pub use hair::{DRAPED, draped, plaited};
 use material::{Material, SLOTS, Slot};
 use sew::Piece;
 use std::sync::OnceLock;

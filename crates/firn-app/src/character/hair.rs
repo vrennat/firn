@@ -31,8 +31,8 @@ const PLAIT: [DVec3; 3] = [
 /// Wind along the way at which plaits come off the chest and go back to it, m/s.
 const LIFTS: [f64; 2] = [14., 10.];
 
-/// Where hair that lies on a hood turns, from its root to its end: up and forward from the bone
-/// of the head, m.
+/// Where hair that lies on a jacket turns, from its root to its end: up and forward from the
+/// bone of the head, m, on the body that wears it.
 pub(super) type Drape = [[f64; 2]; 4];
 
 impl Hair {
@@ -83,8 +83,23 @@ impl Hair {
         // The upper back with the hood that lies on it, as an egg around the chest.
         // Hair slides over it and never through it.
         let broad = skel.scale * (1. + 0.11 * skel.girth);
-        let egg = DVec3::new(0.20 * broad, 0.165 * skel.scale, 0.185 * broad);
-        let middle = chest.point(DVec3::NEG_Z * 0.035 * skel.scale);
+        let mut egg = DVec3::new(0.20 * broad, 0.165 * skel.scale, 0.185 * broad);
+        let behind = DVec3::NEG_Z * 0.035 * skel.scale;
+        let middle = chest.point(behind);
+        // The places where the hair itself turns.
+        let turns = drape.map(|line| line.map(|[y, z]| DVec3::new(0., y, z)));
+        if let Some(turns) = turns {
+            // Without a hood the hair is made to lie closer.
+            let head = skel.local_offset(Bone::Spine3, Bone::Head) - behind;
+            for (a, b) in turns.into_iter().zip(turns.into_iter().skip(1)) {
+                for p in [head + a.midpoint(b), head + b] {
+                    let level = 1. - (p.y / egg.y).powi(2);
+                    if level > 0. {
+                        egg.z = egg.z.min(0.98 * -p.z / level.sqrt());
+                    }
+                }
+            }
+        }
         let stream = (-wind.dot(forward) / 10.).clamp(0., 1.);
         let push = |p: DVec3| {
             let q = chest.q.conjugate() * (p - middle);
@@ -100,8 +115,6 @@ impl Hair {
             .local_offset(Bone::Hair0, Bone::Hair1)
             .normalize_or(DVec3::NEG_Y);
         let mut before = head.q * rest;
-        // The places where the hair itself turns.
-        let turns = drape.map(|line| line.map(|[y, z]| DVec3::new(0., y, z) * skel.scale));
         if let Some(turns) = turns {
             anchor = head.point(turns[0]);
         }
@@ -133,11 +146,19 @@ impl Hair {
                     link.vel -= out * link.vel.dot(out).min(0.);
                 }
             }
+            let frame = head.q.slerp(chest.q, [0.25, 0.65, 1.][i]);
+            if turns.is_some() {
+                // The jacket is right under it. Only beside the neck is there a way forward.
+                let made = frame * lies.normalize_or(DVec3::NEG_Y);
+                let into = back.dot(made - axis).max(0.);
+                let aside = (axis - made).dot(chest_right).abs();
+                let held = 1. - ((aside - 0.25) / 0.35).clamp(0., 1.);
+                axis = (axis + back * into * held).normalize_or(axis);
+            }
             // Around a shoulder it slides, and does not jump.
             axis = (old + (axis - old).clamp_length_max(9. * dt)).normalize_or(axis);
             link.pos = axis;
             link.vel -= axis * link.vel.dot(axis);
-            let frame = head.q.slerp(chest.q, [0.25, 0.65, 1.][i]);
             // On the hood it leans back as it is, and turns only by what is beyond that.
             let bind = offset.normalize();
             let lean = if lies.z * bind.y > lies.y * bind.z {
@@ -244,6 +265,8 @@ fn toward(from: DVec3, to: DVec3, most: f64) -> DVec3 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::look::{Look, Part};
+    use super::super::people;
     use super::*;
 
     /// A standing skier some time after the wind has begun to blow.
@@ -300,15 +323,9 @@ mod tests {
     /// It is made as it lies on the hood. The bones would lift it off if they bent it as much
     /// as hair that is made to hang.
     #[test]
-    fn hair_on_a_hood_stays_there_until_the_wind_takes_it() {
+    fn hair_on_a_jacket_stays_there_until_the_wind_takes_it() {
         let skel = Skeleton::new(0.9);
-        let line = [
-            [0.040, -0.108],
-            [-0.050, -0.196],
-            [-0.150, -0.235],
-            [-0.228, -0.230],
-        ];
-        let turned = |speed: f64| {
+        let turned = |line: Drape, speed: f64| {
             let mut hair = Hair::default();
             let (_, mut world) = after(0., DVec3::ZERO);
             for _ in 0..200 {
@@ -318,9 +335,18 @@ mod tests {
             [Bone::Hair0, Bone::Hair1, Bone::Hair2]
                 .map(|b| world[b.idx()].q.angle_between(DQuat::IDENTITY))
         };
-        let still = turned(0.);
-        assert!(still.iter().all(|&a| a < 0.2), "{still:?}");
-        let blown = turned(28.);
-        assert!(blown[2] > 0.6, "{blown:?}");
+        for (hair, jacket) in [3, 4].into_iter().flat_map(|h| (0..6).map(move |j| (h, j))) {
+            let mut look = Look::default();
+            look.part_mut(Part::Hair).style = hair;
+            look.part_mut(Part::Jacket).style = jacket;
+            look.part_mut(Part::Pack).style = 0;
+            look.part_mut(Part::Headwear).style = 0;
+            let line = people::draped(&look).unwrap();
+            let still = turned(line, 0.);
+
+            assert!(still.iter().all(|&a| a < 0.05), "{hair} {jacket} {still:?}");
+            let blown = turned(line, 28.);
+            assert!(blown[2] > 0.6, "{hair} {jacket} {blown:?}");
+        }
     }
 }
