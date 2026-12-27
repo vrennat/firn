@@ -612,6 +612,10 @@ fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
                 out.over = out.over.max(snap.trick.turned[1].abs().to_degrees());
             }
             was = ski;
+            // It is a big drop, and a flip that comes round too late ends on the head.
+            if snap.mode == SkierMode::Crashed {
+                break;
+            }
         }
         out
     };
