@@ -277,6 +277,16 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **0.4.9 on Mac** (2026-12-27). The agent integrated the following for playtesting.
+  - After a fall, the skier steps back into the bindings. The heels close on the boots,
+    low branches bend out of the way, and the choice of where to stand accounts for
+    ski tails and sliding past a boulder on ice. Check the first turn away from a tree.
+  - Blowing snow can travel off a ledge and fades at a cliff face. The soft sheets
+    from 0.4.8 stay in place. Check Plumbline and the Sawtooth gully in Windblown.
+  - Both poles allow the same 25 cm margin. Course definitions reject repeated
+    splits and splits outside the gates. Choosing a line respects the mountain lock.
+  - The [mutation checks](mutation-testing.md) exercise those rules. Logged runs
+    support a starting pin and a camera looking back at the tracks.
 - **0.4.7, from the player's notes on 0.4.6** (2026-12-27). Decisions by the agent unless named:
   - *Frame rate*: with VSync on, a MacBook screen that held one picture back could keep the
     game at 60 of 120 Hz for minutes. After three such frames in a row, and for each try at a
