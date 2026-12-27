@@ -410,7 +410,7 @@ impl Park {
                     Sort::Jump(_) | Sort::Wall { .. } | Sort::Hit { .. } => f.half + 0.4,
                     _ => track.plan.half - 0.5,
                 };
-                let mut pair = |z: f64, side: f64, half: f64| {
+                let mut pair = |z: f64, side: f64, half: f64, cliff: bool| {
                     all.extend([-1.0, 1.0].map(|out| Marker {
                         x: track.middle(z) + side + out * half,
                         z,
@@ -418,10 +418,10 @@ impl Park {
                         cliff,
                     }));
                 };
-                pair(f.at, f.side, half);
+                pair(f.at, f.side, half, cliff);
                 // From the lip the ground there is out of sight behind the knuckle.
                 if let Sort::Jump(jump) = &f.sort {
-                    pair(f.at + jump.distance, 0.0, track.plan.half - 0.5);
+                    pair(f.at + jump.distance, 0.0, track.plan.half - 0.5, false);
                 }
             }
         }
