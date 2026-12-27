@@ -85,7 +85,9 @@ pub(super) fn draw_wardrobe(
         picked = history(ctx, theme, area, keys, (at, count), scale);
     }
     turn_by_hand(ctx, &mut room, stage);
-    paint_name(&bg, theme, &look, session.settings.units, stage, scale);
+    if let Some(worn) = room.named(&look) {
+        paint_name(&bg, theme, &worn, session.settings.units, stage, scale);
+    }
 
     let top = title.y + 52.0 * scale;
     let footer = panel.bottom() - 44.0 * scale;
@@ -193,6 +195,10 @@ fn turn_by_hand(ctx: &egui::Context, room: &mut Wardrobe, stage: Rect) {
         .fixed_pos(stage.min)
         .show(ctx, |ui| {
             let (_, hand) = ui.allocate_exact_size(stage.size(), egui::Sense::drag());
+            if room.waiting() {
+                let centre = stage.right_top() + vec2(-36., 36.);
+                egui::Spinner::new().paint_at(ui, Rect::from_center_size(centre, vec2(18., 18.)));
+            }
             room.turn_by(f64::from(hand.drag_delta().x) * 0.011);
             if hand.contains_pointer() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta().y);
@@ -499,12 +505,10 @@ impl Page<'_> {
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
             for (i, name) in names.into_iter().enumerate() {
-                // Styles that look the same are offered once.
-                if let (Row::Style, Tab::Part(part)) = (row, self.room.tab) {
-                    let own = usize::from(part.styles()[i].like) == i;
-                    if !own || !self.progress.style(part, i as u8) {
-                        continue;
-                    }
+                if let Tab::Part(part) = self.room.tab
+                    && !row.offered(part, i, self.progress)
+                {
+                    continue;
                 }
                 let on = i == chosen;
                 let color = if on {

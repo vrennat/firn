@@ -118,6 +118,7 @@ pub struct Net {
     /// Why nobody can be let in.
     trouble: Option<&'static str>,
     partner: Partner,
+    pub(crate) fitting: crate::character::draw::Fitting,
     /// Which ground of the game the grounds were worked out for, and when.
     grounds: Option<(u64, f64, Grounds)>,
     greeted: Option<(f64, Greeting)>,
@@ -214,6 +215,7 @@ impl Net {
             peer: None,
             trouble: None,
             partner: Partner::default(),
+            fitting: Default::default(),
             grounds: None,
             greeted: None,
             away_at: 0.,
@@ -254,6 +256,7 @@ impl Net {
                     }
             );
         if self.seen {
+            self.partner.animator.fitting = self.fitting;
             self.partner.wind(game.ride.air(), game.last_view.eye);
             self.partner.step(now, &*game.ride.hill);
         } else {

@@ -164,5 +164,11 @@ pub fn make(w: &Wearer) -> Piece {
     if hats::worn(w) {
         out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
     }
+    // Its lower end goes into the collar, which has the size of the body.
+    let wide = form.scale / form.small;
+    for c in &mut out.corners {
+        let k = mix(1., wide, step(1.612, 1.588, c.p.y));
+        (c.p.x, c.p.z) = (c.p.x * k, (c.p.z + 0.012) * k - 0.012);
+    }
     out.sized_head(form)
 }

@@ -37,12 +37,13 @@ use crate::mesh::SkinPose;
 use super::CharacterTuning;
 use super::clear::{self, Thick};
 use super::cloth::Cloth;
+use super::draw::{Fitting, Shown};
 use super::fall::Strap;
 use super::flight::Flight;
 use super::hair::Hair;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
-use super::look::{Body, Look};
+use super::look::{Look, Part};
 use super::people;
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
@@ -78,6 +79,9 @@ pub struct Animator {
     tuning: CharacterTuning,
     skeleton: Skeleton,
     look: Look,
+    pub(crate) requested: Look,
+    pub(crate) fitting: Fitting,
+    requested_skis: SkiPreset,
     /// The wind of the run.
     pub air: Air,
     /// How far the view is from a camera on the skier, 0 to 1. The hands are then
@@ -160,6 +164,9 @@ impl Animator {
             cloth: Cloth::new(&Look::default().drawn()),
             skeleton,
             look: Look::default(),
+            requested: Look::default(),
+            fitting: Fitting::default(),
+            requested_skis: SkiPreset::AllMountain,
             air: Air::default(),
             worn: 0.,
             skis: SkiPreset::AllMountain,
@@ -226,14 +233,38 @@ impl Animator {
         self.skis
     }
 
-    /// Dresses the skier. Movement goes on where it was.
-    pub fn wear(&mut self, look: &Look) {
-        self.fit(look.body);
-        let styles = |look: &Look| look.parts.map(|part| part.style);
-        if styles(&self.look) != styles(look) {
+    pub(crate) fn shown(&self, pose: SkinPose, fade: f32, on_plinth: bool) -> Shown {
+        Shown {
+            pose,
+            look: self.requested,
+            skis: self.requested_skis,
+            posed: super::people::Shape::new(&self.look, self.skis),
+            fade,
+            on_plinth,
+        }
+    }
+
+    fn wear(&mut self, look: Look, skis: SkiPreset) {
+        let before = std::mem::replace(&mut self.look, look);
+        let resized = before.body != look.body;
+        if resized {
+            self.initialized = false;
+            self.hair = Hair::default();
+        }
+        if resized || self.skis != skis {
+            self.skis = skis;
+            self.fit_skeleton();
+        }
+        // Fit the skirt once, even if both body and jacket changed. A new
+        // pair of gloves changes the sleeves but not what hangs in the wind.
+        let cloth = [Part::Jacket, Part::Trousers, Part::Pack, Part::Scarf];
+        if resized
+            || cloth
+                .iter()
+                .any(|&p| before.part(p).style != look.part(p).style)
+        {
             self.cloth = Cloth::new(&look.sanitized().drawn());
         }
-        self.look = *look;
     }
 
     /// Leaves out what of the clothes is not seen from afar.
@@ -242,13 +273,10 @@ impl Animator {
     }
 
     /// Gives the skier another body.
-    pub fn fit(&mut self, body: Body) {
-        if self.look.body != body {
-            self.look.body = body;
-            self.hair = Hair::default();
-            self.fit_skeleton();
-            self.cloth = Cloth::new(&self.look.sanitized().drawn());
-        }
+    #[cfg(test)]
+    pub fn fit(&mut self, body: super::look::Body) {
+        self.requested.body = body;
+        self.wear(self.requested, self.skis);
     }
 
     fn fit_skeleton(&mut self) {
@@ -261,12 +289,11 @@ impl Animator {
         let nodes = &snapshot.skis[0].nodes;
         let length = nodes[SKI_NODES - 1].s - nodes[0].s;
         let same = |p: &SkiPreset| (SkiShape::preset(*p).length - length).abs() < 0.01;
-        if let Some(preset) = SkiPreset::ALL.into_iter().find(same)
-            && preset != self.skis
-        {
-            self.skis = preset;
-            self.fit_skeleton();
+        if let Some(preset) = SkiPreset::ALL.into_iter().find(same) {
+            self.requested_skis = preset;
         }
+        let (look, skis) = self.fitting.choose(self.requested, self.requested_skis);
+        self.wear(look, skis);
     }
 
     #[cfg(test)]
@@ -742,6 +769,11 @@ impl Animator {
         // Subtle torso & head natural vertical/pitch lag behind rapid boot bumps and landings.
         let lag_target_y = (pelvis_y_offset - boot_bump_vel * 0.018).clamp(-0.38, 0.16);
         let lag_w = self.tuning.torso_lag_omega.max(2.0);
+        if self.spine.is_none() && speed == 0. {
+            // A skier already at rest has no bump to absorb.
+            self.torso_y_lag = DampedSpring1::new(lag_target_y);
+            self.head_y_lag = self.torso_y_lag;
+        }
         self.torso_y_lag.step(lag_target_y, lag_w, 1.04, dt);
         self.head_y_lag
             .step(self.torso_y_lag.pos, lag_w * 0.85, 1.05, dt);
@@ -1620,7 +1652,12 @@ impl Animator {
             // The next plant starts at the visible basket, even after a fall.
             self.pole_axes[side_idx] = Some(pole_dir);
             self.held[side_idx] = (lower.conjugate() * pole_dir).normalize_or(DVec3::NEG_Z);
-            let pole_fwd = (hand_tf.q * DVec3::Z).normalize_or(spine3_tf.q * DVec3::Z);
+            // Keep the bend beside the thigh as the wrist turns.
+            let pole_fwd = if self.look.part(Part::Poles).style == super::people::RACE_POLE {
+                pole_dir.cross(spine3_tf.q * DVec3::X)
+            } else {
+                hand_tf.q * DVec3::Z
+            };
             let pole_q = limb_frame(pole_dir, pole_fwd);
             world[b_pole.idx()] = RigidTransform::new(grip_p, pole_q);
             // Where the wrist gives up the fingers follow the pole, the grip rolls in them.

@@ -320,7 +320,6 @@ pub struct Renderer {
     pub timer: Option<crate::timing::Timer>,
     objects: crate::objects::Objects,
     pub skiers: crate::character::draw::Skiers,
-    look: crate::character::Look,
     /// Skiers besides the player's own. Set before a frame; empty by default.
     pub others: Vec<crate::character::draw::Shown>,
     /// Stands in for the player's skier while the wardrobe is open.
@@ -473,7 +472,6 @@ impl Renderer {
             particles: crate::particles::Particles::new(g, &scene, &light),
             objects: crate::objects::Objects::new(g, &scene, &light),
             skiers: crate::character::draw::Skiers::new(g, &scene, &light),
-            look: Default::default(),
             others: vec![],
             model: None,
             terrain,
@@ -508,9 +506,10 @@ impl Renderer {
     /// Forgets the last skier, so that the next starts with cloth at rest.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new_skier(&mut self) {
+        let look = self.animator.requested;
         let (air, worn) = (self.animator.air, self.animator.worn);
         self.animator = crate::character::Animator::new(&Default::default());
-        self.animator.wear(&self.look);
+        self.animator.requested = look;
         (self.animator.air, self.animator.worn) = (air, worn);
         self.pose_time = None;
     }
@@ -532,21 +531,15 @@ impl Renderer {
 
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
-        if self.look != *look {
-            self.look = look.sanitized();
-            self.animator.wear(&self.look);
+        if self.animator.requested != *look {
+            self.animator.requested = look.sanitized();
+            self.pose_time = None;
         }
     }
 
     /// The player's skier as last posed.
     pub fn own(&self) -> crate::character::draw::Shown {
-        crate::character::draw::Shown {
-            pose: self.pose.clone(),
-            look: self.look,
-            skis: self.animator.skis(),
-            fade: 1.,
-            on_plinth: false,
-        }
+        self.animator.shown(self.pose.clone(), 1., false)
     }
 
     /// From now on frames have to come in time, so what takes long may be seen a
@@ -620,13 +613,15 @@ impl Renderer {
         self.objects.scenery.show(things);
     }
     pub fn animate(&mut self, s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) {
-        if self.pose_time == Some(s.time) {
+        let fitting = self.skiers.fitting(0);
+        if self.pose_time == Some(s.time) && self.animator.fitting == fitting {
             return;
         }
         let dt = self
             .pose_time
             .replace(s.time)
             .map_or(1. / 60., |last| (s.time - last).clamp(0., 0.05));
+        self.animator.fitting = fitting;
         self.pose = self.animator.update(
             s,
             &crate::character::AnimView {
@@ -694,7 +689,9 @@ impl Renderer {
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
         self.animator.air = ride.air();
         self.animator.worn = view.shot.worn;
-        self.animate(s, &*ride.hill);
+        if self.model.is_none() || self.pose.bones.is_empty() {
+            self.animate(s, &*ride.hill);
+        }
         let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
         if live {
             if let Some(sim) = ride.sim() {
@@ -805,7 +802,8 @@ impl Renderer {
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, shown);
+        use crate::character::draw::Pass as SkierPass;
+        self.skiers.place(g, view.eye, seen, sun, shown);
         self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
@@ -984,8 +982,12 @@ impl Renderer {
             if i == 0 {
                 self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
             }
-            self.skiers
-                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+            self.skiers.draw(
+                &mut pass,
+                SkierPass::Shadow(i),
+                &self.groups[i + 1],
+                &self.light,
+            );
             self.objects
                 .draw(&mut pass, 0, Some(i), &self.groups[i + 1], &self.light);
             if i == 0 {
@@ -1003,7 +1005,8 @@ impl Renderer {
             self.clip.draw(&mut pass);
             self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
             self.ranges.draw_depth(&mut pass);
-            self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
+            self.skiers
+                .draw(&mut pass, SkierPass::Depth, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, None, &self.groups[0], &self.light);
         }
@@ -1053,7 +1056,8 @@ impl Renderer {
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
             pass.draw(0..3, 0..1);
-            self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
+            self.skiers
+                .draw(&mut pass, SkierPass::Colour, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 2, None, &self.groups[0], &self.light);
             self.particles

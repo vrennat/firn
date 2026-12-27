@@ -10,7 +10,7 @@
 //! elsewhere takes the clothes along at rest, and only a change of speed swings them.
 
 use super::look::{Look, Part};
-use super::people::{self, Held};
+use super::people;
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, Skeleton};
 use bytemuck::{Pod, Zeroable};
 use firn_sim::air::Air;
@@ -143,7 +143,7 @@ pub(super) struct Cloth {
     /// Jacket and trousers.
     fabrics: [Fabric; 2],
     /// The rings of the skirt from the top down. `None` if tucked into a bib.
-    skirt: Option<Box<[[Held; COLUMNS]; ROWS + 1]>>,
+    skirt: Option<[[people::Held; COLUMNS]; ROWS + 1]>,
     /// Top and lower edge of it on the 1.80 m skier.
     span: [f32; 2],
     has_scarf: bool,
@@ -192,14 +192,14 @@ impl Cloth {
     pub fn new(look: &Look) -> Self {
         let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
         let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
-        let skirt = people::skirt(look);
+        let (skirt, span) = people::skirt(look).unzip();
         Self {
             fabrics: [
                 of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
                 of(&FABRICS.trousers, Part::Trousers).unwrap_or_default(),
             ],
-            span: skirt.as_ref().map_or([1., 0.99], |s| s.1),
-            skirt: skirt.map(|s| Box::new(s.0)),
+            span: span.unwrap_or([1., 0.99]),
+            skirt,
             has_scarf: name(Part::Scarf) == "Long",
             pack: name(Part::Pack) != "None",
             far: false,
@@ -237,23 +237,21 @@ impl Cloth {
         };
         let mut rings = [[Vec3::ZERO; COLUMNS]; ROWS + 1];
         let mut out = [[Vec3::ZERO; COLUMNS]; ROWS];
-        if let Some(skirt) = &self.skirt {
-            let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
-            let holds = holds.map(|b| (b.idx(), skin(b.idx())));
-            for (r, ring) in skirt.iter().enumerate() {
-                for (c, held) in ring.iter().enumerate() {
-                    let mut way = Vec3::ZERO;
-                    for (bone, share) in held.hold.shares() {
-                        // Only these four reach so low.
-                        let Some((_, (q, p))) = holds.iter().find(|h| h.0 == bone) else {
-                            continue;
-                        };
-                        rings[r][c] += (*q * held.p + *p) * share;
-                        way += *q * held.out * share;
-                    }
-                    if r > 0 {
-                        out[r - 1][c] = way.normalize_or(Vec3::Y);
-                    }
+        let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
+        let holds = holds.map(|b| (b.idx(), skin(b.idx())));
+        for (r, ring) in self.skirt.iter().flatten().enumerate() {
+            for (c, held) in ring.iter().enumerate() {
+                let mut way = Vec3::ZERO;
+                for (bone, share) in held.hold.shares() {
+                    // Only these four reach so low.
+                    let Some((_, (q, p))) = holds.iter().find(|h| h.0 == bone) else {
+                        continue;
+                    };
+                    rings[r][c] += (*q * held.p + *p) * share;
+                    way += *q * held.out * share;
+                }
+                if r > 0 {
+                    out[r - 1][c] = way.normalize_or(Vec3::Y);
                 }
             }
         }
@@ -1033,7 +1031,7 @@ mod tests {
             let b = lying(&mut doll);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let out = doll.cloth.skirt.unwrap()[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
                 }
@@ -1074,7 +1072,7 @@ mod tests {
             let b = doll.turned(1. / 60., q);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let out = doll.cloth.skirt.unwrap()[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.is_finite() && v.length() < 0.15, "{v}");
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));

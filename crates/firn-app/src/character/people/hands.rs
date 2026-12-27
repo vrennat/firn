@@ -667,17 +667,24 @@ impl<'a> Hands<'a> {
             let back = c >= cols / 8 && c < cols / 2;
             Some(if back { Slot::Gloves } else { Slot::Palm })
         });
-        self.cuff(&mut piece, cut, &hand, sleeve);
+        self.cuff(&mut piece, cut, &hand, &net.spots[..=cols], sleeve);
         piece
     }
 
-    fn cuff(&self, piece: &mut Piece, cut: &Cut, hand: &Shape, sleeve: impl Fn(f32) -> f32) {
-        let cols = self.n(24);
+    fn cuff(
+        &self,
+        piece: &mut Piece,
+        cut: &Cut,
+        hand: &Shape,
+        wrist: &[Spot],
+        sleeve: impl Fn(f32) -> f32,
+    ) {
+        let cols = wrist.len() - 1;
         // Up the arm from the wrist, how far it is on its way from the hand to the size of
         // the sleeve, and out from there.
         let end = cut.cuff;
         let on = |t: f32| mix(0.026, end, t);
-        let mut rows = vec![(0.0020, 0., -0.0010), (0.0034, 0., 0.0024)];
+        let mut rows = vec![(0.0095, 0., 0.0024)];
         if self.detail == Detail::Close {
             rows.extend([
                 (0.012, 0., 0.0032),
@@ -703,6 +710,15 @@ impl<'a> Hands<'a> {
             spots: vec![],
             cols: cols + 1,
         };
+        // The leather and cuff share their last row, including the way
+        // it bends. We go up the arm now, so go round it the other way.
+        for spot in wrist.iter().rev() {
+            let mut s = Spot::new(spot.p, spot.n);
+            s.hold = spot.hold;
+            s.cloth = spot.cloth;
+            s.seam = 0.;
+            net.spots.push(s);
+        }
         for &(y, wide, out) in &rows {
             let arm = if cut.over {
                 sleeve(y) / self.size + 0.0060
@@ -710,7 +726,7 @@ impl<'a> Hands<'a> {
                 sleeve(y) / self.size - 0.0085
             };
             for c in 0..=cols {
-                let a = -TAU * (c as f32 / cols as f32 - 0.375);
+                let a = TAU * (0.625 - c as f32 / cols as f32);
                 let tight = hand.ring(y.min(0.03), a);
                 let loose = Vec3::new(a.cos() * 0.96, 0., a.sin() * 1.03) * arm;
                 let p = tight.with_y(0.).lerp(loose, wide);
@@ -798,7 +814,7 @@ impl<'a> Hands<'a> {
         let n = if self.detail == Detail::Close { 3 } else { 1 };
         let path = smooth(path.map(|p| (p, 0.)), n);
         // Fewer places follow the hand less closely.
-        let spare = [0.0022, 0.0010][usize::from(self.detail == Detail::Close)];
+        let spare = [0.0016, 0.0006][usize::from(self.detail == Detail::Close)];
         let mut net = Net {
             spots: vec![],
             cols: 4,
@@ -815,16 +831,16 @@ impl<'a> Hands<'a> {
             let side = ahead.cross(out).normalize_or(Vec3::Z);
             let wide = mix(0.012, 0.019, lies);
             for (across, high) in [
-                (-1., -0.0008),
+                (-1., -0.0038),
                 (-0.97, 0.0013),
                 (0.97, 0.0013),
-                (1., -0.0008),
+                (1., -0.0038),
             ] {
                 let from = p + side * across * wide * 0.5;
                 let mut on = from;
                 for _ in 0..4 {
                     // Over the wrist there is the cuff.
-                    let gap = spare + 0.0027 * step(-0.004, 0.003, on.y);
+                    let gap = spare + 0.0028 * step(0.006, 0.011, on.y);
                     on -= hand.slope(on, 0.0040) * (hand.at(on) - gap);
                 }
                 let q = from.lerp(on, lies) + out * high;
@@ -833,7 +849,7 @@ impl<'a> Hands<'a> {
                 s.seam = (1. - across.abs()) * wide * 0.5 + 0.0012;
                 s.second = 0.1;
                 // It turns with the glove under it, and its ends with the grip.
-                let [arm, wrist, f] = hold(p);
+                let [arm, wrist, f] = hold(q);
                 s.hold = [arm * lies, wrist * lies, mix(1., f, lies)];
                 s.snow = 0.5;
                 net.spots.push(s);

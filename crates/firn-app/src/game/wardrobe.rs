@@ -1,10 +1,10 @@
 //! Choosing what the skier looks like: tabs and rows, undo, and the skier who
 //! stands on a block of snow in front of the mountain meanwhile. The look
-//! itself is `settings.look`, so every change is worn and saved at once.
+//! itself is `settings.look`, so the next choice can be made while the last is being sewn.
 
 use super::*;
 use crate::character::{
-    draw::Shown,
+    draw::{Fitting, Shown},
     look::{Body, DYES, Dye, FACES, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
     model::Model,
     people::bare_face,
@@ -136,7 +136,14 @@ impl Row {
         }
     }
 
-    /// How many values there are to step through. None for a button.
+    /// Buttons and arrows offer the same cuts. Keep their numbers in saved
+    /// looks, even when several names have one cut.
+    pub fn offered(self, part: Part, i: usize, progress: crate::progression::Progress) -> bool {
+        self != Self::Style
+            || (usize::from(part.styles()[i].like) == i && progress.style(part, i as u8))
+    }
+
+    /// Number of values in the file, including any the menu skips.
     pub fn count(self, tab: Tab) -> usize {
         match (self, tab) {
             (Self::Height | Self::Build | Self::Shape, _) => Body::STEPS.into(),
@@ -282,6 +289,8 @@ impl From<Outfits> for Vec<String> {
 
 pub struct Wardrobe {
     pub tab: Tab,
+    pub worn: Option<Look>,
+    ordered: f64,
     pub row: usize,
     /// The arrows move through the colours of the row and not between rows.
     pub in_palette: bool,
@@ -290,7 +299,8 @@ pub struct Wardrobe {
     pub stage: [f32; 2],
     cfg: Tuning,
     model: Model,
-    shown: Option<Shown>,
+    ordered_look: Option<Look>,
+    dt: f64,
     past: Vec<Look>,
     /// Row and time of the last change.
     changed: Option<(Tab, Row, f64)>,
@@ -340,11 +350,14 @@ impl Wardrobe {
         let shot = cfg.whole;
         Self {
             tab: Tab::default(),
+            worn: None,
+            ordered: 0.,
             row: 0,
             in_palette: false,
             stage: [0.45, 1.6],
             model: Model::new(settings.ski),
-            shown: None,
+            ordered_look: None,
+            dt: 0.,
             past: vec![],
             changed: None,
             clock: 0.,
@@ -359,6 +372,10 @@ impl Wardrobe {
             view,
             cfg,
         }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.clock - self.ordered > 0.5 && self.worn != self.ordered_look
     }
 
     /// Turns the skier by hand.
@@ -404,6 +421,16 @@ impl Wardrobe {
         } else {
             *look
         }
+    }
+
+    /// The look on the skier, for its name: with what is off only to show the face.
+    pub fn named(&self, chosen: &Look) -> Option<Look> {
+        let worn = self.worn?;
+        Some(if worn == self.fitted(chosen) {
+            *chosen
+        } else {
+            worn
+        })
     }
 
     /// Moves the focus, and the skier when another part of him is to be seen.
@@ -456,11 +483,14 @@ impl Wardrobe {
         } else if self.clock - self.touched > self.cfg.rest && !still {
             self.turn += self.cfg.spin * dt;
         }
-        let toward = (-self.ahead.x).atan2(-self.ahead.z);
-        let worn = self.fitted(look);
-        self.shown = Some(self.model.show(&worn, dt, self.place, toward + self.turn));
+        // Before a face that is being chosen nothing is worn.
+        let fitted = self.fitted(look);
+        if self.ordered_look.replace(fitted) != Some(fitted) {
+            self.ordered = self.clock;
+        }
+        self.dt = dt;
 
-        let size = f64::from(look.body.scale());
+        let size = f64::from(self.worn.as_ref().unwrap_or(look).body.scale());
         let target = self.place + DVec3::Y * self.shot.at * size;
         let away = self.shot.away * size.max(0.95) * self.zoom;
         let eye = target - self.ahead * away + DVec3::Y * self.shot.above;
@@ -479,8 +509,17 @@ impl Wardrobe {
 
 impl GameSession {
     /// The skier of the wardrobe while it is open.
-    pub fn model(&self) -> Option<Shown> {
-        self.wardrobe.as_ref()?.shown.clone()
+    pub(crate) fn model(&mut self, fitting: Fitting) -> Option<Shown> {
+        let room = self.wardrobe.as_mut()?;
+        let toward = (-room.ahead.x).atan2(-room.ahead.z);
+        let look = room.fitted(&self.settings.look);
+        Some(room.model.show(
+            fitting,
+            &look,
+            std::mem::take(&mut room.dt),
+            room.place,
+            toward + room.turn,
+        ))
     }
 
     pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo) {
@@ -538,11 +577,11 @@ impl GameSession {
             if let (Row::Style, Tab::Part(part)) = (row, tab) {
                 for step in 0..last {
                     let i = (to + step * by.signum()).rem_euclid(last);
-                    let own = usize::from(part.styles()[i as usize].like) == i as usize;
-                    if own && self.settings.progress.style(part, i as u8) {
+                    if row.offered(part, i as usize, self.settings.progress) {
                         return Dress::Set(row, i as usize);
                     }
                 }
+                return Dress::Set(row, now as usize);
             }
             Dress::Set(row, to as usize)
         };
@@ -722,6 +761,38 @@ mod tests {
         let mut actions = MenuActions::default();
         set(&mut actions);
         session.step_frame(DT, InputFrame::default(), DVec2::ZERO, actions);
+    }
+
+    #[test]
+    fn arrows_follow_the_buttons_while_the_model_changes() {
+        let mut game = open();
+        let first = game.settings.look;
+        game.wardrobe.as_mut().unwrap().worn = Some(first);
+        for part in Part::ALL {
+            let tab = Tab::Part(part);
+            game.dress(Dress::Tab(tab));
+            let offered: Vec<_> = (0..part.styles().len())
+                .filter(|&i| Row::Style.offered(part, i, game.settings.progress))
+                .collect();
+            let i = offered
+                .iter()
+                .position(|&i| i == Row::Style.value(tab, &game.settings.look))
+                .unwrap();
+            for &next in offered.iter().cycle().skip(i + 1).take(offered.len()) {
+                press(&mut game, |a| a.right = true);
+                assert_eq!(Row::Style.value(tab, &game.settings.look), next);
+            }
+        }
+        game.dress(Dress::Tab(Tab::Part(Part::Poles)));
+        press(&mut game, |a| a.right = true);
+        let room = game.wardrobe.as_mut().unwrap();
+        assert_eq!(room.worn, Some(first));
+        room.clock = room.ordered + 0.49;
+        assert!(!room.waiting());
+        room.clock += 0.02;
+        assert!(room.waiting());
+        room.worn = Some(game.settings.look);
+        assert!(!room.waiting());
     }
 
     #[test]

@@ -2,21 +2,27 @@
 //! of its own. The list may change every frame.
 
 use super::cloth::Blown;
-use super::look::{Body, Look, PARTS};
-use super::people::{self, Closet, Detail, Table};
+use super::look::Look;
+use super::people::{self, Closet, Detail, Sewing, Shape, Table};
 use crate::light::{Light, layout, stages, uniform};
 use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
 use firn_sim::ski::SkiPreset;
-use glam::{DVec3, Mat4, Quat, Vec4};
-use wgpu::{util::DeviceExt, *};
+use glam::{DVec3, Mat4, Quat, Vec3, Vec4};
+use wgpu::util::DeviceExt;
+use wgpu::*;
+
+#[cfg_attr(target_arch = "wasm32", path = "draw/browser.rs")]
+#[cfg_attr(not(target_arch = "wasm32"), path = "draw/native.rs")]
+mod worker;
 
 /// One skier in the picture.
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub pose: SkinPose,
     pub look: Look,
+    pub(super) posed: Shape,
     pub skis: SkiPreset,
     /// From 0, not there, to 1, solid.
     pub fade: f32,
@@ -49,6 +55,38 @@ pub fn dual_quat(m: Mat4) -> [Vec4; 2] {
     [Vec4::from(q), Vec4::from(dual)]
 }
 
+/// A pose as the graphics card gets it.
+#[cfg(test)]
+pub(crate) struct Rig(Vec<[Vec4; 2]>);
+
+#[cfg(test)]
+impl Rig {
+    pub(crate) fn new(pose: &SkinPose) -> Self {
+        Self(pose.bones.iter().copied().map(dual_quat).collect())
+    }
+
+    /// The same blend of dual quaternions as in `skier.wgsl`.
+    pub fn moved(&self, joints: [u8; 4], weights: [u8; 4], p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+        let first = self.0[usize::from(joints[0])][0];
+        let (mut real, mut dual) = (Vec4::ZERO, Vec4::ZERO);
+        for (j, w) in joints.into_iter().zip(weights) {
+            if w == 0 {
+                continue;
+            }
+            let [q, d] = self.0[usize::from(j)];
+            let w = f32::from(w) / 255. * if q.dot(first) < 0. { -1. } else { 1. };
+            real += q * w;
+            dual += d * w;
+        }
+        let size = real.length();
+        let (real, dual) = (real / size, dual / size);
+        let dual = dual - real * real.dot(dual);
+        let q = Quat::from_vec4(real);
+        let shift = (Quat::from_vec4(dual) * q.conjugate()).xyz() * 2.;
+        (q * p + shift, q * n)
+    }
+}
+
 struct Mesh {
     vertices: Buffer,
     indices: Buffer,
@@ -56,6 +94,12 @@ struct Mesh {
 }
 
 impl Mesh {
+    fn draw(&self, p: &mut RenderPass) {
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
+        p.draw_indexed(0..self.count, 0, 0..1);
+    }
+
     fn new(d: &Device, mesh: &SkinMesh) -> Self {
         let upload = |contents, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
@@ -72,26 +116,28 @@ impl Mesh {
     }
 }
 
-/// What a mesh depends on. Colours and patterns are not in it.
-#[derive(Clone, Copy, PartialEq)]
-struct Shape {
-    body: Body,
-    /// Which of the faces: a new skin tone may bring another one too.
-    face: usize,
-    styles: [u8; PARTS],
-    skis: SkiPreset,
-    on_plinth: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Order {
+    shape: Shape,
+    detail: Detail,
 }
 
-impl Shape {
-    fn of(skier: &Shown) -> Self {
-        Self {
-            body: skier.look.body,
-            face: skier.look.features(),
-            styles: skier.look.sanitized().drawn().parts.map(|p| p.style),
-            skis: skier.skis,
-            on_plinth: skier.on_plinth,
+/// What the animator can wear before it makes the next pose.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Fitting {
+    current: Option<(Shape, Look)>,
+    ready: Option<Shape>,
+}
+
+impl Fitting {
+    pub(super) fn choose(self, look: Look, skis: SkiPreset) -> (Look, SkiPreset) {
+        if let Some((shape, worn)) = self.current {
+            let wanted = Shape::new(&look, skis);
+            if wanted != shape && self.ready != Some(wanted) {
+                return (worn, shape.skis);
+            }
         }
+        (look, skis)
     }
 }
 
@@ -99,6 +145,7 @@ impl Shape {
 struct Place {
     /// What the meshes and the table were made for.
     made: Option<(Shape, Look)>,
+    ready: Option<(Order, Mesh)>,
     table: Table,
     meshes: [Option<Mesh>; Detail::ALL.len()],
     data: Buffer,
@@ -106,17 +153,27 @@ struct Place {
     detail: Detail,
     /// In the camera's view, and near enough for a shadow on the snow.
     seen: bool,
-    casts: bool,
+    on_plinth: bool,
+    casts: std::ops::Range<usize>,
+}
+
+pub enum Pass {
+    Shadow(usize),
+    Depth,
+    Colour,
 }
 
 pub struct Skiers {
     layout: BindGroupLayout,
     empty: BindGroup,
     pipes: [RenderPipeline; 3],
+    // Stepping onto the block does not call for another outfit.
+    block: Mesh,
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
-    closet: Closet,
+    worker: worker::Worker,
+    live: bool,
     /// For a picture of all levels: whoever comes after the player's own is a
     /// level simpler than the one before.
     pub parade: bool,
@@ -171,11 +228,43 @@ impl Skiers {
             empty: bind(d, &dummy, &[]),
             layout: own,
             pipes,
+            block: Mesh::new(d, &people::plinth::make(Detail::Close)),
             places: vec![],
             count: 0,
-            closet: Closet::default(),
+            worker: Default::default(),
+            live: false,
             parade: false,
         }
+    }
+
+    pub(crate) fn fitting(&self, i: usize) -> Fitting {
+        match self.places.get(i) {
+            Some(p) if self.live => Fitting {
+                current: p.made,
+                ready: p.ready.as_ref().map(|(order, _)| order.shape),
+            },
+            _ => Fitting::default(),
+        }
+    }
+
+    /// The clothes in this frame, even when a different outfit is on order.
+    pub fn worn(&self) -> Option<Look> {
+        let first = self.places.get(..self.count)?.first()?;
+        first.made.map(|(_, look)| look)
+    }
+
+    /// Begin fitting the player while the first hill loads.
+    pub fn start(&mut self, g: &Gpu, look: &Look, skis: SkiPreset) {
+        self.live = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.worker.start(g.device.clone());
+        self.worker.request(
+            g,
+            Some(Order {
+                shape: Shape::new(look, skis),
+                detail: Detail::Near,
+            }),
+        );
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
@@ -185,6 +274,7 @@ impl Skiers {
         g: &Gpu,
         eye: DVec3,
         vp: Mat4,
+        sun: Vec3,
         shown: impl IntoIterator<Item = &'a Shown>,
     ) {
         // Left, right, bottom and top of the view.
@@ -198,37 +288,73 @@ impl Skiers {
         let sides = sides.map(|s| s / s.truncate().length().max(1e-6));
         // 1 for a lens of 45 degrees.
         let zoom = rows[1].truncate().length() * (std::f32::consts::PI / 8.).tan();
+        let mut ordered = false;
+        let previous = self.count;
         self.count = 0;
-        // Clothes take a few milliseconds to make. The first skier, the
-        // player's own, gets them at once; the others wait for their turn.
-        let mut spare = 1;
-        for (index, skier) in shown.into_iter().enumerate() {
-            if skier.fade <= 0. {
-                continue;
-            }
-            let i = self.count;
+        for (i, skier) in shown.into_iter().enumerate() {
             self.count += 1;
             if self.places.len() <= i {
                 self.places.push(Place::new(&g.device, &self.layout));
             }
             let place = &mut self.places[i];
-            let at = (skier.pose.origin - eye).as_vec3();
-            place.seen = sides.iter().all(|s| s.truncate().dot(at) + s.w > -REACH);
-            place.casts = at.length() < SHADOW;
-            if !place.seen && !place.casts {
+            if skier.fade <= 0. {
+                place.seen = false;
+                place.casts = 0..0;
                 continue;
             }
-            let far = at.length() / zoom.max(0.1);
+            let at = (skier.pose.origin - eye).as_vec3();
+            place.seen = sides.iter().all(|s| s.truncate().dot(at) + s.w > -REACH);
+            // Inside the middle map the far one has no weight (sunThrough).
+            // Leave two metres for the filter and the shift to whole texels.
+            let distance = at.length();
+            place.casts = if distance >= SHADOW {
+                0..0
+            } else {
+                let far = distance + REACH + 2. >= 0.80 * crate::light::MAPS[1];
+                crate::light::first_map(sun, at, REACH)..2 + usize::from(far)
+            };
+            if !place.seen && place.casts.is_empty() {
+                continue;
+            }
+            let far = distance / zoom.max(0.1);
             let level = if self.parade {
-                index.saturating_sub(1).min(3)
+                i.saturating_sub(1).min(3)
             } else {
                 SIMPLER.iter().filter(|&&d| far > d).count()
             };
-            place.detail = Detail::ALL[level];
-            let now = i == 0 || spare > 0;
-            if place.dress(&g.device, skier, &mut self.closet, now) {
-                spare = 0;
+            let detail = Detail::ALL[level];
+            place.on_plinth = skier.on_plinth;
+            let shape = Shape::new(&skier.look, skier.skis);
+            let same = place.made.is_some_and(|(s, _)| s == shape);
+            let mut ready = place.ready.take().filter(|(order, _)| order.shape == shape);
+            let fits = same && place.meshes[level].is_some();
+            if !fits && !ordered && ready.is_none() {
+                let order = Order { shape, detail };
+                ready = self.worker.request(g, Some(order)).map(|m| (order, m));
+                ordered = ready.is_none();
             }
+            if skier.posed != shape {
+                // The pose still belongs to the old outfit. Keep it moving.
+                place.ready = ready;
+            } else {
+                if let Some((order, mesh)) = ready {
+                    if !same {
+                        place.clear();
+                    }
+                    place.detail = order.detail;
+                    place.meshes[order.detail as usize] = Some(mesh);
+                }
+                if place.meshes[level].is_some() {
+                    place.detail = detail;
+                }
+                if place.meshes[place.detail as usize].is_some()
+                    && place.made != Some((shape, skier.look))
+                {
+                    place.table = people::table(&skier.look, skier.skis);
+                    place.made = Some((shape, skier.look));
+                }
+            }
+            debug_assert!(place.made.is_none_or(|(s, _)| s == skier.posed));
             let cling = skier.pose.snow_cling;
             let mut data = Skier {
                 origin: at.extend(cling),
@@ -240,7 +366,7 @@ impl Skiers {
                     skier.fade.min(1.),
                     0.,
                     skier.pose.packed_snow,
-                    f32::from(index == 0 && !skier.on_plinth),
+                    f32::from(i == 0 && !skier.on_plinth),
                 ),
                 bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
                 table: place.table,
@@ -252,10 +378,20 @@ impl Skiers {
             g.queue
                 .write_buffer(&place.data, 0, bytemuck::bytes_of(&data));
         }
+        for place in self.places.iter_mut().take(previous).skip(self.count) {
+            place.clear();
+        }
+        if !ordered {
+            self.worker.request(g, None);
+        }
     }
 
-    /// `stage` is 0 for a shadow map, 1 for depth and 2 for the picture.
-    pub fn draw(&self, p: &mut RenderPass, stage: usize, frame: &BindGroup, light: &Light) {
+    pub fn draw(&self, p: &mut RenderPass, pass: Pass, frame: &BindGroup, light: &Light) {
+        let stage = match pass {
+            Pass::Shadow(_) => 0,
+            Pass::Depth => 1,
+            Pass::Colour => 2,
+        };
         p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         let light = if stage == 2 {
@@ -265,18 +401,21 @@ impl Skiers {
         };
         p.set_bind_group(1, light, &[]);
         for place in &self.places[..self.count] {
-            if !(if stage == 0 { place.casts } else { place.seen }) {
+            let draw = match pass {
+                Pass::Shadow(i) => place.casts.contains(&i),
+                _ => place.seen,
+            };
+            if !draw {
                 continue;
             }
-            // Until the right mesh is made another one will do.
-            let right = place.meshes[place.detail as usize].as_ref();
-            let Some(mesh) = right.or(place.meshes.iter().flatten().next()) else {
+            let Some(mesh) = &place.meshes[place.detail as usize] else {
                 continue;
             };
             p.set_bind_group(2, &place.group, &[]);
-            p.set_vertex_buffer(0, mesh.vertices.slice(..));
-            p.set_index_buffer(mesh.indices.slice(..), IndexFormat::Uint32);
-            p.draw_indexed(0..mesh.count, 0, 0..1);
+            mesh.draw(p);
+            if place.on_plinth {
+                self.block.draw(p);
+            }
         }
     }
 }
@@ -286,65 +425,21 @@ impl Place {
         let data = buffer(d, size_of::<Skier>(), BufferUsages::UNIFORM);
         Self {
             made: None,
+            ready: None,
             table: Default::default(),
             meshes: Default::default(),
             group: bind(d, layout, &[data.as_entire_binding()]),
             data,
             detail: Detail::Near,
             seen: false,
-            casts: false,
+            on_plinth: false,
+            casts: 0..0,
         }
     }
 
-    /// Makes only what is missing: a mesh for a new shape, a table for new
-    /// colours. Without `now` a missing mesh stays missing and the old clothes
-    /// stay on. Tells whether a mesh was made.
-    fn dress(&mut self, d: &Device, skier: &Shown, closet: &mut Closet, now: bool) -> bool {
-        let shape = Shape::of(skier);
-        let same = self.made.is_some_and(|(s, _)| s == shape);
-        let fits = same && self.meshes[self.detail as usize].is_some();
-        let coloured = self.made.is_some_and(|(_, l)| l == skier.look);
-        if fits && coloured || !fits && !now {
-            return false;
-        }
-        let look = &skier.look;
-        if !fits {
-            if !same {
-                self.meshes = Default::default();
-            }
-            let made = people::build(look, skier.skis, self.detail, skier.on_plinth, closet);
-            self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
-        }
-        self.table = people::table(look, skier.skis);
-        self.made = Some((shape, *look));
-        !fits
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn another_face_is_another_shape_and_another_colour_is_not() {
-        let shape = |look: Look| {
-            Shape::of(&Shown {
-                pose: SkinPose::default(),
-                look,
-                skis: SkiPreset::default(),
-                fade: 1.,
-                on_plinth: false,
-            })
-        };
-        let first = Look::default();
-        let mut other = first;
-        other.set_features(first.features() + 1);
-        assert!(shape(other) != shape(first));
-        // The skin tone brings its own face with it.
-        other = first;
-        other.skin += 1;
-        assert!(shape(other) != shape(first));
-        other.set_features(first.features());
-        assert!(shape(other) == shape(first));
+    fn clear(&mut self) {
+        self.made = None;
+        self.ready = None;
+        self.meshes = Default::default();
     }
 }

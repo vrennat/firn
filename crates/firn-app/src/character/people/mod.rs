@@ -17,6 +17,7 @@
 mod body;
 mod boots;
 mod cage;
+mod closet;
 mod coat;
 mod cover;
 mod eyewear;
@@ -40,12 +41,16 @@ mod trousers;
 
 use super::look::{Body, Look, PARTS, Part};
 use super::skeleton::Skeleton;
-use crate::mesh::SkinMesh;
 use body::Form;
+pub use closet::Closet;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub use closet::build;
+pub(super) use closet::{Sewing, Shape};
 use coat::Coat;
-pub use coat::{Held, skirt};
+pub(super) use coat::{Held, skirt};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
+pub(super) use gear::RACE as RACE_POLE;
 pub use hair::{draped, plaited};
 use material::{Material, SLOTS, Slot};
 use sew::Piece;
@@ -143,118 +148,12 @@ impl Wearer<'_> {
     }
 }
 
-/// All that the shape of a piece depends on.
-#[derive(Clone, Copy, PartialEq)]
-struct Key {
-    /// Its place among those of all kinds.
-    piece: usize,
-    detail: Detail,
-    body: Body,
-    /// Which face, for all that looks at [`Part::Face`].
-    face: usize,
-    /// 0 for what it does not look at.
-    styles: [u8; PARTS],
-    skis: SkiPreset,
-}
-
-/// Pieces that were made before, the last used at the end.
-#[derive(Default)]
-pub struct Closet(Vec<(Key, SkinMesh)>);
-
-/// Pieces to keep: a dozen different skiers, at most 20 MB.
-const ROOM: usize = 200;
-
-/// Runs work side by side where there are threads.
-fn together<T: Send>(work: Vec<impl FnOnce() -> T + Send>) -> Vec<T> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::thread::scope(|scope| {
-            let jobs: Vec<_> = work.into_iter().map(|w| scope.spawn(w)).collect();
-            jobs.into_iter()
-                .map(|j| j.join().expect("a piece of a skier"))
-                .collect()
-        })
-    }
-    #[cfg(target_arch = "wasm32")]
-    work.into_iter().map(|w| w()).collect()
-}
-
-/// Makes the skier, with pieces from the closet where it has them.
-pub fn build(
-    look: &Look,
-    skis: SkiPreset,
-    detail: Detail,
-    on_plinth: bool,
-    closet: &mut Closet,
-) -> SkinMesh {
-    let look = look.sanitized().drawn();
-    let ski = SkiShape::preset(skis);
-    let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-    let form = Form::of(&look);
-    let coat = OnceLock::new();
-    let whole = Wearer {
-        form: &form,
-        detail,
-        skeleton: &skeleton,
-        ski: &ski,
-        coat: &coat,
-        styles: look.parts.map(|choice| choice.style),
-        needs: &[],
-    };
-    let mut keys = vec![];
-    let mut work = vec![];
-    for (piece, &(needs, make)) in KINDS.iter().flat_map(|k| k.pieces).enumerate() {
-        let of = |part: Part| {
-            if needs.contains(&part) {
-                whole.styles[part as usize]
-            } else {
-                0
-            }
-        };
-        let key = Key {
-            piece,
-            detail,
-            body: look.body,
-            face: if needs.contains(&Part::Face) {
-                look.features()
-            } else {
-                0
-            },
-            styles: Part::ALL.map(of),
-            skis: if needs.contains(&Part::Skis) {
-                skis
-            } else {
-                SkiPreset::default()
-            },
-        };
-        keys.push(key);
-        if !closet.0.iter().any(|(k, _)| *k == key) {
-            let wearer = Wearer { needs, ..whole };
-            work.push(move || (key, make(&wearer).written()));
-        }
-    }
-    closet.0.extend(together(work));
-    let mut mesh = SkinMesh::default();
-    for key in keys {
-        let at = closet.0.iter().position(|(k, _)| *k == key);
-        let held = closet.0.remove(at.expect("made just now"));
-        mesh.add(&held.1);
-        closet.0.push(held);
-    }
-    let old = closet.0.len().saturating_sub(ROOM);
-    closet.0.drain(..old);
-    if on_plinth {
-        mesh.add(&plinth::make(detail));
-    }
-    mesh
-}
-
 /// Colours and stuff of every slot, as the shader reads it.
 pub type Table = [Material; SLOTS];
 
 pub fn table(look: &Look, skis: SkiPreset) -> Table {
     let look = look.sanitized().drawn();
-    let form = Form::of(&look);
+    let form = Form::of(look.body, look.features());
     let mut table = [Material::default(); SLOTS];
     let paint = KINDS.iter().flat_map(|k| (k.paint)(&look, &form));
     for (slot, material) in paint.chain([plinth::paint()]) {

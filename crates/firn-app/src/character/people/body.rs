@@ -12,7 +12,7 @@
 
 use super::field::{bump, curve, mix, step};
 use super::traits::Traits;
-use crate::character::look::{Body, Look};
+use crate::character::look::Body;
 use crate::character::skeleton::{Bone, Skeleton};
 use glam::Vec3;
 
@@ -150,9 +150,9 @@ impl Form {
         }
     }
 
-    pub fn of(look: &Look) -> Self {
-        let mut form = Self::new(look.body);
-        form.face = Traits::new(look.features(), form.woman, form.girth);
+    pub fn of(body: Body, face: usize) -> Self {
+        let mut form = Self::new(body);
+        form.face = Traits::new(face, form.woman, form.girth);
         form
     }
 

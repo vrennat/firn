@@ -576,8 +576,13 @@ impl Piece {
         }
         for t in &self.tris {
             let [a, b, c] = t.map(|i| &self.corners[i as usize]);
+            let face = (b.p - a.p).cross(c.p - a.p);
+            if face.length_squared() == 0. {
+                // Where cloth was cut two corners can end in one place.
+                continue;
+            }
             // Pieces made by hand need not think of the way round.
-            let front = (b.p - a.p).cross(c.p - a.p).dot(a.n + b.n + c.n) >= 0.;
+            let front = face.dot(a.n + b.n + c.n) >= 0.;
             let [i, j, k] = *t;
             mesh.indices
                 .extend(if front { [i, j, k] } else { [i, k, j] });
