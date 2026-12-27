@@ -57,10 +57,6 @@ pub enum Weave {
     Smooth,
     /// Woven shell cloth.
     Shell,
-    /// Thin shiny cloth over down. Its puckers are for flat cloth: on a puffer that
-    /// swells they look like fur.
-    #[expect(dead_code, reason = "the shader still counts it")]
-    Nylon,
     /// Ribs along the piece.
     Knit,
     /// Soft pile.
@@ -103,7 +99,6 @@ impl Material {
         let (gloss, folds, sheen, seam) = match weave {
             Weave::Smooth => (0.38, 0., 0., 0.0012),
             Weave::Shell => (0.09, 0.0075, 0.06, 0.0016),
-            Weave::Nylon => (0.12, 0.0065, 0.07, 0.0018),
             Weave::Knit => (0.02, 0.0035, 0.24, 0.),
             Weave::Fleece => (0.012, 0.005, 0.30, 0.0016),
             Weave::Leather => (0.16, 0.0045, 0.06, 0.0015),

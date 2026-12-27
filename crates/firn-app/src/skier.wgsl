@@ -32,14 +32,13 @@ struct Skier {
 @group(2) @binding(0) var<uniform> skier: Skier;
 
 const SHELL = 1u;
-const NYLON = 2u;
-const KNIT = 3u;
-const FLEECE = 4u;
-const LEATHER = 5u;
-const SKIN = 6u;
-const HAIR = 7u;
-const MIRROR = 8u;
-const EYE = 9u;
+const KNIT = 2u;
+const FLEECE = 3u;
+const LEATHER = 4u;
+const SKIN = 5u;
+const HAIR = 6u;
+const MIRROR = 7u;
+const EYE = 8u;
 
 // Centroid keeps every value inside its triangle. Outside, on a thin edge, one
 // wild gloss is enough for a pixel that blooms into a white ball.
@@ -403,17 +402,9 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
         h += m.folds * (saturate(edge.w) * .72 + squeeze * .9) * (a * a * .72 + .38 * b);
     }
     let seam = abs(edge.z);
-    if weave == NYLON || weave == SHELL {
-        // Stitching pulls the cloth in and puckers it; deeper on quilted down baffles.
-        let near = exp(-seam * select(120., 62., weave == NYLON));
-        let pucker = noise(vec2f(at.x * 88., at.y * 88.));
-        h += near * (select(.0008, .0016, weave == NYLON) * pucker - select(.0014, .0024, weave == NYLON));
-        if weave == NYLON {
-            // Small ripstop wrinkles across down baffles break up shoulder highlights.
-            let wq = vec2f(at.x * 24., at.y * 52.) + noise(at * 8.5) * 1.7;
-            let crinkle = 1. - abs(2. * noise(wq) - 1.);
-            h += .0020 * (.38 + .62 * saturate(edge.w)) * (crinkle - .5) * macro_w;
-        }
+    if weave == SHELL {
+        // Stitching pulls the cloth in and puckers it.
+        h += exp(-seam * 120.) * (.0008 * noise(vec2f(at.x * 88., at.y * 88.)) - .0014);
     }
     if macro_w > 0. {
         if weave == KNIT {
@@ -554,7 +545,7 @@ struct Shade {
         // sides apart, and have the row on one of them.
         let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.) * real.z;
         dye *= 1. - .62 * join;
-        if weave == SHELL || weave == NYLON || weave == LEATHER {
+        if weave == SHELL || weave == LEATHER {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
             let row = step(0., t.edge.z) * real.z;
             let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
@@ -582,7 +573,7 @@ struct Shade {
     // gathers inside actual cloth fold hollows and seams, and dusts lower hems,
     // staying thin and translucent at the rim and sparse on vertical cloth.
     let lowHem = smoothstep(.30, .10, t.bind.y);
-    let cloth = weave == SHELL || weave == NYLON || weave == KNIT || weave == FLEECE;
+    let cloth = weave == SHELL || weave == KNIT || weave == FLEECE;
     // A fall packs it on from all sides, and most of all into cloth.
     let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * skier.state.z;
     let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), packed);
@@ -688,8 +679,6 @@ struct Shade {
         wrap = .34;
     } else if weave == KNIT {
         wrap = .26;
-    } else if weave == NYLON {
-        wrap = .16;
     }
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .55);
     var c = dye * (fill + key + lampLight);
@@ -699,8 +688,7 @@ struct Shade {
         c += flesh * dye * vec3f(.34, .08, .03) * frame.direct.rgb * mix(.35, 1., lit) * saturate(.55 - abs(ndl - .05));
     }
     // Roughness-attenuated Fresnel prevents bright white grazing hotspots on
-    // cloth and matte gear in low sun; nylon ripstop gets a broad, weak satin
-    // highlight broken up by baffles and micro-wrinkles, never cubemap glare.
+    // cloth and matte gear in low sun.
     let metal = m.metal;
     let tight = exp2(2. + 8.5 * gloss);
     let tint = mix(vec3f(.038), dye, metal);
@@ -708,9 +696,6 @@ struct Shade {
     let fresnel = tint + (max_f - tint) * pow(1. - saturate(dot(half, v)), 5.);
     let norm = mix(.052, .105, gloss);
     var spark = pow(ndh, tight) * (tight + 2.) * norm * saturate(ndl) * lit * mix(.65, 1., hollow);
-    if weave == NYLON {
-        spark = (pow(ndh, 5.5) * .62 + pow(ndh, 18.) * .18) * saturate(ndl) * lit * mix(.50, 1., hollow);
-    }
     if metal > .25 {
         let flow = normalize(dx * ay.x - dy * ax.x + n * 1e-12);
         let along = normalize(flow - n * dot(flow, n) + n * 1e-9);
