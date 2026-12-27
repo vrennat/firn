@@ -176,6 +176,9 @@ mod native {
         Other,
     ];
 
+    /// A stream that played for this long was a good one.
+    const LIVED: Duration = Duration::from_secs(1);
+
     pub(super) struct Notice {
         owner: thread::Thread,
         pending: AtomicU32,
@@ -198,12 +201,11 @@ mod native {
                 if pending & (1 << i) == 0 {
                     continue;
                 }
-                // DefaultOutput follows a new route itself. Reopening on
-                // DeviceChanged or Xrun cuts off the surviving mix.
-                let lost = matches!(
-                    kind,
-                    DeviceNotAvailable | StreamInvalidated | HostUnavailable
-                );
+                // CoreAudio follows a new route by itself, and an overrun or a
+                // refused priority leaves the mix playing. Whatever else a
+                // backend reports may have ended its thread for good, as WASAPI
+                // does after any error, so only a new stream is sure to sound.
+                let lost = !matches!(kind, DeviceChanged | Xrun | RealtimeDenied);
                 let action = if lost { "reopen" } else { "keep" };
                 crate::logbook::error(&format!("audio_stream kind={kind:?} action={action}"));
                 broken |= lost;
@@ -231,6 +233,7 @@ mod native {
             let stop = Arc::new(AtomicBool::new(false));
             let done = stop.clone();
             let run = move || {
+                // Attempts in a row that came to nothing.
                 let mut failures = 0u32;
                 while !done.load(Ordering::Acquire) {
                     let notice = Arc::new(Notice {
@@ -241,24 +244,31 @@ mod native {
                     match open(notice.clone()) {
                         Ok(stream) => {
                             crate::logbook::audio_open(start.elapsed(), failures);
-                            failures = 0;
+                            let opened = Instant::now();
                             while !done.load(Ordering::Acquire) && !notice.broken() {
                                 thread::park();
                             }
                             // Exactly one consumer of the mix and events at a time.
                             drop(stream);
+                            // A device that opens and dies at once is no better
+                            // than one that does not open.
+                            if opened.elapsed() >= LIVED {
+                                failures = 0;
+                                continue;
+                            }
                         }
                         Err(reason) => {
                             if failures == 0 {
                                 crate::logbook::error("audio_open");
                                 log::warn!("audio output unavailable ({reason})");
                             }
-                            if done.load(Ordering::Acquire) {
-                                break;
-                            }
-                            thread::park_timeout(Duration::from_millis(100 << failures.min(5)));
-                            failures = failures.saturating_add(1);
                         }
+                    }
+                    let until = Instant::now() + Duration::from_millis(100 << failures.min(5));
+                    failures = failures.saturating_add(1);
+                    // A late notice of the stream before must not cut the pause short.
+                    while !done.load(Ordering::Acquire) && Instant::now() < until {
+                        thread::park_timeout(until.saturating_duration_since(Instant::now()));
                     }
                 }
             };
@@ -273,6 +283,44 @@ mod native {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_stream_that_dies_at_once_is_not_opened_again_without_a_pause() {
+        use std::sync::mpsc;
+        let (tx, rx) = mpsc::channel();
+        // Not among the kinds that say the device is gone. The stream is, all the same.
+        let _output = Output::start(move |notice| {
+            notice.send(BackendError);
+            tx.send(notice).map_err(|e| e.to_string())
+        });
+        let start = Instant::now();
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // At once, then after 100, 200 and 400 ms.
+        let [.., last] = [(); 4].map(|()| next());
+        assert!(start.elapsed() >= Duration::from_millis(700));
+        // A notice of an old stream does not hurry the next one.
+        last.send(Xrun);
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    }
+
+    #[test]
+    fn a_stream_that_played_for_a_while_is_replaced_at_once() {
+        use std::sync::mpsc;
+        let (tx, rx) = mpsc::channel();
+        let mut count = 0;
+        let _output = Output::start(move |notice| {
+            count += 1;
+            if count < 4 {
+                return Err("offline".into());
+            }
+            tx.send(notice).map_err(|e| e.to_string())
+        });
+        let good = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread::sleep(LIVED + Duration::from_millis(100));
+        good.send(DeviceNotAvailable);
+        // Were the three failures still counted, this would take 800 ms.
+        assert!(rx.recv_timeout(Duration::from_millis(600)).is_ok());
     }
 
     #[test]
