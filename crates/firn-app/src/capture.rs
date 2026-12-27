@@ -14,6 +14,7 @@ mod robot;
 mod skier;
 mod spray;
 mod trails;
+mod trees;
 mod tricks;
 mod walls;
 use crate::{
@@ -141,6 +142,10 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "trails" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
         return trails::run(out, &gpu, &texture, renderer);
+    }
+    if name == "trees" {
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        return trees::run(out, &gpu, &texture, renderer);
     }
     if name == "trick" {
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;

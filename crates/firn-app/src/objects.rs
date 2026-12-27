@@ -104,6 +104,10 @@ pub struct Objects {
     batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
     pipes: [RenderPipeline; 3],
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) tree_lod: Option<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) single_tree: Option<firn_sim::terrain::Obstacle>,
 }
 pub type Instance = [Vec4; 3];
 
@@ -152,6 +156,7 @@ impl Objects {
             address_mode_v: AddressMode::ClampToEdge,
             min_filter: FilterMode::Linear,
             mag_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Nearest,
             ..Default::default()
         });
         let brush_buf = buffer(
@@ -259,6 +264,10 @@ impl Objects {
             batches_scratch: Default::default(),
             data_scratch: Vec::new(),
             pipes,
+            #[cfg(not(target_arch = "wasm32"))]
+            tree_lod: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            single_tree: None,
         }
     }
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
@@ -307,6 +316,10 @@ impl Objects {
             part.clear();
         }
         let batches = &mut self.batches_scratch;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (forced_lod, single_mode) = (self.tree_lod, self.single_tree.is_some());
+        #[cfg(target_arch = "wasm32")]
+        let (forced_lod, single_mode): (Option<usize>, bool) = (None, false);
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
             if !o.is_whole() {
                 return;
@@ -325,7 +338,7 @@ impl Objects {
             if dist > 245. && planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r) {
                 return;
             }
-            let near = if tree {
+            let near = if tree && !single_mode {
                 let arm = (rider - eye).as_vec3();
                 clear_of(p, arm, scale * models::RADII[shape] + 0.95, 0.68)
             } else {
@@ -335,57 +348,91 @@ impl Objects {
             // the terrain spacing exceeds their diameter, let the cliff
             // shader take over before their bases detach from the ground.
             let fade = if tree {
-                near * ((850. - dist) / 100.).clamp(0., 1.)
+                if single_mode {
+                    1.
+                } else {
+                    near * ((850. - dist) / 100.).clamp(0., 1.)
+                }
             } else {
                 ((scale.mul_add(90., 84.).min(245.) - dist) / 52.).clamp(0., 1.)
             } * seen;
             let map = first_map(sun, c, r);
-            let mut low = 0.;
-            for (k, edge) in [22., 49., 95., 1200.].into_iter().enumerate() {
-                let high = fade * ((edge * 1.08 - dist) / (edge * 0.16)).clamp(0., 1.);
-                if high > low {
+            if let (true, Some(k)) = (tree, forced_lod) {
+                let k = k.min(3);
+                if fade > 0. {
                     let yaw = (o.variant % 8192) as f32 * 2.4;
-                    let (a, layer) = if k == 3 && tree {
-                        let to_cam = (-p).normalize_or(glam::Vec3::Y);
-                        let (sy, cy) = yaw.sin_cos();
-                        // Rotate camera direction into tree-local frame by -yaw (transpose of rot) for 8x8 octahedral lookup.
-                        let local_dir = glam::Vec3::new(
-                            cy * to_cam.x + sy * to_cam.z,
-                            to_cam.y.max(0.0),
-                            -sy * to_cam.x + cy * to_cam.z,
-                        );
-                        (yaw, crate::impostors::oct_layer(shape, local_dir))
-                    } else {
-                        (yaw, -1.)
-                    };
+                    let layer = if k == 3 { shape as f32 } else { -1. };
                     let [lower, upper] = canopy.crown(o, time, layer >= 0.);
                     batches[shape * 4 + k][map].push([
                         p.extend(scale),
-                        Vec4::new(a.cos(), a.sin(), low, high),
+                        Vec4::new(yaw.cos(), yaw.sin(), 0., fade),
                         Vec4::new(layer, f32::from(tree), lower, upper),
                     ]);
                 }
-                low = high;
+                return;
+            }
+            let spans = prop_lod_spans(tree, dist, scale, fade);
+            for (k, (low, high)) in spans.into_iter().enumerate() {
+                if high > low {
+                    let yaw = (o.variant % 8192) as f32 * 2.4;
+                    // For impostors, `atlas.x` passes the tree shape (0..2); the vertex shader
+                    // blends the 3 nearest octahedral views and faces the sun in shadow passes.
+                    let layer = if k == 3 && tree { shape as f32 } else { -1. };
+                    let [lower, upper] = canopy.crown(o, time, layer >= 0.);
+                    batches[shape * 4 + k][map].push([
+                        p.extend(scale),
+                        Vec4::new(yaw.cos(), yaw.sin(), low, high),
+                        Vec4::new(layer, f32::from(tree), lower, upper),
+                    ]);
+                }
             }
         };
-        hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
-        let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
-        if self.fringe_cell != Some(cell) {
-            self.fringe_cell = Some(cell);
-            self.fringe.clear();
-            crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(one) = self.single_tree {
+            if one.height > 0. {
+                add(&one, 1.);
+            }
+        } else {
+            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+            if self.fringe_cell != Some(cell) {
+                self.fringe_cell = Some(cell);
+                self.fringe.clear();
+                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+            }
+            self.fringe.iter().for_each(|o| add(o, 1.));
+            self.scenery.saplings(eye, &mut |t, seen| {
+                let sapling = firn_sim::terrain::Obstacle {
+                    kind: ObstacleKind::Tree,
+                    position: t.position - DVec3::Y * 0.06 * t.size,
+                    radius: 0.,
+                    height: t.size,
+                    variant: t.variant,
+                };
+                add(&sapling, seen);
+            });
         }
-        self.fringe.iter().for_each(|o| add(o, 1.));
-        self.scenery.saplings(eye, &mut |t, seen| {
-            let sapling = firn_sim::terrain::Obstacle {
-                kind: ObstacleKind::Tree,
-                position: t.position - DVec3::Y * 0.06 * t.size,
-                radius: 0.,
-                height: t.size,
-                variant: t.variant,
-            };
-            add(&sapling, seen);
-        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            hill.forest(eye.x, eye.z, 850., &mut |o| add(o, 1.));
+            let cell = (glam::DVec2::new(eye.x, eye.z) / 64.).floor().as_ivec2();
+            if self.fringe_cell != Some(cell) {
+                self.fringe_cell = Some(cell);
+                self.fringe.clear();
+                crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
+            }
+            self.fringe.iter().for_each(|o| add(o, 1.));
+            self.scenery.saplings(eye, &mut |t, seen| {
+                let sapling = firn_sim::terrain::Obstacle {
+                    kind: ObstacleKind::Tree,
+                    position: t.position - DVec3::Y * 0.06 * t.size,
+                    radius: 0.,
+                    height: t.size,
+                    variant: t.variant,
+                };
+                add(&sapling, seen);
+            });
+        }
         self.branches.step(skier_hip, skier_vel, time);
         let bent = self.branches.uniform(eye);
         g.queue
@@ -469,6 +516,34 @@ impl Objects {
     }
 }
 
+/// Disjoint MSAA coverage spans `[low, high]` for each of the four LODs.
+/// Tree transitions scale with tree height (14 m reference, capped at 16 m) and span
+/// 10–28 m (~0.35–0.9 s at 30 m/s) so large crowns stay crisp and small saplings switch early.
+fn prop_lod_spans(tree: bool, dist: f32, scale: f32, fade: f32) -> [(f32, f32); 4] {
+    let bands: [(f32, f32); 4] = if tree {
+        [(17., 23.), (41., 51.), (76., 96.), (1150., 1250.)]
+    } else {
+        [
+            (22. * 0.92, 22. * 1.08),
+            (49. * 0.92, 49. * 1.08),
+            (95. * 0.92, 95. * 1.08),
+            (1150., 1250.),
+        ]
+    };
+    let eff_dist = if tree {
+        dist * (14. / scale.clamp(4., 16.))
+    } else {
+        dist
+    };
+    let mut low = 0.;
+    bands.map(|(start, end)| {
+        let high = fade * ((end - eff_dist) / (end - start)).clamp(0., 1.);
+        let span = (low, high);
+        low = high;
+        span
+    })
+}
+
 /// How much is seen of a plant at `p`: nothing if it stands within `room` of the
 /// line from the camera to the rider, `arm`, and all of it `soft` metres farther
 /// off. What stands beside or in front of the rider hides nobody, and they have to
@@ -515,5 +590,30 @@ mod tests {
                     > 0.99
             );
         }
+    }
+
+    #[test]
+    fn tree_lod_bands_scale_with_height_and_tile_without_gaps() {
+        for height in [2.5f32, 8.0, 14.0, 20.0] {
+            let max_full = (1150.0 * height.clamp(4.0, 16.0) / 14.0).floor() as i32;
+            for d in (2..=max_full).step_by(3) {
+                let spans = prop_lod_spans(true, d as f32, height, 1.0);
+                let active: Vec<_> = spans.into_iter().filter(|(lo, hi)| hi > lo).collect();
+                assert!(
+                    (1..=2).contains(&active.len()),
+                    "h={height} d={d}: {active:?}"
+                );
+                assert_eq!(active[0].0, 0.0);
+                assert!((active.last().unwrap().1 - 1.0).abs() < 1e-6);
+                for w in active.windows(2) {
+                    assert!((w[0].1 - w[1].0).abs() < 1e-6);
+                }
+            }
+        }
+        // A 4 m sapling is already an impostor where a 14 m spruce is still on LOD 1.
+        let sapling = prop_lod_spans(true, 35.0, 4.0, 1.0);
+        let mature = prop_lod_spans(true, 35.0, 14.0, 1.0);
+        assert!(sapling[3].1 - sapling[3].0 > 0.99);
+        assert!(mature[1].1 - mature[1].0 > 0.99);
     }
 }

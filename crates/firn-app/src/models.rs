@@ -63,7 +63,7 @@ fn ring(m: &mut PropMesh, seed: u64, n: usize, low: [f32; 2], high: [f32; 2], co
         }
     }
 }
-// Closed branch sections with smooth radial normals, baked interior-to-tip AO,
+// Closed 6-sided branch sections with smooth radial normals, baked interior-to-tip AO,
 // and cantilever flex weights so branches bend organically when brushed by the skier.
 fn bough(
     m: &mut PropMesh,
@@ -76,15 +76,13 @@ fn bough(
     bare: bool,
 ) {
     let side = Vec3::Y.cross(dir);
-    let profile: [(f32, f32); 8] = [
+    let profile: [(f32, f32); 6] = [
         (-1., 0.),
-        (-0.68, 0.62),
-        (0., 1.),
-        (0.68, 0.62),
+        (-0.58, 0.76),
+        (0.58, 0.76),
         (1., 0.),
-        (0.65, -0.62),
-        (0., -1.1),
-        (-0.65, -0.62),
+        (0.58, -0.78),
+        (-0.58, -0.78),
     ];
     let row = |t: f32, scale: f32| {
         let center = r * dir * t + Vec3::Y * (y + r * (0.24 - 0.15 * t - 0.29 * t * t));
@@ -98,15 +96,15 @@ fn bough(
         (pts, nors, ao, flex)
     };
     let mut prev = row(-0.09, 0.);
-    for (t, k) in [(0.42, 1.), (0.8, 0.62), (0.91, 0.51), (1., 0.)] {
+    for (t, k) in [(0.42, 1.), (0.82, 0.60), (1., 0.)] {
         let curr = row(t, k);
-        for j in 0..8 {
-            let i = (j + 1) % 8;
-            let snowy = j < 4 && !bare && (t < 0.9 || j == 1 || j == 2);
+        for j in 0..6 {
+            let i = (j + 1) % 6;
+            let snowy = j < 3 && !bare && (t < 0.9 || j == 1);
             let color = if snowy { ice } else { pine };
             let mat = if snowy { PropMat::Snow } else { PropMat::Bark };
-            let u0 = j as f32 / 8.0;
-            let u1 = (j + 1) as f32 / 8.0;
+            let u0 = j as f32 / 6.0;
+            let u1 = (j + 1) as f32 / 6.0;
             if t != 0.42 {
                 tri_ext(
                     m,
@@ -225,6 +223,168 @@ fn foliage_card(
     );
 }
 
+/// Simplified 1-segment foliage card (2 tris) for coarse LOD 2, matching the crossed roll
+/// and full crown width of the 2-segment card without thinning out between whorls.
+#[allow(clippy::too_many_arguments)]
+fn foliage_card_simple(
+    m: &mut PropMesh,
+    root: Vec3,
+    dir: Vec3,
+    side: Vec3,
+    length: f32,
+    half_width: f32,
+    droop: f32,
+    roll: f32,
+    color: [f32; 4],
+    card_layer: f32,
+    base_ao: f32,
+    base_flex: f32,
+) {
+    let up = side.cross(dir).normalize_or(Vec3::Y);
+    let (sr, cr) = roll.sin_cos();
+    let s_vec = (side * cr + up * sr).normalize_or(side);
+    let n_base = s_vec.cross(dir).normalize_or(Vec3::Y);
+    let n_t = (n_base + dir * 0.35 - Vec3::Y * 0.15).normalize_or(Vec3::Y);
+    let tip = root + dir * length - Vec3::Y * droop;
+    let r_l = root - s_vec * (half_width * 0.88);
+    let r_r = root + s_vec * (half_width * 0.88);
+    let t_l = tip - s_vec * (half_width * 0.78) - Vec3::Y * (half_width * 0.10);
+    let t_r = tip + s_vec * (half_width * 0.78) - Vec3::Y * (half_width * 0.10);
+    tri_ext(
+        m,
+        [r_l, r_r, t_r],
+        [n_base, n_base, n_t],
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+        color,
+        [base_ao, base_ao, 1.0],
+        [base_flex, base_flex, 1.0],
+        PropMat::Foliage,
+        card_layer,
+    );
+    tri_ext(
+        m,
+        [r_l, t_r, t_l],
+        [n_base, n_t, n_t],
+        [[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        color,
+        [base_ao, 1.0, 1.0],
+        [base_flex, 1.0, 1.0],
+        PropMat::Foliage,
+        card_layer,
+    );
+}
+
+/// Peaked 3D snow-pillow bough cap matching LOD 0's `bough()` ridge height and normals at a
+/// fraction of the triangle count (4 tris peaked roof for LOD 1, 2 tris raised cap for LOD 2).
+/// Keeps snow cover and silhouette consistent across LODs 0, 1, and 2 while staying cheap in shadows.
+#[allow(clippy::too_many_arguments)]
+fn bough_cap(
+    m: &mut PropMesh,
+    dir: Vec3,
+    y: f32,
+    r: f32,
+    width: f32,
+    ice: [f32; 4],
+    pine: [f32; 4],
+    bare: bool,
+    peaked: bool,
+) {
+    let side = Vec3::Y.cross(dir);
+    let h = r * 0.117 + 0.005;
+    let p_root = Vec3::Y * (y + r * 0.25) - dir * (r * 0.05);
+    let mid_c = dir * (r * 0.42) + Vec3::Y * (y + r * 0.126);
+    let p_top = mid_c + Vec3::Y * h;
+    let p_left = mid_c - side * width;
+    let p_right = mid_c + side * width;
+    let p_tip = dir * (r * 0.96) + Vec3::Y * (y - r * 0.17);
+    let n_root = Vec3::Y;
+    let n_top = (Vec3::Y + dir * 0.12).normalize();
+    let n_left = (-side * 0.78 + Vec3::Y * 0.62 + dir * 0.08).normalize();
+    let n_right = (side * 0.78 + Vec3::Y * 0.62 + dir * 0.08).normalize();
+    let n_tip = (dir * 0.40 + Vec3::Y * 0.90).normalize();
+    let ao_root = 0.46;
+    let ao_mid = 0.68;
+    let ao_tip = 1.0;
+    let f_root = 0.12;
+    let f_mid = 0.30;
+    let f_tip = 1.0;
+
+    let top_col = if bare { pine } else { ice };
+    let top_mat = if bare { PropMat::Bark } else { PropMat::Snow };
+    if peaked {
+        tri_ext(
+            m,
+            [p_root, p_top, p_left],
+            [n_root, n_top, n_left],
+            [[0.5, 0.0], [0.5, 0.42], [0.0, 0.42]],
+            top_col,
+            [ao_root, ao_mid, ao_mid],
+            [f_root, f_mid, f_mid],
+            top_mat,
+            0.0,
+        );
+        tri_ext(
+            m,
+            [p_root, p_right, p_top],
+            [n_root, n_right, n_top],
+            [[0.5, 0.0], [1.0, 0.42], [0.5, 0.42]],
+            top_col,
+            [ao_root, ao_mid, ao_mid],
+            [f_root, f_mid, f_mid],
+            top_mat,
+            0.0,
+        );
+        tri_ext(
+            m,
+            [p_top, p_tip, p_left],
+            [n_top, n_tip, n_left],
+            [[0.5, 0.42], [0.5, 1.0], [0.0, 0.42]],
+            top_col,
+            [ao_mid, ao_tip, ao_mid],
+            [f_mid, f_tip, f_mid],
+            top_mat,
+            0.0,
+        );
+        tri_ext(
+            m,
+            [p_top, p_right, p_tip],
+            [n_top, n_right, n_tip],
+            [[0.5, 0.42], [1.0, 0.42], [0.5, 1.0]],
+            top_col,
+            [ao_mid, ao_mid, ao_tip],
+            [f_mid, f_mid, f_tip],
+            top_mat,
+            0.0,
+        );
+    } else if !bare {
+        // 2-tri raised snow pillow sitting at ridge height above the foliage card.
+        let p_l = p_left + Vec3::Y * (h * 0.65);
+        let p_r = p_right + Vec3::Y * (h * 0.65);
+        tri_ext(
+            m,
+            [p_root, p_tip, p_l],
+            [n_root, n_tip, n_left],
+            [[0.5, 0.0], [0.5, 1.0], [0.0, 0.42]],
+            top_col,
+            [ao_root, ao_tip, ao_mid],
+            [f_root, f_tip, f_mid],
+            top_mat,
+            0.0,
+        );
+        tri_ext(
+            m,
+            [p_root, p_r, p_tip],
+            [n_root, n_right, n_tip],
+            [[0.5, 0.0], [1.0, 0.42], [0.5, 1.0]],
+            top_col,
+            [ao_root, ao_mid, ao_tip],
+            [f_root, f_mid, f_tip],
+            top_mat,
+            0.0,
+        );
+    }
+}
+
 /// Smooth tapered bark trunk with root flare and cylindrical UVs.
 fn smooth_trunk(m: &mut PropMesh, seed: u64, sides: usize) {
     let bark = [0.16, 0.078, 0.052, 0.05];
@@ -308,7 +468,7 @@ pub fn branches(tree: &Obstacle, y: f64) -> f64 {
 }
 pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let mut m = PropMesh::default();
-    let n = [10, 7, 5, 4][lod];
+    let n = [8, 6, 4, 4][lod];
     let seed = shape as u64 * 13;
     let ice = [0.84, 0.94, 1., 1.];
     if shape >= 3 {
@@ -354,8 +514,9 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
             [0.011, 0.057, 0.064, 0.0],
         ][shape];
         if lod == 3 {
-            // 8x8 octahedral impostor billboard: quad in local [-1, 1]^2; vertex shader
-            // expands it into the camera-facing octahedral frame around (0, 0.48, 0).
+            // 8x8 octahedral impostor billboard: tight 4-vertex quad in local [-1, 1]^2
+            // (vertex shader expands by tight conifer HALF_W/H, cutting fragment area >50%
+            // with only 2 triangles per tree in all passes).
             let a = Vec3::new(-1.0, -1.0, 0.0);
             let b = Vec3::new(1.0, -1.0, 0.0);
             let c = Vec3::new(-1.0, 1.0, 0.0);
@@ -383,7 +544,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                 0.0,
             );
         } else {
-            smooth_trunk(&mut m, seed, if lod == 0 { 8 } else { 6 });
+            smooth_trunk(&mut m, seed, [8, 6, 4][lod]);
             // Use exactly the same whorls and broken twigs at each LOD.
             // Simplify the cross section, never the outline of the crown.
             let layers = [17, 15, 19][shape];
@@ -462,79 +623,56 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                             0.25,
                         );
                     } else if lod == 1 {
-                        // Mid LOD: snow pillow rib + crossed alpha-tested foliage cards.
-                        let root = Vec3::Y * (y + 0.24 * r) + dir * (r * 0.08);
-                        foliage_card(
+                        // Mid LOD: 4-tri peaked 3D snow-pillow bough matching LOD 0's exact
+                        // ridge height + two crossed 1-segment foliage cards (cheaper than baseline).
+                        bough_cap(&mut m, dir, y, r, w, ice, bough_pine, bare, true);
+                        let root = Vec3::Y * (y + r * 0.14) + dir * (r * 0.16);
+                        foliage_card_simple(
                             &mut m,
                             root,
                             dir,
                             side,
-                            r * 1.12,
-                            w * 1.55,
-                            r * 0.28,
-                            0.24,
+                            r * 1.06,
+                            w * 1.48,
+                            r * 0.24,
+                            0.44,
                             bough_pine,
                             card_layer,
                             base_ao,
-                            0.20,
+                            0.22,
                         );
-                        foliage_card(
+                        foliage_card_simple(
                             &mut m,
-                            root - Vec3::Y * (r * 0.05),
+                            root - Vec3::Y * (r * 0.04),
                             dir,
                             side,
-                            r * 1.05,
-                            w * 1.40,
-                            r * 0.34,
-                            -0.30,
+                            r * 1.02,
+                            w * 1.38,
+                            r * 0.32,
+                            -0.48,
                             bough_pine,
                             card_layer,
                             base_ao * 0.92,
-                            0.24,
+                            0.25,
                         );
-                        if !bare {
-                            let mid = Vec3::Y * (y + 0.05 * r) + dir * (r * 0.50);
-                            let tip = Vec3::Y * (y - 0.18 * r) + dir * (r * 0.92);
-                            let cap_n = Vec3::new(dir.x * 0.25, 0.95, dir.z * 0.25).normalize();
-                            tri_ext(
-                                &mut m,
-                                [root, mid + side * w, tip],
-                                [cap_n; 3],
-                                [[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]],
-                                ice,
-                                [base_ao, 0.9, 1.0],
-                                [0.12, 0.55, 1.0],
-                                PropMat::Snow,
-                                0.0,
-                            );
-                            tri_ext(
-                                &mut m,
-                                [root, tip, mid - side * w],
-                                [cap_n; 3],
-                                [[0.0, 0.0], [0.5, 1.0], [0.0, 0.5]],
-                                ice,
-                                [base_ao, 1.0, 0.9],
-                                [0.12, 1.0, 0.55],
-                                PropMat::Snow,
-                                0.0,
-                            );
-                        }
                     } else {
-                        // Coarse 3D LOD (lod == 2): single arching foliage card + snow wedge.
-                        let root = Vec3::Y * (y + 0.22 * r) + dir * (r * 0.08);
-                        foliage_card(
+                        // Coarse 3D LOD (lod == 2): 2-tri raised snow pillow + one wider
+                        // alternating-roll 1-segment foliage card (half the foliage overdraw).
+                        bough_cap(&mut m, dir, y, r, w, ice, bough_pine, bare, false);
+                        let root = Vec3::Y * (y + r * 0.14) + dir * (r * 0.16);
+                        foliage_card_simple(
                             &mut m,
                             root,
                             dir,
                             side,
-                            r * 1.15,
-                            w * 1.60,
-                            r * 0.28,
-                            if j % 2 == 0 { 0.18 } else { -0.18 },
+                            r * 1.06,
+                            w * 1.66,
+                            r * 0.26,
+                            if (i + j) % 2 == 0 { 0.44 } else { -0.46 },
                             bough_pine,
                             card_layer,
                             base_ao,
-                            0.18,
+                            0.22,
                         );
                     }
                     crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);
