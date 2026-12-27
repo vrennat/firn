@@ -407,7 +407,8 @@ fn windward(p: vec2f, wind: vec2f) -> vec2f {
 // carved a hand to a stride wide, hollows the sun left, and grains. The kinds of
 // snow differ in how much they have of each. On steep ground the sheets hang on
 // the face and not over it, so nothing stretches.
-fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: vec3f) -> Fresh {
+// `slide` is how many pixels the ground goes while the shutter is open.
+fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: vec3f, slide: vec2f) -> Fresh {
     let blow = normalize(frame.look.yz + vec2f(.034, .094));
     let powder = a.x;
     let wind = a.z;
@@ -432,6 +433,10 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
         .20 * wet + .06 * crust,
         .13 + .05 * powder + .10 * crust + .13 * wet + .05 * wind - .08 * a.w,
     ) * vec4f(vec3f(smoothed), 1. - .65 * a.y) * seen;
+    // What the wind carved are lines a hand wide and a stride apart. At 18 m/s a skier who
+    // crosses them is one line on in every picture, and they seem to crawl over the snow. So
+    // they blur away from 5 m/s on: 2 cm while the shutter is open.
+    let carved = amount.y * (1. - smoothstep(.02, .08, abs(dot(slide, vec2f(qx.x, qy.x)))));
     // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
     face = max(face / (face.x + face.y + face.z) - .28, vec3f(0.));
@@ -453,8 +458,8 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
         }
         if amount.y > 0. {
             let s = sheet(CARVED, 10.3, at, ax, ay);
-            sum += s.xy * amount.y;
-            out.high += k * s.z * amount.y;
+            sum += s.xy * carved;
+            out.high += k * s.z * carved;
             out.patches += k * s.w * min(.5, 5. * amount.y);
         }
         if amount.z > .01 {
@@ -498,7 +503,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let old = frame.previous * clip;
     let viewport = frame.viewport.xy;
     let travel = (old.xy / max(.001, old.w) - clip.xy / clip.w) * viewport * vec2f(.5, -.5);
-    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * frame.groom.w;
+    let shutter = abs(dot(travel, vec2f(dpdx(lines), dpdy(lines)))) * min(frame.groom.w, .5);
     let ribFilter=1. - smoothstep(.65, 3.12, fwidth(lines) + shutter);
     // Filter out the metre-scale material classification before it
     // turns into isolated flecks. The archive still records long tracks.
@@ -510,7 +515,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let dy=dpdy(t.p);
     // A machine has cut the built walls. Wind and sun have hardly had time for them.
     let kept=select(t.a,vec4f(t.a.x,1.,t.a.zw),built);
-    let fresh=untouched(w,normalize(t.normal),kept,t.b,pixelFoot.thin,dx,dy);
+    let fresh=untouched(w,normalize(t.normal),kept,t.b,pixelFoot.thin,dx,dy,travel*frame.groom.w);
     var landscape=vec3f(0.);
     if far>0. {
         let n=normalize(normalize(t.normal)-fresh.tilt);
