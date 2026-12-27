@@ -412,14 +412,15 @@ fn stone(c: Crag) -> vec3f {
     return mix(vec3f(.040, .052, .070), vec3f(.265, .212, .170), warm) * clamp(.86 + .55 * c.high, .30, 1.35);
 }
 
-// How much rock a hill can show where it is this steep, 0 to 1: a few ledges from about
-// 45 degrees, and most of it from 55, where the skis meet rock (`BARE` in `maps.rs`). Near
-// and far have to agree, or crags would melt away as a skier comes up to them.
-fn steep(up: f32) -> f32 {return 1. - smoothstep(.50, .77, up);}
+// How much rock a hill shows where it is this steep, 0 to 1. It begins where the snow of the
+// simulation is nearly gone, at about 62 degrees, and all of it is bare from 66 (`BARE` in
+// `maps.rs`): what looks like rock has to be rock underfoot. Near and far have to agree, or
+// crags would melt away as a skier comes up to them.
+fn steep(up: f32) -> f32 {return 1. - smoothstep(.40, .48, up);}
 
 // What rock is left in view of a face that can show `rock` of it.
 fn bared(c: Crag, n: vec3f, rock: f32, blown: f32) -> f32 {
-    return smoothstep(.30, .62, rock + .25 * c.high) * (1. - held(c, n, blown));
+    return smoothstep(.30, .62, rock + .45 * c.high) * (1. - held(c, n, blown));
 }
 
 // How much snow holds on a face, 0 to 1: all of it where it is flat enough, and

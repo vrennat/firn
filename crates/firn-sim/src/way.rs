@@ -1,4 +1,4 @@
-//! Where to face after a restart.
+//! Where to stand and face after a restart or a fall.
 
 use glam::DVec3;
 
@@ -47,4 +47,21 @@ pub(crate) fn clear(terrain: &dyn Terrain, at: Spawn) -> Spawn {
         heading: best.1,
         ..at
     }
+}
+
+/// How deep the ground would reach into the skis of somebody who stands at `at` with
+/// the tips toward `way`, m. In a narrow gully they only fit along it.
+pub(crate) fn lodged(terrain: &dyn Terrain, at: DVec3, way: DVec3) -> f64 {
+    let n = terrain.surface(at.x, at.z).normal();
+    let along = (way - n * way.dot(n)).normalize_or(DVec3::Z);
+    let mut deep = 0.0;
+    for side in [-0.18, 0.18] {
+        let foot = at + n.cross(along) * side;
+        let foot = foot.with_y(terrain.height(foot.x, foot.z));
+        for s in [-0.8, -0.55, -0.3, 0.3, 0.55, 0.8] {
+            let p = foot + along * s;
+            deep = fmax(deep, (terrain.height(p.x, p.z) - p.y) * n.y);
+        }
+    }
+    deep
 }

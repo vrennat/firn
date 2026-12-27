@@ -307,6 +307,10 @@ impl Controller {
         let mut spin = DVec3::ZERO;
         let mut ankles = DVec3::ZERO;
         let mut sense = old;
+        // A foot on its way out to push off, or back, is where it should be. The balance
+        // goes by where it would stand otherwise.
+        let skate = &s.skate;
+        let [aside, moves] = skate.shifted(old.right, old.heading, old.normal);
         for i in 0..2 {
             let c = clamp(s.skis[i].report.load / 60.0, 0.0, 1.0);
             sense.contact[i] = if first {
@@ -317,11 +321,15 @@ impl Controller {
                 old.contact[i] + (c - old.contact[i]) * ease(dt, time)
             };
             let foot = &s.feet[i];
-            h += foot.pose.forward();
+            h += skate.unturned(i, foot.pose.forward(), old.normal);
             ankles += s.ankle(i) * 0.5;
             feet_v += foot.velocity_at(s.ankle(i)) * 0.5;
             spin += foot.spin * 0.5;
         }
+        let ankles = ankles - aside;
+        let feet_v = feet_v - moves;
+        let turns = 0.5 * (skate.steps[0].toe_rate - skate.steps[1].toe_rate);
+        let spin = spin - old.normal * turns;
         // The slope under the skier, and under each foot. Off a lip the boots are
         // out in the open while the tails still touch: that counts as flying, or
         // the skier would square up to the face below for a moment.
@@ -501,7 +509,7 @@ impl Controller {
     /// skier was on when the stick was let go. Without it nothing opposes a
     /// small error in the push: it bends the path, gravity then pulls harder
     /// across the skis, and holding against that bends it further.
-    fn keep_course(&mut self, f: &Sense, t: &SkierTuning, dt: f64) -> f64 {
+    fn keep_course(&mut self, f: &Sense, t: &SkierTuning, skates: bool, dt: f64) -> f64 {
         let path = f.travel;
         let speed = path.length();
         let across = path.cross(f.normal);
@@ -514,7 +522,12 @@ impl Controller {
         // that has not turned yet has its line from the start.
         let settled = smoothstep(0.3, 1.0, self.centred);
         if settled < 1.0 || self.course.length_squared() < 0.5 || speed < 1.5 {
-            self.course = path.normalize_or(f.heading);
+            // The first steps of a skater go to the sides more than ahead.
+            self.course = if skates && speed < 1.5 {
+                f.heading
+            } else {
+                path.normalize_or(f.heading)
+            };
         }
         let moving = smoothstep(1.5, 4.0, speed);
         let along = self.course - f.normal * self.course.dot(f.normal);
@@ -860,7 +873,7 @@ impl Controller {
             cap,
         );
         let line = clamp(
-            line + self.keep_course(&f, t, dt) * direction * (1.0 - flex),
+            line + self.keep_course(&f, t, s.skate.share > 0.0, dt) * direction * (1.0 - flex),
             -cap,
             cap,
         );
@@ -1502,6 +1515,7 @@ impl Controller {
             let foot = &s.feet[i];
             // The boot follows the leg to within the knee's sideways play.
             let line = atan2(legs[i].dot(right), legs[i].dot(n));
+            let inside = inside + s.skate.steps[i].roll;
             let to = clamp(
                 self.edge + if i == 0 { inside } else { -inside },
                 line - t.knee_angulation,
@@ -1519,9 +1533,11 @@ impl Controller {
             ) * f.contact[i];
             let roll = t.edge_servo[0] * (miss + self.brace[i]) - t.edge_servo[1] * roll_rate;
             let toe = asin(clamp(foot.pose.forward().dot(right), -1.0, 1.0));
+            let (toes_in, turns) = (toes_in - s.skate.steps[i].toe, s.skate.steps[i].toe_rate);
             let toe = toe - if i == 0 { toes_in } else { -toes_in };
             // Each ski is damped on its own so that they stay parallel.
             let apart = -foot.spin.dot(n) - f.yaw_rate;
+            let apart = apart + if i == 0 { turns } else { -turns };
             let yaw = steer - t.yaw_servo[1] * apart - 200.0 * toe;
             // The body's own turning is braced against the skis.
             let yaw = yaw + 0.5 * turn_body.dot(n);
@@ -1538,12 +1554,14 @@ impl Controller {
         let splay = atan2(
             ahead_of[1].cross(ahead_of[0]).dot(n),
             ahead_of[1].dot(ahead_of[0]),
-        ) + 2.0 * toes_in;
+        ) + 2.0 * toes_in
+            - (s.skate.steps[0].toe + s.skate.steps[1].toe);
         let [firm, damped, room, most] = t.parallel;
         let room = lerp(fmax(room, LOOSE), room, ground);
         let room = lerp(room, fmax(room, LOOSE), smoothstep(0.0, 0.1, fabs(toes_in)));
         let astray = splay - clamp(splay, -room, room);
-        let closing = (s.feet[0].spin - s.feet[1].spin).dot(n);
+        let closing = (s.feet[0].spin - s.feet[1].spin).dot(n)
+            - (s.skate.steps[0].toe_rate + s.skate.steps[1].toe_rate);
         // Damping comes in with the pull, so that it never lets go at once.
         let damped = damped * smoothstep(0.0, fmax(room, 1e-3), fabs(astray));
         let parallel = clamp(-firm * astray - damped * closing, -most, most);
@@ -1560,17 +1578,23 @@ impl Controller {
         // Let the boots lead on entry and the tips lead on release.
         let spread = wedge * (1. + 0.25 * (1. - wedge));
         let width = lerp(width, span, spread);
+        let [step, other] = s.skate.steps;
+        let width = width + (step.at.x + other.at.x);
+        let gap_rate =
+            gap_rate - left * (step.speed.x + other.speed.x) - h * (other.speed.y - step.speed.y);
+        let gap = gap - h * (other.at.y - step.at.y);
         let apart = ks * (width - gap.dot(left)) - cs * (gap_rate.dot(left));
         // The inside ski leads a little.
         let lead = ks * (-0.12 * sin(lean) - gap.dot(h))
             - cs * (gap_rate.dot(h) + f.yaw_rate * gap.dot(right));
-        let most = lerp(200.0, t.wedge[3], wedge);
+        let most = lerp(200.0, t.wedge[3], fmax(wedge, s.skate.share));
         let brace = left * clamp(apart, -most, most) + h * clamp(lead, -200.0, 200.0);
         // On the body: opposite to the push on each foot.
         let inner = [-brace, brace];
 
         // --- Share the load so the body does not tip ---
         let com = s.ankle(0) * 0.5 + s.ankle(1) * 0.5 + right * y + h * f.offset.y + n * f.offset.z;
+        let com = com - s.skate.shifted(right, h, n)[0];
         let arm = [s.ankle(0) - com, s.ankle(1) - com];
         let moment = |a: DVec3, b: DVec3| a.cross(b);
         let fixed = moment(arm[0], inner[0]) + moment(arm[1], inner[1]) - torque[0] - torque[1];
@@ -1587,6 +1611,8 @@ impl Controller {
         } else {
             0.5
         };
+        let [off_left, off_right] = s.skate.steps.map(|step| step.light);
+        let right_share = lerp(lerp(right_share, 1.0, off_left), 0.0, off_right);
         self.share = right_share;
         let shares = [1.0 - right_share, right_share];
         let middle = arm[0] * shares[0] + arm[1] * shares[1];
@@ -1702,7 +1728,8 @@ impl Controller {
         let brushing = 1.0 - smoothstep(t.light[0], fmax(t.light[1], t.light[0] + 1e-3), f.support);
         let level = loose + ground * fmax(fmax(bracing, brushing), s.tricks.edge_release());
         let [free, stiff] = t.nose;
-        for (foot, torque) in s.feet.iter().zip(&mut out.torque) {
+        for (i, (foot, torque)) in s.feet.iter().zip(&mut out.torque).enumerate() {
+            let level = fmax(level, s.skate.steps[i].light);
             let forward = foot.pose.forward();
             let pitch_axis = n.cross(forward).normalize_or(left);
             let pitch = asin(clamp(forward.dot(n), -1.0, 1.0));
@@ -1717,6 +1744,21 @@ impl Controller {
             let damped = smoothstep(0.0, 0.1, -diving) * (1.0 - level);
             let hold = (260.0 * pitch - 26.0 * rate) * level;
             *torque += pitch_axis * (hold + direction * stiff * diving - 26.0 * rate * damped);
+        }
+
+        // A foot that has pushed off is lifted and brought back, and the other leg
+        // carries it.
+        for i in 0..2 {
+            let step = &s.skate.steps[i];
+            if step.light > 0.0 {
+                let foot = &s.feet[i];
+                let up = (s.ankle(i) - s.ankle(1 - i)).dot(n);
+                let rate = (foot.velocity - s.feet[1 - i].velocity).dot(n);
+                let lift = 300.0 * (step.at.z - up) + 34.0 * (step.speed.z - rate) + G;
+                let lift = n * (step.light * foot.mass * clamp(lift, 0.0, 3.0 * G));
+                out.force[i] -= lift;
+                out.force[1 - i] += lift;
+            }
         }
 
         // --- Waist: turn the upper body and carry its weight ---

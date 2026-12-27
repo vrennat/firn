@@ -5,6 +5,8 @@ mod hitch;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos::host;
+#[cfg(target_os = "macos")]
+pub use macos::saves_power;
 mod note;
 #[cfg(test)]
 mod tests;
@@ -286,6 +288,7 @@ impl Logbook {
                 "refresh_hz",
                 format_args!("{:.2}", p.goal.refresh.recip()),
             );
+            table.set(ms, "waits_for_screen", format_args!("{}", p.goal.sync));
         }
         table.send(&self.sink);
         if matches!(game.screen, Screen::Loading { .. }) {

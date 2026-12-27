@@ -642,6 +642,57 @@ fn getting_up_clears_the_shoulder_of_an_exposed_rock() {
     assert!(clearance > 0.3, "only {clearance:.2} m to the rock");
 }
 
+/// A gully down a slope, 2 m deep and hardly wider than the skis are long.
+struct Gully(Plane);
+
+impl Terrain for Gully {
+    fn surface(&self, x: f64, z: f64) -> SurfacePoint {
+        let at = self.0.surface(x, z);
+        let wall = if x.abs() < 1.2 { 1.7 * x.signum() } else { 0. };
+        SurfacePoint {
+            height: at.height + 1.7 * x.abs().min(1.2),
+            dhdx: at.dhdx + wall,
+            ..at
+        }
+    }
+    fn profile(&self, x: f64, z: f64, out: &mut ContactProfile) {
+        self.0.profile(x, z, out);
+    }
+    fn appearance(&self, x: f64, z: f64) -> SurfaceDesc {
+        self.0.appearance(x, z)
+    }
+    fn obstacles(&self, _x: f64, _z: f64, _r: f64, _visit: &mut dyn FnMut(&Obstacle)) {}
+    fn bounds(&self) -> Bounds {
+        self.0.bounds()
+    }
+}
+
+/// Playtest: "got stuck and glitched here". The skis were set down across a gully,
+/// deep in both walls, and the next tick threw the body out at 1,800 m/s.
+#[test]
+fn getting_up_in_a_narrow_gully_sets_no_ski_into_its_walls() {
+    let hill = Gully(Plane::preset(30., SnowPreset::Ice));
+    for turn in [-1.4, 0., 1.4] {
+        let mut sim = Sim::new(&hill, Spawn::default(), Setup::default());
+        sim.falls.get_up = true;
+        let p = DVec3::new(0., hill.height(0., 30.) + 0.3, 30.);
+        let q = DQuat::from_rotation_y(turn);
+        sim.topple(&start(p, q, DVec3::ZERO, DVec3::X));
+        let mut up = 0;
+        for tick in 0..15_000 {
+            sim.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            up += usize::from(sim.fall().is_none());
+            let v = s.velocity.length();
+            assert!(v < 15., "turned {turn}: {v:.0} m/s at tick {tick}");
+            if up == 500 {
+                break;
+            }
+        }
+        assert_eq!(up, 500, "turned {turn}: not on the skis for half a second");
+    }
+}
+
 #[test]
 fn a_tap_on_restart_does_not_wait_for_the_fall() {
     let case = &cases()[12];

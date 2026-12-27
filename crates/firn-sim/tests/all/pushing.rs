@@ -1,4 +1,4 @@
-//! Pushing off with both poles: from standing, on the flat, in every snow.
+//! Pushing off with poles and legs: from standing, on the flat, in every snow.
 
 use firn_sim::glam::DVec3;
 use firn_sim::input::{Buttons, InputFrame};
@@ -95,6 +95,34 @@ fn holding_the_button_gets_you_across_the_flat() {
     assert!(slow.is_empty(), "too slow: {slow:?}");
 }
 
+/// On firm snow the legs push as well, the left and the right one in turn, and that is
+/// good for 25 mph. In deep snow only the poles do.
+#[test]
+fn skating_goes_faster_than_the_poles_alone() {
+    let run = |snow| {
+        let hill = Plane::preset(0.0, snow);
+        let mut sim = stand(&hill, 0.0, SkiPreset::AllMountain);
+        let (mut steps, mut fastest) = (vec![], 0.0_f64);
+        for _ in 0..12_000 {
+            sim.step(&hill, &button(true));
+            let s = sim.snapshot();
+            fastest = fastest.max(s.velocity.length());
+            let up = s.boots[0].p.y - s.boots[1].p.y;
+            let foot = usize::from(up < 0.0);
+            if up.abs() > 0.03 && steps.last() != Some(&foot) {
+                steps.push(foot);
+            }
+        }
+        assert!(sim.fall().is_none(), "fell in {snow:?}");
+        println!("{snow:?}: {fastest:.1} m/s, {} steps", steps.len());
+        (fastest, steps.len())
+    };
+    let (firm, steps) = run(SnowPreset::FirmGroomed);
+    let (powder, wading) = run(SnowPreset::ColdPowder);
+    assert!(firm > 10.8 && steps >= 10, "{firm:.1} m/s, {steps} steps");
+    assert!(powder < 9.0 && wading < 3, "{powder:.1} m/s, {wading}");
+}
+
 /// Nobody counts strokes: tapping in any rhythm works as well as holding.
 #[test]
 fn tapping_works_as_well_as_holding() {
@@ -131,7 +159,9 @@ fn a_push_and_a_tuck_never_mix() {
             let speed = s.velocity.length();
             let pushed = s.events.contains(&SimEvent::PolePush);
             strokes += usize::from(pushed);
-            fast += usize::from(pushed && speed > 8.5);
+            // Skating goes on for longer than the poles alone.
+            let last = if slope > 12.0 { 8.5 } else { 11.5 };
+            fast += usize::from(pushed && speed > last);
         }
         println!("{slope} degrees: {strokes} strokes, tuck during one {mixed:.2}");
         assert!(sim.fall().is_none() && strokes > 1 && fast == 0, "{slope}");
