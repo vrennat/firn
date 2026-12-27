@@ -216,8 +216,8 @@ impl Default for TrickTuning {
             throw: 0.35,
             // Leave room to open up on long backflips. Shorter jumps
             // still need a quick throw to get the skis back underneath.
-            plan: [[0.2, 1.1, 5.2], [0.64, 0.85, 3.5], [0.2, 1.17, 3.7]],
-            fastest: [7.5, 7.5],
+            plan: [[0.2, 1.1, 5.2], [0.64, 0.8, 3.5], [0.2, 1.17, 3.7]],
+            fastest: [7.5, 8.0],
             tight: [4.2, 20.0],
             thumb: 0.2,
             tells: [[0.0, 0.6], [0.3, 0.75]],
@@ -232,7 +232,7 @@ impl Default for TrickTuning {
             torque: [16.0, 18.0, 22.0, 10.0, 0.03],
             square: [0.7, 2.5, 0.2],
             wall_flip: [8.0, 0.4, 0.55],
-            opens: [1.4, 1.3, 12.0, 7.0],
+            opens: [1.4, 1.2, 12.0, 4.0],
             draws: [0.8, 2.0],
             brakes: [8.0, 6.0],
             reach: [[0.3, 0.55], [0.2, 0.6]],
