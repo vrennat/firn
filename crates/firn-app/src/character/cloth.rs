@@ -837,6 +837,20 @@ mod tests {
         }
     }
 
+    /// At the sides the skirt hangs down. When it stood out there, a long jacket was a bell.
+    #[test]
+    fn a_long_jacket_does_not_swing_out_at_the_sides() {
+        let mut doll = Doll::new("Anorak");
+        doll.s.velocity = DVec3::Z * 25.;
+        doll.run(1., 1. / 60.);
+        for _ in 0..120 {
+            let hem = hem(&doll.step(1. / 60.));
+            for side in [COLUMNS / 4, COLUMNS * 3 / 4] {
+                assert!(hem[side].x.abs() < 0.03, "{side}: {}", hem[side]);
+            }
+        }
+    }
+
     /// The front of the skirt is pressed on, the lee swells, and more so the faster.
     /// Shells give more than quilts, and a race suit does not move.
     #[test]

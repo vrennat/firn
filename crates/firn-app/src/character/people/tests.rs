@@ -163,7 +163,8 @@ fn cloth_has_no_holes() {
             let coat = w.coat();
             let jacket = coat.parts().iter().map(|&p| (4, coat.skin(&w, p)));
             let trousers = (3, trousers::Trousers::new(&w).skin(detail));
-            for (openings, skin) in jacket.chain([trousers]) {
+            let bib = (3, trousers::Trousers::with_bib(&w).skin(detail));
+            for (openings, skin) in jacket.chain([trousers, bib]) {
                 let rings: Vec<usize> = skin.rings().iter().map(Vec::len).collect();
                 if rings.len() != openings {
                     bad.push(format!(

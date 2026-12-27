@@ -63,6 +63,8 @@ struct Cut {
 /// A place on a leg, for its panels.
 struct Place {
     y: f32,
+    /// Metres over the lower edge.
+    up: f32,
     /// Metres round the leg from its front and from its outer side.
     front: f32,
     outer: f32,
@@ -72,9 +74,10 @@ struct Place {
 
 impl Place {
     /// A band all round the lower end, which goes up as a guard on the inside where the
-    /// edges of the skis rub.
+    /// edges of the skis rub. The edge itself has the first colour again: a dark band that
+    /// touched the boot would look like its shaft, and the trousers too short.
     fn scuff(&self, high: f32) -> f32 {
-        mix(0.252, high, step(1.5, 0.3, self.inner)) - self.y
+        (mix(0.255, high, step(1.5, 0.3, self.inner)) - self.y).min(self.up - 0.016)
     }
 }
 
@@ -235,28 +238,32 @@ impl Trousers {
             d = blend(d, self.seat.away(p).max(0.790 - p.y), 0.045);
         }
         // Below the fork the legs touch, but each is its own: the gap opens from below.
-        let apart = mix(0.0045, -0.030, step(0.730, 0.775, p.y)) - p.x.abs();
+        // Far from the seat, which it would cut in two at the waist.
+        let shut = step(0.730, 0.775, p.y) * 0.0345 + step(0.79, 0.90, p.y) * 0.2;
+        let apart = 0.0045 - shut - p.x.abs();
         -blend(-d, -apart, 0.022)
     }
 
     fn beyond(&self, p: Vec3) -> f32 {
-        let a = p.x.abs() - 0.145;
-        let cuff = 0.150 - self.cut.long
-            + 0.020 * step(-0.02, 0.06, p.z)
-            + 0.006 * (a * 40. + p.x * 11.).sin();
         let top = match self.bib {
             Some(_) => bib_beyond(p),
             None => p.y - WAIST,
         };
-        top.max(cuff - p.y)
+        top.max(self.hem(p) - p.y)
+    }
+
+    /// Height of the lower edge.
+    fn hem(&self, p: Vec3) -> f32 {
+        let a = p.x.abs() - 0.145;
+        0.150 - self.cut.long + 0.020 * step(-0.02, 0.06, p.z) + 0.006 * (a * 40. + p.x * 11.).sin()
     }
 
     pub fn skin(&self, detail: Detail) -> Skin {
         let (gap, target) = match detail {
-            Detail::Close => (0.0165, 4350),
-            Detail::Near => (0.0185, 2950),
+            Detail::Close => (0.0165, 4250),
+            Detail::Near => (0.0185, 2800),
             Detail::Middle => (0.028, 2000),
-            Detail::Far => (0.045, 650),
+            Detail::Far => (0.045, 600),
         };
         let (top, target) = match self.bib {
             Some(_) => (1.38, target * 7 / 5),
@@ -279,7 +286,9 @@ impl Trousers {
             let crease = step(-0.06, 0.02, p.z);
             let under = 2.5 * bump((p.y - 0.83) / 0.09) * step(0.04, -0.04, p.z);
             let hidden = step(0.90, 0.94, p.y) * f32::from(u8::from(self.bib.is_none()));
-            mix(1. + under, mix(0.15, 0.9, crease), hidden)
+            // One row of corners stays over the binding, or its line runs up long triangles.
+            let bound = 40. * bump((p.y - self.hem(p) - 0.016 - 0.5 * gap) / (0.7 * gap));
+            mix(1. + under + bound, mix(0.15, 0.9, crease), hidden)
         });
         skin.rest(&away);
         skin.soften_by(&away, 0.5, 0.014);
@@ -422,6 +431,7 @@ impl Trousers {
         let round = |from: f32| between(s.angle, from) * self.leg[chart].girth;
         (c.second, c.trim) = (self.cut.panels)(&Place {
             y: p.y,
+            up: p.y - self.hem(p),
             front: round(0.05),
             outer: round(FRAC_PI_2),
             inner: between(s.angle, -FRAC_PI_2).abs(),
