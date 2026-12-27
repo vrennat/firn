@@ -730,22 +730,25 @@ fn fill_drift_sources(
                 // Sparse world-locked thinning leaves natural gaps between saltation
                 // snakes while keeping ridge crests and rock wakes well-fed.
                 let chance = rng.unit();
-                let (relief, canopy) = hill.world().map_or((0., 0.), |w| {
-                    let site = w.land(x, z);
-                    let exp = f32::from(site.exposure[bearing as usize]) / 127.;
-                    // `exposure` is negative on any downwind-facing slope; local
-                    // curvature distinguishes convex ribs/ridges from sheltered hollows.
-                    let rel = (-site.curvature * 3.2 + 0.45 * exp.max(0.)).clamp(-1., 1.);
-                    (rel, site.tree_density)
-                });
-                if canopy >= 0.75 {
+                let (relief, canopy, rock_share, cliff) =
+                    hill.world().map_or((0., 0., 0., false), |w| {
+                        let site = w.land(x, z);
+                        let exp = f32::from(site.exposure[bearing as usize]) / 127.;
+                        // `exposure` is negative on any downwind-facing slope; local
+                        // curvature distinguishes convex ribs/ridges from sheltered hollows.
+                        let rel = (-site.curvature * 3.2 + 0.45 * exp.max(0.)).clamp(-1., 1.);
+                        (rel, site.tree_density, site.rock, site.slope > 0.82)
+                    });
+                // Bare rock and cliff faces have no loose snow to lift.
+                if canopy >= 0.75 || rock_share >= 0.28 || cliff {
                     continue;
                 }
                 let keep = 0.50 + 0.26 * relief.max(0.) - 0.24 * (-relief).max(0.);
                 if chance > f64::from(keep.clamp(0.18, 0.82)) {
                     continue;
                 }
-                let (threshold, supply) = loose(hill.appearance(x, z), relief);
+                let (threshold, raw_supply) = loose(hill.appearance(x, z), relief);
+                let supply = raw_supply * (1. - rock_share * 3.5).clamp(0., 1.);
                 if supply <= 0. {
                     continue;
                 }

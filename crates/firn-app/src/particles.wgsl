@@ -543,8 +543,8 @@ fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
 
     let q = QUAD[i];
     let u = (f32(id % 6u) + .5 + .5 * q.x) / 6.;
-    let spanBase = select(select(10.5 + seed * 5.5, 24. + seed * 12., tier > .5), 46. + seed * 22., tier > 1.5);
-    let span = min(reach * .70, spanBase);
+    let spanBase = select(select(10.5 + seed * 5.5, 25. + seed * 12., tier > .5), 48. + seed * 22., tier > 1.5);
+    let span = min(reach * .86, spanBase);
     let distance = age * reach + (u - .5) * span;
     let meanderScale = select(select(1., 2.1, tier > .5), 3.8, tier > 1.5);
     let halfW = select(select(1.25 + .65 * seed, 3.6 + 1.8 * seed, tier > .5), 10.0 + 5.5 * seed, tier > 1.5);
@@ -590,12 +590,12 @@ fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
     let scaleW = driftScaleWeight(dist, tier);
     let local = gust(xz);
 
-    let probe = select(select(2.8, 7.0, tier > .5), 15., tier > 1.5);
+    let probe = select(select(3.6, 11.0, tier > .5), 22., tier > 1.5);
     let upBed = driftBed(xz - flowAlong * probe);
     let gradeHere = dot(bed.yz, flowAlong);
     let gradeUp = (bed.x - upBed.x) / probe;
     // Convex roll-overs and lips launch spindrift; concave hollows shelter snow.
-    let lip = clamp((gradeUp - gradeHere) * 2.4, 0., 1.);
+    let lip = clamp((gradeUp - max(gradeHere, -.65)) * 1.6, 0., 1.);
     let pocket = clamp((gradeHere - gradeUp) * 2.2, 0., 1.);
 
     let shelter = (1. - smoothstep(.08, .75, site.w))
@@ -616,31 +616,79 @@ fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
     density *= (1. + .46 * crest + .56 * lip + .72 * rockWake);
     density *= smoothstep(0., .22, age) * (1. - smoothstep(.68, 1., age));
 
+    var hereBed = bed;
     // Part around the skier's legs so near drift doesn't cut straight through boots.
     if tier < .5 {
         let off = xz - hip.xz;
         let part = dot(off, flowAcross);
         let gap = (1. - smoothstep(.24, 1.5, abs(part))) * (1. - smoothstep(.2, 3.2, abs(dot(off, flowAlong) - .32)));
-        xz += flowAcross * gap * clamp(part * 5., -1., 1.) * .75;
-        density *= 1. - .86 * gap;
+        if gap > 0. {
+            xz += flowAcross * gap * clamp(part * 5., -1., 1.) * .75;
+            density *= 1. - .86 * gap;
+            hereBed = driftBed(xz);
+        }
     }
 
-    let hereBed = select(bed, driftBed(xz), tier < .5);
-    let y = hereBed.x;
-    let fall = max(0., site.z - y - .36 * max(0., distance));
-    let loftCap = select(select(.68, 1.15, tier > .5), 1.65, tier > 1.5);
-    let lee = min(loftCap, fall * (.15 + .62 * max(crest, lip)) + .22 * lip * meanderScale)
-        * (1. - smoothstep(.48, 1., age));
+    let dPos = max(0., distance);
+
+    // Let a gust fly off a ledge. Follow the launch slope near the lip,
+    // then settle under gravity. Only steep drops need a second sample.
+    let n0 = normalize(vec3f(-srcBed.y, 1., -srcBed.z));
+    let g0 = clamp(dot(srcBed.yz, localAlong), -.54, -.03);
+    let grav = select(.016, .028, tier < .5);
+    var airY = srcBed.x + g0 * dPos - grav * dPos * dPos;
+    var nLaunch = n0;
+    if gradeHere < -.40 || (srcBed.x + g0 * dPos - hereBed.x) > 1.1 {
+        let s1 = reach * .38;
+        let midLaunchBed = driftBed(source.xy + localAlong * s1);
+        let n1 = normalize(vec3f(-midLaunchBed.y, 1., -midLaunchBed.z));
+        let drop01 = (srcBed.x + g0 * s1) - midLaunchBed.x;
+        let p1Attached = step(drop01, 1.6) * smoothstep(.68, .82, n1.y);
+        let g1 = clamp(dot(midLaunchBed.yz, localAlong), -.54, -.03);
+        let ds1 = dPos - s1;
+        let airY1 = midLaunchBed.x + g1 * ds1 - grav * ds1 * max(0., ds1);
+        let w1 = p1Attached * smoothstep(s1 * .30, s1, dPos);
+        airY = mix(airY, airY1, w1);
+        nLaunch = normalize(mix(n0, n1, w1));
+    }
+
+    let airDrop = max(0., airY - hereBed.x);
+    let leeBreak = max(smoothstep(.48, .78, -gradeHere), smoothstep(1.6, 3.4, airDrop));
+    let freeAir = smoothstep(.32, 1.7, airDrop) * leeBreak;
+    var y = mix(hereBed.x, max(hereBed.x, airY), leeBreak);
+
+    // Fade at the foot of a wall and limit the climb even for invisible
+    // corners. Otherwise a sheet stretches up the cliff as it fades.
+    let rawNormal = normalize(vec3f(-hereBed.y, 1., -hereBed.z));
+    let onWall = 1. - freeAir;
+    let rockFace = 1. - smoothstep(.55, .76, rawNormal.y);
+    let steepClimb = smoothstep(.82, 1.35, dot(hereBed.yz, flowAlong));
+    let maxClimbY = srcBed.x + .68 * dPos + 1.8;
+    let overClimb = max(0., y - maxClimbY);
+    y = min(y, maxClimbY);
+    let wallFade = (1. - onWall * rockFace)
+        * (1. - onWall * steepClimb)
+        * (1. - onWall * smoothstep(0., 2.2, overClimb));
+    density *= wallFade;
+
+    let airFade = (1. / (1. + airDrop * select(.26, .55, tier < .5)))
+        * (1. - smoothstep(select(5.5, 2.2, tier < .5), select(14.5, 5.8, tier < .5), airDrop));
+    density *= mix(1., airFade, freeAir);
+
+    let lee = (.18 * lip * meanderScale + .24 * freeAir * select(1.4, .35, tier < .5))
+        * (1. - smoothstep(.62, 1., age));
+
+    let airNormal = normalize(mix(nLaunch, vec3f(0., 1., 0.), .42));
+    let nSlope = normalize(mix(mix(rawNormal, nLaunch, onWall * rockFace), airNormal, freeAir));
+    let slopeAcross = normalize(vec3f(flowAcross.x, dot(hereBed.yz, flowAcross) * (1. - freeAir), flowAcross.y));
 
     // Billow upward along the flow and in turbulent world eddies so a side view sees
     // connected low rolling veils anchored to the snow rather than single strokes.
     let eddy = field(baseWorld * .085 + 63.1).z;
-    let billow = (.56 + .62 * u) * (.68 + .66 * eddy);
+    let billow = (.56 + .62 * u) * (.68 + .66 * eddy) * (1. + .30 * freeAir);
     let baseH = select(select(.74 + .38 * seed, 1.38 + .68 * seed, tier > .5), 2.25 + 1.05 * seed, tier > 1.5);
     let halfH = (baseH + .18 * pulse) * billow + .42 * lee;
     let clearance = select(select(.12, .22, tier > .5), .38, tier > 1.5);
-    let nSlope = normalize(vec3f(-hereBed.y, 1., -hereBed.z));
-    let slopeAcross = normalize(vec3f(flowAcross.x, dot(hereBed.yz, flowAcross), flowAcross.y));
 
     // Plane 0 (`veilPlane == 0`) is strictly ground-parallel (`trans = slopeAcross * halfW`),
     // fading out before it goes edge-on near the slope horizon. Plane 1 (`veilPlane == 1`)
@@ -651,8 +699,8 @@ fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
     let view = normalize(-rawBase);
     let v1 = dot(view, slopeAcross);
     let v2 = dot(view, nSlope);
-    let groundVis = smoothstep(.11, .30, abs(v2));
-    let sideVis = smoothstep(.34, .68, abs(v1)) * (1. - smoothstep(.46, .78, abs(v2)));
+    let groundVis = smoothstep(.11 + .14 * freeAir, .30 + .16 * freeAir, abs(v2)) * (1. - .82 * freeAir);
+    let sideVis = smoothstep(.34 - .16 * freeAir, .68 - .16 * freeAir, abs(v1)) * (1. - smoothstep(.46, .82, abs(v2)));
     let planeVis = mix(groundVis, sideVis, veilPlane);
     density *= planeVis;
     let groundP = rawBase + nSlope * (clearance + .10 * halfH + lee);
