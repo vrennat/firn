@@ -12,7 +12,8 @@ use firn_sim::snapshot::{SimEvent, SkierMode};
 use firn_sim::terrain::Terrain;
 use glam::{DQuat, DVec3};
 
-/// What the robot does with the sticks. All but [`Trick::PopIn`] wait for the rail.
+/// What the robot does with the sticks. All but [`Trick::PopIn`] and [`Trick::Steer`] wait
+/// for the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Trick {
     /// Hands off.
@@ -28,6 +29,17 @@ pub enum Trick {
     PopIn(f64),
     /// Crouches and flicks up on the rail.
     Pop(Flick),
+    /// Steers onto the rail.
+    Steer(Steer),
+}
+
+/// A stick that is over to its side before the skis are on the rail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steer {
+    /// From so long before the start of the rail until so long after the skis are down, s.
+    pub over: [f64; 2],
+    /// How far, 0 to 1.
+    pub far: f64,
 }
 
 /// The two thumbs of a pop on a rail.
@@ -113,17 +125,24 @@ impl Entry {
     /// and `TRICK`, a number in [`Trick::all`]. `HOLD=0.4` holds the stick that long,
     /// `OVER=-0.1,0.2` pops with the stick over from 0.1 s before the flick to 0.2 s after
     /// it, after `LOAD` seconds of crouching and with `LATE=1` in the last metre.
+    /// `STEER=0.2,0.1` has it over from 0.2 s before the rail until 0.1 s on it, `FAR=0.55`
+    /// that far.
     pub fn from_env() -> Option<Self> {
         let text = |name: &str| std::env::var(name).ok();
         let number = |name: &str| text(name).and_then(|v| v.parse::<f64>().ok());
         let base = Self::default();
-        let over = text("OVER").and_then(|v| {
+        let two = |name: &str| {
+            let v = text(name)?;
             let (from, to) = v.split_once(',')?;
             Some([from.parse().ok()?, to.parse().ok()?])
-        });
-        let trick = match (number("HOLD"), over) {
-            (Some(long), _) => Trick::Hold(long),
-            (_, Some(over)) => Trick::Pop(Flick {
+        };
+        let trick = match (number("HOLD"), two("STEER"), two("OVER")) {
+            (Some(long), ..) => Trick::Hold(long),
+            (_, Some(over), _) => Trick::Steer(Steer {
+                over,
+                far: number("FAR").unwrap_or(1.0),
+            }),
+            (.., Some(over)) => Trick::Pop(Flick {
                 over,
                 load: number("LOAD").unwrap_or(EVER),
                 late: number("LATE").is_some(),
@@ -305,6 +324,14 @@ impl Robot {
                 (over(up), if up { 1.0 } else { -1.0 })
             }
             Trick::Pop(flick) => self.pop(flick, grind, there),
+            Trick::Steer(Steer {
+                over: [from, to],
+                far,
+            }) => {
+                let near = grind.mode == Mode::Aim && -along < from * grind.speed;
+                let yes = if self.on > 0.0 { on < to } else { near };
+                (over(yes) * far, 0.0)
+            }
             _ if !there => (0.0, 0.0),
             Trick::Glide => (0.0, 0.0),
             Trick::PopIn(long) | Trick::Hold(long) => (over(on < long), 0.0),

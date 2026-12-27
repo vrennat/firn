@@ -4,12 +4,13 @@
 //! `TURNS=1` for a line on every way to turn and to pop on every rail, forward and in
 //! switch, to both sides, `TURNS=Pop` for those with that in their name,
 //! `TRACE=3 AIM=5 ASIDE=0.2 PACE=1 TRICK=1 SIDE=-1 SWITCH=1` for one try, tick by tick,
-//! see [`Entry::from_env`]. `PLACE=sidetrack` picks another place than the park.
+//! see [`Entry::from_env`]. `PLACE=sidetrack` picks another place than the park,
+//! `PLACE=firn,paperwood` some of them and `PLACE=all` every one that has rails.
 use firn_sim::glam::DVec3;
 use firn_sim::snapshot::SkierMode;
 use firn_sim::terrain::Terrain;
 use firn_world::World;
-use firn_world::rails::trial::{EVER, Entry, Flick, Told, Trick, attempt, pace};
+use firn_world::rails::trial::{EVER, Entry, Flick, Steer, Told, Trick, attempt, pace};
 
 fn trace(garden: &World, index: usize) {
     let entry = Entry::from_env().expect("a try");
@@ -114,6 +115,14 @@ fn turns(garden: &World, place: &str, only: &str) {
             })
         })
     });
+    // Only steering, or already turning: from 0.2 s before the rail.
+    let steers = [(0.1, 1.0), (0.25, 1.0), (EVER, 0.55), (EVER, 1.0)];
+    let steers = steers.map(|(to, far)| {
+        Trick::Steer(Steer {
+            over: [0.2, to],
+            far,
+        })
+    });
     let tricks: Vec<_> = [Trick::Glide]
         .into_iter()
         .chain([1, 2, 4].map(Trick::Taps))
@@ -121,6 +130,7 @@ fn turns(garden: &World, place: &str, only: &str) {
         .chain(holds.map(Trick::Hold))
         .chain([0.0, 0.2, 0.4, EVER].map(Trick::PopIn))
         .chain(pops)
+        .chain(steers)
         .collect();
     let tricks = tricks.into_iter().map(|trick| (trick, name(trick)));
     let tricks: Vec<_> = tricks.filter(|(_, name)| name.contains(only)).collect();
@@ -183,8 +193,10 @@ fn turns(garden: &World, place: &str, only: &str) {
 
 /// What the lines of [`turns`] call a trick.
 fn name(trick: Trick) -> String {
-    let Trick::Pop(flick) = trick else {
-        return format!("{trick:?}");
+    let flick = match trick {
+        Trick::Pop(flick) => flick,
+        Trick::Steer(Steer { over, far }) => return format!("Steer {far} until {}", over[1]),
+        _ => return format!("{trick:?}"),
     };
     let load = if flick.load < EVER { "quick " } else { "" };
     let at = if flick.late { "end" } else { "middle" };
@@ -250,12 +262,27 @@ fn sum(told: &[Told], length: f64) -> Row {
 }
 
 fn main() {
-    let place = std::env::var("PLACE").unwrap_or("park".into());
-    let mountain = firn_world::mountain(&place).expect("a place from data/mountains");
+    let places = std::env::var("PLACE").unwrap_or("park".into());
+    let places: Vec<_> = if places == "all" {
+        let all = firn_world::mountains().iter();
+        all.map(|m| m.id.as_str()).collect()
+    } else {
+        places.split(',').collect()
+    };
+    for place in places {
+        ride(place);
+    }
+}
+
+fn ride(place: &str) {
+    let mountain = firn_world::mountain(place).expect("a place from data/mountains");
     let mut garden = World::build(mountain).unwrap();
+    if garden.rails().is_empty() {
+        return;
+    }
     garden.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
     if let Ok(only) = std::env::var("TURNS") {
-        return turns(&garden, &place, if only == "1" { "" } else { &only });
+        return turns(&garden, place, if only == "1" { "" } else { &only });
     }
     if std::env::var("TIME").is_ok() {
         return time(&garden);
