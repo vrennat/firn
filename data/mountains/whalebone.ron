@@ -32,6 +32,7 @@
             note: "Ride the winding razor spine crest, then drop onto the lower glacier apron",
             at: (1060, 250),
             line: [(1095, 520), (1145, 860), (1110, 1240), (1070, 1660), (1120, 2120), (1175, 2560)],
+            entry: Some((width: 38, bank: 4, profile: [(-65, 2730), (0, 2708), (80, 2678), (205, 2633), (285, 2596)])),
             run: Some((width: 24, bank: 2.2, even: 28, clear: Some(34), mouth: Some((28, 6, 320)), pitch: Some((6, 40)))),
         ),
         (
@@ -39,6 +40,7 @@
             note: "Fluted parallel ribs and deep troughs: hop from flute to flute",
             at: (1725, 260),
             line: [(1695, 560), (1655, 920), (1700, 1300), (1645, 1720), (1590, 2160), (1560, 2560)],
+            entry: Some((width: 38, bank: 4, profile: [(-65, 2690), (0, 2670), (80, 2640), (205, 2594), (285, 2560)])),
             run: Some((width: 26, bank: 3.5, even: 28, clear: Some(36), mouth: Some((46, 8, 380)), pitch: Some((6, 42)))),
         ),
         (
@@ -53,6 +55,7 @@
             note: "Steep direct chute straight down to the broken fjord ice",
             at: (540, 310),
             line: [(575, 600), (625, 960), (675, 1340), (705, 1740), (750, 2160), (800, 2560)],
+            entry: Some((width: 38, bank: 4, profile: [(-65, 2650), (0, 2627), (80, 2597), (175, 2562), (255, 2520)])),
             run: Some((width: 22, bank: 4.0, even: 28, clear: Some(32), mouth: Some((44, 9, 380)), pitch: Some((7, 43)))),
         ),
     ],
