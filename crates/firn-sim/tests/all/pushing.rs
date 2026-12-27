@@ -123,6 +123,31 @@ fn skating_goes_faster_than_the_poles_alone() {
     assert!(powder < 9.0 && wading < 3, "{powder:.1} m/s, {wading}");
 }
 
+/// Go held through a long turn on the flat keeps a skier moving, at 0.4.6's pace and not
+/// at half of it, and no pole reaches forward at the speed of a carve.
+#[test]
+fn a_long_turn_keeps_its_speed() {
+    let hill = Plane::preset(0.0, SnowPreset::FirmGroomed);
+    for stick in [0.5, 1.0] {
+        let mut sim = stand(&hill, 7.0, SkiPreset::AllMountain);
+        let input = InputFrame::from_axes(stick, 0.0, 1.0, 0.0, Buttons::default());
+        let (mut sum, mut fastest) = (0.0, 0.0_f64);
+        for i in 0..12_000 {
+            sim.step(&hill, &input);
+            let s = sim.snapshot();
+            let speed = s.velocity.length();
+            if i >= 4_000 {
+                sum += speed / 8_000.0;
+            }
+            if i > 1_000 && s.events.contains(&SimEvent::PolePush) {
+                fastest = fastest.max(speed);
+            }
+        }
+        println!("stick {stick}: {sum:.1} m/s, last push at {fastest:.1}");
+        assert!(sim.fall().is_none() && sum > 6.8 && fastest < 7.1);
+    }
+}
+
 /// Nobody counts strokes: tapping in any rhythm works as well as holding.
 #[test]
 fn tapping_works_as_well_as_holding() {

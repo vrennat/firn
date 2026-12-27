@@ -153,6 +153,9 @@ pub struct PushTuning {
     /// The most a skier has to give on the way up a hill, W.
     pub power: f64,
     pub skate: SkateTuning,
+    /// Speed above which no push begins in a turn, m/s. At a carve's pace the poles would
+    /// flick from edge to edge; below it a long turn with go held would come to a crawl.
+    pub turning: f64,
 }
 
 impl Default for PushTuning {
@@ -168,6 +171,7 @@ impl Default for PushTuning {
             skating: [12.5, 11.5, 10.0],
             power: 700.0,
             skate: SkateTuning::default(),
+            turning: 7.0,
         }
     }
 }
@@ -639,9 +643,9 @@ impl Sim {
             [0, 1, 2].map(|i| lerp([t.fastest, t.last, t.again][i], t.skating[i], skates));
         let wanted = input.go() > 0.5 || self.push_again;
         self.outrun = speed > last || self.outrun && wanted && speed > again;
-        // Nobody reaches forward with both poles in the middle of a turn, or from one
-        // to the next.
-        let turning = fmax(edge / k.edge[1], fabs(c.turn) / 0.5) > 1.0 && speed > 3.0;
+        // Nobody reaches forward with both poles in the middle of a fast turn, or from
+        // one to the next.
+        let turning = fmax(edge / k.edge[1], fabs(c.turn) / 0.5) > 1.0 && speed > t.turning;
         let able = !occupied && !self.outrun && !turning && self.air < 0.05 && input.slow() < 0.5;
         // Out of a tuck one stands up before the poles go in.
         let starts = wanted && able;
