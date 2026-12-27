@@ -37,8 +37,8 @@ const BINS: u64 = 256 * 4;
 /// Alpha of the picture behind solid spray, below 0. `post.wgsl` knows it too.
 const VEIL: f64 = 7.;
 
-const SOURCES: usize = 720;
-const DRIFT_QUADS: u32 = 8;
+const SOURCES: usize = 440;
+const DRIFT_QUADS: u32 = 12;
 const LOADS: usize = 96;
 /// Two triangles per cell of the moving surface in `front`.
 const FRONT: u32 = 6 * 16 * 12;
@@ -690,17 +690,18 @@ fn fill_drift_sources(
     });
     data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
     // Nested world-locked rings: (tier, cell step m, half-grid count, outer r m, upwind shift m).
+    // Sparser grids feed fewer, longer multi-link snakes and veils that overlap along the flow.
     let tiers: &[(usize, f64, i32, f64, f64)] = if cfg.medium {
         &[
-            (0, 4.2, 8, 32., 5.),
-            (1, 13.0, 7, 88., 11.),
-            (2, 32.0, 6, 190., 20.),
+            (0, 5.0, 7, 33., 6.),
+            (1, 15.0, 6, 88., 12.),
+            (2, 34.0, 6, 190., 22.),
         ]
     } else {
         &[
-            (0, 3.4, 10, 35., 6.),
-            (1, 10.5, 9, 96., 13.),
-            (2, 25.0, 9, 230., 22.),
+            (0, 4.2, 9, 37., 7.),
+            (1, 12.5, 8, 102., 15.),
+            (2, 28.0, 8, 236., 26.),
         ]
     };
     let mut streams = 0u32;
@@ -740,8 +741,8 @@ fn fill_drift_sources(
                 if canopy >= 0.75 {
                     continue;
                 }
-                let keep = 0.64 + 0.24 * relief.max(0.) - 0.30 * (-relief).max(0.);
-                if chance > f64::from(keep.clamp(0.20, 0.92)) {
+                let keep = 0.50 + 0.26 * relief.max(0.) - 0.24 * (-relief).max(0.);
+                if chance > f64::from(keep.clamp(0.18, 0.82)) {
                     continue;
                 }
                 let (threshold, supply) = loose(hill.appearance(x, z), relief);
@@ -842,8 +843,8 @@ mod tests {
         let mut data_b = [Vec4::ZERO; 1 + SOURCES * 3];
         let n_a = fill_drift_sources(&mut rocks, &hill, eye_a, wind, eye_a, &cfg, &mut data_a);
         let n_b = fill_drift_sources(&mut rocks, &hill, eye_b, wind, eye_b, &cfg, &mut data_b);
-        assert!(n_a > 90 && (n_a as usize) <= SOURCES);
-        assert!(n_b > 90);
+        assert!(n_a > 45 && (n_a as usize) <= SOURCES);
+        assert!(n_b > 45);
 
         let mut tiers_seen = [false; 3];
         let mut max_dist = 0.0_f32;
