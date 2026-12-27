@@ -8,7 +8,7 @@ use firn_sim::{
     terrain::Terrain,
     weather::presets,
 };
-use firn_world::rails::trial::{Entry, Trick, attempt};
+use firn_world::rails::trial::{EVER, Entry, Steer, Trick, attempt};
 use firn_world::{World, mountain};
 use std::sync::LazyLock;
 
@@ -92,6 +92,36 @@ fn leaves(name: &str, entries: impl IntoIterator<Item = Entry>) {
         let told = attempt(&YARD, index, &entry, |_, _| ());
         let well = told.exit == Some(Exit::End) && told.fell.is_none();
         assert!(well, "{name}: {entry:?} {told:?}");
+    }
+}
+
+#[test]
+fn a_push_just_after_the_touch_turns_round_only_who_goes_on_holding() {
+    // From so long after the touch until so long after it, s, all to the left: every push of
+    // the player's runs up to 0.4.5 that began on a rail. They only steered.
+    for (name, from, to) in [
+        ("Platform", 0.031, 0.416),
+        ("Platform", 0.059, 0.335),
+        ("Low bar", 0.093, 0.309),
+    ] {
+        let index = (YARD.rails().iter())
+            .position(|r| r.plan.name == name)
+            .unwrap();
+        let [steered, held] = [to, EVER].map(|to| {
+            let entry = Entry {
+                trick: Trick::Steer(Steer {
+                    over: [-from, to],
+                    far: 1.0,
+                }),
+                side: -1.0,
+                ..Entry::default()
+            };
+            attempt(&YARD, index, &entry, |_, _| ())
+        });
+        let case = format!("{name} from {from} s: {steered:?} {held:?}");
+        assert!(steered.fell.is_none() && held.fell.is_none(), "{case}");
+        assert!(steered.turned < 100.0 && !steered.backward, "{case}");
+        assert!(held.turned > 300.0, "{case}");
     }
 }
 

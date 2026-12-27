@@ -15,8 +15,8 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Nothing | On a box the skis stay straight. On thin rails they go across by themselves, and straight again before the end |
 | Tap left stick or A / D | One stance on to that side: a quarter turn on a wide top, half a turn on a thin one. Every further tap adds one, a tap the other way takes one back |
 | Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
-| Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail |
-| Hold it from before the rail, without one | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.3 s on the rail. It makes no difference whether they come down on the rail or slide onto it straight from the snow |
+| Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail. It is timed so that the skis come down about across a thin one |
+| Hold it from before the rail, without one, or push within 0.15 s after the first touch | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.45 s on the rail. It makes no difference whether they come down on the rail or slide onto it straight from the snow |
 | Release Space or flick the right stick from down to up | Pop straight up, and back onto the rail if there is any left below. Load longer for a higher pop. The window runs from contact to 0.08 s after the end |
 | The same with the left stick or A / D held to a side | Pop off to that side, and a spin goes on. Near the end the jump goes straight on and only the spin goes along |
 | Slow down (S, Shift, left trigger) | Slow down |
@@ -109,5 +109,5 @@ off to the side, 6 two taps, 7 spin in, 8 hold for 0.6 s, 9 pop a spin out over 
 `SIDE=-1` is the same to the left, `SWITCH=1` comes in backward and `HOLD=0.4` holds that
 long. `OVER=-0.1,0.2` pops with the stick over from 0.1 s before the flick to 0.2 s after
 it, `LOAD=0.06` after so short a crouch, and `LATE=1` in the last metre. `STEER=0.2,0.1`
-steers from 0.2 s before the rail until 0.1 s on it, `FAR=0.55` with the stick that far
-over.
+steers from 0.2 s before the rail until 0.1 s on it, `STEER=-0.03,0.4` from 0.03 s on it,
+`FAR=0.55` with the stick that far over.

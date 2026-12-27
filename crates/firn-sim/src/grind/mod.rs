@@ -31,6 +31,9 @@ use turning::Turning;
 /// How long after the last touch a crouch let go is still a pop, s.
 const LATE: f64 = 0.08;
 
+/// Who pops onto a rail and still goes up as fast as this has not come down on it, m/s.
+const BRUSH: f64 = 0.5;
+
 /// Ticks between two looks for a rail ahead.
 const LOOK: u32 = 12;
 
@@ -413,7 +416,10 @@ impl Grind {
         self.slot = self.slot_for(rail, seen.side);
         self.come_on(s, rail.narrow(), -input.steer(), seen.side, dt);
         self.lean = 0.0;
-        if self.touching() && seen.s > -0.1 {
+        // On the way up from a pop off the lip the skis may brush the rail. They come down on
+        // it later.
+        let brush = self.popped && s.velocity().dot(seen.frame.up) > BRUSH;
+        if self.touching() && seen.s > -0.1 && !brush {
             self.land(s, rail, &seen);
             if self.weight == 0.0 {
                 // Straight from the snow, with no moment in the air to get ready in.
@@ -423,6 +429,7 @@ impl Grind {
             if rail.narrow() {
                 self.turning.lie_across(seen.side);
             }
+            self.turning.touch(&self.tune, self.popped);
         }
     }
 
@@ -473,7 +480,6 @@ impl Grind {
     fn land(&mut self, s: &Skier, rail: &Rail, seen: &Seen) {
         self.enter(Mode::On);
         self.exit = Exit::End;
-        self.turning.touch();
         self.frame = seen.frame;
         self.slot = self.slot_for(rail, seen.side);
         let speed = fmax(-s.velocity().dot(seen.frame.up), 0.0);
@@ -891,8 +897,12 @@ impl Grind {
                 until = f64::INFINITY;
             }
         }
-        let over_lip = self.mode == Mode::Aim && self.s < -0.35 && !self.popped;
-        self.turning.step(t, over_lip, until, dt);
+        let comes = self.mode == Mode::Aim;
+        if comes && rail.narrow() {
+            until = self.due;
+        }
+        let over_lip = comes && self.s < -0.35 && !self.popped;
+        self.turning.step(t, over_lip, until, comes, dt);
         self.light = if self.mode == Mode::On && rail.narrow() {
             self.turning.light()
         } else {

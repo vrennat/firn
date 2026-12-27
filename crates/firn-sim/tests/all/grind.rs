@@ -480,7 +480,14 @@ fn steering_onto_a_rail_turns_nobody_round() {
     let boxed = plan(Style::Box, 0.8, 14.0);
     let hills = [one(boxed.clone()), one(level(boxed))];
     // Over from so long before the skis are down until so long after it, s.
-    let sticks = [(0.4, 0.5, 0.1), (1.0, 0.3, 0.28), (0.55, 0.3, 9.0)];
+    // The last ones come over only after that, too soon to be about the rail.
+    let sticks = [
+        (0.4, 0.5, 0.1),
+        (1.0, 0.3, 0.4),
+        (0.55, 0.3, 9.0),
+        (1.0, -0.03, 0.42),
+        (1.0, -0.1, 0.45),
+    ];
     for (hill, (stick, before, after)) in hills.iter().flat_map(|h| sticks.map(|s| (h, s))) {
         for side in [-1.0, 1.0] {
             let mut sim = Sim::new(hill, start(0.0, 9.0), Setup::default());
@@ -489,7 +496,7 @@ fn steering_onto_a_rail_turns_nobody_round() {
                 let g = &sim.skier.grind;
                 let soon = -g.s / 9.0 < before && g.mode == Mode::Aim;
                 on += if g.mode == Mode::On { TICK } else { 0.0 };
-                let over = soon || on > 0.0 && on < after;
+                let over = soon || on > f64::max(-before, 0.0) && on < after;
                 sim.step(hill, &keys(if over { side * stick } else { 0.0 }, 0.0));
                 snaps.push(sim.snapshot().clone());
             }

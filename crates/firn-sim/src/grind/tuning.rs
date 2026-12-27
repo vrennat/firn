@@ -82,8 +82,9 @@ pub struct GrindTuning {
     /// Share of that for a stick that is only just over.
     pub gentle: f64,
     /// A turn held over the end comes down in line: from so far before it, rad, it goes at
-    /// least and at most at this share of its pace.
-    pub rounds: [f64; 3],
+    /// least and at most at this share of its pace. One held onto a narrow rail comes down
+    /// across it, and is at least at the last share.
+    pub rounds: [f64; 4],
     /// Least pace of a turn that was let go so late that it comes into line only with the
     /// snow, rad/s.
     pub trails: f64,
@@ -104,9 +105,12 @@ pub struct GrindTuning {
 
     /// Stick that counts as pressed, and as let go.
     pub press: [f64; 2],
-    /// Longest tap of the left stick, s. One that is over since before the rail has to
-    /// be so far over on it, and for so long, s, to turn the skis on.
+    /// Longest tap of the left stick, s. One that may only have steered has to be so far
+    /// over on the rail, and for so long, s, to turn the skis on.
     pub hold: [f64; 3],
+    /// That is one that is over since before the rail, or comes over within so long after
+    /// the first touch, s.
+    pub planned: f64,
     /// Upward speed of the body at the end of a pop, m/s, how long the push may last, s,
     /// the least speed it gives to the side, m/s, the least upward one for each metre it
     /// has to go there and 0.3 m more, 1/s, and the most to the side, m/s.
@@ -187,7 +191,7 @@ impl Default for GrindTuning {
             height: [0.86, 0.98, 1.10],
             swing: [14.0, 90.0, 8.0],
             gentle: 0.5,
-            rounds: [7.0, 0.65, 1.25],
+            rounds: [7.0, 0.65, 1.25, 0.45],
             trails: 2.0,
             foresees: 0.2,
             up: [130.0, 22.0],
@@ -198,7 +202,8 @@ impl Default for GrindTuning {
             body: [190.0, 26.0],
             hand: [260.0, 600.0],
             press: [0.35, 0.2],
-            hold: [0.2, 0.6, 0.3],
+            hold: [0.2, 0.6, 0.45],
+            planned: 0.15,
             pop: [3.0, 0.25, 1.5, 3.5, 3.2],
             pick: [0.05, 0.12],
             short: [0.6, 1.0],

@@ -157,6 +157,35 @@ fn a_spin_that_passes_straight_as_it_lands_stays_on_a_narrow_rail() {
 }
 
 #[test]
+fn a_spin_off_the_lip_comes_down_across_a_thin_rail() {
+    // A brisk skier used to slip off the first and come down along the other two.
+    for (name, side) in [
+        ("S-rail", 1.0),
+        ("Rainbow rail", -1.0),
+        ("Rainbow rail", 1.0),
+        ("Long kink", -1.0),
+        ("Long kink", 1.0),
+    ] {
+        let entry = Entry {
+            trick: Trick::PopIn(0.1),
+            side,
+            pace: 1.05,
+            ..Entry::default()
+        };
+        let mut touch = None;
+        let told = attempt(park_world(), rail(name), &entry, |sim, _| {
+            let grind = &sim.snapshot().grind;
+            if grind.on && grind.stance == 1.0 {
+                touch.get_or_insert(grind.yaw.sin().abs().asin().to_degrees());
+            }
+        });
+        let case = format!("{name}, {side}: {touch:?} {told:?}");
+        assert!(touch.unwrap() > 70.0, "{case}");
+        assert_eq!((told.exit, told.fell), (Some(Exit::End), None), "{case}");
+    }
+}
+
+#[test]
 fn a_turn_let_go_late_keeps_a_thin_rail_and_comes_down_in_line() {
     // Let go 0.3 to 0.4 s before the end. Skis that come into line at once slip off the first
     // two rails. The snow behind the others is near, and skis that lie across until the end

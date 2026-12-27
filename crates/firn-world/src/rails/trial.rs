@@ -34,10 +34,11 @@ pub enum Trick {
     Steer(Steer),
 }
 
-/// A stick that is over to its side before the skis are on the rail.
+/// A stick that is over to its side before the skis are on the rail, or right after.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Steer {
     /// From so long before the start of the rail until so long after the skis are down, s.
+    /// A first one of less than nothing is so long after they are down.
     pub over: [f64; 2],
     /// How far, 0 to 1.
     pub far: f64,
@@ -126,8 +127,8 @@ impl Entry {
     /// and `TRICK`, a number in [`Trick::all`]. `HOLD=0.4` holds the stick that long,
     /// `OVER=-0.1,0.2` pops with the stick over from 0.1 s before the flick to 0.2 s after
     /// it, after `LOAD` seconds of crouching and with `LATE=1` in the last metre.
-    /// `STEER=0.2,0.1` has it over from 0.2 s before the rail until 0.1 s on it, `FAR=0.55`
-    /// that far.
+    /// `STEER=0.2,0.1` has it over from 0.2 s before the rail until 0.1 s on it, `STEER=-0.03,0.4`
+    /// from 0.03 s on it, `FAR=0.55` that far.
     pub fn from_env() -> Option<Self> {
         let text = |name: &str| std::env::var(name).ok();
         let number = |name: &str| text(name).and_then(|v| v.parse::<f64>().ok());
@@ -330,7 +331,11 @@ impl Robot {
                 far,
             }) => {
                 let near = grind.mode == Mode::Aim && -along < from * grind.speed;
-                let yes = if self.on > 0.0 { on < to } else { near };
+                let yes = if self.on > 0.0 {
+                    (-from..to).contains(&on)
+                } else {
+                    near
+                };
                 (over(yes) * far, 0.0)
             }
             _ if !there => (0.0, 0.0),

@@ -24,10 +24,13 @@ pub(super) struct Turning {
     push: f64,
     far: f64,
     held: f64,
-    /// It was over before the skis touched the rail, and may only have steered. It is not
-    /// even far over now.
+    /// It was over before the skis touched the rail or came over so soon after that nobody
+    /// can have seen the rail do anything yet. So it may only have steered. It is not even
+    /// far over now.
     pub early: bool,
     vague: bool,
+    /// Seconds for which a push still counts as such a one.
+    soon: f64,
     /// The stick has been held and turns the skis, and what it did still goes on.
     running: bool,
     spun: bool,
@@ -99,8 +102,9 @@ impl Turning {
         }
     }
 
-    /// The skis are down on the rail.
-    pub fn touch(&mut self) {
+    /// The skis are down on the rail. A skier who `popped` onto it does not steer any more.
+    pub fn touch(&mut self, t: &GrindTuning, popped: bool) {
+        self.soon = if popped { 0.0 } else { t.planned };
         if self.early {
             self.held = 0.0;
         }
@@ -118,9 +122,14 @@ impl Turning {
         }
         if self.push == 0.0 && far > press {
             self.push = stick.signum();
-            (self.held, self.early, self.trails) = (0.0, false, false);
-            self.goal = stance(narrow, self.goal * self.push + 0.1, self.push);
+            (self.held, self.early, self.trails) = (0.0, self.soon > 0.0, false);
+            self.goal = if self.early {
+                self.from + self.push * QUARTER
+            } else {
+                stance(narrow, self.goal * self.push + 0.1, self.push)
+            };
         }
+        self.soon = fmax(self.soon - dt, 0.0);
         if self.push != 0.0 {
             let [tap, clear, meant] = t.hold;
             self.far = clamp((far - press) / (0.95 - press), 0.0, 1.0);
@@ -140,8 +149,8 @@ impl Turning {
         }
     }
 
-    /// The side the stick is over to, + left, 0 for none. One that is over since before
-    /// the rail, and not far, may only have steered.
+    /// The side the stick is over to, + left, 0 for none. An early one that is not far over
+    /// may only have steered.
     pub fn side(&self) -> f64 {
         if self.early && self.vague {
             0.0
@@ -233,9 +242,10 @@ impl Turning {
         self.caught = true;
     }
 
-    /// The pace of a held turn, `until` seconds before the snow behind the rail. Over the
-    /// last turn before it goes a little quicker or slower, so that it comes down in line.
-    fn pace(&self, t: &GrindTuning, until: f64) -> f64 {
+    /// The pace of a held turn, `until` seconds before the skis come down, on the snow behind
+    /// the rail or `across` a narrow one. Over the last turn before it goes a little quicker
+    /// or slower, so that they do so in line, or across.
+    fn pace(&self, t: &GrindTuning, until: f64, across: bool) -> f64 {
         let even = self.push * t.swing[2] * lerp(t.gentle, 1.0, self.far);
         let far = even * fmax(until, 0.02);
         if fabs(far) > t.rounds[0] {
@@ -243,17 +253,24 @@ impl Turning {
         }
         // Of the half turns before and after that, the one it can come closer to, and of two
         // that it can reach the one for which the pace changes less.
-        let near = libm::floor((self.yaw + far) / PI);
+        let [_, least, most, slow] = t.rounds;
+        let (lie, least) = if across {
+            (QUARTER, slow)
+        } else {
+            (0.0, least)
+        };
+        let near = libm::floor((self.yaw + far - lie) / PI);
         let [(a, less), (b, more)] = [near, near + 1.0].map(|k| {
-            let go = PI * k - self.yaw;
-            let share = clamp(go / far, t.rounds[1], t.rounds[2]);
+            let go = PI * k + lie - self.yaw;
+            let share = clamp(go / far, least, most);
             (fabs(share * far - go) + 0.01 * fabs(share - 1.0), share)
         });
         even * if a < b { less } else { more }
     }
 
-    /// Moves the skis on, `straight` as long as the tails are over the lip.
-    pub fn step(&mut self, t: &GrindTuning, straight: bool, until: f64, dt: f64) {
+    /// Moves the skis on, `straight` as long as the tails are over the lip. They come down
+    /// `until` seconds from now, `across` a narrow rail or on the snow.
+    pub fn step(&mut self, t: &GrindTuning, straight: bool, until: f64, across: bool, dt: f64) {
         if !self.carries {
             let [close, hard, most] = t.swing;
             let to = if straight {
@@ -263,7 +280,7 @@ impl Turning {
             };
             let go = to - self.yaw;
             let want = if self.running {
-                self.pace(t, until)
+                self.pace(t, until, across)
             } else {
                 let stop = sqrt(1.6 * hard * fabs(go));
                 let most = if self.trails && until.is_finite() {

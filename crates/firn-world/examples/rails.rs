@@ -115,13 +115,20 @@ fn turns(garden: &World, place: &str, only: &str) {
             })
         })
     });
-    // Only steering, or already turning: from 0.2 s before the rail.
-    let steers = [(0.1, 1.0), (0.25, 1.0), (EVER, 0.55), (EVER, 1.0)];
-    let steers = steers.map(|(to, far)| {
-        Trick::Steer(Steer {
-            over: [0.2, to],
-            far,
-        })
+    // Only steering, or already turning: from before the rail, or from just after the touch.
+    let steers = [
+        (0.2, 0.1, 1.0),
+        (0.2, 0.25, 1.0),
+        (0.2, EVER, 0.55),
+        (0.2, EVER, 1.0),
+        (-0.03, 0.42, 1.0),
+        (-0.1, 0.3, 1.0),
+        (-0.03, EVER, 1.0),
+        (-0.1, EVER, 1.0),
+    ];
+    let steers = steers.map(|(from, to, far)| {
+        let over = [from, to];
+        Trick::Steer(Steer { over, far })
     });
     let tricks: Vec<_> = [Trick::Glide]
         .into_iter()
@@ -195,7 +202,14 @@ fn turns(garden: &World, place: &str, only: &str) {
 fn name(trick: Trick) -> String {
     let flick = match trick {
         Trick::Pop(flick) => flick,
-        Trick::Steer(Steer { over, far }) => return format!("Steer {far} until {}", over[1]),
+        Trick::Steer(Steer { over, far }) => {
+            let late = if over[0] < 0.0 {
+                format!(" from {}", -over[0])
+            } else {
+                String::new()
+            };
+            return format!("Steer {far}{late} until {}", over[1]);
+        }
         _ => return format!("{trick:?}"),
     };
     let load = if flick.load < EVER { "quick " } else { "" };
