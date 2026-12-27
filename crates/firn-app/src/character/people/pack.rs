@@ -329,7 +329,8 @@ fn make(w: &Wearer) -> Piece {
         }
     }
     // The belt: webbing in front, padded at the hips.
-    let count = if near { 40 } else { 14 };
+    // Coarse cloth comes closer to it, so it lies on more.
+    let (count, lift) = if near { (40, 0.0055) } else { (18, 0.012) };
     let ring: Vec<Vec3> = (0..count)
         .map(|i| {
             let a = i as f32 / count as f32 * TAU;
@@ -347,7 +348,7 @@ fn make(w: &Wearer) -> Piece {
             let a = (t * TAU).sin().abs();
             0.0130 + 0.0110 * step(0.45, 0.92, a)
         },
-        0.0055,
+        lift,
         true,
         |p, n, at| {
             let mut c = lying(p, n, Slot::PackTrim);
@@ -355,6 +356,24 @@ fn make(w: &Wearer) -> Piece {
             c
         },
     );
+    // Across the chest, hanging a little.
+    let ends = [0, 1].map(|side| coat.straps[side][7]);
+    let chest: Vec<Vec3> = (0..9)
+        .map(|i| {
+            let t = i as f32 / 8.;
+            ends[0].lerp(ends[1], t) - Vec3::Y * 0.010 * bump(t * 2. - 1.) + Vec3::Z * 0.02
+        })
+        .collect();
+    if w.detail != Detail::Far {
+        out.band(
+            &away,
+            &chest,
+            |_| 0.0090,
+            0.0090,
+            false,
+            |p, n, _| lying(p, n, Slot::PackTrim),
+        );
+    }
     if near {
         let (p, n) = settle(&away, Vec3::new(0.002, BELT, 0.12), 0.06);
         let turn = Quat::from_rotation_arc(Vec3::Z, n);
@@ -365,23 +384,7 @@ fn make(w: &Wearer) -> Piece {
             0.0025,
             |p, n| lying(p, n, Slot::PackTrim),
         );
-        // Across the chest, hanging a little.
-        let ends = [0, 1].map(|side| coat.straps[side][7]);
-        let web: Vec<Vec3> = (0..9)
-            .map(|i| {
-                let t = i as f32 / 8.;
-                ends[0].lerp(ends[1], t) - Vec3::Y * 0.010 * bump(t * 2. - 1.) + Vec3::Z * 0.02
-            })
-            .collect();
-        out.band(
-            &away,
-            &web,
-            |_| 0.0090,
-            0.0090,
-            false,
-            |p, n, _| lying(p, n, Slot::PackTrim),
-        );
-        let (p, n) = settle(&away, Vec3::new(0., web[4].y, 0.12), 0.06);
+        let (p, n) = settle(&away, Vec3::new(0., chest[4].y, 0.12), 0.06);
         out.brick(
             p + n * 0.008,
             Quat::from_rotation_arc(Vec3::Z, n),

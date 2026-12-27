@@ -721,8 +721,11 @@ impl Coat {
                 }
             }
         }
+        if w.detail != Detail::Far {
+            self.zip(form, open, w.detail.small(), &mut out);
+        }
         if w.detail.small() {
-            self.fittings(form, open, &mut out);
+            self.fittings(form, &mut out);
         }
         out.sized(form)
     }
@@ -851,15 +854,18 @@ impl Coat {
         c
     }
 
-    /// Zip, pockets, cuff tabs.
-    fn fittings(&self, form: &Form, open: f32, out: &mut Piece) {
+    /// A corner of something small that is sewn on.
+    fn fitted(&self, form: &Form, p: Vec3, n: Vec3, slot: Slot) -> Corner {
+        let mut c = self.corner(form, p, n, 0);
+        c.slot = slot;
+        (c.second, c.trim, c.seam, c.loose) = (-0.2, -0.2, 0.2, 0.05);
+        c
+    }
+
+    /// The zip down the front.
+    fn zip(&self, form: &Form, open: f32, near: bool, out: &mut Piece) {
         let away = |p: Vec3| self.away(p);
-        let on = |p: Vec3, n: Vec3, slot: Slot| {
-            let mut c = self.corner(form, p, n, 0);
-            c.slot = slot;
-            (c.second, c.trim, c.seam, c.loose) = (-0.2, -0.2, 0.2, 0.05);
-            c
-        };
+        let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
         let front = |x: f32, y: f32| self.front(x, y);
         let cut = self.cut;
         // The zip ends under the rolled edge of the collar.
@@ -872,6 +878,12 @@ impl Coat {
             .collect();
         stops.insert(0, front(0.004, cut.zip));
         let count = if cut.pulled_on() { 14 } else { 30 };
+        // Coarse cloth lies less close to it.
+        let (count, more) = if near {
+            (count, 0.)
+        } else {
+            (count / 3, 0.004)
+        };
         let stops: Vec<Vec3> = path(&stops, count)
             .into_iter()
             .map(|p| front(0.004, p.y))
@@ -882,7 +894,7 @@ impl Coat {
                 &away,
                 &stops,
                 |_| 0.0165,
-                0.0060,
+                0.0060 + more,
                 false,
                 |p, n, at| {
                     let mut c = on(p, n, Slot::Jacket);
@@ -896,11 +908,19 @@ impl Coat {
                 &away,
                 &stops,
                 |_| 0.0070,
-                0.0045,
+                0.0045 + more,
                 false,
                 |p, n, _| on(p, n, Slot::Zip),
             );
         }
+    }
+
+    /// Pockets and cuff tabs.
+    fn fittings(&self, form: &Form, out: &mut Piece) {
+        let away = |p: Vec3| self.away(p);
+        let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
+        let front = |x: f32, y: f32| self.front(x, y);
+        let cut = self.cut;
         if cut.pulled_on() {
             self.pouch(&on, out);
         }

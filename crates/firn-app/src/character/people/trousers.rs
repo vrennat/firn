@@ -262,7 +262,7 @@ impl Trousers {
         let (gap, target) = match detail {
             Detail::Close => (0.0165, 4250),
             Detail::Near => (0.0185, 2800),
-            Detail::Middle => (0.028, 2000),
+            Detail::Middle => (0.028, 1900),
             Detail::Far => (0.045, 600),
         };
         let (top, target) = match self.bib {
