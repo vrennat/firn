@@ -319,7 +319,7 @@ impl Grind {
         };
         // Neither leg can brace on the rail after losing it.
         let wanted = if self.lost() { 0.0 } else { wanted };
-        if self.weight == 0.0 && wanted > 0.0 && !self.turning.caught {
+        if self.weight == 0.0 && wanted > 0.0 && self.mode != Mode::On && !self.turning.caught {
             self.take_over(s, rails[self.rail].narrow());
         }
         let [gain, lose] = self.tune.blend;
@@ -409,6 +409,14 @@ impl Grind {
         self.lean = 0.0;
         if self.touching() && seen.s > -0.1 {
             self.land(s, rail, &seen);
+            if self.weight == 0.0 {
+                // Straight from the snow, with no moment in the air to get ready in.
+                self.take_over(s, rail.narrow());
+                self.turning.approach(&self.tune, -input.steer());
+            }
+            if rail.narrow() {
+                self.turning.lie_across(seen.side);
+            }
         }
     }
 
@@ -577,8 +585,7 @@ impl Grind {
             self.turning.approach(t, stick);
         }
         if narrow && self.due < 0.35 {
-            // A skier who drifts one way turns the back to it.
-            self.turning.lie_across(if side > 0.0 { -1.0 } else { 1.0 });
+            self.turning.lie_across(side);
         }
     }
 

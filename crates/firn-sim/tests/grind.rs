@@ -69,6 +69,18 @@ fn plan(style: Style, width: f64, long: f64) -> Plan {
     }
 }
 
+/// The same rail behind a heap that ends level with it. Its first touch comes while the
+/// skis still stand on the snow.
+fn level(plan: Plan) -> Plan {
+    let lip = LipPlan {
+        gap: 0.0,
+        kick: 0.0,
+        over: 0.0,
+        ..plan.lip
+    };
+    Plan { lip, ..plan }
+}
+
 /// One rail 14 m down a 6 degree slope.
 fn one(plan: Plan) -> Garden {
     Garden::new(6.0, &[(0.0, 14.0, plan)])
@@ -305,6 +317,21 @@ fn a_pop_leaves_upward_and_to_the_side_of_the_left_stick() {
             assert!(run.stood() && right, "{case}: {:?}, {x:.2} m", run.exit);
         }
     }
+    // Skis that came onto a thin rail straight from the snow lie across it as well, and the
+    // legs find something to push off from.
+    let thin = plan(Style::Square, 0.28, 14.0);
+    for hill in [one(thin.clone()), one(level(thin))] {
+        let run = ride(&hill, start(0.0, 9.0), |s, _| keys(0.0, flick(s > 6.0)));
+        let over = |s: &Snapshot| {
+            let feet = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+            let rail = &hill.rails[0];
+            let along = rail.nearest(feet, None);
+            let f = rail.at(along);
+            (feet - f.p).dot(f.up) * f64::from((6.0..10.0).contains(&along))
+        };
+        let top = run.snaps.iter().map(over).fold(0.0, f64::max);
+        assert!(run.stood() && top > 0.12, "{top} m over it");
+    }
     // The right stick alone leaves no rail.
     let held = ride(&hill, start(0.0, 9.0), |_, _| {
         keys(0.0, 0.0).with_body(0.0, 1.0)
@@ -450,18 +477,20 @@ fn a_held_stick_turns_all_the_way_round_and_runs_out_into_a_stance() {
 
 #[test]
 fn steering_onto_a_rail_turns_nobody_round() {
-    let hill = one(plan(Style::Box, 0.8, 14.0));
+    let boxed = plan(Style::Box, 0.8, 14.0);
+    let hills = [one(boxed.clone()), one(level(boxed))];
     // Over from so long before the skis are down until so long after it, s.
-    for (stick, before, after) in [(0.4, 0.5, 0.1), (1.0, 0.3, 0.28), (0.55, 0.3, 9.0)] {
+    let sticks = [(0.4, 0.5, 0.1), (1.0, 0.3, 0.28), (0.55, 0.3, 9.0)];
+    for (hill, (stick, before, after)) in hills.iter().flat_map(|h| sticks.map(|s| (h, s))) {
         for side in [-1.0, 1.0] {
-            let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
+            let mut sim = Sim::new(hill, start(0.0, 9.0), Setup::default());
             let (mut on, mut snaps) = (0.0, Vec::new());
             for _ in 0..2600 {
                 let g = &sim.skier.grind;
                 let soon = -g.s / 9.0 < before && g.mode == Mode::Aim;
                 on += if g.mode == Mode::On { TICK } else { 0.0 };
                 let over = soon || on > 0.0 && on < after;
-                sim.step(&hill, &keys(if over { side * stick } else { 0.0 }, 0.0));
+                sim.step(hill, &keys(if over { side * stick } else { 0.0 }, 0.0));
                 snaps.push(sim.snapshot().clone());
             }
             let ride = Ride { snaps, exit: None };

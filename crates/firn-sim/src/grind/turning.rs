@@ -89,10 +89,11 @@ impl Turning {
         }
     }
 
-    /// Two skis do not fit side by side on a tube, so they go across it.
+    /// Two skis do not fit side by side on a tube, so they go across it. A skier who comes
+    /// in to the left of it, `side` metres, turns the back to that.
     pub fn lie_across(&mut self, side: f64) {
         if self.goal == self.from {
-            self.goal += side * QUARTER;
+            self.goal += if side > 0.0 { -QUARTER } else { QUARTER };
         }
     }
 
