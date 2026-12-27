@@ -199,12 +199,13 @@ impl Skier {
         self.pelvis.pose.point(HIP[i])
     }
 
-    /// While the skis come round, the hand keeps the body over them. For that moment
-    /// they lie flat and hold nothing, and across the path deep snow stops them under a
-    /// body that travels on. The usual plan of the hand turns with the skis, and would
-    /// push a body that does not lean any more where it leaned before.
+    /// While the skis come round, the hand keeps the body over them where they sink in.
+    /// For that moment they lie flat and hold nothing, and across the path deep snow stops
+    /// them under a body that travels on. The usual plan of the hand turns with the skis,
+    /// and would push a body that does not lean any more where it leaned before.
     fn stay_over(&self, hand: &mut Hand) {
-        let n = self.control.sense.normal;
+        let f = &self.control.sense;
+        let (n, mired) = (f.normal, fmax(f.deep, f.soft));
         let body = [&self.pelvis, &self.upper];
         let mass = body[0].mass + body[1].mass;
         let middle = (body[0].com() * body[0].mass + body[1].com() * body[1].mass) / mass;
@@ -214,8 +215,9 @@ impl Skier {
         let slide = slide.sum::<DVec3>() * 0.5;
         let [firm, damped, most] = self.tune.steady.about;
         let push = (ankles - middle) * firm + (slide - moves) * damped;
-        hand.push = push.reject_from(n).clamp_length_max(most * G) * mass * self.drive.grounded;
-        hand.catch = hand.catch.project_onto(n);
+        let push = push.reject_from(n).clamp_length_max(most * G) * mass * self.drive.grounded;
+        hand.push = hand.push.lerp(push, mired);
+        hand.catch = hand.catch.lerp(hand.catch.project_onto(n), mired);
     }
 
     /// Stands the skier on the snow at `(x, z)`, gliding along `heading`.
