@@ -442,7 +442,7 @@ fn lies(w: &Wearer) -> Option<Vec<Vec3>> {
 
 /// Where hair behind the head turns, if it is made as it lies on the jacket. For the bones
 /// that swing it.
-pub fn draped(look: &Look) -> Option<Drape> {
+pub(in crate::character) fn draped(look: &Look) -> Option<Drape> {
     let look = look.sanitized().drawn();
     if ![LONG, PONYTAIL].contains(&look.part(Part::Hair).style) {
         return None;
