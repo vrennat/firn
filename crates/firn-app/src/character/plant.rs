@@ -19,6 +19,8 @@ pub(super) struct Hold {
     pub drag: f64,
     /// Which way the dragged tip lies from the hand.
     pub beside: DVec3,
+    /// How much of the get-up is still in the shoulders.
+    pub rising: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -151,7 +153,17 @@ impl Plant {
             }
         };
         let lift = hold.lift * (1. - hold.drag) * (1. - self.flick());
-        let dir = hold.previous.map_or(dir, |old| sweep(old, dir, SWING * dt));
+        let dir = hold.previous.map_or(dir, |old| {
+            // A recovering wrist guides the basket back into its trail.
+            // The simulation hands back the controls in one tick and can
+            // reverse the desired direction while the hand is still low.
+            let mut limit = SWING * dt;
+            if hold.rising > 0. {
+                let follow = 1. - (-10. * dt / hold.rising).exp();
+                limit = ((SWING - 6. * hold.rising) * dt).min(old.angle_between(dir) * follow);
+            }
+            sweep(old, dir, limit)
+        });
         let dir = clear_snow(grip, dir, normal, length + slide, &|x, z| {
             ground(x, z) + lift
         });
@@ -178,6 +190,7 @@ const SWING: f64 = 9.0;
 pub(super) fn brace(
     grip: DVec3,
     last: DVec3,
+    swing: &mut f64,
     away: DVec3,
     length: f64,
     ground: &dyn Fn(f64, f64) -> f64,
@@ -191,9 +204,23 @@ pub(super) fn brace(
     let from = tangent(last).normalize_or(up.any_orthonormal_vector());
     let to = tangent(away).normalize_or(from);
     let yaw = up.dot(from.cross(to)).atan2(from.dot(to));
-    let rate = 2.5 + 4.5 * smoothstep(0.22, 0.74, rise);
-    let along = DQuat::from_axis_angle(up, yaw.clamp(-rate * dt, rate * dt)) * from;
-    let pole = touch(grip, up, along, length, ground);
+    // The target can sweep around behind a glove, through the seam at
+    // half a turn. Brake the old swing before starting the opposite one.
+    let rate = 2.5 + 4.5 * smoothstep(0.22, 0.74, rise) - 4. * smoothstep(0.78, 1., rise);
+    let wanted = (14. * yaw).clamp(-rate, rate);
+    let change = (wanted - *swing) * (1. - (-34. * dt).exp());
+    *swing += change;
+    let turn = DQuat::from_axis_angle(up, wanted * dt - change / 34.);
+    let pole = touch(grip, up, turn * from, length, ground);
+    // Brake a basket coming down from overhead. Leave the turn along
+    // the slope alone, and follow a rising surface immediately.
+    let swung = turn * last;
+    let pole = if swung.dot(up) > pole.dot(up) {
+        let lower = 1. - (-24. * dt).exp() * (1. - smoothstep(0.18, 0.28, rise));
+        sweep(swung, pole, swung.angle_between(pole) * lower)
+    } else {
+        pole
+    };
     sweep(last, pole, 12. * dt)
 }
 
@@ -276,9 +303,10 @@ fn braced_pole_sweeps_the_slope_when_the_grip_reverses() {
     let mut dir = touch(grip, up, DVec3::X, length, &ground);
     for hz in [30., 60., 120.] {
         let dt = 1. / hz;
+        let mut swing = 0.;
         for frame in 0..hz as usize {
             let rise = frame as f64 * dt;
-            let new = brace(grip, dir, -DVec3::X, length, &ground, rise, dt);
+            let new = brace(grip, dir, &mut swing, -DVec3::X, length, &ground, rise, dt);
             let tip = grip + length * new;
             assert!((tip.y - ground(tip.x, tip.z)).abs() < 0.001);
             assert!(dir.angle_between(new) <= 12. * dt + 1e-6);
@@ -286,6 +314,40 @@ fn braced_pole_sweeps_the_slope_when_the_grip_reverses() {
         }
         assert!(dir.x < -0.9);
         dir = touch(grip, up, DVec3::X, length, &ground);
+    }
+}
+
+#[test]
+fn the_basket_brakes_before_reversing_on_the_snow() {
+    let grip = DVec3::Y * 0.4;
+    let ground = |_: f64, _: f64| 0.;
+    let length = 1.2;
+    for hz in [30., 60., 120.] {
+        let mut dir = touch(grip, DVec3::Y, DVec3::X, length, &ground);
+        let mut swing = 0.;
+        let mut turn = |dir: DVec3, sign: f64| {
+            let across = DVec3::Y.cross(dir) * sign;
+            brace(
+                grip,
+                dir,
+                &mut swing,
+                across,
+                length,
+                &ground,
+                0.75,
+                1. / hz,
+            )
+        };
+        for _ in 0..(hz / 6.) as usize {
+            dir = turn(dir, 1.);
+        }
+        let next = turn(dir, -1.);
+        assert!(dir.cross(next).y > 0., "instant reversal at {hz} Hz");
+        dir = next;
+        for _ in 0..(hz / 10.) as usize {
+            dir = turn(dir, -1.);
+        }
+        assert!(dir.cross(turn(dir, -1.)).y < 0.);
     }
 }
 

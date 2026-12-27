@@ -7,6 +7,7 @@
 pub mod animate;
 mod clear;
 pub(crate) mod cloth;
+mod contact;
 pub mod draw;
 mod fall;
 mod flight;
@@ -18,6 +19,7 @@ pub mod model;
 pub mod people;
 mod plant;
 pub mod skeleton;
+pub(crate) mod ski;
 mod slide;
 pub(crate) mod springs;
 

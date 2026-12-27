@@ -1,0 +1,67 @@
+//! Sample the bent and twisted running edge for the skin and for landing spray.
+use firn_sim::{
+    math::smoothstep,
+    ski::{SkiPreset, SkiShape},
+    snapshot::{SKI_NODES, SkiNode, SkiSnap},
+};
+use glam::{DQuat, DVec3};
+
+use super::{skeleton::RigidTransform, springs::DampedSpring3};
+
+/// Snapshots give us the length. Each preset has one of its own.
+pub fn preset(ski: &SkiSnap) -> Option<SkiPreset> {
+    let length = ski.nodes[SKI_NODES - 1].s - ski.nodes[0].s;
+    SkiPreset::ALL
+        .into_iter()
+        .find(|p| (SkiShape::preset(*p).length - length).abs() < 0.01)
+}
+
+/// Base height and twist about the ski at a distance from the binding.
+pub fn sample(nodes: &[SkiNode; SKI_NODES], q: f64) -> (f64, f64) {
+    if q <= nodes[0].s {
+        return (nodes[0].height, nodes[0].twist);
+    }
+    if q >= nodes[SKI_NODES - 1].s {
+        return (nodes[SKI_NODES - 1].height, nodes[SKI_NODES - 1].twist);
+    }
+    for i in 0..(SKI_NODES - 1) {
+        let a = nodes[i];
+        let b = nodes[i + 1];
+        if q <= b.s {
+            let t = ((q - a.s) / (b.s - a.s).max(1e-6)).clamp(0.0, 1.0);
+            return (
+                a.height + (b.height - a.height) * t,
+                a.twist + (b.twist - a.twist) * t,
+            );
+        }
+    }
+    (nodes[SKI_NODES - 1].height, nodes[SKI_NODES - 1].twist)
+}
+
+/// One section in the frame of the boot. Only the flex carries momentum,
+/// never the binding or the trajectory of a released ski.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Flex(Option<DampedSpring3>);
+
+impl Flex {
+    pub fn section(&mut self, nodes: &[SkiNode; SKI_NODES], s: f64, dt: f64) -> RigidTransform {
+        if s == 0. {
+            return RigidTransform::IDENTITY;
+        }
+        let (h, tw) = sample(nodes, s);
+        let lo = (s - 0.04).max(nodes[0].s);
+        let hi = (s + 0.04).min(nodes[SKI_NODES - 1].s);
+        let slope = (sample(nodes, hi).0 - sample(nodes, lo).0) / (hi - lo).max(1e-4);
+        let target = DVec3::new(h, -slope.atan(), tw);
+        let spring = self.0.get_or_insert_with(|| DampedSpring3::new(target));
+        // A bump pushing up on the base needs a quicker response than
+        // chatter or the ski unwinding as the binding releases.
+        let push = smoothstep(0.02, 0.10, h - spring.pos.x);
+        spring.step(target, 54. + 24. * push, 1., dt);
+        let [height, pitch, twist] = spring.pos.to_array();
+        RigidTransform::new(
+            DVec3::new(0., height, s),
+            DQuat::from_rotation_x(pitch) * DQuat::from_rotation_z(twist),
+        )
+    }
+}

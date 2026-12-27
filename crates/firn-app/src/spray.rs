@@ -5,12 +5,16 @@
 //! only the kind of snow under the ski picks the shape of the spray.
 
 use firn_sim::{
+    math::smoothstep,
+    ski::SkiShape,
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::{Parcel, SURFACE_KINDS, SurfaceDesc, SurfaceKind, Thrown},
     terrain::Terrain,
 };
 use glam::{DVec3, Vec4};
 use serde::{Deserialize, Serialize};
+
+use crate::character::ski;
 
 /// Seeds one drawn frame may add. A tumbling body throws hundreds of parcels a
 /// frame, which would push the rest of its own burst out of the buffer.
@@ -289,24 +293,48 @@ pub fn landing(s: &Snapshot, looks: &SprayLooks, hill: &dyn Terrain) -> Vec<Burs
     }
     let mut out = Vec::new();
     for ski in s.skis.iter().filter(|ski| ski.attached) {
+        let shape = SkiShape::preset(ski::preset(ski).unwrap_or_default());
         let forward = ski.pose.q * DVec3::Z;
         let up = hill.surface(ski.pose.p.x, ski.pose.p.z).normal();
         let left = up.cross(forward).normalize_or(DVec3::X);
         let forward = left.cross(up);
         let along = s.velocity.dot(forward);
         for (side, part) in [1., -1.].iter().flat_map(|a| [(*a, 0), (*a, 1), (*a, 2)]) {
-            // Tail, boot and tip. The tip throws furthest.
-            let at = |k: f64| {
-                let mut p = ski.pose.p + forward * (k * 0.55 - 0.85) + left * (side * 0.06);
-                p.y = hill.height(p.x, p.z) + 0.02;
-                p
+            // A tail-first landing can have both tips well above the snow.
+            // Follow each edge of the bent ski, including its roll and twist.
+            let span = (shape.wide_tail + shape.wide_tip) / 3.;
+            let start = f64::from(part) * span - shape.wide_tail;
+            let at = |along: f64| {
+                let z = start + along * span;
+                let (h, twist) = ski::sample(&ski.nodes, z);
+                let x = side * shape.half_width(z);
+                let p = ski
+                    .pose
+                    .point(DVec3::new(x * twist.cos(), h + x * twist.sin(), z));
+                let snow = hill.height(p.x, p.z);
+                (p.with_y(snow + 0.02), p.y - snow)
             };
-            let edge = [at(f64::from(part) + 1.), at(f64::from(part))];
-            let middle = (edge[0] + edge[1]) * 0.5;
+            // Trim a partly lifted section at the point where even the
+            // loose snow on top stops reaching it.
+            const REACH: f64 = 0.075;
+            let (middle, gap) = at(0.5);
+            let contact = 1. - smoothstep(0.015, REACH, gap);
+            if contact == 0. {
+                continue;
+            }
+            let edge = [1., 0.].map(|end| {
+                let (p, height) = at(end);
+                if height > REACH {
+                    middle.lerp(p, (REACH - gap) / (height - gap))
+                } else {
+                    p
+                }
+            });
             let snow = hill.appearance(middle.x, middle.z);
             let soft = f64::from(1. - snow.hardness.clamp(0., 1.)).powi(2);
             let deep = (l.depth * speed * soft).min(0.3);
-            let mass = deep * 0.55 * 0.12 * f64::from(snow.density);
+            let width = 2. * shape.half_width(start + 0.5 * span);
+            let mass = deep * edge[0].distance(edge[1]) * width * contact * f64::from(snow.density);
             let reach = 0.8 + 0.2 * f64::from(part);
             let velocity = left * (side * l.out * speed * reach)
                 + up * (l.up * speed * reach * (0.4 + 0.6 * soft))
@@ -541,6 +569,47 @@ mod tests {
         let after = sum(&joined.iter().map(|b| b.thrown).collect::<Vec<_>>());
         assert!((before.0 - after.0).abs() < 1e-9);
         assert!((before.1 - after.1).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_landing_only_kicks_snow_from_edges_in_reach() {
+        let hill = TestHill::default();
+        let looks = SprayLooks::default();
+        let mut s = Snapshot::default();
+        let x = Lane::Powder.centre();
+        let z = 200.;
+        for ski in &mut s.skis {
+            ski.attached = true;
+            ski.pose.p = DVec3::new(x, hill.height(x, z), z);
+            ski.pose.q = glam::DQuat::from_rotation_arc(DVec3::Y, hill.surface(x, z).normal());
+        }
+        s.events = vec![SimEvent::Landing { speed: 5. }];
+        let mass = |s: &Snapshot| {
+            landing(s, &looks, &hill)
+                .iter()
+                .map(|b| b.thrown.parcel.mass)
+                .sum::<f64>()
+        };
+        let both = mass(&s);
+        assert!(both > 0.);
+        s.skis[1].pose.p.y += 0.35;
+        let one = mass(&s);
+        assert!(
+            (2. * one - both).abs() < 1e-6,
+            "one ski {one} kg, both {both} kg"
+        );
+        s.skis[0].pose.q *= glam::DQuat::from_rotation_x(-0.32);
+        let tail = landing(&s, &looks, &hill);
+        assert!(!tail.is_empty() && tail.iter().all(|b| b.thrown.parcel.position.z <= z + 0.1));
+        // A gentler tilt leaves the middle of the forward section in
+        // reach, but the raised end must not draw a line of spray.
+        s.skis[0].pose.q *= glam::DQuat::from_rotation_x(0.20);
+        let front = landing(&s, &looks, &hill)
+            .into_iter()
+            .flat_map(|b| b.thrown.edge)
+            .map(|p| (s.skis[0].pose.q.conjugate() * (p - s.skis[0].pose.p)).z)
+            .fold(0., f64::max);
+        assert!((0.50..0.69).contains(&front), "spray ends at {front} m");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use glam::{DVec2, DVec3, Vec3Swizzles, Vec4};
 
-use crate::character::springs::DampedSpring1;
+use crate::character::springs::{DampedSpring1, DampedSpring3};
 
 mod snow;
 pub(crate) use snow::{Canopy, Release};
@@ -54,7 +54,7 @@ struct Brushed {
     round: f64,
     /// Angle about the trunk and angle over, rad.
     turn: DampedSpring1,
-    lean: DampedSpring1,
+    lean: DampedSpring3,
 }
 
 #[derive(Default)]
@@ -70,7 +70,7 @@ impl Branches {
 
     /// The skier touches the plant that stands at `foot`, a little (0) or in full (1).
     pub fn brush(&mut self, foot: DVec3, amp: f64, time: f64) {
-        let amp = amp.clamp(0.2, 1.);
+        let amp = amp.clamp(0., 1.);
         let near = |b: &&mut Brushed| (b.foot - foot).xz().length() < SAME;
         if let Some(b) = self.list.iter_mut().find(near) {
             b.amp = if time - b.last < HOLD {
@@ -92,7 +92,7 @@ impl Branches {
             way: DVec2::X,
             round: 1.,
             turn: DampedSpring1::new(0.),
-            lean: DampedSpring1::new(0.),
+            lean: DampedSpring3::new(DVec3::ZERO),
         });
     }
 
@@ -105,7 +105,7 @@ impl Branches {
         for b in &mut self.list {
             if time - b.last >= HOLD {
                 b.turn.step(0., SWINGS[0], SWINGS[1], dt);
-                b.lean.step(0., SWINGS[0], SWINGS[1], dt);
+                b.lean.step(DVec3::ZERO, SWINGS[0], SWINGS[1], dt);
                 continue;
             }
             let from = (hip - b.foot).xz();
@@ -115,22 +115,29 @@ impl Branches {
             b.foot.y = hip.y - MIDDLE;
             // Straight at the trunk no side is the right one.
             let across = (b.toward.perp_dot(b.way) / 0.35).clamp(-1., 1.);
-            b.round = if across < 0. { -1. } else { 1. };
-            let much = 0.6 + 0.4 * b.amp;
+            // A glancing brush still shows. A skier resting against
+            // the trunk should barely stir it.
+            let much = b.amp.sqrt();
             let turn = (ROOM / far.max(0.5)).min(TURN) * much * across;
             b.turn.step(turn, PUSHED, 1., dt);
-            b.lean.step(LEAN * much, PUSHED, 1., dt);
+            // Change sides only as the branch passes back through rest.
+            // After a rebound the skier can reverse long before the wood.
+            b.round = b.turn.pos.signum();
+            b.lean
+                .step(b.way.extend(0.) * (LEAN * much), PUSHED, 1., dt);
         }
     }
 
     pub fn uniform(&self, eye: DVec3) -> Uniform {
         let mut all = Uniform::default();
         for (to, b) in all.iter_mut().zip(&self.list) {
-            let [toward, way] = [b.toward, b.way].map(|v| v.as_vec2());
+            let toward = b.toward.as_vec2();
+            let lean = b.lean.pos.xy();
+            let way = lean.normalize_or_zero().as_vec2();
             *to = Bent {
                 at: (b.foot - eye).as_vec3().extend(1.),
                 turn: Vec4::new(toward.x, toward.y, b.turn.pos as f32, b.round as f32),
-                lean: Vec4::new(way.x, way.y, b.lean.pos as f32, 0.),
+                lean: Vec4::new(way.x, way.y, lean.length() as f32, 0.),
             };
         }
         all
@@ -188,6 +195,40 @@ mod tests {
             }
             assert!(turn[239].abs() < 0.01, "{speed} m/s: {}", turn[239]);
         }
+    }
+
+    #[test]
+    fn a_tap_barely_tips_a_sapling() {
+        let mut all = Branches::default();
+        all.brush(DVec3::ZERO, 0.005, 0.);
+        for i in 1..20 {
+            all.step(DVec3::X, DVec3::Z, f64::from(i) * DT);
+            let b = all.uniform(DVec3::ZERO)[0];
+            assert!(b.lean.z < 0.1 && b.turn.z.abs() < 0.05, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn a_sapling_cannot_reverse_in_a_frame_when_the_skier_rebounds() {
+        let mut all = Branches::default();
+        let mut bend = |k: i32, way: DVec3| {
+            let time = f64::from(k) * DT;
+            all.brush(DVec3::ZERO, 1., time);
+            all.step(DVec3::X, way, time);
+            let b = all.uniform(DVec3::ZERO)[0];
+            (b.lean.y * b.lean.z, b.turn.z, b.turn.w)
+        };
+        for k in 0..10 {
+            bend(k, DVec3::Z);
+        }
+        let (over, _, _) = bend(10, DVec3::Z);
+        let (next, turn, round) = bend(11, -DVec3::Z);
+        assert!(over > 0.8 && (next - over).abs() < 0.25, "{over} -> {next}");
+        assert!(turn * round > 0., "the loaded bough switched sides");
+        for k in 12..24 {
+            bend(k, -DVec3::Z);
+        }
+        assert!(bend(24, -DVec3::Z).0 < -0.8);
     }
 
     #[test]

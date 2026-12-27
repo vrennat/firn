@@ -18,7 +18,7 @@ use firn_sim::{
 use glam::DVec3;
 
 use super::wire::Moment;
-use crate::character::{AnimView, Animator, Bone, Look, SKI_BONES, THICK, draw::Shown};
+use crate::character::{Animator, Bone, Look, SKI_BONES, THICK, draw::Shown};
 
 /// How late the skier is shown, s, and the most when the network is uneven.
 pub const LATE: [f64; 2] = [0.1, 0.25];
@@ -198,14 +198,7 @@ impl Partner {
         let way = if goal { dt / FADE } else { -dt / FADE };
         self.presence = (self.presence + way).clamp(0., 1.);
         if self.presence > 0. {
-            self.pose = self.animator.update(
-                &self.shown,
-                &AnimView {
-                    ground: &|x, z| hill.height(x, z),
-                    look_ahead: None,
-                    dt: dt.min(0.05),
-                },
-            );
+            self.pose = self.animator.on_hill(&self.shown, hill, dt.min(0.05));
         }
     }
 

@@ -1080,6 +1080,19 @@ mod tests {
             particles: 1.,
             ..Settings::default()
         };
+        placed_with(g, p, hill, [eye, at], age, subject, air, cfg)
+    }
+
+    fn placed_with(
+        g: &Gpu,
+        p: &Particles,
+        hill: &TestHill,
+        [eye, at]: [DVec3; 2],
+        age: f64,
+        subject: Subject,
+        air: Air,
+        cfg: Settings,
+    ) -> Placed {
         let view = View {
             eye,
             direction: (at - eye).normalize(),
@@ -1142,6 +1155,49 @@ mod tests {
 
     fn sun() -> Vec3 {
         Vec3::new(0.6, 0.6, 0.5).normalize()
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn snowfall_keeps_its_place_when_a_ski_throws_spray() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let at = DVec3::new(20., hill.height(20., 200.), 200.);
+        let flakes = |p: &Particles| {
+            // Three reductions from full detail give an odd 27 copies
+            // per parcel. Compare at the same instant after the spray dies.
+            let cfg = Settings {
+                snowfall: 1.,
+                medium: false,
+                particles: 0.75_f32.powi(3),
+                ..Settings::default()
+            };
+            let mut grains = placed_with(
+                &gpu,
+                p,
+                &hill,
+                [at + DVec3::Y * 2., at],
+                10.,
+                Subject::of(&Snapshot::default()),
+                Air::default(),
+                cfg,
+            )
+            .grains;
+            grains.sort_by(|a, b| {
+                a.x.total_cmp(&b.x)
+                    .then(a.y.total_cmp(&b.y))
+                    .then(a.z.total_cmp(&b.z))
+            });
+            grains
+        };
+        let clear = flakes(&p);
+        assert!(clear.len() > 1000);
+        throw(&gpu, &mut p, &hill, at, Throw { steps: 1, ..STOP });
+        assert_eq!(p.count, 1);
+        let after = flakes(&p);
+        assert_eq!(clear.len(), after.len());
+        assert!(clear == after, "the same flakes moved to a different layer");
     }
 
     #[test]

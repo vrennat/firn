@@ -109,8 +109,8 @@ impl DampedSpring1 {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DampedSpring3 {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DampedSpring3 {
     pub pos: DVec3,
     pub vel: DVec3,
 }
