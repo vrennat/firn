@@ -139,8 +139,10 @@ fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
             );
             let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
             let mut least = f64::INFINITY;
+            let mut wedged = false;
             for _ in 0..5000 {
                 sim.step(&hill, &brake);
+                wedged |= sim.skier.control.wedge > 0.5;
                 let shape = &sim.skier.skis[0].shape;
                 let z = shape.wide_tip;
                 let [a, b] = [0, 1].map(|i| {
@@ -153,6 +155,10 @@ fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
             }
             println!("{ski:?} on {slope} degrees: {least:.3} m between the tips");
             assert!(sim.fall().is_none());
+            assert!(
+                wedged,
+                "{ski:?} on {slope} degrees: never braked in a wedge"
+            );
             assert!(least > 0., "{ski:?} on {slope} degrees: tips {least:.2} m");
         }
     }
