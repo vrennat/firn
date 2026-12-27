@@ -206,7 +206,7 @@ impl Default for GrindTuning {
             planned: 0.15,
             pop: [3.0, 0.25, 1.5, 3.5, 3.2],
             pick: [0.05, 0.12],
-            short: [0.6, 1.0],
+            short: [0.35, 0.6],
             stopped: 1.6,
             skip: 1.6,
             tucks: 0.09,

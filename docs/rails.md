@@ -25,11 +25,14 @@ A pop is the only way off before the end. (Playtest, 2026-12-26, of stepping off
 right stick: "feels kinda janky".) The left stick picks the side of it over a short while
 after the flick, because two thumbs never move at once (`pick`): it counts if it is over
 for 0.05 s and came over at the latest 0.12 s after the flick. Let go before the flick, or
-up to 0.05 s after it, and the pop goes straight up. A pop that would come down past the
-end anyway gets less and less sideways speed (`short`): all of it with a whole jump of
-rail left, none with less than 0.6 of one, so a 270 out is not pushed off its line. Skis
-that swing past straight on a thin rail have nothing to push off from, so a pop asked for
-then waits until they are across again. A skier who has nearly stopped on a rail steps
+up to 0.05 s after it, and the pop goes straight up. A pop near the end goes straight on
+(`short`): it gets no sideways speed with less than 0.35 of a jump of rail left, about
+0.25 s, and all of it with 0.6 of one, so a 270 out is not pushed off its line. Skis that
+swing past straight on a thin rail have nothing to push off from. A pop asked for then
+comes at once all the same: the hidden hand gives it the speed that the legs cannot, and
+no more. So the skier is off the rail about 0.3 s after the flick, whatever the skis were
+doing. A pop off the lip in which the skis brush the rail on the way up is still a jump
+onto it. A skier who has nearly stopped on a rail steps
 down by themselves, to the side of the stick and to the left without it, and lands looking
 along the rail.
 

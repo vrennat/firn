@@ -297,12 +297,14 @@ fn a_pop_leaves_upward_and_to_the_side_of_the_left_stick() {
     }
 
     // The stick is over from so long after the flick until so long after it, s. Two thumbs
-    // are never at once. Who pops in the last metre comes down past the end anyway.
+    // are never at once. The side counts as long as there is time to get out there: not in
+    // the last quarter of a second.
     for (at, from, to, exit, aside) in [
         (0.6, -0.4, -0.06, Exit::End, false),
         (0.6, -0.4, 0.3, Exit::Pop, true),
         (0.6, -0.08, 0.1, Exit::Pop, true),
         (0.6, 0.08, 0.2, Exit::Pop, true),
+        (1.15, -0.4, 0.3, Exit::Pop, true),
         (1.4, -0.4, 0.3, Exit::Pop, false),
     ] {
         for side in [-1.0, 1.0] {
@@ -505,6 +507,40 @@ fn steering_onto_a_rail_turns_nobody_round() {
             assert!(
                 ride.stood() && ride.on().count() > 500 && left - right < 105.0,
                 "{stick} from {before} to {after} s: {right:.0} to {left:.0}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pop_out_of_a_turn_on_a_thin_rail_goes_to_its_side_at_once() {
+    // The stick goes over so long before the flick, s, and turns the skis: they are on their
+    // way past straight, light and with nothing to push off from.
+    let hill = one(plan(Style::Tube, 0.1, 22.0));
+    for before in [0.02, 0.08, 0.14, 0.2, 0.26, 0.35] {
+        for side in [-1.0, 1.0] {
+            let mut sim = Sim::new(&hill, start(0.02 * side, 9.0), Setup::default());
+            let (mut on, mut off, mut after) = (0.0, None, 0.0);
+            while after < 1.0 {
+                let there = sim.skier.grind.mode == Mode::On;
+                on += if there { TICK } else { 0.0 };
+                after += if off.is_some() { TICK } else { 0.0 };
+                let over = (0.8 - before..0.95).contains(&on) && off.is_none();
+                let body = if there { flick(on > 0.8) } else { 0.0 };
+                sim.step(&hill, &keys(if over { side } else { 0.0 }, body));
+                for event in &sim.snapshot().events {
+                    if let SimEvent::RailOff { exit, .. } = event {
+                        off = Some((*exit, on - 0.8));
+                    }
+                }
+                assert_ne!(sim.snapshot().mode, SkierMode::Crashed);
+            }
+            // Left is +x here, and the stick is negative to the left.
+            let (exit, late) = off.unwrap();
+            let x = -side * sim.snapshot().com.x;
+            assert!(
+                exit == Exit::Pop && late < 0.33 && x > 0.6,
+                "{side}, {before} s before: {exit:?} {late:.2} s after the flick, {x:.2} m"
             );
         }
     }

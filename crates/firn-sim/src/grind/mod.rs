@@ -34,6 +34,9 @@ const LATE: f64 = 0.08;
 /// Who pops onto a rail and still goes up as fast as this has not come down on it, m/s.
 const BRUSH: f64 = 0.5;
 
+/// What a pop without the legs saves of the time they would need to lift the skier, s.
+const SPARED: f64 = 0.07;
+
 /// Ticks between two looks for a rail ahead.
 const LOOK: u32 = 12;
 
@@ -104,9 +107,9 @@ struct Hop {
     side: f64,
     aside: f64,
     exit: Exit,
-    /// Only to take the skis past straight on a narrow rail, and the feet are already
-    /// on their way up for it.
+    /// Only to take the skis past straight on a narrow rail.
     swap: bool,
+    /// The legs have nothing to push off from, so they pull the feet up.
     tucked: bool,
 }
 
@@ -426,10 +429,10 @@ impl Grind {
                 self.take_over(s, rail.narrow());
                 self.turning.approach(&self.tune, -input.steer());
             }
+            self.turning.touch(&self.tune, self.popped);
             if rail.narrow() {
                 self.turning.lie_across(seen.side);
             }
-            self.turning.touch(&self.tune, self.popped);
         }
     }
 
@@ -587,7 +590,10 @@ impl Grind {
 
     /// Reads the stick on the way to a rail.
     fn come_on(&mut self, s: &Skier, narrow: bool, stick: f64, side: f64, dt: f64) {
-        self.popped |= s.control.pop.begun();
+        if s.control.pop.begun() {
+            // The snow gave them that pop. It is not for the rail as well.
+            (self.popped, self.asked) = (true, 0.0);
+        }
         let t = &self.tune;
         if self.weight > 0.0 && self.popped && s.control.sense.contact.iter().sum::<f64>() < 0.5 {
             // Whoever pops with the stick over means more than to steer.
@@ -606,11 +612,22 @@ impl Grind {
         self.exit == Exit::Pop || self.hop.is_some_and(|h| !h.swap)
     }
 
+    /// Upward speed that a pop still has to get without the legs, m/s: they are tucked, or
+    /// were long already when a late thumb asked for more. The body takes the skis along at
+    /// two thirds of its own speed.
+    fn lacks(&self, s: &Skier, hop: &Hop) -> f64 {
+        let alone = hop.tucked || hop.side != 0.0 && self.loose > 0.0;
+        if hop.swap || !alone || hop.time > self.tune.pop[1] {
+            return 0.0;
+        }
+        fmax(2.0 / 3.0 * hop.up - s.velocity().dot(self.frame.up), 0.0)
+    }
+
     /// Seconds until a hop brings the skis down to the rail again.
     fn down(&self, s: &Skier, hop: &Hop) -> f64 {
         let gn = G * self.frame.up.y;
         if self.loose > 0.0 {
-            let rise = s.velocity().dot(self.frame.up);
+            let rise = s.velocity().dot(self.frame.up) + self.lacks(s, hop);
             return (rise + sqrt(rise * rise + 2.0 * gn * fmax(self.high, 0.0))) / gn;
         }
         // The legs push for a while, and then take the skis along at two thirds of the
@@ -652,26 +669,24 @@ impl Grind {
     fn jump(&mut self, s: &Skier, rail: &Rail, seen: &Seen) {
         let t = self.tune;
         self.hop = self.hop.map(|hop| self.send(s, rail, seen, hop));
-        // Skis that lie along a narrow rail have nothing to push off from. A moment later
-        // they are past that.
+        // Skis that swing past straight on a narrow rail are light, and lie along it with
+        // nothing to push off from. The player cannot know of either, so a pop comes at once
+        // all the same.
         let across = !rail.narrow() || fabs(sin(self.turning.yaw)) > 0.5;
-        let swaps = self.hop.is_some_and(|h| h.swap);
-        if self.asked > 0.0 && (swaps || !across) {
-            // The player cannot know of either, so the pop waits and is not forgotten.
-            self.asked = t.memory;
-        }
-        let pops = self.asked > 0.0 && across;
-        // The hop of a turn becomes a pop as long as there is something to push off from.
-        let begun = swaps && self.loose == 0.0;
+        let light = rail.narrow() && self.loose > 0.0 || self.hop.is_some();
+        let pops = self.asked > 0.0 && !self.flies();
         let ready = self.hop.is_none() && self.loose == 0.0 && self.time > 0.05;
-        if !(ready || begun && pops) {
+        if !(ready || light && pops) {
             return;
         }
         let hop = if pops {
             self.asked = 0.0;
+            let tucked = self.loose > 0.0 || !across;
             Hop {
+                time: if tucked { SPARED } else { 0.0 },
                 up: t.pop[0] * self.charge,
                 exit: Exit::Pop,
+                tucked,
                 ..Hop::default()
             }
         } else if fabs(self.speed) < 0.6 && self.time > 0.3 {
@@ -738,11 +753,6 @@ impl Grind {
             let square = seen.frame.up.cross(path).normalize_or_zero();
             let most = 2.0 * t.pull[1];
             self.pull = square * clamp((hop.side - now) / 0.05, -most, most);
-            // A thumb that came late asked for more when the legs were long already.
-            let short = 2.0 / 3.0 * hop.up - s.velocity().dot(seen.frame.up);
-            if self.loose > 0.0 && hop.time < t.pop[1] {
-                self.pull += seen.frame.up * clamp(short / 0.03, 0.0, 40.0);
-            }
         } else if self.loose > 0.02 {
             // Hold a bounce, a hop, a light ski that turns and a pop straight up over the
             // rail.
@@ -758,6 +768,9 @@ impl Grind {
             let push = bend * fmax(1.0 - load, 0.0);
             self.pull += seen.frame.left * clamp(push, -t.pull[1], t.pull[1]);
         }
+
+        let lacks = self.hop.map_or(0.0, |h| self.lacks(s, &h));
+        self.pull += seen.frame.up * fmin(lacks / 0.03, 40.0);
 
         let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)
             / (s.upper.mass + s.pelvis.mass);
