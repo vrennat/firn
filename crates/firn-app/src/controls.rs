@@ -31,8 +31,8 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
-    /// In a flight with time for a flip. W and S pressed just before it were meant for
-    /// that as well.
+    /// In a flight with time for a flip. After a pop, W and S pressed just before it were
+    /// meant for that as well.
     pub soaring: bool,
     /// Horizontal arrows can twist the skis through rail contact.
     pub rail: bool,
@@ -231,6 +231,8 @@ pub struct Controls {
     crouched: bool,
     /// Time left of the flick up that a key cannot do, s.
     flick: f64,
+    /// Time left in which that counts as a pop off the lip that comes, s.
+    popped: f64,
     mouse_look: DVec2,
     active_pad: Option<usize>,
     pads: Vec<(usize, PadSnapshot)>,
@@ -271,6 +273,7 @@ impl Controls {
             held: [0.; 2],
             crouched: false,
             flick: 0.,
+            popped: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -569,14 +572,15 @@ impl Controls {
     fn note_air_keys(&mut self, options: InputOptions, dt: f64) {
         const KEYS: [KeyCode; 6] = [KeyW, KeyS, ArrowUp, ArrowDown, ArrowLeft, ArrowRight];
         /// Players press the key for a flip up to that long before the lip, s, and it is
-        /// noticed a little after it.
+        /// noticed a little after it. Without a pop it was `go` or the brake: off a cliff
+        /// that would throw them over.
         const EARLY: f64 = 0.35;
         let [aloft, rail, soaring] =
             [options.aloft, options.rail, options.soaring].map(|on| on && options.riding);
         for (i, key) in [KeyW, KeyS].into_iter().enumerate() {
             let down = self.held_or_tapped(key);
             self.held[i] = if down { self.held[i] + dt } else { 0. };
-            if down && soaring && self.held[i] < EARLY {
+            if down && soaring && self.popped > 0. && self.held[i] < EARLY {
                 self.air_keys.insert(key);
             }
         }
@@ -596,13 +600,17 @@ impl Controls {
     fn note_crouch(&mut self, options: InputOptions, dt: f64) {
         /// Long enough for a frame or two at any rate, s.
         const FLICK: f64 = 0.06;
+        /// Players let go of the crouch 0.2 to 0.35 s before the lip.
+        const POPPED: f64 = 0.5;
         self.flick = (self.flick - dt).max(0.);
+        self.popped = (self.popped - dt).max(0.);
         let held = options.riding && self.held_or_tapped(Space);
         if held {
             // Pressed in the air it is a grab.
             self.crouched |= !options.aloft;
         } else if std::mem::take(&mut self.crouched) && options.riding {
             self.flick = FLICK;
+            self.popped = POPPED;
         }
     }
 
@@ -776,6 +784,7 @@ mod tests {
             held: [0.; 2],
             crouched: false,
             flick: 0.,
+            popped: 0.,
             mouse_look: DVec2::ZERO,
             pads: Vec::new(),
             rest: Default::default(),
@@ -801,6 +810,7 @@ mod tests {
                 ..Default::default()
             };
             controls.note_air_keys(riding, 0.1);
+            controls.note_crouch(riding, 0.1);
             controls.axes_from(PadSnapshot::default(), riding).0
         };
         let mut frame = |keys: &[KeyCode], aloft| fly(keys, aloft, false);
@@ -816,11 +826,15 @@ mod tests {
         assert_eq!(sticks(frame(&[KeyS], false)), (0., 1., 0.));
         assert_eq!(frame(&[ArrowDown, ArrowRight], true).body(), -1.);
 
-        // 30 of the 134 flights that the player skied with keys on 26 December began with W or
-        // S down up to 0.3 s before the lip. No flip came for as long as it was held.
-        // Who has been braking for longer goes on braking.
-        for (before, then) in [(2, (0., 0., -1.)), (5, (0., 1., 0.))] {
-            fly(&[], false, false);
+        // 19 of the 134 long flights that the player skied with keys on 26 December began with W
+        // or S down for up to 0.35 s, all of them after a pop. No flip came for as long as it
+        // was held. Who has been braking for longer, or without a pop, goes on braking.
+        for (pop, before, then) in [
+            (Space, 2, (0., 0., -1.)),
+            (Space, 5, (0., 1., 0.)),
+            (KeyE, 2, (0., 1., 0.)),
+        ] {
+            fly(&[pop], false, false);
             for _ in 0..before {
                 assert_eq!(sticks(fly(&[KeyS], false, false)), (0., 1., 0.));
             }
