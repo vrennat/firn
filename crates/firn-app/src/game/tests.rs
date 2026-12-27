@@ -846,6 +846,34 @@ fn space_zooms_without_toggling_overlay_or_pausing_free_orbit() {
     assert!(!game.replay_player.as_ref().unwrap().is_paused());
 }
 
+/// A replay that starts over or goes back hands the camera an earlier moment.
+#[test]
+fn every_view_takes_a_replay_that_goes_back() {
+    let mut game = on_the_test_hill();
+    game.apply_command(UiCommand::DropTestHill);
+    for _ in 0..80 {
+        game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, Default::default());
+    }
+    game.enter_replay();
+    for view in CameraPreset::ALL {
+        press(&mut game, |a| a.replay_view = true);
+        for frame in 0..110 {
+            let was = game.last_snapshot.time;
+            let actions = MenuActions {
+                left: frame == 30,
+                ..Default::default()
+            };
+            game.step_frame(0.05, InputFrame::default(), DVec2::ZERO, actions);
+            let v = game.view();
+            assert!(
+                v.eye.is_finite() && v.direction.is_normalized() && v.fov.is_finite(),
+                "{view:?} from {was} to {}: {v:?}",
+                game.last_snapshot.time
+            );
+        }
+    }
+}
+
 #[test]
 fn conditions_navigation_can_edit_all_custom_fields_then_leave() {
     let mut game = on_the_test_hill();

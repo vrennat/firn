@@ -502,7 +502,8 @@ impl Camera {
         input: InputFrame,
         look: DVec2,
     ) -> View {
-        let dt = dt.min(0.05);
+        // A replay that starts over or is wound back goes to an earlier time.
+        let dt = dt.clamp(0., 0.05);
         let cut = !self.ready;
         self.response.update(&self.cfg.pace, s, dt, cut);
         self.feel(s, dt);
