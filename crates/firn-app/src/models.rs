@@ -348,6 +348,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
         let h = [0.76, 1.32, 0.98][shape - 3];
         let mut k = kit::Kit::new(seed + 71);
         let subdiv = [2, 1, 0, 0][lod];
+        k.blob = [80, 20, 8, 8][lod];
         let rock_col =
             |g: f32| kit::mix([0.042, 0.052, 0.084, 0.18], [0.22, 0.18, 0.15, 0.35], g * g);
         let dip = k.range(-0.24, 0.24);
@@ -803,7 +804,16 @@ mod tests {
                 }
                 let mesh = scenery(t.model, shape, 0);
                 let mut bounds = HashMap::new();
+                // The snow on a stone is a skin of its own, and what one hits is the stone.
+                let skin = |face: &[PropVertex; 3]| {
+                    let snow = f32::from(PropMat::Snow as u8);
+                    matches!(t.model, Crag | Fin | Needle | Chalk)
+                        && face.iter().all(|v| v.meta[2] == snow)
+                };
                 for (piece, face) in parts(&mesh) {
+                    if skin(&face) {
+                        continue;
+                    }
                     let (low, high) = bounds.entry(piece).or_insert((Vec3::MAX, Vec3::MIN));
                     for v in face {
                         let p = Vec3::from(v.position);
