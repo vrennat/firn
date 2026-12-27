@@ -27,11 +27,6 @@ pub fn blend(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * k * 0.25
 }
 
-/// What is in `a` and not in `b`, with a rounded edge.
-pub fn carve(a: f32, b: f32, k: f32) -> f32 {
-    -blend(-a, b, k)
-}
-
 /// A smooth line through points sorted by their first number.
 pub fn curve(points: &[(f32, f32)], x: f32) -> f32 {
     let last = points.len() - 1;
