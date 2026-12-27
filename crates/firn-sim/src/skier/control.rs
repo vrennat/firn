@@ -39,9 +39,11 @@ const FOOTING: f64 = 0.6;
 /// Small positive acceleration for the balance calculation only. The legs
 /// can be completely unweighted where a wall rolls over into the deck.
 const MIN_SUPPORT: f64 = 0.02 * G;
-/// Splay left alone in the air, rad. There the legs bring back a ski that was
-/// knocked aside, and a firm pull on it from the other one swings it further.
-const LOOSE_IN_AIR: f64 = 0.2;
+/// Splay left alone in the air and in a wedge, rad. In the air the legs bring back
+/// a ski that was knocked aside, and a firm pull on it from the other one swings
+/// it further. Deep snow presses a wedge together, and skis that are held at its
+/// full angle there cross their tips.
+const LOOSE: f64 = 0.2;
 
 /// What the skier feels, smoothed. Also read by animation, sound and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1516,7 +1518,8 @@ impl Controller {
             ahead_of[1].dot(ahead_of[0]),
         ) + 2.0 * toes_in;
         let [firm, damped, room, most] = t.parallel;
-        let room = lerp(fmax(room, LOOSE_IN_AIR), room, ground);
+        let loose = fmax(1.0 - ground, smoothstep(0.0, 0.1, fabs(toes_in)));
+        let room = lerp(room, fmax(room, LOOSE), loose);
         let astray = splay - clamp(splay, -room, room);
         let closing = (s.feet[0].spin - s.feet[1].spin).dot(n);
         // Damping comes in with the pull, so that it never lets go at once.

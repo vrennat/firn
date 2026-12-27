@@ -111,6 +111,48 @@ fn the_shovels_stay_apart_as_a_wedge_opens_and_closes() {
     }
 }
 
+/// Deep snow presses the skis of a wedge together. Forced to the full angle there, their
+/// tips crossed by 40 cm and more, and threw the skier where the snow was not even.
+#[test]
+fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
+    use SkiPreset::{AllMountain, Compact, Float, Powder};
+    for slope in [15., 22.] {
+        let hill = Plane::preset(slope, SnowPreset::ColdPowder);
+        for ski in [AllMountain, Compact, Float, Powder] {
+            let spawn = Spawn {
+                heading: DVec3::Z,
+                speed: 20.,
+                ..Spawn::default()
+            };
+            let mut sim = Sim::new(
+                &hill,
+                spawn,
+                Setup {
+                    ski,
+                    ..Setup::default()
+                },
+            );
+            let brake = InputFrame::from_axes(0., 0., 0., 1., Buttons::default());
+            let mut least = f64::INFINITY;
+            for _ in 0..5000 {
+                sim.step(&hill, &brake);
+                let shape = &sim.skier.skis[0].shape;
+                let z = shape.wide_tip;
+                let [a, b] = [0, 1].map(|i| {
+                    let x = [-1., 1.][i] * shape.half_width(z);
+                    sim.skier.feet[i]
+                        .pose
+                        .point(DVec3::new(x, shape.base(z), z))
+                });
+                least = least.min(a.x - b.x);
+            }
+            println!("{ski:?} on {slope} degrees: {least:.3} m between the tips");
+            assert!(sim.fall().is_none());
+            assert!(least > 0., "{ski:?} on {slope} degrees: tips {least:.2} m");
+        }
+    }
+}
+
 #[test]
 fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
