@@ -48,12 +48,13 @@ pub fn each<T: Send>(range: Range<usize>, f: impl Fn(usize) -> T + Sync) -> Vec<
     until(f64::INFINITY, range, f)
 }
 
-/// The same, but begins none once [`now`] has reached `late`: a part from the front.
+/// The same, but begins none once [`now`] has reached `late`: a part from the front. The
+/// first is always done, or a busy machine would never get on.
 pub fn until<T: Send>(late: f64, range: Range<usize>, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(range.start);
     let work = || {
         let mut own = vec![];
-        while now() < late {
+        while now() < late || next.load(Ordering::Relaxed) == range.start {
             let i = next.fetch_add(1, Ordering::Relaxed);
             if i >= range.end {
                 break;
