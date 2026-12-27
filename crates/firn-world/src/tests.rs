@@ -280,6 +280,32 @@ fn check_mountain(m: &Arc<Mountain>) {
     for i in 0..m.drops.len() {
         check_graded(w, i);
     }
+    check_long_descent(w);
+}
+
+// A gentle pitch can pass every 20 m check and still cost a skier all
+// their speed. Measure the drop over the old slow stretches, stopping
+// short of any flat meant for braking at the foot of the mountain.
+fn check_long_descent(w: &World) {
+    let m = w.mountain();
+    let (line, from, to, minimum) = match m.id.as_str() {
+        "firn" => ("Chalk Flute", 2380, 2620, 56.),
+        "kiln" => ("Crucible", 400, 1400, 260.),
+        "stormglass" => ("Falling Glass", 400, 700, 68.),
+        "whalebone" => ("Baleen", 1800, 2200, 85.),
+        "sawtooth" => ("Saddle Chute", 1740, 2440, 150.),
+        "plumbline" => ("Hourglass", 1840, 2560, 155.),
+        "cinderbank" => ("Flashover", 1000, 1900, 185.),
+        "splitstone" => ("Split Rail", 2180, 2620, 90.),
+        _ => return,
+    };
+    let drop = m.drops.iter().position(|d| d.name == line).unwrap();
+    let height = |at: usize| {
+        let (x, z) = m.route(drop).nth(at - 1).unwrap();
+        w.height(x, z)
+    };
+    let fall = height(from) - height(to);
+    assert!(fall > minimum, "{line} falls {fall} m from {from} to {to}");
 }
 
 #[test]
@@ -321,10 +347,6 @@ fn whalebone_starts_along_the_spines() {
 fn stormglass_runs_into_the_bowl_without_a_push() {
     let w = scenery::built(mountain("stormglass").unwrap());
     check_roll_in(&w, 0);
-    // On Falling Glass, check the whole approach, not just the steeper
-    // ground at the bottom where the skier is already picking up speed.
-    let line: Vec<_> = w.mountain().route(1).collect();
-    let height = |at: usize| w.height(line[at].0, line[at].1);
-    let bench = height(400) - height(700);
-    assert!(bench > 68., "drop across the 300 m bench: {bench}");
+    check_roll_in(&w, 4);
+    check_long_descent(&w);
 }
