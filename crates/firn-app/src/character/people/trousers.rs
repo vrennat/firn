@@ -3,6 +3,7 @@
 //! over the boots, and each leg creases in its own way.
 
 use super::body::{Form, SIDES};
+use super::coat::FOLDS;
 use super::field::{Fold, Tube, between, blend, bump, curve, hash, mix, step};
 use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines};
@@ -39,7 +40,7 @@ pub const KIND: Kind = Kind {
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let shell = Material::of(look.part(Part::Trousers), Weave::Shell).cloth();
-    let shell = shell.folds(0.0042).gloss(0.09).piping(0.002);
+    let shell = shell.folds(FOLDS).gloss(0.09).piping(0.002);
     vec![(Slot::Trousers, shell.fit(form.up(0.145), form.up(0.985)))]
 }
 

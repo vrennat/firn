@@ -55,7 +55,7 @@ pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves];
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
     let shell = Material::of(choice, Weave::Shell).cloth();
-    let shell = shell.folds(0.0042).gloss(0.09);
+    let shell = shell.folds(FOLDS).gloss(0.09);
     let shell = shell.piping(0.002).fit(form.up(0.87), form.up(1.625));
     let accent = choice.dyes[2].linear();
     vec![
@@ -71,6 +71,10 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
         ),
     ]
 }
+
+/// Depth of the small folds that the shader draws, m. The large ones are in the
+/// shape of the cloth.
+pub const FOLDS: f32 = 0.0014;
 
 /// Heights of the top and the bottom of the trunk's table, and of the belt.
 const TOP: f32 = 1.50;
@@ -242,16 +246,15 @@ impl Coat {
             self.collar.girth * TAU,
         ];
         let mut out = Piece::from_skin(&skin, |p| self.chart(form, p), &round, corner);
-        // One looks deeper into the collar than into a sleeve.
-        for (neck, deep) in [(true, 0.090), (false, 0.045)] {
-            let edge = |p: Vec3| {
-                if (p.y > 1.5) == neck {
-                    beyond(p)
-                } else {
-                    -0.02
-                }
-            };
+        // One looks deeper into the collar than into a sleeve, and in a crouch from
+        // below through the whole skirt.
+        for (end, deep) in [(End::Neck, 0.090), (End::Hem, 0.120), (End::Cuff, 0.045)] {
+            let edge = |p: Vec3| if End::at(p) == end { beyond(p) } else { -0.02 };
             out.rim(&skin, &edge, [0.007, deep], |p, n, lining| {
+                // The body of the coat gets narrower above its hem.
+                let up = step(hem(p) + 0.03, hem(p) + 0.12, p.y);
+                let inside = if lining && end == End::Hem { up } else { 0. };
+                let p = p + n * 0.032 * inside;
                 let mut c = self.corner(form, p, n, self.chart(form, p));
                 if lining {
                     c.slot = Slot::Lining;
@@ -513,6 +516,26 @@ impl Coat {
     }
 }
 
+/// The openings of a coat.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Neck,
+    Hem,
+    Cuff,
+}
+
+impl End {
+    fn at(p: Vec3) -> Self {
+        if p.x.abs() > 0.40 {
+            Self::Cuff
+        } else if p.y > 1.5 {
+            Self::Neck
+        } else {
+            Self::Hem
+        }
+    }
+}
+
 fn make(w: &Wearer) -> Piece {
     w.coat().make(w)
 }
@@ -596,8 +619,10 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         own.side += 0.012 * bump((y - 1.12) / 0.22);
         own.side = own.side.max(last.side - fall * 0.07);
         own.front = own.front.max(last.front - fall * 0.10);
-        own.back += 0.012 * bump((y - 1.10) / 0.20);
-        own.back = own.back.max(last.back - fall * 0.14);
+        // Behind it bridges the small of the back, where no belt holds it.
+        let (over, steep) = if worn_pack { (0.012, 0.14) } else { (0.024, 0.03) };
+        own.back += over * bump((y - 1.10) / 0.20);
+        own.back = own.back.max(last.back - fall * steep);
         own.full = mix(2.2, 2.4, step(1.45, 1.30, y));
     }
     for (r, own) in cut.iter_mut().enumerate() {
@@ -616,7 +641,7 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         let wide = 0.03 * form.girth.max(0.);
         own.side = own.side.max(mix(0., 0.216 + wide, hips));
         own.front = own.front.max(mix(0., 0.138 + wide, hips));
-        own.back = own.back.max(mix(0., 0.178, hips));
+        own.back = own.back.max(mix(0., 0.170, hips));
         // A cord in the hem.
         let gather = 0.006 * step(0.925, 0.875, y);
         own.side -= gather;
