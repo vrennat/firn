@@ -2,7 +2,7 @@ use super::*;
 use crate::character::look::{Dye, Pattern};
 use crate::character::skeleton::Bone;
 use crate::character::{AnimView, Animator, CharacterTuning, flight_tests};
-use crate::mesh::SkinPose;
+use crate::mesh::{SkinMesh, SkinPose};
 use firn_sim::{
     math::{Pcg32, Pose},
     pilot::{Pilot, Plan},

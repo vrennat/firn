@@ -2,15 +2,24 @@
 //! of its own. The list may change every frame.
 
 use super::cloth::Blown;
-use super::look::{Body, Look, PARTS};
-use super::people::{self, Closet, Detail, Table};
+use super::look::Look;
+use super::people::{self, Closet, Detail, Sewing, Shape, Table};
 use crate::light::{Light, layout, stages, uniform};
-use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::mesh::SkinMesh;
+use crate::mesh::{MAX_BONES, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
 use firn_sim::ski::SkiPreset;
 use glam::{DVec3, Mat4, Quat, Vec4};
-use wgpu::{util::DeviceExt, *};
+#[cfg(not(target_arch = "wasm32"))]
+use wgpu::util::DeviceExt;
+use wgpu::*;
+
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
 
 /// One skier in the picture.
 #[derive(Clone, Debug)]
@@ -55,6 +64,7 @@ struct Mesh {
     count: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Mesh {
     fn new(d: &Device, mesh: &SkinMesh) -> Self {
         let upload = |contents, usage| {
@@ -72,24 +82,10 @@ impl Mesh {
     }
 }
 
-/// What a mesh depends on. Colours and patterns are not in it.
-#[derive(Clone, Copy, PartialEq)]
-struct Shape {
-    body: Body,
-    styles: [u8; PARTS],
-    skis: SkiPreset,
-    on_plinth: bool,
-}
-
-impl Shape {
-    fn of(skier: &Shown) -> Self {
-        Self {
-            body: skier.look.body,
-            styles: skier.look.sanitized().drawn().parts.map(|p| p.style),
-            skis: skier.skis,
-            on_plinth: skier.on_plinth,
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Order {
+    shape: Shape,
+    detail: Detail,
 }
 
 /// Clothes and buffers of one place in the list, kept from frame to frame.
@@ -113,7 +109,12 @@ pub struct Skiers {
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
-    closet: Closet,
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Option<native::Worker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stills: Closet,
+    #[cfg(target_arch = "wasm32")]
+    worker: browser::Worker,
     /// For a picture of all levels: whoever comes after the player's own is a
     /// level simpler than the one before.
     pub parade: bool,
@@ -170,9 +171,22 @@ impl Skiers {
             pipes,
             places: vec![],
             count: 0,
-            closet: Closet::default(),
+            worker: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stills: Closet::default(),
             parade: false,
         }
+    }
+
+    /// Begin fitting the player while the first hill loads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start(&mut self, device: &Device, look: &Look, skis: SkiPreset) {
+        let worker = native::Worker::new(device.clone());
+        worker.request(Some(Order {
+            shape: Shape::new(look, skis, false),
+            detail: Detail::Near,
+        }));
+        self.worker = Some(worker);
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
@@ -195,20 +209,20 @@ impl Skiers {
         let sides = sides.map(|s| s / s.truncate().length().max(1e-6));
         // 1 for a lens of 45 degrees.
         let zoom = rows[1].truncate().length() * (std::f32::consts::PI / 8.).tan();
+        let mut ordered = false;
+        let previous = self.count;
         self.count = 0;
-        // Clothes take a few milliseconds to make. The first skier, the
-        // player's own, gets them at once; the others wait for their turn.
-        let mut spare = 1;
-        for (index, skier) in shown.into_iter().enumerate() {
-            if skier.fade <= 0. {
-                continue;
-            }
-            let i = self.count;
+        for (i, skier) in shown.into_iter().enumerate() {
             self.count += 1;
             if self.places.len() <= i {
                 self.places.push(Place::new(&g.device, &self.layout));
             }
             let place = &mut self.places[i];
+            if skier.fade <= 0. {
+                place.seen = false;
+                place.casts = false;
+                continue;
+            }
             let at = (skier.pose.origin - eye).as_vec3();
             place.seen = sides.iter().all(|s| s.truncate().dot(at) + s.w > -REACH);
             place.casts = at.length() < SHADOW;
@@ -217,14 +231,56 @@ impl Skiers {
             }
             let far = at.length() / zoom.max(0.1);
             let level = if self.parade {
-                index.saturating_sub(1).min(3)
+                i.saturating_sub(1).min(3)
             } else {
                 SIMPLER.iter().filter(|&&d| far > d).count()
             };
-            place.detail = Detail::ALL[level];
-            let now = i == 0 || spare > 0;
-            if place.dress(&g.device, skier, &mut self.closet, now) {
-                spare = 0;
+            let detail = Detail::ALL[level];
+            let shape = Shape::new(&skier.look, skier.skis, skier.on_plinth);
+            let same = place.made.is_some_and(|(s, _)| s == shape);
+            let fits = same && place.meshes[level].is_some();
+            // A block of snow must never follow its owner down the hill.
+            if place
+                .made
+                .is_some_and(|(s, _)| s.on_plinth != shape.on_plinth)
+            {
+                place.clear();
+            }
+            if !fits && !ordered {
+                ordered = true;
+                let order = Some(Order { shape, detail });
+                #[cfg(not(target_arch = "wasm32"))]
+                let ready = match &self.worker {
+                    Some(worker) => worker.request(order),
+                    None => {
+                        let mesh = people::build(
+                            &skier.look,
+                            skier.skis,
+                            detail,
+                            skier.on_plinth,
+                            &mut self.stills,
+                        );
+                        Some(Mesh::new(&g.device, &mesh))
+                    }
+                };
+                #[cfg(target_arch = "wasm32")]
+                let ready = self.worker.request(g, order);
+                if let Some(mesh) = ready {
+                    if !same {
+                        place.clear();
+                    }
+                    place.meshes[level] = Some(mesh);
+                    place.detail = detail;
+                    place.paint(shape, skier);
+                }
+            }
+            if same {
+                if fits {
+                    place.detail = detail;
+                }
+                if place.made != Some((shape, skier.look)) {
+                    place.paint(shape, skier);
+                }
             }
             let cling = skier.pose.snow_cling;
             let mut data = Skier {
@@ -237,7 +293,7 @@ impl Skiers {
                     skier.fade.min(1.),
                     0.,
                     skier.pose.packed_snow,
-                    f32::from(index == 0 && !skier.on_plinth),
+                    f32::from(i == 0 && !skier.on_plinth),
                 ),
                 bones: [[Vec4::W, Vec4::ZERO]; MAX_BONES],
                 table: place.table,
@@ -248,6 +304,17 @@ impl Skiers {
             }
             g.queue
                 .write_buffer(&place.data, 0, bytemuck::bytes_of(&data));
+        }
+        for place in self.places.iter_mut().take(previous).skip(self.count) {
+            place.clear();
+        }
+        if !ordered {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(worker) = &self.worker {
+                worker.request(None);
+            }
+            #[cfg(target_arch = "wasm32")]
+            self.worker.request(g, None);
         }
     }
 
@@ -265,9 +332,7 @@ impl Skiers {
             if !(if stage == 0 { place.casts } else { place.seen }) {
                 continue;
             }
-            // Until the right mesh is made another one will do.
-            let right = place.meshes[place.detail as usize].as_ref();
-            let Some(mesh) = right.or(place.meshes.iter().flatten().next()) else {
+            let Some(mesh) = &place.meshes[place.detail as usize] else {
                 continue;
             };
             p.set_bind_group(2, &place.group, &[]);
@@ -293,27 +358,13 @@ impl Place {
         }
     }
 
-    /// Makes only what is missing: a mesh for a new shape, a table for new
-    /// colours. Without `now` a missing mesh stays missing and the old clothes
-    /// stay on. Tells whether a mesh was made.
-    fn dress(&mut self, d: &Device, skier: &Shown, closet: &mut Closet, now: bool) -> bool {
-        let shape = Shape::of(skier);
-        let same = self.made.is_some_and(|(s, _)| s == shape);
-        let fits = same && self.meshes[self.detail as usize].is_some();
-        let coloured = self.made.is_some_and(|(_, l)| l == skier.look);
-        if fits && coloured || !fits && !now {
-            return false;
-        }
-        let look = &skier.look;
-        if !fits {
-            if !same {
-                self.meshes = Default::default();
-            }
-            let made = people::build(look, skier.skis, self.detail, skier.on_plinth, closet);
-            self.meshes[self.detail as usize] = Some(Mesh::new(d, &made));
-        }
-        self.table = people::table(look, skier.skis);
-        self.made = Some((shape, *look));
-        !fits
+    fn clear(&mut self) {
+        self.made = None;
+        self.meshes = Default::default();
+    }
+
+    fn paint(&mut self, shape: Shape, skier: &Shown) {
+        self.table = people::table(&skier.look, skier.skis);
+        self.made = Some((shape, skier.look));
     }
 }

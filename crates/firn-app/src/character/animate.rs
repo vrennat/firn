@@ -42,7 +42,7 @@ use super::flight::Flight;
 use super::hair::Hair;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
-use super::look::{Body, Look};
+use super::look::{Look, Part};
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 use super::slide;
@@ -227,12 +227,22 @@ impl Animator {
 
     /// Dresses the skier. Movement goes on where it was.
     pub fn wear(&mut self, look: &Look) {
-        self.fit(look.body);
-        let styles = |look: &Look| look.parts.map(|part| part.style);
-        if styles(&self.look) != styles(look) {
+        let before = std::mem::replace(&mut self.look, *look);
+        let resized = before.body != look.body;
+        if resized {
+            self.hair = Hair::default();
+            self.fit_skeleton();
+        }
+        // Fit the skirt once, even if both body and jacket changed. A new
+        // pair of gloves changes the sleeves but not what hangs in the wind.
+        let cloth = [Part::Jacket, Part::Trousers, Part::Pack, Part::Scarf];
+        if resized
+            || cloth
+                .iter()
+                .any(|&p| before.part(p).style != look.part(p).style)
+        {
             self.cloth = Cloth::new(&look.sanitized().drawn());
         }
-        self.look = *look;
     }
 
     /// Leaves out what of the clothes is not seen from afar.
@@ -241,13 +251,9 @@ impl Animator {
     }
 
     /// Gives the skier another body.
-    pub fn fit(&mut self, body: Body) {
-        if self.look.body != body {
-            self.look.body = body;
-            self.hair = Hair::default();
-            self.fit_skeleton();
-            self.cloth = Cloth::new(&self.look.sanitized().drawn());
-        }
+    #[cfg(test)]
+    pub fn fit(&mut self, body: super::look::Body) {
+        self.wear(&Look { body, ..self.look });
     }
 
     fn fit_skeleton(&mut self) {

@@ -125,6 +125,10 @@ impl Game {
         surface.configure(&gpu.device, &cfg);
         let mut renderer = Renderer::new(&gpu, cfg.format);
         renderer.in_play();
+        #[cfg(not(target_arch = "wasm32"))]
+        renderer
+            .skiers
+            .start(&gpu.device, &user_settings.look, user_settings.ski);
         // The size of the picture goes by what the graphics chip needs for it.
         #[cfg(not(target_arch = "wasm32"))]
         {

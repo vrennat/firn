@@ -1,0 +1,161 @@
+//! Make one piece at a time. A change of mind costs at most the piece in hand.
+
+use super::{
+    Body, Coat, Detail, Form, KINDS, Look, OnceLock, PARTS, Part, Skeleton, SkiPreset, SkiShape,
+    Wearer, plinth,
+};
+use crate::mesh::{SkinMesh, SkinVertex};
+use std::collections::VecDeque;
+
+/// Everything that changes the shape. Paint, including the design on a ski,
+/// can change even while the pieces are being made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::character) struct Shape {
+    body: Body,
+    styles: [u8; PARTS],
+    skis: SkiPreset,
+    pub on_plinth: bool,
+}
+
+impl Shape {
+    pub fn new(look: &Look, skis: SkiPreset, on_plinth: bool) -> Self {
+        let look = look.sanitized().drawn();
+        let mut styles = look.parts.map(|p| p.style);
+        styles[Part::Skis as usize] = 0;
+        Self {
+            body: look.body,
+            styles,
+            skis,
+            on_plinth,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    piece: usize,
+    detail: Detail,
+    body: Body,
+    styles: [u8; PARTS],
+    skis: SkiPreset,
+}
+
+/// Least recently worn first. Count spare capacity too, and bound the number
+/// of entries because some pieces, such as a hat left at home, are empty.
+#[derive(Default)]
+pub struct Closet {
+    held: VecDeque<(Key, SkinMesh)>,
+    bytes: usize,
+}
+
+const ROOM: usize = 20 * 1024 * 1024;
+const PIECES: usize = 200;
+
+fn bytes(mesh: &SkinMesh) -> usize {
+    mesh.vertices.capacity() * size_of::<SkinVertex>() + mesh.indices.capacity() * size_of::<u32>()
+}
+
+impl Closet {
+    fn take(&mut self, key: Key, make: impl FnOnce() -> SkinMesh, into: &mut SkinMesh) {
+        let found = self.held.iter().position(|(k, _)| *k == key);
+        let piece = if let Some(i) = found {
+            self.held.remove(i).unwrap().1
+        } else {
+            let piece = make();
+            self.bytes += bytes(&piece);
+            piece
+        };
+        into.add(&piece);
+        self.held.push_back((key, piece));
+        while self.bytes > ROOM || self.held.len() > PIECES {
+            self.bytes -= bytes(&self.held.pop_front().unwrap().1);
+        }
+    }
+}
+
+/// One outfit in progress. All pieces that rest on the coat share its field.
+pub(in crate::character) struct Sewing {
+    shape: Shape,
+    detail: Detail,
+    form: Form,
+    skeleton: Skeleton,
+    ski: SkiShape,
+    coat: OnceLock<Coat>,
+    next: usize,
+    pub mesh: SkinMesh,
+}
+
+impl Sewing {
+    pub fn new(shape: Shape, detail: Detail) -> Self {
+        let ski = SkiShape::preset(shape.skis);
+        Self {
+            shape,
+            detail,
+            form: Form::new(shape.body),
+            skeleton: Skeleton::fitted([ski.tail(), ski.tip()], shape.body),
+            ski,
+            coat: OnceLock::new(),
+            next: 0,
+            mesh: SkinMesh::default(),
+        }
+    }
+
+    /// Adds one piece. Returns true once the whole skier is ready.
+    pub fn step(&mut self, closet: &mut Closet) -> bool {
+        let piece = self.next;
+        let Some(&(needs, make)) = KINDS.iter().flat_map(|k| k.pieces).nth(piece) else {
+            if self.shape.on_plinth {
+                self.mesh.add(&plinth::make(self.detail));
+            }
+            return true;
+        };
+        let key = Key {
+            piece,
+            detail: self.detail,
+            body: self.shape.body,
+            styles: Part::ALL.map(|part| {
+                if needs.contains(&part) {
+                    self.shape.styles[part as usize]
+                } else {
+                    0
+                }
+            }),
+            skis: if needs.contains(&Part::Skis) {
+                self.shape.skis
+            } else {
+                SkiPreset::default()
+            },
+        };
+        closet.take(
+            key,
+            || {
+                make(&Wearer {
+                    form: &self.form,
+                    detail: self.detail,
+                    skeleton: &self.skeleton,
+                    ski: &self.ski,
+                    coat: &self.coat,
+                    styles: self.shape.styles,
+                    needs,
+                })
+                .written()
+            },
+            &mut self.mesh,
+        );
+        self.next += 1;
+        false
+    }
+}
+
+/// Still pictures and tests wait for all the pieces.
+pub fn build(
+    look: &Look,
+    skis: SkiPreset,
+    detail: Detail,
+    on_plinth: bool,
+    closet: &mut Closet,
+) -> SkinMesh {
+    let mut work = Sewing::new(Shape::new(look, skis, on_plinth), detail);
+    while !work.step(closet) {}
+    work.mesh
+}
