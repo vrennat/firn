@@ -557,6 +557,14 @@ impl Game {
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
         if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.session.preparing {
+                self.renderer.prepare_place(
+                    &self.gpu,
+                    &mut self.session.ride,
+                    [self.cfg.width, self.cfg.height],
+                );
+            }
             let mut enc = self.gpu.device.create_command_encoder(&Default::default());
             {
                 let clear = wgpu::Color {

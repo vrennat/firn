@@ -62,6 +62,10 @@ impl Play<'_> {
         if self.game.take_camera_cut() {
             self.renderer.camera_cut();
         }
+        if self.game.preparing {
+            self.renderer
+                .prepare_place(self.gpu, &mut self.game.ride, self.size);
+        }
         if !bare {
             let snap = self.game.last_snapshot.clone();
             let view = self.game.view();

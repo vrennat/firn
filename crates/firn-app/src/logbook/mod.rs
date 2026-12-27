@@ -46,6 +46,10 @@ pub fn error(source: &str) {
     writer::event(&format!("error source={source}"), false);
 }
 
+pub fn prepared(ms: f64) {
+    writer::event(&format!("place_upload ms={ms:.2}"), false);
+}
+
 pub fn audio_open(elapsed: std::time::Duration, retries: u32) {
     let ms = elapsed.as_secs_f64() * 1e3;
     writer::event(&format!("audio_open ms={ms:.2} retries={retries}"), false);

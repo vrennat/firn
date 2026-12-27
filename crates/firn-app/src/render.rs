@@ -576,6 +576,56 @@ impl Renderer {
         self.trails.budgeted = true;
     }
 
+    fn picture_size(&self, full: [u32; 2]) -> [u32; 2] {
+        let scale = self.cfg.scale.clamp(0.4, 1.);
+        full.map(|n| ((n as f32 * scale) as u32).max(1))
+    }
+
+    fn size_targets(&mut self, g: &Gpu, size: [u32; 2]) {
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::logbook::note_texture_resized();
+            self.targets = Some(Targets::new(&g.device, size));
+        }
+    }
+
+    /// Send the static buffers and textures with the last loading picture.
+    /// The first skiing frame can use them without waiting for a readback.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_place(&mut self, g: &Gpu, ride: &mut Ride, full: [u32; 2]) {
+        let start = crate::shell::now();
+        self.size_targets(g, self.picture_size(full));
+        let sun = sun_over(self.cfg.sun, ride.hill.world());
+        self.place(g, ride, sun);
+        crate::logbook::prepared((crate::shell::now() - start) * 1e3);
+    }
+
+    fn place(&mut self, g: &Gpu, ride: &mut Ride, sun: glam::Vec3) {
+        if self
+            .made_for
+            .is_none_or(|(ground, _)| ground != ride.ground())
+        {
+            self.clip.reset();
+        }
+        if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
+            self.far_map = None;
+            let work = match &ride.groundwork {
+                Some(work) if work.sun == sun => work.clone(),
+                Some(work) => work.lit(&ride.hill, sun).into(),
+                None => Groundwork::new(&ride.hill, sun, &[]).into(),
+            };
+            (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
+            self.pipes.take(&g.device, &work.walls);
+            self.clip.expect(work.rings.clone());
+            ride.groundwork = Some(work);
+        }
+        self.objects.place_flags(ride);
+        self.objects.rails.place(&g.device, ride);
+        self.objects.gates.place(&g.device, ride);
+        self.objects.scenery.place(&g.device, ride);
+        self.dye.place(g, ride);
+    }
+
     pub fn camera_cut(&mut self) {
         self.history = None;
         self.far_map = None;
@@ -684,9 +734,8 @@ impl Renderer {
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t0 = std::time::Instant::now();
-        let scale = self.cfg.scale.clamp(0.4, 1.);
         let full = size;
-        let size = size.map(|n| ((n as f32 * scale) as u32).max(1));
+        let size = self.picture_size(full);
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
         let air = ride.air();
@@ -705,9 +754,6 @@ impl Renderer {
         self.cfg.snowfall = weather.snow as f32;
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
-        if moved {
-            self.clip.reset();
-        }
         if moved {
             self.particles.clear();
         }
@@ -753,23 +799,7 @@ impl Renderer {
             shutter.min(0.5),
         );
         let sun = sun_over(self.cfg.sun, ride.hill.world());
-        if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
-            self.far_map = None;
-            let work = match &ride.groundwork {
-                Some(work) if work.sun == sun => work.clone(),
-                Some(work) => work.lit(&ride.hill, sun).into(),
-                None => Groundwork::new(&ride.hill, sun, &[]).into(),
-            };
-            (self.ranges).take(g, &ride.hill, &work.far, &mut self.light);
-            self.pipes.take(&g.device, &work.walls);
-            self.clip.expect(work.rings.clone());
-            ride.groundwork = Some(work);
-        }
-        self.objects.place_flags(ride);
-        self.objects.rails.place(&g.device, ride);
-        self.objects.gates.place(&g.device, ride);
-        self.objects.scenery.place(&g.device, ride);
-        self.dye.place(g, ride);
+        self.place(g, ride, sun);
         let aspect = w as f32 / h as f32;
         let vp = view.matrix(aspect);
         let lens = view.lens(aspect);
@@ -977,11 +1007,7 @@ impl Renderer {
             (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
         }
-        if self.targets.as_ref().is_none_or(|t| t.size != size) {
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::logbook::note_texture_resized();
-            self.targets = Some(Targets::new(&g.device, size));
-        }
+        self.size_targets(g, size);
         let t = self.targets.as_ref().unwrap();
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t2 = std::time::Instant::now();
