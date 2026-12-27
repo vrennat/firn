@@ -220,6 +220,14 @@ impl Skin {
         }
     }
 
+    /// Ways out as they are over a stretch of `reach` to all sides, for cloth
+    /// whose folds are finer than its triangles: light then runs over them softly.
+    pub fn soften(&mut self, f: &impl Fn(Vec3) -> f32, reach: f32) {
+        for (p, n) in self.p.iter().zip(&mut self.n) {
+            *n = slope(f, *p, reach * 0.58).1;
+        }
+    }
+
     /// Triangles round every corner, as starts into one list.
     fn fans(&self) -> (Vec<u32>, Vec<u32>) {
         let mut start = vec![0u32; self.p.len() + 1];

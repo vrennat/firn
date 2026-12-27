@@ -115,8 +115,8 @@ impl Coat {
             yoke: [0, 1].map(|side| {
                 let s = SIDES[side];
                 [
-                    Vec3::new(0.052 * s, 1.514, -0.030),
-                    form.shoulder[side] + Vec3::new(-0.032 * s, -0.040, -0.006),
+                    Vec3::new(0.046 * s, 1.518, -0.030),
+                    form.shoulder[side] + Vec3::new(-0.044 * s, -0.030, -0.006),
                 ]
             }),
             straps: SIDES.map(|s| {
@@ -150,7 +150,7 @@ impl Coat {
         let mut d = self.trunk.away(p);
         if p.y > 1.30 {
             let [neck, joint] = self.yoke[side];
-            d = blend(d, limb(p, neck, joint, 0.066, 0.060), 0.08);
+            d = blend(d, limb(p, neck, joint, 0.060, 0.050), 0.07);
         }
         if p.x.abs() > 0.09 {
             d = blend(d, self.sleeve[side].away(p), 0.045);
@@ -206,6 +206,8 @@ impl Coat {
             Detail::Middle => (0.026, 2600),
             Detail::Far => (0.045, 800),
         };
+        // Without a pack the whole back is seen.
+        let target = if self.worn_pack { target } else { target * 9 / 8 };
         let x = lines(-0.70, 0.70, |_| gap);
         let y = lines(LOW - 0.01, 1.67, |_| gap * 0.92);
         let z = lines(-0.225, 0.215, |_| gap);
@@ -228,6 +230,7 @@ impl Coat {
             }
         });
         skin.rest(&away);
+        skin.soften(&away, gap * 0.45);
         let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
         let round = [
             self.trunk.girth * TAU,
@@ -276,17 +279,15 @@ impl Coat {
         }
     }
 
-    /// Metres past the seam that holds the sleeve.
+    /// Metres past the seam that holds the sleeve: across the top of the shoulder,
+    /// and under the arm in the fold between sleeve and body.
     fn armhole(&self, form: &Form, p: Vec3, side: usize) -> f32 {
-        let s = self.sleeve[side].spot(p);
-        let q = p - form.shoulder[side];
-        // Lower under the arm than on top of it.
-        let past = s.along - 0.015 - 0.035 * step(0., -0.09, q.y);
-        if s.out < 0.16 && q.x * SIDES[side] > -0.06 {
-            past
-        } else {
-            -0.2
+        if (p.x - form.shoulder[side].x) * SIDES[side] < -0.10 {
+            return -0.05;
         }
+        let past = self.sleeve[side].spot(p).along - 0.015;
+        let fold = (self.trunk.away(p) - self.sleeve[side].away(p)) * 0.6;
+        past.min(fold + 0.05 * step(0.0, 0.05, p.y - form.shoulder[side].y))
     }
 
     fn corner(&self, form: &Form, p: Vec3, n: Vec3, chart: usize) -> Corner {
@@ -571,47 +572,47 @@ fn yoke(p: Vec3) -> f32 {
 fn hem(p: Vec3) -> f32 {
     let back = step(0.03, -0.12, p.z);
     let a = p.x.atan2(p.z + 0.02);
-    0.893 - 0.022 * back + 0.005 * (a * 3. + 0.8).sin() + 0.004 * (a * 7.).sin()
+    0.893 - 0.024 * back + 0.003 * (a * 3. + 0.8).sin()
 }
 
 fn trunk(form: &Form, worn_pack: bool) -> Tube {
     const ROWS: usize = 60;
     // Cloth hangs straight down from the last place that carried it.
-    let ease = 0.021 + 0.004 * form.girth;
+    let ease = 0.022 + 0.004 * form.girth;
+    let height = |r: usize| mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
+    let fall = (TOP - LOW) / (ROWS - 1) as f32;
     let mut cut = vec![form.trunk(TOP).grown(ease); ROWS];
     for r in 1..ROWS {
-        let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
-        let body = form.trunk(y).grown(ease);
-        let fall = (TOP - LOW) / (ROWS - 1) as f32;
+        let y = height(r);
         let last = cut[r - 1];
         let own = &mut cut[r];
-        *own = body;
-        own.side = body.side.max(last.side - fall * 0.10);
-        own.front = body.front.max(last.front - fall * 0.13);
-        own.back = body.back.max(last.back - fall * 0.22);
-        own.full = mix(2.2, 2.5, step(1.45, 1.30, y));
+        *own = form.trunk(y).grown(ease);
+        own.side += 0.012 * bump((y - 1.12) / 0.22);
+        own.side = own.side.max(last.side - fall * 0.07);
+        own.front = own.front.max(last.front - fall * 0.10);
+        own.back += 0.012 * bump((y - 1.10) / 0.20);
+        own.back = own.back.max(last.back - fall * 0.14);
+        own.full = mix(2.2, 2.4, step(1.45, 1.30, y));
     }
     for (r, own) in cut.iter_mut().enumerate() {
-        let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
+        let y = height(r);
         if worn_pack {
-            // The belt pulls it to the body. It swells over the belt and
-            // stands off below.
-            let tight = form.trunk(y).grown(0.012);
-            let pull = bump((y - BELT) / 0.085);
-            let over = 0.010 * bump((y - BELT - 0.075) / 0.07);
+            // The belt draws it to the body, and it swells a little over it.
+            let tight = form.trunk(y).grown(0.016);
+            let pull = bump((y - BELT) / if y > BELT { 0.085 } else { 0.13 });
+            let over = 0.008 * bump((y - BELT - 0.075) / 0.07);
             own.side = mix(own.side, tight.side, pull) + over;
             own.front = mix(own.front, tight.front, pull) + over;
             own.back = mix(own.back, tight.back, pull);
         }
-        // Room for the legs.
-        let hips = step(1.03, 0.94, y);
-        own.side = own
-            .side
-            .max(mix(0., 0.218 + 0.03 * form.girth.max(0.), hips));
-        own.front = own.front.max(mix(0., 0.138, hips));
-        own.back = own.back.max(mix(0., 0.164, hips));
-        // Elastic in the hem.
-        let gather = 0.008 * bump((y - 0.885) / 0.035);
+        // Room for the seat and the legs, from which it falls straight to the hem.
+        let hips = step(1.18, 0.95, y);
+        let wide = 0.03 * form.girth.max(0.);
+        own.side = own.side.max(mix(0., 0.216 + wide, hips));
+        own.front = own.front.max(mix(0., 0.138 + wide, hips));
+        own.back = own.back.max(mix(0., 0.178, hips));
+        // A cord in the hem.
+        let gather = 0.006 * step(0.925, 0.875, y);
         own.side -= gather;
         own.front -= gather;
         own.back -= gather;
@@ -627,79 +628,83 @@ fn trunk(form: &Form, worn_pack: bool) -> Tube {
         },
     )
     .stiff(0.13);
-    tube.slack(0.013, 0.11, 21.);
-    // Heights in place of distances along the table.
+    tube.slack(0.006, 0.16, 21.);
+    // Heights in place of distances along the table. Angles go from the front to
+    // the left, 180 is behind.
     let at = |deg: f32, y: f32| (deg, TOP - y);
     let mut seed = 1;
     let mut press = |f: Fold| {
         seed += 1;
         tube.fold(&f, seed);
     };
-    for s in SIDES {
-        // From the armpit across the chest and down to the belt.
-        for (k, (deg, y, w, h)) in [
-            (20., 1.30, 0.031, 0.0225),
-            (26., 1.20, 0.034, 0.0265),
-            (48., 1.135, 0.033, 0.0250),
-            (78., 1.13, 0.031, 0.0225),
+    for (k, s) in SIDES.into_iter().enumerate() {
+        let j = |i: u32| odd(3 + k as u32, i);
+        // From the armpit across the chest and down to the waist.
+        for (i, (deg, y, w, h)) in [
+            (24., 1.285, 0.031, 0.018),
+            (34., 1.185, 0.034, 0.020),
+            (62., 1.120, 0.033, 0.017),
         ]
         .into_iter()
         .enumerate()
         {
-            let j = odd(k as u32 + 3, if s > 0. { 1 } else { 2 });
+            let i = i as u32;
             press(fold(
-                at(s * (74. + 4. * j), 1.395 - 0.032 * k as f32),
-                at(s * (deg + 7. * j), y + 0.02 * j),
-                s * (0.018 + 0.012 * j),
+                at(s * (74. + 4. * j(i)), 1.390 - 0.038 * i as f32),
+                at(s * (deg + 7. * j(i + 4)), y + 0.02 * j(i + 8)),
+                s * (0.018 + 0.010 * j(i + 12)),
                 (0.017, w),
-                (0.013, h * (1. + 0.3 * j)),
+                (0.012, h),
             ));
         }
-        // Behind, from the armpit to where the pack holds the back.
-        for k in 0..3 {
-            let j = odd(k + 9, if s > 0. { 3 } else { 4 });
+        // Behind, from the armpit toward the small of the back.
+        for i in 0..2u32 {
             press(fold(
-                at(s * (104. + 5. * j), 1.38 - 0.03 * k as f32),
-                at(s * (138. + 8. * j), 1.26 - 0.055 * k as f32),
-                -s * 0.014,
-                (0.017, 0.030),
-                (0.014, 0.024),
+                at(s * (106. + 5. * j(i + 16)), 1.375 - 0.045 * i as f32),
+                at(
+                    s * (146. + 7. * j(i + 18)),
+                    1.245 - 0.085 * i as f32 + 0.015 * j(i + 20),
+                ),
+                -s * 0.016,
+                (0.018, 0.034),
+                (0.012, 0.014),
+            ));
+        }
+        // Where the back is hollow, the cloth sinks into itself.
+        press(fold(
+            at(s * 102., 1.150 + 0.014 * j(22)),
+            at(s * (194. + 8. * j(23)), 1.095 + 0.016 * j(24)),
+            s * 0.012,
+            (0.020, 0.026),
+            (0.008, 0.011),
+        ));
+        // Over the seat it falls in a few soft flutes, none of them at the sides,
+        // where it draws the outline.
+        for (i, deg) in [28., 142.].into_iter().enumerate() {
+            let i = i as u32;
+            press(fold(
+                at(s * (deg + 8. * j(i + 26)), if worn_pack { BELT - 0.01 } else { 1.05 }),
+                at(s * (deg + 6. + 8. * j(i + 28)), 0.860),
+                0.010 * j(i + 30),
+                (0.020, 0.034),
+                (0.008, 0.012),
             ));
         }
     }
-    // Gathers over and under the belt, or soft falls without one.
-    let count = 17;
-    for k in 0..count {
-        let (j, l) = (odd(k, 5), odd(k, 6));
-        let deg = k as f32 * 360. / count as f32 + 9. * j;
-        if worn_pack {
+    if worn_pack {
+        // Gathers over the belt.
+        for k in 0..13u32 {
+            let (j, l) = (odd(k, 5), odd(k, 6));
+            let deg = k as f32 * 360. / 13. + 9. * j;
+            let side = 1. - 0.6 * bump(((deg % 180.) - 90.) / 40.);
             press(fold(
                 at(deg, BELT + 0.012),
-                at(deg + 9. * l, BELT + 0.095 + 0.045 * j),
+                at(deg + 9. * l, BELT + 0.095 + 0.035 * j),
                 0.012 * l,
-                (0.015, 0.027),
-                (0.010, 0.0120 + 0.005 * l),
+                (0.015, 0.028),
+                (0.009 * side, (0.011 + 0.004 * l) * side),
             ));
         }
-        press(fold(
-            at(deg + 11., if worn_pack { BELT - 0.012 } else { 1.06 }),
-            at(deg + 11. + 8. * j, 0.90 + 0.035 * l),
-            0.010 * j,
-            (0.016, 0.036),
-            (0.009, 0.0135 + 0.006 * j),
-        ));
-    }
-    // Puckers where the elastic gathers the hem.
-    for k in 0..26 {
-        let j = odd(k, 7);
-        let deg = k as f32 * 360. / 26. + 5. * j;
-        press(fold(
-            at(deg, 0.868),
-            at(deg + 3. * j, 0.925 + 0.012 * j),
-            0.,
-            (0.013, 0.015),
-            (0.007, 0.0050),
-        ));
     }
     tube
 }
@@ -715,11 +720,14 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
     let outer = Vec3::new(-way.y * s, way.x.abs(), 0.).normalize();
     let shift = Vec2::new(off.z, off.dot(outer));
     let thick = form.limb;
+    // The round of the shoulder is low and small: the line from the neck runs
+    // down into it.
     let cut = [
-        (0.0, 0.069),
-        (0.06, 0.074),
-        (0.14, 0.074),
-        (0.24, 0.069),
+        (0.0, 0.047),
+        (0.05, 0.062),
+        (0.11, 0.071),
+        (0.18, 0.071),
+        (0.25, 0.068),
         (0.31, 0.066),
         (0.40, 0.063),
         (0.49, 0.061),
@@ -737,20 +745,20 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
             } else {
                 (long - a) / (long - along)
             };
-            shift * step(0., 1., t) - Vec2::Y * 0.020 * step(0.26, 0.02, a)
+            shift * step(0., 1., t) - Vec2::Y * 0.024 * step(0.22, 0.0, a)
         },
         |a, angle| {
             let (si, co) = angle.sin_cos();
             // Cloth lies on top of the arm and hangs below it.
             let hang = 0.008 * step(0.02, 0.2, a) * step(0.56, 0.45, a) * -si;
             // Deltoid outside, elbow behind.
-            let bone = 0.006 * bump((a - 0.07) / 0.09) * si.max(0.)
+            let bone = 0.005 * bump((a - 0.09) / 0.09) * si.max(0.)
                 + 0.006 * bump((a - 0.31) / 0.07) * (-co).max(0.);
             super::field::curve(&cut, a * 0.59 / long) * thick * (1. + 0.05 * co * co) + hang + bone
         },
     )
     .domed();
-    tube.slack(0.011, 0.075, 3. + 9. * side as f32);
+    tube.slack(0.005, 0.12, 3. + 9. * side as f32);
     let mut seed = 100 + 100 * side as u32;
     let base = seed;
     let mut press = |f: Fold| {
@@ -758,77 +766,70 @@ fn sleeve(form: &Form, side: usize, gloved: bool) -> Tube {
         tube.fold(&f, seed);
     };
     // From the armpit over the front and the back of the upper arm.
-    for (k, (deg, a)) in [
-        (-14., 0.075),
-        (12., 0.13),
-        (-30., 0.21),
-        (196., 0.08),
-        (170., 0.15),
-        (212., 0.23),
-    ]
-    .into_iter()
-    .enumerate()
+    for (k, (deg, a)) in [(-14., 0.085), (-34., 0.19), (196., 0.09), (214., 0.20)]
+        .into_iter()
+        .enumerate()
     {
         let j = odd(base, k as u32);
         press(fold(
             (270. - if deg < 100. { 360. } else { 0. }, 0.035 + 0.012 * j),
-            (deg + 10. * j, a + 0.015 * j),
+            (deg + 8. * j, a + 0.012 * j),
             0.012 * j,
-            (0.014, 0.026),
-            (0.013, 0.0125 + 0.0035 * j),
+            (0.016, 0.029),
+            (0.012, 0.012),
         ));
     }
     // Pushed together in the crook of the elbow, drawn tight over its point.
-    for k in 0..5u32 {
+    for k in 0..3u32 {
         let j = odd(base + 7, k);
-        let a = 0.245 + 0.031 * k as f32 + 0.006 * j;
+        let a = 0.262 + 0.043 * k as f32 + 0.006 * j;
         press(fold(
-            (-78. + 16. * j, a + 0.014 * j),
+            (-76. + 14. * j, a + 0.012 * j),
             (
-                74. + 14. * odd(base, 20 + k),
-                a - 0.010 + 0.022 * odd(base, 30 + k),
+                72. + 14. * odd(base, 20 + k),
+                a - 0.010 + 0.020 * odd(base, 30 + k),
             ),
             0.014 * odd(base, 40 + k),
-            (0.0135, 0.016),
-            (0.0165, 0.0135),
+            (0.017, 0.020),
+            (0.014, 0.012),
         ));
     }
-    for k in 0..4u32 {
+    for k in 0..2u32 {
         let j = odd(base + 9, k);
         let up = if k & 1 == 0 { -1. } else { 1. };
         press(fold(
-            (182. + 14. * j, 0.31 + 0.018 * up),
+            (182. + 14. * j, 0.31 + 0.020 * up),
             (
-                if k < 2 { 100. } else { 262. } + 12. * j,
-                0.31 + up * (0.075 + 0.02 * j),
+                if k == 0 { 100. } else { 262. } + 12. * j,
+                0.31 + up * (0.080 + 0.02 * j),
             ),
             0.010 * j,
-            (0.014, 0.024),
-            (0.010, 0.0120),
+            (0.016, 0.028),
+            (0.010, 0.012),
         ));
     }
     // Round the forearm in long slants, then stacked over the cuff.
-    for k in 0..4u32 {
+    for k in 0..2u32 {
         let j = odd(base + 11, k);
-        let deg = 90. * k as f32 + 35. * j;
+        let deg = 60. + 180. * k as f32 + 35. * j;
         press(fold(
             (deg, 0.375 + 0.015 * j),
-            (deg + 95., 0.455 + 0.015 * j),
+            (deg + 100., 0.455 + 0.015 * j),
             0.012 * j,
-            (0.015, 0.020),
-            (0.0115, 0.0100),
+            (0.017, 0.024),
+            (0.011, 0.010),
         ));
     }
-    for k in 0..7u32 {
+    for k in 0..4u32 {
         let j = odd(base + 13, k);
         let deg = 137. * k as f32 + 20. * j;
-        let a = 0.468 + 0.0125 * k as f32;
+        let a = 0.470 + 0.021 * k as f32;
         press(fold(
             (deg, a - 0.006 * j),
-            (deg + 150. + 30. * j, a + 0.012 * j),
+            (deg + 165. + 25. * j, a + 0.012 * j),
             0.008 * j,
-            (0.012, 0.0135),
-            (0.0115, 0.0100),
+            (0.014, 0.017),
+            (0.011, 0.010),
         ));
     }
     if gloved {

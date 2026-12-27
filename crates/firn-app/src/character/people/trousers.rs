@@ -10,7 +10,7 @@ use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer};
 use crate::character::look::{Look, Part};
 use glam::{Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const SHELL: u8 = 0;
 
@@ -44,7 +44,7 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
 }
 
 const TOP: f32 = 1.12;
-const LOW: f32 = 0.79;
+const LOW: f32 = 0.77;
 
 struct Trousers {
     seat: Tube,
@@ -68,9 +68,9 @@ impl Trousers {
         let mut d = self.leg[near].away(p);
         if p.y > 0.72 {
             if p.x.abs() < 0.07 {
-                d = blend(d, self.leg[1 - near].away(p), 0.03);
+                d = blend(d, self.leg[1 - near].away(p), 0.022);
             }
-            d = blend(d, self.seat.away(p), 0.05);
+            d = blend(d, self.seat.away(p), 0.045);
         }
         // Tucked in where the coat covers it.
         d + 0.018 * step(0.900, 0.945, p.y)
@@ -90,10 +90,12 @@ impl Trousers {
             Detail::Middle => (0.028, 2000),
             Detail::Far => (0.045, 650),
         };
-        let x = lines(-0.30, 0.30, |_| gap);
-        // Closer lines where the cloth stacks and behind the knees.
+        // Closer lines in the fork, where the cloth stacks and behind the knees.
+        let x = lines(-0.30, 0.30, |x| gap * mix(1., 0.55, bump(x / 0.07)));
         let y = lines(0.12, 1.01, |y| {
-            gap * mix(1.05, 0.78, step(0.46, 0.38, y).max(bump((y - 0.60) / 0.12)))
+            let knee = bump((y - 0.60) / 0.12);
+            let fork = bump((y - 0.77) / 0.07);
+            gap * mix(1.05, 0.72, step(0.46, 0.38, y).max(knee).max(fork))
         });
         let z = lines(-0.225, 0.185, |_| gap);
         let away = |p: Vec3| self.away(p);
@@ -103,6 +105,7 @@ impl Trousers {
         // The coat covers the seat.
         skin.thin(target, |p| if p.y > 0.92 { 0.12 } else { 1. });
         skin.rest(&away);
+        skin.soften(&away, gap * 0.45);
         let round = [self.leg[0].girth * TAU, self.leg[1].girth * TAU];
         let corner = |p: Vec3, n: Vec3, chart: usize| self.corner(form, p, n, chart);
         let mut out = Piece::from_skin(&skin, |p| usize::from(p.x < 0.), &round, corner);
@@ -117,41 +120,38 @@ impl Trousers {
         });
         if w.detail.small() {
             for (side, s) in SIDES.into_iter().enumerate() {
-                // A pocket on the outside of the thigh, under a flap.
                 let at = |deg: f32, y: f32| {
                     let along = (form.hip[side].y - y) / (form.hip[side].y - form.ankle[side].y);
                     self.leg[side].point(along * self.leg[side].length, deg.to_radians())
                 };
-                let flap = path(&[at(38., 0.800), at(66., 0.792), at(98., 0.800)], 9);
+                // A zip at the outside of the thigh lets air in.
+                let vent = path(&[at(96., 0.745), at(94., 0.67), at(93., 0.595)], 7);
+                out.band(
+                    &away,
+                    &vent,
+                    |_| 0.0045,
+                    0.0040,
+                    false,
+                    |p, n, _| {
+                        let mut c = self.corner(form, p, n, side);
+                        c.slot = Slot::Zip;
+                        (c.seam, c.second, c.loose) = (0.2, -0.2, 0.);
+                        c
+                    },
+                );
+                // A pocket before it, under a flap.
+                let flap = path(&[at(28., 0.795), at(52., 0.788), at(76., 0.795)], 8);
                 out.band(
                     &away,
                     &flap,
                     |_| 0.026,
-                    0.0065,
+                    0.0045,
                     false,
                     |p, n, q| {
                         let mut c = self.corner(form, p, n, side);
                         c.cloth = Vec2::new(q.x + 0.5 * s, q.y);
                         c.seam = q.x + 0.018;
                         c.loose = 0.1;
-                        c
-                    },
-                );
-                // Vent zip down the outer seam.
-                let vent = path(
-                    &[at(97., 0.735), at(94., 0.68), at(92., 0.61), at(92., 0.55)],
-                    10,
-                );
-                out.band(
-                    &away,
-                    &vent,
-                    |_| 0.0045,
-                    0.0045,
-                    false,
-                    |p, n, _| {
-                        let mut c = self.corner(form, p, n, side);
-                        c.slot = Slot::Zip;
-                        (c.seam, c.loose) = (0.2, 0.);
                         c
                     },
                 );
@@ -173,28 +173,34 @@ impl Trousers {
         }
         c.snow = 0.8;
         let inner = between(s.angle, -FRAC_PI_2).abs();
-        // The knee and the inside of the ankle are of a tougher cloth.
+        // The knee and the lower end, highest on the inside, are of a tougher cloth.
         let knee = Vec2::new(between(s.angle, 0.05) * 0.085, p.y - 0.575);
         let patch = 0.075 - (Vec2::new(knee.x, knee.y * 0.62)).length();
-        let scuff = (0.055 - inner * 0.09).min(0.315 - p.y);
+        let scuff = 0.225 + 0.085 * step(1.35, 0.25, inner) - p.y;
         c.second = patch.max(scuff);
-        c.seam = if p.y > 0.38 { c.second } else { 0.192 - p.y };
+        // A seam runs down the middle of the seat and round the patches. It changes
+        // its sign where it runs and nowhere else, so its left is above 0 all over.
+        c.seam = if p.x > 0. { -c.second } else { c.second };
+        if p.y > 0.735 && p.x.abs() < c.seam.abs() {
+            c.seam = p.x;
+        }
         c.loose = 0.5 + 0.3 * step(0.40, 0.25, p.y);
         c
     }
 }
 
+/// The seat: two rounds with a hollow between them, under which the cloth goes on
+/// to the legs. It ends at the crotch.
 fn seat(form: &Form) -> Tube {
-    const ROWS: usize = 24;
+    const ROWS: usize = 28;
     let cut: Vec<_> = (0..ROWS)
         .map(|r| {
             let y = mix(TOP, LOW, r as f32 / (ROWS - 1) as f32);
-            let ease = mix(0.016, 0.009, step(0.88, 0.98, y));
-            let low = curve(&[(0.79, 0.35), (0.82, 0.72), (0.86, 0.95), (0.90, 1.)], y);
-            let mut s = form.trunk(y.max(0.86)).grown(ease);
-            s.side *= mix(low, 1., 0.35);
-            s.front *= low;
-            s.back *= low;
+            let ease = mix(0.014, 0.009, step(0.90, 0.99, y));
+            let mut s = form.trunk(y.max(0.90)).grown(ease);
+            s.side *= curve(&[(0.77, 0.40), (0.81, 0.72), (0.86, 0.95), (0.91, 1.)], y);
+            s.front *= curve(&[(0.77, 0.30), (0.81, 0.72), (0.86, 0.93), (0.91, 1.)], y);
+            s.back *= curve(&[(0.77, 0.25), (0.80, 0.55), (0.84, 0.82), (0.89, 1.)], y);
             s
         })
         .collect();
@@ -205,27 +211,27 @@ fn seat(form: &Form) -> Tube {
         |_| Vec2::ZERO,
         |a, angle| {
             let r = (a / (TOP - LOW) * (ROWS - 1) as f32).round() as usize;
-            // The seat is two halves.
-            let split = 0.010
-                * bump(between(angle, std::f32::consts::PI) / 0.35)
-                * bump((TOP - a - 0.90) / 0.10);
-            cut[r.min(ROWS - 1)].radius(angle) - split
+            let y = TOP - a;
+            let behind = between(angle, PI);
+            let split = 0.016 * bump(behind / 0.42) * bump((y - 0.865) / 0.11);
+            let round = 0.008 * bump((behind.abs() - 0.62) / 0.55) * bump((y - 0.895) / 0.10);
+            cut[r.min(ROWS - 1)].radius(angle) - split + round
         },
     );
-    // Drawn from the crotch up to the hips.
     for (k, s) in SIDES.into_iter().enumerate() {
-        for i in 0..3u32 {
+        // In front the cloth is drawn from the crotch up to the hips.
+        for i in 0..2u32 {
             let j = odd(k as u32 + 40, i);
             tube.fold(
                 &Fold {
-                    from: (s * (8. + 5. * j), TOP - 0.85),
+                    from: (s * (7. + 4. * j), TOP - 0.830),
                     to: (
-                        s * (48. + 14. * i as f32 + 6. * j),
-                        TOP - 0.865 - 0.028 * i as f32,
+                        s * (52. + 18. * i as f32 + 6. * j),
+                        TOP - 0.850 - 0.034 * i as f32,
                     ),
-                    bow: s * 0.010 * j,
-                    wide: (0.011, 0.022),
-                    high: (0.008, 0.009),
+                    bow: -s * 0.012,
+                    wide: (0.014, 0.026),
+                    high: (0.010, 0.010),
                 },
                 300 + 10 * k as u32 + i,
             );
@@ -234,29 +240,32 @@ fn seat(form: &Form) -> Tube {
     tube
 }
 
+/// Half widths of a leg at a height, from its middle line to the outside, the
+/// inside, the front and the back. High up the insides of both meet, and part
+/// further down like an upturned V.
+#[rustfmt::skip]
+const LEG: [(f32, [f32; 4]); 12] = [
+    (0.14, [0.093, 0.090, 0.121, 0.116]),
+    (0.19, [0.092, 0.089, 0.112, 0.115]),
+    (0.24, [0.091, 0.087, 0.104, 0.112]),
+    (0.31, [0.089, 0.084, 0.097, 0.109]),
+    (0.42, [0.086, 0.081, 0.090, 0.108]),
+    (0.52, [0.081, 0.081, 0.093, 0.099]),
+    (0.60, [0.082, 0.088, 0.104, 0.091]),
+    (0.68, [0.086, 0.103, 0.110, 0.101]),
+    (0.75, [0.089, 0.1135, 0.112, 0.109]),
+    (0.81, [0.091, 0.119, 0.112, 0.115]),
+    (0.88, [0.088, 0.116, 0.102, 0.119]),
+    (1.04, [0.060, 0.080, 0.075, 0.095]),
+];
+
 fn leg(form: &Form, side: usize) -> Tube {
     let s = SIDES[side];
     let (from, to) = (form.hip[side], form.ankle[side]);
     let high = from.y - to.y;
-    let at = |y: f32| (from.y - y) / high;
     let long = (to - from).length();
-    // Heights of the cut: half widths outside, inside, in front and behind.
     let thick = mix(1., form.limb, 0.8);
     let hips = mix(0., 0.006, form.woman);
-    #[rustfmt::skip]
-    let rows: [(f32, [f32; 4]); 11] = [
-        (0.14, [0.090, 0.086, 0.118, 0.112]),
-        (0.19, [0.089, 0.085, 0.108, 0.110]),
-        (0.24, [0.087, 0.083, 0.101, 0.106]),
-        (0.31, [0.084, 0.080, 0.094, 0.103]),
-        (0.42, [0.081, 0.078, 0.086, 0.104]),
-        (0.52, [0.078, 0.075, 0.086, 0.094]),
-        (0.60, [0.080, 0.077, 0.098, 0.086]),
-        (0.70, [0.088, 0.087, 0.104, 0.096]),
-        (0.80, [0.094, 0.095, 0.110, 0.110]),
-        (0.88, [0.086, 0.092, 0.100, 0.112]),
-        (1.04, [0.060, 0.070, 0.075, 0.095]),
-    ];
     let mut tube = Tube::new(
         [from, to],
         [Vec3::Z, Vec3::X * s],
@@ -265,7 +274,7 @@ fn leg(form: &Form, side: usize) -> Tube {
         |a, angle| {
             let y = from.y - a / long * high;
             let half = |k: usize| {
-                let line: [(f32, f32); 11] = std::array::from_fn(|i| (rows[i].0, rows[i].1[k]));
+                let line: [(f32, f32); 12] = std::array::from_fn(|i| (LEG[i].0, LEG[i].1[k]));
                 curve(&line, y)
             };
             let (si, co) = angle.sin_cos();
@@ -277,15 +286,15 @@ fn leg(form: &Form, side: usize) -> Tube {
             let deep = if co > 0. { half(2) } else { half(3) };
             let full = 2.15;
             let r = ((si / wide).abs().powf(full) + (co / deep).abs().powf(full)).powf(-1. / full);
-            let big = mix(1., thick, step(0.2, 0.45, y));
-            r * big
+            r * mix(1., thick, step(0.2, 0.45, y))
         },
     )
     .domed();
-    tube.slack(0.014, 0.085, 5. + 11. * side as f32);
+    tube.slack(0.006, 0.15, 5. + 11. * side as f32);
     let mut seed = 400 + 100 * side as u32;
     let base = seed;
-    let long_at = |y: f32| at(y) * long;
+    let long_at = |y: f32| (from.y - y) / high * long;
+    // Angles go from the front to the outside, heights are those of the skier.
     let mut press =
         |from: (f32, f32), to: (f32, f32), bow: f32, wide: (f32, f32), high: (f32, f32)| {
             seed += 1;
@@ -301,49 +310,54 @@ fn leg(form: &Form, side: usize) -> Tube {
             );
         };
     let j = |k: u32| odd(base, k);
-    // From the crotch down across the thigh.
+    // Behind, everything hangs from the seat and is held at the crotch: one
+    // smile under the round of the seat, and slants from the crotch across the
+    // back of the thigh to the outside of the knee.
+    press(
+        (262. + 5. * j(1), 0.800),
+        (138. + 8. * j(2), 0.842 + 0.006 * j(3)),
+        -0.022,
+        (0.018, 0.026),
+        (0.013, 0.013),
+    );
+    for k in 0..2u32 {
+        let k_ = k as f32;
+        press(
+            (256. - 8. * k_ + 5. * j(k + 4), 0.785 - 0.030 * k_),
+            (140. - 16. * k_ + 9. * j(k + 6), 0.752 - 0.082 * k_),
+            -0.016,
+            (0.017, 0.031),
+            (0.013, 0.014),
+        );
+    }
+    // In front from the crotch down across the thigh.
     for k in 0..3u32 {
+        let k_ = k as f32;
         press(
-            (-62. + 6. * j(k), 0.835 - 0.012 * k as f32),
-            (
-                18. + 26. * k as f32 + 9. * j(k + 5),
-                0.80 - 0.085 * k as f32,
-            ),
-            0.016 * j(k + 9),
-            (0.015, 0.032),
-            (0.014, 0.0160),
+            (-66. + 6. * j(k + 8), 0.812 - 0.014 * k_),
+            (14. + 27. * k_ + 8. * j(k + 11), 0.780 - 0.076 * k_),
+            0.014 * j(k + 14),
+            (0.016, 0.033),
+            (0.013, 0.015),
         );
     }
-    // Behind, under the seat.
+    // A long fall down the outside, from the hip to the knee.
+    press(
+        (92. + 10. * j(17), 0.83),
+        (62. + 10. * j(18), 0.625),
+        0.012 * j(19),
+        (0.022, 0.028),
+        (0.010, 0.012),
+    );
+    // Pushed together in the hollow of the knee, and drawn round it to the front.
     for k in 0..3u32 {
+        let y = 0.640 - 0.043 * k as f32 + 0.007 * j(k + 40);
         press(
-            (236. + 8. * j(k + 14), 0.835 - 0.025 * k as f32),
-            (150. + 14. * j(k + 17), 0.79 - 0.045 * k as f32),
-            -0.018,
-            (0.015, 0.026),
-            (0.013, 0.0140),
-        );
-    }
-    // Long falls from hip to knee.
-    for k in 0..4u32 {
-        let deg = 60. + 74. * k as f32 + 16. * j(k + 20);
-        press(
-            (deg, 0.79 + 0.02 * j(k + 24)),
-            (deg - 30. + 22. * j(k + 28), 0.625 + 0.02 * j(k + 32)),
-            0.012 * j(k + 36),
-            (0.019, 0.026),
-            (0.0115, 0.0125),
-        );
-    }
-    // Bunched behind the knee, and drawn round it to the front.
-    for k in 0..6u32 {
-        let y = 0.655 - 0.027 * k as f32 + 0.008 * j(k + 40);
-        press(
-            (118. + 14. * j(k + 44), y + 0.016 * j(k + 48)),
-            (246. + 14. * j(k + 52), y + 0.018 * j(k + 56)),
-            -0.016 + 0.010 * j(k + 60),
-            (0.0135, 0.016),
-            (0.0165, 0.0150),
+            (120. + 12. * j(k + 44), y + 0.018 * j(k + 48)),
+            (243. + 12. * j(k + 52), y + 0.016 * j(k + 56)),
+            -0.012 + 0.010 * j(k + 60),
+            (0.017, 0.019),
+            (0.015, 0.014),
         );
     }
     for k in 0..4u32 {
@@ -352,40 +366,37 @@ fn leg(form: &Form, side: usize) -> Tube {
             if k < 2 { 1. } else { -1. },
         );
         press(
-            (way * (30. + 8. * j(k + 64)), 0.578 + 0.034 * up),
+            (way * (34. + 8. * j(k + 64)), 0.578 + 0.036 * up),
             (
-                way * (112. + 14. * j(k + 68)),
+                way * (112. + 12. * j(k + 68)),
                 0.590 + up * (0.085 + 0.02 * j(k + 72)),
             ),
             way * up * 0.018,
-            (0.015, 0.026),
-            (0.0125, 0.0145),
+            (0.016, 0.027),
+            (0.011, 0.013),
         );
     }
-    // Slants down the shin.
-    for k in 0..4u32 {
-        let deg = 90. * k as f32 + 40. * j(k + 76);
+    // A slant down the calf, from the back of the knee to the front of the boot.
+    for k in 0..2u32 {
+        let deg = 215. - 180. * k as f32 + 20. * j(k + 76);
         press(
-            (deg, 0.50 + 0.02 * j(k + 80)),
-            (
-                deg + 70. * if side == 0 { 1. } else { -1. },
-                0.385 + 0.02 * j(k + 84),
-            ),
+            (deg, 0.500 + 0.015 * j(k + 80)),
+            (deg - 80., 0.375 + 0.015 * j(k + 84)),
             0.014 * j(k + 88),
-            (0.017, 0.022),
-            (0.0130, 0.0130),
+            (0.018, 0.026),
+            (0.011, 0.012),
         );
     }
-    // Stacked over the boot: broken rings that lean against each other.
-    for k in 0..9u32 {
-        let deg = 137.5 * k as f32 + 24. * j(k + 92);
-        let y = 0.375 - 0.0215 * k as f32;
+    // It stacks over the boot in a few broken rings that lean against each other.
+    for k in 0..5u32 {
+        let deg = 100. + 144. * k as f32 + 20. * j(k + 92);
+        let y = 0.352 - 0.036 * k as f32;
         press(
-            (deg, y + 0.010 * j(k + 101)),
-            (deg + 150. + 35. * j(k + 110), y + 0.016 * j(k + 119)),
-            0.020 * j(k + 128),
-            (0.0145, 0.0165),
-            (0.0175, 0.0150),
+            (deg, y + 0.012 * j(k + 101)),
+            (deg + 175. + 25. * j(k + 110), y - 0.004 + 0.014 * j(k + 119)),
+            0.016 * j(k + 128),
+            (0.017, 0.021),
+            (0.015, 0.014),
         );
     }
     tube

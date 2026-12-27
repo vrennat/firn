@@ -262,7 +262,9 @@ impl Form {
     /// Bones that move a leg and its trouser. Under the coat it moves as the
     /// coat does, so that neither comes through the other.
     pub fn leg_hold(&self, p: Vec3) -> Hold {
-        let left = step(-0.045, 0.045, p.x);
+        // Cloth goes from one leg to the other at the crotch, and less so below it.
+        let both = mix(0.016, 0.045, step(0.70, 0.80, p.y));
+        let left = step(-both, both, p.x);
         let front = step(-0.10, 0.08, p.z + 0.03);
         let thigh = step(mix(1.04, 1.09, front), mix(0.84, 0.92, front), p.y);
         let knee = step(0.665, 0.515, p.y);
