@@ -1,16 +1,39 @@
-//! A knitted tube pulled up over the nose.
+//! Knitted things over the face: a tube pulled up over the nose, and a balaclava.
 
 use super::field::{blend, bump, egg, limb, mix, noise, step};
-use super::hats::{HEAD, brim};
+use super::hats::HEAD;
 use super::material::Slot;
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece};
 use super::{Detail, Wearer, eyewear, face, hats};
+use crate::character::look::Part;
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// The outside of it: tight over the face, slack round the neck.
-pub fn away(p: Vec3) -> f32 {
+/// Metres of cloth for one radian around the head.
+const RIBS: f32 = 0.18;
+
+/// Whether it goes over the whole head, with the hair in it.
+pub fn whole(w: &Wearer) -> bool {
+    w.style(Part::Face) == face::BALACLAVA
+}
+
+/// The outside of it.
+pub fn away(w: &Wearer, p: Vec3) -> f32 {
+    let d = tube(p);
+    if !whole(w) {
+        return d;
+    }
+    let skull = egg(
+        p,
+        Vec3::new(0., 1.745, -0.003),
+        Vec3::new(0.0815, 0.1010, 0.1045),
+    );
+    blend(d, skull, 0.03)
+}
+
+/// Tight over the face, slack round the neck.
+fn tube(p: Vec3) -> f32 {
     let mut d = egg(
         p,
         Vec3::new(0., 1.690, -0.004),
@@ -54,20 +77,29 @@ pub fn away(p: Vec3) -> f32 {
     // Slack rings under the chin, and pulls from the nose to the ears.
     let a = p.x.atan2(p.z + 0.01);
     let low = step(1.632, 1.605, p.y);
-    let ring =
-        (p.y * 235. + 1.6 * (a * 1.0 + 0.5).sin() + 1.3 * noise(Vec2::new(a * 2.2, 3.))).sin();
-    d -= 0.0032 * low * ring;
+    let ring = (p.y * 190. + 1.7 * (a + 0.5).sin() + 0.8 * (a * 2. + 1.).sin()).sin();
+    d -= 0.0026 * low * ring;
     let pull = ((p.y - 1.690) * 300. - (a.abs() * 3.2) + 0.9).sin();
-    d - 0.0013 * pull * bump((a.abs() - 0.72) / 0.6) * step(1.632, 1.65, p.y)
+    d - 0.0008 * pull * bump((a.abs() - 0.72) / 0.6) * step(1.632, 1.65, p.y)
 }
 
 /// Metres over the upper edge: up into the helmet and under the goggles, down to
 /// the ears without a hat, or level below the eyes.
 pub fn past(w: &Wearer, p: Vec3) -> f32 {
+    if whole(w) {
+        // An opening from the brows to the bridge of the nose.
+        let q = Vec2::new(p.x / 0.066, (p.y - 1.7235) / 0.0265);
+        return if p.z > 0.01 {
+            (1. - q.length()) * 0.027
+        } else {
+            -0.05
+        };
+    }
     let nose = step(0.074, 0.092, p.z) * step(0.072, 0.056, p.x.abs());
-    let edge = if eyewear::over_eyes(w) {
-        let side = if hats::worn(w) {
-            brim(p) + 0.016
+    let edge = if eyewear::sealed(w) {
+        let side = if hats::closed(w) && w.style(Part::Headwear) != hats::HOOD {
+            // Up into the hat.
+            p.y + hats::bare(w.style(Part::Headwear), p) + 0.016
         } else {
             1.722 - 0.30 * (0.05 - p.z).max(0.)
         };
@@ -83,36 +115,49 @@ pub fn make(w: &Wearer) -> Piece {
         return Piece::default();
     }
     let form = w.form;
+    let hat = w.style(Part::Headwear);
+    let more = if whole(w) && !hats::closed(w) {
+        1.7
+    } else {
+        1.
+    };
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0095, 820),
-        Detail::Near => (0.012, 480),
-        Detail::Middle => (0.019, 320),
-        Detail::Far => (0.034, 120),
+        Detail::Close => (0.0095, 900. * more),
+        Detail::Near => (0.012, 540. * more),
+        Detail::Middle => (0.019, 320. * more),
+        Detail::Far => (0.034, 120. * more),
     };
     let x = lines(-0.105, 0.105, |_| gap);
-    let y = lines(1.535, 1.815, |_| gap * 0.85);
-    let z = lines(-0.115, 0.135, |_| gap);
-    let mut skin = Skin::net([&x, &y, &z], &away);
+    let y = lines(1.535, if whole(w) { 1.870 } else { 1.815 }, |_| gap * 0.85);
+    let z = lines(-0.130, 0.135, |_| gap);
+    let field = |p: Vec3| away(w, p);
+    let mut skin = Skin::net([&x, &y, &z], &field);
     let end = |p: Vec3| past(w, p).max(1.566 - p.y);
-    skin.cut(&away, &end);
-    skin.thin(target, |_| 1.);
-    skin.rest(&away);
-    Piece::from_skin(
-        &skin,
-        |_| 0,
-        &[0.10 * TAU],
-        |p, n, _| {
-            let head = step(1.575, 1.635, p.y);
-            let mut c = Corner::new(p, n, Slot::Face, form.trunk_hold(p).mix(HEAD, head));
-            let a = p.x.atan2(p.z + 0.01).rem_euclid(TAU);
-            c.cloth = Vec2::new(a * 0.10, p.y);
-            let h = 0.018;
-            c.open = (0.35 + 0.65 * (away(p + n * h) / h).clamp(0., 1.))
-                * mix(0.35, 1., step(1.60, 1.65, p.y));
-            c.loose = 0.35;
-            c.snow = 0.5;
-            c
-        },
-    )
-    .sized_head(form)
+    skin.cut(&field, &end);
+    skin.thin(target as usize, |_| 1.);
+    skin.rest(&field);
+    let corner = |p: Vec3, n: Vec3| {
+        let head = step(1.575, 1.635, p.y);
+        let mut c = Corner::new(p, n, Slot::Face, form.trunk_hold(p).mix(HEAD, head));
+        // Finer ribs than those of a hat.
+        let a = p.x.atan2(p.z + 0.01).rem_euclid(TAU);
+        c.cloth = Vec2::new(a * RIBS, p.y * 1.5);
+        let h = 0.018;
+        c.open = (0.35 + 0.65 * (field(p + n * h) / h).clamp(0., 1.))
+            * mix(0.35, 1., step(1.60, 1.65, p.y));
+        c.loose = 0.25;
+        c.snow = 0.5;
+        c
+    };
+    let mut out = Piece::from_skin(&skin, |_| 0, &[RIBS * TAU], |p, n, _| corner(p, n));
+    if w.detail.small() {
+        // A hem.
+        out.rim(&skin, &|p| past(w, p), [0.0022, 0.012], |p, n, _| {
+            corner(p, n)
+        });
+    }
+    if hats::worn(w) {
+        out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
+    }
+    out.sized_head(form)
 }

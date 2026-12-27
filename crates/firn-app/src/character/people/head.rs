@@ -11,12 +11,13 @@
 
 use super::body::{Form, SIDES};
 use super::cage::Cage;
-use super::field::{bump, mix, step};
+use super::field::{bump, mix, noise, step};
 use super::hats::HEAD;
 use super::material::Slot;
 use super::sew::{Corner, Piece};
 use super::traits::Traits;
 use super::{Detail, Wearer, cover, eyewear, face, hats};
+use crate::character::look::Part;
 use glam::{Vec2, Vec3};
 
 /// From millimetres on the head to the 1.80 m skier.
@@ -159,10 +160,10 @@ fn mouth((top, low): &([[f32; 3]; 5], [[f32; 3]; 4])) -> Vec<Vec3> {
 }
 
 pub fn skin(w: &Wearer) -> Piece {
-    let (hat, goggles) = (hats::worn(w), eyewear::over_eyes(w));
-    if hat && goggles && !face::free(w) {
+    if hats::closed(w) && eyewear::sealed(w) && !face::free(w) {
         return Piece::default();
     }
+    let hat = w.style(Part::Headwear);
     let form = w.form;
     let mut cage = Cage::default();
     // `lip` is a distance into the red, `lash` into dark hair, mm.
@@ -189,8 +190,8 @@ pub fn skin(w: &Wearer) -> Piece {
                         0 | 1 => 0.7,
                         2 => mix(0.6, 1., step(20., -10., z)),
                         // Under the tip of the nose, and the sockets.
-                        8 if c < 3 => 0.72,
-                        10 | 11 if c == 3 => 0.75,
+                        8 if c < 3 => 0.82,
+                        10 | 11 if c == 3 => 0.84,
                         11 if c == 4 => 0.80,
                         5 if c < 3 => 0.86,
                         _ => 1.,
@@ -313,6 +314,11 @@ pub fn skin(w: &Wearer) -> Piece {
         let behind = step(-28., -46., p.z) * step(78., 98., p.y);
         c.p -= c.n * (0.008 * behind.max(step(158., 172., p.y)));
     }
+    let beard = if w.style(Part::Face) == face::BEARD && w.detail != Detail::Far {
+        grown(w.detail, &out)
+    } else {
+        Piece::default()
+    };
     let whole = out.tris.len();
     // Every hair covers the back and the top of the head.
     let bald = |p: Vec3| {
@@ -321,11 +327,11 @@ pub fn skin(w: &Wearer) -> Piece {
     };
     let corners = &out.corners;
     (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
-    if hat {
-        out.under(&hats::lining, &|p| hats::brim(p) - p.y);
+    if hats::worn(w) {
+        out.under(&|p| hats::lining(hat, p), &|p| hats::bare(hat, p));
     }
     if !face::free(w) {
-        out.under(&cover::away, &|p| cover::past(w, p));
+        out.under(&|p| cover::away(w, p), &|p| cover::past(w, p));
     }
     // Eyes and mouth keep what the back of the head can spare.
     // What is left stays as fine.
@@ -336,10 +342,55 @@ pub fn skin(w: &Wearer) -> Piece {
         let mouth = bump((Vec2::new(x * 0.7, q.y) - Vec2::new(0., 9.)).length() / 24.);
         0.6 + step(55., 85., q.z) * (2. + 9. * eye.max(mouth))
     });
-    if !goggles && w.detail.small() {
+    if !eyewear::over_eyes(w) && w.detail.small() {
         lashes(form, &mut out);
     }
+    out.add(beard);
     out.sized_head(form)
+}
+
+/// A full beard: the skin of the jaw once more, as far out as the hair is long.
+fn grown(detail: Detail, skin: &Piece) -> Piece {
+    let mut out = skin.clone();
+    let inside: Vec<f32> = (out.corners.iter_mut())
+        .map(|c| {
+            // On the middle face, mm.
+            let q = c.cloth * 1000.;
+            let z = (c.p.z - at(Vec3::ZERO).z) * 1000.;
+            let x = q.x.abs();
+            let cheek = mix(29., 5., step(10., 36., x)) + 76. * step(53., 71., x);
+            let low = q.y + 20. + 40. * step(0., 60., z);
+            let lips = -c.second * 1000. - 0.6;
+            // Free of the middle of the upper lip and of the corners of the mouth.
+            let inside = (cheek - q.y).min(low).min(z + 7.).min(lips * 1.2);
+            let clump = noise(Vec2::new(q.x * 0.13 + 9., q.y * 0.045 + 5.))
+                + 0.5 * noise(Vec2::new(q.x * 0.29 + 3., q.y * 0.08 + 1.));
+            let long = mix(5.5, 12., step(6., -30., q.y) * step(40., 90., z));
+            // The moustache is narrow and as full.
+            let lip = step(9., 14., q.y) * step(34., 26., x);
+            let full = mix(step(-1., 13., inside), step(-1., 3.5, inside), lip);
+            // Its edge goes into the skin.
+            let far = long * full * (0.62 + 0.5 * clump) - 2.5 * step(0.5, -3., inside);
+            c.p += (c.n * far + Vec3::NEG_Y * 0.35 * far.max(0.)) * 0.001;
+            c.slot = Slot::Hair;
+            // The strands run down and to the chin.
+            let around = q.x.atan2(z.max(-20.) + 25.) * 85.;
+            let slant = 0.22 * q.y * (q.x / 14.).clamp(-1., 1.);
+            c.cloth = Vec2::new(around + slant, q.y) * 0.001;
+            (c.second, c.loose, c.snow) = (-0.2, 0., 0.3);
+            c.trim = (3.6 - inside) * 0.001;
+            c.open = mix(0.62, 1., (clump * 1.1 - 0.35).clamp(0., 1.));
+            inside
+        })
+        .collect();
+    (out.tris).retain(|t| t.iter().any(|&i| inside[i as usize] > 0.));
+    let target = match detail {
+        Detail::Close => 1100,
+        Detail::Near => 700,
+        _ => 240,
+    };
+    out.thin(target, |_| 1.);
+    out
 }
 
 /// The lashes of the upper lids as one dark wedge that is longer to the outside.
@@ -461,7 +512,7 @@ const RIM: [(f32, f32, f32); 8] = [
 
 pub fn ears(w: &Wearer) -> Piece {
     let mut out = Piece::default();
-    if hats::worn(w) || w.detail == Detail::Far {
+    if hats::closed(w) || cover::whole(w) || w.detail == Detail::Far {
         return out;
     }
     for side in SIDES {

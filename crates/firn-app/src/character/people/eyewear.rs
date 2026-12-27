@@ -1,16 +1,19 @@
-//! Goggles, before the eyes or pushed up.
+//! Goggles, before the eyes or pushed up, and sunglasses.
 
-use super::body::Form;
+use super::body::{Form, SIDES};
 use super::field::{bump, egg, mix, step};
-use super::hats::{self, helmet_away, on_head};
+use super::hats::{self, on_head};
 use super::material::{Material, Slot, Weave};
-use super::sew::Piece;
+use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer};
+use super::{hair, head};
 use crate::character::look::{Look, Part};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
-const GOGGLES: u8 = 0;
+const SHIELD: u8 = 0;
+const CLASSIC: u8 = 1;
+const SHADES: u8 = 2;
 const UP: u8 = 3;
 const NONE: u8 = 4;
 
@@ -18,15 +21,15 @@ pub const KIND: Kind = Kind {
     styles: &[
         Style {
             name: "Shield",
-            like: GOGGLES,
+            like: SHIELD,
         },
         Style {
             name: "Classic",
-            like: GOGGLES,
+            like: CLASSIC,
         },
         Style {
             name: "Shades",
-            like: GOGGLES,
+            like: SHADES,
         },
         Style {
             name: "Goggles up",
@@ -37,13 +40,21 @@ pub const KIND: Kind = Kind {
             like: NONE,
         },
     ],
-    pieces: &[(&[Part::Headwear, Part::Eyewear], goggles)],
+    pieces: &[(
+        &[Part::Headwear, Part::Eyewear, Part::Hair, Part::Face],
+        make,
+    )],
     paint,
 };
 
 /// Whether nobody sees the eyes.
 pub fn over_eyes(w: &Wearer) -> bool {
-    w.style(Part::Eyewear) == GOGGLES
+    matches!(w.style(Part::Eyewear), SHIELD | CLASSIC | SHADES)
+}
+
+/// Whether goggles lie on the face from the cheeks to the brow.
+pub fn sealed(w: &Wearer) -> bool {
+    matches!(w.style(Part::Eyewear), SHIELD | CLASSIC)
 }
 
 fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
@@ -64,56 +75,103 @@ fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
     ]
 }
 
-/// A point of the lens. `u` goes across from -1 to 1, `v` up; `lift` out.
-fn lens(u: f32, v: f32, lift: f32) -> (Vec3, Vec3) {
-    let a = u * 1.10;
-    let (s, c) = a.sin_cos();
-    let r = 0.1010 - 0.0075 * v * v;
-    let n = Vec3::new(s, 0.15 * v, c).normalize();
-    let p = Vec3::new(s * r * 0.965, 1.7285 + 0.0435 * v, 0.0185 + c * r * 1.03);
-    (p + n * lift, n)
+/// The shape of a pair of goggles.
+struct Make {
+    /// How far the glass goes around to each side, rad, and up and down, m.
+    wide: f32,
+    high: f32,
+    /// How round it is across, m, and how square its outline.
+    round: f32,
+    square: f32,
+    /// How wide the frame is around the glass, as a share of it.
+    frame: f32,
 }
 
-/// The outline of the lens: a rounded bar with a notch for the nose.
-fn outline(a: f32) -> Vec2 {
-    let (s, c) = a.sin_cos();
-    let q = Vec2::new(s, c);
-    let k = (q.x.abs().powf(2.8) + q.y.abs().powf(2.8)).powf(-1. / 2.8);
-    let mut q = q * k;
-    if q.y < 0. {
-        q.y *= 1. - 0.42 * bump(q.x / 0.30) - 0.10 * step(0.55, 1., q.x.abs());
-    } else {
-        q.y *= 1. - 0.05 * bump(q.x / 0.5);
+const MODERN: Make = Make {
+    wide: 1.10,
+    high: 0.0435,
+    round: 0.1010,
+    square: 2.8,
+    frame: 0.045,
+};
+/// Smaller and flatter glass in a thick frame.
+const OLD: Make = Make {
+    wide: 0.86,
+    high: 0.0350,
+    round: 0.1085,
+    square: 2.5,
+    frame: 0.130,
+};
+
+impl Make {
+    /// A point of the glass. `u` goes across from -1 to 1, `v` up; `lift` out.
+    fn glass(&self, u: f32, v: f32, lift: f32) -> (Vec3, Vec3) {
+        let (s, c) = (u * self.wide).sin_cos();
+        let r = self.round - 0.0075 * v * v;
+        let n = Vec3::new(s, 0.15 * v, c).normalize();
+        let ahead = 0.1225 - self.round * 1.03;
+        let p = Vec3::new(s * r * 0.965, 1.7285 + self.high * v, ahead + c * r * 1.03);
+        (p + n * lift, n)
     }
-    q
+
+    /// The outline of the glass: a rounded bar with a notch for the nose.
+    fn outline(&self, a: f32) -> Vec2 {
+        let (s, c) = a.sin_cos();
+        let k = self.square;
+        let mut q = Vec2::new(s, c) * (s.abs().powf(k) + c.abs().powf(k)).powf(-1. / k);
+        if q.y < 0. {
+            q.y *= 1. - 0.40 * bump(q.x / 0.34) - 0.10 * step(0.55, 1., q.x.abs());
+        } else {
+            q.y *= 1. - 0.05 * bump(q.x / 0.5);
+        }
+        q
+    }
 }
 
-fn goggles(w: &Wearer) -> Piece {
-    let style = w.style(Part::Eyewear);
-    if style == NONE {
-        return Piece::default();
+fn make(w: &Wearer) -> Piece {
+    match w.style(Part::Eyewear) {
+        NONE => Piece::default(),
+        SHADES => shades(w),
+        CLASSIC => goggles(w, &OLD),
+        _ => goggles(w, &MODERN),
     }
-    let hat = hats::worn(w);
+}
+
+/// What a strap or a frame lies on: the hat, and hair where it goes lower than that.
+fn under(w: &Wearer, p: Vec3) -> f32 {
+    let half = Vec3::new(0.0815, 0.120, 0.1045) + Vec3::splat(hair::thick(w) * 0.001);
+    let head = egg(p, Vec3::new(0., 1.735, -0.004), half);
+    let hat = w.style(Part::Headwear);
+    // Goggles go under a hood, but not when they are up.
+    if hat == hats::NONE || (hat == hats::HOOD && w.style(Part::Eyewear) != UP) {
+        return head;
+    }
+    let covered = step(0.004, -0.004, hats::bare(hat, p));
+    head.min(mix(1., hats::outside(hat, p), covered))
+}
+
+fn goggles(w: &Wearer, kind: &Make) -> Piece {
+    let up = w.style(Part::Eyewear) == UP;
     let (rings, cols) = match w.detail {
-        Detail::Close => (4, 36),
-        Detail::Near => (3, 26),
+        Detail::Close => (4, 40),
+        Detail::Near => (3, 30),
         Detail::Middle => (2, 18),
         Detail::Far => (1, 10),
     };
     let mut out = Piece::default();
     // Glass, from the middle out.
-    let (p, n) = lens(0., 0.05, 0.);
     let look = |p: Vec3, n: Vec3| {
         let mut c = on_head(p, n, Slot::Lens);
         c.snow = 0.12;
         c
     };
+    let (p, n) = kind.glass(0., 0.05, 0.);
     let centre = out.push(look(p, n));
     for r in 1..=rings {
         let t = r as f32 / rings as f32;
         for k in 0..cols {
-            let q = outline(k as f32 / cols as f32 * TAU) * t;
-            let (p, n) = lens(q.x * 0.97, mix(0.05, q.y, t) * 0.97, 0.);
+            let q = kind.outline(k as f32 / cols as f32 * TAU) * t;
+            let (p, n) = kind.glass(q.x * 0.985, mix(0.05, q.y * 0.985, t), 0.);
             out.push(look(p, n));
         }
     }
@@ -126,32 +184,31 @@ fn goggles(w: &Wearer) -> Piece {
         }
     }
     // The frame: a lip over the glass, a wall, and foam against the face.
-    const ROWS: [(f32, f32, f32, f32); 7] = [
-        (0.945, -0.001, 0.9, -0.5),
-        (0.960, 0.0045, 0.9, -0.4),
-        (1.000, 0.0060, 1.0, 0.1),
-        (1.045, 0.0030, 0.5, 0.9),
-        (1.060, -0.0080, 0.0, 1.0),
-        (1.050, -0.0085, 0.0, 1.0),
-        (1.010, -0.0400, -0.1, 1.0),
+    let f = kind.frame;
+    let rows: [(f32, f32, f32, f32); 7] = [
+        (0.950, -0.0020, 0.7, -0.7),
+        (0.965, 0.0040, 0.9, -0.4),
+        (1.000 + 0.2 * f, 0.0060, 1.0, 0.1),
+        (1.000 + f, 0.0030, 0.5, 0.9),
+        (1.015 + f, -0.0080, 0.0, 1.0),
+        (1.005 + f, -0.0085, 0.0, 1.0),
+        (0.985 + f, -0.0400, -0.1, 1.0),
     ];
     let base = out.corners.len() as u32;
     for k in 0..cols {
-        let a = k as f32 / cols as f32 * TAU;
-        let q = outline(a);
-        for (r, (size, lift, face, wall)) in ROWS.into_iter().enumerate() {
-            let (p, n) = lens(q.x * size, q.y * mix(1., size, 1.6), lift);
-            let (o, _) = lens(q.x * (size + 0.1), q.y * (size + 0.1), lift);
+        let q = kind.outline(k as f32 / cols as f32 * TAU);
+        for (r, (size, lift, face, wall)) in rows.into_iter().enumerate() {
+            let (p, n) = kind.glass(q.x * size, q.y * mix(1., size, 1.6), lift);
+            let (o, _) = kind.glass(q.x * (size + 0.1), q.y * (size + 0.1), lift);
             let away = (o - p).normalize_or(n);
-            let slot = if r < 5 { Slot::Frame } else { Slot::HeadTrim };
+            let slot = if r < 5 { Slot::Frame } else { Slot::Lining };
             let mut c = on_head(p, (n * face + away * wall).normalize(), slot);
             c.open = if r < 5 { 0.95 } else { 0.4 };
             c.snow = 0.3;
-            c.loose = 0.;
             out.corners.push(c);
         }
     }
-    let across = ROWS.len() as u32;
+    let across = rows.len() as u32;
     for k in 0..cols as u32 {
         let (a, b) = (base + k * across, base + (k + 1) % cols as u32 * across);
         for r in (0..across - 1).filter(|r| *r != 4) {
@@ -159,15 +216,23 @@ fn goggles(w: &Wearer) -> Piece {
             out.tris.push([a + r, b + r, b + r + 1]);
         }
     }
-    let up = style == UP;
     if up {
-        // Turned up round the middle of the head, and out onto the hat.
-        let turn = Quat::from_rotation_x(-0.66);
+        // Turned up round the middle of the head, and out until the foam lies on the hat
+        // or the hair.
+        let turn = Quat::from_rotation_x(-0.62);
         let middle = Vec3::new(0., 1.750, -0.012);
-        let out_by = turn * (p - middle).normalize() * if hat { 0.030 } else { -0.004 };
         for c in &mut out.corners {
-            c.p = middle + turn * (c.p - middle) + out_by;
+            c.p = middle + turn * (c.p - middle);
             c.n = turn * c.n;
+        }
+        let ahead = turn * Vec3::Z;
+        for _ in 0..12 {
+            let foam = (0..cols).map(|k| out.corners[base as usize + k * rows.len() + 5].p);
+            let deep = foam.map(|p| under(w, p)).fold(f32::MAX, f32::min);
+            if deep.abs() < 0.0005 {
+                break;
+            }
+            out.corners.iter_mut().for_each(|c| c.p -= ahead * deep);
         }
     }
     // The strap from hinge to hinge behind the head.
@@ -177,40 +242,151 @@ fn goggles(w: &Wearer) -> Piece {
         Detail::Middle => 12,
         Detail::Far => 7,
     };
-    let from = if up { 0.78 } else { 1.02 };
+    let hinge = |side: f32| {
+        let k = if side > 0. { cols / 4 } else { cols - cols / 4 };
+        out.corners[base as usize + k * rows.len() + 4].p
+    };
+    let start = hinge(1.);
+    let from = start.x.atan2(start.z + 0.012);
     let around: Vec<Vec3> = (0..count)
         .map(|i| {
             let a = mix(from, TAU - from, i as f32 / (count - 1) as f32);
-            let front = if up {
-                0.062 * step(-0.6, 0.7, a.cos())
-            } else {
-                0.
-            };
-            let y = 1.7275 + 0.012 * bump((a - PI) / 1.5) + front;
+            // Down from goggles that are up, and to the clip of a helmet.
+            let behind = 1.7275 + 0.012 * bump((a - PI) / 1.5);
+            let y = mix(start.y, behind, step(from, from + 1.5, PI - (a - PI).abs()));
             Vec3::new(a.sin() * 0.108, y, -0.012 + a.cos() * 0.135)
         })
         .collect();
     out.band(
-        &|p| if hat { helmet_away(p) } else { over_hair(p) },
+        &|p| under(w, p),
         &around,
-        |t| {
-            // It narrows to the hinges.
-            mix(0.0125, 0.0195, step(0., 0.10, t.min(1. - t)))
-        },
-        0.0032,
+        // It narrows to the hinges.
+        |t| mix(0.0125, 0.0185, step(0., 0.10, t.min(1. - t))),
+        0.0028,
         false,
         |p, n, at| {
             let mut c = on_head(p, n, Slot::Strap);
             c.cloth = Vec2::new(at.x, at.y);
-            c.trim = 0.0035 - (at.x.abs() - 0.0105).abs();
+            c.trim = 0.0030 - (at.x.abs() - 0.0105).abs();
             c
         },
     );
     out.sized_head(w.form)
 }
 
-/// A head with hair on it, as a strap sees it.
-fn over_hair(p: Vec3) -> f32 {
-    let half = Vec3::new(0.0865, 0.125, 0.1065);
-    egg(p, Vec3::new(0., 1.735, -0.002), half)
+/// Sunglasses: two dark glasses in a thin frame that goes over the ears.
+fn shades(w: &Wearer) -> Piece {
+    let mut out = Piece::default();
+    let (cols, rings) = match w.detail {
+        Detail::Close => (22, 2),
+        Detail::Near => (16, 2),
+        Detail::Middle => (10, 1),
+        Detail::Far => (6, 1),
+    };
+    // One bent face for both, mm: ahead of the brows and the lashes.
+    let bent = |x: f32, y: f32, lift: f32| {
+        let z = 103.5 - 29. * (x.abs() / 68.).powf(2.3) - 0.10 * (72. - y);
+        let slant = 29. * 2.3 / 68. * (x.abs() / 68.).powf(1.3) * x.signum();
+        let n = Vec3::new(slant, 0.10, 1.).normalize();
+        (
+            head::at(
+                w.form.face.moved(Vec3::new(x.abs(), y, z)) * Vec3::new(x.signum(), 1., 1.)
+                    + n * lift,
+            ),
+            n,
+        )
+    };
+    for side in SIDES {
+        let outline = |a: f32, size: f32| {
+            let (s, c) = a.sin_cos();
+            let k = (s.abs().powf(2.7) + c.abs().powf(2.7)).powf(-1. / 2.7) * size;
+            let (u, v) = (c * k, s * k);
+            // Lower and narrower to the nose, straight above.
+            let wide = 28.5 - 3.5 * step(0.2, -1., v);
+            Vec2::new(
+                (37. + u * wide) * side,
+                70. + v * if v > 0. { 18. } else { 21.5 } + 2. * u * step(-1., 1., v),
+            )
+        };
+        let turned = |t: [u32; 3]| if side > 0. { t } else { [t[0], t[2], t[1]] };
+        let q = outline(0., 0.);
+        let (p, n) = bent(q.x, q.y, 0.);
+        let middle = out.push(on_head(p, n, Slot::Lens));
+        for r in 1..=rings {
+            for k in 0..cols {
+                let q = outline(k as f32 / cols as f32 * TAU, r as f32 / rings as f32);
+                let (p, n) = bent(q.x, q.y, 0.);
+                // Domed like any glass.
+                let n = (n + Vec3::new(q.x - 37. * side, q.y - 70., 0.) * 0.006).normalize();
+                out.push(on_head(p, n, Slot::Lens));
+            }
+        }
+        let id = |r: usize, k: usize| middle + 1 + ((r - 1) * cols + k % cols) as u32;
+        for k in 0..cols {
+            out.tris.push(turned([middle, id(1, k), id(1, k + 1)]));
+            for r in 1..rings {
+                out.tris
+                    .push(turned([id(r, k), id(r + 1, k), id(r + 1, k + 1)]));
+                out.tris
+                    .push(turned([id(r, k), id(r + 1, k + 1), id(r, k + 1)]));
+            }
+        }
+        // The rim.
+        let ring: [(f32, f32, f32, f32); 4] = [
+            (0.955, 0.4, 0.6, -1.),
+            (0.985, 1.9, 1., -0.2),
+            (1.045, 1.7, 0.8, 0.7),
+            (1.060, -2.2, -0.2, 1.),
+        ];
+        let base = out.corners.len() as u32;
+        for k in 0..cols {
+            let a = k as f32 / cols as f32 * TAU;
+            for (size, lift, face, wall) in ring {
+                // Heavier along the top.
+                let more = 1. + 0.035 * step(0.2, 0.9, a.sin()) * step(1., 1.04, size);
+                let q = outline(a, size * more);
+                let (p, n) = bent(q.x, q.y, lift);
+                let away = Vec3::new(a.cos() * side, a.sin(), 0.);
+                let c = on_head(p, (n * face + away * wall).normalize(), Slot::Frame);
+                out.corners.push(c);
+            }
+        }
+        for k in 0..cols as u32 {
+            let (a, b) = (base + k * 4, base + (k + 1) % cols as u32 * 4);
+            for r in 0..3 {
+                out.tris.push(turned([a + r, a + r + 1, b + r + 1]));
+                out.tris.push(turned([a + r, b + r + 1, b + r]));
+            }
+        }
+        // The arm: back along the temple, over the ear and down behind it.
+        if w.detail == Detail::Far {
+            continue;
+        }
+        let hinge = bent(66.5 * side, 80., -1.).0;
+        let mut stops = vec![
+            hinge,
+            head::at(Vec3::new(72.5 * side, 80., 44.)),
+            head::at(Vec3::new(77. * side, 82., 10.)),
+        ];
+        if !hats::closed(w) {
+            stops.extend([
+                head::at(Vec3::new(77.5 * side, 82., -12.)),
+                head::at(Vec3::new(76. * side, 74., -26.)),
+            ]);
+        }
+        let arm: Vec<(Vec3, Vec3, f32)> = path(&stops, 9)
+            .into_iter()
+            .map(|p| (p, Vec3::new(side, 0.12, 0.05), 0.0030))
+            .collect();
+        out.lock(&arm, 0.35, |p, n, _| on_head(p, n, Slot::Frame));
+    }
+    // The bridge.
+    let bridge: Vec<(Vec3, f32)> = [-10.5f32, -4., 4., 10.5]
+        .map(|x| (bent(x, 79. + 2. * bump(x / 11.), 0.4).0, 0.0019))
+        .to_vec();
+    out.cord(&bridge, 5, |p, n, _| Corner {
+        snow: 0.1,
+        ..on_head(p, n, Slot::Frame)
+    });
+    out.sized_head(w.form)
 }

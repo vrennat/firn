@@ -7,7 +7,7 @@ use super::field::{Fold, Tube, between, blend, bump, hash, limb, mix, noise, ste
 use super::material::{Material, RUBBER, Slot, Weave, shade};
 use super::net::{Skin, lines};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer, face, gloves, pack};
+use super::{Detail, Kind, Style, Wearer, face, gloves, hats, pack};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
@@ -44,13 +44,14 @@ pub const KIND: Kind = Kind {
     ],
     pieces: &[
         (&[Part::Jacket, Part::Pack, Part::Gloves, Part::Face], make),
-        (NEEDS, hood),
+        (HOOD_NEEDS, hood),
     ],
     paint,
 };
 
 /// The parts that the outside of the jacket depends on.
 pub const NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves];
+const HOOD_NEEDS: &[Part] = &[Part::Jacket, Part::Pack, Part::Gloves, Part::Headwear];
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
@@ -511,6 +512,10 @@ fn make(w: &Wearer) -> Piece {
 }
 
 fn hood(w: &Wearer) -> Piece {
+    if w.style(Part::Headwear) == hats::HOOD {
+        // It is on the head.
+        return Piece::default();
+    }
     w.coat().hood(w)
 }
 

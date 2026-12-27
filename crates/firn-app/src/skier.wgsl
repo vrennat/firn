@@ -160,7 +160,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         lines += .35 * smoothstep(.0009, .0002, crow) * smoothstep(.052, .055, x) * smoothstep(.066, .058, x) * smoothstep(.060, .064, uv.y) * smoothstep(.083, .079, uv.y);
         let row = abs(fract((uv.y - .109 - .9 * x * x / .05 * .05) / .010) - .5) * .010;
         lines += .28 * smoothstep(.0011, .0002, row) * smoothstep(.040, .024, x) * smoothstep(.106, .111, uv.y) * smoothstep(.137, .131, uv.y);
-        c *= mix(vec3f(1.), vec3f(.66, .50, .44), min(lines, 1.) * m.span.w);
+        c *= mix(vec3f(1.), vec3f(.66, .50, .44), min(lines, 1.) * m.span.w * smoothstep(.015, .035, ahead));
     }
     // The fold over the eye.
     let fold = (edge.y + .0026) / .0008;
@@ -169,8 +169,10 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     if m.pattern > 0. {
         let x = abs(uv.x);
         let top = mix(.024, .004, smoothstep(.010, .036, x)) + .055 * smoothstep(.042, .070, x);
-        let area = smoothstep(.004, -.007, uv.y - top) * smoothstep(-.066, -.048, uv.y) * smoothstep(-.004, .012, ahead);
-        let root = grain(vec3f(uv * 1500., 3.));
+        // It ends in a line from the lobe of the ear to the throat.
+        let low = uv.y + .012 + .046 * smoothstep(.004, .062, ahead);
+        let area = smoothstep(.004, -.007, uv.y - top) * smoothstep(-.008, .006, low) * smoothstep(-.002, .012, ahead);
+        let root = grain(vec3f(uv, ahead) * 1500.);
         c = mix(c, m.trim * .8 + m.main * .12, m.pattern * area * (.72 + .56 * root * fine) * (1. - inside(edge.x, line.x + .002)));
     }
     // Brows: from over the inner corner of the eye up and out, thinner to the end.
@@ -574,7 +576,7 @@ struct Shade {
     // Pile and folds let a little sun around the edge; technical shell stays crisp.
     var wrap = .08;
     if weave == SKIN {
-        wrap = .42;
+        wrap = .50;
     } else if weave == FLEECE {
         wrap = .34;
     } else if weave == KNIT {

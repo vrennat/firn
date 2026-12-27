@@ -9,7 +9,7 @@ use super::material::{Material, Slot, Weave, shade};
 use super::net::slope;
 use super::scalp::{MIDDLE, Scalp, around};
 use super::sew::{Corner, Piece, path};
-use super::{Detail, Kind, Style, Wearer, face, pack};
+use super::{Detail, Kind, Style, Wearer, cover, face, pack};
 use crate::character::look::{Look, Part};
 use crate::character::skeleton::Bone;
 use glam::{Vec2, Vec3};
@@ -340,6 +340,9 @@ fn hang(p: Vec3) -> Hold {
 }
 
 fn make(w: &Wearer) -> Piece {
+    if cover::whole(w) {
+        return Piece::default();
+    }
     let scalp = Scalp::new(w.form);
     let mut out = Piece::default();
     let close = |thick| Cut {
@@ -389,6 +392,9 @@ fn make(w: &Wearer) -> Piece {
 /// What goes down behind the shoulders or over them.
 fn hanging(w: &Wearer) -> Piece {
     let mut out = Piece::default();
+    if cover::whole(w) {
+        return out;
+    }
     match w.style(Part::Hair) {
         LONG => fall(w, &mut out),
         PONYTAIL => tail(w, &mut out),
@@ -398,10 +404,32 @@ fn hanging(w: &Wearer) -> Piece {
     tucked(w, out)
 }
 
+/// How much a strap finds under it, mm. Hair gives way.
+pub fn thick(w: &Wearer) -> f32 {
+    match w.style(Part::Hair) {
+        _ if cover::whole(w) => 3.,
+        SHAVED | BALD => 1.,
+        CURLS => 11.,
+        BOB | LONG | LOCS => 8.,
+        _ => 5.,
+    }
+}
+
 /// Under a hat, if there is one.
 fn tucked(w: &Wearer, mut hair: Piece) -> Piece {
     if hats::worn(w) {
-        hair.under(&hats::lining, &|p| hats::brim(p) - p.y);
+        let hat = w.style(Part::Headwear);
+        let inside = |p: Vec3| hats::lining(hat, p);
+        hair.under(&inside, &|p| hats::bare(hat, p));
+        // Below the edge it comes out little by little.
+        for c in &mut hair.corners {
+            let past = hats::bare(hat, c.p);
+            if (0.004..0.032).contains(&past) {
+                let (d, n, _) = slope(&inside, c.p, 0.002);
+                let most = mix(-0.002, 0.014, (past - 0.004) / 0.028);
+                c.p -= n * (d - most).max(0.);
+            }
+        }
     }
     hair.sized_head(w.form)
 }
