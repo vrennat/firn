@@ -341,12 +341,12 @@ mod tests {
         assert_eq!(play(&broken, 5., &|_| true), (plain, true));
         // What stays on has all its levels all the same.
         let close = |s: &Skiers| s.places[0].detail == Detail::Close;
-        assert_eq!(play(&broken, 1., &close), (plain, true));
+        assert_eq!(play(&broken, 0.5, &close), (plain, true));
         let good = tall(9);
         let worn = |s: &Skiers| s.worn() == Some(good);
         assert_eq!(play(&good, 5., &worn), (Some(good), false));
         assert_eq!(play(&broken, 5., &Skiers::gave_up), (Some(good), true));
-        assert_eq!(play(&broken, 1., &close), (Some(good), true));
+        assert_eq!(play(&broken, 0.5, &close), (Some(good), true));
         g.device.destroy();
         assert_eq!(play(&tall(10), 5., &Skiers::gave_up), (Some(good), true));
     }
