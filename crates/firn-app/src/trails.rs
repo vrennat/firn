@@ -888,6 +888,41 @@ fn soften(raw: &[[f32; 2]], wide: usize) -> Vec<[f32; 2]> {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn looking_back_across_old_tracks() {
+        let g = pollster::block_on(crate::render::Gpu::new(&Instance::default(), None));
+        let mut trails = Trails::new(&g.device);
+        let hill = firn_sim::test_hill::TestHill::default();
+        let mut tiles = SnowTiles::new(200);
+        for x in -5..5 {
+            for z in -8..8 {
+                tiles.edit((x as f64 + 0.5) * TILE, (z as f64 + 0.5) * TILE, |c| {
+                    c.packed = 0.2
+                });
+            }
+        }
+        trails.show(&g.queue, &mut tiles, false);
+        let away = DVec2::new(170., 0.);
+        trails.update(&g.queue, &hill, &mut tiles, away);
+        trails.step_frames = 0.06;
+        for _ in 0..5 {
+            trails.update(&g.queue, &hill, &mut tiles, away);
+            let mut times = Vec::new();
+            loop {
+                let start = std::time::Instant::now();
+                trails.update(&g.queue, &hill, &mut tiles, DVec2::ZERO);
+                times.push(start.elapsed().as_secs_f64() * 1e3);
+                g.queue.submit([]);
+                if trails.coming.is_empty() {
+                    break;
+                }
+                assert!(times.len() < 161);
+            }
+            println!("burst ms {times:?}");
+            assert_eq!(trails.near.full.iter().filter(|&&x| x).count(), 160);
+        }
+    }
     const PADDED: usize = TILE_CELLS + 2 * REACH;
 
     #[test]
