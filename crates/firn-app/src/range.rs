@@ -26,7 +26,7 @@ fn noise(p: Vec2) -> f32 {
 // Let the crest continue off both shoulders. Warp the boundary coordinate
 // as it recedes to avoid stretching one row of the tile into a plateau.
 // The heights below fit the first mountain. Other places move them by `lift`.
-fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
+pub(crate) fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
     let size = h.bounds().max_x as f32;
     let lift = lift(h);
     let p = Vec2::new(x as f32, z as f32);
