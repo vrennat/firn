@@ -805,7 +805,8 @@ impl Renderer {
         let own = self.model.take().unwrap_or_else(|| self.own());
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
-        self.skiers.place(g, view.eye, seen, shown);
+        use crate::character::draw::Pass as SkierPass;
+        self.skiers.place(g, view.eye, seen, sun, shown);
         self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
@@ -984,8 +985,12 @@ impl Renderer {
             if i == 0 {
                 self.pipes.draw(&mut pass, crate::pipes::Pass::Sun);
             }
-            self.skiers
-                .draw(&mut pass, 0, &self.groups[i + 1], &self.light);
+            self.skiers.draw(
+                &mut pass,
+                SkierPass::Shadow(i),
+                &self.groups[i + 1],
+                &self.light,
+            );
             self.objects
                 .draw(&mut pass, 0, Some(i), &self.groups[i + 1], &self.light);
             if i == 0 {
@@ -1003,7 +1008,8 @@ impl Renderer {
             self.clip.draw(&mut pass);
             self.pipes.draw(&mut pass, crate::pipes::Pass::Depth);
             self.ranges.draw_depth(&mut pass);
-            self.skiers.draw(&mut pass, 1, &self.groups[0], &self.light);
+            self.skiers
+                .draw(&mut pass, SkierPass::Depth, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 1, None, &self.groups[0], &self.light);
         }
@@ -1053,7 +1059,8 @@ impl Renderer {
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
             pass.draw(0..3, 0..1);
-            self.skiers.draw(&mut pass, 2, &self.groups[0], &self.light);
+            self.skiers
+                .draw(&mut pass, SkierPass::Colour, &self.groups[0], &self.light);
             self.objects
                 .draw(&mut pass, 2, None, &self.groups[0], &self.light);
             self.particles

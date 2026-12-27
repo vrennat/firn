@@ -99,7 +99,13 @@ struct Place {
     detail: Detail,
     /// In the camera's view, and near enough for a shadow on the snow.
     seen: bool,
-    casts: bool,
+    casts: std::ops::Range<usize>,
+}
+
+pub enum Pass {
+    Shadow(usize),
+    Depth,
+    Colour,
 }
 
 pub struct Skiers {
@@ -196,6 +202,7 @@ impl Skiers {
         g: &Gpu,
         eye: DVec3,
         vp: Mat4,
+        sun: glam::Vec3,
         shown: impl IntoIterator<Item = &'a Shown>,
     ) {
         // Left, right, bottom and top of the view.
@@ -220,16 +227,24 @@ impl Skiers {
             let place = &mut self.places[i];
             if skier.fade <= 0. {
                 place.seen = false;
-                place.casts = false;
+                place.casts = 0..0;
                 continue;
             }
             let at = (skier.pose.origin - eye).as_vec3();
             place.seen = sides.iter().all(|s| s.truncate().dot(at) + s.w > -REACH);
-            place.casts = at.length() < SHADOW;
-            if !place.seen && !place.casts {
+            // Inside the middle map the far one has no weight (sunThrough).
+            // Leave two metres for the filter and the shift to whole texels.
+            let distance = at.length();
+            place.casts = if distance >= SHADOW {
+                0..0
+            } else {
+                let far = distance + REACH + 2. >= 0.80 * crate::light::MAPS[1];
+                crate::light::first_map(sun, at, REACH)..2 + usize::from(far)
+            };
+            if !place.seen && place.casts.is_empty() {
                 continue;
             }
-            let far = at.length() / zoom.max(0.1);
+            let far = distance / zoom.max(0.1);
             let level = if self.parade {
                 i.saturating_sub(1).min(3)
             } else {
@@ -318,8 +333,12 @@ impl Skiers {
         }
     }
 
-    /// `stage` is 0 for a shadow map, 1 for depth and 2 for the picture.
-    pub fn draw(&self, p: &mut RenderPass, stage: usize, frame: &BindGroup, light: &Light) {
+    pub fn draw(&self, p: &mut RenderPass, pass: Pass, frame: &BindGroup, light: &Light) {
+        let stage = match pass {
+            Pass::Shadow(_) => 0,
+            Pass::Depth => 1,
+            Pass::Colour => 2,
+        };
         p.set_pipeline(&self.pipes[stage]);
         p.set_bind_group(0, frame, &[]);
         let light = if stage == 2 {
@@ -329,7 +348,11 @@ impl Skiers {
         };
         p.set_bind_group(1, light, &[]);
         for place in &self.places[..self.count] {
-            if !(if stage == 0 { place.casts } else { place.seen }) {
+            let draw = match pass {
+                Pass::Shadow(i) => place.casts.contains(&i),
+                _ => place.seen,
+            };
+            if !draw {
                 continue;
             }
             let Some(mesh) = &place.meshes[place.detail as usize] else {
@@ -354,7 +377,7 @@ impl Place {
             data,
             detail: Detail::Near,
             seen: false,
-            casts: false,
+            casts: 0..0,
         }
     }
 
