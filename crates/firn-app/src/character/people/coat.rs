@@ -1328,7 +1328,7 @@ fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
         let wide = 0.03 * form.girth.max(0.);
         own.side = own.side.max(mix(0., cut.hips[0] + wide, hips));
         own.front = own.front.max(mix(0., cut.hips[1] + wide, hips));
-        own.back = own.back.max(mix(0., cut.hips[2], hips));
+        own.back = own.back.max(mix(0., cut.hips[2] + 0.6 * wide, hips));
         // A cord or a band in the hem.
         let [tight, high] = cut.cord;
         let gather = tight * step(1.7 * high, 0.2 * high, y - cut.hem[0]);
