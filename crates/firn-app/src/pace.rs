@@ -337,16 +337,19 @@ const SIZES: [f32; 11] = [
     1.0, 0.933, 0.871, 0.812, 0.758, 0.707, 0.66, 0.616, 0.574, 0.536, 0.5,
 ];
 const SMALLEST: f32 = SIZES[SIZES.len() - 1];
-/// Share of the work that does not depend on the size: shadows, triangles, spray, and
-/// the last pass, which is as large as the window.
-const FIXED: f32 = 0.55;
+/// Share of the work at full size that does not depend on the size: shadows, triangles, and
+/// the last pass, which is as large as the window. 0.29 to 0.35 at five places on an M4 Pro
+/// and 0.47 among many trees. Rather a little much: with too low a share the higher rate is
+/// tried too often, and with one far too high the picture goes back and forth.
+const FIXED: f32 = 0.46;
 /// Share of the time from one frame to the next that the chip may be busy. The rest is
 /// for what no clock sees: the interface, and the hand-over to the screen.
 const AIM: f32 = 0.91;
-/// Share of the work at the smallest size that shade and light shafts take: 0.25 to
-/// 0.44 ms of 5 to 9 on an M4 Pro. They fade over [`FADE`] seconds, so that nobody sees
-/// them go: the haze against the sun is up to 27 levels of 255.
-const EFFECTS: f32 = 0.05;
+/// Share of the work at the smallest size that shade and light shafts take: 0.19 to
+/// 0.34 ms of 3.4 to 5.3 on an M4 Pro. That is as much as one size more, which nobody
+/// sees, while the haze against the sun is up to 27 levels of 255. So they are the last to
+/// go and the first to come back, and fade over [`FADE`] seconds.
+const EFFECTS: f32 = 0.06;
 const FADE: f32 = 1.5;
 /// Seconds for which the clocks still answer for the size before.
 const STALE: f32 = 0.12;
@@ -822,7 +825,8 @@ mod tests {
 
     /// A processor, a graphics chip and a screen that work side by side as they do on a
     /// Mac: three pictures go round, the chip draws one after the other, and its clock
-    /// answers every few frames.
+    /// answers every sixth frame, as it nearly always did in the player's logs, a frame off now
+    /// and then.
     struct Machine {
         goal: Goal,
         /// Seconds between two refreshes, whatever the screen says.
@@ -834,6 +838,10 @@ mod tests {
         forced: bool,
         /// Whether the clock of the chip says nothing.
         silent: bool,
+        /// See [`STAYS`].
+        stays: f64,
+        /// What the far shadow map takes in the frames that draw it, ms.
+        far: f64,
         pace: Pace,
         budget: Budget,
         c: RenderSettings,
@@ -859,8 +867,8 @@ mod tests {
         size: f32,
     }
 
-    /// Share of the work of a frame at full size that a smaller picture does not spare.
-    /// Measured on an M4 Pro at 100, 67 and 50%: 0.44 to 0.5.
+    /// Share of the work of a frame at full size that a smaller picture does not spare, on
+    /// a chip that is slow with triangles. An M4 Pro spares more, see [`FIXED`].
     const STAYS: f64 = 0.5;
 
     impl Machine {
@@ -876,6 +884,8 @@ mod tests {
                 others: 0.0,
                 forced: false,
                 silent: false,
+                stays: STAYS,
+                far: 0.0,
                 pace: Pace::default(),
                 budget: Budget::default(),
                 c: RenderSettings::default(),
@@ -923,11 +933,15 @@ mod tests {
                     waited,
                 };
                 let size = f64::from(self.c.scale).powi(2);
-                let ms = full * (STAYS + (1.0 - STAYS) * size) + 0.35 * wobble(self.frame);
+                let ms =
+                    full * (self.stays + (1.0 - self.stays) * size) + 0.35 * wobble(self.frame);
                 let ms = ms * if self.c.effects > 0.0 { 1.0 } else { 0.95 };
+                let far = self.frame.is_multiple_of(crate::render::SHARE as usize);
+                let ms = ms + if far { self.far } else { 0.0 };
                 let room = self.pace.room(self.goal);
                 let before = self.c.scale;
-                let told = self.frame.is_multiple_of(5).then_some(ms as f32);
+                let told = (self.frame - self.frame / 400).is_multiple_of(6);
+                let told = told.then_some(ms as f32);
                 if self.silent {
                     (self.budget).adapt_silent(frame, self.goal, room, &mut self.c);
                 } else {
@@ -976,6 +990,52 @@ mod tests {
         }
     }
 
+    /// Half size and no shade is what the player's M2 Max came to with 7.3 ms at that size. By
+    /// what an M4 Pro saves since it should have 5 to 6 there, more or less with every turn
+    /// of the way.
+    #[test]
+    fn a_macbook_with_less_to_do_gets_shade_and_a_larger_picture() {
+        for (at_half, least) in [(5.2, 0.65), (5.7, 0.6), (6.2, 0.55)] {
+            let mut mac = Machine::new(120.0, false, FrameRate::Display);
+            mac.stays = 0.35;
+            let full = |at_half: f64| at_half / (0.35 + 0.65 * 0.25);
+            let before = mac.play(20.0, full(8.1));
+            assert!(
+                before.size == SMALLEST && mac.c.effects == 0.0,
+                "{before:?}"
+            );
+            mac.play(10.0, full(at_half));
+            let (mut sizes, mut late, mut small) = (0, 0, 1.0_f32);
+            for i in 0..240 {
+                let swing = 1.0 + 0.06 * (f64::from(i) * 0.3).sin();
+                let went = mac.play(0.25, full(at_half * swing));
+                (sizes, late) = (sizes + went.sizes, late + went.late);
+                small = small.min(went.size);
+            }
+            let case = format!("{at_half} ms: from {small}, {sizes} sizes, {late} late");
+            assert!(small > least && mac.c.effects == 1.0, "{case}");
+            assert!(sizes < 26 && late == 0, "{case}");
+        }
+    }
+
+    /// A chip with the same to do in every frame needs no other size, but now and then it tries
+    /// one. Many more such tries fail, 53 in place of 38 here, if [`FIXED`] is far above what
+    /// stays, and 108 if the clock sees the far shadow map in all of its answers or in none.
+    #[test]
+    fn a_steady_load_keeps_its_picture() {
+        let mut sizes = 0;
+        for i in 0..40 {
+            let mut mac = Machine::new(120.0, false, FrameRate::Display);
+            (mac.stays, mac.far, mac.frame) = (0.35, 0.6, 41 * i);
+            let full = (5.0 + 0.03 * i as f64) / (0.35 + 0.65 * 0.25);
+            mac.play(20.0, full);
+            let went = mac.play(60.0, full);
+            assert!(went.late == 0 && went.size > 0.6, "{i}: {went:?}");
+            sizes += went.sizes;
+        }
+        assert!(sizes < 46, "{sizes} changes in 40 minutes");
+    }
+
     /// Work of the chip at full size, ms, and where it should end up: frames a second,
     /// and the range of sizes.
     #[test]
@@ -993,7 +1053,9 @@ mod tests {
             (60.0, 20.0, 60.0, 0.68..0.9),
             (60.0, 25.0, 60.0, 0.5..0.56),
             (144.0, 20.0, 72.0, 0.5..0.6),
-            (240.0, 11.0, 120.0, 0.6..0.9),
+            // Back from each try at 240 it takes one size less than fits, as this chip spares
+            // less than `FIXED` says.
+            (240.0, 11.0, 120.0, 0.57..0.9),
         ];
         for (hz, full, rate, size) in table {
             let mut machine = Machine::new(hz, true, FrameRate::Display);
@@ -1022,7 +1084,9 @@ mod tests {
                     (mac.others, mac.forced) = (0.0, false);
                     let case = format!("{full} ms, sync {sync}, forced {forced}: {during:?}");
                     assert!(during.rate > 113.0 && during.late < 13, "{case}");
-                    assert!(during.longest_ms < 17.0 && during.sizes < 4, "{case}");
+                    // Down, back too soon, down again, and one more where this chip spares
+                    // less than `FIXED` says.
+                    assert!(during.longest_ms < 17.0 && during.sizes < 5, "{case}");
                     mac.play(1.0, full);
                     let after = mac.play(3.0, full);
                     assert!(after.late == 0 && after.sizes == 0, "{case} {after:?}");

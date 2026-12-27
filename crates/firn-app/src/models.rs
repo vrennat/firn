@@ -524,11 +524,12 @@ pub fn edges(model: Model) -> &'static [f32] {
     use Model::*;
     match model {
         Birch => &[5., 16., 30.],
-        Crag | Lava => &[30.],
-        Dwarf => &[14., 45.],
+        Crag | Lava => &[30., 90.],
+        Fin => &[45.],
+        Dwarf => &[14., 45., 90.],
         Bush => &[60.],
-        Snag => &[14.],
-        OldPine => &[14., 28., 75.],
+        Snag => &[14., 45., 100.],
+        OldPine => &[14., 28., 75., 120.],
         _ => &[],
     }
 }
@@ -549,7 +550,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
         Stump => plants::stump(k),
         Crag => stone::crag(k, false, lod),
         Lava => stone::crag(k, true, lod),
-        Fin => stone::fin(k, shape),
+        Fin => stone::fin(k, shape, lod),
         Needle => stone::needle(k, false),
         Chalk => stone::needle(k, true),
         Icefall => stone::icefall(k),

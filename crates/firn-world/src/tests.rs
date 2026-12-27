@@ -280,6 +280,32 @@ fn check_mountain(m: &Arc<Mountain>) {
     for i in 0..m.drops.len() {
         check_graded(w, i);
     }
+    check_long_descent(w);
+}
+
+// A gentle pitch can pass every 20 m check and still cost a skier all
+// their speed. Measure the drop over the old slow stretches, stopping
+// short of any flat meant for braking at the foot of the mountain.
+fn check_long_descent(w: &World) {
+    let m = w.mountain();
+    let (line, from, to, minimum) = match m.id.as_str() {
+        "firn" => ("Chalk Flute", 2380, 2620, 56.),
+        "kiln" => ("Crucible", 400, 1400, 260.),
+        "stormglass" => ("Falling Glass", 400, 700, 90.),
+        "whalebone" => ("Baleen", 1800, 2200, 85.),
+        "sawtooth" => ("Saddle Chute", 1740, 2440, 150.),
+        "plumbline" => ("Hourglass", 1840, 2560, 155.),
+        "cinderbank" => ("Flashover", 1000, 1900, 185.),
+        "splitstone" => ("Split Rail", 2180, 2620, 90.),
+        _ => return,
+    };
+    let drop = m.drops.iter().position(|d| d.name == line).unwrap();
+    let height = |at: usize| {
+        let (x, z) = m.route(drop).nth(at - 1).unwrap();
+        w.height(x, z)
+    };
+    let fall = height(from) - height(to);
+    assert!(fall > minimum, "{line} falls {fall} m from {from} to {to}");
 }
 
 #[test]
@@ -293,3 +319,35 @@ fn every_place_file_is_in_the_game() {
 }
 
 mod scenery;
+
+// The natural fall line sent a neutral skier off the side of these
+// starts before they could build up speed on the marked line.
+fn check_roll_in(w: &World, drop: usize) {
+    let d = &w.drop_points()[drop];
+    let (x, z) = w.mountain().route(drop).nth(59).unwrap();
+    let ahead = DVec3::new(x - d.position.x, 0., z - d.position.z).normalize();
+    let aligned = d.facing.with_y(0.).normalize().dot(ahead);
+    let fall = d.position.y - w.height(x, z);
+    assert!(
+        aligned > 0.98 && fall > 16.,
+        "{}: start alignment {aligned}, drop in the first 60 m: {fall}",
+        d.name
+    );
+}
+
+#[test]
+fn whalebone_starts_along_the_spines() {
+    let w = scenery::built(mountain("whalebone").unwrap());
+    for drop in [0, 1, 3] {
+        check_roll_in(&w, drop);
+    }
+}
+
+#[test]
+fn stormglass_runs_into_the_bowl_without_a_push() {
+    let w = scenery::built(mountain("stormglass").unwrap());
+    check_roll_in(&w, 0);
+    check_roll_in(&w, 1);
+    check_roll_in(&w, 4);
+    check_long_descent(&w);
+}

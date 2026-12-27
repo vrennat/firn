@@ -16,6 +16,7 @@ pub(crate) struct Mesh {
 }
 impl Mesh {
     pub fn new<V: bytemuck::Pod>(d: &Device, v: &[V], idx: &[u32]) -> Self {
+        let (v, idx) = crate::mesh::weld(v, idx);
         let upload = |data, usage| {
             d.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
@@ -24,8 +25,8 @@ impl Mesh {
             })
         };
         Self {
-            vertices: upload(bytemuck::cast_slice(v), BufferUsages::VERTEX),
-            indices: upload(bytemuck::cast_slice(idx), BufferUsages::INDEX),
+            vertices: upload(bytemuck::cast_slice(&v), BufferUsages::VERTEX),
+            indices: upload(bytemuck::cast_slice(&idx), BufferUsages::INDEX),
             count: idx.len() as u32,
         }
     }
@@ -104,6 +105,8 @@ pub struct Objects {
     batches_scratch: [Copies; PROPS + 4],
     data_scratch: Vec<Instance>,
     pipes: [[RenderPipeline; 3]; 2],
+    /// For scenery so far off that it is drawn only once.
+    once: RenderPipeline,
 }
 pub type Instance = [Vec4; 3];
 
@@ -236,6 +239,25 @@ impl Objects {
             d,
             concat!(include_str!("light.wgsl"), include_str!("objects.wgsl")),
         );
+        let pipe = |stage: usize, vs: &str, fs: &str, depth| {
+            let forward = stage == 2;
+            let pl = stages(
+                d,
+                &[scene, if forward { &light.layout } else { &dummy }, &crowns],
+            );
+            pipeline_culled(
+                d,
+                &module,
+                Some(&pl),
+                vs,
+                Some((fs, HDR.into())),
+                &[Some(prop.clone()), Some(inst.clone())],
+                Some(depth),
+                if stage == 0 { 1 } else { 4 },
+                None,
+            )
+        };
+        let first = (CompareFunction::GreaterEqual, true);
         // Those of the meshes and those of the far trees: into the shadow maps, into the
         // depth and into the picture.
         let pipes = [
@@ -244,29 +266,15 @@ impl Objects {
         ]
         .map(|[cut, mask, whole, painted]| {
             std::array::from_fn(|i| {
-                let forward = i == 2;
-                let pl = stages(
-                    d,
-                    &[scene, if forward { &light.layout } else { &dummy }, &crowns],
-                );
-                pipeline_culled(
-                    d,
-                    &module,
-                    Some(&pl),
-                    if forward { whole } else { cut },
-                    Some((if forward { painted } else { mask }, HDR.into())),
-                    &[Some(prop.clone()), Some(inst.clone())],
+                if i < 2 {
+                    pipe(i, cut, mask, first)
+                } else {
                     // The depth is there already, and lets through only what is seen in the end.
-                    Some(if forward {
-                        (CompareFunction::Equal, false)
-                    } else {
-                        (CompareFunction::GreaterEqual, true)
-                    }),
-                    if i == 0 { 1 } else { 4 },
-                    None,
-                )
+                    pipe(i, whole, painted, (CompareFunction::Equal, false))
+                }
             })
         });
+        let once = pipe(2, "propOnce", "paintedOnce", first);
         let props = (0..PROPS)
             .map(|i| {
                 let mesh = models::prop(i / 4, i % 4);
@@ -292,24 +300,11 @@ impl Objects {
             batches_scratch: Default::default(),
             data_scratch: Vec::new(),
             pipes,
+            once,
         }
     }
-    /// Corners of triangles that are alike become one, so that the chip works it out once.
-    /// Of those of a near tree half are left.
     fn upload_prop(d: &Device, m: &PropMesh) -> Mesh {
-        let mut known = std::collections::HashMap::new();
-        let mut vertices = vec![];
-        let indices = m.indices.iter().map(|&i| {
-            let v = m.vertices[i as usize];
-            *known
-                .entry(bytemuck::cast::<_, [u32; 16]>(v))
-                .or_insert_with(|| {
-                    vertices.push(v);
-                    vertices.len() as u32 - 1
-                })
-        });
-        let indices: Vec<_> = indices.collect();
-        Mesh::new(d, &vertices, &indices)
+        Mesh::new(d, &m.vertices, &m.indices)
     }
     /// Stands the flags in the snow of the hill about to be drawn.
     pub fn place_flags(&mut self, ride: &crate::ride::Ride) {
@@ -507,6 +502,10 @@ impl Objects {
         self.rails.draw(p);
         self.gates.draw(p);
         self.scenery.draw(p, stage, map);
+        if stage == 2 {
+            p.set_pipeline(&self.once);
+            self.scenery.draw(p, 3, map);
+        }
     }
 }
 
