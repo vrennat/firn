@@ -636,7 +636,7 @@ struct Shade {
     }
     if weave == HAIR {
         // Light that comes through hair is warm. The blue of the sky makes blond grey-green.
-        fill *= mix(vec3f(1.20, .97, .84), vec3f(1.), flesh);
+        fill *= mix(vec3f(1.30, .98, .72), vec3f(1.), flesh);
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
