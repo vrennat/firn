@@ -113,7 +113,7 @@ fn rainbow() -> usize {
 fn losing_the_rainbow_rail_does_not_wind_the_skier_up() {
     let entry = Entry {
         // Catch just the far end of the ski, then slip off the tube.
-        aside: 0.77,
+        aside: 0.82,
         aim: -25.,
         ..Entry::default()
     };
