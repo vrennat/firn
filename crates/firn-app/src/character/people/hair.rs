@@ -3,9 +3,9 @@
 
 use super::body::{Form, Hold};
 use super::cage::Cage;
-use super::face::{self, COLS};
 use super::field::{blend, hash, limb, mix, noise3, step};
 use super::hats::{self, HEAD};
+use super::head::{self, COLS};
 use super::material::{Material, Slot, Weave};
 use super::net::{Skin, lines, slope};
 use super::sew::{Corner, Piece, path};
@@ -59,8 +59,8 @@ pub const KIND: Kind = Kind {
         },
     ],
     pieces: &[
-        (&[Part::Hair, Part::Headwear], cap),
-        (&[Part::Hair, Part::Headwear], more),
+        (&[Part::Hair, Part::Headwear, Part::Face], cap),
+        (&[Part::Hair, Part::Headwear, Part::Face], more),
     ],
     paint,
 };
@@ -104,7 +104,7 @@ const TIE: Vec3 = Vec3::new(0., 104., -108.);
 fn combed(form: &Form, cut: Cut, rounds: usize) -> Cage {
     let mut cage = Cage::default();
     let hold = |p: Vec3, thick: f32, open: f32| {
-        let mut c = Corner::new(face::at(p), Vec3::Y, Slot::Hair, HEAD);
+        let mut c = Corner::new(head::at(p), Vec3::Y, Slot::Hair, HEAD);
         (c.loose, c.open, c.snow) = (thick, open, 0.4);
         c
     };
@@ -124,7 +124,7 @@ fn combed(form: &Form, cut: Cut, rounds: usize) -> Cage {
             let line = LINE[c]
                 - cut.low * step(70., 30., (c as f32 - 8.).abs() * 20. + 20.).max(0.4)
                 + 3. * (noise3(Vec3::new(k as f32 * 1.3, 4., 0.)) - 0.5);
-            let p = face::place(form, k, mix(line, 170.5, v));
+            let p = head::place(form, k, mix(line, 170.5, v));
             let out = (p - middle) * Vec3::new(1., 0.9, 1.);
             let p = p + out.normalize() * thick;
             cage.push(hold(p, step(0., 0.3, v), if r < 2 { 0.75 } else { 1. }))
@@ -134,7 +134,7 @@ fn combed(form: &Form, cut: Cut, rounds: usize) -> Cage {
     // Over the top, to a small ring.
     for q in [0.70f32, 0.38, 0.14] {
         let ids = (0..COLS).map(|k| {
-            let p = face::place(form, k, 171.);
+            let p = head::place(form, k, 171.);
             let skull = Vec3::new(p.x * q, 170.5 + 19.5 * (1. - q * q), p.z * q);
             let out = Vec3::new(skull.x, 70., skull.z).normalize();
             cage.push(hold(skull + out * cut.top, 1., 1.))
@@ -153,7 +153,7 @@ fn combed(form: &Form, cut: Cut, rounds: usize) -> Cage {
     for c in &mut cage.points {
         // Threads run away from where the hair begins: around the head from the
         // crown, over it from the band.
-        let to = (c.p - face::at(cut.from)) * 1000.;
+        let to = (c.p - head::at(cut.from)) * 1000.;
         let a = to.x.atan2(if cut.from.z < -80. { to.y } else { to.z });
         let along = to.length() * 0.001;
         c.cloth = Vec2::new(a * 0.09, along);
@@ -218,7 +218,7 @@ fn more(w: &Wearer) -> Piece {
     }
     match w.style(Part::Hair) {
         SHORT if w.detail.small() => locks(w, &mut out),
-        PONYTAIL => tail(w.detail, face::at(TIE), &mut out),
+        PONYTAIL => tail(w.detail, head::at(TIE), &mut out),
         _ => {}
     }
     out.sized_head(w.form)

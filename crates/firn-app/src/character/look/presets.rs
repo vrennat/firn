@@ -17,6 +17,7 @@ pub(super) const FILE: &str = include_str!("../../../../../data/looks.ron");
 pub(super) fn first() -> Look {
     Look {
         body: Default::default(),
+        face: 0,
         skin: 3,
         parts: Default::default(),
     }

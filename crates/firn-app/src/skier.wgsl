@@ -39,6 +39,7 @@ const LEATHER = 5u;
 const SKIN = 6u;
 const HAIR = 7u;
 const MIRROR = 8u;
+const EYE = 9u;
 
 // Centroid keeps every value inside its triangle. Outside, on a thin edge, one
 // wild gloss is enough for a pixel that blooms into a white ball.
@@ -137,6 +138,30 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     c *= 1. + (.05 + .08 * cold) * fine * (fleck - .5);
     let lip = m.second * vec3f(.92, .74, .84) * (.92 + .16 * fine * grain(vec3f(uv.x * 900., uv.y * 160., 2.)));
     c = mix(c, lip, .62 * inside(edge.x, line.x + .0018));
+    // Freckles over nose and cheeks.
+    if m.pattern < 0. {
+        let where_ = smoothstep(.052, .018, abs(uv.x)) * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
+        let spots = smoothstep(.70, .82, grain(vec3f(uv * 700., 9.))) * (.4 + .6 * grain(vec3f(uv * 160., 2.)));
+        c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * -m.pattern * fine);
+    }
+    // Lines of age: from the wings of the nose around the mouth, under the eyes, at their
+    // outer corners and over the brows.
+    if m.span.w > 0. {
+        let x = abs(uv.x);
+        let a = saturate((.036 - uv.y) / .036);
+        let smile = (x - .0205 - .0125 * a * (2. - a) ) / .0016;
+        var lines = .8 * exp(-smile * smile) * smoothstep(.038, .030, uv.y) * smoothstep(-.004, .008, uv.y);
+        let bag = (uv.y - .0585 - 14. * (x - .032) * (x - .032)) / .0011;
+        lines += .40 * exp(-bag * bag) * smoothstep(.016, .021, x) * smoothstep(.047, .040, x);
+        let crow = abs(fract((uv.y - .0635 - .35 * (x - .052)) / .0055) - .5) * .0055;
+        lines += .35 * smoothstep(.0009, .0002, crow) * smoothstep(.052, .055, x) * smoothstep(.066, .058, x) * smoothstep(.060, .064, uv.y) * smoothstep(.083, .079, uv.y);
+        let row = abs(fract((uv.y - .109 - .9 * x * x / .05 * .05) / .010) - .5) * .010;
+        lines += .28 * smoothstep(.0011, .0002, row) * smoothstep(.040, .024, x) * smoothstep(.106, .111, uv.y) * smoothstep(.137, .131, uv.y);
+        c *= mix(vec3f(1.), vec3f(.66, .50, .44), min(lines, 1.) * m.span.w);
+    }
+    // The fold over the eye.
+    let fold = (edge.y + .0026) / .0008;
+    c *= 1. - .30 * exp(-fold * fold) * smoothstep(.0735, .0755, uv.y);
     // A beard of a few days, from the ears under the nose and down to the neck.
     if m.pattern > 0. {
         let x = abs(uv.x);
@@ -147,15 +172,32 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     }
     // Brows: from over the inner corner of the eye up and out, thinner to the end.
     let out = abs(uv.x);
-    let t = saturate((out - .015) / .037);
-    let middle = .0918 + .0064 * t - .0068 * smoothstep(.55, 1.15, t) * t + .0005 * sign(uv.x);
-    let ends = .6 * min(out - .0135, .053 - out);
-    let arch = min(m.span.x * mix(1., .405, t) - abs(uv.y - middle), ends);
+    let t = saturate((out - .014) / .039);
+    let middle = .0932 + m.span.y + (.0046 + m.span.z) * sin(t * 2.5) - .0030 * t;
+    let ends = .5 * min(out - .0125, .0535 - out);
+    let arch = min(m.span.x * mix(.80, 1., smoothstep(0., .3, t)) * mix(1., .30, smoothstep(.45, 1., t)) - abs(uv.y - middle), ends);
     // Single hairs break up the border of brows and lashes.
     let hairs = grain(vec3f((uv.x - uv.y * .8) * 1500., (uv.y + uv.x * .3) * 260., 8.));
     let frayed = (hairs - .5) * .0016 * fine;
     let brow = max(inside(edge.y + frayed, line.y + .0012), inside(arch + frayed, w + .0012) * step(.045, ahead));
-    return mix(c, m.trim * .55 + m.main * .05, brow * (.74 + .2 * hairs * fine));
+    c = mix(c, m.trim * .55 + m.main * .05, brow * (.74 + .2 * hairs * fine));
+    return mix(c, m.trim * .12, smoothstep(.012, .02, edge.y));
+}
+
+// An eye that looks straight ahead. `at`: metres to the left and up from its middle.
+fn gazing(m: Material, at: vec2f, w: f32) -> vec3f {
+    let q = at + vec2f(0., .0003);
+    let r = length(q);
+    // Light that falls in from above leaves the iris below.
+    let glow = .62 + .75 * smoothstep(.0052, .0028, r) * smoothstep(.002, -.005, q.y);
+    let ring = smoothstep(.0046, .0062, r);
+    var iris = m.second * glow * (1. - .72 * ring);
+    iris = mix(iris, m.trim, inside(.0025 - r, w + .0004));
+    let corner = smoothstep(.008, .015, abs(at.x));
+    let white = m.main * mix(vec3f(1.), vec3f(.92, .74, .70), corner);
+    let seen = mix(white, iris, inside(.0063 - r, w + .0006));
+    // The upper lid shades all of it.
+    return seen * mix(1., .38, smoothstep(.0005, .0056, at.y));
 }
 
 // Drawings on a ski: distance into the second and the third colour. `at.x` goes
@@ -402,6 +444,8 @@ struct Shade {
     var dye = m.main;
     if weave == SKIN {
         dye = visage(m, t.cloth, t.edge, t.bind.z, w, line.xy);
+    } else if weave == EYE {
+        dye = gazing(m, t.cloth, w);
     } else {
         dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)));
     }
@@ -490,7 +534,11 @@ struct Shade {
     let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, max(storm, frame.head.w)) * svf * (.50 + .50 * (n.y * .5 + .5));
     let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5) * daylight();
     let iblFill = envDiffuse(n) * svf * .68;
-    let fill = mix(sky + bounce, iblFill, .45) * shut;
+    var fill = mix(sky + bounce, iblFill, .45) * shut;
+    if weave == SKIN {
+        // Light that gets into a hollow has gone through skin.
+        fill *= pow(vec3f(max(shut, .05)), vec3f(-.35, .15, .25));
+    }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
 
@@ -520,8 +568,9 @@ struct Shade {
     let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .55);
     var c = dye * (fill + key + lampLight);
     if weave == SKIN {
-        // Blood under the skin warms the edge of the shadow.
-        c += dye * vec3f(.30, .06, .025) * frame.direct.rgb * lit * saturate(.45 - abs(ndl - .05));
+        // The sun reaches into no hollow, and blood under the skin warms the edge of its shadow.
+        c = dye * (fill + key * mix(1., open, .6) + lampLight);
+        c += dye * vec3f(.34, .08, .03) * frame.direct.rgb * mix(.35, 1., lit) * saturate(.55 - abs(ndl - .05));
     }
     // Roughness-attenuated Fresnel prevents bright white grazing hotspots on
     // cloth and matte gear in low sun; nylon ripstop gets a broad, weak satin
@@ -558,6 +607,11 @@ struct Shade {
             let rough = mix(1. - gloss, max(.20, .68 * (1. - gloss)), metal);
             c = c * (1. - metal * .85) + (around(r, rough) + lampLight * .40) * edge * smooth_ * shut;
         }
+    }
+    if weave == EYE {
+        // The sky in it, whatever the light: without it an eye is dead.
+        let glint = max(inside(.0012 - length(t.cloth - vec2f(.0019, .0021)), w + .0004), .35 * inside(.0008 - length(t.cloth - vec2f(-.0020, -.0024)), w + .0004));
+        c += vec3f(.80, .86, .95) * glint * (.35 + .75 * lit) * svf;
     }
     // Restrained grazing pile sheen on wool and fleece without glowing rims.
     let fuzz_exp = select(3.2, 2.4, weave == KNIT || weave == FLEECE);
