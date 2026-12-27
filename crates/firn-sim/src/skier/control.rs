@@ -1518,8 +1518,8 @@ impl Controller {
             ahead_of[1].dot(ahead_of[0]),
         ) + 2.0 * toes_in;
         let [firm, damped, room, most] = t.parallel;
-        let loose = fmax(1.0 - ground, smoothstep(0.0, 0.1, fabs(toes_in)));
-        let room = lerp(room, fmax(room, LOOSE), loose);
+        let room = lerp(fmax(room, LOOSE), room, ground);
+        let room = lerp(room, fmax(room, LOOSE), smoothstep(0.0, 0.1, fabs(toes_in)));
         let astray = splay - clamp(splay, -room, room);
         let closing = (s.feet[0].spin - s.feet[1].spin).dot(n);
         // Damping comes in with the pull, so that it never lets go at once.
