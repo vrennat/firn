@@ -115,6 +115,7 @@ the bell on the summit.
 | Larch Hook | Easy first turns, then a sharp fall through two stands of timber |
 | Split Rail | The high bank, or the cut through the middle of the bend |
 | The Vice | A steep slot whose wall opens into the valley |
+
 ### Timberyard
 
 - **Ground.** Made up: an even logging hill above a mill yard, with four lines side by
