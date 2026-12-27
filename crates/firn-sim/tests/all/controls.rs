@@ -161,9 +161,10 @@ fn a_full_brake_in_deep_powder_does_not_cross_the_tips() {
 #[test]
 fn triggers_change_pressure_then_hold_a_different_height() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
+    let gliding = glide(&hill, SkiPreset::AllMountain);
     // The left trigger comes on over 0.3 s, so that a tap does not throw the skis.
     let measure = |extend, flex, first: usize| {
-        let mut sim = glide(&hill, SkiPreset::AllMountain);
+        let mut sim = gliding.clone();
         let input =
             InputFrame::from_axes(0., 0., 0., flex, Buttons::default()).with_body(extend, 0.);
         let mut load = 0.;
@@ -218,10 +219,11 @@ fn easing_off_the_left_trigger_reengages_the_edge_with_the_stick_held() {
 #[test]
 fn a_tap_on_the_brake_only_scrubs_a_little() {
     let hill = Plane::preset(20., SnowPreset::FirmGroomed);
+    let gliding = glide(&hill, SkiPreset::AllMountain);
     let turn = InputFrame::from_axes(1., 0., 0., 0., Buttons::default());
     let brake = InputFrame::from_axes(1., 0., 0., 1., Buttons::default());
     let lost = |held: usize| {
-        let mut sim = glide(&hill, SkiPreset::AllMountain);
+        let mut sim = gliding.clone();
         let (from, mut swung) = (sim.skier.velocity().length(), 0.0_f64);
         for tick in 0..2000 {
             sim.step(&hill, if tick < held { &brake } else { &turn });
@@ -246,8 +248,9 @@ fn pressure_tightens_the_line_and_flex_releases_it() {
         (SnowPreset::ColdPowder, 25., SkiPreset::Powder, -1.),
     ] {
         let hill = Plane::preset(slope, snow);
+        let gliding = glide(&hill, ski);
         let turn = |fore, extend, flex| {
-            let mut sim = glide(&hill, ski);
+            let mut sim = gliding.clone();
             let input = InputFrame::from_axes(0.45 * side, fore, 0., flex, Buttons::default())
                 .with_body(extend, 0.);
             for _ in 0..1750 {
@@ -471,8 +474,9 @@ fn weight_thrown_to_a_side_bends_the_path() {
 #[test]
 fn half_a_stick_tips_the_chest_before_the_turn_builds() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);
+    let gliding = glide(&hill, SkiPreset::AllMountain);
     for side in [-1., 1.] {
-        let mut sim = glide(&hill, SkiPreset::AllMountain);
+        let mut sim = gliding.clone();
         let input = InputFrame::default().with_body(0., side * 0.5);
         let start = sim.skier.upper.pose.up();
         for tick in 1..=900 {

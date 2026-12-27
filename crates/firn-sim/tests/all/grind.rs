@@ -158,11 +158,16 @@ impl Ride {
 #[test]
 fn a_rail_ahead_does_not_stop_a_turn_into_switch() {
     let hill = Garden::new(6.0, &[(0.0, 40.0, plan(Style::Box, 0.6, 9.0))]);
+    let mut approach = Sim::new(&hill, start(0.0, 18.0), Setup::default());
     let mut met = 0;
     for tap in (0..1200).step_by(100) {
-        let mut sim = Sim::new(&hill, start(0.0, 18.0), Setup::default());
-        for ms in 0..tap + 1000 {
-            let keys = if (tap..tap + 60).contains(&ms) {
+        for _ in approach.snapshot().tick..tap {
+            approach.step(&hill, &InputFrame::default());
+        }
+        assert_eq!(approach.snapshot().tick, tap);
+        let mut sim = approach.clone();
+        for ms in 0..1000 {
+            let keys = if ms < 60 {
                 Buttons::SWITCH
             } else {
                 Buttons::default()
@@ -170,7 +175,7 @@ fn a_rail_ahead_does_not_stop_a_turn_into_switch() {
             let was = sim.skier.grind.mode;
             sim.step(&hill, &InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, keys));
             let seen = was == Mode::Free && sim.skier.grind.mode == Mode::Aim;
-            met += u32::from(seen && (50..500).contains(&(ms - tap)));
+            met += u32::from(seen && (50..500).contains(&ms));
         }
         let s = sim.snapshot();
         let skis = (s.boots[0].forward() + s.boots[1].forward()).normalize();
@@ -934,16 +939,44 @@ fn a_crouch_over_a_rail_is_for_the_next_pop_and_no_grab() {
     assert!(over().all(|s| s.trick.grab.is_none()));
 }
 
-/// Brakes to a stop on the rail, where they step down by themselves. To `side` if the stick
-/// is over just then, and with a pop if they do one a moment earlier.
-fn stop(hill: &Garden, side: f64, pops: bool) -> (Option<Exit>, f64) {
+/// Every exit starts with the same half second on the rail and the same
+/// braking until the skier is slow enough to load a pop.
+fn slow_on_rail(hill: &Garden) -> Sim {
     let mut sim = Sim::new(hill, start(0.0, 5.0), Setup::default());
-    let (mut on, mut stopped, mut exit, mut after) = (0.0, 0.0, None, 0.0);
-    crate::ski_until(15_000, "the skier to step down from the rail", || {
+    let mut on = 0.0;
+    crate::ski_until(15_000, "the skier to slow on the rail", || {
         let g = &sim.skier.grind;
         on += if g.mode == Mode::On { TICK } else { 0.0 };
+        let braking = g.mode == Mode::On && on > 0.5;
+        if braking && g.speed < 1.5 {
+            return true;
+        }
+        let brake = if braking { 1.0 } else { 0.0 };
+        sim.step(
+            hill,
+            &InputFrame::from_axes(0.0, 0.0, 0.0, brake, Buttons::default()),
+        );
+        let snap = sim.snapshot();
+        assert_ne!(snap.mode, SkierMode::Crashed, "fell before slowing down");
+        assert!(
+            !snap
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::RailOff { .. })),
+            "left the rail before slowing down"
+        );
+        false
+    });
+    sim
+}
+
+/// At a stop the skier steps down to `side`, unless they pop a moment earlier.
+fn stop(hill: &Garden, mut sim: Sim, side: f64, pops: bool) -> (Option<Exit>, f64) {
+    let (mut stopped, mut exit, mut after) = (0.0, None, 0.0);
+    crate::ski_until(15_000, "the skier to step down from the rail", || {
+        let g = &sim.skier.grind;
         after += if exit.is_some() { TICK } else { 0.0 };
-        let there = g.mode == Mode::On && on > 0.5;
+        let there = g.mode == Mode::On;
         stopped += if there && g.speed < 0.6 { TICK } else { 0.0 };
         assert!(stopped < 0.8, "{side} {pops}: still on it");
         let now = there && g.speed < if pops { 0.75 } else { 0.62 };
@@ -977,6 +1010,7 @@ fn a_skier_who_stops_on_a_rail_steps_down_and_can_pop_off_it() {
     });
     let boxes = [0.4, 0.8].map(|width| plan(Style::Box, width, 22.0));
     for hill in boxes.into_iter().chain([rising]).map(one) {
+        let slow = slow_on_rail(&hill);
         // Left is +x here, and where they go without the stick.
         for (side, pops) in [
             (0.0, false),
@@ -985,7 +1019,7 @@ fn a_skier_who_stops_on_a_rail_steps_down_and_can_pop_off_it() {
             (-1.0, true),
             (1.0, true),
         ] {
-            let (exit, x) = stop(&hill, side, pops);
+            let (exit, x) = stop(&hill, slow.clone(), side, pops);
             let way = if pops { Exit::Pop } else { Exit::Side };
             let far = if side > 0.0 { -x } else { x };
             let rail = &hill.rails[0].plan;
