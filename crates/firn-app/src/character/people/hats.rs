@@ -11,7 +11,7 @@ use super::net::{Skin, lines, settle, slope};
 use super::scalp::around;
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover, face};
-use crate::character::look::{Look, Part};
+use crate::character::look::{Look, Part, Pattern};
 use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -75,7 +75,10 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let fitted = |m: Material| m.fit(form.up(1.665), form.up(1.870));
     match choice.style {
         HELMET | VISOR => {
-            let shell = Material::new([main, second, shade(RUBBER, 0.9)], Weave::Smooth);
+            let mut shell = Material::new([main, second, shade(RUBBER, 0.9)], Weave::Smooth);
+            if choice.pattern == Pattern::Stripes {
+                shell = shell.pattern(choice.pattern);
+            }
             // Pads and webbing, dark whatever the shell is.
             let pad = shade(trim, 0.6);
             vec![

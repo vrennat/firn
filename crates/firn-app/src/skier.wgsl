@@ -169,7 +169,9 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     var c = mix(m.main, m.second, .52 * cold);
     c *= 1. + (.05 + .08 * cold) * fine * (fleck - .5);
     let lip = m.second * vec3f(.92, .74, .84) * (.92 + .16 * fine * grain(vec3f(uv.x * 900., uv.y * 160., 2.)));
-    c = mix(c, lip, .62 * inside(edge.x, line.x + .0018));
+        // On dark skin they are lighter and warmer than the skin, or the mouth is a hole.
+    let deep = 1. - smoothstep(.03, .22, m.main.r);
+    c = mix(c, lip + vec3f(.044, .014, .014) * deep, .62 * inside(edge.x, line.x + .0018));
     // Freckles over nose and cheeks.
     if m.pattern < 0. {
         let where_ = smoothstep(.052, .018, abs(uv.x)) * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
@@ -207,9 +209,11 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let top = mix(.029, .004, smoothstep(.016, .038, x)) + .085 * smoothstep(.044, .073, x);
         // It ends in a line from the lobe of the ear to the throat.
         let low = uv.y + .012 + .046 * smoothstep(.004, .062, ahead);
-        let area = smoothstep(.004, -.007, uv.y - top) * smoothstep(-.008, .006, low) * smoothstep(-.002, .012, ahead);
+        let area = smoothstep(.008, -.011, uv.y - top) * smoothstep(-.008, .006, low) * smoothstep(-.002, .012, ahead);
         let root = grain(vec3f(uv, ahead) * 1500.);
-        c = mix(c, m.trim * .8 + m.main * .12, m.pattern * area * (.72 + .56 * root * fine) * (1. - inside(edge.x, line.x + .002)));
+        // Fair hair would not be seen, so the shade of its roots is.
+        let hair = min(m.trim * .8 + m.main * .12, m.main * vec3f(.66, .60, .55));
+        c = mix(c, hair, m.pattern * area * (.72 + .56 * root * fine) * (1. - inside(edge.x, line.x + .002)));
     }
     // Brows: from over the inner corner of the eye up and out, thinner to the end.
     let out = abs(uv.x);
@@ -632,7 +636,7 @@ struct Shade {
     }
     if weave == HAIR {
         // Light that comes through hair is warm. The blue of the sky makes blond grey-green.
-        fill *= mix(vec3f(1.14, 1., .78), vec3f(1.), flesh);
+        fill *= mix(vec3f(1.20, .97, .84), vec3f(1.), flesh);
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));

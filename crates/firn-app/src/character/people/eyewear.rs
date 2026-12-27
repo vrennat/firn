@@ -153,7 +153,9 @@ fn under(w: &Wearer, p: Vec3) -> f32 {
     let hat = w.style(Part::Headwear);
     // Goggles go under a hood, but not when they are up.
     if hat != hats::NONE && (hat != hats::HOOD || w.style(Part::Eyewear) == UP) {
-        over(hats::outside(hat, p), hats::bare(hat, p));
+        // A hard shell stands off: the strap goes straight from the frame to it.
+        let past = if hats::padded(w) { 0.014 } else { 0. };
+        over(hats::outside(hat, p), hats::bare(hat, p) - past);
     }
     d
 }
@@ -293,7 +295,7 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
         &lies,
         &around,
         // It narrows to the hinges.
-        |t| mix(0.0125, 0.0185, step(0., 0.10, t.min(1. - t))),
+        |t| mix(0.0125, 0.0185, step(0.05, 0.20, t.min(1. - t))),
         0.0028,
         false,
         |p, n, at| {

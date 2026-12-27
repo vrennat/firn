@@ -216,3 +216,59 @@ fn toward(from: DVec3, to: DVec3, most: f64) -> DVec3 {
     let across = (to - from * from.dot(to)).normalize_or(from.any_orthonormal_vector());
     from * (t * angle).cos() + across * (t * angle).sin()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A standing skier some time after the wind has begun to blow.
+    fn after(seconds: f64, wind: DVec3) -> (Skeleton, [RigidTransform; BONE_COUNT]) {
+        let skel = Skeleton::new(0.9);
+        let stand = |b: Bone| skel.local_offset(Bone::Pelvis, b);
+        let mut world = Bone::ALL.map(|b| RigidTransform::new(stand(b), DQuat::IDENTITY));
+        let mut hair = Hair::default();
+        for _ in 0..(seconds * 60.) as usize {
+            hair.solve(&skel, &mut world, wind, DVec3::ZERO, 1. / 60.);
+            hair.plait(&skel, &mut world, wind, 1. / 60.);
+        }
+        (skel, world)
+    }
+
+    /// Where the end of the left plait is from the bone of the head.
+    fn end(skel: &Skeleton, world: &[RigidTransform; BONE_COUNT]) -> DVec3 {
+        let own = PLAIT[2] - skel.local_offset(Bone::Head, Bone::Hair1);
+        world[Bone::Hair1.idx()].point(own) - world[Bone::Head.idx()].p
+    }
+
+    #[test]
+    fn plaits_lie_on_the_chest_until_the_wind_takes_them_back() {
+        let (skel, world) = after(2., DVec3::NEG_Z * 5.);
+        assert!(end(&skel, &world).distance(PLAIT[2]) < 0.01);
+        let (skel, world) = after(2., DVec3::NEG_Z * 28.);
+        let end = end(&skel, &world);
+        assert!(end.z < -0.2 && end.y > -0.25, "{end}");
+        // Backward at speed they stay in front.
+        let (skel, world) = after(2., DVec3::Z * 20.);
+        assert!(self::end(&skel, &world).z > 0.1);
+    }
+
+    #[test]
+    fn hair_bends_in_an_arc() {
+        let skel = Skeleton::new(0.9);
+        for speed in [0., 12., 28., 40.] {
+            let mut hair = Hair::default();
+            let (_, mut world) = after(0., DVec3::ZERO);
+            for _ in 0..200 {
+                let wind = DVec3::NEG_Z * speed;
+                hair.solve(&skel, &mut world, wind, DVec3::ZERO, 1. / 60.);
+            }
+            let ways = hair.links.expect("it was solved").map(|link| link.pos);
+            for (pair, most) in ways.windows(2).zip(&BENDS[1..]) {
+                let turn = pair[0].angle_between(pair[1]);
+                // The hood may bend it more, most of all where it lies on it at rest.
+                let more = if speed > 0. { 0.25 } else { 0.45 };
+                assert!(turn < most + more, "{turn} at {speed} m/s");
+            }
+        }
+    }
+}

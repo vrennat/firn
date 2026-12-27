@@ -82,7 +82,7 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     // Skin shows between the hairs at the edge of a full beard.
     let beard = matches!(look.part(Part::Face).style, STUBBLE | BEARD);
     // White of the eye, iris, pupil. The white glows out of dark skin otherwise.
-    let white = shade([0.42, 0.40, 0.37], mix(0.58, 1., step(0.02, 0.30, light)));
+    let white = shade([0.42, 0.40, 0.37], mix(0.46, 1., step(0.02, 0.30, light)));
     let eye = [white, iris, [0.006, 0.005, 0.005]];
     let bare = Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
         .gloss(shine)
