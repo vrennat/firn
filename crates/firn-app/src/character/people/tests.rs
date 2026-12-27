@@ -729,22 +729,21 @@ fn the_pack_stays_on_the_back() {
     inside.retain(|(p, ..)| p.x.abs() < 0.08 && p.z > -0.165 && foot.contains(&p.y));
     assert!(!inside.is_empty());
     let coat = corners(&mesh, &[Slot::Jacket]);
+    let mut worst = 0_f32;
     for pose in &extreme(look.body).skiing {
         let rig = Rig::new(pose);
-        let at = |c: &Under| rig.moved(c.2, c.3, c.0, c.1).0;
-        let coat: Vec<Vec3> = coat.iter().map(at).collect();
-        for c in &inside {
-            let near = |p: Vec3, all: &mut dyn Iterator<Item = Vec3>| {
-                all.map(|q| q.distance(p)).fold(f32::MAX, f32::min)
-            };
-            let rest = near(
-                c.0,
-                &mut corners(&mesh, &[Slot::Jacket]).iter().map(|c| c.0),
-            );
-            let now = near(at(c), &mut coat.iter().copied());
-            assert!(now < rest + 0.016, "{} m off the back, {rest} at rest", now);
+        for &(p, n, joints, weights) in &inside {
+            let far = |c: &&Under| c.0.distance_squared(p);
+            let under = coat
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .unwrap();
+            // Where the cloth behind it would take the same place.
+            let back = rig.moved(under.2, under.3, p, n).0;
+            worst = worst.max(rig.moved(joints, weights, p, n).0.distance(back));
         }
     }
+    assert!(worst < 0.025, "the foot goes {worst} m from the back");
 }
 
 /// The sharp rise of a short carver used to pull the middle of its top
