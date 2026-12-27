@@ -75,6 +75,7 @@ impl Hair {
             let link = &mut links[i];
             let force = pull + drag * [0.42, 0.78, 1.][i] + previous * [1.1, 1.4, 0.9][i];
             let wanted = force.normalize_or(DVec3::NEG_Y);
+            let old = link.pos;
             link.step(wanted, [18., 14., 11.][i], 0.76, dt);
             let reach = offset.length();
             let mut axis = link.pos.normalize_or(wanted);
@@ -86,6 +87,8 @@ impl Hair {
                     link.vel -= out * link.vel.dot(out).min(0.);
                 }
             }
+            // Around a shoulder it slides, and does not jump.
+            axis = (old + (axis - old).clamp_length_max(9. * dt)).normalize_or(axis);
             link.pos = axis;
             link.vel -= axis * link.vel.dot(axis);
             let frame = head.q.slerp(chest.q, [0.25, 0.65, 1.][i]);
