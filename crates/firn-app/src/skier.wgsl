@@ -172,7 +172,7 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     // A beard of a few days, from the ears under the nose and down to the neck.
     if m.pattern > 0. {
         let x = abs(uv.x);
-        let top = mix(.024, .004, smoothstep(.010, .036, x)) + .055 * smoothstep(.042, .070, x);
+        let top = mix(.029, .004, smoothstep(.016, .038, x)) + .085 * smoothstep(.044, .073, x);
         // It ends in a line from the lobe of the ear to the throat.
         let low = uv.y + .012 + .046 * smoothstep(.004, .062, ahead);
         let area = smoothstep(.004, -.007, uv.y - top) * smoothstep(-.008, .006, low) * smoothstep(-.002, .012, ahead);
@@ -577,7 +577,8 @@ struct Shade {
         let glass = .30 + .70 * pow(1. - ndv, 3.);
         // The coating turns toward its complement at a slant.
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
-        var seen = around(r, 0.) * mix(coat * 1.5 + .04, vec3f(1.), pow(1. - ndv, 5.));
+        // A little soft, or the crags on the skyline are a row of teeth on so small a mirror.
+        var seen = around(r, .24) * mix(coat * 1.5 + .04, vec3f(1.), pow(1. - ndv, 5.));
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;

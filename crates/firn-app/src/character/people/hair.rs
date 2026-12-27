@@ -866,14 +866,15 @@ fn fall(w: &Wearer, out: &mut Piece) {
             for k in 0..=cols {
                 let (u, v) = (k as f32 / cols as f32 * 2. - 1., r as f32 / rows as f32);
                 let wave = 2.5 * (u * 17. + v * 3.).sin() * step(0.1, 0.5, v);
-                // Locks on the inner side too.
-                let fold = if k % 2 == 0 { 1. } else { -1. };
-                let (p, n) = sheet(u, v * 0.88, if inside { -9. + 2. * fold } else { wave });
-                let across = Vec3::Y.cross(n) * 0.6 * fold;
+                // Uneven locks on the inner side too, each as long as it likes.
+                let own = |i: u32| 2. * hash(k as u32 * 5 + 760 + i) - 1.;
+                let end = if inside { 0.84 + 0.07 * own(1) } else { 0.88 };
+                let (p, n) = sheet(u, v * end, if inside { -9. + 2. * own(0) } else { wave });
+                let across = Vec3::Y.cross(n) * 0.45 * own(2);
                 let mut c = hair(p, if inside { (across - n).normalize() } else { n });
                 c.hold = hang(p);
                 c.cloth = Vec2::new(u * 0.12, p.y * 0.001);
-                c.open = if inside { 0.3 } else { 0.78 };
+                c.open = if inside { 0.48 + 0.12 * own(3) } else { 0.78 };
                 c.second = if inside { -0.2 } else { (v - 0.72) * 0.15 };
                 out.push(c);
             }
