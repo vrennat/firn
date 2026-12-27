@@ -484,7 +484,9 @@ impl Tricks {
         let Some(mut p) = self.pivot.take() else {
             return;
         };
-        if s.ride.on() || s.grind.mode != Mode::Free {
+        // A rail that only comes into reach is no reason to stop half way, with the skis
+        // across the path.
+        if s.ride.on() || s.grind.mode == Mode::On {
             return;
         }
         p.elapsed += dt;
