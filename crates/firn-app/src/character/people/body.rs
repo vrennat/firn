@@ -11,7 +11,8 @@
 //! leaner. A head is 0.24 m high, so that 1.80 m is 7.5 heads.
 
 use super::field::{bump, curve, mix, step};
-use crate::character::look::Body;
+use super::traits::Traits;
+use crate::character::look::{Body, Look};
 use crate::character::skeleton::{Bone, Skeleton};
 use glam::Vec3;
 
@@ -114,6 +115,7 @@ pub struct Form {
     /// Against the simulated skier, and for the head, hands and what they wear.
     pub scale: f32,
     pub small: f32,
+    pub face: Traits,
     pub limb: f32,
     pub shoulder: [Vec3; 2],
     pub elbow: [Vec3; 2],
@@ -123,6 +125,7 @@ pub struct Form {
 }
 
 impl Form {
+    /// With the first face.
     pub fn new(body: Body) -> Self {
         let plain = Body {
             height: Body::default().height,
@@ -131,9 +134,11 @@ impl Form {
         let bones = Skeleton::fitted([-0.88, 0.88], plain);
         let at = |pair: [Bone; 2]| pair.map(|b| bones.bind[b.idx()].p.as_vec3());
         let scale = body.scale();
+        let woman = step(0.1, -0.45, body.frame());
         Self {
             girth: body.girth(),
-            woman: step(0.1, -0.45, body.frame()),
+            woman,
+            face: Traits::new(0, woman, body.girth()),
             scale,
             small: mix(1., scale, 0.45),
             limb: 1. + 0.17 * body.girth(),
@@ -143,6 +148,12 @@ impl Form {
             hip: at([Bone::ThighL, Bone::ThighR]),
             ankle: at([Bone::BootL, Bone::BootR]),
         }
+    }
+
+    pub fn of(look: &Look) -> Self {
+        let mut form = Self::new(look.body);
+        form.face = Traits::new(look.features(), form.woman, form.girth);
+        form
     }
 
     /// The trunk at a height: pelvis and glutes, waist, rib cage, shoulders.

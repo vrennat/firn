@@ -249,7 +249,7 @@ impl Scene {
             ),
             _ => {
                 return Err(format!(
-                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, or a glove as in {GLOVE:?}"
+                    "unknown view {name}, expected one of {VIEWS:?}, face, nape, feet, calves, hands, far, first, head:TURN:UP:FAR:FOV, or a glove as in {GLOVE:?}"
                 ));
             }
         })
@@ -277,6 +277,24 @@ fn glove(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
         eye: grip + way.normalize() * 0.4,
         direction: -way.normalize(),
         fov: 34.,
+        ..Default::default()
+    })
+}
+
+/// The head from any side: `head:30:0.1:1.5:20` is 30 degrees to the skier's right of
+/// straight ahead, up by a tenth of the distance of 1.5 m, through a lens of 20 degrees.
+fn portrait(name: &str, renderer: &Renderer, s: &Snapshot) -> Option<View> {
+    use crate::character::Bone;
+    let of = name.strip_prefix("head:")?.split(':');
+    let of: Vec<f64> = of.filter_map(|v| v.parse().ok()).collect();
+    let [turn, up, far, fov] = of.try_into().ok()?;
+    let ahead = (s.pelvis.q * DVec3::Z).with_y(0.).normalize_or(DVec3::Z);
+    let (sin, cos) = f64::to_radians(turn).sin_cos();
+    let way = ahead * cos + ahead.cross(DVec3::Y) * sin + DVec3::Y * up;
+    Some(View {
+        eye: renderer.part(Bone::Head) + DVec3::Y * 0.07 + ahead * 0.02 + way * far,
+        direction: -way.normalize(),
+        fov,
         ..Default::default()
     })
 }
@@ -479,7 +497,8 @@ pub(super) fn run(
         renderer.wear(look);
         let mut scene = Scene::new(pose, &mut renderer)?;
         for name in &views {
-            let view = match glove(name, &renderer, &scene.snapshot) {
+            let near = glove(name, &renderer, &scene.snapshot);
+            let view = match near.or_else(|| portrait(name, &renderer, &scene.snapshot)) {
                 Some(view) => view,
                 None => scene.view(name)?,
             };

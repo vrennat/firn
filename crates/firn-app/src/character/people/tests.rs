@@ -15,6 +15,8 @@ use firn_sim::{
 use glam::{DQuat, DVec3, Quat, Vec3, Vec4};
 use std::sync::LazyLock;
 
+mod crowns;
+
 fn made(look: &Look, detail: Detail) -> SkinMesh {
     build(
         look,
@@ -97,10 +99,13 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
             (format!("bare body {i}"), bare(look)),
         ]
     });
+    // Hair that no hat hides.
+    let hairs = (0..Part::Hair.styles().len())
+        .map(|i| (format!("bare hair {i}"), bare(with(Part::Hair, i))));
     let random = (0..16).map(|seed| (format!("random {seed}"), Look::random(seed)));
     let mut closet = Closet::default();
     let mut bad = vec![];
-    for (name, look) in all.chain(bodies).chain(random) {
+    for (name, look) in all.chain(bodies).chain(hairs).chain(random) {
         let mut before = 45_000;
         // A face and hair take more than helmet, goggles and buff.
         let drawn = look.drawn();

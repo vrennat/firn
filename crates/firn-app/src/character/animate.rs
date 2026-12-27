@@ -43,6 +43,7 @@ use super::hair::Hair;
 use super::ik::{pelvis_soft_drop, solve_two_bone};
 use super::joints::{Spine, socket};
 use super::look::{Body, Look};
+use super::people;
 use super::plant::{Hold, Plant};
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, limb_frame};
 use super::slide;
@@ -410,7 +411,11 @@ impl Animator {
         let skel = &self.skeleton;
         let cloth = (self.cloth).step(skel, &mut world, snapshot, &self.air, view.ground);
         let wind = self.cloth.over_head();
-        (self.hair).solve(skel, &mut world, wind, -self.filtered_accel, dt);
+        let drape = people::draped(&self.look);
+        (self.hair).solve(skel, drape, &mut world, wind, -self.filtered_accel, dt);
+        if people::plaited(&self.look) {
+            self.hair.plait(skel, &mut world, wind, dt);
+        }
 
         // 3. Always drive skis from snapshot.skis (supports flexing & detached skis).
         self.solve_skis(snapshot, &mut world, dt);

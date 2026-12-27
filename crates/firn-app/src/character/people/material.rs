@@ -1,6 +1,7 @@
 //! What the pieces are made of. A piece names a [`Slot`]; the skier's table of
 //! materials says what is in it. Changing a colour changes only the table.
 
+use super::traits::Traits;
 use crate::character::look::{Choice, Pattern};
 use bytemuck::{Pod, Zeroable};
 
@@ -70,6 +71,8 @@ pub enum Weave {
     Hair,
     /// Mirrored glass.
     Mirror,
+    /// White, iris and pupil around the middle of its cloth.
+    Eye,
 }
 
 /// One entry of the table as the graphics card reads it.
@@ -106,6 +109,7 @@ impl Material {
             Weave::Skin => (0.16, 0., 0.025, 0.),
             Weave::Hair => (0.18, 0., 0.14, 0.),
             Weave::Mirror => (1., 0., 0., 0.),
+            Weave::Eye => (0.8, 0., 0., 0.),
         };
         Self {
             main,
@@ -150,6 +154,11 @@ impl Material {
         self.pattern = f32::from(pattern as u8);
         self
     }
+    /// A pattern as it is painted on a helmet, which has a dark rubber edge.
+    pub fn hard(mut self, pattern: Pattern) -> Self {
+        self.pattern = 8. + f32::from(pattern as u8);
+        self
+    }
     /// The second edge of the cloth is the distance to a line of the third
     /// colour, `half` as wide on each side.
     pub fn piping(mut self, half: f32) -> Self {
@@ -169,10 +178,13 @@ impl Material {
         self.gloss = gloss;
         self
     }
-    /// How thick the brows are where they begin, m. Skin has no pattern that would need
-    /// the span.
-    pub fn brows(mut self, thick: f32) -> Self {
-        self.span[0] = thick;
+    /// What is drawn on a face: the brows, how thick, high and arched they are, mm, and
+    /// lines of age. Skin has no pattern that would need the span. Freckles count below 0
+    /// where a beard counts above.
+    pub fn face(mut self, face: &Traits) -> Self {
+        let [thick, high, arch] = face.brows;
+        self.span = [thick * 0.001, high * 0.001, arch * 0.001, face.age];
+        self.pattern = -face.freckles;
         self
     }
     pub fn metal(mut self, metal: f32) -> Self {

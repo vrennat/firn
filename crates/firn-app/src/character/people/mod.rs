@@ -27,12 +27,15 @@ mod gloves;
 mod hair;
 mod hands;
 mod hats;
+mod head;
 mod material;
 mod net;
 mod pack;
 pub mod plinth;
+mod scalp;
 mod scarf;
 mod sew;
+mod traits;
 mod trousers;
 
 use super::look::{Body, Look, PARTS, Part};
@@ -41,7 +44,9 @@ use crate::mesh::SkinMesh;
 use body::Form;
 use coat::Coat;
 pub use coat::{Held, skirt};
+pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
+pub use hair::{draped, plaited};
 use material::{Material, SLOTS, Slot};
 use sew::Piece;
 use std::sync::OnceLock;
@@ -145,6 +150,8 @@ struct Key {
     piece: usize,
     detail: Detail,
     body: Body,
+    /// Which face, for all that looks at [`Part::Face`].
+    face: usize,
     /// 0 for what it does not look at.
     styles: [u8; PARTS],
     skis: SkiPreset,
@@ -183,7 +190,7 @@ pub fn build(
     let look = look.sanitized().drawn();
     let ski = SkiShape::preset(skis);
     let skeleton = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
-    let form = Form::new(look.body);
+    let form = Form::of(&look);
     let coat = OnceLock::new();
     let whole = Wearer {
         form: &form,
@@ -208,6 +215,11 @@ pub fn build(
             piece,
             detail,
             body: look.body,
+            face: if needs.contains(&Part::Face) {
+                look.features()
+            } else {
+                0
+            },
             styles: Part::ALL.map(of),
             skis: if needs.contains(&Part::Skis) {
                 skis
@@ -242,7 +254,7 @@ pub type Table = [Material; SLOTS];
 
 pub fn table(look: &Look, skis: SkiPreset) -> Table {
     let look = look.sanitized().drawn();
-    let form = Form::new(look.body);
+    let form = Form::of(&look);
     let mut table = [Material::default(); SLOTS];
     let paint = KINDS.iter().flat_map(|k| (k.paint)(&look, &form));
     for (slot, material) in paint.chain([plinth::paint()]) {

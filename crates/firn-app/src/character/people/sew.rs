@@ -3,7 +3,7 @@
 //! of hair and blocks.
 
 use super::body::{Form, Hold};
-use super::field::mix;
+use super::field::{mix, step};
 use super::material::Slot;
 use super::net::{Skin, settle, slope};
 use crate::character::skeleton::Bone;
@@ -93,15 +93,20 @@ impl Piece {
     }
 
     /// Takes away what a cover hides, 4 cm from its edge, and presses the rest of it
-    /// 3.5 mm under the cover. `cover(p)` is how far outside of it a place is, `bare(p)`
-    /// how far beyond its edge, below 0 where it covers.
+    /// under the cover, 2 mm at its edge and 6 mm farther in. `cover(p)` is how far
+    /// outside of it a place is, `bare(p)` how far beyond its edge, below 0 where it
+    /// covers.
     pub fn under(&mut self, cover: &impl Fn(Vec3) -> f32, bare: &impl Fn(Vec3) -> f32) {
         let past: Vec<f32> = self.corners.iter().map(|c| bare(c.p)).collect();
         (self.tris).retain(|t| t.iter().any(|&i| past[i as usize] > -0.040));
         for (c, past) in self.corners.iter_mut().zip(past) {
             if past < 0.004 {
-                let (d, n, _) = slope(cover, c.p, 0.002);
-                c.p -= n * (d + 0.0035).max(0.) * mix(1., 0., (past / 0.004).max(0.));
+                let deep = mix(0.002, 0.006, step(0., -0.015, past));
+                // Twice, for lips and nose far outside of it.
+                for _ in 0..2 {
+                    let (d, n, _) = slope(cover, c.p, 0.002);
+                    c.p -= n * (d + deep).max(0.) * mix(1., 0., (past / 0.004).max(0.));
+                }
             }
         }
     }

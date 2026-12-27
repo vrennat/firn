@@ -4,7 +4,7 @@
 //! | Variable | Meaning |
 //! | --- | --- |
 //! | `AT` | One or more moments, s, with commas between them |
-//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him |
+//! | `EYE` | Where the camera stands from the skis, m: along them, down the hill, and up. Or a camera view of the game by name, as `EYE=chase`. Or `beside:5,0,0.4`: to the right of the way he travels, ahead and up, looking at him, and `head:0,-2,0.5` looking at the head |
 //! | `SUN` | `dawn`, `morning`, `midday`, `lowsun`, `alpenglow` or `night` |
 //! | `WEATHER` | The sky of another weather, by its number. The skier's run stays the same |
 //! | `STRIP` | Pictures of this many frames in a row at each moment |
@@ -40,18 +40,20 @@ enum Eye {
     Fixed([f64; 3]),
     /// To the right of the way he travels, ahead and up, m.
     Beside([f64; 3]),
+    /// The same from the head.
+    Head([f64; 3]),
     Game(Box<Camera>),
 }
 
 impl Eye {
     fn parse(text: &str) -> Result<Self, String> {
-        let beside = text.strip_prefix("beside:");
-        let at = beside.unwrap_or(text).split(',');
-        let at: Vec<f64> = at.filter_map(|v| v.parse().ok()).collect();
+        let (kind, at) = text.split_once(':').unwrap_or(("", text));
+        let at: Vec<f64> = at.split(',').filter_map(|v| v.parse().ok()).collect();
         if let Ok(at) = <[f64; 3]>::try_from(at) {
-            return Ok(match beside {
-                Some(_) => Self::Beside(at),
-                None => Self::Fixed(at),
+            return Ok(match kind {
+                "beside" => Self::Beside(at),
+                "head" => Self::Head(at),
+                _ => Self::Fixed(at),
             });
         }
         let mut camera = Camera::default();
@@ -74,6 +76,17 @@ impl Eye {
                     eye: s.com + offset,
                     direction: (DVec3::Y * -0.25 - offset).normalize(),
                     fov: 27.,
+                    roll: 0.,
+                    ..Default::default()
+                }
+            }
+            Self::Head([right, ahead, up]) => {
+                let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
+                let offset = way.cross(DVec3::Y) * *right + way * *ahead + DVec3::Y * *up;
+                crate::camera::View {
+                    eye: s.upper.p + (s.upper.q * DVec3::Y) * 0.33 + offset,
+                    direction: -offset.normalize(),
+                    fov: 24.,
                     roll: 0.,
                     ..Default::default()
                 }

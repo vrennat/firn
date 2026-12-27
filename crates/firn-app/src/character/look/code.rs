@@ -5,13 +5,14 @@
 //! the format and the second its version. A new version may read old codes,
 //! an old build refuses new ones. Data bits, first bit highest: height,
 //! build, shape and skin (4 each), then for each part in the order of
-//! [`Part::ALL`] the style (4), the pattern (3) and three colours (6 each).
+//! [`Part::ALL`] the style (4), the pattern (3) and three colours (6 each), and at
+//! the end the face (2), which was 0 before there was a choice.
 
 use super::{Body, Choice, Dye, Look, PARTS, Part, Pattern};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const HEAD: &str = "F1";
-const DATA: usize = (16 + PARTS * 25_usize).div_ceil(6);
+const DATA: usize = (16 + PARTS * 25 + 2) / 6;
 /// Bytes in a code.
 pub const LENGTH: usize = HEAD.len() + DATA + 2;
 
@@ -71,8 +72,7 @@ impl Look {
                 put(dye.0, 6);
             }
         }
-        put(0, 5);
-        out.truncate(HEAD.len() + DATA);
+        put(look.face, 2);
         let sum = check(out.as_bytes());
         for part in [sum >> 6, sum & 63] {
             out.push(char::from(LETTERS[part as usize]));
@@ -129,6 +129,13 @@ impl Look {
             choice.dyes = std::array::from_fn(|_| Dye(take(6)));
         }
         debug_assert_eq!(parts.len(), Part::ALL.len());
-        Ok(Self { body, skin, parts }.sanitized())
+        let face = take(2);
+        let look = Self {
+            body,
+            face,
+            skin,
+            parts,
+        };
+        Ok(look.sanitized())
     }
 }

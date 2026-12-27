@@ -236,6 +236,30 @@ impl Cage {
         }
     }
 
+    /// Evens out dents and creases: points move in and out toward their neighbours, as far
+    /// as `much` says for each, 0 to 1.
+    pub fn relax(&mut self, rounds: usize, much: impl Fn(&Corner) -> f32) {
+        let much: Vec<f32> = self.points.iter().map(much).collect();
+        for _ in 0..rounds {
+            self.face_out();
+            let mut near = vec![(Vec3::ZERO, 0.); self.points.len()];
+            for face in &self.faces {
+                for k in 0..4 {
+                    let (a, b) = (face[k] as usize, face[(k + 1) % 4] as usize);
+                    for (i, j) in [(a, b), (b, a)] {
+                        near[i].0 += self.points[j].p;
+                        near[i].1 += 1.;
+                    }
+                }
+            }
+            for ((c, (sum, n)), much) in self.points.iter_mut().zip(near).zip(&much) {
+                if *much > 0. && n > 0. {
+                    c.p += c.n * (sum / n - c.p).dot(c.n) * *much;
+                }
+            }
+        }
+    }
+
     /// Gives every point the way out of the surface.
     pub fn face_out(&mut self) {
         let mut out = vec![Vec3::ZERO; self.points.len()];
@@ -249,26 +273,6 @@ impl Cage {
         for (point, n) in self.points.iter_mut().zip(out) {
             point.n = n.normalize_or(Vec3::Y);
         }
-    }
-
-    /// A place on the surface: `u` and `v` go from 0 to 1 along the first and the
-    /// last edge of face `f` of the cage that was smoothed `rounds` times to get
-    /// this one.
-    pub fn place(&self, mut f: usize, mut u: f32, mut v: f32, rounds: usize) -> (Vec3, Vec3) {
-        for _ in 0..rounds {
-            let (right, up) = (u > 0.5, v > 0.5);
-            f = f * 4 + [[0, 1], [3, 2]][usize::from(up)][usize::from(right)];
-            u = u * 2. - f32::from(right);
-            v = v * 2. - f32::from(up);
-        }
-        let shares = [(1. - u) * (1. - v), u * (1. - v), u * v, (1. - u) * v];
-        let mut out = (Vec3::ZERO, Vec3::ZERO);
-        for (&i, by) in self.faces[f].iter().zip(shares) {
-            let c = &self.points[i as usize];
-            out.0 += c.p * by;
-            out.1 += c.n * by;
-        }
-        (out.0, out.1.normalize_or(Vec3::Y))
     }
 
     /// The smoothed cage as a piece, with less light in its hollows.
