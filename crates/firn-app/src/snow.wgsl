@@ -102,7 +102,7 @@ fn trench(d: Dug) -> f32 {
 
 // Height change and trench for a vertex of ring `l`, averaged over about as
 // much ground as the vertex stands for.
-fn dent(p: vec2f, l: i32) -> vec2f {
+fn fineDent(p: vec2f, l: i32) -> vec2f {
     if l == 0 {
         let m = mass(p);
         return vec2f(m.x, trench(Dug(m.x, m.y, vec2f(0.))));
@@ -119,6 +119,16 @@ fn dent(p: vec2f, l: i32) -> vec2f {
         m = .25 * (block(p + u).x + block(p - u).x + block(p + u.yx).x + block(p - u.yx).x);
     }
     return vec2f(m, smoothstep(.01, .05, abs(m)));
+}
+
+// While old tracks come back after a cut, use their 20 cm map up to
+// the edge of the finished cells. The same fade moves over the shading.
+fn dent(p: vec2f, l: i32) -> vec2f {
+    let fine = fineDent(p, l);
+    if l > 1 || frame.air.z >= 20. {return fine;}
+    let r = abs(p - frame.relief.xy);
+    let fade = smoothstep(frame.air.z - 9., frame.air.z, max(r.x, r.y));
+    return mix(fine, fineDent(p, 2), fade);
 }
 
 // Clear the grid vertices that carry the base, out to the rocker
@@ -502,7 +512,7 @@ fn surfaceColor(t:Tile)->vec4f{
     // The cells show shape and colour as long as pixels are finer than they are.
     let hill=normalize(vec3f(-t.ground.y,1.,-t.ground.z));
     let range=abs(p-frame.relief.xy);
-    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),smoothstep(66.,75.,max(range.x,range.y)));
+    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),smoothstep(frame.air.z-9.,frame.air.z,max(range.x,range.y)));
     var worn=block(p);
     if pixelFoot.length>.3 {
         let n=samples(pixelFoot,.4);

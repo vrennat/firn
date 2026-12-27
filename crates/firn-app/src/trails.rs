@@ -6,6 +6,7 @@
 use crate::{
     bands::{Bands, ice},
     render::texture,
+    shell::now,
 };
 use firn_sim::{
     math::smoothstep,
@@ -28,9 +29,20 @@ const ARCHIVE: usize = 5120;
 const MIPS: u32 = 8;
 /// Frames between two updates of the archive, which only shows far away.
 const PAUSE: u32 = 30;
-/// Old tiles smoothed in one frame, when skiing and after a jump elsewhere.
-const STEP: usize = 12;
-const JUMP: usize = 160;
+/// Seconds to restore old tracks. Always finish a tile we have started.
+const RESTORE: f64 = 0.0015;
+/// The 5 cm map hands over to the 20 cm one at this distance, in metres.
+const REACH_FINE: f32 = 75.;
+
+fn restore<T>(queue: &mut Vec<T>, until: f64, mut write: impl FnMut(T)) {
+    while let Some(tile) = queue.pop() {
+        write(tile);
+        if now() >= until {
+            break;
+        }
+    }
+}
+
 /// Tiles to remember as they were drawn, before starting over.
 const SEEN: usize = 64;
 /// A tile and those around it.
@@ -279,6 +291,9 @@ pub struct Trails {
     near: Window,
     /// Tiles with tracks that `near` still lacks.
     coming: Vec<IVec2>,
+    pub budgeted: bool,
+    /// Distance to which the fine map can be sampled, including its fade.
+    pub fine: f32,
     /// Tiles touched lately, as they were last drawn: packed and loose snow.
     seen: HashMap<IVec2, Vec<[f32; 2]>>,
     mid: Window,
@@ -303,6 +318,8 @@ impl Trails {
         Self {
             near: Window::new(d, "5 cm relief", TILE_CELLS),
             coming: Vec::new(),
+            budgeted: false,
+            fine: REACH_FINE,
             seen: HashMap::new(),
             mid: Window::new(d, "20 cm relief", MID),
             archive: d.create_texture(&TextureDescriptor {
@@ -447,6 +464,11 @@ impl Trails {
         tiles: &mut SnowTiles,
         viewer: DVec2,
     ) -> Vec4 {
+        let until = if self.budgeted {
+            now() + RESTORE
+        } else {
+            f64::INFINITY
+        };
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
         // Borrow open tiles. Only archived tracks need unpacking.
@@ -512,9 +534,6 @@ impl Trails {
         }
         // Wipe what the map held of other ground at once. The tracks there come
         // in from the near side, a few in each frame.
-        let jumped = new.len() * 4 > self.near.full.len();
-        let step_budget = ((STEP as f32 * self.step_frames).ceil() as usize).max(2);
-        let budget = if jumped { JUMP } else { step_budget };
         for key in new {
             self.near.write(q, key, None);
             let tracked = SIDES.iter().any(|side| {
@@ -525,11 +544,18 @@ impl Trails {
                 self.coming.push(key);
             }
         }
-        self.coming.retain(|k| self.near.has(*k));
-        let off = |k: &IVec2| ((k.as_dvec2() + 0.5) * TILE).distance_squared(viewer);
-        (self.coming).sort_by(|a, b| off(b).total_cmp(&off(a)));
-        let rest = self.coming.len().saturating_sub(budget);
-        near.extend(self.coming.drain(rest..).map(|key| (key, ALL)));
+        // A fresh cut has priority, but a patch alone cannot fill a missing tile.
+        self.coming.retain(|k| {
+            if let Some(area) = near.get_mut(k) {
+                *area = ALL;
+                return false;
+            }
+            self.near.has(*k)
+        });
+        let centre = self.near.centre();
+        let off = |k: &IVec2| ((k.as_dvec2() + 0.5) * TILE - centre).abs().max_element();
+        self.coming
+            .sort_unstable_by(|a, b| off(b).total_cmp(&off(a)));
         let mut open = Open {
             under: Some(&self.under),
             ..Default::default()
@@ -542,21 +568,34 @@ impl Trails {
             let data = session.averages.get(&key).map(|a| &*a.mid);
             self.mid.write(q, key, data);
         }
+        restore(&mut self.coming, until, |key| {
+            let data = open.read(tiles, key, ALL);
+            self.near.patch(q, key, ALL, &data);
+        });
+        // Keep the transition inside the nearest unfinished tile, allowing
+        // room for the filter taps. Open up gradually even after the last tile.
+        let ready = self
+            .coming
+            .last()
+            .map_or(REACH_FINE, |k| (off(k) - 0.5 * TILE - 1.).max(0.) as f32);
+        self.fine = ready.min(self.fine + 3.);
         self.waited += self.step_frames;
         if self.waited >= PAUSE as f32 {
-            self.waited = 0.0;
-            self.file(q);
+            self.file(q, until);
+            if self.waiting.is_empty() {
+                self.waited = 0.0;
+            }
         }
         let (a, b) = (self.near.centre().as_vec2(), self.mid.centre().as_vec2());
         Vec4::new(a.x, a.y, b.x, b.y)
     }
 
     /// Writes the tiles that wait into every mip of the archive.
-    fn file(&mut self, q: &Queue) {
+    fn file(&mut self, q: &Queue, until: f64) {
         let mut waiting = std::mem::take(&mut self.waiting);
         waiting.sort_unstable_by_key(|k| (k.y, k.x));
         waiting.dedup();
-        for key in waiting {
+        restore(&mut waiting, until, |key| {
             let coarse = self.session().averages.get(&key);
             let coarse = coarse.map_or([0; COARSE * COARSE], |a| a.coarse);
             let at = filed(key);
@@ -583,7 +622,8 @@ impl Trails {
                 let at = IVec2::new(x as i32, z as i32);
                 put(q, &self.archive, level, at, [n as u32; 2], 1, &patch);
             }
-        }
+        });
+        self.waiting = waiting;
     }
 }
 
@@ -905,6 +945,7 @@ mod tests {
         trails.show(&g.queue, &mut tiles, false);
         let away = DVec2::new(170., 0.);
         trails.update(&g.queue, &hill, &mut tiles, away);
+        trails.budgeted = true;
         trails.step_frames = 0.06;
         for _ in 0..5 {
             trails.update(&g.queue, &hill, &mut tiles, away);
@@ -920,9 +961,22 @@ mod tests {
                 assert!(times.len() < 161);
             }
             println!("burst ms {times:?}");
+            assert!(times.len() > 1);
             assert_eq!(trails.near.full.iter().filter(|&&x| x).count(), 160);
         }
     }
+    #[test]
+    fn an_expired_budget_finishes_one_tile_and_resumes_in_order() {
+        let mut pending: Vec<_> = (0..160).rev().collect();
+        let mut drawn = vec![];
+        for n in 1..=3 {
+            restore(&mut pending, now(), |k| drawn.push(k));
+            assert_eq!(drawn.len(), n);
+        }
+        restore(&mut pending, f64::INFINITY, |k| drawn.push(k));
+        assert_eq!(drawn, (0..160).collect::<Vec<_>>());
+    }
+
     const PADDED: usize = TILE_CELLS + 2 * REACH;
 
     #[test]

@@ -573,6 +573,7 @@ impl Renderer {
     /// little later.
     pub fn in_play(&mut self) {
         self.clip.live = true;
+        self.trails.budgeted = true;
     }
 
     pub fn camera_cut(&mut self) {
@@ -928,7 +929,7 @@ impl Renderer {
             beam,
             shot: Vec4::ZERO,
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
-            air: Vec4::new(air.gusts as f32, swell as f32, 0., 0.),
+            air: Vec4::new(air.gusts as f32, swell as f32, self.trails.fine, 0.),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
             sea: sea.map_or(Vec4::ZERO, |top| Vec4::new(top as f32, SEA as f32, 0., 0.)),
             viewport: Vec4::new(w as f32, h as f32, 1. / w as f32, 1. / h as f32),
