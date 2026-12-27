@@ -21,7 +21,7 @@
             line: [(1690,510),(1580,630),(1430,810),(1320,950),(1190,1100),(1090,1260),
                    (1040,1420),(1010,1580),(1040,1770),(1080,1970),(1060,2150),(1000,2320)],
             entry: Some((width:43,bank:7,profile:[(-45,3354),(0,3319),(32,3294),(64,3270),(118,3231)])),
-            run: Some((width:26,bank:4.5,even:31,clear:Some(37),mouth:Some((45,7,365)),pitch:Some((9,40)))),
+            run: Some((width:26,bank:4.5,even:31,clear:Some(37),mouth:Some((45,7,365)),pitch:Some((12.5,40)))),
         ),
         (
             name: "Flywheel",
@@ -50,6 +50,8 @@
             run: Some((width:23,bank:2.1,even:31,clear:Some(35),mouth:Some((41,5,235)),groomed:true,pitch:Some((7,30)))),
         ),
     ],
+    // Let the headwall roll out onto a broad shoulder above the woods.
+    stamps: [Raise(1100,1230,430,520,50), Raise(1050,1760,340,440,28)],
     shapes: [
         (
             name: "The Sluice",
