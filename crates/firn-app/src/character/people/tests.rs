@@ -415,7 +415,8 @@ fn nothing_comes_out_under_a_collar(body: Body, closet: &mut Closet) {
 /// Nothing of the head comes through a hat, a buff or hair.
 fn covers_lie_over_the_head(body: Body, closet: &mut Closet) {
     let mut covered = |look: &Look, detail, slots: &[Slot]| {
-        let mesh = closet.parts(look, detail, &[Part::Hair, Part::Headwear, Part::Face]);
+        let parts = [Part::Hair, Part::Headwear, Part::Face, Part::Eyewear];
+        let mesh = closet.parts(look, detail, &parts);
         let cover = Cloth::new(&mesh, slots);
         (mesh, cover)
     };
@@ -465,6 +466,27 @@ fn covers_lie_over_the_head(body: Body, closet: &mut Closet) {
                     }
                 }
             }
+        }
+    }
+    // The strap of goggles is whole and goes over the ears, and over whatever hair there is
+    // but for a lock here and there.
+    for hair in 0..styles(Part::Hair).len() {
+        let mut look = bare(with(Part::Hair, hair));
+        (look.part_mut(Part::Eyewear).style, look.body) = (0, body);
+        let (mesh, strap) = covered(&look, Detail::Near, &[Slot::Strap]);
+        let middle = form.sized_head(Vec3::new(0., 1.735, 0.));
+        let through = mesh.vertices.iter().filter(|v| {
+            let p = Vec3::from_array(v.position);
+            let over = [0., 0.008, -0.008]
+                .map(|up| strap.farthest(middle, (p + Vec3::Y * up - middle).normalize()));
+            let over = p.distance(middle) - over.into_iter().fold(f32::MAX, f32::min);
+            [Slot::Skin as u8, Slot::Hair as u8].contains(&v.slot[0])
+                && p.x.abs() > 0.05
+                && (0.0015..0.04).contains(&over)
+        });
+        let through = through.count();
+        if through > 30 {
+            bad.push(format!("strap over hair {hair}, {body:?}: {through}"));
         }
     }
     assert!(bad.is_empty(), "{} places: {bad:#?}", bad.len());

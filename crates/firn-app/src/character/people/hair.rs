@@ -494,10 +494,11 @@ pub fn plaited(look: &Look) -> bool {
 pub fn thick(w: &Wearer) -> f32 {
     match w.style(Part::Hair) {
         _ if cover::whole(w) => 3.,
-        SHAVED | BALD => 1.,
         CURLS => 15.,
         // Over the locks, or it shows here and there between them.
         BOB | LONG | LOCS => 18.,
+        BRAIDS => 12.,
+        // Without hair it still goes over the ears.
         _ => 5.,
     }
 }
