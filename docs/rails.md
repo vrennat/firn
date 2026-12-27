@@ -47,8 +47,8 @@ turn of which they did about two thirds or more. A 270 out is a 180 by that.
 
 Skis that are light in a turn or a hop cannot push off from a rail that bends away under
 them. As much of that push as they lack is made up for, to the side only, so a held spin
-gets round the bends of the S-rail about as well as a skier who does nothing. Too fast for
-the bend, both slide off it.
+gets round the bends of the S-rail at the speeds at which a skier who does nothing stays on
+it. Above about 13 m/s the bend throws off both.
 
 Help only ever acts across the way the skier goes, so a rail never adds speed:
 `a_rail_never_pushes_along`. Skis against the side of a rail are stopped or pushed

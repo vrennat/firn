@@ -166,7 +166,7 @@ impl Grind {
         let bend = (t.bend).map(|b| b * fmax(1.0 - t.erect * heels, 0.0) * (1.0 - spins));
 
         // The feet keep their distance and stay level with each other. One that hangs beside
-        // the top comes up over its edge, or it could not turn onto it.
+        // a wide top comes up over its edge, or it could not turn onto it.
         let hangs = match self.beside {
             [true, false] if self.mode == Mode::On => t.over,
             [false, true] if self.mode == Mode::On => -t.over,

@@ -181,7 +181,7 @@ pub struct Grind {
     /// Push of the rail on each ski, N, and where it is along the rail.
     pub load: [f64; 2],
     spot: [f64; 2],
-    /// No part of the ski is over the top.
+    /// No part of the ski is over a wide top. On a thin one a turn takes them past it.
     beside: [bool; 2],
     at: DVec3,
     /// The way the skier's stance is laid out.
@@ -745,11 +745,16 @@ impl Grind {
             self.pull = seen.frame.left * clamp(pull, -t.pull[1], t.pull[1]);
         }
         if self.hop.is_none_or(|h| h.side == 0.0) {
-            // Light skis cannot push off from a rail that bends away. What they lack for
-            // that is made up for.
+            // Skis that are light in a turn or a hop cannot push off from a rail that bends
+            // away. What they lack for that is made up for.
             let bend = seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed;
             let load = (self.load[0] + self.load[1]) / (s.mass() * G);
-            self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0));
+            let turns = if self.loose > 0.02 {
+                1.0
+            } else {
+                smoothstep(2.0, 6.0, fabs(self.turning.rate))
+            };
+            self.pull += seen.frame.left * (bend * fmax(1.0 - load, 0.0) * turns);
         }
 
         let body = (s.upper.com() * s.upper.mass + s.pelvis.com() * s.pelvis.mass)
