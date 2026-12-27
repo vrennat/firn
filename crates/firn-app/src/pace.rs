@@ -825,7 +825,8 @@ mod tests {
 
     /// A processor, a graphics chip and a screen that work side by side as they do on a
     /// Mac: three pictures go round, the chip draws one after the other, and its clock
-    /// answers every few frames.
+    /// answers every sixth frame, as it nearly always did in the player's logs, a frame off now
+    /// and then.
     struct Machine {
         goal: Goal,
         /// Seconds between two refreshes, whatever the screen says.
@@ -839,6 +840,8 @@ mod tests {
         silent: bool,
         /// See [`STAYS`].
         stays: f64,
+        /// What the far shadow map takes in the frames that draw it, ms.
+        far: f64,
         pace: Pace,
         budget: Budget,
         c: RenderSettings,
@@ -882,6 +885,7 @@ mod tests {
                 forced: false,
                 silent: false,
                 stays: STAYS,
+                far: 0.0,
                 pace: Pace::default(),
                 budget: Budget::default(),
                 c: RenderSettings::default(),
@@ -932,9 +936,12 @@ mod tests {
                 let ms =
                     full * (self.stays + (1.0 - self.stays) * size) + 0.35 * wobble(self.frame);
                 let ms = ms * if self.c.effects > 0.0 { 1.0 } else { 0.95 };
+                let far = self.frame.is_multiple_of(crate::render::SHARE as usize);
+                let ms = ms + if far { self.far } else { 0.0 };
                 let room = self.pace.room(self.goal);
                 let before = self.c.scale;
-                let told = self.frame.is_multiple_of(5).then_some(ms as f32);
+                let told = (self.frame - self.frame / 400).is_multiple_of(6);
+                let told = told.then_some(ms as f32);
                 if self.silent {
                     (self.budget).adapt_silent(frame, self.goal, room, &mut self.c);
                 } else {
@@ -1011,6 +1018,24 @@ mod tests {
         }
     }
 
+    /// A chip with the same to do in every frame needs no other size, but now and then it tries
+    /// one. Many more such tries fail, 53 in place of 38 here, if [`FIXED`] is far above what
+    /// stays, and 108 if the clock sees the far shadow map in all of its answers or in none.
+    #[test]
+    fn a_steady_load_keeps_its_picture() {
+        let mut sizes = 0;
+        for i in 0..40 {
+            let mut mac = Machine::new(120.0, false, FrameRate::Display);
+            (mac.stays, mac.far, mac.frame) = (0.35, 0.6, 41 * i);
+            let full = (5.0 + 0.03 * i as f64) / (0.35 + 0.65 * 0.25);
+            mac.play(20.0, full);
+            let went = mac.play(60.0, full);
+            assert!(went.late == 0 && went.size > 0.6, "{i}: {went:?}");
+            sizes += went.sizes;
+        }
+        assert!(sizes < 46, "{sizes} changes in 40 minutes");
+    }
+
     /// Work of the chip at full size, ms, and where it should end up: frames a second,
     /// and the range of sizes.
     #[test]
@@ -1028,6 +1053,8 @@ mod tests {
             (60.0, 20.0, 60.0, 0.68..0.9),
             (60.0, 25.0, 60.0, 0.5..0.56),
             (144.0, 20.0, 72.0, 0.5..0.6),
+            // Back from each try at 240 it takes one size less than fits, as this chip spares
+            // less than `FIXED` says.
             (240.0, 11.0, 120.0, 0.57..0.9),
         ];
         for (hz, full, rate, size) in table {
@@ -1057,6 +1084,8 @@ mod tests {
                     (mac.others, mac.forced) = (0.0, false);
                     let case = format!("{full} ms, sync {sync}, forced {forced}: {during:?}");
                     assert!(during.rate > 113.0 && during.late < 13, "{case}");
+                    // Down, back too soon, down again, and one more where this chip spares
+                    // less than `FIXED` says.
                     assert!(during.longest_ms < 17.0 && during.sizes < 5, "{case}");
                     mac.play(1.0, full);
                     let after = mac.play(3.0, full);
