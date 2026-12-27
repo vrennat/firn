@@ -125,6 +125,8 @@ impl Game {
         surface.configure(&gpu.device, &cfg);
         let mut renderer = Renderer::new(&gpu, cfg.format);
         renderer.in_play();
+        #[cfg(target_arch = "wasm32")]
+        crate::character::cloth::hem::live();
         #[cfg(not(target_arch = "wasm32"))]
         renderer
             .skiers

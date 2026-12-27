@@ -2,12 +2,13 @@
 //! thread leaves one order, replacing it whenever the player changes their mind.
 
 use super::{Closet, Device, Mesh, Order, Sewing};
+use crate::character::cloth::hem::{self, Hem};
 use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Default)]
 struct State {
     wanted: Option<Order>,
-    ready: Option<Mesh>,
+    ready: Option<(Mesh, Box<Option<Hem>>)>,
     closed: bool,
 }
 
@@ -15,6 +16,7 @@ pub(super) struct Worker(Arc<(Mutex<State>, Condvar)>);
 
 impl Worker {
     pub fn new(device: Device) -> Self {
+        hem::live();
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let worker = shared.clone();
         std::thread::spawn(move || {
@@ -35,10 +37,11 @@ impl Worker {
                 let mut work = Sewing::new(order.shape, order.detail);
                 while lock.lock().unwrap().wanted == Some(order) {
                     if work.step(&mut closet) {
+                        let hem = Box::new(Hem::make(&order.shape.look()));
                         let mesh = Mesh::new(&device, &work.mesh);
                         let mut state = lock.lock().unwrap();
                         if state.wanted == Some(order) {
-                            state.ready = Some(mesh);
+                            state.ready = Some((mesh, hem));
                         }
                         break;
                     }
@@ -59,8 +62,10 @@ impl Worker {
             drop(old);
             return None;
         }
-        let mesh = state.ready.take()?;
+        let (mesh, hem) = state.ready.take()?;
         state.wanted = None;
+        drop(state);
+        hem::deliver(&wanted?.shape.look(), *hem);
         Some(mesh)
     }
 }

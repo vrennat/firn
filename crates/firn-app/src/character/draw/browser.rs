@@ -5,6 +5,7 @@
 use super::{
     BufferUsages, Closet, Detail, Gpu, Look, Mesh, Order, Sewing, Shape, SkiPreset, buffer,
 };
+use crate::character::cloth::hem::{self, Hem};
 use crate::shell::now;
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -16,7 +17,7 @@ thread_local! {
 /// Used only by the worker. The coat field lives until the last piece that
 /// needs it, or until another request takes its place.
 #[wasm_bindgen]
-pub struct Outfit(Sewing);
+pub struct Outfit(Sewing, Look);
 
 #[wasm_bindgen]
 impl Outfit {
@@ -25,11 +26,19 @@ impl Outfit {
         let look = Look::from_code(code).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let ski = SkiPreset::ALL.get(skis).ok_or("unknown ski")?;
         let detail = Detail::ALL.get(detail).ok_or("unknown detail")?;
-        Ok(Self(Sewing::new(Shape::new(&look, *ski, plinth), *detail)))
+        Ok(Self(
+            Sewing::new(Shape::new(&look, *ski, plinth), *detail),
+            look,
+        ))
     }
 
     pub fn piece(&mut self) -> bool {
         CLOSET.with_borrow_mut(|closet| self.0.step(closet))
+    }
+
+    pub fn hem(&self) -> Vec<u8> {
+        Hem::make(&self.1.sanitized().drawn())
+            .map_or_else(Vec::new, |h| bytemuck::bytes_of(&h).to_vec())
     }
 
     pub fn vertices(&self) -> Vec<u8> {
@@ -129,6 +138,9 @@ impl Worker {
                 .write_buffer(target, offset as u64, &chunk(part, offset, end));
             *sent += end - offset;
             if *sent == vertices + indices {
+                let len = size(2);
+                let hem = (len != 0).then(|| bytemuck::pod_read_unaligned(&chunk(2, 0, len)));
+                hem::deliver(&order.shape.look(), hem);
                 release();
                 self.wanted = None;
                 return self.upload.take().map(|(mesh, _)| mesh);

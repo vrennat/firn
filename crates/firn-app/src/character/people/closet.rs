@@ -18,6 +18,17 @@ pub(in crate::character) struct Shape {
 }
 
 impl Shape {
+    pub fn look(self) -> Look {
+        let mut look = Look {
+            body: self.body,
+            ..Default::default()
+        };
+        for (choice, style) in look.parts.iter_mut().zip(self.styles) {
+            choice.style = style;
+        }
+        look
+    }
+
     pub fn new(look: &Look, skis: SkiPreset, on_plinth: bool) -> Self {
         let look = look.sanitized().drawn();
         let mut styles = look.parts.map(|p| p.style);

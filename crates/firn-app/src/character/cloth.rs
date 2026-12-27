@@ -10,7 +10,8 @@
 //! elsewhere takes the clothes along at rest, and only a change of speed swings them.
 
 use super::look::{Look, Part};
-use super::people::{self, Held};
+use super::people;
+pub(crate) mod hem;
 use super::skeleton::{BONE_COUNT, Bone, RigidTransform, Skeleton};
 use bytemuck::{Pod, Zeroable};
 use firn_sim::air::Air;
@@ -139,7 +140,8 @@ pub(super) struct Cloth {
     /// Jacket and trousers.
     fabrics: [Fabric; 2],
     /// The rings of the skirt from the top down. `None` if tucked into a bib.
-    skirt: Option<Box<[[Held; COLUMNS]; ROWS + 1]>>,
+    skirt: Option<std::sync::Arc<hem::Hem>>,
+    waiting: Option<hem::Cut>,
     /// Top and lower edge of it on the 1.80 m skier.
     span: [f32; 2],
     has_scarf: bool,
@@ -188,14 +190,15 @@ impl Cloth {
     pub fn new(look: &Look) -> Self {
         let name = |part: Part| part.styles()[usize::from(look.part(part).style)].name;
         let of = |all: &BTreeMap<String, Fabric>, part| all.get(name(part)).copied();
-        let skirt = people::skirt(look);
+        let (waiting, skirt) = hem::fitting(look);
         Self {
             fabrics: [
                 of(&FABRICS.jackets, Part::Jacket).unwrap_or_default(),
                 of(&FABRICS.trousers, Part::Trousers).unwrap_or_default(),
             ],
-            span: skirt.as_ref().map_or([1., 0.99], |s| s.1),
-            skirt: skirt.map(|s| Box::new(s.0)),
+            span: skirt.as_ref().map_or([1., 0.99], |s| s.span),
+            skirt,
+            waiting,
             has_scarf: name(Part::Scarf) == "Long",
             pack: name(Part::Pack) != "None",
             far: false,
@@ -236,7 +239,7 @@ impl Cloth {
         if let Some(skirt) = &self.skirt {
             let holds = [Bone::Pelvis, Bone::Spine1, Bone::ThighL, Bone::ThighR];
             let holds = holds.map(|b| (b.idx(), skin(b.idx())));
-            for (r, ring) in skirt.iter().enumerate() {
+            for (r, ring) in skirt.rings.iter().enumerate() {
                 for (c, held) in ring.iter().enumerate() {
                     let mut way = Vec3::ZERO;
                     for (bone, share) in held.hold.shares() {
@@ -300,6 +303,16 @@ impl Cloth {
         air: &Air,
         ground: &dyn Fn(f64, f64) -> f64,
     ) -> Blown {
+        if let Some(cut) = self.waiting
+            && let Some(skirt) = hem::ready(cut)
+        {
+            self.waiting = None;
+            if let Some(hem) = skirt {
+                self.span = hem.span;
+                self.skirt = Some(hem);
+                self.last = None;
+            }
+        }
         let body = self.body(skel, world, s.com);
         let wind = air.at(s.com, s.time).as_vec3();
         let now = Last {
@@ -950,7 +963,7 @@ mod tests {
             let b = lying(&mut doll);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let out = doll.cloth.skirt.as_ref().unwrap().rings[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));
                 }
@@ -991,7 +1004,7 @@ mod tests {
             let b = doll.turned(1. / 60., q);
             for (r, ring) in b.skirt.iter().enumerate() {
                 for (c, v) in ring.iter().enumerate() {
-                    let out = doll.cloth.skirt.as_ref().unwrap()[r + 1][c].out;
+                    let out = doll.cloth.skirt.as_ref().unwrap().rings[r + 1][c].out;
                     let v = v.truncate();
                     assert!(v.is_finite() && v.length() < 0.15, "{v}");
                     assert!(v.dot(out) > -0.008, "{} in at {r} {c}", v.dot(out));

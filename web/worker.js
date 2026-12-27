@@ -21,7 +21,7 @@ async function fit(msg) {
         const until = performance.now() + 1;
         do {
           if (outfit.piece()) {
-            const parts = [outfit.vertices(), outfit.indices()];
+            const parts = [outfit.vertices(), outfit.indices(), outfit.hem()];
             self.postMessage({ serial: latest, parts }, parts.map(p => p.buffer));
             return;
           }

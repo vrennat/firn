@@ -19,7 +19,8 @@ use glam::Vec3;
 pub const SIDES: [f32; 2] = [1., -1.];
 
 /// Up to four bones that share a place, and how much each of them pulls.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Hold {
     bone: [u8; 4],
     share: [f32; 4],
