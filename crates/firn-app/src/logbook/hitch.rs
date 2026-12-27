@@ -12,6 +12,7 @@ pub struct Frame {
     pub work: [f32; 2],
     pub stages: [f32; 4],
     pub sim: f32,
+    pub input: f32,
     pub wait: f32,
     pub sleep: f32,
     pub present: f32,
@@ -204,6 +205,15 @@ impl Tracker {
         {
             let _ = write!(out, " {key}_ms={:.2}", sum);
         }
+        // A stretch reports averages above. Keep the peak on the same clock as its stages.
+        if stretch {
+            let [cpu, _, wait, present, event, _] = p.parts();
+            let _ = write!(
+                out,
+                " peak_cpu_ms={cpu:.2} peak_wait_ms={wait:.2} peak_present_ms={present:.2} peak_event_ms={event:.2}"
+            );
+        }
+        let _ = write!(out, " input_ms={:.2}", p.input);
         let [a, c] = b.before;
         let [skier, upload, encode, submit] = p.stages;
         let _ = write!(
@@ -222,4 +232,26 @@ impl Tracker {
         }
         out.push('\n');
     }
+}
+
+#[test]
+fn a_stretch_keeps_the_peak_separate_from_its_mean() {
+    let mut tracker = Tracker::default();
+    let mut log = String::new();
+    let mut ms = 0;
+    for dt in [8; 10].into_iter().chain([460, 60]) {
+        ms += dt;
+        let frame = Frame {
+            ms,
+            real: dt as f32,
+            work: [dt as f32 - 5., 7.],
+            input: dt as f32 - 10.,
+            wait: 5.,
+            ..Default::default()
+        };
+        tracker.record(frame, "none", &mut log);
+    }
+    tracker.close("none", &mut log);
+    assert!(log.contains(" cpu_ms=255.00") && log.contains(" peak_cpu_ms=455.00"));
+    assert!(log.contains(" input_ms=450.00"));
 }

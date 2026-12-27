@@ -470,6 +470,10 @@ impl Game {
         }
 
         let sim_t0 = now();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.logbook.input_ms = ((sim_t0 - time) * 1000.) as f32;
+        }
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
