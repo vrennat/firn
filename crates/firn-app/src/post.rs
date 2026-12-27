@@ -444,11 +444,13 @@ impl Effects {
         if blank.is_some() && self.blank == blank {
             return;
         }
-        self.blank = blank;
+        let clock = timer.and_then(|t| t.writes(5));
+        // An M2 Max seems to have no clock for a pass that only wipes. The log tells, so
+        // wipe until the clock had a look at it.
+        self.blank = blank.filter(|_| timer.is_none() || clock.is_some());
         let z = self.cached_z.as_ref().unwrap();
         let mut p = enc.begin_render_pass(&RenderPassDescriptor {
-            // An M2 Max has no clock for a pass that only wipes.
-            timestamp_writes: timer.filter(|_| wanted).and_then(|t| t.writes(5)),
+            timestamp_writes: clock,
             // No shade and no shafts.
             color_attachments: &[attachment(&t.effects, None, LoadOp::Clear(Color::RED))],
             ..Default::default()
