@@ -55,6 +55,21 @@ struct Object {
     @location(7) @interpolate(flat) covers: f32,
 }
 
+// The same for what is drawn once, without its depth before.
+struct Once {
+    @invariant @builtin(position) pos: vec4f,
+    @location(0) p: vec3f,
+    @location(1) n: vec3f,
+    @location(2) color: vec3f,
+    @location(3) @interpolate(perspective, centroid) surface: vec4f,
+    @location(4) uv: vec2f,
+    @location(5) pbrUv: vec2f,
+    @location(6) props: vec3f,
+    @location(7) @interpolate(flat) covers: f32,
+    // First and last share of the samples.
+    @location(8) @interpolate(flat) fade: vec2f,
+}
+
 // The same for the passes that only want the depth. Every number that goes from the corners
 // to the pixels costs time, whether it is used or not.
 struct Cut {
@@ -252,7 +267,7 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     return Cut(onScreen(placed(corner, copy).p), corner.uv, copy.axis.zw, kind);
 }
 
-@vertex fn prop(corner: Corner, copy: Copy) -> Object {
+fn object(corner: Corner, copy: Copy) -> Object {
     let at = placed(corner, copy);
     let color = corner.color;
     let bare = saturate(at.bare) * step(.85, color.w);
@@ -272,6 +287,13 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
         corner.props.xwz,
         step(-1.5, copy.atlas.x),
     );
+}
+
+@vertex fn prop(corner: Corner, copy: Copy) -> Object {return object(corner, copy);}
+
+@vertex fn propOnce(corner: Corner, copy: Copy) -> Once {
+    let o = object(corner, copy);
+    return Once(o.pos, o.p, o.n, o.color, o.surface, o.uv, o.pbrUv, o.props, o.covers, copy.axis.zw);
 }
 
 @vertex fn far(@location(0) pos: vec3f, @location(6) uv: vec2f, copy: Copy) -> Far {
@@ -346,9 +368,14 @@ fn needleBlur(dx: vec2f, dy: vec2f) -> f32 {
     return blurOf(256. * sqrt(abs(determinant(mat2x2f(dx, dy)))), 5.);
 }
 
+// Whether there is a gap between the needles.
+fn gap(kind: f32, uv: vec2f, blur: f32) -> bool {
+    return textureSampleLevel(foliageAlbedo, treeSampler, uv, i32(kind), blur).w < .38;
+}
+
 @fragment fn mask(t: Cut) -> @builtin(sample_mask) u32 {
     let blur = needleBlur(dpdx(t.uv), dpdy(t.uv));
-    if t.kind >= 0. && textureSampleLevel(foliageAlbedo, treeSampler, t.uv, i32(t.kind), blur).w < .38 {
+    if t.kind >= 0. && gap(t.kind, t.uv, blur) {
         discard;
     }
     return coverage(t.fade, t.pos);
@@ -485,8 +512,7 @@ fn lit(s: Surface) -> vec3f {
     return hazed;
 }
 
-// Only what `mask` has left in the depth comes here, so nothing has to be cut out again.
-@fragment fn painted(t: Object) -> @location(0) vec4f {
+fn paint(t: Object) -> vec4f {
     var n = normalize(t.n);
     var pigment = t.color;
     let dist = length(t.p);
@@ -597,6 +623,23 @@ fn lit(s: Surface) -> vec3f {
     let emission = select(t.surface.w, 4. * frame.head.w, t.surface.w == 4.);
     // Spare resolved alpha carries background coverage through MSAA.
     return vec4f(lit(Surface(t.p, n, pigment, rough, metallic, baseAo, stuck, emission, foliageTrans, iceGlow, windowCol, isWindow)), t.covers);
+}
+
+// Only what `mask` has left in the depth comes here, so nothing has to be cut out again.
+@fragment fn painted(t: Object) -> @location(0) vec4f {return paint(t);}
+
+struct Paint {
+    @location(0) color: vec4f,
+    @builtin(sample_mask) samples: u32,
+}
+// Nothing has cut this out before.
+@fragment fn paintedOnce(t: Once) -> Paint {
+    let blur = needleBlur(dpdx(t.pbrUv), dpdy(t.pbrUv));
+    let color = paint(Object(t.pos, t.p, t.n, t.color, t.surface, t.uv, t.pbrUv, t.props, t.covers));
+    if u32(t.props.z + .5) == MAT_FOLIAGE && gap(round(t.props.y), t.pbrUv, blur) {
+        discard;
+    }
+    return Paint(color, coverage(t.fade, t.pos));
 }
 
 @fragment fn paintedFar(t: Far) -> @location(0) vec4f {

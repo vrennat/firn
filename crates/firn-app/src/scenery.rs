@@ -17,6 +17,8 @@ use wgpu::*;
 
 /// Cells that are looked through each frame, m.
 const CELL: f64 = 128.;
+/// From how many times its own size on a mesh is drawn once.
+const FAR: f32 = 28.;
 /// Beyond this nothing casts a shadow, m.
 const SHADOW: f32 = 245.;
 struct Kind {
@@ -99,6 +101,9 @@ impl Bird {
 
 pub struct Scenery {
     meshes: Vec<Mesh>,
+    /// Whether each of them is for what stands so far off that shade in its corners does
+    /// not show. It is drawn once, without a pass for its depth before.
+    far: Vec<bool>,
     kinds: Vec<Kind>,
     birds: usize,
     cells: Vec<Cell>,
@@ -148,6 +153,7 @@ fn slope(tilt: DVec2) -> f32 {
 impl Scenery {
     pub fn new(d: &Device, scene: &BindGroupLayout, light: &Light) -> Self {
         let mut meshes = vec![];
+        let mut far = vec![];
         let kinds = Model::ALL.map(|model| {
             let (mut low, mut high, mut wide) = (0f32, 0f32, 0f32);
             let shapes = (0..models::shapes(model))
@@ -160,6 +166,7 @@ impl Scenery {
                             (low, high) = (low.min(y), high.max(y));
                             wide = wide.max(x.hypot(z));
                         }
+                        far.push(lod > 0 && models::edges(model)[lod - 1] >= FAR);
                         meshes.push(Mesh::new(d, &m.vertices, &m.indices));
                         meshes.len() - 1
                     })
@@ -180,6 +187,7 @@ impl Scenery {
         Self {
             lists: meshes.iter().map(|_| Copies::default()).collect(),
             meshes,
+            far,
             kinds: kinds.into(),
             birds,
             cells: vec![],
@@ -507,11 +515,13 @@ impl Scenery {
         }
     }
     /// The pipeline for props is set already. `stage` and `map` are as in `objects.rs`.
+    /// Stage 3 draws what has no depth yet.
     pub fn draw(&self, p: &mut RenderPass, stage: usize, map: Option<usize>) {
         p.set_vertex_buffer(1, self.instances.slice(..));
         for (mesh, batch) in &self.draws {
             let range = batch.part(map);
-            if range.is_empty() {
+            let far = self.far.get(*mesh) == Some(&true);
+            if range.is_empty() || stage > 0 && far != (stage == 3) {
                 continue;
             }
             let mesh = match mesh.checked_sub(self.meshes.len()) {
@@ -520,7 +530,7 @@ impl Scenery {
             };
             mesh.draw(p, range);
         }
-        if stage == 2 {
+        if stage == 3 {
             self.wisps.draw(p);
         }
     }

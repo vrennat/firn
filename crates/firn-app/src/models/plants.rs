@@ -11,7 +11,7 @@ fn level(a: f32) -> Vec3 {
 /// A gnarled wind-swept alpine krummholz pine, leaning leeward with dense 3D
 /// multi-angled needle clusters and soft organic snow pillows.
 pub fn dwarf(k: &mut Kit, lod: usize) {
-    k.coarse = lod > 0;
+    k.blob = [80, 20, 20, 8][lod];
     // Gnarled curving multi-segment trunk leaning gently leeward (+X).
     let spine = [
         (v(0.0, -0.25, 0.0), 0.058),
@@ -20,13 +20,15 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
         (v(0.22, 0.66, 0.01), 0.024),
         (v(0.26, 0.84, 0.0), 0.012),
     ];
-    for pair in spine.windows(2) {
+    let far = [spine[0], spine[4]];
+    let stem = if lod == 3 { &far[..] } else { &spine[..] };
+    for pair in stem.windows(2) {
         k.smooth_bar(
             pair[0].0,
             pair[1].0,
             pair[0].1,
             pair[1].1,
-            6,
+            if lod == 3 { 3 } else { 6 },
             BARK,
             PropMat::Bark,
             [0.0, 0.25],
@@ -54,6 +56,12 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
         let elbow = root + dir * (len * 0.55) + Vec3::Y * (lift * 0.7 + k.range(-0.03, 0.04));
         let tip = root + dir * len + Vec3::Y * (lift * 0.35 + k.range(-0.04, 0.05));
         let r0 = spine[node].1 * 0.58;
+        if lod == 3 {
+            // As wide as the clump with its needles.
+            let mid = elbow.lerp(tip, 0.55);
+            k.blob(mid, v(len * 0.5, len * 0.14, len * 0.46), SNOW, PINE);
+            continue;
+        }
         k.smooth_bar(
             root,
             elbow,
@@ -131,6 +139,9 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
     // Wind-flagged crown tuft at top of trunk.
     let top = spine[4].0;
     k.blob(top + v(0.02, 0.02, 0.0), v(0.11, 0.045, 0.09), SNOW, PINE);
+    if lod == 3 {
+        return;
+    }
     for s in 0..5 {
         let sa = -1.2 + s as f32 * 0.62 + k.range(-0.2, 0.2);
         let tip = top + level(sa) * k.range(0.20, 0.30) + Vec3::Y * k.range(-0.04, 0.09);
@@ -187,36 +198,18 @@ pub fn straw(k: &mut Kit) {
 pub fn snag(k: &mut Kit, lod: usize) {
     let crook = v(k.range(-0.05, 0.05), 0.5, k.range(-0.05, 0.05));
     let top = v(crook.x * 2.2, 0.97, crook.z * 2.2);
-    k.smooth_bar(
-        v(0., -0.1, 0.),
-        crook,
-        0.05,
-        0.034,
-        7,
-        SILVER,
-        PropMat::Bark,
-        [0.0, 0.0],
-    );
-    k.smooth_bar(
-        crook,
-        top,
-        0.034,
-        0.016,
-        7,
-        SILVER,
-        PropMat::Bark,
-        [0.0, 0.0],
-    );
-    k.smooth_bar(
-        top - Vec3::Y * 0.02,
-        top + v(0.012, 0.05, 0.),
-        0.014,
-        0.,
-        5,
-        SILVER,
-        PropMat::Bark,
-        [0.0, 0.0],
-    );
+    let sides = [7, 7, 3, 3][lod];
+    let foot = v(0., -0.1, 0.);
+    let tip = top + v(0.012, 0.05, 0.);
+    let trunk = [
+        (foot, crook, 0.05, 0.034, sides),
+        (crook, top, 0.034, 0.016, sides),
+        (top - Vec3::Y * 0.02, tip, 0.014, 0., sides.min(5)),
+    ];
+    let whole = [(foot, top, 0.05, 0.012, sides)];
+    for &(from, to, r, s, sides) in if lod == 3 { &whole[..] } else { &trunk } {
+        k.smooth_bar(from, to, r, s, sides, SILVER, PropMat::Bark, [0.0, 0.0]);
+    }
     for i in 0..9 {
         let t = 0.24 + 0.075 * i as f32;
         let from = if t < 0.5 {
@@ -227,6 +220,14 @@ pub fn snag(k: &mut Kit, lod: usize) {
         let a = i as f32 * 2.4 + k.range(-0.4, 0.4);
         let long = k.range(0.05, 0.24) * (1.15 - t);
         let elbow = from + level(a) * long * 0.7 + Vec3::Y * long * k.range(-0.2, 0.35);
+        if lod >= 2 {
+            // Upright, as it is looked at from the side.
+            if lod == 2 || i % 2 == 0 {
+                let half = Vec3::Y * [0.016, 0.022][lod - 2];
+                k.face(-level(a), [from + half, from - half, elbow], SILVER);
+            }
+            continue;
+        }
         k.smooth_bar(
             from,
             elbow,
@@ -255,9 +256,9 @@ pub fn snag(k: &mut Kit, lod: usize) {
 
 /// An old stone pine that stands alone: thick, crooked, with a broad, open crown.
 pub fn old_pine(k: &mut Kit, lod: usize) {
-    k.coarse = lod > 0;
+    k.blob = [80, 20, 20, 20, 8][lod];
     // Round enough for the size it is seen at.
-    let sides = [8, 6, 4, 3][lod];
+    let sides = [8, 6, 4, 3, 3][lod];
     let mut at = v(0., -0.12, 0.);
     let mut r = 0.075;
     for (i, step) in [
@@ -269,16 +270,18 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
     .enumerate()
     {
         let next = at + step;
-        k.smooth_bar(
-            at,
-            next,
-            r,
-            r * 0.76,
-            sides,
-            BARK,
-            PropMat::Bark,
-            [0.0, 0.0],
-        );
+        if lod < 4 {
+            k.smooth_bar(
+                at,
+                next,
+                r,
+                r * 0.76,
+                sides,
+                BARK,
+                PropMat::Bark,
+                [0.0, 0.0],
+            );
+        }
         if i > 0 {
             for j in 0..4 {
                 let a = j as f32 * TAU / 4. + i as f32 * 0.9 + k.range(-0.3, 0.3);
@@ -311,6 +314,11 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
     }
     if lod >= 2 {
         clump(k, at + v(0., 0.13, 0.), 0.24, lod);
+        if lod == 4 {
+            // The trunk in one piece.
+            let foot = v(0., -0.12, 0.);
+            k.smooth_bar(foot, at, 0.075, r, 3, BARK, PropMat::Bark, [0.0, 0.0]);
+        }
         return;
     }
     k.smooth_bar(
