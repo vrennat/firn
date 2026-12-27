@@ -59,7 +59,7 @@ fn through(gate: &Gate, a: (f64, f64), b: (f64, f64)) -> bool {
     let (x, z) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
     let length = hypot(dx, dz);
     let along = ((x - p.0) * dx + (z - p.1) * dz) / length;
-    (-LENIENT..length + LENIENT).contains(&along)
+    (-LENIENT..=length + LENIENT).contains(&along)
 }
 
 impl Race {
@@ -144,6 +144,76 @@ impl Race {
             self.clock = t - self.since;
             self.state = State::Done;
             tell(Event::Finish);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quarter_metre_of_room_at_either_pole() {
+        // Open gates run across the hill, flush gates down it.
+        for flush in [false, true] {
+            let point = |x, z| if flush { (z, x) } else { (x, z) };
+            let gate = Gate {
+                poles: [point(10., 5.), point(14., 5.)],
+                at: 5.,
+                end: 5.,
+                side: [0., 4.],
+                red: true,
+            };
+            // The feet cross a quarter of the way through the tick. Neither
+            // the previous nor the current position tells which side they took.
+            let crosses_at = |x| through(&gate, point(x - 0.5, 4.), point(x + 1.5, 8.));
+            assert!(crosses_at(9.75));
+            assert!(crosses_at(14.25));
+            assert!(!crosses_at(9.749));
+            assert!(!crosses_at(14.251));
+            assert!(!through(&gate, point(12., 3.), point(12., 4.)));
+            assert!(through(&gate, point(12., 4.), point(12., 5.)));
+        }
+    }
+
+    #[test]
+    fn a_fall_restart_or_rewind_needs_a_new_start_at_the_wand() {
+        let course = &crate::mountain("clatter").unwrap().courses[0];
+        let frame = |s, side, time| {
+            let mut snap = Snapshot {
+                time,
+                ..Snapshot::default()
+            };
+            let (x, z) = course.way.at(s, side);
+            for boot in &mut snap.boots {
+                boot.p.x = x;
+                boot.p.z = z;
+            }
+            snap
+        };
+        let mut race = Race::default();
+        let mut look = |snap: &Snapshot| {
+            let mut event = None;
+            race.look(course, snap, &mut |e| event = Some(e));
+            (race.state, event)
+        };
+        let wand = course.start;
+        // Arriving from beside the course at the wand cannot start the clock.
+        assert_eq!(look(&frame(0., course.plan.half, 0.)), (State::Off, None));
+        assert_eq!(look(&frame(wand, 0., 0.5)), (State::Off, None));
+
+        let mut fall = frame(wand + 2., 0., 3.);
+        fall.mode = SkierMode::Crashed;
+        let mut pin = frame(wand + 2., 0., 3.);
+        pin.events.push(SimEvent::Restart);
+        let rewind = frame(wand + 2., 0., 0.);
+        for stop in [fall, pin, rewind] {
+            assert_eq!(look(&frame(wand - 1., 0., 1.)), (State::Ready, None));
+            let racing = frame(wand, 0., 2.);
+            assert_eq!(look(&racing), (State::Racing, Some(Event::Start)));
+            assert_eq!(look(&racing), (State::Racing, None));
+            assert_eq!(look(&stop), (State::Off, None));
+            assert_eq!(look(&frame(wand + 3., 0., 4.)), (State::Off, None));
         }
     }
 }
