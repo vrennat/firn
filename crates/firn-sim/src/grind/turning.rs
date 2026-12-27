@@ -227,12 +227,13 @@ impl Turning {
         if fabs(far) > t.rounds[0] {
             return even;
         }
-        // Of the half turns before and after that, the one it can come closer to.
+        // Of the half turns before and after that, the one it can come closer to, and of two
+        // that it can reach the one for which the pace changes less.
         let near = libm::floor((self.yaw + far) / PI);
         let [(a, less), (b, more)] = [near, near + 1.0].map(|k| {
             let go = PI * k - self.yaw;
             let share = clamp(go / far, t.rounds[1], t.rounds[2]);
-            (fabs(share * far - go), share)
+            (fabs(share * far - go) + 0.01 * fabs(share - 1.0), share)
         });
         even * if a < b { less } else { more }
     }

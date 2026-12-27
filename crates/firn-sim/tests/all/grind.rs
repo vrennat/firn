@@ -637,3 +637,96 @@ fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
         assert_eq!(f64::from(run.named), half, "{:.0} degrees", run.turned);
     }
 }
+
+/// How a turn off a rail came down on the snow.
+#[derive(Clone, Copy, Debug)]
+struct Landing {
+    /// Degrees turned since the first touch of the rail, to the side of the stick, and how
+    /// far of that they went back again.
+    turned: f64,
+    back: f64,
+    /// Skis off the way ahead, degrees, whichever end is ahead.
+    skew: f64,
+    /// Tails ahead at the touch, and a second later.
+    backward: [bool; 2],
+    exit: Exit,
+    stood: bool,
+}
+
+/// Holds the stick to `side` from 0.1 s on the rail until `before` seconds before its end,
+/// less than nothing after it. `body` gets the same seconds for the right stick.
+fn turn(hill: &Garden, speed: f64, side: f64, before: f64, body: fn(f64) -> f64) -> Landing {
+    let long = hill.rails[0].length();
+    // On a thin rail the skis lie across to the side where the skier comes from.
+    let mut sim = Sim::new(hill, start(0.02 * side, speed), Setup::default());
+    let (mut on, mut off, mut turned, mut most) = (0.0, 0.0, 0.0, 0.0_f64);
+    let (mut exit, mut landed, mut after) = (Exit::End, None, 0.0);
+    let mut was = DVec3::Z;
+    loop {
+        let g = &sim.skier.grind;
+        let left = match g.mode {
+            Mode::On => (long - g.s) / g.speed.max(1.0),
+            _ if on > 0.0 => -off,
+            _ => f64::INFINITY,
+        };
+        on += if g.mode == Mode::On { TICK } else { 0.0 };
+        off += if g.mode == Mode::Away { TICK } else { 0.0 };
+        let over = on > 0.1 && left > before && landed.is_none();
+        let extend = if on > 0.1 { body(left) } else { 0.0 };
+        sim.step(hill, &keys(if over { side } else { 0.0 }, extend));
+        let snap = sim.snapshot();
+        for event in &snap.events {
+            if let SimEvent::RailOff { exit: way, .. } = event {
+                exit = *way;
+            }
+        }
+        let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
+        let v = snap.velocity;
+        let skew = ski.cross(v).y.atan2(ski.dot(v)).to_degrees().abs();
+        if landed.is_some() {
+            after += TICK;
+        } else if on > 0.0 {
+            turned -= side * was.cross(ski).y.atan2(was.dot(ski)).to_degrees();
+            most = most.max(turned);
+            if off > 0.0 && snap.skis.iter().any(|k| k.load > 40.0) {
+                landed = Some(skew);
+            }
+        }
+        was = ski;
+        assert!(snap.time < 9.0, "never came down");
+        if snap.mode == SkierMode::Crashed || after >= 1.0 {
+            let skew = landed.unwrap_or(90.0);
+            return Landing {
+                turned,
+                back: most - turned,
+                skew: skew.min(180.0 - skew),
+                backward: [skew > 90.0, ski.dot(v) < 0.0],
+                exit,
+                stood: snap.mode != SkierMode::Crashed,
+            };
+        }
+    }
+}
+
+/// Wide and thin, short and long, so that a turn is at another point at the end of each.
+fn tops() -> impl Iterator<Item = Garden> {
+    let kinds = [(Style::Box, 0.8), (Style::Square, 0.28), (Style::Tube, 0.1)];
+    let long = [12.0, 13.6, 15.2, 16.8, 18.0];
+    (kinds.into_iter()).flat_map(move |(style, width)| long.map(|l| one(plan(style, width, l))))
+}
+
+#[test]
+fn a_turn_held_to_the_snow_comes_down_in_line_and_alike_to_both_sides() {
+    for hill in tops() {
+        let runs = [-1.0, 1.0].map(|side| turn(&hill, 9.0, side, -9.0, |_| 0.0));
+        let rail = &hill.rails[0].plan;
+        let case = format!("{:?} of {:.1} m: {runs:?}", rail.style, rail.length());
+        let whole = |r: &Landing| r.stood && r.exit == Exit::End && r.back < 5.0;
+        assert!(runs.iter().all(|r| whole(r) && r.skew < 33.0), "{case}");
+        assert!(
+            runs.iter().all(|r| r.backward[0] == r.backward[1]),
+            "{case}"
+        );
+        assert!((runs[0].turned - runs[1].turned).abs() < 20.0, "{case}");
+    }
+}
