@@ -1,11 +1,11 @@
-//! A small pack: a sack with a lid and a pocket, straps that follow the coat
-//! they press on, a belt and a chest strap.
+//! Packs: a sack that things settle in, straps that follow the coat they press
+//! on, a belt and a chest strap. A [`Cut`] says how large one is and what is on it.
 
 use super::body::{Form, Hold, SIDES};
-use super::coat::BELT;
-use super::field::{blend, block, bump, noise, step};
+use super::coat::{self, BELT, seams};
+use super::field::{blend, block, bump, mix, noise, step};
 use super::material::{Material, Slot, Weave, shade};
-use super::net::{Skin, lines};
+use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer};
 use crate::character::look::{Look, Part};
@@ -14,7 +14,6 @@ use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 const NONE: u8 = 0;
-const FREERIDE: u8 = 1;
 
 pub const KIND: Kind = Kind {
     styles: &[
@@ -24,21 +23,64 @@ pub const KIND: Kind = Kind {
         },
         Style {
             name: "Freeride",
-            like: FREERIDE,
+            like: 1,
         },
         Style {
             name: "Airbag",
-            like: FREERIDE,
+            like: 2,
         },
         Style {
             name: "Tour",
-            like: FREERIDE,
+            like: 3,
         },
     ],
     // All that the jacket needs, on which it lies.
-    pieces: &[(super::coat::NEEDS, make)],
+    pieces: &[(coat::NEEDS, make)],
     paint,
 };
+
+struct Cut {
+    middle: Vec3,
+    /// Half its width, height and depth.
+    half: Vec3,
+    /// How much narrower it is at the foot and at the top.
+    slim: [f32; 2],
+    on: On,
+}
+
+/// What is on the back of it.
+#[derive(Clone, Copy, PartialEq)]
+enum On {
+    /// A zip that goes up one side and down the other.
+    Zip,
+    /// The same, and the flap of an airbag with a handle on the shoulder strap.
+    Airbag,
+    /// A lid with straps, an ice axe and a rope.
+    Lid,
+}
+
+const SMALL: Vec3 = Vec3::new(0.124, 0.198, 0.070);
+
+const CUTS: [Cut; 3] = [
+    Cut {
+        middle: Vec3::new(0., 1.262, -0.212),
+        half: SMALL,
+        slim: [0.17, 0.10],
+        on: On::Zip,
+    },
+    Cut {
+        middle: Vec3::new(0., 1.262, -0.216),
+        half: Vec3::new(0.130, 0.208, 0.076),
+        slim: [0.12, 0.04],
+        on: On::Airbag,
+    },
+    Cut {
+        middle: Vec3::new(0., 1.285, -0.226),
+        half: Vec3::new(0.137, 0.238, 0.090),
+        slim: [0.05, 0.08],
+        on: On::Lid,
+    },
+];
 
 pub fn worn(w: &Wearer) -> bool {
     w.style(Part::Pack) != NONE
@@ -50,43 +92,105 @@ fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
     vec![
         (
             Slot::Pack,
-            Material::of(choice, Weave::Shell).folds(0.0016).gloss(0.08),
+            Material::of(choice, Weave::Shell)
+                .cloth()
+                .folds(0.0012)
+                .gloss(0.08)
+                .piping(0.0022),
         ),
         (
             Slot::PackTrim,
-            Material::plain(web, Weave::Shell).folds(0.).gloss(0.15),
+            Material::plain(web, Weave::Shell)
+                .cloth()
+                .folds(0.)
+                .gloss(0.15),
         ),
     ]
 }
 
-const MIDDLE: Vec3 = Vec3::new(0., 1.262, -0.222);
+impl Cut {
+    fn of(w: &Wearer) -> &'static Self {
+        &CUTS[usize::from(w.style(Part::Pack)).clamp(1, CUTS.len()) - 1]
+    }
 
-fn sack(p: Vec3) -> f32 {
-    let q = p - MIDDLE;
-    // Things settle at the bottom, and the top leans in.
-    let full = 1. + 0.10 * step(0.12, -0.16, q.y);
-    let lean = 0.016 * step(0.02, 0.2, q.y);
-    let r = Vec3::new(q.x / full, q.y, (q.z - lean) / full);
-    let mut d = block(r, Vec3::new(0.126, 0.200, 0.080), 0.045);
-    let pocket = block(
-        r - Vec3::new(0., -0.060, -0.062),
-        Vec3::new(0.096, 0.118, 0.030),
-        0.026,
-    );
-    d = blend(d, pocket, 0.012);
-    // The lid laps over.
-    let lid = block(
-        r - Vec3::new(0., 0.160, -0.006),
-        Vec3::new(0.121, 0.052, 0.072),
-        0.036,
-    );
-    d = blend(d, lid, 0.008);
-    // Straps at the sides squeeze it, and the cloth sags between them.
-    let squeeze = bump((q.y - 0.055) / 0.03) + bump((q.y + 0.110) / 0.03);
-    d += 0.0050 * squeeze * step(0.085, 0.115, q.x.abs());
-    let a = q.x * 9. + q.y * 4.;
-    d - 0.0050 * (noise(Vec2::new(a + 3., q.y * 17. + q.z * 8.)) - 0.5)
-        - 0.0040 * (noise(Vec2::new(q.y * 34. - q.x * 14., q.x * 11. + 7.)) - 0.5)
+    fn away(&self, p: Vec3) -> f32 {
+        let (q, half) = (p - self.middle, self.half);
+        let up = q.y / half.y;
+        // Things settle at the bottom, and the top leans in.
+        let wide = 1. - self.slim[0] * step(0.1, -1., up) - self.slim[1] * step(0.1, 1., up);
+        let deep = 1. - 0.30 * step(0.1, 1., up) - 0.12 * step(-0.5, -1., up);
+        // It lies flat against the back.
+        let back = q.z - half.z;
+        let r = Vec3::new(q.x / wide, q.y, back / deep + half.z);
+        // Rounder toward the outside.
+        let bow = 0.016 * bump(r.x / (half.x * 1.25)) * step(half.z, -half.z, q.z);
+        let r = r + Vec3::Z * bow;
+        let mut d = block(r, half - Vec3::Z * 0.004, 0.050) * 0.94;
+        if self.on == On::Lid {
+            // The lid laps over, and a pocket bulges below it.
+            let lid = r - Vec3::new(0., half.y - 0.045, -0.006);
+            let lid = block(lid, Vec3::new(half.x + 0.004, 0.056, half.z + 0.010), 0.040);
+            d = blend(d, lid * 0.94, 0.007);
+            let pocket = r - Vec3::new(0., -0.075, -half.z + 0.012);
+            d = blend(
+                d,
+                block(pocket, Vec3::new(0.098, 0.112, 0.030), 0.028),
+                0.014,
+            );
+        }
+        // Straps at the sides squeeze it, and the cloth sags between them.
+        let side = step(0.62, 0.92, r.x.abs() / half.x);
+        for y in self.straps() {
+            d += 0.0055 * bump((q.y - y) / 0.032) * side;
+        }
+        let a = q.x * 9. + q.y * 4.;
+        d - 0.0070 * (noise(Vec2::new(a + 3., q.y * 15. + q.z * 8.)) - 0.5)
+            - 0.0030 * (noise(Vec2::new(q.y * 34. - q.x * 14., q.x * 11. + 7.)) - 0.5)
+    }
+
+    /// Heights of the straps at its sides over its middle.
+    fn straps(&self) -> [f32; 2] {
+        [0.28 * self.half.y, -0.34 * self.half.y]
+    }
+
+    /// Colours and seams of a place on it.
+    fn corner(&self, c: &mut Corner, q: Vec3) {
+        let half = self.half;
+        let flat = |mid: f32, x: f32, y: f32, round: f32| {
+            block(Vec3::new(q.x, q.y - mid, 0.), Vec3::new(x, y, 1.), round)
+        };
+        // Tough cloth at the foot, higher in the middle.
+        let foot = -0.60 * half.y - 0.10 * q.x.abs() - q.y;
+        c.trim = 0.2;
+        match self.on {
+            On::Zip | On::Airbag => {
+                // An arch, open below, on the outside only.
+                let arch = flat(-0.10, half.x - 0.034, half.y + 0.055, 0.075);
+                let shown = q.z < 0. && foot < 0.;
+                c.trim = if shown { arch } else { 0.2 };
+                c.second = foot;
+                c.seam = foot;
+                if self.on == On::Airbag {
+                    // The flap goes over the top and down the sides.
+                    let flap = q.y - 0.60 * half.y + 0.25 * q.x.abs();
+                    c.second = foot.max(flap);
+                    c.seam = seams(&[foot, flap]);
+                    c.trim = if flap < 0. { c.trim } else { 0.2 };
+                }
+            }
+            On::Lid => {
+                let lid = q.y - (half.y - 0.098);
+                let pocket = -flat(-0.075, 0.092, 0.106, 0.026);
+                c.second = foot.max(lid);
+                let pocket = if q.z < -0.03 && foot < 0. {
+                    pocket
+                } else {
+                    -0.2
+                };
+                c.seam = seams(&[foot, lid, pocket]);
+            }
+        }
+    }
 }
 
 /// The belt keeps the foot of the pack on the small of the back and the straps
@@ -100,46 +204,38 @@ fn make(w: &Wearer) -> Piece {
     if !worn(w) {
         return Piece::default();
     }
-    let (form, coat) = (w.form, w.coat());
+    let (form, coat, cut) = (w.form, w.coat(), Cut::of(w));
+    let large = cut.half.y / SMALL.y;
     let (gap, target) = match w.detail {
-        Detail::Close => (0.0150, 900),
-        Detail::Near => (0.019, 560),
-        Detail::Middle => (0.028, 360),
-        Detail::Far => (0.05, 110),
+        Detail::Close => (0.0150, 1100),
+        Detail::Near => (0.019, 620),
+        Detail::Middle => (0.028, 380),
+        Detail::Far => (0.05, 120),
     };
-    let x = lines(-0.17, 0.17, |_| gap);
-    let y = lines(1.02, 1.50, |_| gap);
-    let z = lines(-0.36, -0.13, |_| gap);
+    let sack = |p: Vec3| cut.away(p);
+    let (low, high) = (cut.middle - cut.half, cut.middle + cut.half);
+    let x = lines(low.x - 0.05, high.x + 0.05, |_| gap);
+    let y = lines(low.y - 0.05, high.y + 0.05, |_| gap);
+    let z = lines(low.z - 0.05, -0.13, |_| gap);
     let mut skin = Skin::net([&x, &y, &z], &sack);
     // The back of it rests against the coat.
     let hidden = |p: Vec3| p.z + 0.146;
     skin.cut(&sack, &hidden);
-    skin.thin(target, |_| 1.);
+    skin.thin((target as f32 * large) as usize, |_| 1.);
     skin.rest(&sack);
+    skin.soften(&sack, gap * 0.4);
     let mut out = Piece::from_skin(
         &skin,
         |_| 0,
         &[10.],
         |p, n, _| {
-            let q = p - MIDDLE;
+            let q = p - cut.middle;
             let mut c = Corner::new(p, n, Slot::Pack, carried(form, p));
             let h = 0.025;
             let own = (sack(p + n * h).min(coat.away(p + n * h) + 0.004) / h).clamp(0., 1.);
             c.open = (0.3 + 0.7 * own) * form.open(p, n).max(0.5);
             c.cloth = Vec2::new(q.x - q.z * q.x.signum(), p.y);
-            let pocket = block(
-                Vec3::new(q.x, q.y + 0.060, 0.),
-                Vec3::new(0.088, 0.110, 0.1),
-                0.02,
-            );
-            let back = q.z < -0.055;
-            c.seam = if q.y > 0.07 { q.y - 0.112 } else { -pocket };
-            c.second = if back && q.y < 0.10 {
-                -pocket - 0.004
-            } else {
-                q.y - 0.112
-            };
-            c.trim = -0.2;
+            cut.corner(&mut c, q);
             c.loose = 0.25;
             c.snow = 0.9;
             c
@@ -148,12 +244,8 @@ fn make(w: &Wearer) -> Piece {
     let away = |p: Vec3| coat.away(p);
     let near = w.detail.small();
     let lying = |p: Vec3, n: Vec3, slot: Slot| {
-        let hold = if p.y < 1.13 {
-            form.skirt_hold(p)
-        } else {
-            form.trunk_hold(p)
-        };
-        let mut c = Corner::new(p, n, slot, hold);
+        let mut c = Corner::new(p, n, slot, coat::hold(form, p));
+        c.trim = 0.2;
         c.open = form.open(p, n).max(0.4);
         c.snow = 0.7;
         c
@@ -164,13 +256,18 @@ fn make(w: &Wearer) -> Piece {
         out.band(
             &away,
             &line,
-            |t| 0.0215 + 0.0065 * bump((t - 0.55) / 0.5),
+            |t| {
+                // It ends in a round tongue.
+                let end = 0.62 + 0.38 * step(0., 0.09, t);
+                (0.0215 + 0.0065 * bump((t - 0.55) / 0.5)) * end
+            },
             if near { 0.0140 } else { 0.022 },
             false,
             |p, n, at| {
                 let mut c = lying(p, n, Slot::Pack);
                 c.cloth = at;
-                c.second = -0.2;
+                // Bound along both edges.
+                c.seam = 0.0165 - at.x.abs();
                 c.loose = 0.05;
                 c
             },
@@ -198,10 +295,11 @@ fn make(w: &Wearer) -> Piece {
             |p, n, _| lying(p, n, Slot::PackTrim),
         );
         // Straps that squeeze the sides of the sack.
-        for y in [0.055, -0.110] {
+        for y in cut.straps() {
             let line: Vec<Vec3> = (0..8)
                 .map(|i| {
-                    MIDDLE + Vec3::new(s * 0.135, y - 0.004 * i as f32, 0.066 - 0.0165 * i as f32)
+                    let back = mix(0.85, -0.75, i as f32 / 7.) * cut.half.z;
+                    cut.middle + Vec3::new(s * (cut.half.x + 0.01), y - 0.004 * i as f32, back)
                 })
                 .collect();
             out.band(
@@ -246,7 +344,7 @@ fn make(w: &Wearer) -> Piece {
         },
     );
     if near {
-        let (p, n) = super::net::settle(&away, Vec3::new(0.002, BELT, 0.12), 0.06);
+        let (p, n) = settle(&away, Vec3::new(0.002, BELT, 0.12), 0.06);
         let turn = Quat::from_rotation_arc(Vec3::Z, n);
         out.brick(
             p + n * 0.008,
@@ -271,7 +369,7 @@ fn make(w: &Wearer) -> Piece {
             false,
             |p, n, _| lying(p, n, Slot::PackTrim),
         );
-        let (p, n) = super::net::settle(&away, Vec3::new(0., web[4].y, 0.12), 0.06);
+        let (p, n) = settle(&away, Vec3::new(0., web[4].y, 0.12), 0.06);
         out.brick(
             p + n * 0.008,
             Quat::from_rotation_arc(Vec3::Z, n),
@@ -284,7 +382,12 @@ fn make(w: &Wearer) -> Piece {
             .map(|i| {
                 let a = i as f32 / 8. * std::f32::consts::PI;
                 (
-                    MIDDLE + Vec3::new(-a.cos() * 0.028, 0.195 + 0.024 * a.sin(), 0.040),
+                    cut.middle
+                        + Vec3::new(
+                            -a.cos() * 0.028,
+                            cut.half.y - 0.006 + 0.024 * a.sin(),
+                            0.040,
+                        ),
                     0.0042,
                 )
             })
@@ -294,6 +397,103 @@ fn make(w: &Wearer) -> Piece {
             c.hold = carried(form, p);
             c
         });
+        match cut.on {
+            On::Zip => {}
+            On::Airbag => {
+                // The handle, in the third colour, where the right hand finds it.
+                let (p, n) = (coat.straps[0][6], Vec3::Z);
+                let (p, n) = settle(&away, p + n * 0.02, 0.06);
+                let turn = Quat::from_rotation_arc(Vec3::Z, n);
+                let bright = |p: Vec3, n: Vec3| {
+                    let mut c = lying(p, n, Slot::Pack);
+                    c.trim = 0.;
+                    c
+                };
+                out.brick(
+                    p + n * 0.021,
+                    turn,
+                    Vec3::new(0.0125, 0.034, 0.0075),
+                    0.004,
+                    bright,
+                );
+            }
+            On::Lid => load(form, cut, &mut out),
+        }
     }
     out.sized(form)
+}
+
+/// What a mountaineer has outside: straps over the lid, a rope under it and an axe.
+fn load(form: &Form, cut: &Cut, out: &mut Piece) {
+    let sack = |p: Vec3| cut.away(p);
+    let (mid, half) = (cut.middle, cut.half);
+    let trim = |p: Vec3, n: Vec3, slot: Slot| {
+        let mut c = Corner::new(p, n, slot, carried(form, p));
+        c.open = form.open(p, n).max(0.5);
+        c.trim = 0.2;
+        c
+    };
+    for s in SIDES {
+        let strap: Vec<Vec3> = (0..9)
+            .map(|i| {
+                mid + Vec3::new(
+                    0.062 * s,
+                    mix(half.y - 0.01, 0.02, i as f32 / 8.),
+                    -half.z - 0.02,
+                )
+            })
+            .collect();
+        out.band(
+            &sack,
+            &strap,
+            |_| 0.0080,
+            0.0030,
+            false,
+            |p, n, _| trim(p, n, Slot::PackTrim),
+        );
+    }
+    // A place on the sack, `out` over it.
+    let on = |x: f32, y: f32, out: f32| {
+        let (p, n) = settle(&sack, mid + Vec3::new(x, y, -half.z - 0.01), 0.08);
+        p + n * out
+    };
+    // The rope lies across it in three turns under the lid, and sags a little.
+    for k in 0..3 {
+        let k = k as f32;
+        let rope: Vec<(Vec3, f32)> = (0..13)
+            .map(|i| {
+                let a = mix(-1., 1., i as f32 / 12.);
+                let sag = 0.012 * (1. - a * a) + 0.003 * (a * 9. + k * 2.).sin();
+                let (x, z) = (a * 1.75).sin_cos();
+                let side = Vec3::new(x * half.x, half.y - 0.112 - 0.0115 * k - sag, -z * half.z);
+                let (p, n) = settle(&sack, mid + side * Vec3::new(1.06, 1., 1.06), 0.08);
+                (p + n * 0.003, 0.0062)
+            })
+            .collect();
+        out.cord(&rope, 6, |p, n, at| {
+            let mut c = trim(p, n, Slot::Pack);
+            c.trim = 0.;
+            c.cloth = at;
+            c
+        });
+    }
+    // The axe: its head at the foot of the pack, the shaft up along one side.
+    let foot = -half.y * 0.78;
+    let ends = [on(-0.078, foot, 0.011), on(-0.086, half.y * 0.60, 0.012)];
+    let middle = on(-0.082, -0.05, 0.010);
+    let shaft = [ends[0], middle, ends[1]].map(|p| (p, 0.0072));
+    let metal = |p: Vec3, n: Vec3| {
+        let mut c = trim(p, n, Slot::Buckle);
+        c.snow = 0.4;
+        c
+    };
+    out.cord(&shaft, 7, |p, n, _| metal(p, n));
+    let head = [
+        (on(-0.128, foot + 0.034, 0.006), 0.0025),
+        (on(-0.108, foot + 0.004, 0.010), 0.0060),
+        (on(-0.078, foot - 0.006, 0.013), 0.0080),
+        (on(-0.048, foot - 0.003, 0.012), 0.0085),
+        (on(-0.022, foot + 0.005, 0.011), 0.0100),
+    ];
+    out.cord(&head, 6, |p, n, _| metal(p, n));
 }

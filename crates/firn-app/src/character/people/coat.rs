@@ -191,7 +191,7 @@ const VEST: Cut = Cut {
     hips: [0.212, 0.138, 0.178],
     cord: [0.012, 0.024],
     folds: 0.4,
-    quilt: Some([0.086, 0.016]),
+    quilt: Some([0.104, 0.019]),
     hood: false,
     collar: 1.622,
     zip: 0.93,
@@ -431,7 +431,16 @@ impl Coat {
     }
 
     fn arms(&self, p: Vec3) -> f32 {
-        self.sleeve[usize::from(p.x < 0.)].away(p)
+        let side = usize::from(p.x < 0.);
+        let d = self.sleeve[side].away(p);
+        if !self.cut.vest {
+            return d;
+        }
+        // The shoulder of what is worn under it fills the armhole.
+        let [_, joint] = self.yoke[side];
+        let round = joint + Vec3::new(0.030 * SIDES[side], 0., 0.);
+        let inner = joint - Vec3::new(0.050 * SIDES[side], 0.030, 0.);
+        blend(d, limb(p, inner, round, 0.068, 0.056), 0.03)
     }
 
     /// The outer cloth, with or without its sleeves.
@@ -536,7 +545,7 @@ impl Coat {
             };
             let beyond = |p: Vec3| match parts {
                 Parts::Body => self.beyond(p, open).max(self.armhole(form, p) - VEST_ARM),
-                Parts::Arms => self.cuffed(p).max(-self.armhole(form, p) - 0.030),
+                Parts::Arms => self.cuffed(p).max(-self.armhole(form, p) - 0.065),
                 Parts::Both => self.beyond(p, open).max(self.cuffed(p)),
             };
             let x = lines(-wide, wide, |_| gap);
@@ -565,7 +574,7 @@ impl Coat {
                 (End::Neck, [0.007, 0.090]),
                 (End::Hem, [0.007, 0.120]),
                 (End::Cuff, [0.007, 0.045]),
-                (End::Arm, [0.012, 0.030]),
+                (End::Arm, [0.012, 0.045]),
             ] {
                 let edge = |p: Vec3| if End::at(p) == end { beyond(p) } else { -0.02 };
                 out.rim(&skin, &edge, [thick, deep], |p, n, lining| {
@@ -673,13 +682,17 @@ impl Coat {
                 let hem = p.y - cut.hem(p) - cut.cord[1];
                 let neck = if p.x.abs() < 0.105 { COLLAR - p.y } else { 0.2 };
                 let own = match cut.quilt {
-                    Some([high, _]) => quilted(yoke(p) - p.y, high),
+                    // The band has none.
+                    Some([high, _]) => quilted(yoke(p) - (p.y - hem.min(0.)), high),
                     // A line in the third colour runs beside the edge of a panel.
                     None if cut.yoke => yoke(p) - p.y,
                     None => second,
                 };
                 c.seam = seams(&[hem, neck, own]);
                 c.loose = 0.35 + 0.65 * step(1.02, 0.90, p.y);
+                if cut.quilt.is_some() {
+                    c.loose *= 0.4;
+                }
             }
             3 => {
                 c.loose = 0.15;
@@ -702,7 +715,7 @@ impl Coat {
                 let cuff = tube.length - 0.052 - at.along;
                 let own = cut.quilt.map_or(0.2, |[high, _]| quilted(at.along, high));
                 c.seam = seams(&[armhole, cuff, own]);
-                c.loose = 0.55;
+                c.loose = if cut.quilt.is_some() { 0.2 } else { 0.55 };
             }
         }
         c
@@ -965,7 +978,7 @@ const HOOD_TUBE: f32 = 0.056;
 const COLLAR_TUBE: f32 = 0.036;
 
 /// How far the edge of a vest reaches past the seam of a sleeve.
-const VEST_ARM: f32 = 0.010;
+const VEST_ARM: f32 = 0.014;
 
 /// What of a coat is sewn in one.
 #[derive(Clone, Copy, PartialEq)]
