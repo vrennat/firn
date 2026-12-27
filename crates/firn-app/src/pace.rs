@@ -473,6 +473,22 @@ fn next(than: f32) -> Option<f32> {
 }
 
 impl Budget {
+    /// Until the first three GPU readings arrive, give a high refresh
+    /// screen about as many pixels per second as 1080p at 120 Hz. Reuse
+    /// the measured size for every later mountain.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn first_picture(goal: Goal, [w, h]: [u32; 2], c: &mut RenderSettings) {
+        if !c.dynamic || goal.period() >= 1. / 60. {
+            return;
+        }
+        let pixels = f64::from(w) * f64::from(h);
+        let budget = 1920. * 1080. * 120. * goal.period();
+        let fits = |&s: &f32| pixels * f64::from(s).powi(2) <= budget;
+        c.scale = c
+            .scale
+            .min(SIZES.into_iter().find(fits).unwrap_or(SMALLEST));
+    }
+
     /// Takes the last frame, a new measurement of what the chip worked on one, if there
     /// is any, and the time there is for a frame, s.
     pub fn adapt(
@@ -972,6 +988,29 @@ mod tests {
                 size: self.c.scale,
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_first_picture_does_not_fill_the_queue_while_waiting_for_the_clock() {
+        let mut cold = Machine::new(120., false, FrameRate::Display);
+        let mut warm = Machine::new(120., false, FrameRate::Display);
+        let screen = [3024, 1964];
+        Budget::first_picture(warm.goal, screen, &mut warm.c);
+        let before = cold.play(0.5, 11.5);
+        let after = warm.play(0.5, 11.5);
+        println!("first half second {before:?} -> {after:?}");
+        assert!(after.rate > before.rate && after.rate > 110.);
+        let mut fixed = RenderSettings {
+            dynamic: false,
+            scale: 1.,
+            ..Default::default()
+        };
+        Budget::first_picture(warm.goal, screen, &mut fixed);
+        assert_eq!(fixed.scale, 1.);
+        fixed.dynamic = true;
+        Budget::first_picture(warm.goal, [1920, 1080], &mut fixed);
+        assert_eq!(fixed.scale, 1.);
     }
 
     /// The usual 12.4 ms of the player's logs on a 120 Hz screen. The first pacing stood at

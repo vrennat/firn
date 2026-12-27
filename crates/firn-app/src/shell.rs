@@ -559,6 +559,13 @@ impl Game {
         if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.session.preparing {
+                if self.work[1] == 0. {
+                    Budget::first_picture(
+                        self.goal(),
+                        [self.cfg.width, self.cfg.height],
+                        &mut self.renderer.cfg,
+                    );
+                }
                 self.renderer.prepare_place(
                     &self.gpu,
                     &mut self.session.ride,

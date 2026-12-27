@@ -517,3 +517,26 @@ fn test_hill_info() -> DropInfo {
         profile: None,
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn one_loading_picture_has_the_new_hill_before_skiing() {
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut loader = WorldLoader::new();
+    loader.spawn_for_test(|| World::build(&loader::tests::dummy("Dummy", "new hill")));
+    game.loader = Some(loader);
+    let next = PostLoadTarget::DropIn;
+    game.set_screen(Screen::Loading { next });
+    let start = std::time::Instant::now();
+    while !game.preparing {
+        game.step_loading(next);
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::yield_now();
+    }
+    assert_eq!(game.screen, Screen::Loading { next });
+    assert_eq!(game.ride.place(), "dummy");
+    game.step_loading(next);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert!(!game.preparing && game.loader.is_none());
+    assert_eq!(game.last_snapshot.tick, 0);
+}
