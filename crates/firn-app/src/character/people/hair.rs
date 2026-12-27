@@ -1222,10 +1222,10 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         let below = step(20., -75., p.y);
         let held = Hold::of(&[(Bone::Neck, 1. - below), (Bone::Spine3, below)]);
         if short {
-            HEAD.mix(held, step(45., -30., p.y))
-        } else {
-            hang(p)
+            return HEAD.mix(held, step(45., -30., p.y));
         }
+        // What is wide of the middle would swing up like a door.
+        HEAD.mix(hang(p), 1. - 0.5 * step(45., 105., p.x.abs()))
     };
     // `u` from the right ear around the back to the left one, `v` from the head to the ends.
     let sheet = |u: f32, v: f32, lift: f32| {
