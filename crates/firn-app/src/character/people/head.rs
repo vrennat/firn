@@ -401,7 +401,14 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
             let low = q.y + 20. + 40. * step(0., 60., z);
             let lips = -c.second * 1000. - 0.6;
             // Free of the middle of the upper lip and of the corners of the mouth.
-            let inside = (cheek - q.y).min(low).min(z + 7.).min(lips * 1.2);
+            // As far as it is from the edge, which is steep before the ears.
+            let steep = |a: f32, b: f32, by: f32| {
+                let t = ((x - a) / (b - a)).clamp(0., 1.);
+                6. * t * (1. - t) / (b - a) * by
+            };
+            let slope = steep(46., 71., 76.) - steep(20., 42., 20.);
+            let cheek = (cheek - q.y) / (1. + slope * slope).sqrt();
+            let inside = cheek.min(low).min(z + 7.).min(lips * 1.2);
             let clump = noise(Vec2::new(q.x * 0.13 + 9., q.y * 0.045 + 5.))
                 + 0.5 * noise(Vec2::new(q.x * 0.29 + 3., q.y * 0.08 + 1.));
             let long = mix(5.5, 12.5, step(6., -30., q.y) * step(40., 90., z));
@@ -410,9 +417,11 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
             let clump = clump + 0.22 * lock * step(10., -14., q.y);
             // The moustache is narrow and as full.
             let lip = step(4., 12., q.y) * step(40., 32., x);
-            let full = mix(step(-1., 13., inside), step(-1., 3.5, inside), lip);
-            // Its edge goes into the skin.
-            let far = long * full * (0.62 + 0.5 * clump) - 2.5 * step(0.5, -3., inside);
+            let full = mix(step(0.5, 12., inside), step(-1., 3.5, inside), lip);
+            let by_lip = step(24., 15., Vec2::new(x * 0.7, q.y - 9.).length());
+            // Its edge is in the skin to where its hairs begin.
+            let far =
+                long * full * (0.62 + 0.5 * clump) - 2.5 * step(mix(3., 0.5, by_lip), -2.5, inside);
             c.p += (c.n * far + Vec3::NEG_Y * 0.35 * far.max(0.)) * 0.001;
             c.slot = Slot::Face;
             // The strands run down and to the chin.
@@ -462,7 +471,7 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
     // The skin gives way under it, more under a coarse one.
     let deep = if detail.small() { 0.004 } else { 0.010 };
     for (c, inside) in skin.corners.iter_mut().zip(inside) {
-        c.p -= c.n * deep * step(5., 12., inside);
+        c.p -= c.n * deep * step(4., 9., inside);
     }
     out
 }

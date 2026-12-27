@@ -875,12 +875,7 @@ fn combed(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 )
             };
             let half = half.map(|h| h * (1. + 0.4 * own(4)));
-            lock(
-                stops,
-                half,
-                [-3.5, if braids { 5. } else { 5. } + 2.5 * own(3), 2.],
-                seed,
-            );
+            lock(stops, half, [-3.5, 5. + 2.5 * own(3), 2.], seed);
         }
         // Up from the neck.
         for k in 0..if braids || hat { 0 } else { 3 } {
