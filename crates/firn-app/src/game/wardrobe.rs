@@ -290,6 +290,8 @@ impl From<Outfits> for Vec<String> {
 pub struct Wardrobe {
     pub tab: Tab,
     pub worn: Option<Look>,
+    /// The chosen look cannot be made, so that one stays on.
+    pub gave_up: bool,
     ordered: f64,
     pub row: usize,
     /// The arrows move through the colours of the row and not between rows.
@@ -351,6 +353,7 @@ impl Wardrobe {
         Self {
             tab: Tab::default(),
             worn: None,
+            gave_up: false,
             ordered: 0.,
             row: 0,
             in_palette: false,
@@ -375,7 +378,7 @@ impl Wardrobe {
     }
 
     pub fn waiting(&self) -> bool {
-        self.clock - self.ordered > 0.5 && self.worn != self.ordered_look
+        self.clock - self.ordered > 0.5 && self.worn != self.ordered_look && !self.gave_up
     }
 
     /// Turns the skier by hand.

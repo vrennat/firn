@@ -8,11 +8,13 @@ use crate::light::{Light, layout, stages, uniform};
 use crate::mesh::{MAX_BONES, SkinMesh, SkinPose, SkinVertex};
 use crate::post::HDR;
 use crate::render::{Gpu, bind, buffer, pipeline_culled, shader};
+use crate::shell::now;
 use firn_sim::ski::SkiPreset;
 use glam::{DVec3, Mat4, Quat, Vec3, Vec4};
-use wgpu::util::DeviceExt;
+use orders::Orders;
 use wgpu::*;
 
+mod orders;
 #[cfg_attr(target_arch = "wasm32", path = "draw/browser.rs")]
 #[cfg_attr(not(target_arch = "wasm32"), path = "draw/native.rs")]
 mod worker;
@@ -100,19 +102,26 @@ impl Mesh {
         p.draw_indexed(0..self.count, 0, 0..1);
     }
 
-    fn new(d: &Device, mesh: &SkinMesh) -> Self {
-        let upload = |contents, usage| {
-            d.create_buffer_init(&util::BufferInitDescriptor {
+    /// None once the graphics card is gone.
+    fn new(d: &Device, mesh: &SkinMesh) -> Option<Self> {
+        let upload = |contents: &[u8], usage| {
+            let buffer = d.create_buffer(&BufferDescriptor {
                 label: Some("skier"),
-                contents,
+                size: contents.len() as u64,
                 usage,
-            })
+                mapped_at_creation: true,
+            });
+            let mut to = buffer.get_mapped_range_mut(..).ok()?;
+            to.copy_from_slice(contents);
+            drop(to);
+            buffer.unmap();
+            Some(buffer)
         };
-        Self {
-            vertices: upload(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX),
-            indices: upload(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX),
+        Some(Self {
+            vertices: upload(bytemuck::cast_slice(&mesh.vertices), BufferUsages::VERTEX)?,
+            indices: upload(bytemuck::cast_slice(&mesh.indices), BufferUsages::INDEX)?,
             count: mesh.indices.len() as u32,
-        }
+        })
     }
 }
 
@@ -120,6 +129,14 @@ impl Mesh {
 struct Order {
     shape: Shape,
     detail: Detail,
+}
+
+impl Order {
+    /// Made while the picture waits.
+    fn at_once(self, d: &Device, closet: &mut Closet) -> Option<(Self, Mesh)> {
+        let mesh = Sewing::new(self.shape, self.detail).finish(closet);
+        Some((self, Mesh::new(d, &mesh)?))
+    }
 }
 
 /// What the animator can wear before it makes the next pose.
@@ -146,6 +163,10 @@ struct Place {
     /// What the meshes and the table were made for.
     made: Option<(Shape, Look)>,
     ready: Option<(Order, Mesh)>,
+    /// Since when a skier has been here without clothes, s.
+    bare: Option<f64>,
+    /// Whether the outfit that is wanted cannot be made.
+    given_up: bool,
     table: Table,
     meshes: [Option<Mesh>; Detail::ALL.len()],
     data: Buffer,
@@ -168,12 +189,14 @@ pub struct Skiers {
     empty: BindGroup,
     pipes: [RenderPipeline; 3],
     // Stepping onto the block does not call for another outfit.
-    block: Mesh,
+    block: Option<Mesh>,
     places: Vec<Place>,
     /// How many of the places are in use this frame.
     count: usize,
-    worker: worker::Worker,
-    live: bool,
+    /// Who makes the outfits in play. Still pictures wait for theirs.
+    orders: Option<Orders<worker::Worker>>,
+    /// Pieces of what is made here.
+    closet: Closet,
     /// For a picture of all levels: whoever comes after the player's own is a
     /// level simpler than the one before.
     pub parade: bool,
@@ -187,6 +210,8 @@ const SHADOW: f32 = 85.;
 /// degrees. The skier is then about 1300, 330 and 100 pixels high in a window
 /// of 2000.
 const SIMPLER: [f32; 3] = [3.4, 13., 42.];
+/// Who has nothing on for so long gets what a new player has, s.
+const BARE: f64 = 1.;
 
 impl Skiers {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
@@ -231,15 +256,15 @@ impl Skiers {
             block: Mesh::new(d, &people::plinth::make(Detail::Close)),
             places: vec![],
             count: 0,
-            worker: Default::default(),
-            live: false,
+            orders: None,
+            closet: Closet::default(),
             parade: false,
         }
     }
 
     pub(crate) fn fitting(&self, i: usize) -> Fitting {
         match self.places.get(i) {
-            Some(p) if self.live => Fitting {
+            Some(p) if self.orders.is_some() => Fitting {
                 current: p.made,
                 ready: p.ready.as_ref().map(|(order, _)| order.shape),
             },
@@ -253,18 +278,19 @@ impl Skiers {
         first.made.map(|(_, look)| look)
     }
 
+    /// Whether those clothes stay on because the ones that are wanted cannot be made.
+    pub fn gave_up(&self) -> bool {
+        let first = self.places[..self.count].first();
+        first.is_some_and(|place| place.given_up)
+    }
+
     /// Begin fitting the player while the first hill loads.
     pub fn start(&mut self, g: &Gpu, look: &Look, skis: SkiPreset) {
-        self.live = true;
-        #[cfg(not(target_arch = "wasm32"))]
-        self.worker.start(g.device.clone());
-        self.worker.request(
-            g,
-            Some(Order {
-                shape: Shape::new(look, skis),
-                detail: Detail::Near,
-            }),
-        );
+        let mut orders = Orders::new(worker::Worker::new(g));
+        let shape = Shape::new(look, skis);
+        let detail = Detail::Near;
+        orders.ask(Order { shape, detail }, now());
+        self.orders = Some(orders);
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
@@ -288,6 +314,7 @@ impl Skiers {
         let sides = sides.map(|s| s / s.truncate().length().max(1e-6));
         // 1 for a lens of 45 degrees.
         let zoom = rows[1].truncate().length() * (std::f32::consts::PI / 8.).tan();
+        let now = now();
         let mut ordered = false;
         let previous = self.count;
         self.count = 0;
@@ -328,10 +355,17 @@ impl Skiers {
             let same = place.made.is_some_and(|(s, _)| s == shape);
             let mut ready = place.ready.take().filter(|(order, _)| order.shape == shape);
             let fits = same && place.meshes[level].is_some();
+            place.given_up = !same && (self.orders.as_ref()).is_some_and(|o| o.gave_up(shape));
             if !fits && !ordered && ready.is_none() {
                 let order = Order { shape, detail };
-                ready = self.worker.request(g, Some(order)).map(|m| (order, m));
-                ordered = ready.is_none();
+                if let Some(orders) = &mut self.orders {
+                    if !orders.gave_up(shape) {
+                        ready = orders.ask(order, now);
+                        ordered = ready.is_none();
+                    }
+                } else {
+                    ready = order.at_once(&g.device, &mut self.closet);
+                }
             }
             if skier.posed != shape {
                 // The pose still belongs to the old outfit. Keep it moving.
@@ -341,8 +375,7 @@ impl Skiers {
                     if !same {
                         place.clear();
                     }
-                    place.detail = order.detail;
-                    place.meshes[order.detail as usize] = Some(mesh);
+                    place.hang(order, mesh);
                 }
                 if place.meshes[level].is_some() {
                     place.detail = detail;
@@ -350,11 +383,29 @@ impl Skiers {
                 if place.meshes[place.detail as usize].is_some()
                     && place.made != Some((shape, skier.look))
                 {
-                    place.table = people::table(&skier.look, skier.skis);
-                    place.made = Some((shape, skier.look));
+                    place.dye(shape, skier.look);
                 }
             }
-            debug_assert!(place.made.is_none_or(|(s, _)| s == skier.posed));
+            if place.made.is_some() {
+                place.bare = None;
+            } else if self.orders.is_some() && now - *place.bare.get_or_insert(now) > BARE {
+                // A skier is always there. The one for a new player is known to be good.
+                place.bare = Some(now);
+                let look = Look::default();
+                let shape = Shape::new(&look, skier.skis);
+                let detail = Detail::Near;
+                let plain = Order { shape, detail }.at_once(&g.device, &mut self.closet);
+                if let Some((order, mesh)) = plain {
+                    place.hang(order, mesh);
+                    place.dye(shape, look);
+                }
+            }
+            // The first pose of that one comes with the next picture.
+            if place.made.is_none_or(|(shape, _)| shape != skier.posed) {
+                place.seen = false;
+                place.casts = 0..0;
+                continue;
+            }
             let cling = skier.pose.snow_cling;
             let mut data = Skier {
                 origin: at.extend(cling),
@@ -380,9 +431,6 @@ impl Skiers {
         }
         for place in self.places.iter_mut().take(previous).skip(self.count) {
             place.clear();
-        }
-        if !ordered {
-            self.worker.request(g, None);
         }
     }
 
@@ -413,8 +461,10 @@ impl Skiers {
             };
             p.set_bind_group(2, &place.group, &[]);
             mesh.draw(p);
-            if place.on_plinth {
-                self.block.draw(p);
+            if place.on_plinth
+                && let Some(block) = &self.block
+            {
+                block.draw(p);
             }
         }
     }
@@ -426,6 +476,8 @@ impl Place {
         Self {
             made: None,
             ready: None,
+            bare: None,
+            given_up: false,
             table: Default::default(),
             meshes: Default::default(),
             group: bind(d, layout, &[data.as_entire_binding()]),
@@ -440,6 +492,18 @@ impl Place {
     fn clear(&mut self) {
         self.made = None;
         self.ready = None;
+        self.bare = None;
+        self.given_up = false;
         self.meshes = Default::default();
+    }
+
+    fn hang(&mut self, order: Order, mesh: Mesh) {
+        self.detail = order.detail;
+        self.meshes[order.detail as usize] = Some(mesh);
+    }
+
+    fn dye(&mut self, shape: Shape, look: Look) {
+        self.table = people::table(&look, shape.skis);
+        self.made = Some((shape, look));
     }
 }

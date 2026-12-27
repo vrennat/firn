@@ -7,7 +7,6 @@
 let moduleReady, latest;
 async function fit(msg) {
   latest = msg.serial;
-  if (!msg.code) return;
   try {
     moduleReady ??= import("./pkg/firn_app.js").then(async app => {
       await app.default();

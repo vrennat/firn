@@ -20,7 +20,6 @@ pub(in crate::character) struct Shape {
 
 impl Shape {
     /// A look of this shape, in any colours.
-    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn look(self) -> Look {
         let mut look = Look {
             body: self.body,
@@ -118,7 +117,6 @@ impl Sewing {
     }
 
     /// Still pictures and tests wait for all the pieces.
-    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub fn finish(mut self, closet: &mut Closet) -> SkinMesh {
         while !self.step(closet) {}
         self.mesh

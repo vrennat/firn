@@ -612,6 +612,7 @@ impl Game {
             );
             if let Some(room) = &mut self.session.wardrobe {
                 room.worn = self.renderer.skiers.worn();
+                room.gave_up = self.renderer.skiers.gave_up();
             }
             let marks = self.session.ride.take_replay_marks();
             if self.session.screen == Screen::Skiing {

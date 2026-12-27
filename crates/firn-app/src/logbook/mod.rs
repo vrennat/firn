@@ -73,6 +73,11 @@ pub fn no_clock(passes: &str) {
     writer::event(&format!("gpu_no_clock passes={passes}"), false);
 }
 
+/// An outfit that the skier cannot have, each once in a session.
+pub fn no_outfit(outfit: &str) {
+    writer::event(&format!("error source=outfit {outfit}"), false);
+}
+
 pub fn attach_wgpu(device: &wgpu::Device) {
     let seen = std::sync::Mutex::new(std::collections::HashSet::new());
     device.on_uncaptured_error(Arc::new(move |e| {
