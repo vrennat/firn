@@ -332,7 +332,7 @@ impl Objects {
         vp: Mat4,
         hill: &dyn Terrain,
         rider: DVec3,
-        under: Option<(firn_sim::terrain::Obstacle, DVec3)>,
+        under: crate::branches::ShoulderContacts,
         skier_vel: DVec3,
         branch_hits: &[(DVec3, f32)],
         canopy: &crate::branches::Canopy,

@@ -40,8 +40,8 @@ pub(super) struct Trunk {
 }
 
 impl Trunk {
-    pub fn nearby(&self) -> Option<Obstacle> {
-        self.tree
+    pub fn nearby(&self) -> [Option<Obstacle>; 2] {
+        [self.tree, self.neighbour]
     }
 
     pub fn prepare(&mut self, s: &Snapshot, hill: &dyn Terrain, skis: SkiPreset, dt: f64) {

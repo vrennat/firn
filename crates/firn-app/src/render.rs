@@ -863,8 +863,8 @@ impl Renderer {
             &*ride.hill,
             self.pose.origin,
             self.animator
-                .nearby_tree()
-                .map(|tree| (tree, self.part(Bone::Spine3))),
+                .nearby_trees()
+                .map(|tree| tree.map(|o| (o, self.part(Bone::Spine3)))),
             s.velocity,
             &branch_hits,
             &ride.canopy,

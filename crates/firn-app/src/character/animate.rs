@@ -245,8 +245,8 @@ impl Animator {
         &self.skeleton
     }
 
-    /// The tree the skier is working free of, through the turn away.
-    pub(crate) fn nearby_tree(&self) -> Option<firn_sim::terrain::Obstacle> {
+    /// The trees the skier is working free of, through the turn away.
+    pub(crate) fn nearby_trees(&self) -> [Option<firn_sim::terrain::Obstacle>; 2] {
         self.trunk.nearby()
     }
 

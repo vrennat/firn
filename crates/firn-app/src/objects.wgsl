@@ -15,9 +15,12 @@ struct Bent {
     // Where a small plant bends and how far, rad.
     lean: vec4f,
 }
-struct Branches {
+struct Lift {
     trunk: vec4f,
     toward: vec4f,
+}
+struct Branches {
+    lifts: array<Lift, 2>,
     bent: array<Bent, 32>,
 }
 @group(2) @binding(7) var<uniform> branches: Branches;
@@ -185,7 +188,12 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
         let hinge = u32(flex);
         flex = f32(hinge & 31u) / 31.;
         // The full load already hangs low in the mesh.
-        let load = branches.trunk;
+        var held = branches.lifts[0];
+        let other = branches.lifts[1];
+        if other.trunk.w > .001 && distance(origin.xz, other.trunk.xz) < .1 {
+            held = other;
+        }
+        let load = held.trunk;
         let lifting = load.w > .001 && distance(origin.xz, load.xz) < .1;
         if atlas.z > 0. || lifting {
             let radial = normalize(vec2f(f32(hinge >> 18u), f32((hinge >> 12u) & 63u)) - 31.5);
@@ -210,7 +218,7 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
             if lifting {
                 // The whole bough pivots at the trunk, snow and all. Only
                 // branches on the skier's side, near the shoulders, yield.
-                let across = dot(dir, branches.toward.xz);
+                let across = dot(dir, held.toward.xz);
                 let level = origin.y + root * origin.w - load.y;
                 let here = smoothstep(.04, .72, across) * smoothstep(-1.48, -.85, level);
                 let lift = 1.05 - .38 * smoothstep(-.35, .65, level);
