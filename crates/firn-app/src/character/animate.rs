@@ -1732,6 +1732,9 @@ impl Animator {
         dt: f64,
     ) {
         let shape = SkiShape::preset(self.skis);
+        // While the mesh of other skis is being made, the bend of those says nothing
+        // about the ones on the feet.
+        let others = self.requested_skis != self.skis;
         // After a hard landing the tips beat faster than frames can show, and flicker.
         let share = 1.0 - (-dt / SKI_BEND_SECS).exp();
         for (drawn, ski) in self.bends.iter_mut().zip(&snapshot.skis) {
@@ -1757,7 +1760,9 @@ impl Animator {
             // profile is already in the mesh. Crash skis are rigid.
             let mut bend = self.bends[side_idx];
             for node in &mut bend {
-                if snapshot.mode == SkierMode::Crashed {
+                if others {
+                    (node.height, node.twist) = (0., 0.);
+                } else if snapshot.mode == SkierMode::Crashed {
                     node.height = 0.;
                 } else {
                     node.height -= shape.base(node.s);

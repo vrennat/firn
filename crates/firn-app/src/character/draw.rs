@@ -507,3 +507,6 @@ impl Place {
         self.made = Some((shape, look));
     }
 }
+
+#[cfg(test)]
+mod tests;
