@@ -746,6 +746,19 @@ fn getting_up_loads_the_snow_under_the_hands_and_then_the_skis() {
                     assert!(rag.attached()[part - 15], "printed a returning ski");
                     underfoot[part - 15] = underfoot[part - 15].max(mark.depth[0]);
                 }
+                if matches!(part, 11 | 13) && rag.rising() >= 0.48 {
+                    let side = (part - 11) / 2;
+                    let boot = sim.snapshot().boots[side];
+                    let knee = rag.bodies()[part].pose.point(DVec3::Y * 0.14);
+                    if !rag.attached()[side] && knee.distance(p) > 0.16 {
+                        let sole = boot.point(DVec3::new(0., -0.10, 0.03));
+                        assert!(
+                            sole.y < hill.height(sole.x, sole.z) + 0.01,
+                            "printed a lifted boot at {} on {snow:?}",
+                            rag.rising()
+                        );
+                    }
+                }
                 hand |= matches!(part, 6 | 9);
                 press(&mut replay, &mark);
                 let packed = sim.tiles.cell(p.x, p.z).packed;
