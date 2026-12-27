@@ -352,6 +352,8 @@ struct Down {
     back: bool,
     /// It began over a curved wall.
     wall: bool,
+    /// They came down an odd number of half turns off the way they faced before.
+    odd: bool,
     /// They came down with a hand still on a ski.
     holds: bool,
 }
@@ -388,6 +390,9 @@ pub struct Tricks {
     /// wall it is the way they will come down, and they begin half a turn from that.
     angle: [f64; 2],
     began: f64,
+    /// How far round they were already when they came off a rail in the middle of a turn,
+    /// rad. That is no part of this flight.
+    lip: f64,
     rate: [f64; 2],
     /// Time left of the throw that gives a turn its momentum, s, and how fast it is to
     /// be, rad/s.
@@ -742,7 +747,9 @@ impl Tricks {
             }
             Some(left)
         } else {
-            ride.or(air.map(|a| a.left)).filter(|_| !touching)
+            // Over a rail a crouch is for the next pop.
+            ride.or(air.map(|a| a.left))
+                .filter(|_| !touching && s.grind.mode != Mode::On)
         };
         let grab = self.hands.step(&t.grab, sticks, hangs, dt);
         // A thumb needs a moment for that too, and the body another one to open.
@@ -777,10 +784,17 @@ impl Tricks {
         };
         // Keep the actual angular momentum at release. The normal flight
         // controller now handles tuck, opening up and catching the landing.
-        if exiting && !self.on {
-            self.begin(s, &air);
+        // Let go there, the stance for the rail brings the skis into line, and
+        // a new push takes over from what that has made of it.
+        let lines_up = self.on && s.grind.lines_up();
+        if exiting && !self.on || lines_up {
+            if !self.on {
+                self.begin(s, &air);
+                self.angle[0] = skew(s, self.way, air.up);
+                self.lip = self.angle[0];
+            }
             let whole = Whole::of(s);
-            self.asked[0] = true;
+            self.asked = [true, false];
             self.kept[0] = -whole.spin.dot(air.up) * air.up.dot(whole.inertia * air.up);
         }
         self.throw = [0.0; 2];
@@ -834,7 +848,7 @@ impl Tricks {
                     && clear
             });
             let room = air.left > t.ahead && (i == 0 || long > t.hop);
-            if free && start && room && !(self.on && self.asked[i]) {
+            if free && start && room && !(self.on && self.asked[i] && !lines_up) {
                 if !self.on {
                     self.begin(s, &air);
                 }
@@ -905,17 +919,17 @@ impl Tricks {
         self.way = (s.velocity() * self.direction())
             .reject_from(air.up)
             .normalize_or(skis);
-        self.began = 0.0;
+        (self.began, self.lip) = (0.0, 0.0);
         if let Some(wall) = air.wall {
-            let skew = atan2(skis.cross(wall.way).dot(air.up), skis.dot(wall.way));
-            self.angle[0] = skew;
-            self.began = PI * skew.signum();
+            self.angle[0] = skew(s, wall.way, air.up);
+            self.began = PI * self.angle[0].signum();
         }
     }
 
     /// Turned to the right and over forward since the lip, rad, as the skier sees it.
     fn turned(&self) -> [f64; 2] {
-        [self.angle[0] - self.began, self.over() * self.angle[1]]
+        let round = self.angle[0] - self.began - self.lip;
+        [round, self.over() * self.angle[1]]
     }
 
     /// Which way is over forward for the skier, on the way they fly.
@@ -926,9 +940,16 @@ impl Tricks {
     /// What the trick is called as far as it has come. Over a wall the half turn that
     /// any skier makes there counts, but is no trick by itself.
     fn named(&self, t: &TrickTuning) -> Trick {
-        let mut trick = named(t, self.turned());
+        let turned = self.turned();
+        let mut trick = named(t, turned);
         if f64::from(trick.spins) * PI == -self.began {
             trick.spins = 0;
+        }
+        if self.lip != 0.0 {
+            // From across a rail they come down in line after a quarter more or less. Only
+            // half turns that they did most of count.
+            let most = (fabs(turned[0]) + PI - t.nothing) / PI;
+            trick.spins = (turned[0].signum() * libm::floor(most)) as i8;
         }
         trick
     }
@@ -1175,10 +1196,11 @@ impl Tricks {
     }
 
     fn touch(&mut self, t: &TrickTuning, grab: Option<Grab>) {
-        let (mut trick, mut way) = (Trick::default(), 0.0);
+        let (mut trick, mut way, mut odd) = (Trick::default(), 0.0, false);
         let wall = self.on && self.began != 0.0;
         if self.on {
             (trick, way) = (self.named(t), self.rate[0].signum());
+            odd = named(t, self.angle).spins % 2 != 0;
             self.settling = 0.15;
         }
         self.on = false;
@@ -1186,6 +1208,7 @@ impl Tricks {
             trick: Trick { grab, ..trick },
             way,
             wall,
+            odd,
             holds: self.hands.folded > 0.5 || self.asked[1] && self.tuck > 0.4,
             ..Down::default()
         });
@@ -1217,7 +1240,7 @@ impl Tricks {
         // skis actually land so an under-rotated spin still catches.
         if down.time <= dt && t.switch && !down.wall {
             let reverse = PI - fabs(skew) < t.slide[3];
-            self.switch = reverse && (self.switch || down.trick.spins % 2 != 0);
+            self.switch = reverse && (self.switch || down.odd);
         }
         let error = if self.switch {
             PI - fabs(skew)
@@ -1341,6 +1364,12 @@ fn lip_within(s: &Skier, terrain: &dyn Terrain, time: f64) -> bool {
     };
     // A bend of the slope opens up slowly, and a lip at once.
     gap(time + 0.12) > 0.35 && gap(time) > 0.03
+}
+
+/// How far the skis are round to the right of a way, about `up`, rad.
+fn skew(s: &Skier, way: DVec3, up: DVec3) -> f64 {
+    let skis = s.feet[0].pose.forward() + s.feet[1].pose.forward();
+    atan2(skis.cross(way).dot(up), skis.dot(way))
 }
 
 /// What a turn this far is called.

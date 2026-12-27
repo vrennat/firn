@@ -298,10 +298,14 @@ impl Grind {
             Mode::Away => {
                 let lift = self.end_pop(s, dt);
                 self.come_down(s, terrain);
+                // The next push of the stick, also for a flip or a grab, is one as in any air.
+                self.turning.caught &= s.tricks.runs_out();
                 if self.mode == Mode::Away && self.turning.carries && s.tricks.runs_out() {
                     self.take_over(s, false);
-                    self.turning
-                        .line_up(&self.tune, s.control.air().map_or(0.0, |a| a.left));
+                    // A pop that the end cut short is still to come.
+                    let time = s.control.air().map_or(0.0, |a| a.left)
+                        + 2.0 / G * self.hop.map_or(0.0, |h| self.short(s, &h));
+                    self.turning.line_up(&self.tune, time);
                 }
                 self.aim(s, rails, input, dt);
                 self.pull += lift;
@@ -791,6 +795,11 @@ impl Grind {
         }
     }
 
+    /// Upward speed that a pop over the end still lacks, m/s.
+    fn short(&self, s: &Skier, hop: &Hop) -> f64 {
+        fmin(hop.up, self.tune.late[1]) - s.velocity().dot(self.frame.up)
+    }
+
     /// A pop that the end of the rail cut short, or that was asked for a moment too
     /// late, still gets its height: only upward, square to the way ahead.
     fn end_pop(&mut self, s: &Skier, dt: f64) -> DVec3 {
@@ -803,16 +812,16 @@ impl Grind {
                 ..Hop::default()
             });
         }
-        let Some(hop) = &mut self.hop else {
+        let Some(mut hop) = self.hop.take() else {
             return DVec3::ZERO;
         };
         hop.time += dt;
         let up = self.frame.up.reject_from(s.velocity().normalize_or_zero());
-        let short = fmin(hop.up, t.late[1]) - s.velocity().dot(self.frame.up);
+        let short = self.short(s, &hop);
         if hop.swap || hop.time > t.pop[1] || self.exit == Exit::Lost || short < 0.1 {
-            self.hop = None;
             return DVec3::ZERO;
         }
+        self.hop = Some(hop);
         up * clamp(short / 0.03, 0.0, 40.0)
     }
 

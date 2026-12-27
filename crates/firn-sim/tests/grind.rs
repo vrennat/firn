@@ -559,3 +559,77 @@ fn loading_the_legs_longer_gives_more_air_off_a_box() {
     let (tap, full) = (peak(11.6), peak(7.));
     assert!(full > tap + 0.08, "{tap} vs {full}");
 }
+
+/// What a flight off a rail was: turned to the right and over in the air, degrees, the
+/// half turns to the right it got the credit for, and how long it was, s.
+struct Flight {
+    turned: f64,
+    over: f64,
+    named: i8,
+    long: f64,
+}
+
+#[test]
+fn a_spin_off_a_rail_is_let_go_and_taken_up_again_in_the_air() {
+    // Off a long flat box over a steep slope there are 1.3 s for it. Right from `from`
+    // metres on, let go 0.12 s after the end, and 0.18 s later the sticks again.
+    let mut flat = plan(Style::Box, 0.8, 16.0);
+    flat.legs[0].up = 14.0;
+    let hill = Garden::new(18.0, &[(0.0, 14.0, flat)]);
+    let fly = |from: f64, steer: f64, stance: f64| {
+        let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
+        let mut out = Flight {
+            turned: 0.0,
+            over: 0.0,
+            named: 0,
+            long: 0.0,
+        };
+        let (mut down, mut was) = (0.0, DVec3::Z);
+        while down < 1.2 {
+            let g = &sim.skier.grind;
+            let off = out.long;
+            let spin = g.mode == Mode::On && g.s > from || off > 0.0 && off < 0.12;
+            let (steer, stance) = match off {
+                _ if spin => (1.0, 0.0),
+                0.3..0.8 if down == 0.0 => (steer, stance),
+                _ => (0.0, 0.0),
+            };
+            let input = InputFrame::from_axes(steer, stance, 0.0, 0.0, Buttons::default());
+            sim.step(&hill, &input);
+            let snap = sim.snapshot();
+            for event in &snap.events {
+                if let SimEvent::Trick { trick, .. } = event {
+                    out.named = trick.spins;
+                }
+            }
+            let ski = snap.skis[0].pose.forward();
+            let snow = snap.skis.iter().any(|k| k.load > 20.0);
+            if down > 0.0 || off > 0.0 && snow {
+                down += TICK;
+            } else if sim.skier.grind.mode == Mode::Away {
+                out.long += TICK;
+                out.turned -= was.cross(ski).y.atan2(was.dot(ski)).to_degrees();
+                out.over = out.over.max(snap.trick.turned[1].abs().to_degrees());
+            }
+            was = ski;
+        }
+        out
+    };
+    let alone = fly(10.0, 0.0, 0.0);
+    let [on, back] = [1.0, -1.0].map(|steer| fly(10.0, steer, 0.0).turned);
+    assert!(alone.long > 0.9, "{} s in the air", alone.long);
+    let turned = alone.turned;
+    assert!(
+        on > turned + 30.0 && back < turned - 30.0,
+        "{back:.0} {turned:.0} {on:.0}"
+    );
+    let over = fly(10.0, 0.0, -1.0).over;
+    assert!(over > 120.0, "{over} degrees over");
+    // However far round the skis are when they leave it, the name is for what they turn in
+    // the air: two thirds of a half turn make one.
+    for from in [9.0, 11.0] {
+        let run = fly(from, 1.0, 0.0);
+        let half = ((run.turned + 60.0) / 180.0).floor();
+        assert_eq!(f64::from(run.named), half, "{:.0} degrees", run.turned);
+    }
+}
