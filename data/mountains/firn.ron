@@ -91,7 +91,7 @@
     ],
     // Backcountry logs and a lower village jib apron beside the runs.
     rails: [
-        (at: (754, 2650), turn: -4, rail: (name: "Bellwether log", style: Log, width: 0.4, height: 0.36, legs: [(long: 12)])),
+        (at: (770, 2650), turn: -4, rail: (name: "Bellwether log", style: Log, width: 0.4, height: 0.36, legs: [(long: 14)], lip: (over: 0.2))),
         (at: (1704, 2720), turn: 8, rail: (name: "Village wall", style: Wall, width: 0.38, height: 0.48, legs: [(long: 13)])),
         (at: (1742, 2815), turn: 6, rail: (name: "Apron table", style: Table, width: 0.85, height: 0.44, legs: [(long: 9)])),
         (at: (2342, 2660), turn: 9, rail: (name: "Chalk Flute log", style: Log, width: 0.42, height: 0.38, legs: [(long: 13)])),
