@@ -22,6 +22,7 @@ pub mod skeleton;
 pub(crate) mod ski;
 mod slide;
 pub(crate) mod springs;
+mod trunk;
 
 #[cfg(test)]
 mod tests;

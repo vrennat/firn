@@ -211,7 +211,25 @@ pub(super) fn brace(
     let change = (wanted - *swing) * (1. - (-34. * dt).exp());
     *swing += change;
     let turn = DQuat::from_axis_angle(up, wanted * dt - change / 34.);
-    let pole = touch(grip, up, turn * from, length, ground);
+    // At full reach the radius of the basket's path on the snow
+    // collapses to a point. Keep a little angle in the wrist, then
+    // lower the basket into the print as the shoulder comes down.
+    let spare = length - (grip.y - ground(grip.x, grip.z)) * up.y;
+    let pad = 0.09;
+    let lift = if spare < -pad {
+        -spare
+    } else {
+        (pad - spare).max(0.).powi(2) / (4. * pad)
+    };
+    let heading = turn * from;
+    let pole = touch(grip, up, heading, length, &|x, z| {
+        ground(x, z) + lift / up.y.max(0.5)
+    });
+    let pole = if pole.dot(up) < -0.995 {
+        (-up + heading * 0.1).normalize()
+    } else {
+        pole
+    };
     // Brake a basket coming down from overhead. Leave the turn along
     // the slope alone, and follow a rising surface immediately.
     let swung = turn * last;
@@ -314,6 +332,28 @@ fn braced_pole_sweeps_the_slope_when_the_grip_reverses() {
         }
         assert!(dir.x < -0.9);
         dir = touch(grip, up, DVec3::X, length, &ground);
+    }
+}
+
+#[test]
+fn the_basket_keeps_its_heading_as_the_glove_comes_into_reach() {
+    let length = 1.2;
+    let dt = 1. / 60.;
+    let mut rate = 0.;
+    let mut last = DVec3::new(0.1, -1., 0.).normalize();
+    let mut step = DVec3::ZERO;
+    for frame in -3..=8 {
+        let grip = DVec3::Y * (length - f64::from(frame) * 0.045);
+        let dir = brace(grip, last, &mut rate, DVec3::X, length, &|_, _| 0., 0.4, dt);
+        let next = length * (dir - last);
+        let tip = grip + dir * length;
+        assert!(dir.x > 0.05 && dir.z.abs() < 0.001, "{dir:?}");
+        assert!(next.distance(step) < 0.13, "basket snapped at {frame}");
+        if frame >= 3 {
+            assert!(tip.y.abs() < 0.001, "missed the snow at {tip:?}");
+        }
+        last = dir;
+        step = next;
     }
 }
 

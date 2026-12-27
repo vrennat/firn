@@ -4,9 +4,10 @@ use crate::ride::Ride;
 use firn_sim::{
     crash::trial::between,
     input::{Buttons, InputFrame},
-    sim::{Sim, Spawn},
+    sim::{Setup, Sim, Spawn},
+    ski::SkiPreset,
     skier::{ANKLE, Grab},
-    snapshot::{SimEvent, SkierMode},
+    snapshot::{SimEvent, SkierMode, Snapshot},
     terrain::Terrain,
     test_hill::Lane,
 };
@@ -304,24 +305,58 @@ fn dragging_a_pole_in_a_hard_stop_keeps_the_shaft_outside_the_shin() {
     }
 }
 
-/// Closest ski centre to the trunk, and peak hip acceleration
-/// while standing up. Measured on the drawn skeleton.
-fn tree_recovery(speed: f64, across: f64, ahead: f64, radius: f64, hz: i32) -> (f64, f64) {
+#[derive(Debug)]
+struct Recovery {
+    ski: f64,
+    tip_turn: f64,
+    shaft: f64,
+    limbs: f64,
+    hip_accel: f64,
+    released: f64,
+    latched: f64,
+    toe_in: [bool; 2],
+    closed: [Option<f64>; 2],
+}
+
+/// Clearances on the drawn skeleton, from the first move to get up
+/// through the first part of the turn away from the tree.
+fn tree_recovery(speed: f64, across: f64, radius: f64, hz: i32) -> Recovery {
+    recover_on(
+        Lane::Groomed,
+        SkiPreset::AllMountain,
+        60.,
+        speed,
+        across,
+        radius,
+        hz,
+    )
+}
+
+fn single_tree(
+    lane: Lane,
+    ski: SkiPreset,
+    start: f64,
+    speed: f64,
+    across: f64,
+    radius: f64,
+) -> (Ride, DVec3) {
     use crate::ride::Hill;
     use firn_sim::{
         terrain::{Obstacle, ObstacleKind},
         test_hill::TestHill,
     };
 
-    let dt = 1. / f64::from(hz);
     let mut ride = Ride::real_test_hill(
-        Lane::Groomed,
-        Default::default(),
+        lane,
+        Setup {
+            ski,
+            ..Default::default()
+        },
         Default::default(),
         Default::default(),
     );
-    let x = Lane::Groomed.centre();
-    let z = 60. + ahead;
+    let x = lane.centre();
+    let z = start + if speed < 1. { 1.6 } else { speed + 1. };
     let trunk = DVec3::new(x + across, ride.hill.height(x + across, z), z);
     ride.hill = Hill::Fixture(TestHill::with_only(Obstacle {
         kind: ObstacleKind::Tree,
@@ -332,70 +367,165 @@ fn tree_recovery(speed: f64, across: f64, ahead: f64, radius: f64, hz: i32) -> (
     }));
     ride.restart(Some(Spawn {
         x,
-        z: 60.,
+        z: start,
         speed,
         heading: DVec3::Z,
     }));
+    (ride, trunk)
+}
+
+fn get_up(ride: &mut Ride, dt: f64, hit: &mut Option<f64>) -> Snapshot {
+    ride.advance_driven(
+        dt,
+        |ride| {
+            let s = ride.snapshot();
+            let mut input = InputFrame::default();
+            if s.mode == SkierMode::Crashed
+                && (0.6..0.75).contains(&(s.time - *hit.get_or_insert(s.time)))
+            {
+                input.buttons = Buttons::POLE_PUSH;
+            }
+            input
+        },
+        |_| {},
+    )
+}
+
+fn recover_on(
+    lane: Lane,
+    ski: SkiPreset,
+    start: f64,
+    speed: f64,
+    across: f64,
+    radius: f64,
+    hz: i32,
+) -> Recovery {
+    let dt = 1. / f64::from(hz);
+    let (mut ride, trunk) = single_tree(lane, ski, start, speed, across, radius);
     let mut anim = Animator::new(&Default::default());
     let mut hit = None;
-    let mut nearest = f64::INFINITY;
+    let mut result = Recovery {
+        ski: f64::INFINITY,
+        tip_turn: 0.,
+        shaft: f64::INFINITY,
+        limbs: f64::INFINITY,
+        hip_accel: 0.,
+        released: 0.,
+        latched: 0.,
+        toe_in: [false; 2],
+        closed: [None; 2],
+    };
+    let mut bindings = [None; 2];
+    let mut tips = [None; 2];
     let mut previous = None;
     let mut velocity = DVec3::ZERO;
-    let mut peak = 0_f64;
-    let mut back = false;
-    for _ in 0..3 * hz {
-        let s = ride.advance_driven(
-            dt,
-            |ride| {
-                let s = ride.snapshot();
-                let mut input = InputFrame::default();
-                if s.mode == SkierMode::Crashed
-                    && (0.6..0.75).contains(&(s.time - *hit.get_or_insert(s.time)))
-                {
-                    input.buttons = Buttons::POLE_PUSH;
-                }
-                input
-            },
-            |_| {},
-        );
+    let mut back = None;
+    for _ in 0..5 * hz {
+        let s = get_up(&mut ride, dt, &mut hit);
         let pose = anim.on_hill(&s, &*ride.hill, dt);
         if s.events.contains(&SimEvent::BackUp) {
-            back = true;
+            back = Some(s.time);
+        }
+        if back.is_some_and(|time| s.time - time > 0.9) {
             break;
         }
         let skel = anim.skeleton();
-        let hip = skel.world_bone_position(Bone::Pelvis, pose.origin, &pose.bones);
+        let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        let hip = at(Bone::Pelvis);
         if let Some(last) = previous.replace(hip) {
             let next = (hip - last) / dt;
             if s.rise > 0. {
-                peak = peak.max((next - velocity).length() / dt);
+                result.hip_accel = result.hip_accel.max((next - velocity).length() / dt);
             }
             velocity = next;
         }
-        if s.rise > 0. {
-            for side in 0..2 {
-                if !s.skis[side].attached {
-                    continue;
+        let room = |base: DVec3, end: DVec3| {
+            let delta = (base - trunk).with_y(0.);
+            let span = (end - base).with_y(0.);
+            let along = (-delta.dot(span) / span.length_squared().max(1e-9)).clamp(0., 1.);
+            (delta + along * span).length() - radius
+        };
+        for (side, (pole, elbow, hand, knee, foot)) in [
+            (
+                Bone::PoleL,
+                Bone::ForearmL,
+                Bone::HandL,
+                Bone::ShankL,
+                Bone::BootL,
+            ),
+            (
+                Bone::PoleR,
+                Bone::ForearmR,
+                Bone::HandR,
+                Bone::ShankR,
+                Bone::BootR,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ski = |i| at(Bone::ski_bone(side, i));
+            let mid = ski(SKI_BONES / 2);
+            let attached = s.skis[side].attached;
+            if let Some((old, step, on)) = bindings[side] {
+                let next: DVec3 = mid - old;
+                if on != attached {
+                    let jolt = next.distance(step);
+                    if attached {
+                        result.latched = result.latched.max(jolt);
+                        result.closed[side] = Some(s.time);
+                    } else {
+                        result.released = result.released.max(jolt);
+                    }
                 }
-                let at =
-                    |i| skel.world_bone_position(Bone::ski_bone(side, i), pose.origin, &pose.bones);
-                let base = (at(SKI_BONES / 2) - trunk).with_y(0.);
+                bindings[side] = Some((mid, next, attached));
+            } else {
+                bindings[side] = Some((mid, DVec3::ZERO, attached));
+            }
+            if s.rise <= 0. && back.is_none() {
+                continue;
+            }
+            let axis = skel.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
+            result.shaft = result
+                .shaft
+                .min(room(at(pole), at(pole) + axis * skel.pole_len));
+            result.limbs = result
+                .limbs
+                .min(room(at(elbow), at(hand)))
+                .min(room(at(knee), at(foot)));
+            if attached {
+                let tip = ski(SKI_BONES - 1) - mid;
+                if let Some(old) = tips[side].replace(tip) {
+                    result.tip_turn = result.tip_turn.max(tip.angle_between(old));
+                }
+            } else if pose.retrieving[side] == 0. && s.rise > 0. {
+                // The sole is 10 cm below the ankle. Check both lugs in
+                // the binding's frame, even when the ski is on edge.
+                let q = skel.world_bone_rotation(foot, &pose.bones);
+                let frame =
+                    skel.world_bone_rotation(Bone::ski_bone(side, SKI_BONES / 2), &pose.bones);
+                let gap = |z| {
+                    let lug = DVec3::new(0., -0.10, z);
+                    frame.conjugate() * (at(foot) + q * lug - mid) - ANKLE - lug
+                };
+                result.toe_in[side] |= gap(0.195).length() < 0.008 && gap(-0.109).y > 0.04;
+            }
+            if pose.retrieving[side] < 1. {
+                // The outermost bones sit 92% of the way along each half.
                 for end in [0, SKI_BONES - 1] {
-                    let to = (at(end) - trunk).with_y(0.) - base;
-                    let k = (-base.dot(to) / to.length_squared().max(1e-9)).clamp(0., 1. / 0.92);
-                    nearest = nearest.min((base + to * k).length());
+                    result.ski = result.ski.min(room(mid, mid + (ski(end) - mid) / 0.92));
                 }
             }
         }
     }
-    assert!(back && nearest.is_finite());
-    (nearest, peak)
+    assert!(back.is_some() && result.ski.is_finite());
+    result
 }
 
 #[test]
 fn the_hips_settle_as_the_skis_clear_a_glancing_hit() {
     for hz in [30, 60, 120] {
-        let (_, change) = tree_recovery(8., 0.12, 9., 0.34, hz);
+        let change = tree_recovery(8., 0.12, 0.34, hz).hip_accel;
         // Letting go the instant the tips clear the tree throws the
         // hips back at over 75 m/s² during an otherwise quiet rise.
         assert!(change < 55., "{hz} Hz, hips picked up {change} m/s²");
@@ -404,15 +534,149 @@ fn the_hips_settle_as_the_skis_clear_a_glancing_hit() {
 
 #[test]
 fn the_skis_swing_clear_of_the_trunk_when_getting_up() {
-    for (speed, across, ahead) in [(13., 0., 14.), (0.9, 0.15, 1.6)] {
+    for (speed, across, radius) in [
+        (13., 0., 0.22),
+        (0.9, 0.15, 0.22),
+        (13., -0.12, 0.34),
+        (13., 0.12, 0.22),
+        (8., 0.12, 0.22),
+        (0.9, 0., 0.16),
+    ] {
         for hz in [30, 60, 120] {
-            let (nearest, _) = tree_recovery(speed, across, ahead, 0.22, hz);
+            let r = tree_recovery(speed, across, radius, hz);
+            assert!(r.ski > 0.06, "{speed} m/s, {hz} Hz, {r:?}");
+        }
+    }
+}
+
+#[test]
+fn both_poles_and_the_near_sleeve_pass_beside_the_trunk() {
+    for (speed, across, radius) in [(8., 0., 0.34), (0.9, -0.12, 0.16), (0.9, 0.12, 0.16)] {
+        for hz in [30, 60, 120] {
+            let r = tree_recovery(speed, across, radius, hz);
             assert!(
-                nearest > 0.28,
-                "{speed} m/s, {hz} Hz, trunk to ski centre {nearest} m"
+                r.shaft > 0.014 && r.limbs > 0.08,
+                "{speed} m/s, {hz} Hz, {r:?}"
             );
         }
     }
+}
+
+#[test]
+fn a_released_ski_leaves_and_returns_at_the_boot() {
+    for (speed, across) in [(18., 0.12), (13., 0.)] {
+        let r = tree_recovery(speed, across, 0.16, 60);
+        assert!(r.limbs > 0.08, "{r:?}");
+        assert!(r.released > 0. && r.released < 0.18, "{r:?}");
+        assert!(r.latched > 0. && r.latched < 0.025, "{r:?}");
+    }
+}
+
+#[test]
+fn the_toe_finds_the_binding_before_each_heel_steps_down() {
+    for hz in [30, 60, 120] {
+        let both = tree_recovery(13., 0., 0.16, hz);
+        assert_eq!(both.toe_in, [true; 2], "{hz} Hz, {both:?}");
+        let [left, right] = both.closed.map(Option::unwrap);
+        assert!(
+            (0.07..0.2).contains(&(left - right).abs()),
+            "{hz} Hz, {both:?}"
+        );
+        for (offset, lost) in [(-0.24, [false, true]), (0.24, [true, false])] {
+            let single = tree_recovery(8., offset, 0.34, hz);
+            assert_eq!(single.toe_in, lost, "{hz} Hz, {single:?}");
+            assert_eq!(single.closed.map(|time| time.is_some()), lost);
+        }
+    }
+}
+
+#[test]
+fn the_cuff_keeps_turning_after_the_hips_clear_the_tree() {
+    let r = recover_on(Lane::Ice, SkiPreset::Carver, 60., 16., -0.135, 0.375, 60);
+    // A turn of 0.47 radians in a frame swung the tip through 40 cm.
+    assert!(r.tip_turn > 0. && r.tip_turn < 0.26, "{r:?}");
+}
+
+#[test]
+fn a_dropped_ski_can_stay_by_the_trunk_while_the_skier_slides_away() {
+    let r = tree_recovery(18., 0.24, 0.34, 60);
+    assert!(r.released > 0. && r.ski > 0.06, "{r:?}");
+}
+
+#[test]
+fn the_long_ends_clear_the_bark_even_when_the_tree_is_between_the_skis() {
+    for (lane, ski, speed, offset, radius) in [
+        (Lane::Groomed, SkiPreset::Float, 20., 0.05, 0.115),
+        (Lane::Powder, SkiPreset::Powder, 3.5, -0.03, 0.145),
+        (Lane::Ice, SkiPreset::Float, 1.65, 0.315, 0.435),
+    ] {
+        let r = recover_on(lane, ski, 60., speed, offset, radius, 60);
+        assert!(r.ski > 0.06, "{ski:?}, {r:?}");
+    }
+}
+
+#[test]
+fn moving_a_ski_during_the_skip_cannot_steer_the_body() {
+    let (mut ride, trunk) = single_tree(Lane::Groomed, SkiPreset::AllMountain, 60., 13., 0., 0.16);
+    let mut original = Animator::new(&Default::default());
+    let mut changed = original.clone();
+    let mut hit = None;
+    let mut moved = 0;
+    for _ in 0..240 {
+        let mut s = get_up(&mut ride, DT, &mut hit);
+        let a = original.on_hill(&s, &*ride.hill, DT);
+        let hidden = a.retrieving == [1.; 2];
+        if hidden {
+            for ski in &mut s.skis {
+                ski.pose.p = trunk + DVec3::X * 0.05;
+                ski.pose.q = glam::DQuat::IDENTITY;
+            }
+        }
+        let b = changed.on_hill(&s, &*ride.hill, DT);
+        if hidden {
+            assert_ne!(a.bones[Bone::SkiL3.idx()], b.bones[Bone::SkiL3.idx()]);
+            moved += 1;
+        }
+        assert_eq!(a.origin, b.origin);
+        for bone in [
+            Bone::Pelvis,
+            Bone::BootL,
+            Bone::BootR,
+            Bone::PoleL,
+            Bone::PoleR,
+        ] {
+            assert_eq!(
+                a.bones[bone.idx()],
+                b.bones[bone.idx()],
+                "{bone:?}, rise {}",
+                s.rise
+            );
+        }
+        if s.events.contains(&SimEvent::BackUp) {
+            assert!(moved > 8);
+            return;
+        }
+    }
+    panic!("did not get back up");
+}
+
+#[test]
+fn fetching_a_ski_does_not_pull_the_skier_sideways() {
+    let r = recover_on(
+        Lane::Groomed,
+        SkiPreset::Powder,
+        88.,
+        17.3,
+        0.095,
+        0.315,
+        60,
+    );
+    assert!(
+        r.released > 0. && r.latched > 0. && r.latched < 0.02,
+        "{r:?}"
+    );
+    // The hidden ski crossed the trunk, kicking the hips 26 cm in one frame.
+    assert!(r.hip_accel / 60_f64.powi(2) < 0.05, "{r:?}");
 }
 
 #[test]
@@ -483,7 +747,7 @@ fn check_get_up(offset: f64, sliding: bool) {
         for (i, ski) in s.skis.iter().enumerate() {
             if ski.attached || s.rise == 0. {
                 assert_eq!(pose.retrieving[i], 0.);
-            } else if (0.22..0.48).contains(&s.rise) {
+            } else if (0.22..0.4).contains(&s.rise) {
                 assert_eq!(pose.retrieving[i], 1., "visible retrieval at {frame}");
                 fetching += 1;
             }

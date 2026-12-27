@@ -264,14 +264,17 @@ fn getting_up_by_a_tree_leaves_room_for_the_tails_to_swing_past() {
 
     // On ice the tail used to start inside the trunk. At lower speed it
     // could also catch as the skis turned downhill a few tenths later.
-    for (lane, speed, offset, radius) in [
-        (Lane::Ice, 1.65, 0.315, 0.435),
-        (Lane::Ice, 1.65, -0.095, 0.435),
-        (Lane::Groomed, 2., -0.05, 0.115),
+    for (lane, z, ski, speed, offset, radius) in [
+        (Lane::Ice, 60., SkiPreset::Float, 1.65, 0.315, 0.435),
+        (Lane::Ice, 60., SkiPreset::Float, 1.65, -0.095, 0.435),
+        (Lane::Groomed, 60., SkiPreset::Float, 2., -0.05, 0.115),
+        // Standing directly above this trunk on 25° ice led to a
+        // second fall after more than a second of unsteered sideslip.
+        (Lane::Ice, 210., SkiPreset::Carver, 5.674, -0.037, 0.449),
     ] {
         let spawn = Spawn {
             x: lane.centre(),
-            z: 60.,
+            z,
             speed,
             heading: DVec3::Z,
         };
@@ -285,7 +288,7 @@ fn getting_up_by_a_tree_leaves_room_for_the_tails_to_swing_past() {
         };
         let hill = TestHill::with_only(tree);
         let setup = Setup {
-            ski: SkiPreset::Float,
+            ski,
             ..Default::default()
         };
         let mut sim = Sim::new(&hill, spawn, setup);
