@@ -1,12 +1,13 @@
 //! Goggles, before the eyes or pushed up, and sunglasses.
 
 use super::body::{Form, SIDES};
-use super::field::{bump, egg, mix, step};
+use super::field::{bump, egg, limb, mix, step};
 use super::hats::{self, on_head};
 use super::material::{Material, Slot, Weave};
+use super::net::settle;
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer};
-use super::{hair, head};
+use super::{cover, face, hair, head};
 use crate::character::look::{Look, Part};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -108,7 +109,8 @@ impl Make {
     fn glass(&self, u: f32, v: f32, lift: f32) -> (Vec3, Vec3) {
         let (s, c) = (u * self.wide).sin_cos();
         let r = self.round - 0.0075 * v * v;
-        let n = Vec3::new(s, 0.15 * v, c).normalize();
+        // Domed more than it is, so that it shows sky, ridge and snow one over the other.
+        let n = Vec3::new(s, 0.42 * v, c).normalize();
         let ahead = 0.1225 - self.round * 1.03;
         let p = Vec3::new(s * r * 0.965, 1.7285 + self.high * v, ahead + c * r * 1.03);
         (p + n * lift, n)
@@ -137,17 +139,23 @@ fn make(w: &Wearer) -> Piece {
     }
 }
 
-/// What a strap or a frame lies on: the hat, and hair where it goes lower than that.
+/// What a strap or a frame lies on: the hat, a cover over the face, and hair where they
+/// leave it free. It is on them well before their edges, which come through it otherwise.
 fn under(w: &Wearer, p: Vec3) -> f32 {
     let half = Vec3::new(0.0815, 0.120, 0.1045) + Vec3::splat(hair::thick(w) * 0.001);
-    let head = egg(p, Vec3::new(0., 1.735, -0.004), half);
+    let mut d = egg(p, Vec3::new(0., 1.735, -0.004), half);
+    let mut over = |outside: f32, bare: f32| {
+        d = d.min(mix(1., outside, step(0.032, 0.008, bare)));
+    };
+    if !face::free(w) {
+        over(cover::away(w, p), cover::past(w, p));
+    }
     let hat = w.style(Part::Headwear);
     // Goggles go under a hood, but not when they are up.
-    if hat == hats::NONE || (hat == hats::HOOD && w.style(Part::Eyewear) != UP) {
-        return head;
+    if hat != hats::NONE && (hat != hats::HOOD || w.style(Part::Eyewear) == UP) {
+        over(hats::outside(hat, p), hats::bare(hat, p));
     }
-    let covered = step(0.004, -0.004, hats::bare(hat, p));
-    head.min(mix(1., hats::outside(hat, p), covered))
+    d
 }
 
 fn goggles(w: &Wearer, kind: &Make) -> Piece {
@@ -257,8 +265,17 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
             Vec3::new(a.sin() * 0.108, y, -0.012 + a.cos() * 0.135)
         })
         .collect();
+    // It goes straight from the frame to where it meets what is under it.
+    let straps = [1., -1.].map(|side: f32| {
+        let on = around[if side > 0. { 2 } else { count - 3 }.min(count - 1)];
+        (hinge(side), settle(&|p| under(w, p), on, 0.08).0)
+    });
+    let lies = |p: Vec3| {
+        let free = straps.map(|(a, b)| limb(p, a, b, 0.0015, 0.0015));
+        under(w, p).min(free[0]).min(free[1])
+    };
     out.band(
-        &|p| under(w, p),
+        &lies,
         &around,
         // It narrows to the hinges.
         |t| mix(0.0125, 0.0185, step(0., 0.10, t.min(1. - t))),

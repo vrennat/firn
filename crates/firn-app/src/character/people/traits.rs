@@ -19,8 +19,9 @@ pub struct Traits {
     pub bone: f32,
     /// Ridge over the eyes.
     pub ridge: f32,
-    /// Nose: share by which it is wider, longer by, higher bridge by, and tip up by.
-    pub nose: [f32; 4],
+    /// Nose: share by which it is wider, longer by, higher bridge by, tip up by, and share
+    /// by which it stands out less.
+    pub nose: [f32; 5],
     /// Shares by which the lips are fuller and the mouth is wider.
     pub lips: f32,
     pub mouth: f32,
@@ -35,6 +36,8 @@ pub struct Traits {
     pub age: f32,
     /// Freckles, 0 to 1.
     pub freckles: f32,
+    /// Share by which the neck is thinner.
+    pub neck: f32,
 }
 
 const MIDDLE: Traits = Traits {
@@ -45,7 +48,7 @@ const MIDDLE: Traits = Traits {
     cheek: 0.,
     bone: 0.,
     ridge: 0.,
-    nose: [0.; 4],
+    nose: [0.; 5],
     lips: 0.,
     mouth: 0.,
     eyes: [0.; 4],
@@ -53,6 +56,7 @@ const MIDDLE: Traits = Traits {
     brows: [4.4, 0., 0.],
     age: 0.,
     freckles: 0.,
+    neck: 0.,
 };
 
 /// Man and woman of each face.
@@ -61,20 +65,21 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
     [
         MIDDLE,
         Traits {
-            jaw: -0.075,
-            chin: -0.16,
-            chin_at: [-3.0, -1.0],
-            long: -0.03,
-            cheek: 1.2,
-            bone: 0.6,
-            ridge: -3.0,
-            nose: [-0.13, -1.5, -2.5, 1.4],
-            lips: 0.30,
+            jaw: -0.10,
+            chin: -0.17,
+            chin_at: [-4.5, -2.0],
+            long: -0.045,
+            cheek: 1.8,
+            bone: 1.0,
+            ridge: -5.0,
+            nose: [-0.17, -1.8, -3.0, 2.2, 0.20],
+            lips: 0.42,
             mouth: -0.05,
-            eyes: [1.0, 0.7, 0., 0.],
+            eyes: [1.0, 0.9, 0., 0.],
             lashes: 1.,
-            brows: [3.1, 0.6, 0.8],
+            brows: [2.7, 2.0, 1.2],
             freckles: 0.7,
+            neck: 0.15,
             ..MIDDLE
         },
     ],
@@ -87,26 +92,29 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             cheek: 1.4,
             bone: 0.8,
             ridge: 1.0,
-            nose: [0.30, 0.5, -2.0, -0.8],
+            nose: [0.30, 0.5, -2.0, -0.8, 0.04],
             lips: 0.32,
             mouth: 0.07,
-            eyes: [-0.3, -0.2, 0.6, 0.],
-            brows: [5.2, -0.8, -0.6],
+            eyes: [-0.2, 0., 0.6, 0.],
+            brows: [5.2, -0.2, -0.3],
+            neck: -0.06,
             ..MIDDLE
         },
         Traits {
-            jaw: 0.,
-            chin: -0.06,
-            chin_at: [-2.5, 0.],
-            cheek: 2.2,
-            bone: 1.4,
-            ridge: -2.4,
-            nose: [0.14, -1., -3.5, 0.6],
-            lips: 0.55,
-            mouth: 0.03,
-            eyes: [0.8, 0.6, 0.6, 0.],
+            jaw: -0.06,
+            chin: -0.12,
+            chin_at: [-3.5, -1.],
+            long: -0.02,
+            cheek: 2.8,
+            bone: 1.8,
+            ridge: -4.4,
+            nose: [0.12, -1.2, -4.0, 1.2, 0.20],
+            lips: 0.66,
+            mouth: 0.02,
+            eyes: [0.9, 0.8, 0.6, 0.],
             lashes: 1.,
-            brows: [3.5, 0.6, 0.6],
+            brows: [3.0, 1.8, 1.0],
+            neck: 0.11,
             ..MIDDLE
         },
     ],
@@ -116,33 +124,34 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             jaw: -0.04,
             chin: -0.05,
             chin_at: [1.5, 1.],
-            long: 0.055,
-            cheek: -2.4,
+            long: 0.050,
+            cheek: -1.6,
             bone: 1.2,
-            ridge: 1.2,
-            nose: [0.12, 2.4, 2.0, -1.2],
-            lips: -0.30,
+            ridge: 0.6,
+            nose: [0.10, 2.0, 1.6, -0.8, 0.02],
+            lips: -0.20,
             mouth: 0.05,
-            eyes: [-0.9, -1.2, -0.6, 0.25],
-            brows: [4.6, -0.8, -0.3],
+            eyes: [-0.6, -0.9, -0.6, 0.25],
+            brows: [4.4, 0., 0.],
             age: 1.,
             ..MIDDLE
         },
         Traits {
-            jaw: -0.09,
+            jaw: -0.10,
             chin: -0.16,
-            chin_at: [-1., 0.],
-            long: 0.02,
-            cheek: -0.8,
-            bone: 1.6,
-            ridge: -2.0,
-            nose: [0.0, 1.2, 0.6, -0.1],
-            lips: -0.02,
-            mouth: 0.02,
-            eyes: [0.1, -0.2, -0.3, 0.15],
+            chin_at: [-2., -1.],
+            long: 0.005,
+            cheek: 0.2,
+            bone: 1.8,
+            ridge: -4.0,
+            nose: [-0.06, 0.4, -0.6, 0.6, 0.15],
+            lips: 0.12,
+            mouth: 0.,
+            eyes: [0.4, 0., -0.3, 0.15],
             lashes: 0.7,
-            brows: [2.7, 0.8, 1.2],
-            age: 0.75,
+            brows: [2.5, 1.9, 1.4],
+            age: 0.7,
+            neck: 0.15,
             ..MIDDLE
         },
     ],
@@ -156,27 +165,28 @@ const FACES: [[Traits; 2]; super::super::look::FACES.len()] = [
             cheek: 2.6,
             bone: 1.6,
             ridge: -2.2,
-            nose: [0.10, -1.8, -4.8, 0.6],
+            nose: [0.10, -1.8, -4.8, 0.6, 0.10],
             lips: 0.12,
             mouth: -0.03,
-            eyes: [-0.5, 0.9, 1.4, 1.],
-            brows: [4.0, 0.8, -0.8],
+            eyes: [-0.3, 0.9, 1.4, 1.],
+            brows: [4.0, 1.2, -0.4],
             ..MIDDLE
         },
         Traits {
-            jaw: -0.05,
-            chin: -0.12,
-            chin_at: [-5., -2.5],
-            long: -0.06,
-            cheek: 3.2,
-            bone: 1.4,
-            ridge: -4.0,
-            nose: [-0.02, -2.6, -5.6, 1.4],
-            lips: 0.26,
-            mouth: -0.10,
-            eyes: [0.5, 1.5, 1.4, 1.],
+            jaw: -0.09,
+            chin: -0.17,
+            chin_at: [-6., -3.],
+            long: -0.07,
+            cheek: 3.8,
+            bone: 1.6,
+            ridge: -5.4,
+            nose: [-0.06, -2.4, -5.6, 1.8, 0.26],
+            lips: 0.36,
+            mouth: -0.09,
+            eyes: [0.8, 1.5, 1.4, 1.],
             lashes: 0.8,
-            brows: [3.0, 1.0, -0.6],
+            brows: [2.7, 2.0, 0.],
+            neck: 0.12,
             ..MIDDLE
         },
     ],
@@ -203,6 +213,7 @@ impl Traits {
             brows: std::array::from_fn(|i| mix(a.brows[i], b.brows[i], woman)),
             age: of(|t| t.age),
             freckles: of(|t| t.freckles),
+            neck: of(|t| t.neck) - 0.05 * girth,
         }
     }
 
@@ -225,7 +236,7 @@ impl Traits {
         q += Vec3::new(0.85, 0., 0.5) * (self.bone * near(62., 55., 26., 22.));
         q.z += self.ridge * near(20., 95., 46., 17.) * front;
         // The nose.
-        let [wide, long, high, up] = self.nose;
+        let [wide, long, high, up, flat] = self.nose;
         let side = step(27., 17., p.x) * front;
         q.x *= 1. + wide * side * step(22., 31., p.y) * step(74., 48., p.y);
         let bridge = step(17., 6., p.x) * front;
@@ -233,15 +244,21 @@ impl Traits {
         let foot = side * step(20., 31., p.y) * step(64., 44., p.y);
         q.y -= long * foot;
         q.z += 0.45 * long * foot * step(16., 4., p.x);
+        let out = (p.z - 92.).max(0.) * step(20., 14., p.x);
+        q.z -= flat * out * step(25., 32., p.y) * step(92., 66., p.y);
         q.y += up * bridge * step(33., 42., p.y) * step(60., 46., p.y);
         // The mouth.
         let mouth = step(34., 25., p.x) * step(-9., 0., p.y) * step(25., 18., p.y) * front;
         q.x *= 1. + self.mouth * mouth;
-        q.y += self.lips * mouth * (p.y - 9.6) * 0.5 * step(27., 14., p.x);
+        q.y += self.lips * mouth * (p.y - 8.2) * 0.5 * step(27., 14., p.x);
         q.z += self.lips * mouth * 2.0 * step(24., 8., p.x);
         // All below the eyes, down to the foot of the neck.
         let low = (68. - p.y).max(0.);
         q.y -= self.long * low * step(-112., -50., p.y);
+        // The neck, around its middle.
+        let thin = self.neck * step(-36., -66., p.y);
+        q.x *= 1. - thin;
+        q.z -= 0.8 * thin * (p.z + 12.);
         // The eyes with all around them.
         let apart = Vec2::new(p.x - 32., p.y - 71.).length();
         q.x += self.eyes[2] * step(34., 19., apart) * front;

@@ -922,6 +922,8 @@ fn hood(w: &Wearer) -> Piece {
         let mut c = Corner::new(p, n, Slot::Hood, HEAD.mix(form.trunk_hold(p), low));
         c.cloth = Vec2::new(p.x + p.z * 0.4, p.y);
         c.seam = -opening(p) - 0.018;
+        // Piped along the edge.
+        c.trim = (-opening(p) - 0.003) * 0.5;
         c.loose = 0.45 * step(0.01, 0.05, -opening(p));
         c.open = (0.35 + 0.65 * (hood_away(p + n * 0.02) / 0.02).clamp(0., 1.))
             * mix(0.5, 1., step(1.58, 1.63, p.y));

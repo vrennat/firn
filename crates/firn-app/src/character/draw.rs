@@ -76,6 +76,8 @@ impl Mesh {
 #[derive(Clone, Copy, PartialEq)]
 struct Shape {
     body: Body,
+    /// Which of the faces: a new skin tone may bring another one too.
+    face: usize,
     styles: [u8; PARTS],
     skis: SkiPreset,
     on_plinth: bool,
@@ -85,6 +87,7 @@ impl Shape {
     fn of(skier: &Shown) -> Self {
         Self {
             body: skier.look.body,
+            face: skier.look.features(),
             styles: skier.look.sanitized().drawn().parts.map(|p| p.style),
             skis: skier.skis,
             on_plinth: skier.on_plinth,
@@ -315,5 +318,33 @@ impl Place {
         self.table = people::table(look, skier.skis);
         self.made = Some((shape, *look));
         !fits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_face_is_another_shape_and_another_colour_is_not() {
+        let shape = |look: Look| {
+            Shape::of(&Shown {
+                pose: SkinPose::default(),
+                look,
+                skis: SkiPreset::default(),
+                fade: 1.,
+                on_plinth: false,
+            })
+        };
+        let first = Look::default();
+        let mut other = first;
+        other.set_features(first.features() + 1);
+        assert!(shape(other) != shape(first));
+        // The skin tone brings its own face with it.
+        other = first;
+        other.skin += 1;
+        assert!(shape(other) != shape(first));
+        other.set_features(first.features());
+        assert!(shape(other) == shape(first));
     }
 }

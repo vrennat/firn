@@ -81,8 +81,9 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let hair = look.part(Part::Hair).dyes[0].linear();
     // Skin shows between the hairs at the edge of a full beard.
     let beard = matches!(look.part(Part::Face).style, STUBBLE | BEARD);
-    // White of the eye, iris, pupil.
-    let eye = [[0.44, 0.42, 0.385], iris, [0.006, 0.005, 0.005]];
+    // White of the eye, iris, pupil. The white glows out of dark skin otherwise.
+    let white = shade([0.42, 0.40, 0.37], mix(0.58, 1., step(0.02, 0.30, light)));
+    let eye = [white, iris, [0.006, 0.005, 0.005]];
     let bare = Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
         .gloss(shine)
         .face(&form.face);
@@ -125,7 +126,12 @@ fn shirt(w: &Wearer) -> Piece {
             let (s, c) = (k as f32 / cols as f32 * std::f32::consts::TAU).sin_cos();
             // It dips in front.
             let up = y - 0.010 * c.max(0.) * step(1.53, 1.56, y);
-            let at = |room: f32| Vec3::new(s * (0.0525 + room), up, -0.0115 + c * (0.0575 + room));
+            // As thin as the neck is.
+            let neck = 1. - form.face.neck.max(0.) * step(1.53, 1.555, y);
+            let at = |room: f32| {
+                let [side, ahead] = [0.0525, 0.0575].map(|r| r * neck + room);
+                Vec3::new(s * side, up, -0.0115 + c * ahead)
+            };
             // The foot of it reaches out to the jacket and stays under it.
             let mut room = room;
             while room > 0.009 && w.coat().away(at(room)) > -0.010 {

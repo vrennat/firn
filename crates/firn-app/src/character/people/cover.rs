@@ -152,8 +152,13 @@ pub fn make(w: &Wearer) -> Piece {
     let mut out = Piece::from_skin(&skin, |_| 0, &[RIBS * TAU], |p, n, _| corner(p, n));
     if w.detail.small() {
         // A hem.
-        out.rim(&skin, &|p| past(w, p), [0.0022, 0.012], |p, n, _| {
-            corner(p, n)
+        out.rim(&skin, &|p| past(w, p), [0.0022, 0.012], |p, n, inside| {
+            let mut c = corner(p, n);
+            if inside && whole(w) {
+                // Down on the cheek, or one looks through between them.
+                c.p += n * 0.010;
+            }
+            c
         });
     }
     if hats::worn(w) {

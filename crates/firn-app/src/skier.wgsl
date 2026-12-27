@@ -127,8 +127,8 @@ fn inside(d: f32, w: f32) -> f32 {
 }
 
 // The skin of the head. `uv`: metres to the left and up from the middle of the head.
-// `edge`: metres into the red of the lips and into dark hairs, and how much blood the
-// cold has brought up. `ahead`: metres in front of the ears.
+// `edge`: metres into the red of the lips and into dark hairs, metres ahead on the middle
+// face, and how much blood the cold has brought up. `ahead`: metres in front of the ears.
 fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) -> vec3f {
     let fine = saturate(1.5 - w * 900.);
     let fleck = grain(vec3f(uv * 420., 4.7));
@@ -147,10 +147,10 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let spots = smoothstep(.30, .12, length(uv * 330. - square - .3 - .4 * own) * (1. + 1.6 * own.x)) * own.y;
         c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * -m.pattern * fine);
     }
-    // The crease behind the wings of the nose, too fine for the mesh.
-    let wing = (length((vec2f(abs(uv.x), uv.y) - vec2f(.0135, .0372)) / vec2f(.0083, .0092)) - 1.) / .20;
-    let behind = smoothstep(.0135, .0185, abs(uv.x)) * smoothstep(.0290, .0330, uv.y) * smoothstep(.0490, .0425, uv.y);
-    c *= mix(vec3f(1.), vec3f(.62, .47, .42), .42 * exp(-wing * wing) * behind * step(.045, ahead));
+    // The nostrils: two small soft hollows, drawn where they are and not by the mesh.
+    let hole = length((vec2f(abs(uv.x), edge.z) - vec2f(.0076, .1090)) / vec2f(.0034, .0062));
+    let below = smoothstep(.0400, .0360, uv.y) * smoothstep(.0290, .0325, uv.y);
+    c *= mix(vec3f(1.), vec3f(.40, .25, .21), .80 * smoothstep(1.15, .40, hole) * below);
     // Lines of age: from the wings of the nose around the mouth, under the eyes, at their
     // outer corners and over the brows.
     if m.span.w > 0. {
@@ -182,11 +182,12 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     // Brows: from over the inner corner of the eye up and out, thinner to the end.
     let out = abs(uv.x);
     let t = saturate((out - .014) / .039);
-    let middle = .0932 + m.span.y + (.0046 + m.span.z) * sin(t * 2.5) - .0030 * t;
+    // Both ends level: with the inner one lower a face frowns.
+    let middle = .0956 + m.span.y + (.0024 + m.span.z) * sin(t * 2.7) - .0022 * t * t;
     let ends = min(.28 * (out - .0118), .5 * (.0535 - out));
     let arch = min(m.span.x * mix(.80, 1., smoothstep(0., .3, t)) * mix(1., .30, smoothstep(.45, 1., t)) - abs(uv.y - middle), ends);
     // Single hairs break up the border of brows and lashes.
-    let hairs = grain(vec3f((uv.x - uv.y * .8) * 1500., (uv.y + uv.x * .3) * 260., 8.));
+    let hairs = grain(vec3f((out - uv.y * .8) * 1500., (uv.y + out * .3) * 260., 8.));
     let frayed = (hairs - .5) * .0016 * fine;
     let brow = max(inside(edge.y + frayed, line.y + .0012), inside(arch + frayed, w + .0012) * step(.045, ahead));
     c = mix(c, m.trim * .55 + m.main * .05, brow * (.74 + .2 * hairs * fine));
@@ -260,6 +261,13 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
             three = inside(.0055 - abs(k - .078), soft);
         }
         case 2u: {
+            if u32(m.weave + .5) == 0u && m.span.z > 0. {
+                // One broad stripe over a hard shell, from front to back, between two thin ones.
+                let off = abs(bind.x);
+                two = inside(.021 - off, w);
+                three = inside(.0022 - abs(off - .0275), w);
+                break;
+            }
             let k = abs(fract(q.y / .078) - .5) * .078;
             two = inside(k - .0225, soft);
             three = inside(.0035 - k, soft);
@@ -376,13 +384,28 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
     if forest > .05 && rough < .35 {
         let lon = atan2(d.x, d.z);
-        // A soft line of tree tops. Single ones look like teeth on so small a mirror.
-        let crown = .03 + .11 * forest * (.62 + .30 * noise(vec2f(lon * 7., 4.)));
+        let crown = .03 + .11 * forest * (.55 + .45 * noise(vec2f(lon * 19., 4.)));
         let pineCol = vec3f(.025, .07, .065) * (frame.ambient.rgb * 1.4 + frame.direct.rgb * .22);
-        let mask = (1. - smoothstep(crown - .08 - rough * .18, crown + .08 + rough * .18, d.y)) * saturate(forest * 1.4) * (1. - rough * 2.5);
+        let mask = (1. - smoothstep(crown - .02 - rough * .18, crown + .02 + rough * .18, d.y)) * saturate(forest * 1.4) * (1. - rough * 2.5);
         env = mix(env, pineCol, saturate(mask));
     }
     return env;
+}
+
+// What a lens shows: sky over a far ridge over snow, each as bright as it is now. The
+// ridge is drawn here, broad and soft. The crags of the sky map and single tree tops are a
+// row of teeth on so small a mirror.
+fn mirrored(d: vec3f) -> vec3f {
+    let level = d.xz / max(length(d.xz), 1e-3);
+    let ridge = .05 + .20 * noise(level * 2.1 + 7.) + .06 * noise(level * 6.5 + 3.);
+    // Pale over the ridge and deep above, as a small dome shows it.
+    let sky = envReflect(normalize(vec3f(d.x, max(d.y, .16), d.z)), .06) * (1. + .55 * exp(-6. * max(d.y - ridge, 0.)));
+    let snow = envReflect(normalize(vec3f(level.x, min(d.y, -.12) - .15, level.y)), .4);
+    let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
+    let hill = mix(snow * vec3f(.42, .50, .62), snow * vec3f(.10, .15, .16), saturate(forest * 1.4));
+    // Its foot fades into the snow before it.
+    let land = mix(snow, hill, smoothstep(-.10, ridge, d.y));
+    return mix(land, sky, smoothstep(ridge - .025, ridge + .025, d.y));
 }
 
 // Snow on the skier, matching the snow underfoot: crisp sunlit snow albedo,
@@ -566,10 +589,14 @@ struct Shade {
     let sky = mix(vec3f(.23, .31, .50), frame.ambient.rgb, max(storm, frame.head.w)) * svf * (.50 + .50 * (n.y * .5 + .5));
     let bounce = vec3f(.72, .83, .98) * (.5 - .5 * n.y) * (.26 + .34 * lit * svf) * (1. - storm * .5) * daylight();
     let iblFill = envDiffuse(n) * svf * .68;
-    var fill = mix(sky + bounce, iblFill, .45) * shut;
+    // An eye lies deep between the lids, or its white is as bright as snow in the shade.
+    var fill = mix(sky + bounce, iblFill, .45) * shut * select(1., .72, weave == EYE);
     if flesh > 0. {
         // Light that gets into a hollow has gone through skin.
         fill *= mix(vec3f(1.), vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14)), flesh);
+        // In the shade the light comes from everywhere: what turns away is what gives a nose
+        // and a cheek their shape.
+        fill *= mix(1., .66 + .40 * ndv, flesh);
     }
     let half = normalize(sun + v);
     let ndh = saturate(dot(n, half));
@@ -577,11 +604,11 @@ struct Shade {
     if weave == MIRROR {
         // Lens: the world in the colour of its coating, dark behind it.
         let r = reflect(-v, n);
-        let glass = .30 + .70 * pow(1. - ndv, 3.);
+        let glass = .36 + .64 * pow(1. - ndv, 3.);
         // The coating turns toward its complement at a slant.
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
-        // A little soft, or the crags on the skyline are a row of teeth on so small a mirror.
-        var seen = around(r, .24) * mix(coat * 1.5 + .04, vec3f(1.), pow(1. - ndv, 5.));
+        // Some of the light comes back from the front of the glass, in its own colour.
+        var seen = mirrored(r) * mix(coat * 1.5 + .04, vec3f(1.), .20 + .80 * pow(1. - ndv, 4.));
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
