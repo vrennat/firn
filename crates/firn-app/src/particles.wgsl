@@ -417,15 +417,22 @@ struct Drift {
     @location(0) uv: vec2f,
     @location(1) tile: vec2f,
     @location(2) tint: vec4f,
+    @location(3) @interpolate(flat) fade: f32,
 }
 
-// The nearest sample alone steps up and down as the snow moves. Continue
-// along its tangent to the wisp, including on the coarse rings.
-fn driftHeight(p: vec2f) -> f32 {
-    let far = max(abs(p.x), abs(p.y));
+// Clip rings are centred ahead of the eye, so check each ring's own bounds
+// before reading it. Continue along the local tangent across coarse rings.
+fn driftBed(p: vec2f) -> vec3f {
+    let world = frame.eye.xz + p;
     var l = 0;
-    while l < 9 && far > 54. * frame.levels[l].z {l++;}
-    return slopeSample(p,l).x;
+    while l < 9 {
+        let level = frame.levels[l];
+        if level.z > 0. && all(abs((world - .025) / level.z - level.xy) < vec2f(54.)) {
+            break;
+        }
+        l++;
+    }
+    return slopeSample(p, l);
 }
 
 fn slopeSample(p: vec2f, l: i32) -> vec3f {
@@ -436,86 +443,233 @@ fn slopeSample(p: vec2f, l: i32) -> vec3f {
     return vec3f(base.x + level.w + dot(base.yz, (texel-cell)*level.z),base.yz);
 }
 
-// Three broken ribbons start at different times. Each has four links so
-// its ends can follow the bed and the middle can arc around a boulder.
+// Meandering world-space saltation lanes aligned with the wind, 0 in the bare
+// gaps between snakes and up to 1 along active sastrugi fetch channels.
+fn driftLane(world_xz: vec2f, along: vec2f) -> f32 {
+    let across = vec2f(-along.y, along.x);
+    let u = dot(world_xz, along);
+    let v = dot(world_xz, across) + 3.8 * sin(u * .038 + 1.4 * sin(dot(world_xz, across) * .047));
+    let broad = field(vec2f(v * .088, u * .016) + 17.3);
+    let narrow = field(vec2f(v * .24 + broad.y * 1.5, u * .043) + 41.7);
+    let mix_lane = .55 * broad.x + .45 * narrow.x;
+    return smoothstep(.41, .60, mix_lane);
+}
+
+// Smooth partition-of-unity horizontal distance weight across the three
+// world-locked scales: near crisp snakes (tier 0) grow out of mid slope ribbons
+// (tier 1), which grow out of far ridge/slope sheets (tier 2) with no ring edge.
+fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
+    let medium = frame.effects.w > .5;
+    let t01 = select(vec2f(18., 31.), vec2f(15., 26.), medium);
+    let t12 = select(vec2f(62., 92.), vec2f(52., 78.), medium);
+    let farEnd = select(vec2f(155., 235.), vec2f(120., 185.), medium);
+    if tier < .5 {
+        return smoothstep(1.6, 4.4, dist) * (1. - smoothstep(t01.x, t01.y, dist));
+    }
+    if tier < 1.5 {
+        return smoothstep(t01.x, t01.y, dist) * (1. - smoothstep(t12.x, t12.y, dist));
+    }
+    return smoothstep(t12.x, t12.y, dist) * (1. - smoothstep(farEnd.x, farEnd.y, dist));
+}
+
+// Two staggered four-link ribbons per source. Near sources draw thin low snakes
+// skimming the snow; mid and far sources carry the same gust fronts out across
+// distant slopes and ridges so nothing pops in around the player.
 @vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
-    let slot = 1u + 3u*(id/12u);
+    let slot = 1u + 3u * (id / 8u);
     let source = sources[slot];
-    let site = sources[slot+1u];
-    let rock = sources[slot+2u];
+    let site = sources[slot + 1u];
+    let rock = sources[slot + 2u];
     let hip = sources[0];
+    let tier = rock.w;
     let mean = frame.look.yz;
     let speed = length(mean);
     let along = mean / max(.01, speed);
-    let across = vec2f(-along.y,along.x);
-    let strand = f32((id/4u)%3u);
-    let seed = fract(site.y + strand*.38197);
-    let crest = max(0.,site.x);
-    let life = 1.35 + .6*site.y;
-    let age = fract(frame.eye.w/life + site.y*17. - .33*strand);
-    let reach = life*min(10.,speed*(.58+.27*seed));
-    // Reject a whole strand at once. Clipping individual corners can
-    // stretch a triangle from a hidden corner across the screen.
-    let middle = source.xy + along*age*reach;
-    let clip = straight(vec3f(middle.x,site.z,middle.y));
-    if site.w >= .75 || clip.w < -10. || length(middle) > 41. {
-        return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.));
+    let across = vec2f(-along.y, along.x);
+    let strand = f32((id / 4u) % 2u);
+    let seed = fract(site.y + strand * .618034);
+    let crest = max(0., site.x);
+    let hollow = max(0., -site.x);
+
+    let lifeScale = select(select(1., 1.6, tier > .5), 2.35, tier > 1.5);
+    let life = (1.15 + .55 * seed) * lifeScale;
+    let age = fract(frame.eye.w / life + site.y * 17.3 - .5 * strand);
+    let pace = speed * (.72 + .52 * seed);
+    let reach = life * min(select(select(18., 22., tier > .5), 25., tier > 1.5), pace);
+
+    let middle = source.xy + along * age * reach;
+    let midHoriz = length(middle);
+    let maxHoriz = select(select(42., 114., tier > .5), 258., tier > 1.5);
+    let clip = straight(vec3f(middle.x, site.z, middle.y));
+    if site.w >= .75 || clip.w < -28. || midHoriz > maxHoriz {
+        return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.), 1.);
     }
+
+    // Whole-strand checks only: rejecting individual corners of a quad would
+    // stretch triangles across clip space.
+    let onset = max(min(source.z, 10.4), speed * .90);
+    let midGust = max(gust(middle), gust(source.xy));
+    let midBoost = 1. + .30 * crest + select(0., .24, rock.z > 0.) - .22 * hollow;
+    let spanMax = select(select(6.5, 17., tier > .5), 32., tier > 1.5);
+    let scaleNear = driftScaleWeight(max(1.7, midHoriz - spanMax), tier);
+    let scaleFar = driftScaleWeight(midHoriz + spanMax, tier);
+    let scaleMid = driftScaleWeight(midHoriz, tier);
+    if max(scaleMid, max(scaleNear, scaleFar)) <= .001
+        || speed * midGust * midBoost < onset - .6
+    {
+        return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.), 1.);
+    }
+
     let q = QUAD[i];
-    let u = (f32(id%4u)+.5+.5*q.x)*.25;
-    let span = min(reach*.66, 1.9+seed*4.8);
-    let distance = age*reach+(u-.5)*span;
-    let wave = seed*53. + distance*.83 + frame.eye.w*1.3;
+    let u = (f32(id % 4u) + .5 + .5 * q.x) * .25;
+    let spanBase = select(select(3.2 + seed * 3.4, 9.5 + seed * 8.0, tier > .5), 20. + seed * 15., tier > 1.5);
+    let span = min(reach * .82, spanBase);
+    let distance = age * reach + (u - .5) * span;
+    let meanderScale = select(select(1., 1.9, tier > .5), 3.3, tier > 1.5);
+    // Keep wavelength well above the 4-quad segment step so ribbons bend in smooth S-arcs.
+    let wave = seed * 53. + distance * (1.65 / max(2.8, span)) + frame.eye.w * .85;
     let curl = sin(wave);
-    var xz = source.xy + along*distance + across*(curl*.28 + .5*sin(seed*31.));
+    let sideJitter = (.55 * (strand - .5) + .48 * sin(seed * 31.)) * meanderScale;
+    var xz = source.xy + along * distance + across * (curl * .34 * meanderScale + sideJitter);
+
     let local = gust(xz);
-    let pull = speed*local*(1.+.3*site.x);
-    let scoured = smoothstep(7.,12.,speed);
-    let lift = smoothstep(source.z-2.4,source.z+2.5,pull);
-    let cover = (1.-smoothstep(.05,.75,site.w)) * (.33+.67*smoothstep(-1.,-.15,site.x));
-    let front = smoothstep(.62,1.42,local);
-    // A hard wind crust has little to give at any one spot, but
-    // collects streamers from across the whole exposed fetch.
-    let hard = smoothstep(8.,13.,source.z);
-    let fetch = hard * smoothstep(5.,10.,speed) * smoothstep(-.24,.12,site.x);
-    let supply = min(1.,source.w*(1.05+.65*crest+10.*hard)+.88*scoured*smoothstep(.07,.18,source.w));
-    var density = supply*cover*max((.9+.22*fetch)*scoured,lift)*(.5+.64*front+.39*crest)*hip.w;
-    density *= smoothstep(0.,.17,age)*(1.-smoothstep(.64,1.,age));
-    density *= smoothstep(2.,5.,length(xz))*(1.-smoothstep(22.,35.,length(xz)));
-    // Part on the upwind shoulder and join again in the wake.
-    if rock.z > 0. {
-        let side = dot(source.xy-rock.xy,across)+.5*sin(seed*31.);
-        let width = rock.z+.32;
-        let turn = 1.-smoothstep(0.,width*2.4,abs(dot(xz-rock.xy,along)));
-        xz += across*turn*sign(side)*max(0.,width-abs(side));
+    // Multiply surge offset (an amplitude, never a time rate) by the local gust.
+    xz += along * clamp(local - 1., -.35, .95) * (.55 * meanderScale);
+
+    // Boulder deflection and concentrated leeward wake tail on near snakes.
+    var rockWake = 0.;
+    if tier < .5 && rock.z > 0. {
+        let rel = xz - rock.xy;
+        let down = dot(rel, along);
+        let side = dot(source.xy - rock.xy, across) + .35 * sin(seed * 31.);
+        let width = rock.z + .28;
+        let around = 1. - smoothstep(0., width * 2.2, abs(down));
+        xz += across * around * sign(side + .001) * max(0., width - abs(side));
+        let behindRock = smoothstep(-.1, rock.z * .8, down) * (1. - smoothstep(rock.z * 1.6, rock.z * 6.5, down));
+        let inWake = 1. - smoothstep(rock.z * .35, rock.z * 1.45, abs(dot(xz - rock.xy, across)));
+        rockWake = behindRock * inWake;
     }
-    let off = xz-hip.xz;
-    let part = dot(off,across);
-    let gap = (1.-smoothstep(.16,1.15,abs(part)))*(1.-smoothstep(.1,2.4,abs(dot(off,along)-.36)));
-    xz += across*gap*clamp(part*6.,-1.,1.)*.78;
-    density *= 1.-.84*gap;
-    let y = driftHeight(xz);
-    // Hold a little height over a convex break in the slope.
-    let fall = max(0.,site.z-y-.35*max(0.,distance));
-    let lee = min(1.45,fall)*(.16+.73*crest)*(1.-smoothstep(.45,1.,age));
-    let radius = .21+.26*seed+.12*front+.32*lee+.13*hard;
-    let p = vec3f(xz.x,y+.16+radius*(.24+.18*curl)+lee,xz.y);
+
+    let bed = driftBed(xz);
+    let dist = length(xz);
+    let scaleW = driftScaleWeight(dist, tier);
+
+    let probe = select(select(2.6, 6.5, tier > .5), 14., tier > 1.5);
+    let upBed = driftBed(xz - along * probe);
+    let gradeHere = dot(bed.yz, along);
+    let gradeUp = (bed.x - upBed.x) / probe;
+    // Convex roll-overs and lips launch spindrift; concave hollows shelter snow.
+    let lip = clamp((gradeUp - gradeHere) * 2.4, 0., 1.);
+    let pocket = clamp((gradeHere - gradeUp) * 2.2, 0., 1.);
+
+    let shelter = (1. - smoothstep(.08, .75, site.w))
+        * (.12 + .88 * smoothstep(-.85, -.18, site.x - .35 * pocket));
+    let effWind = speed * local * (1. + .28 * crest + .24 * lip + .26 * rockWake - .22 * hollow - .16 * pocket);
+    // One unified saltation front threshold: quiet between gusts, active in travelling fronts.
+    let pulse = smoothstep(onset, onset + max(1.9, speed * .22), effWind);
+
+    let worldXZ = frame.eye.xz + xz;
+    let lane = driftLane(worldXZ, along);
+    // Ridges, lips and boulder wakes still carry streamers across lane gaps.
+    let channel = mix(lane, 1., clamp(.60 * crest + .68 * lip + .80 * rockWake, 0., .92));
+
+    // Wind-packed crust holds little loose snow at any one spot, yet collects
+    // saltating grains across an exposed fetch whenever a gust front sweeps it.
+    let hard = smoothstep(8., 13., source.z);
+    let supply = min(1., source.w * (1.25 + .75 * crest + 9.0 * hard) + .62 * hard * smoothstep(.04, .16, source.w));
+    let tierGain = select(select(1.0, .68, tier > .5), .50, tier > 1.5);
+    var density = supply * shelter * pulse * channel * tierGain * scaleW * hip.w;
+    density *= (1. + .45 * crest + .55 * lip + .68 * rockWake);
+    density *= smoothstep(0., .16, age) * (1. - smoothstep(.66, 1., age));
+
+    // Part around the skier's legs so near drift doesn't cut straight through boots.
+    if tier < .5 {
+        let off = xz - hip.xz;
+        let part = dot(off, across);
+        let gap = (1. - smoothstep(.18, 1.15, abs(part))) * (1. - smoothstep(.1, 2.2, abs(dot(off, along) - .32)));
+        xz += across * gap * clamp(part * 6., -1., 1.) * .72;
+        density *= 1. - .82 * gap;
+    }
+
+    let hereBed = select(bed, driftBed(xz), tier < .5);
+    let y = hereBed.x;
+    // Hold tangential loft over a convex break or ridge crest; otherwise skim low.
+    let fall = max(0., site.z - y - .36 * max(0., distance));
+    let loftCap = select(select(.62, 1.05, tier > .5), 1.45, tier > 1.5);
+    let lee = min(loftCap, fall * (.14 + .62 * max(crest, lip)) + .22 * lip * meanderScale)
+        * (1. - smoothstep(.46, 1., age));
+
+    // Projective silhouette of a flat ground-skimming elliptical sheet (halfW across
+    // the slope, halfH normal to the slope): wide when seen from above or along the
+    // wind, razor-low when seen cross-wind so far sheets never stand up as tall walls.
+    let halfW = select(select(.38 + .34 * seed, 1.75 + 1.35 * seed, tier > .5), 4.8 + 3.4 * seed, tier > 1.5)
+        + .10 * pulse * meanderScale + .14 * rockWake;
+    let halfH = select(select(.09 + .06 * seed, .18 + .11 * seed, tier > .5), .28 + .16 * seed, tier > 1.5)
+        + .04 * pulse + .32 * lee;
+    let clearance = select(select(.045, .09, tier > .5), .16, tier > 1.5);
+    let nSlope = normalize(vec3f(-hereBed.y, 1., -hereBed.z));
+    let slopeAcross = normalize(vec3f(across.x, dot(hereBed.yz, across), across.y));
+    let p = vec3f(xz.x, y + clearance + halfH * (.62 + .14 * curl) + lee, xz.y);
+
     let view = normalize(-p);
-    let normal = normalize(cross(vec3f(along.x,0.,along.y),view) + vec3f(0.,.001,0.));
-    let corner = p + normal*radius*q.y;
-    let lit = terrainLight(p);
-    let color = snowLight(vec3f(0.,1.,0.),lit,0.,1.,.86) + through(p,lit);
-    let tile = vec2f(u*1.1+seed*37.,q.y*.30+seed*19.+curl*.065);
-    return Drift(onScreen(corner),vec2f(2.*u-1.,q.y),tile,vec4f(air(p,color*1.37),density));
+    let v1 = dot(view, slopeAcross);
+    let v2 = dot(view, nSlope);
+    let sil = normalize(vec2f(-v2 * halfH, v1 * halfW) + vec2f(1e-4, 0.));
+    let trans = slopeAcross * (halfW * sil.x) + nSlope * (halfH * sil.y);
+    var corner = p + trans * q.y;
+    let bedAtCorner = y + dot((corner - p).xz, hereBed.yz);
+    corner.y = max(corner.y, bedAtCorner + .022);
+
+    // 3D transverse crest relief: in raking sun each snake shows a bright sunlit
+    // windward crest alongside a clean sky-lit flank so it reads over bright snow,
+    // while in overcast murk (`sunFactor == 0`) it tracks ambient sky luminance.
+    let sideDir = normalize(trans + nSlope * .01);
+    let crestN = normalize(nSlope * .68 + sideDir * (q.y * .73));
+    let land = terrainMap4(p);
+    let svf = skyPast(land);
+    let lowSun = 1. - smoothstep(.13, .26, frame.sun.y);
+    let rawLit = sunPast(p, land);
+    let lit = mix(rawLit, sqrt(rawLit), .65 * lowSun);
+    let sunFactor = clamp(sunshine(), 0., 1.);
+    let upShare = smoothstep(-.85, .65, dot(sideDir * q.y, nSlope));
+    let sky = frame.ambient.rgb * svf * mix(skyOn(nSlope), skyOn(crestN), .55)
+        * mix(.98, 1.14 + .12 * sunFactor, upShare)
+        + vec3f(.072, .071, .063) * (1. - lit) * (.68 + .32 * nSlope.y) * sunFactor;
+    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .34);
+    let sunCatch = mix(.84, 1.52 + .26 * lowSun, smoothstep(-.55, .65, dot(crestN, frame.sun.xyz)));
+    let key = white * lit * sunCatch;
+    let color = (sky + key) * vec3f(.90, .978, 1.)
+        + through(p, lit) * (1.10 + .55 * upShare) + warmLamps(p, crestN, .08) * .75;
+
+    let tileU = select(select(1.35, 2.1, tier > .5), 3.0, tier > 1.5);
+    let tileV = select(select(.62, 1.05, tier > .5), 1.55, tier > 1.5);
+    let tile = vec2f(u * tileU + seed * 37., q.y * tileV + seed * 19. + curl * .11);
+    let softFade = select(.05, .13, tier > .5);
+    return Drift(onScreen(corner), vec2f(2. * u - 1., q.y), tile, vec4f(air(p, color), min(.64, density)), softFade);
 }
 
 @fragment fn drift_paint(t: Drift) -> @location(0) vec4f {
-    let tex = textureSample(crumbs,wrap,t.tile);
-    let inside = saturate(1.-dot(t.uv,t.uv));
-    let depthHere = .06/max(t.pos.z,.00001);
-    let groundDepth = .06/max(textureLoad(zbuf,vec2i(t.pos.xy),0),.00001);
-    let alpha = t.tint.a * inside * inside * (.08+1.07*tex.x+.24*tex.y) * smoothstep(0.,.26,groundDepth-depthHere);
-    return vec4f(t.tint.rgb,1.)*min(.68,alpha);
+    let inside = saturate(1. - dot(t.uv, t.uv));
+    if inside <= .01 {
+        discard;
+    }
+    let tex = textureSample(crumbs, wrap, t.tile);
+    let warp = t.tile * vec2f(1.73, 1.41) + vec2f(tex.y * .34, -tex.x * .29) + .37;
+    let fine = textureSample(crumbs, wrap, warp).y;
+    let wisp = smoothstep(.12, .86, .58 * tex.x + .42 * fine);
+    let raw = t.tint.a * inside * sqrt(inside) * (.18 + 1.02 * wisp);
+    if raw < .003 {
+        discard;
+    }
+    let hi = vec2i(textureDimensions(zbuf)) - 1;
+    let tc = clamp(vec2i(t.pos.xy), vec2i(0), hi);
+    let depthHere = .06 / max(t.pos.z, .00001);
+    let groundDepth = .06 / max(textureLoad(zbuf, tc, 0), .00001);
+    let alpha = min(.48, raw * smoothstep(0., t.fade, groundDepth - depthHere));
+    if alpha < .003 {
+        discard;
+    }
+    return vec4f(t.tint.rgb, 1.) * alpha;
 }
 
 // Clip rings are centred ahead of the eye. A front passing behind it
@@ -663,7 +817,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
 @vertex fn tumble(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
     let at = arrayLength(&sources)-6u+2u*(id/32u);
     let head = sources[at];
-    if head.w <= 0. {return Drift(hidden(),vec2f(0.),vec2f(0.),vec4f(0.));}
+    if head.w <= 0. {return Drift(hidden(),vec2f(0.),vec2f(0.),vec4f(0.),.14);}
     let v = sources[at+1u].xyz;
     let along = normalize(v.xz + vec2f(.0001,0.));
     let across = vec2f(-along.y,along.x);
@@ -686,7 +840,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let color = snowLight(bed,lit,0.,.92,.8)+through(p,lit)*.45;
     let opacity = smoothstep(0.,1.8,head.w)*smoothstep(1.,2.5,length(p));
     let veil = .24*smoothstep(0.,.10,age)*(1.-smoothstep(.22,1.,age));
-    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil));
+    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil),.14);
 }
 
 @fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
@@ -776,5 +930,5 @@ fn powder(t: Drift, density: f32) -> vec4f {
     let roll = seed.z*6.28 + .8*age;
     let axis = vec2f(cos(roll), sin(roll));
     let tile = seed.xy*13. + 1.24*(axis*q.x + vec2f(-axis.y,axis.x)*q.y);
-    return Drift(onScreen(corner),q,tile,vec4f(air(p,color*1.02),opacity));
+    return Drift(onScreen(corner),q,tile,vec4f(air(p,color*1.02),opacity),.14);
 }
