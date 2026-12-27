@@ -54,7 +54,14 @@ impl AudioEngine {
         #[cfg(not(target_arch = "wasm32"))]
         let output = {
             let audio = shared.clone();
+            let mut first = true;
             native::Output::start(move |notice| {
+                if !first {
+                    // Only the continuous state survives an outage. Old
+                    // landings and menu cues must not play in a burst.
+                    while audio.events.pop().is_some() {}
+                }
+                first = false;
                 open_output_stream(audio.clone(), config.clone(), move |err| {
                     notice.send(err.kind())
                 })
@@ -321,47 +328,21 @@ fn open_output_stream(
         .map_err(|e| format!("default output config failed: {e}"))?;
 
     let sample_format = supported.sample_format();
-    let sample_rate = supported.sample_rate();
-    let channels = usize::from(supported.channels().max(1));
     let stream_cfg: StreamConfig = supported.into();
 
     let stream = match sample_format {
-        SampleFormat::F32 => build_typed_stream::<f32>(
-            &device,
-            stream_cfg,
-            channels,
-            sample_rate,
-            shared,
-            config,
-            err_fn,
-        )?,
-        SampleFormat::I16 => build_typed_stream::<i16>(
-            &device,
-            stream_cfg,
-            channels,
-            sample_rate,
-            shared,
-            config,
-            err_fn,
-        )?,
-        SampleFormat::I32 => build_typed_stream::<i32>(
-            &device,
-            stream_cfg,
-            channels,
-            sample_rate,
-            shared,
-            config,
-            err_fn,
-        )?,
-        SampleFormat::U16 => build_typed_stream::<u16>(
-            &device,
-            stream_cfg,
-            channels,
-            sample_rate,
-            shared,
-            config,
-            err_fn,
-        )?,
+        SampleFormat::F32 => {
+            build_typed_stream::<f32>(&device, stream_cfg, shared, config, err_fn)?
+        }
+        SampleFormat::I16 => {
+            build_typed_stream::<i16>(&device, stream_cfg, shared, config, err_fn)?
+        }
+        SampleFormat::I32 => {
+            build_typed_stream::<i32>(&device, stream_cfg, shared, config, err_fn)?
+        }
+        SampleFormat::U16 => {
+            build_typed_stream::<u16>(&device, stream_cfg, shared, config, err_fn)?
+        }
         other => {
             return Err(format!("unsupported sample format: {other:?}"));
         }
@@ -380,8 +361,6 @@ const CALLBACK_CHUNK_FRAMES: usize = 256;
 fn build_typed_stream<T>(
     device: &cpal::Device,
     stream_cfg: StreamConfig,
-    channels: usize,
-    sample_rate: u32,
     shared: Arc<SharedAudio>,
     config: AudioConfig,
     err_fn: impl FnMut(cpal::Error) + Send + 'static,
@@ -389,6 +368,8 @@ fn build_typed_stream<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
+    let channels = usize::from(stream_cfg.channels.max(1));
+    let sample_rate = stream_cfg.sample_rate;
     let mut synth = Synth::new(sample_rate as f32, config);
     let mut read_idx = shared.reader.load(Ordering::Acquire);
     let ramp = (sample_rate / 200).max(1) as usize;
@@ -415,7 +396,7 @@ where
                     let stereo = &mut scratch[..n * 2];
                     synth.render(stereo);
                     // Start at zero even when the device returns mid-carve.
-                    for pair in stereo.chunks_exact_mut(2).take(remaining) {
+                    for pair in stereo.as_chunks_mut::<2>().0.iter_mut().take(remaining) {
                         let gain = (ramp - remaining) as f32 / ramp as f32;
                         pair[0] *= gain;
                         pair[1] *= gain;
