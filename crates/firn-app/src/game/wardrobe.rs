@@ -7,6 +7,7 @@ use crate::character::{
     draw::Shown,
     look::{Body, DYES, Dye, FACES, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
     model::Model,
+    people::bare_face,
 };
 
 /// How the skier is shown, from `data/wardrobe.ron`.
@@ -69,6 +70,8 @@ impl Tab {
         match self {
             Self::Looks => "Looks",
             Self::Body => "Body",
+            // Its rows are beards and buffs. The face itself is chosen with the body.
+            Self::Part(Part::Face) => "Face cover",
             Self::Part(part) => part.label(),
         }
     }
@@ -124,7 +127,7 @@ impl Row {
             (Self::Height, _) => "Height",
             (Self::Build, _) => "Build",
             (Self::Shape, _) => "Hips to shoulders",
-            (Self::Face, _) => "Face",
+            (Self::Face, _) => "Features",
             (Self::Skin, _) => "Skin",
             (Self::Style, _) => "Style",
             (Self::Pattern, _) => "Pattern",
@@ -374,6 +377,7 @@ impl Wardrobe {
     fn wanted(&self) -> Shot {
         let c = &self.cfg;
         match self.tab {
+            Tab::Body if self.on_face() => c.head,
             Tab::Looks | Tab::Body => c.whole,
             Tab::Part(part) => match part {
                 Part::Hair | Part::Headwear | Part::Eyewear | Part::Face | Part::Scarf => c.head,
@@ -384,6 +388,30 @@ impl Wardrobe {
                 Part::Skis => c.skis,
                 Part::Poles => c.whole,
             },
+        }
+    }
+
+    /// Whether the face itself is being chosen.
+    fn on_face(&self) -> bool {
+        let row = self.tab.rows().get(self.row).copied();
+        self.tab == Tab::Body && matches!(row, Some(Row::Face | Row::Skin))
+    }
+
+    /// What the skier has on in the picture: nothing before a face that is being chosen.
+    fn fitted(&self, look: &Look) -> Look {
+        if self.on_face() {
+            bare_face(*look)
+        } else {
+            *look
+        }
+    }
+
+    /// Moves the focus, and the skier when another part of him is to be seen.
+    fn focus(&mut self, row: usize) {
+        let before = self.on_face();
+        self.row = row;
+        if self.on_face() != before {
+            self.goal = Some(self.wanted().turn);
         }
     }
 
@@ -429,7 +457,8 @@ impl Wardrobe {
             self.turn += self.cfg.spin * dt;
         }
         let toward = (-self.ahead.x).atan2(-self.ahead.z);
-        self.shown = Some(self.model.show(look, dt, self.place, toward + self.turn));
+        let worn = self.fitted(look);
+        self.shown = Some(self.model.show(&worn, dt, self.place, toward + self.turn));
 
         let size = f64::from(look.body.scale());
         let target = self.place + DVec3::Y * self.shot.at * size;
@@ -592,7 +621,7 @@ impl GameSession {
             }
             Dress::Focus(row) => {
                 if row != room.row {
-                    room.row = row;
+                    room.focus(row);
                     room.in_palette = false;
                     self.play_ui(UiSound::Move);
                 }
@@ -600,7 +629,7 @@ impl GameSession {
             Dress::Set(row, value) => {
                 // A click also moves the focus to what it changes.
                 if let Some(at) = room.tab.rows().iter().position(|&r| r == row) {
-                    room.row = at;
+                    room.focus(at);
                 }
                 let mut look = before;
                 row.set(room.tab, &mut look, value);
@@ -745,6 +774,32 @@ mod tests {
         session.dress(Dress::Random);
         session.dress(Dress::Previous);
         assert_eq!(session.settings.look, edit);
+    }
+
+    #[test]
+    fn whoever_chooses_a_face_sees_it() {
+        let mut session = open();
+        let mut look = Look::default();
+        look.part_mut(Part::Face).style = 2;
+        session.settings.look = look;
+        session.dress(Dress::Tab(Tab::Body));
+        let room = session.wardrobe.as_ref().unwrap();
+        assert_eq!(room.fitted(&look), look);
+        let whole = room.wanted().away;
+        session.dress(Dress::Set(Row::Face, 1));
+        let worn = session.settings.look;
+        let room = session.wardrobe.as_ref().unwrap();
+        assert!(room.wanted().away < whole);
+        let seen = room.fitted(&worn);
+        assert_ne!(seen.part(Part::Eyewear), worn.part(Part::Eyewear));
+        assert_ne!(seen.part(Part::Face), worn.part(Part::Face));
+        assert_eq!(seen.features(), 1);
+        // He keeps what he has on, and has it on again after that.
+        assert_eq!(worn.part(Part::Face), look.part(Part::Face));
+        session.dress(Dress::Focus(0));
+        let room = session.wardrobe.as_ref().unwrap();
+        assert_eq!(room.fitted(&worn), worn);
+        assert!(room.wanted().away == whole);
     }
 
     #[test]
