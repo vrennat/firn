@@ -167,6 +167,12 @@ impl Material {
         self.gloss = gloss;
         self
     }
+    /// How thick the brows are where they begin, m. Skin has no pattern that would need
+    /// the span.
+    pub fn brows(mut self, thick: f32) -> Self {
+        self.span[0] = thick;
+        self
+    }
     pub fn metal(mut self, metal: f32) -> Self {
         self.metal = metal;
         self

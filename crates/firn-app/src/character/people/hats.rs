@@ -3,7 +3,7 @@
 use super::body::{Form, Hold};
 use super::field::{blend, bump, curve, egg, step};
 use super::material::{Material, RUBBER, Slot, Weave, shade};
-use super::net::{Skin, lines};
+use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, cover};
 use crate::character::look::{Look, Part};
@@ -151,9 +151,13 @@ fn helmet(w: &Wearer) -> Piece {
         c
     };
     let mut out = Piece::from_skin(&skin, |_| 0, &[10.], |p, n, _| look(p, n));
-    out.rim(&skin, &below, [0.013, 0.05], |p, n, lining| {
+    // The lining goes up along the shell, or one would look past the temples and
+    // out behind.
+    out.rim(&skin, &below, [0.013, 0.10], |p, n, lining| {
         let mut c = look(p, n);
         if lining {
+            let (p, n) = settle(&|p| helmet_away(p) + 0.014, p, 0.06);
+            (c.p, c.n) = (p, -n);
             c.slot = Slot::HeadTrim;
             c.open = 0.25;
             (c.second, c.trim) = (-0.2, -0.2);

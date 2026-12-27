@@ -175,9 +175,9 @@ fn cap(w: &Wearer) -> Piece {
     let cut = match w.style(Part::Hair) {
         SHAVED => Cut {
             from: CROWN,
-            line: 0.4,
-            side: 1.2,
-            top: 1.8,
+            line: 1.6,
+            side: 4.2,
+            top: 5.5,
             low: 0.,
             deep: 0.,
         },

@@ -145,9 +145,16 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         let root = grain(vec3f(uv * 1500., 3.));
         c = mix(c, m.trim * .8 + m.main * .12, m.pattern * area * (.72 + .56 * root * fine) * (1. - inside(edge.x, line.x + .002)));
     }
-    // Single hairs break up the border of a brow.
+    // Brows: from over the inner corner of the eye up and out, thinner to the end.
+    let out = abs(uv.x);
+    let t = saturate((out - .015) / .037);
+    let middle = .0918 + .0064 * t - .0068 * smoothstep(.55, 1.15, t) * t + .0005 * sign(uv.x);
+    let ends = .6 * min(out - .0135, .053 - out);
+    let arch = min(m.span.x * mix(1., .405, t) - abs(uv.y - middle), ends);
+    // Single hairs break up the border of brows and lashes.
     let hairs = grain(vec3f((uv.x - uv.y * .8) * 1500., (uv.y + uv.x * .3) * 260., 8.));
-    let brow = inside(edge.y + (hairs - .5) * .0016 * fine, line.y + .0012);
+    let frayed = (hairs - .5) * .0016 * fine;
+    let brow = max(inside(edge.y + frayed, line.y + .0012), inside(arch + frayed, w + .0012) * step(.045, ahead));
     return mix(c, m.trim * .55 + m.main * .05, brow * (.74 + .2 * hairs * fine));
 }
 

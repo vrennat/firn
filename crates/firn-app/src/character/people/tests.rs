@@ -109,7 +109,7 @@ fn every_skier_is_sound_and_keeps_to_the_budget() {
         let most = if covered {
             [32_000, 23_000, 12_800, 5_400]
         } else {
-            [38_000, 28_000, 14_000, 6_600]
+            [38_000, 28_500, 14_000, 6_600]
         };
         for (detail, most) in Detail::ALL.into_iter().zip(most) {
             let mesh = build(&look, SkiPreset::AllMountain, detail, false, &mut closet);
@@ -269,14 +269,14 @@ fn there_is_no_gap_round_the_neck() {
     assert!(bad.is_empty(), "{} gaps: {bad:#?}", bad.len());
 }
 
-/// Nothing of the head comes through a hat or a buff.
+/// Nothing of the head comes through a hat, a buff or hair.
 #[test]
 fn covers_lie_over_the_head() {
     let slots = [Slot::Head, Slot::Face];
     let mut bad = vec![];
     for body in BODIES {
         let form = Form::new(body);
-        for styles in [[0, 0, 0], [0, 3, 0], [0, 4, 2], [6, 4, 2]] {
+        for styles in [[0, 0, 0], [0, 3, 0], [0, 4, 2], [6, 4, 2], [6, 0, 2]] {
             let mut look = Look {
                 body,
                 ..Look::default()
@@ -300,6 +300,24 @@ fn covers_lie_over_the_head() {
                 // Ears lie over the edge of a buff.
                 if cover > 0. && through > 0.009 {
                     bad.push(format!("{body:?} {styles:?}: {through} at {p}"));
+                }
+            }
+        }
+    }
+    for (body, hair) in BODIES.into_iter().flat_map(|b| [0, 1, 4].map(|h| (b, h))) {
+        let look = bare(with(Part::Hair, hair));
+        for detail in [Detail::Close, Detail::Near] {
+            let mesh = made(&Look { body, ..look }, detail);
+            let middle = Form::new(body).sized_head(Vec3::new(0., 1.735, 0.));
+            for v in (mesh.vertices.iter()).filter(|v| v.slot[0] == Slot::Skin as u8) {
+                let p = Vec3::from_array(v.position);
+                let way = (p - middle).normalize();
+                // Well behind the hairline.
+                if way.y > 0.75 || way.y > 0.4 && way.z < 0.1 {
+                    let over = farthest(&hits(&mesh, &[Slot::Hair], middle, way));
+                    if over < p.distance(middle) {
+                        bad.push(format!("hair {hair} {detail:?} {body:?}: {over} at {p}"));
+                    }
                 }
             }
         }

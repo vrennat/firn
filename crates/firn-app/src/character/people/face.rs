@@ -47,7 +47,7 @@ pub const KIND: Kind = Kind {
         (&[Part::Eyewear], eyes),
         (&[Part::Headwear], ears),
         (&[Part::Face, Part::Jacket, Part::Pack], shirt),
-        (&[Part::Eyewear, Part::Face], cover::make),
+        (&[Part::Headwear, Part::Eyewear, Part::Face], cover::make),
     ],
     paint,
 };
@@ -57,7 +57,7 @@ pub fn free(w: &Wearer) -> bool {
     w.style(Part::Face) != BUFF
 }
 
-fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
+fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let tone = SKIN_TONES[usize::from(look.skin)];
     // Bright snow all around takes the palest to white otherwise.
     let skin = shade(
@@ -78,6 +78,7 @@ fn paint(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
             Slot::Skin,
             Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
                 .gloss(0.16)
+                .brows(0.0042 * mix(1., 0.84, form.woman))
                 .stubble(if beard { 0.5 } else { 0. }),
         ),
         (Slot::Eye, Material::new(eye, Weave::Smooth).gloss(0.85)),
@@ -206,7 +207,7 @@ fn own(form: &Form, p: Vec3) -> Vec3 {
 }
 
 /// Colour of the skin: how cold it is goes into `loose`, and dark hairs into `trim`.
-fn colour(c: &mut Corner, woman: f32) {
+fn colour(c: &mut Corner) {
     // Before the face got its own shape.
     let p = Vec3::new(c.cloth.x, c.cloth.y, c.p.z) * 1000.;
     let x = p.x.abs();
@@ -227,15 +228,6 @@ fn colour(c: &mut Corner, woman: f32) {
             1.,
             step(0.4, 1.1, nostril.length()).max(step(31.5, 35., p.y)),
         );
-    }
-    // Brows: from over the inner corner of the eye up and out, thinner to the end.
-    let t = ((x - 15.) / 37.).clamp(0., 1.);
-    let middle = 91.8 + 6.4 * t - 6.8 * step(0.55, 1.15, t) * t + p.x.signum() * 0.5;
-    let thick = mix(4.2, 1.7, t) * mix(1., 0.84, woman);
-    let ends = (x - 13.5).min(53. - x) * 0.6;
-    let brow = (thick - (p.y - middle).abs()).min(ends);
-    if p.z > 50. && p.y > 84. {
-        c.trim = brow * 0.001;
     }
 }
 
@@ -390,10 +382,13 @@ fn skin(w: &Wearer) -> Piece {
     }
     let mut out = cage.piece();
     for c in &mut out.corners {
-        colour(c, form.woman);
+        colour(c);
         let p = (c.p - at(Vec3::ZERO)) * 1000.;
         // The neck goes with the collars round it.
         c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
+        // It gives way under the hair.
+        let behind = step(-28., -46., p.z) * step(78., 98., p.y);
+        c.p -= c.n * (0.008 * behind.max(step(150., 168., p.y)));
     }
     let whole = out.tris.len();
     // Every hair covers the back and the top of the head.
@@ -407,7 +402,7 @@ fn skin(w: &Wearer) -> Piece {
         out.under(&hats::lining, &|p| hats::brim(p) - p.y);
     }
     if !free(w) {
-        out.under(&cover::away, &|p| cover::past(goggles, p));
+        out.under(&cover::away, &|p| cover::past(w, p));
     }
     // Eyes and mouth keep what the back of the head can spare.
     // What is left stays as fine.
