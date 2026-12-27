@@ -36,9 +36,12 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
   skis slide around. The steering follows travel. A 180 can also land
   backwards. Watch for SWITCH next to the speed.
 - **Rails.** Get lined up before the dyed lip. Let the skis turn across a
-  narrow rail on contact. Tap left or right to swap, hold to step off,
-  or pop to leave early. On boxes a tap turns the skis across. Watch the
-  slide distance through the dismount.
+  narrow rail on contact. Tap left or right to turn to the next stance,
+  hold to spin all the way round, and let go to run out into a stance.
+  Pop to leave early: with the stick held you go off to that side, let
+  go you go straight up and back onto the rail.
+  A 360 fits on the boxes of Sidecar. Watch the slide distance through
+  the dismount.
 - **Halfmoon.** Start on Superpipe. Hold a turn up the wall, crouch,
   then flick up near the lip. Keep steering into the first part of the
   air to spin. Start with a release near the apex. For a backflip, pull

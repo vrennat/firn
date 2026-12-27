@@ -34,8 +34,6 @@ pub struct InputOptions {
     /// In a flight with time for a flip. After a pop, W and S pressed just before it were
     /// meant for that as well.
     pub soaring: bool,
-    /// Horizontal arrows can twist the skis through rail contact.
-    pub rail: bool,
 }
 
 impl Default for InputOptions {
@@ -48,7 +46,6 @@ impl Default for InputOptions {
             riding: false,
             aloft: false,
             soaring: false,
-            rail: false,
         }
     }
 }
@@ -575,8 +572,7 @@ impl Controls {
         /// noticed a little after it. Without a pop it was `go` or the brake: off a cliff
         /// that would throw them over.
         const EARLY: f64 = 0.35;
-        let [aloft, rail, soaring] =
-            [options.aloft, options.rail, options.soaring].map(|on| on && options.riding);
+        let [aloft, soaring] = [options.aloft, options.soaring].map(|on| on && options.riding);
         for (i, key) in [KeyW, KeyS].into_iter().enumerate() {
             let down = self.held_or_tapped(key);
             self.held[i] = if down { self.held[i] + dt } else { 0. };
@@ -585,8 +581,7 @@ impl Controls {
             }
         }
         for key in KEYS {
-            let held = (aloft || rail && matches!(key, ArrowLeft | ArrowRight))
-                && self.held_or_tapped(key);
+            let held = aloft && self.held_or_tapped(key);
             let new = held && !self.prev_keys.contains(&key);
             if new || held && self.air_keys.contains(&key) {
                 self.air_keys.insert(key);
@@ -840,19 +835,6 @@ mod tests {
             }
             assert_eq!(sticks(fly(&[KeyS], true, true)), then);
         }
-    }
-
-    #[test]
-    fn rail_twist_does_not_turn_the_camera_or_start_a_flip() {
-        let mut controls = test_controls(HashSet::from([ArrowRight, KeyW]));
-        let rail = InputOptions {
-            riding: true,
-            rail: true,
-            ..Default::default()
-        };
-        controls.note_air_keys(rail, 0.016);
-        let (frame, look) = controls.axes_from(PadSnapshot::default(), rail);
-        assert_eq!((frame.side(), frame.stance(), look.x), (1., 0., 0.));
     }
 
     #[test]

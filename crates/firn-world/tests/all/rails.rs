@@ -73,7 +73,8 @@ fn far_off_means_past_it() {
 #[test]
 fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     let mut fell = Vec::new();
-    for trick in [Trick::Turns, Trick::Pop, Trick::PopLeft, Trick::Hold] {
+    let [_, _, up, aside, _, spin, ..] = Trick::all();
+    for trick in [Trick::There, up, aside, spin] {
         let tries = [Entry {
             trick,
             ..Entry::default()
@@ -86,12 +87,14 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
                 match trick {
                     // A shorter one is over before the skis are round. On a wide one
                     // they go across and back, on a thin one from side to side.
-                    Trick::Turns if t.slid > 9.0 => {
+                    Trick::There if t.slid > 9.0 => {
                         let thin = rail.narrow();
                         let round = if thin { left - right } else { left.max(-right) };
                         assert!(round > 75.0, "{name}: {right} {left}");
                     }
-                    Trick::PopLeft => assert_eq!(t.exit, Some(Exit::Pop), "{name}"),
+                    Trick::Pop(_) if trick != up => {
+                        assert_eq!(t.exit, Some(Exit::Pop), "{name}");
+                    }
                     _ => {}
                 }
             }
@@ -101,12 +104,13 @@ fn every_key_does_something_on_a_rail_and_seldom_ends_in_a_fall() {
     assert!(fell < 0.05, "{fell}");
 }
 
+fn rail(name: &str) -> usize {
+    let mut rails = park_world().rails().iter();
+    rails.position(|r| r.plan.name == name).unwrap()
+}
+
 fn rainbow() -> usize {
-    park_world()
-        .rails()
-        .iter()
-        .position(|r| r.plan.name == "Rainbow rail")
-        .unwrap()
+    rail("Rainbow rail")
 }
 
 #[test]
@@ -130,6 +134,93 @@ fn losing_the_rainbow_rail_does_not_wind_the_skier_up() {
         fold > 0.4 && spin < 25.,
         "fold cosine {fold}, spin {spin} rad/s"
     );
+}
+
+#[test]
+fn a_spin_that_passes_straight_as_it_lands_stays_on_a_narrow_rail() {
+    let index = rail("Slopestyle rainbow");
+    for side in [-1.0, 1.0] {
+        for pace in [0.94, 0.96, 0.98, 1.0] {
+            let entry = Entry {
+                switch: true,
+                trick: Trick::PopIn(0.2),
+                side,
+                pace,
+                ..Entry::default()
+            };
+            let told = attempt(park_world(), index, &entry, |_, _| ());
+            assert!(told.on.is_some(), "{side} {pace}: never on it");
+            assert!(told.exit != Some(Exit::Lost), "{side} {pace}: lost it");
+            assert!(told.fell.is_none(), "{side} {pace}: fell");
+        }
+    }
+}
+
+#[test]
+fn a_spin_off_the_lip_comes_down_across_a_thin_rail() {
+    // A brisk skier used to slip off the first and come down along the other two.
+    for (name, side) in [
+        ("S-rail", 1.0),
+        ("Rainbow rail", -1.0),
+        ("Rainbow rail", 1.0),
+        ("Long kink", -1.0),
+        ("Long kink", 1.0),
+    ] {
+        let entry = Entry {
+            trick: Trick::PopIn(0.1),
+            side,
+            pace: 1.05,
+            ..Entry::default()
+        };
+        let mut touch = None;
+        let told = attempt(park_world(), rail(name), &entry, |sim, _| {
+            let grind = &sim.snapshot().grind;
+            if grind.on && grind.stance == 1.0 {
+                touch.get_or_insert(grind.yaw.sin().abs().asin().to_degrees());
+            }
+        });
+        let case = format!("{name}, {side}: {touch:?} {told:?}");
+        assert!(touch.unwrap() > 70.0, "{case}");
+        assert_eq!((told.exit, told.fell), (Some(Exit::End), None), "{case}");
+    }
+}
+
+#[test]
+fn a_turn_let_go_late_keeps_a_thin_rail_and_comes_down_in_line() {
+    // Let go 0.3 to 0.4 s before the end. Skis that come into line at once slip off the first
+    // two rails. The snow behind the others is near, and skis that lie across until the end
+    // of those still do so on the snow.
+    for (name, side, holds) in [
+        ("Down rail", -1.0, [0.501, 0.526]),
+        ("Flat-down rail", 1.0, [0.892, 0.917]),
+        ("Pipe slide", -1.0, [0.843, 0.893]),
+        ("Rainbow rail", -1.0, [0.489, 0.514]),
+    ] {
+        for hold in holds {
+            let entry = Entry {
+                trick: Trick::Hold(hold),
+                side,
+                ..Entry::default()
+            };
+            let (mut was, mut off) = (false, None);
+            let told = attempt(park_world(), rail(name), &entry, |sim, _| {
+                let snap = sim.snapshot();
+                was |= snap.grind.on;
+                let snow = snap.skis[0].load + snap.skis[1].load > 60.0;
+                if was && !snap.grind.on && snow && off.is_none() {
+                    let ski = snap.skis[0].pose.forward() + snap.skis[1].pose.forward();
+                    let straight = ski.normalize().dot(snap.velocity.normalize()).abs();
+                    off = Some(straight.acos().to_degrees());
+                }
+            });
+            let case = format!("{name}, {hold} s: {off:?} {told:?}");
+            assert!(
+                told.exit == Some(Exit::End) && told.fell.is_none(),
+                "{case}"
+            );
+            assert!(off.unwrap() < 30.0, "{case}");
+        }
+    }
 }
 
 #[test]

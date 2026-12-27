@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use firn_sim::{
     air::Air,
-    math::Pose,
+    math::{Pose, wrap_angle},
     ski::SkiPreset,
     skier::{Landed, Trick},
     snapshot::{RAGDOLL_BODIES, SKI_NODES, SimEvent, SkierMode, Snapshot},
@@ -482,7 +482,9 @@ fn between(a: &Snapshot, b: &Snapshot, t: f64, span: f64) -> Snapshot {
     }
     s.grind.stance = lerp(a.grind.stance, b.grind.stance);
     if a.grind.stance > 0. && b.grind.stance > 0. {
-        s.grind.yaw = lerp(a.grind.yaw, b.grind.yaw);
+        // The short way round, past half a turn too.
+        let by = wrap_angle(b.grind.yaw - a.grind.yaw);
+        s.grind.yaw = a.grind.yaw + by * t;
         s.grind.sway = lerp(a.grind.sway, b.grind.sway);
     } else if a.grind.stance > 0. {
         s.grind.end = a.grind.end;

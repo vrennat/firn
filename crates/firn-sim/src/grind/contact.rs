@@ -60,6 +60,7 @@ impl Grind {
         let mut out = Touch::default();
         let held = self.load[i];
         self.load[i] = 0.0;
+        self.beside[i] = !rail.narrow();
         // Where the foot will be if nothing changes, as the solver assumes.
         let com = foot.com() + foot.velocity * dt;
         let q = (glam::DQuat::from_scaled_axis(foot.spin * dt) * foot.pose.q).normalize();
@@ -103,6 +104,7 @@ impl Grind {
         if to <= from {
             return out;
         }
+        self.beside[i] = false;
 
         let [stiff, damp] = t.contact;
         let mut total = 0.0;

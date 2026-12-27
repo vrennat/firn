@@ -367,9 +367,6 @@ pub struct SkierTuning {
     pub steady: SteadyTuning,
     /// Pipes, quarterpipes and other curved walls.
     pub ride: RideTuning,
-    /// Seconds of continuous tilt before stepping off a long rail. Shorter
-    /// slides scale this down.
-    pub rail_hold: f64,
     /// How fast the hand brings the body back over the feet, fore and aft, 1/s.
     pub fore_rate: f64,
     /// Seconds over which sensed acceleration is smoothed.
@@ -533,7 +530,6 @@ impl Default for SkierTuning {
             drag_area: [0.65, 0.25],
             steady: SteadyTuning::default(),
             ride: RideTuning::default(),
-            rail_hold: 0.42,
             fore_rate: 4.0,
             sense: 0.0143,
             skid: [0.0256, 1.46],

@@ -72,7 +72,7 @@
         (at: (532, 530), turn: 0, rail: (name: "Curved cedar", style: Log, width: 0.42, height: 0.48, legs: [(long: 6), (long: 11, turn: 14)])),
         (at: (548, 660), turn: 0, rail: (name: "Banquet table", style: Table, width: 0.9, height: 0.62, legs: [(long: 10)])),
         (at: (532, 780), turn: 0, rail: (name: "Giant timber", style: Log, width: 0.48, height: 0.56, legs: [(long: 22)])),
-        (at: (259, 806), turn: 0, rail: (name: "Flume trunk", style: Log, width: 0.44, height: 0.46, legs: [(long: 14)])),
+        (at: (259, 806), turn: 0, rail: (name: "Flume trunk", style: Log, width: 0.44, height: 0.46, legs: [(long: 14)], lip: (over: 0.2))),
         (at: (277, 882), turn: 17, rail: (name: "Flume bridge", style: Table, width: 0.85, height: 0.54, legs: [(long: 9)])),
     ],
     jumps: [

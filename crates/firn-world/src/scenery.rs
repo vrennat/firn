@@ -1193,6 +1193,9 @@ impl Props {
                     continue;
                 }
             }
+            if world.rails.need(x, z, model.reach() * scale) {
+                continue;
+            }
             let mask = world.side.mask[world.nearest(x, z)];
             if start < if solid { 48. } else { 9. } || mask & (GROOM | BUILT) != 0 {
                 continue;

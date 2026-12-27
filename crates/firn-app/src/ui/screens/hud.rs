@@ -295,7 +295,7 @@ pub(super) fn draw_skiing(
                     };
                     (word, ((1.15 - (snap.time - at)) / 0.3).clamp(0., 1.) as f32)
                 }
-                None if snap.grind.yaw.abs() > 0.75 => ("SLIDE", 1.),
+                None if snap.grind.yaw.sin().abs() > 0.68 => ("SLIDE", 1.),
                 None => ("50-50", 1.),
             };
             let (length, unit) = session.settings.units.height(slide.metres);
@@ -529,8 +529,8 @@ pub(super) fn draw_skiing(
         let snap = &session.last_snapshot;
         let mut items = if rail {
             vec![
-                (PromptGlyph::Turn, "Tap to rotate, hold to exit"),
-                (PromptGlyph::Pop, "Pop out"),
+                (PromptGlyph::Turn, "Tap to turn, hold to spin"),
+                (PromptGlyph::Pop, "Pop off"),
                 (PromptGlyph::Slow, "Slow"),
             ]
         } else if snap.trick.on

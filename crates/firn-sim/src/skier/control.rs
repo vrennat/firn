@@ -126,7 +126,7 @@ pub struct Controller {
     #[serde(default)]
     shift: f64,
     #[serde(default)]
-    pub(super) pop: Pop,
+    pub(crate) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
     #[serde(default)]
     glide: f64,
@@ -287,7 +287,7 @@ fn servo(from: DQuat, to: DQuat, spin: DVec3, tilt: [f64; 2], twist: [f64; 2]) -
 
 impl Controller {
     /// The flight under way, for tricks.
-    pub(super) fn air(&self) -> Option<Air> {
+    pub(crate) fn air(&self) -> Option<Air> {
         (self.flight.air > 0.0).then_some(Air {
             time: self.flight.air,
             left: self.flight.left + self.flight.later,

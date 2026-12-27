@@ -3,12 +3,12 @@
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::game::loader::load_or_build;
 use firn_sim::{
-    grind::Mode, input::InputFrame, math::TAU, sim::Setup, skier::SkierTuning, snapshot::SkierMode,
-    terrain::Terrain, weather::presets,
+    math::TAU, sim::Setup, skier::SkierTuning, snapshot::SkierMode, terrain::Terrain,
+    weather::presets,
 };
 use firn_world::{
     Mountain,
-    rails::trial::{Entry, Trick, approach, keys},
+    rails::trial::{Entry, Robot, Trick, approach},
 };
 use std::{fs, path::Path, sync::Arc};
 
@@ -16,9 +16,10 @@ const DT: f64 = 1. / 60.;
 const ACROSS: u32 = 4;
 const STOPS: usize = 12;
 
-/// `rail-3` rides the fourth rail, `rail-3-1` with the second trick of the test
-/// bench. `ASIDE` and `AIM` are its errors, as there. `EYE=20,2` looks from 20
-/// degrees around the skier and 2 m farther up in place of the player's camera.
+/// `rail-3` rides the fourth rail, `rail-3-1` with the second trick of the test bench.
+/// `ASIDE`, `SIDE`, `HOLD`, `OVER` and so on are as in [`Entry::from_env`]. `EYE=20,2`
+/// looks from 20 degrees around the skier and 2 m farther up in place of the player's
+/// camera.
 /// `SPAN=-1,4` spreads the pictures evenly from 1 m before the rail to 4 m along
 /// it.
 pub(super) fn run(
@@ -36,19 +37,16 @@ pub(super) fn run(
         .next()
         .and_then(Result::ok)
         .ok_or("expected rail-NUMBER")?;
-    let trick = numbers.next().and_then(Result::ok).unwrap_or(0);
-    let entry = Entry {
-        aside: env("ASIDE").unwrap_or(0.),
-        aim: env("AIM").unwrap_or(0.),
-        pace: env("PACE").unwrap_or(1.),
-        trick: *Trick::ALL.get(trick).ok_or("no such trick")?,
-        ..Entry::default()
-    };
+    let mut entry = Entry::from_env().ok_or("no such try")?;
+    if let Some(Ok(trick)) = numbers.next() {
+        entry.trick = *Trick::all().get(trick).ok_or("no such trick")?;
+    }
     let snow = Default::default();
     let weather = env("WEATHER").unwrap_or(0.) as usize;
     let world = load_or_build(place, &presets()[weather], &snow)?;
     let rail = world.rails().get(index).ok_or("no such rail")?.clone();
     let spawn = approach(&world, index, &entry);
+    let mut robot = Robot::new(entry, &world, index);
     let setup = Setup::default();
     let mut ride = Ride::real_mountain(world, spawn, setup, SkierTuning::default(), snow);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -82,16 +80,9 @@ pub(super) fn run(
     });
     let mut camera = Camera::default();
     crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
-    let (mut next, mut on) = (0, 0.);
+    let mut next = 0;
     for _ in 0..60 * 12 {
-        let drive = |r: &Ride| {
-            let g = &r.sim().unwrap().skier.grind;
-            if g.mode != Mode::On {
-                return InputFrame::default();
-            }
-            on += firn_sim::sim::TICK;
-            keys(entry.trick, g.s, long, on)
-        };
+        let drive = |r: &Ride| robot.step(&r.sim().unwrap().skier.grind);
         let s = ride.advance_driven(DT, drive, |_| {});
         let mut view = camera.update(&s, &*ride.hill, DT, Default::default(), Default::default());
         if let Some([turn, up, ..]) = eye.as_deref() {

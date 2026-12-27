@@ -180,6 +180,27 @@ fn skis_clear_obstacles_on_the_way_to_mountain_rails() {
 }
 
 #[test]
+fn a_pop_to_either_side_of_a_mountain_rail_finds_only_snow() {
+    for id in ["firn", "stormglass", "paperwood"] {
+        let w = World::build(mountain(id).unwrap()).unwrap();
+        for rail in w.rails() {
+            let mut s = -10.0;
+            while s < rail.length() + 20.0 {
+                let p = rail.at(s).p;
+                let name = &rail.plan.name;
+                w.obstacles(p.x, p.z, 4.0, &mut |o| {
+                    panic!("{id}/{name}: {o:?} stands beside it at {s} m");
+                });
+                w.contacts(p.x, p.z, 4.0, 0.0, &mut |c| {
+                    panic!("{id}/{name}: {c:?} beside it at {s} m");
+                });
+                s += 1.0;
+            }
+        }
+    }
+}
+
+#[test]
 fn lifts_pass_over_a_skiers_head() {
     let w = world();
     assert!(w.ropes().len() >= 2);

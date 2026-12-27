@@ -15,10 +15,26 @@ pub fn share(grind: &GrindSnap) -> f64 {
 /// Where to look: past the end of the rail, down to where the landing is.
 pub fn gaze(grind: &GrindSnap, ahead: DVec3, head: DVec3) -> DVec3 {
     let way = (grind.end - head) * DVec3::new(1.0, 0.0, 1.0);
-    // Close to the end the eyes are already on the snow beyond.
-    let near = smoothstep(6.0, 1.5, way.length());
+    // Close to the end the eyes are already on the snow beyond, and nobody looks back at an
+    // end that lies behind.
+    let near = if way.dot(ahead) < 0.0 {
+        1.0
+    } else {
+        smoothstep(6.0, 1.5, way.length())
+    };
     let end = grind.end + ahead.normalize_or_zero() * 3.0;
     ahead.lerp(end - head, share(grind) * (1.0 - near))
+}
+
+/// Which shoulder to look back over, +1 for the left one. `way` is where the skier
+/// goes, seen from the hips. Turning on a rail they pass it from one to the other as
+/// soon as the end is clearly on that side.
+pub fn over(grind: &GrindSnap, shoulder: f64, way: DVec3) -> f64 {
+    if grind.stance > 0.5 && shoulder * way.x < -0.25 {
+        -shoulder
+    } else {
+        shoulder
+    }
 }
 
 /// Where a hand goes, seen from the chest. `sign` is +1 for the left one, `t` the
@@ -28,7 +44,7 @@ pub fn hand(grind: &GrindSnap, tune: &CharacterTuning, sign: f64, usual: DVec3, 
     let across = smoothstep(0.3, 0.93, fabs(grind.yaw.sin()));
     // The arm on the side the rail runs to points along it, the other one trails
     // a little higher.
-    let leads = sign * grind.yaw < 0.0;
+    let leads = sign * grind.yaw.sin() < 0.0;
     let turned = if leads {
         DVec3::new(0.02, -0.05, 0.10)
     } else {
@@ -62,7 +78,7 @@ mod tests {
     use super::*;
     use crate::character::{AnimView, Animator, Bone};
     use firn_sim::terrain::Terrain;
-    use firn_world::rails::trial::{Entry, attempt};
+    use firn_world::rails::trial::{Entry, Flick, Trick, attempt};
     use firn_world::{World, mountain};
 
     #[test]
@@ -75,6 +91,49 @@ mod tests {
         }
         assert_eq!(gaze(&grind, DVec3::Z, usual), DVec3::Z);
         assert_eq!(upright(&grind), 1.0);
+    }
+
+    /// Out over the end of a box with a spin, to both sides. The end is behind the skier by
+    /// the time the skis have come into line, and the stance for the rail is back.
+    #[test]
+    fn behind_a_rail_the_head_stays_up_until_the_snow() {
+        let world = World::build(mountain("park").unwrap()).unwrap();
+        let index = (world.rails().iter())
+            .position(|r| r.plan.name == "Flat box")
+            .unwrap();
+        for side in [-1.0, 1.0] {
+            let entry = Entry {
+                trick: Trick::Pop(Flick {
+                    late: true,
+                    ..Flick::over(-0.5, 0.2)
+                }),
+                side,
+                ..Entry::default()
+            };
+            let mut anim = Animator::new(&CharacterTuning::default());
+            let (mut tick, mut seen, mut most) = (0, 0, 0.0_f64);
+            let told = attempt(&world, index, &entry, |sim, _| {
+                tick += 1;
+                if tick % 16 != 0 {
+                    return;
+                }
+                let snap = sim.snapshot();
+                let view = AnimView {
+                    look_ahead: None,
+                    ground: &|x, z| world.surface(x, z).height,
+                    dt: 0.016,
+                };
+                let pose = anim.update(snap, &view);
+                let past = (snap.com - snap.grind.end).dot(snap.velocity.normalize());
+                if snap.grind.stance > 0.0 && past > 3.0 {
+                    seen += 1;
+                    let q = (anim.skeleton()).world_bone_rotation(Bone::Head, &pose.bones);
+                    most = most.max((q * DVec3::Y).angle_between(DVec3::Y).to_degrees());
+                }
+            });
+            assert!(told.fell.is_none() && seen > 12, "{side}: {seen} {told:?}");
+            assert!(most < 40.0, "{side}: the head hangs {most:.0} degrees");
+        }
     }
 
     /// The drawn skier on a box, skis straight, and on a thin rail, skis across.
