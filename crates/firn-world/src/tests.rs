@@ -293,3 +293,23 @@ fn every_place_file_is_in_the_game() {
 }
 
 mod scenery;
+
+#[test]
+fn stormglass_runs_into_the_bowl_without_a_push() {
+    let w = scenery::built(mountain("stormglass").unwrap());
+    // The dome used to send a neutral skier west, away from Fair Weather.
+    let d = &w.drop_points()[0];
+    let (x, z) = w.mountain().route(0).nth(59).unwrap();
+    let ahead = DVec3::new(x - d.position.x, 0., z - d.position.z).normalize();
+    let aligned = d.facing.with_y(0.).normalize().dot(ahead);
+    let fall = d.position.y - w.height(x, z);
+    // On Falling Glass, check the whole approach, not just the steeper
+    // ground at the bottom where the skier is already picking up speed.
+    let line: Vec<_> = w.mountain().route(1).collect();
+    let height = |at: usize| w.height(line[at].0, line[at].1);
+    let bench = height(400) - height(700);
+    assert!(
+        aligned > 0.98 && fall > 16. && bench > 68.,
+        "start alignment {aligned}, drops in the first 60 m and across the 300 m bench: {fall}, {bench}"
+    );
+}
