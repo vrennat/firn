@@ -153,6 +153,7 @@ fn shirt(w: &Wearer) -> Piece {
     let form = w.form;
     // A buff covers all but the foot of it.
     let rows = if free(w) { &ROWS[..] } else { &ROWS[4..] };
+    let mut lies: Vec<Vec3> = vec![];
     for &(y, room, open, way) in rows {
         for k in 0..=cols {
             let (s, c) = (k as f32 / cols as f32 * std::f32::consts::TAU).sin_cos();
@@ -160,16 +161,30 @@ fn shirt(w: &Wearer) -> Piece {
             let up = y - 0.010 * c.max(0.) * step(1.53, 1.56, y);
             // As thin as the neck is.
             let neck = 1. - form.face.neck.max(0.) * step(1.53, 1.555, y);
-            let at = |room: f32| {
-                let [side, ahead] = [0.0525, 0.0575].map(|r| r * neck + room);
-                Vec3::new(s * side, up, -0.0115 + c * ahead)
-            };
+            let deep = |p: Vec3, by: f32| w.coat().away(p) < -by;
             // The foot of it reaches out to the jacket and stays under it.
-            let mut room = room;
-            while room > 0.009 && w.coat().away(at(room)) > -0.010 {
-                room -= 0.003;
+            let reach = |low: f32| {
+                let mut room = room;
+                loop {
+                    let [side, ahead] = [0.0525, 0.0575].map(|r| r * neck + room);
+                    let p = Vec3::new(s * side, up - low, -0.0115 + c * ahead);
+                    if room < 0.009 || deep(p, 0.012) {
+                        return p;
+                    }
+                    room -= 0.001;
+                }
+            };
+            // All the way from the row above, too: the jacket is hollow where the shoulders
+            // begin, and there it goes down farther.
+            let (mut p, mut low) = (reach(0.), 0.);
+            if room > 0.009 {
+                let above = lies[lies.len() - cols - 1];
+                while low < 0.05 && !deep(p.midpoint(above), 0.007) {
+                    low += 0.004;
+                    p = reach(low);
+                }
             }
-            let p = at(room);
+            lies.push(p);
             let n = Vec3::new(s * way, 0.6, c * way).normalize();
             let mut corner = Corner::new(p, n, Slot::Lining, HEAD);
             corner.hold = form.trunk_hold(p);

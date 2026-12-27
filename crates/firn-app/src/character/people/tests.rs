@@ -159,7 +159,14 @@ fn clothes_fit_each_size() {
         }
         covers_lie_over_the_head(body, &mut closet);
         cloth_has_no_holes(body);
+        nothing_comes_out_under_a_collar(body, &mut closet);
     }
+    // The hollow over the shoulders is deepest on one who is broad but not the broadest.
+    let broad = Body {
+        build: 12,
+        ..Look::default().body
+    };
+    nothing_comes_out_under_a_collar(broad, &mut closet);
 }
 
 /// Jacket and trousers are open where somebody puts a head, a hand, a leg or a
@@ -367,6 +374,39 @@ fn there_is_no_gap_round_the_neck(name: &str, body: Body, mesh: &SkinMesh) {
                 seen.any(|h| h.1 && h.0 < 0.2),
                 "{name} {body:?} at {k}, {steep}"
             );
+        }
+    }
+}
+
+/// The lining of a collar and the foot of the shirt lie under the jacket. No hood
+/// covers the back when it is on the head.
+fn nothing_comes_out_under_a_collar(body: Body, closet: &mut Closet) {
+    let form = Form::new(body);
+    let (low, high) = (form.up(1.40), form.up(1.56));
+    for (jacket, (detail, cover)) in
+        (0..6).flat_map(|j| [(j, (Detail::Close, 2)), (j, (Detail::Middle, 0))])
+    {
+        let mut look = with(Part::Jacket, jacket);
+        look.part_mut(Part::Face).style = cover;
+        look.part_mut(Part::Pack).style = 0;
+        look.body = body;
+        let mesh = closet.parts(&look, detail, &[Part::Jacket, Part::Face]);
+        let coat = Cloth::new(&mesh, &[Slot::Jacket]);
+        for face in Cloth::new(&mesh, &[Slot::Lining]).0 {
+            let corners = [Vec3::ZERO, face.e, face.f].map(|e| face.a + e);
+            for p in corners.into_iter().chain([face.middle]) {
+                if !(low..high).contains(&p.y) || p.x.abs() > 0.11 {
+                    continue;
+                }
+                // From well inside, level and away from the neck.
+                let out = (p + Vec3::Z * 0.02).with_y(0.).normalize();
+                let hits = coat.hits(p - out * 0.06, out, 0.4).map(|h| h.0 - 0.06);
+                let over = hits.max_by(f32::total_cmp).unwrap_or(0.);
+                assert!(
+                    over > -0.0003,
+                    "jacket {jacket} {detail:?} {body:?}: {over} m at {p}"
+                );
+            }
         }
     }
 }

@@ -5,7 +5,7 @@
 use super::body::{Form, Hold, SIDES};
 use super::field::{Fold, Spot, Tube, between, blend, bump, hash, limb, mix, noise, step};
 use super::material::{Material, Slot, Weave, shade};
-use super::net::{Skin, lines};
+use super::net::{Skin, lines, slope};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, face, gloves, hats, pack, trousers};
 use crate::character::look::{Look, Part};
@@ -730,7 +730,12 @@ impl Coat {
                         }
                         _ => 0.,
                     };
-                    let p = if lining { p + n * inside } else { p };
+                    let mut p = if lining { p + n * inside } else { p };
+                    if lining && end == End::Neck && self.cut.quilt.is_some() {
+                        // Nor does it come out again through the hollows of a quilt.
+                        let (d, out, _) = slope(&|p| self.cloth(parts, p), p, 0.003);
+                        p -= out * (d + 0.009).max(0.);
+                    }
                     let mut c = self.corner(form, p, n, chart(p));
                     if lining {
                         c.slot = Slot::Lining;
