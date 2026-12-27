@@ -534,6 +534,15 @@ const POISSON8 = array<vec2f, 8>(
     vec2f(-.084, .878),
     vec2f(-.667, -.666)
 );
+// Where four texels each tell best whether all of these see the same, found by trying edges,
+// strips and spots of light at random.
+const AROUND = array<vec2f, 5>(
+    vec2f(-.56, -.51),
+    vec2f(.41, -.47),
+    vec2f(.32, .33),
+    vec2f(-.15, .78),
+    vec2f(-.39, .01)
+);
 
 // Compare a small receiver footprint at contact. Widen only where
 // the blocker lies several metres above the receiving surface.
@@ -549,16 +558,20 @@ fn sunInMap(i: i32, uv: vec2f, deep: f32, soft: f32) -> f32 {
     let medium=frame.effects.w>.5;
     if medium && !near {return textureSampleCompareLevel(shadows,comparison,uv,i,z);}
     let texels=vec2f(textureDimensions(shadows));
+    // How far around it looks at least, and how much farther where the edge is soft.
+    let least=select(select(.85,.95,mid),1.05+1.3*soft,near);
+    let more=select(1.05,1.45,near);
     var penumbra=0.;
     if near || mid {
-        let wide=select(1.6,2.4,near);
-        // Most points lie all in the sun or all in the shade, and 16 texels around tell.
+        // Most points lie all in the sun or all in the shade, and 20 texels tell. They lie as
+        // far around as any look below: from nearer ones a soft edge would end in a step.
         var open=0.;
-        for(var k=0;k<4;k++){
-            open+=dot(textureGatherCompare(shadows,comparison,uv+POISSON8[k*2]*wide/texels,i,z),vec4f(1.));
+        for(var k=0;k<5;k++){
+            open+=dot(textureGatherCompare(shadows,comparison,uv+AROUND[k]*(least+more)/texels,i,z),vec4f(1.));
         }
-        if open==0. || open==16. {return open/16.;}
+        if open==0. || open==20. {return open/20.;}
         // How far off is what throws the shadow? Its edge gets softer with that.
+        let wide=select(1.6,2.4,near);
         let hi=vec2i(texels)-1;
         var bSum=0.;
         var bCnt=0.;
@@ -571,8 +584,7 @@ fn sunInMap(i: i32, uv: vec2f, deep: f32, soft: f32) -> f32 {
         }
         if bCnt>0. {penumbra=smoothstep(0.,select(.018,.012,near),bSum/bCnt);}
     }
-    let baseR=select(select(.85,.95,mid),1.05,near);
-    let r=(baseR+penumbra*select(1.05,1.45,near)+select(0.,1.3*soft,near))/texels;
+    let r=(least+penumbra*more)/texels;
     let taps=select(4,8,!medium && (near || mid));
     var tap=0.;
     for(var k=0;k<8;k+=8/taps){tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);}
