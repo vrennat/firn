@@ -12,6 +12,7 @@ pub mod places;
 pub mod race;
 mod runs;
 mod skiing;
+pub use skiing::TURNED_OVER;
 mod stats;
 pub mod wardrobe;
 use runs::fallback_drop_infos;

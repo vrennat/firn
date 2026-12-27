@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::TURNED_OVER;
 use crate::ui::prompts::paint_badge;
 use firn_sim::grind::{Exit, Mode as RailMode};
 
@@ -155,14 +156,15 @@ pub(super) fn draw_skiing(
     if session.camera.mode != CamMode::Scout {
         let live = session.settings.hud == HudMode::Minimal;
         let air = &session.last_snapshot.trick;
-        // A trim of a few degrees is no trick to talk about.
+        // A trim is no trick to talk about, also not on top of the slope of the landing.
         let [spin, flip] = air.turned;
-        let turns = air.on && (spin.abs() > 0.5 || flip.abs() > 0.65);
+        let over = flip.abs() > TURNED_OVER;
+        let turns = air.on && (spin.abs() > 0.5 || over);
         if session.says_let_go() {
             let words = ["Let go to land", ""].map(String::from);
             draw_note(&fg, theme, screen, words, theme.accent(), 1.0, scale);
         } else if live && (turns || air.grab.is_some()) {
-            let move_name = if flip.abs() > 0.65 && flip.abs() > spin.abs() {
+            let move_name = if over && flip.abs() > spin.abs() {
                 if flip < 0. {
                     "BACKFLIP".into()
                 } else {

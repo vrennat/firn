@@ -3,6 +3,9 @@
 use super::*;
 use crate::settings::TRICKS_LEARNT;
 
+/// Over forward or back by less than this, rad, a skier only leans. A flip is further
+/// round by the time it matters.
+pub const TURNED_OVER: f64 = 1.;
 /// How long the name of a trick stays, s.
 const TRICK_SECS: f32 = 1.8;
 
@@ -233,13 +236,14 @@ impl GameSession {
     /// In a turn or a grab with the stick still held, and now is the time to let go.
     pub fn lets_go_now(&self) -> bool {
         let trick = &self.last_snapshot.trick;
-        self.settings.button_hints && trick.tuck > 0.3 && trick.due
+        // A stick that is not quite over tucks a spin up by a quarter.
+        self.settings.button_hints && trick.tuck > 0.2 && trick.due
     }
 
     /// The same, for as long as the player is new to it.
     pub fn says_let_go(&self) -> bool {
         let [_, over] = self.last_snapshot.trick.turned;
-        let landed = if over.abs() > 0.65 {
+        let landed = if over.abs() > TURNED_OVER {
             self.settings.flips_landed
         } else {
             self.settings.spins_landed
