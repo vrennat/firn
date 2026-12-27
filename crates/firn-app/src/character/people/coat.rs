@@ -327,7 +327,8 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     };
     vec![
         (Slot::Jacket, cloth),
-        (Slot::Hood, cloth),
+        // The whole rim of a hood is of the third colour, not only a line on it.
+        (Slot::Hood, cloth.piping(-1.)),
         (Slot::Lining, lining),
         (Slot::Zip, Material::plain(zip, Weave::Smooth).gloss(0.2)),
     ]
@@ -469,8 +470,9 @@ impl Coat {
             }),
             cuff: [0, 1].map(|side| {
                 let way = (form.wrist[side] - form.elbow[side]).normalize();
-                // The cuff of a glove goes 9 cm up.
-                let up = if gloved { 0.070 } else { 0.004 };
+                // The cuff of a long glove goes 9 cm up. A short one goes inside, but the
+                // strap of the pole lies on it round the wrist and needs its place.
+                let up = if gloved { 0.070 } else { 0.018 };
                 (form.wrist[side] - way * up, way)
             }),
             gloved,
