@@ -1,0 +1,4 @@
+# Leave world caches and local tools out of the scratch copy.
+additional_cargo_args = ["--locked"]
+gitignore = true
+output = "target"

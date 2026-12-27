@@ -2,6 +2,28 @@
 
 Captures and metrics by stage. The files themselves are not in Git.
 
+## Mutation testing
+
+On 27 December 2026 the agent ran the [three focused checks](../docs/mutation-testing.md#focused-runs)
+once against `89323e87` and once with the new tests and fixes. A change
+counts as caught when at least one selected test fails.
+
+| Rule | Caught before | Caught after | Buildable changes |
+| --- | ---: | ---: | ---: |
+| Crouch, flick and push | 48 | 61 | 61 |
+| Gate crossings and race timing | 71 | 125 | 126 |
+| Which ear hears a close pass | 0 | 26 | 27 |
+
+With Rust 1.100.1 and cargo-mutants 27.1.0, two of the 216 changes failed
+to compile in both runs. One gate loop timed out before the tests checked
+the order of gate events. It now fails on the first repeated gate.
+
+Two changes still passed. Including the previous tick in the timing-line
+comparison left the results unchanged on 512 scripted runs down Clatter,
+crossing at most one timing line per tick. Switching ears at zero sideways
+distance changed neither channel across 52,272 inputs. The gain there is zero.
+Reversing left and right as a control changed 32,040 stereo outputs.
+
 ## Recorded foley
 
 Run `cargo run --release -p firn-app --example render_audio -- --foley` from
