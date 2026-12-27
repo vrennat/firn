@@ -39,6 +39,10 @@ pub(super) struct Trunk {
 }
 
 impl Trunk {
+    pub fn nearby(&self) -> Option<Obstacle> {
+        self.tree
+    }
+
     pub fn prepare(&mut self, s: &Snapshot, hill: &dyn Terrain, skis: SkiPreset, dt: f64) {
         let down = s.mode == SkierMode::Crashed;
         if !down {
@@ -104,7 +108,8 @@ impl Trunk {
             let seated = smoothstep(0.48, 0.73, recoil.length());
             let push = self.edge(s, boots, &shape, tree, recoil, up);
             // Catch the edge on impact, before the hips finish recoiling.
-            let catch = 0.10 * (1. - smoothstep(0., 0.16, rise));
+            let catch = (0.10 + 0.24 * smoothstep(0.12, 0.46, recoil.length()))
+                * (1. - smoothstep(0., 0.16, rise));
             push.clamp_length_max(catch)
                 .lerp(push, seated + up * (1. - seated))
         } else {
@@ -205,9 +210,8 @@ impl Trunk {
         up: f64,
     ) -> DVec3 {
         let mut push = DVec3::ZERO;
-        let mut check = |near: DVec3| {
-            let out = near.normalize_or_zero();
-            let room = tree.radius + 0.13 - near.length() + self.planted.pos.dot(out);
+        let mut check = |near: DVec3, out: DVec3| {
+            let room = tree.radius + 0.13 - near.dot(out) + self.planted.pos.dot(out);
             if room > push.length() {
                 push = out * room;
             }
@@ -228,8 +232,23 @@ impl Trunk {
                 forward.with_y(0.),
             ))
         });
+        let tumble = if s.mode == SkierMode::Crashed {
+            1. - smoothstep(0., 0.17, s.rise)
+        } else {
+            0.
+        };
         for (base, way) in pair.into_iter().flatten() {
-            check(closest(shape, base, way));
+            let near = closest(shape, base, way);
+            // Through the tumble a tip can swing all the way across a
+            // sapling between frames. Take the shove towards the boot,
+            // then let the edge slide along the bark as it comes down.
+            let rim = near.length() - tree.radius;
+            let fold = (1. - smoothstep(0.10, 0.30, rim)) * tumble;
+            let mut out = near.normalize_or_zero();
+            if fold > 0. {
+                out = out.lerp(base.normalize_or_zero(), fold).normalize_or_zero();
+            }
+            check(near, out);
         }
         // Check the space between the two tails as well. Pushing each
         // side in turn can leave the trunk wedged between parallel skis.
@@ -241,7 +260,8 @@ impl Trunk {
                 let [a, b] = [left, right].map(|(base, way)| base + way * end);
                 let axis = b - a;
                 let along = (-a.dot(axis) / axis.length_squared().max(1e-6)).clamp(0., 1.);
-                check(a + axis * along);
+                let near = a + axis * along;
+                check(near, near.normalize_or_zero());
             }
         }
         push.clamp_length_max(0.36 + 0.17 * up)
@@ -313,7 +333,7 @@ impl Trunk {
             let slip = if rise > 0. {
                 slip
             } else {
-                slip.clamp_length_max(3. * dt)
+                slip.clamp_length_max(7. * dt)
             };
             let climb = hill.height(at.x + slip.x, at.z + slip.z) - hill.height(at.x, at.z);
             shift.pos += slip.with_y(climb.clamp(-depth, depth));

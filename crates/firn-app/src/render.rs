@@ -710,7 +710,6 @@ impl Renderer {
     }
 
     /// Where a part of the drawn skier is in the world.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn part(&self, bone: crate::character::skeleton::Bone) -> glam::DVec3 {
         let bones = self.animator.skeleton();
         bones.world_bone_position(bone, self.pose.origin, &self.pose.bones)
@@ -863,7 +862,9 @@ impl Renderer {
             seen,
             &*ride.hill,
             self.pose.origin,
-            s.pelvis.p,
+            self.animator
+                .nearby_tree()
+                .map(|tree| (tree, self.part(Bone::Spine3))),
             s.velocity,
             &branch_hits,
             &ride.canopy,

@@ -308,6 +308,7 @@ fn dragging_a_pole_in_a_hard_stop_keeps_the_shaft_outside_the_shin() {
 #[derive(Debug)]
 struct Recovery {
     ski: f64,
+    tumble: f64,
     tip_turn: f64,
     shaft: f64,
     limbs: f64,
@@ -406,6 +407,7 @@ fn recover_on(
     let mut hit = None;
     let mut result = Recovery {
         ski: f64::INFINITY,
+        tumble: f64::INFINITY,
         tip_turn: 0.,
         shaft: f64::INFINITY,
         limbs: f64::INFINITY,
@@ -482,7 +484,15 @@ fn recover_on(
             } else {
                 bindings[side] = Some((mid, DVec3::ZERO, attached));
             }
+            // The outermost bones sit 92% of the way along each half.
+            let space = || {
+                let end = |i| room(mid, mid + (ski(i) - mid) / 0.92);
+                end(0).min(end(SKI_BONES - 1))
+            };
             if s.rise <= 0. && back.is_none() {
+                if attached && hit.is_some_and(|t| s.time - t >= 0.2) {
+                    result.tumble = result.tumble.min(space());
+                }
                 continue;
             }
             let axis = skel.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
@@ -511,10 +521,7 @@ fn recover_on(
                 result.toe_in[side] |= gap(0.195).length() < 0.008 && gap(-0.109).y > 0.04;
             }
             if pose.retrieving[side] < 1. {
-                // The outermost bones sit 92% of the way along each half.
-                for end in [0, SKI_BONES - 1] {
-                    result.ski = result.ski.min(room(mid, mid + (ski(end) - mid) / 0.92));
-                }
+                result.ski = result.ski.min(space());
             }
         }
     }
@@ -643,6 +650,14 @@ fn the_cuff_keeps_turning_after_the_hips_clear_the_tree() {
 fn a_dropped_ski_can_stay_by_the_trunk_while_the_skier_slides_away() {
     let r = tree_recovery(18., 0.24, 0.34, 60);
     assert!(r.released > 0. && r.ski > 0.06, "{r:?}");
+}
+
+#[test]
+fn a_wide_tip_can_swing_past_a_sapling_during_the_tumble() {
+    for offset in [-0.17, 0.17] {
+        let r = recover_on(Lane::Groomed, SkiPreset::Float, 60., 10., offset, 0.115, 60);
+        assert!((0.06..0.24).contains(&r.tumble), "{r:?}");
+    }
 }
 
 #[test]
