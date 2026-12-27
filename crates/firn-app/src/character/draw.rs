@@ -89,6 +89,7 @@ impl Rig {
     }
 }
 
+#[derive(Clone)]
 struct Mesh {
     vertices: Buffer,
     indices: Buffer,
@@ -163,6 +164,8 @@ struct Place {
     /// What the meshes and the table were made for.
     made: Option<(Shape, Look)>,
     ready: Option<(Order, Mesh)>,
+    /// What was asked for last.
+    wanted: Option<Shape>,
     /// Since when a skier has been here without clothes, s.
     bare: Option<f64>,
     /// Whether the outfit that is wanted cannot be made.
@@ -195,6 +198,8 @@ pub struct Skiers {
     count: usize,
     /// Who makes the outfits in play. Still pictures wait for theirs.
     orders: Option<Orders<worker::Worker>>,
+    /// The outfit of a new player, for whoever has none in play.
+    plain: Option<(Order, Mesh)>,
     /// Pieces of what is made here.
     closet: Closet,
     /// For a picture of all levels: whoever comes after the player's own is a
@@ -257,6 +262,7 @@ impl Skiers {
             places: vec![],
             count: 0,
             orders: None,
+            plain: None,
             closet: Closet::default(),
             parade: false,
         }
@@ -284,13 +290,17 @@ impl Skiers {
         first.is_some_and(|place| place.given_up)
     }
 
-    /// Begin fitting the player while the first hill loads.
+    /// Begin fitting the player while the first hill loads. The outfit of a new player is
+    /// made right here: it has to be there when nothing comes from anywhere else.
     pub fn start(&mut self, g: &Gpu, look: &Look, skis: SkiPreset) {
         let mut orders = Orders::new(worker::Worker::new(g));
-        let shape = Shape::new(look, skis);
-        let detail = Detail::Near;
-        orders.ask(Order { shape, detail }, now());
+        let near = |look| Order {
+            shape: Shape::new(look, skis),
+            detail: Detail::Near,
+        };
+        orders.ask(near(look), false, now());
         self.orders = Some(orders);
+        self.plain = near(&Look::default()).at_once(&g.device, &mut Closet::default());
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
@@ -351,18 +361,38 @@ impl Skiers {
             };
             let detail = Detail::ALL[level];
             place.on_plinth = skier.on_plinth;
-            let shape = Shape::new(&skier.look, skier.skis);
+            let (mut shape, mut look) = (Shape::new(&skier.look, skier.skis), skier.look);
+            if place.wanted.replace(shape) != Some(shape)
+                && let Some(orders) = &mut self.orders
+            {
+                orders.forgive(shape);
+            }
+            let possible = |shape| {
+                let order = Order { shape, detail };
+                let orders = self.orders.as_ref();
+                orders.map_or(Some(order), |o| o.possible(order, now))
+            };
+            let mut order = possible(shape);
+            place.given_up = order.is_none() && place.made.is_none_or(|(worn, _)| worn != shape);
+            if place.given_up
+                && let Some(worn) = place.made
+            {
+                // That one stays on, and has to look right from everywhere.
+                (shape, look) = worn;
+                order = possible(shape);
+            }
+            let level = order.map_or(detail, |o| o.detail);
             let same = place.made.is_some_and(|(s, _)| s == shape);
             let mut ready = place.ready.take().filter(|(order, _)| order.shape == shape);
-            let fits = same && place.meshes[level].is_some();
-            place.given_up = !same && (self.orders.as_ref()).is_some_and(|o| o.gave_up(shape));
-            if !fits && !ordered && ready.is_none() {
-                let order = Order { shape, detail };
+            let fits = same && place.meshes[level as usize].is_some();
+            if !fits
+                && !ordered
+                && ready.is_none()
+                && let Some(order) = order
+            {
                 if let Some(orders) = &mut self.orders {
-                    if !orders.gave_up(shape) {
-                        ready = orders.ask(order, now);
-                        ordered = ready.is_none();
-                    }
+                    ready = orders.ask(order, same, now);
+                    ordered = ready.is_none();
                 } else {
                     ready = order.at_once(&g.device, &mut self.closet);
                 }
@@ -373,32 +403,27 @@ impl Skiers {
             } else {
                 if let Some((order, mesh)) = ready {
                     if !same {
-                        place.clear();
+                        place.meshes = Default::default();
                     }
                     place.hang(order, mesh);
                 }
-                if place.meshes[level].is_some() {
-                    place.detail = detail;
+                if place.meshes[level as usize].is_some() {
+                    place.detail = level;
                 }
                 if place.meshes[place.detail as usize].is_some()
-                    && place.made != Some((shape, skier.look))
+                    && place.made != Some((shape, look))
                 {
-                    place.dye(shape, skier.look);
+                    place.dye(shape, look);
                 }
             }
             if place.made.is_some() {
                 place.bare = None;
-            } else if self.orders.is_some() && now - *place.bare.get_or_insert(now) > BARE {
-                // A skier is always there. The one for a new player is known to be good.
-                place.bare = Some(now);
-                let look = Look::default();
-                let shape = Shape::new(&look, skier.skis);
-                let detail = Detail::Near;
-                let plain = Order { shape, detail }.at_once(&g.device, &mut self.closet);
-                if let Some((order, mesh)) = plain {
-                    place.hang(order, mesh);
-                    place.dye(shape, look);
-                }
+            } else if now - *place.bare.get_or_insert(now) > BARE
+                && let Some((order, mesh)) = &self.plain
+            {
+                // A skier is always there.
+                place.hang(*order, mesh.clone());
+                place.dye(order.shape, Look::default());
             }
             // The first pose of that one comes with the next picture.
             if place.made.is_none_or(|(shape, _)| shape != skier.posed) {
@@ -476,6 +501,7 @@ impl Place {
         Self {
             made: None,
             ready: None,
+            wanted: None,
             bare: None,
             given_up: false,
             table: Default::default(),
@@ -492,6 +518,7 @@ impl Place {
     fn clear(&mut self) {
         self.made = None;
         self.ready = None;
+        self.wanted = None;
         self.bare = None;
         self.given_up = false;
         self.meshes = Default::default();

@@ -231,16 +231,8 @@ const UNDO_STEPS: usize = 100;
 /// The worn look determines the position, including after Undo or a restart.
 /// Browsing and editing never discard newer rolls.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(from = "Vec<Saved>", into = "Vec<String>")]
+#[serde(from = "Vec<String>", into = "Vec<String>")]
 pub struct Outfits(Vec<Look>);
-
-/// An entry of the saved list. One that is no text costs only itself.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum Saved {
-    Code(String),
-    Other(serde::de::IgnoredAny),
-}
 
 impl Outfits {
     const CAPACITY: usize = 100;
@@ -276,16 +268,14 @@ impl Outfits {
     }
 }
 
-impl From<Vec<Saved>> for Outfits {
-    fn from(saved: Vec<Saved>) -> Self {
+impl From<Vec<String>> for Outfits {
+    fn from(codes: Vec<String>) -> Self {
         let mut outfits = Self::default();
-        for entry in saved
+        for code in codes
             .iter()
-            .skip(saved.len().saturating_sub(Self::CAPACITY))
+            .skip(codes.len().saturating_sub(Self::CAPACITY))
         {
-            if let Saved::Code(code) = entry
-                && let Ok(look) = Look::from_code(code)
-            {
+            if let Ok(look) = Look::from_code(code) {
                 outfits.keep(look);
             }
         }
@@ -898,22 +888,39 @@ mod tests {
         let mut saved: Vec<String> = history.clone().into();
         saved[1] = String::from("?");
         history.0.remove(1);
-        let saved: Vec<_> = saved.into_iter().map(Saved::Code).collect();
         assert_eq!(Outfits::from(saved), history);
     }
 
-    /// A game from before the new skiers saved the two codes.
+    /// A game from before the new skiers saved the two codes. Between them is what a hand or
+    /// a broken disk can leave, up to the end of a file that was cut off.
     #[test]
     fn what_is_no_code_costs_no_other_outfit() {
+        use crate::settings::UserSettings;
         let first = "F1ZZMhxwAAGFEASijEKLgBFt1ICim4gMJSICGFEXC0gArhhlMoJAYUIew";
         let last = "F1ZYAxzyAYCAFAXDDABRAEAAQZAQUUAKIMAGFCADCvAABhSAQwhAQYMLg";
-        let src = format!("(fov: 71.0, outfits: [\"{first}\", 5, \"F1?\", (a: 1), \"{last}\"])");
-        let read = crate::settings::UserSettings::from_ron_recover(&src);
-        assert_eq!(read.fov, 71.);
-        let kept: Vec<String> = read.outfits.clone().into();
-        assert_eq!(kept, [first, last]);
-        let again = crate::settings::UserSettings::from_ron_recover(&read.to_ron().unwrap());
-        assert_eq!(again.outfits, read.outfits);
+        for odd in [
+            "5",
+            "\"F1?\"",
+            "(a: 1)",
+            "@",
+            "",
+            "5 6",
+            "99999999999999999999999999",
+            "\"a\\q\"",
+            "\"open",
+            "(",
+            "]",
+        ] {
+            for end in ["])", ""] {
+                let src = format!("(fov: 71.0, outfits: [\"{first}\", {odd}, \"{last}\"{end}");
+                let read = UserSettings::from_ron_recover(&src);
+                assert_eq!(read.fov, 71., "{src}");
+                let kept: Vec<String> = read.outfits.clone().into();
+                assert_eq!(kept, [first, last], "{src}");
+                let again = UserSettings::from_ron_recover(&read.to_ron().unwrap());
+                assert_eq!(again, read);
+            }
+        }
     }
 
     #[test]

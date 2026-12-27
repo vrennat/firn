@@ -86,7 +86,12 @@ pub(super) fn draw_wardrobe(
     }
     turn_by_hand(ctx, &mut room, stage);
     if let Some(worn) = room.named(&look) {
-        paint_name(&bg, theme, &worn, session.settings.units, stage, scale);
+        let small = if room.gave_up {
+            "The outfit you chose could not be made".into()
+        } else {
+            height_text(worn.body, session.settings.units)
+        };
+        paint_name(&bg, theme, &worn, small, stage, scale);
     }
 
     let top = title.y + 52.0 * scale;
@@ -207,12 +212,12 @@ fn turn_by_hand(ctx: &egui::Context, room: &mut Wardrobe, stage: Rect) {
         });
 }
 
-/// Name of the look and height of the skier, under the block of snow.
+/// Name of the look and a line about it, under the block of snow.
 fn paint_name(
     painter: &egui::Painter,
     theme: &UiTheme,
     look: &Look,
-    units: Units,
+    small: String,
     stage: Rect,
     scale: f32,
 ) {
@@ -224,7 +229,7 @@ fn paint_name(
         theme.text_primary(),
     );
     let small = painter.layout_no_wrap(
-        height_text(look.body, units),
+        small,
         FontId::proportional(12.0 * scale),
         theme.text_muted(),
     );
