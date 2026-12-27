@@ -393,7 +393,7 @@ impl Coat {
             cut,
             trunk: trunk(form, worn_pack, cut),
             sleeve: [0, 1].map(|side| sleeve(form, side, gloved, cut)),
-            collar: collar(cut),
+            collar: collar(form, cut),
             yoke: [0, 1].map(|side| {
                 let s = SIDES[side];
                 [
@@ -626,8 +626,10 @@ impl Coat {
                     let inside = match end {
                         End::Hem => 0.032 * step(hem + 0.03, hem + 0.12, p.y),
                         End::Neck => {
-                            let slope = step(1.60, 1.56, p.y) + step(1.56, 1.52, p.y);
-                            0.016 * slope * step(0.05, 0.01, p.z)
+                            // Not where a heavy neck fills the collar, aslant ahead.
+                            let side = p.x.abs() / p.x.hypot(p.z).max(1e-3);
+                            let full = bump((side - 0.71) / 0.2) * step(-0.01, 0.03, p.z);
+                            0.019 * (1. - full) * step(1.60, 1.56, p.y)
                         }
                         _ => 0.,
                     };
@@ -1437,7 +1439,9 @@ fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
     tube
 }
 
-fn collar(cut: &Cut) -> Tube {
+fn collar(form: &Form, cut: &Cut) -> Tube {
+    // It runs into the chest and does not stand out over a slim one.
+    let chest = form.trunk(1.47).grown(cut.room - 0.012).front;
     let mut tube = Tube::new(
         [Vec3::new(0., 1.48, -0.020), Vec3::new(0., 1.66, 0.000)],
         [Vec3::Z, Vec3::X],
@@ -1449,6 +1453,8 @@ fn collar(cut: &Cut) -> Tube {
                 &[(0., 0.110), (0.05, 0.096), (0.11, 0.088), (0.18, 0.090)],
                 a,
             );
+            let ahead = co.max(0.) * co.max(0.) * step(0.09, 0.02, a);
+            let flare = mix(flare, flare.min(chest), ahead);
             // Stands open a finger wide in front.
             let puff = match cut.quilt {
                 Some(_) => {

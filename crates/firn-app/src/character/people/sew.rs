@@ -225,7 +225,7 @@ impl Piece {
             // From far off nobody sees how thick an edge is.
             let long =
                 (ring.windows(2)).map(|w| skin.p[w[0] as usize].distance(skin.p[w[1] as usize]));
-            let coarse = long.sum::<f32>() > 0.036 * ring.len() as f32;
+            let coarse = long.sum::<f32>() > 0.029 * ring.len() as f32;
             let rows = if coarse {
                 vec![0, ROWS - 1]
             } else {
