@@ -87,10 +87,18 @@ impl Hair {
     ) {
         let head = world[Bone::Head.idx()];
         let chest = world[Bone::Spine3.idx()];
-        let back = chest.q * DVec3::NEG_Z;
-        let mut anchor = head.point(skel.local_offset(Bone::Head, Bone::Hair0));
-        // Account for a moving tie separately from the skier's acceleration.
-        // Working relative to the shoulders also makes camera cuts harmless.
+        // Work from the cut of the hair, including the bend over the
+        // collar. Turning a straight bone and then hanging a curved lock
+        // on it would count that bend twice.
+        let turns = drape.map_or_else(
+            || {
+                let [a, b, c] = [Bone::Hair0, Bone::Hair1, Bone::Hair2]
+                    .map(|bone| skel.local_offset(Bone::Head, bone));
+                [a, b, c, c - DVec3::Y * 0.085 * skel.scale]
+            },
+            |line| line.turns.map(|[y, z]| DVec3::new(0., y, z)),
+        );
+        let mut anchor = head.point(turns[0]);
         let nape = anchor - chest.p;
         let swing = if self.links.is_some() {
             ((self.nape - nape) / dt).clamp_length_max(2.)
@@ -98,35 +106,14 @@ impl Hair {
             DVec3::ZERO
         };
         self.nape = nape;
-        let links = self
-            .links
-            .get_or_insert([DampedSpring3::new(DVec3::NEG_Y); 3]);
-        // In switch the torso shields the upper back and splits airflow around
-        // the shoulders rather than blowing hair straight upward.
         let speed = wind.length();
         let forward = world[Bone::Pelvis.idx()].q * DVec3::Z;
         let reverse = (wind.dot(forward) / speed.max(1.)).clamp(0., 1.);
-        let chest_right = chest.q * DVec3::X;
-        let side_flow = chest_right
-            * (anchor - chest.p).dot(chest_right).signum()
-            * (0.14 * speed).min(1.6)
-            * reverse;
-        // Never quite steady, and livelier in a gale.
         self.eddies = (self.eddies + dt * (0.5 + 0.13 * speed)) % 1000.;
         let lively = speed * speed / (speed * speed + 200.);
         let beside = wind.cross(DVec3::Y).normalize_or_zero();
-        let drag = wind * ((0.048 * speed).min(1.05) * (1. - 0.84 * reverse)) + side_flow;
-        // Real gravity weight dominates at rest and in switch; no constant
-        // horizontal `back * 3` push forcing the tail out like a stiff rod.
+        let drag = wind * ((0.048 * speed).min(1.05) * (1. - 0.90 * reverse));
         let pull = DVec3::NEG_Y * 9.81 + inertia * 0.34 + swing * 3.2;
-        // The upper back with the hood that lies on it, as an egg around the chest.
-        // Hair slides over it and never through it.
-        let broad = skel.scale * (1. + 0.11 * skel.girth);
-        let mut egg = DVec3::new(0.20 * broad, 0.165 * skel.scale, 0.185 * broad);
-        let behind = DVec3::NEG_Z * 0.035 * skel.scale;
-        let middle = chest.point(behind);
-        // The places where the hair itself turns.
-        let turns = drape.map(|line| line.turns.map(|[y, z]| DVec3::new(0., y, z)));
         let stream = (-wind.dot(forward) / 10.).clamp(0., 1.);
         let rim = drape.and_then(|line| line.rim.as_ref());
         let rim = rim.map(|rim| (rim, rim.middle(skel, world)));
@@ -135,100 +122,74 @@ impl Hair {
                 chest.q * rim.clear(chest.q.conjugate() * (p - middle), stream)
             })
         };
-        if let Some(turns) = turns {
-            // Without a hood the hair is made to lie closer.
-            let head = skel.local_offset(Bone::Spine3, Bone::Head) - behind;
-            for (a, b) in turns.into_iter().zip(turns.into_iter().skip(1)) {
-                for p in [head + a.midpoint(b), head + b] {
-                    let level = 1. - (p.y / egg.y).powi(2);
-                    if level > 0. {
-                        egg.z = egg.z.min(0.98 * -p.z / level.sqrt());
-                    }
-                }
-            }
+        // At a low tie the rim can be directly under the first link.
+        // Carry the root over it before turning the link down the back.
+        anchor += over(anchor);
+        if let Some((rim, centre)) = rim {
+            let q = chest.q.conjugate() * (anchor - centre);
+            let rise = (rim.room * skel.scale.min(1.) - q.y).max(0.);
+            anchor += chest.q * DVec3::Y * rise;
         }
-        let push = |p: DVec3| {
-            let q = chest.q.conjugate() * (p - middle);
-            let deep = (q / egg).length();
-            // Before the middle of it is the neck, so there only the way back is free. The
-            // wind of a run takes hair from a shoulder to the middle of the back.
-            let free = -0.12 + 1.2 * q.x.abs() / broad * (1. - stream);
-            let way = DVec3::new(q.x * (1. - 0.3 * stream), q.y, q.z.min(free * broad));
-            (deep < 1.).then(|| chest.q * (way / (way / egg).length().max(0.3) - q))
-        };
-        let mut previous = back * 0.45 + DVec3::NEG_Y * 0.89;
-        let rest = skel
-            .local_offset(Bone::Hair0, Bone::Hair1)
-            .normalize_or(DVec3::NEG_Y);
-        let mut before = head.q * rest;
-        if let Some(turns) = turns {
-            anchor = head.point(turns[0]);
-            anchor += over(anchor);
-        }
-        for (i, (bone, offset)) in [
-            (Bone::Hair0, skel.local_offset(Bone::Hair0, Bone::Hair1)),
-            (Bone::Hair1, skel.local_offset(Bone::Hair1, Bone::Hair2)),
-            (Bone::Hair2, DVec3::NEG_Y * 0.085 * skel.scale),
-        ]
-        .into_iter()
-        .enumerate()
+        let down = chest.q * DVec3::NEG_Y;
+        let links = self.links.get_or_insert_with(|| {
+            std::array::from_fn(|i| {
+                DampedSpring3::new(chest.q * (turns[i + 1] - turns[i]).normalize_or(DVec3::NEG_Y))
+            })
+        });
+        let mut previous = down;
+        for (i, bone) in [Bone::Hair0, Bone::Hair1, Bone::Hair2]
+            .into_iter()
+            .enumerate()
         {
+            let lies = turns[i + 1] - turns[i];
+            let reach = lies.length();
+            let rest = lies.normalize_or(DVec3::NEG_Y);
+            let made = chest.q * rest;
             let link = &mut links[i];
-            let force = pull + drag * [0.42, 0.78, 1.][i] + previous * [1.1, 1.4, 0.9][i];
-            // A wave runs down it, wider toward the end.
+            let force = pull + drag * [0.32, 0.70, 1.][i] + previous * [0., 1.4, 0.9][i];
             let turn = self.eddies * TAU - i as f64 * 1.2;
             let shake = beside * turn.sin() + DVec3::Y * 0.8 * (turn * 1.31 + 1.).sin();
-            let wanted = force.normalize_or(DVec3::NEG_Y) + shake * lively * [0.04, 0.12, 0.22][i];
-            let lies = turns.map_or(offset, |turns| turns[i + 1] - turns[i]);
-            // At least as far as it is made.
-            let made = turns.filter(|_| i > 0).map_or(0., |turns| bent(turns, i));
-            let bend = BENDS[i].max(made);
-            let wanted = toward(before, wanted.normalize_or(DVec3::NEG_Y), bend);
+            let free = force.normalize_or(down) + shake * lively * [0.04, 0.12, 0.22][i];
+            let wanted = made.lerp(free, (speed / 12.).min(1.) * (1. - 0.82 * reverse));
             let old = link.pos;
             link.step(wanted, [18., 14., 11.][i], 0.76, dt);
-            let reach = lies.length();
-            let mut axis = link.pos.normalize_or(wanted);
+            // The collar supports the lock from below. Wind can lift it
+            // off the jacket, but cannot drive it forward through the neck.
+            let mut axis = link.pos.normalize_or(made);
+            let mut local = chest.q.conjugate() * axis;
+            local.x = local.x.clamp(-0.72, 0.72);
+            local.y = local.y.min(if i == 0 { 0. } else { -0.10 });
+            local.z = local
+                .z
+                .min(rest.z * (-local.y).max(0.) / (-rest.y).max(0.1));
+            axis = chest.q * local.normalize_or(rest);
+            if i > 0 {
+                axis = toward(previous, axis, BENDS[i].max(bent(turns, i) + 0.45));
+            }
             for share in [0.5, 1.] {
                 let p = anchor + axis * reach * share;
-                let up = over(p);
-                let out = push(p + up).map_or(up, |out| up + out);
+                let out = over(p);
                 if out != DVec3::ZERO {
                     axis = (p + out - anchor).normalize_or(axis);
-                    let out = out.normalize_or_zero();
-                    link.vel -= out * link.vel.dot(out).min(0.);
                 }
             }
-            let frame = head.q.slerp(chest.q, [0.25, 0.65, 1.][i]);
-            if turns.is_some() {
-                // The jacket is right under it. Only beside the neck is there a way forward.
-                let made = frame * lies.normalize_or(DVec3::NEG_Y);
-                let into = back.dot(made - axis).max(0.);
-                let aside = (axis - made).dot(chest_right).abs();
-                let held = 1. - ((aside - 0.25) / 0.35).clamp(0., 1.);
-                axis = (axis + back * into * held).normalize_or(axis);
+            if drape.is_some() {
+                // Let it bend around the rim instead of carrying the lift
+                // of the root down the whole lock. In a tuck it lies flat.
+                let lifted = down.dot(DVec3::NEG_Y).clamp(0., 1.);
+                let room = [0.42, 0.10, 0.20][i] + lifted * lifted * [0., 0.90, 1.10][i];
+                axis = toward(made, axis, room);
             }
-            // Around a shoulder it slides, and does not jump.
             axis = (old + (axis - old).clamp_length_max(9. * dt)).normalize_or(axis);
             link.pos = axis;
             link.vel -= axis * link.vel.dot(axis);
-            // On the hood it leans back as it is, and turns only by what is beyond that.
-            let bind = offset.normalize();
-            let lean = if lies.z * bind.y > lies.y * bind.z {
-                bind.angle_between(lies)
-            } else {
-                0.
-            };
-            let aside = frame.conjugate() * axis - bind;
-            let back = (-aside.z / aside.x.hypot(aside.z).max(1e-6)).clamp(0., 1.);
-            let from = toward(frame * bind, axis, lean * back);
-            let q = DQuat::from_rotation_arc(from, axis) * frame;
-            let own = turns.map_or(DVec3::ZERO, |turns| {
-                turns[i] - skel.local_offset(Bone::Head, bone)
-            });
+            // Carry the twist of the head only as far as the collar.
+            let frame = head.q.slerp(chest.q, [0.55, 0.9, 1.][i]);
+            let q = DQuat::from_rotation_arc(frame * rest, axis) * frame;
+            let own = turns[i] - skel.local_offset(Bone::Head, bone);
             world[bone.idx()] = RigidTransform::new(anchor - q * own, q);
-            anchor += q * lies;
+            anchor += axis * reach;
             previous = axis;
-            before = axis;
         }
     }
 
@@ -361,6 +322,55 @@ mod tests {
         // Backward at speed they stay in front.
         let (skel, world) = after(2., DVec3::Z * 20.);
         assert!(self::end(&skel, &world).z > 0.1);
+    }
+
+    #[test]
+    fn a_low_tie_folds_over_the_hood_then_follows_the_back() {
+        let mut look = Look::default();
+        look.part_mut(Part::Hair).style = 4;
+        look.part_mut(Part::Headwear).style = 2;
+        look.part_mut(Part::Jacket).style = 1;
+        look.part_mut(Part::Pack).style = 0;
+        let line = people::draped(&look).unwrap();
+        let skel = Skeleton::fitted([-0.8, 0.9], look.body);
+        let turns = line.turns.map(|[y, z]| DVec3::new(0., y, z));
+        for fps in [30, 60, 120] {
+            let mut hair = Hair::default();
+            let mut last = None::<DVec3>;
+            for frame in 0..fps * 4 {
+                let t = f64::from(frame) / f64::from(fps);
+                let tuck = (t.min(3. - t) * 2.).clamp(0., 1.);
+                let q = DQuat::from_rotation_x(1.20 * tuck);
+                let mut world = skel.bind.map(|b| RigidTransform::new(q * b.p, q * b.q));
+                let head = &mut world[Bone::Head.idx()];
+                head.q *= DQuat::from_rotation_x(-0.60 * tuck);
+                let root = head.point(turns[0]);
+                hair.solve(
+                    &skel,
+                    Some(&line),
+                    &mut world,
+                    DVec3::NEG_Z * 25. * tuck,
+                    DVec3::ZERO,
+                    1. / f64::from(fps),
+                );
+                let end = world[Bone::Hair2.idx()]
+                    .point(turns[3] - skel.local_offset(Bone::Head, Bone::Hair2));
+                let tip = q.conjugate() * (end - root);
+                if let Some(previous) = last {
+                    assert!(
+                        tip.distance(previous) * f64::from(fps) < 3.,
+                        "{fps} Hz {t}: {previous} -> {tip}"
+                    );
+                }
+                if (1.0..2.4).contains(&t) {
+                    assert!(tip.y < -0.08 && tip.z < -0.10, "{fps} Hz {t}: {tip}");
+                }
+                if t > 3.8 {
+                    assert!(tip.x.abs() < 0.015 && tip.y < -0.12, "{fps} Hz {t}: {tip}");
+                }
+                last = Some(tip);
+            }
+        }
     }
 
     #[test]
