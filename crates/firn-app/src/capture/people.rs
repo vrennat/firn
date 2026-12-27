@@ -149,6 +149,7 @@ fn grab(renderer: &mut Renderer) -> Result<(Ride, Snapshot), String> {
         until: 0.,
         grab: Some((Grab::Mute, 99.)),
         told: None,
+        taps: Default::default(),
         pace: 1.,
         pop: true,
         push: 0.,
