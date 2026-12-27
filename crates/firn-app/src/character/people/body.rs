@@ -225,7 +225,8 @@ impl Form {
         // The further out a place lies, the longer the way over which it has to
         // bend, or the cloth would turn over itself in the crease of the hip.
         let down = step(mix(1.06, 1.17, front), mix(0.88, 0.83, front), p.y);
-        let thigh = down * mix(0.20, 0.78, front);
+        // Behind it hangs from the seat, half of which goes with the thighs.
+        let thigh = down * mix(0.50, 0.78, front);
         let left = step(-0.075, 0.075, p.x);
         let own = Hold::of(&[
             (Bone::Pelvis, 1. - thigh),

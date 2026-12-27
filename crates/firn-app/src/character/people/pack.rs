@@ -9,7 +9,6 @@ use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
 use super::{Detail, Kind, Style, Wearer, trousers};
 use crate::character::look::{Look, Part};
-use crate::character::skeleton::Bone;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -196,15 +195,11 @@ impl Cut {
     }
 }
 
-/// The belt keeps the foot of the pack on the small of the back and the straps
-/// its top between the shoulders. The rest is the swing of the load, which would
-/// lift the foot off a bent back.
+/// The belt keeps the foot of the pack on the small of the back and the straps its top
+/// between the shoulders, so it goes with the coat behind it. Any share of a bone of its
+/// own would lift the foot off a bent back.
 fn carried(form: &Form, p: Vec3) -> Hold {
-    let back = form.trunk_hold(Vec3::new(0., p.y.clamp(1.13, 1.42), -0.17));
-    back.mix(
-        Hold::one(Bone::Pack),
-        mix(0.05, 0.25, step(1.08, 1.34, p.y)),
-    )
+    form.trunk_hold(Vec3::new(0., p.y.clamp(1.13, 1.42), -0.17))
 }
 
 fn make(w: &Wearer) -> Piece {
@@ -329,7 +324,11 @@ fn make(w: &Wearer) -> Piece {
     }
     // The belt: webbing in front, padded at the hips.
     // Coarse cloth comes closer to it, so it lies on more.
-    let (count, lift) = if near { (40, 0.0055) } else { (18, 0.012) };
+    let (count, lift) = match w.detail {
+        Detail::Close | Detail::Near => (40, 0.0055),
+        Detail::Middle => (18, 0.012),
+        Detail::Far => (14, 0.020),
+    };
     let ring: Vec<Vec3> = (0..count)
         .map(|i| {
             let a = i as f32 / count as f32 * TAU;
@@ -363,16 +362,18 @@ fn make(w: &Wearer) -> Piece {
             ends[0].lerp(ends[1], t) - Vec3::Y * 0.010 * bump(t * 2. - 1.) + Vec3::Z * 0.02
         })
         .collect();
-    if w.detail != Detail::Far {
-        out.band(
-            &away,
-            &chest,
-            |_| 0.0090,
-            0.0090,
-            false,
-            |p, n, _| lying(p, n, Slot::PackTrim),
-        );
-    }
+    let (chest_line, high) = match w.detail {
+        Detail::Far => (chest.iter().copied().step_by(4).collect(), 0.016),
+        _ => (chest.clone(), 0.0090),
+    };
+    out.band(
+        &away,
+        &chest_line,
+        |_| 0.0090,
+        high,
+        false,
+        |p, n, _| lying(p, n, Slot::PackTrim),
+    );
     if near {
         let (p, n) = settle(&away, Vec3::new(0.002, BELT, 0.12), 0.06);
         let turn = Quat::from_rotation_arc(Vec3::Z, n);

@@ -582,6 +582,9 @@ fn leg(form: &Form, side: usize, cut: &Cut) -> Tube {
             // them closes to a point and is no square arch.
             let fork = step(0.56, 0.74, y) * step(0.90, 0.82, y) * (-si).max(0.);
             let own = r * mix(1., thick, step(0.2, 0.45, y)) + room * mix(1., 0.4, (-si).max(0.));
+            // It never gets narrower than the shaft of a boot, which is as wide on anyone.
+            let boot = Vec2::new(0.080 * si, if co > 0. { 0.093 } else { 0.097 } * co).length();
+            let own = own.max(boot * step(0.47, 0.40, y));
             mix(own, own.max(r + room.max(0.)) + 0.006, fork)
         },
     )

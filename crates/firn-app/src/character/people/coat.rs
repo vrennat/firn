@@ -244,33 +244,20 @@ const RACER: Cut = Cut {
     weave: Weave::Shell,
     gloss: 0.16,
     piping: 0.0050,
-    // Dark sides that run together over the shoulder blades and leave a tall arch free on
-    // the back, and a stripe down the outside of the arm. Each has one line all along its
-    // edge.
+    // Dark sides up to the armpit, a dark panel over the shoulder blades that comes to a
+    // point on the spine, and a stripe down the outside of the arm. Each has one line all
+    // along its edge.
     panels: |s| {
         let into = if s.sleeve > 0. {
             0.019 - between(s.at.angle, FRAC_PI_2).abs() * s.girth
         } else {
-            let from_spine = between(s.at.angle, PI).abs() * s.girth;
+            let side = FRAC_PI_2 * s.p.x.signum();
             let wide = mix(0.082, 0.050, step(1.02, 1.30, s.p.y));
-            // In front they end in the armpit, higher up at the seam of the shoulder.
-            let ahead = FRAC_PI_2 * s.girth + wide * step(1.42, 1.35, s.p.y);
-            let line = [
-                (0.92, 0.135),
-                (1.06, 0.118),
-                (1.24, 0.104),
-                (1.34, 0.082),
-                (1.40, 0.046),
-                (1.43, 0.),
-            ];
-            let arch = from_spine - super::field::curve(&line, s.p.y);
-            // Its top is level.
-            let arch = if s.p.y > 1.34 {
-                blend(-arch, 1.425 - s.p.y, 0.05) * -1.
-            } else {
-                arch
-            };
-            blend(arch, ahead - from_spine, 0.02)
+            let flank = wide - between(s.at.angle, side).abs() * s.girth;
+            let flank = blend(flank, 1.385 - s.p.y, 0.05);
+            let up = s.p.y - 1.285 - 0.46 * s.p.x.hypot(0.022);
+            // It ends at the seam along the top of the shoulder.
+            flank.max((0.91 * up).min(-0.020 - s.p.z))
         };
         (into, into + 0.010)
     },
@@ -421,7 +408,8 @@ fn quilted(h: f32, high: f32) -> f32 {
 impl Cut {
     /// Height of the lower edge.
     fn hem(&self, p: Vec3) -> f32 {
-        let back = step(0.03, -0.12, p.z);
+        // Longest over the middle of the seat, and round from there to the sides.
+        let back = step(0.03, -0.19, p.z);
         let a = p.x.atan2(p.z + 0.02);
         self.hem[0] - self.hem[1] * back + 0.003 * (a * 3. + 0.8).sin()
     }
@@ -726,7 +714,7 @@ impl Coat {
                     let mut c = self.corner(form, p, n, chart(p));
                     if lining {
                         c.slot = Slot::Lining;
-                        c.open = 0.4;
+                        c.open = 0.6;
                     }
                     c.seam = 0.2;
                     c.loose = 0.1;
@@ -745,9 +733,7 @@ impl Coat {
                 }
             }
         }
-        if w.detail != Detail::Far {
-            self.zip(form, open, w.detail.small(), &mut out);
-        }
+        self.zip(form, open, w.detail, &mut out);
         if w.detail.small() {
             self.fittings(form, &mut out);
         }
@@ -893,7 +879,7 @@ impl Coat {
     }
 
     /// The zip down the front.
-    fn zip(&self, form: &Form, open: f32, near: bool, out: &mut Piece) {
+    fn zip(&self, form: &Form, open: f32, detail: Detail, out: &mut Piece) {
         let away = |p: Vec3| self.away(p);
         let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
         let front = |x: f32, y: f32| self.front(x, y);
@@ -909,10 +895,10 @@ impl Coat {
         stops.insert(0, front(0.004, cut.zip));
         let count = if cut.pulled_on() { 14 } else { 30 };
         // Coarse cloth lies less close to it.
-        let (count, more) = if near {
-            (count, 0.)
-        } else {
-            (count / 3, 0.004)
+        let (count, more) = match detail {
+            Detail::Close | Detail::Near => (count, 0.),
+            Detail::Middle => (count / 3, 0.004),
+            Detail::Far => (count / 4, 0.008),
         };
         let stops: Vec<Vec3> = path(&stops, count)
             .into_iter()
@@ -939,7 +925,7 @@ impl Coat {
             out.band(
                 &away,
                 &stops,
-                |_| 0.0070,
+                |_| 0.0070 + 0.5 * more,
                 0.0045 + more,
                 false,
                 |p, n, _| on(p, n, Slot::Zip),
@@ -1335,6 +1321,16 @@ fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
     )
     .stiff(0.13);
     tube.slack(0.006, 0.16, 21.);
+    if !worn_pack && cut.quilt.is_none() {
+        // Shoulder blades, and the hollow of the spine between them down to the waist. From
+        // behind, a back without them is a board.
+        tube.shape(|along, angle, r| {
+            let (y, behind) = (TOP - along, between(angle, PI).abs());
+            let blade = bump((behind - 0.62) / 0.50) * bump((y - 1.365) / 0.115);
+            let spine = bump(behind / 0.30) * step(1.01, 1.12, y) * step(1.47, 1.38, y);
+            r + 0.009 * blade - 0.008 * spine
+        });
+    }
     if let Some([high, puff]) = cut.quilt {
         tube.shape(|along, angle, r| {
             let y = TOP - along;
@@ -1378,6 +1374,7 @@ fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
                 (0.011, h),
             ));
         }
+        let deep = if worn_pack { 0.011 } else { 0.015 };
         for (i, (deg, y, w)) in [(158., 1.170, 0.052), (122., 1.110, 0.046)]
             .into_iter()
             .enumerate()
@@ -1388,7 +1385,7 @@ fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {
                 at(s * (deg + 8. * j(i + 18)), y + 0.02 * j(i + 20)),
                 -s * (0.022 + 0.008 * j(i + 22)),
                 (0.024, w),
-                (0.011, 0.011),
+                (deep, deep),
             ));
         }
         if tucked {

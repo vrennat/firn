@@ -242,7 +242,7 @@ impl Piece {
                     };
                     let mut c = corner(q, m, lining);
                     if r == 3 {
-                        c.open = 0.12;
+                        c.open *= 0.4;
                     }
                     self.corners.push(c);
                 }
