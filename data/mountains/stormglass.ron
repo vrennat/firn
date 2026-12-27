@@ -97,7 +97,7 @@
     stamps: [
         Flatten(1537,1452,115,62,0.75),
         Raise(1536,1482,100,34,3),
-        Lower(1614,2045,95,50,7),
+        Lower(1614,2045,95,50,3),
         Raise(1622,2325,95,60,4),
     ],
     // What stands on it: ice on the headwalls, a hut under rime, bent little trees.
