@@ -82,7 +82,8 @@ pub fn graphics(adapter: &wgpu::Adapter) -> String {
     format!("gpu={} driver={} ", word(i.name), word(i.driver_info))
 }
 
-/// An outfit that the skier cannot have, each once in a session.
+/// An outfit that the skier cannot have, each once in a session, or that nobody comes to
+/// make any.
 pub fn no_outfit(outfit: &str) {
     writer::event(&format!("error source=outfit {outfit}"), false);
 }
