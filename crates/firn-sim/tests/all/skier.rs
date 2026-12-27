@@ -1515,7 +1515,6 @@ fn skis_stay_parallel_in_fast_turns() {
     assert!(most < 5.0, "skis {most:.1} degrees apart");
 }
 
-/// A thumb resting on the stick must not trade the wedge for a side stop.
 /// Snow that gives way before it pushes back must not set the legs swinging. On an even
 /// slope there is nothing for them to give over.
 #[test]
@@ -1549,6 +1548,7 @@ fn a_turn_in_powder_keeps_the_weight_on_the_outside_leg() {
     }
 }
 
+/// A thumb resting on the stick must not trade the wedge for a side stop.
 #[test]
 fn an_unsteady_thumb_keeps_the_wedge() {
     for snow in [SnowPreset::FirmGroomed, SnowPreset::Crust] {
