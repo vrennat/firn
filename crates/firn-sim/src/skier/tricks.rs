@@ -20,7 +20,7 @@
 //! Every push in the air begins as a trim: it turns the skier a little and changes nothing
 //! else, in a straight air as well as in the middle of a trick, with the turn or against
 //! it. Only a push that lasts becomes a trick, and a flip takes longer to become one than
-//! a spin, because half a flip is a fall. Straight after a pop a flip has no time to lose,
+//! a spin, because half a flip is a fall. Half a spin is a trick, so a short push gives that. Straight after a pop a flip has no time to lose,
 //! so there a push forward or back sets out like one, and a tap is brought back.
 //!
 //! The left stick also steers, and players hold it over nearly always, so it starts a
@@ -76,14 +76,14 @@ pub struct TrickTuning {
     pub late: [f64; 3],
     /// Time to the snow below which nothing starts, s.
     pub ahead: f64,
-    /// The same for a spin and a flip that no pop announced, s. In less than that nobody
-    /// comes round. Who pushes the stick so late, or the key that is `go` on the snow, is
-    /// getting ready to land.
-    pub needs: [f64; 2],
+    /// The same for a spin, a backflip and a frontflip that no pop announced, s. In less
+    /// than that nobody comes round. Who pushes the stick so late, or the key that is `go`
+    /// on the snow, is getting ready to land.
+    pub room: [f64; 3],
     /// Nobody throws a flip in a whole flight shorter than this, s.
     pub hop: f64,
-    /// The throw that starts a turn goes on this long after the lip, s. From then on
-    /// the skier can only tuck or open up.
+    /// The throw that starts a turn goes on this long, s, counted from when the turn begins.
+    /// From then on the skier can only tuck, open up or brake.
     pub throw: f64,
     /// How its pace is chosen, for a spin, a backflip and a frontflip: how much of the
     /// flight is left out, s, the pace over the one that would just come round in the
@@ -94,10 +94,11 @@ pub struct TrickTuning {
     /// Inertia in that tuck for a spin and a flip, kg·m². More than that turns slower.
     pub tight: [f64; 2],
     /// When to tell a player to let go: how long a thumb takes, s, and between what and what
-    /// past a whole turn they would come down then, in a spin and in a flip, rad. What is
-    /// foreseen for a flip is a quarter of a radian too far.
+    /// past a whole turn they would come down then, in a spin and in a flip, rad, and up to
+    /// what without the time for one more. What is foreseen for a flip is a quarter of a
+    /// radian too far.
     pub thumb: f64,
-    pub tells: [[f64; 2]; 2],
+    pub says: [[f64; 3]; 2],
     /// Inertia stretched out, kg·m², and how long they take to get there, s, for a spin and
     /// a flip. Only to foresee where they come down.
     pub stretched: [[f64; 2]; 2],
@@ -187,9 +188,6 @@ pub struct TrickTuning {
     /// From here on a landing was sketchy: skis across the path, a body out of
     /// balance, rad, and turning left over, rad/s.
     pub sketchy: [f64; 3],
-    /// So was one of a spin that still went this fast at the touch, rad/s. Nobody was ready
-    /// for the snow in that, wherever the skis pointed.
-    pub whirls: f64,
     /// It is over after this long without any of that, or at the latest after, s.
     pub settled: [f64; 2],
     /// How long after the landing the stick of the trick still steers nothing, s.
@@ -211,7 +209,7 @@ impl Default for TrickTuning {
             stays: 0.17,
             late: [22.0, 9.5, 0.06],
             ahead: 0.25,
-            needs: [0.45, 1.0],
+            room: [0.45, 1.1, 1.25],
             hop: 0.5,
             throw: 0.35,
             // Leave room to open up on long backflips. Shorter jumps
@@ -220,7 +218,7 @@ impl Default for TrickTuning {
             fastest: [7.5, 8.0],
             tight: [4.2, 20.0],
             thumb: 0.2,
-            tells: [[0.0, 0.6], [0.3, 0.75]],
+            says: [[0.0, 0.6, 0.6], [0.3, 0.75, 1.0]],
             stretched: [[5.7, 0.15], [28.5, 0.28]],
             tap: [0.15, 0.25],
             trim: [3.3, 3.0, 0.1],
@@ -251,7 +249,6 @@ impl Default for TrickTuning {
             slide: [6.0, 6.0, 40.0, 0.7],
             switch: true,
             sketchy: [0.45, 0.45, 2.5],
-            whirls: 4.4,
             settled: [0.2, 1.0],
             mute: 0.35,
             nothing: 2.1,
@@ -436,8 +433,8 @@ pub struct Tricks {
     /// to the other side it begins again.
     pressed: [f64; 2],
     side: [f64; 2],
-    /// The way of a flip.
-    flung: f64,
+    /// The way a spin and a flip were thrown.
+    flung: [f64; 2],
     /// A turn let go in a moment comes round in time, or a hand has to come off a ski.
     due: bool,
     /// This spin began that way.
@@ -799,6 +796,10 @@ impl Tricks {
                 0.0
             };
             let turned = side != self.side[i];
+            // Pushed the other way after letting go of a spin, the stick brakes it.
+            if i == 0 && self.side[0] == 0.0 && side * self.flung[0] < 0.0 {
+                self.thrown[0] = 0.0;
+            }
             self.side[i] = side;
             self.pressed[i] = match side {
                 0.0 => 0.0,
@@ -956,22 +957,27 @@ impl Tricks {
                     && long >= lip.trick_air
                     && clear
             });
-            let least = if meant && early { t.ahead } else { t.needs[i] };
+            let kind = if stick[1] > 0.0 { 2 * i } else { i };
+            let least = if meant && early {
+                t.ahead
+            } else {
+                t.room[kind]
+            };
             let room = air.left + since > least && (i == 0 || long > t.hop);
-            // One who braked a turn until it stood still may throw it on again.
-            let stands = self.opened[i] > 0.0 && fabs(self.rate[i] - self.nudge[i]) < 0.8;
-            let again = stands && self.fresh[i] && stick[i] * self.angle[i] > 0.0;
+            let [out, over, slowest] = t.plan[kind];
+            // One who braked a turn until it nearly stood still may throw it on again.
+            let stands = self.thrown[i] == 0.0 && fabs(self.kept[i]) < 0.35 * slowest * t.tight[i];
+            let again =
+                air.wall.is_none() && stands && self.fresh[i] && stick[i] * self.angle[i] > 0.0;
             let may = free && start && room && !(self.on && self.asked[i] && !again);
             let sure = air.wall.is_some() || self.pressed[i] > t.tap[i];
             // Forward or back straight after a pop can hardly be anything but a flip, and a
             // small jump leaves it no time to lose. So that goes as fast as one at once.
             let quick = i == 1 && air.wall.is_none() && meant && early;
             // As a skier does who knows the jump: just fast enough to come round with the
-            // stick held for a good part of the way.
-            let kind = if stick[1] > 0.0 { 2 * i } else { i };
-            let [out, over, slowest] = t.plan[kind];
-            // The flight may last a little longer than the boots say, but for a flip on a small
-            // jump it is better to be round too early than too late.
+            // stick held for a good part of the way. The flight may last a little longer than
+            // the boots say, but for a flip on a small jump it is better to be round too early
+            // than too late.
             let [far, time] = if quick {
                 [TAU, s.control.flight.left]
             } else {
@@ -995,7 +1001,7 @@ impl Tricks {
                 self.asked[i] = true;
                 self.thrown[i] = t.throw - if quick { since } else { 0.0 };
                 self.nudge[i] = 0.0;
-                self.flung = stick[1].signum();
+                self.flung[i] = stick[i].signum();
                 self.kept[i] = 0.0;
                 self.fast[i] = fast;
                 self.late = stays && !meant && !self.fresh[i];
@@ -1251,9 +1257,28 @@ impl Tricks {
                 help[i] = way * clamp(way * miss(to, rate, i), -brake, most);
                 continue;
             }
-            // A flip once thrown is thrown, also when the stick is let go meanwhile.
-            let on = i == 1 && share == 0.0 && self.thrown[i] > 0.0;
-            let (share, way) = if on { (1.0, self.flung) } else { (share, way) };
+            // A cork is one turn about one slanted axis. What slows the flip slows the spin
+            // as much, and both come round together.
+            let j = if free && self.asked[1] { 1 } else { i };
+            let bare = axes[j].dot(whole.inertia * axes[j]);
+            // What came off a rail was not thrown, and is as fast as the bodies make it.
+            let [spread, draw] = if self.fast[j] > 0.0 {
+                [t.opens[j], t.draws[0]]
+            } else {
+                [1.0; 2]
+            };
+            let wide = t.stretched[i][0] * mass * spread;
+            let fast = self.fast[j] * fmin(t.tight[j] * mass / bare, 1.0);
+            // Thrown is thrown, also when the stick is let go meanwhile: a flip in full, and a
+            // spin until it will come round by a half, if there is time for that. With less
+            // the skis come down across the hill. Who only steers lets the stick back as well.
+            let flung = self.flung[i];
+            let going = flung * rate;
+            let ends = |rate: f64| flung * angle + rate * bare / wide * air.left;
+            let most = ends(fmin(going + spins * self.thrown[i], fast));
+            let half = free && j == 0 && !self.late && ends(going) < PI && most > 0.75 * PI;
+            let on = share == 0.0 && self.thrown[i] > 0.0 && (i == 1 || half);
+            let (share, way) = if on { (1.0, flung) } else { (share, way) };
             self.thrown[i] = if share > 0.0 {
                 fmax(self.thrown[i] - dt, 0.0)
             } else {
@@ -1263,21 +1288,11 @@ impl Tricks {
             let held = if along && !on { share } else { 0.0 };
             // What gives the turn its momentum. After that the player can trim it.
             // Still stretched out, the same momentum is less speed.
-            // A cork is one turn about one slanted axis. What slows the flip slows the spin
-            // as much, and both come round together.
-            let j = if free && self.asked[1] { 1 } else { i };
-            let bare = axes[j].dot(whole.inertia * axes[j]);
             let in_air = free && self.thrown[i] == 0.0;
             let to = match in_air {
                 true if j == 0 => 1.0 - 2.0 * held,
                 true => 1.0 - held,
                 false => 0.0,
-            };
-            // What came off a rail was not thrown, and is as fast as the bodies make it.
-            let [spread, draw] = if self.fast[j] > 0.0 {
-                [t.opens[j], t.draws[0]]
-            } else {
-                [1.0; 2]
             };
             let quick = t.opens[2 + j] * dt;
             let slow = if self.opened[i] > 0.0 {
@@ -1289,15 +1304,11 @@ impl Tricks {
             let drawn = fmax(-self.opened[i], 0.0);
             let open = fmax(self.opened[i], 0.0);
             let now = bare * lerp(1.0, spread, open) * lerp(1.0, draw, drawn);
-            let fast = self.fast[j] * fmin(t.tight[j] * mass / bare, 1.0);
             let short = way * miss(way * share * fast, rate, i);
             if self.thrown[i] > 0.0 {
-                // On a big jump the trim it began as is quicker than the flip needs to be.
-                let brake = if self.planned == 0.0 && free && i == 1 {
-                    flips
-                } else {
-                    0.0
-                };
+                // On a big jump the trim it began as is quicker than a flip needs to be, and at
+                // speed the wind turns the skis over as well.
+                let brake = if free && i == 1 { flips } else { 0.0 };
                 help[i] = way * clamp(short, -brake, [spins, flips][i]);
                 self.kept[i] = rate * now;
             } else {
@@ -1321,8 +1332,8 @@ impl Tricks {
                     let soon = going * lerp(1.0, draw, drawn) / less;
                     (soon, fabs(self.kept[i]))
                 };
-                let [wide, slows] = t.stretched[i];
-                let slow = turns / (wide * mass * spread);
+                let slows = t.stretched[i][1];
+                let slow = turns / wide;
                 let rest = fmax(air.left - thumb, 0.0);
                 // Down a slope a frontflip has farther to go and a backflip less.
                 let angle = way * (angle - if i == 1 { slope } else { 0.0 });
@@ -1456,11 +1467,10 @@ impl Tricks {
     }
 
     fn touch(&mut self, t: &TrickTuning, grab: Option<Grab>) {
-        let (mut trick, mut way, mut rough) = (Trick::default(), 0.0, false);
+        let (mut trick, mut way) = (Trick::default(), 0.0);
         let wall = self.on && self.began != 0.0;
         if self.on {
             (trick, way) = (self.named(t), self.rate[0].signum());
-            rough = fabs(self.rate[0]) > t.whirls;
             self.settling = 0.15;
         }
         self.on = false;
@@ -1468,7 +1478,6 @@ impl Tricks {
             trick: Trick { grab, ..trick },
             way,
             wall,
-            rough,
             holds: self.hands.folded > 0.5 || self.asked[1] && self.tuck > 0.4,
             ..Down::default()
         });
@@ -1628,13 +1637,16 @@ fn lip_within(s: &Skier, terrain: &dyn Terrain, time: f64) -> bool {
 
 /// Whether a turn that has come so far, rad, at that pace, rad/s, and is let go now ends
 /// near a whole number of rounds. A flip that has no time for one more goes on being told
-/// so, because later is only worse.
+/// so a little longer, because later is only worse. Without the time to open up nobody is
+/// told anything. A flip needs twice that: its boots are overhead then, and come down sooner
+/// than they seem to.
 fn says(t: &TrickTuning, air: &Air, i: usize, [angle, rate, ends]: [f64; 3]) -> bool {
-    let [from, to] = t.tells[i];
+    let [from, to, late] = t.says[i];
     let whole = libm::floor((ends - from) / TAU);
     let one_more = angle + rate * air.left > (whole + 1.0) * TAU + from;
-    let round = ends < whole * TAU + to || i == 1 && !one_more;
-    air.time > 0.5 * t.thumb && whole > 0.0 && round
+    let past = ends - whole * TAU;
+    let opens = air.left > t.thumb + [1.0, 2.0][i] * t.stretched[i][1];
+    opens && whole > 0.0 && (past < to || !one_more && past < late)
 }
 
 /// What a turn this far is called.

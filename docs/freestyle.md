@@ -24,12 +24,14 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 - **Air control.** Hold to stay small and fast, let go to open up and
   slow down. Opened out you still turn, so pick the moment. A tap turns
   you a little and starts no trick, with or without a spin under way.
-  S or W becomes a flip when you hold it for a quarter of a second.
-  Later than a pop, it also needs a second of air.
-  Hold against the turn to brake, for as long as you need. Hold with it
-  again to speed up. LET GO next to the degrees means that a release now
-  brings you round. On Supernova, try the first jump from the top of
-  Big Bang.
+  A or D for a little longer than a tap is a 180. S or W becomes a flip
+  when you hold it for a quarter of a second. Just before the lip it
+  counts only with a pop, and later in the air it needs a good second
+  left to the snow. Hold against the turn to brake, for as long as you
+  need. A turn that has nearly stopped can be thrown again. LET GO next
+  to the degrees means that a release now brings you round, on the
+  longest jumps in a double. On Supernova, try the first jump from the
+  top of Big Bang.
 - **Switch.** Build a little speed on open snow. Tap once and let the
   skis slide around. The steering follows travel. A 180 can also land
   backwards. Watch for SWITCH next to the speed.
