@@ -571,6 +571,52 @@ fn skis_hands_and_poles_keep_clear_of_each_other() {
     }
 }
 
+/// Two and a half turns with the thumb on "go", as players do them. A pole that kept to
+/// the path swept once round the skier with every turn.
+#[test]
+fn poles_go_round_with_the_skier() {
+    let rate = 6.5_f64;
+    let secs = 2.4;
+    let mut ways: [Vec<DVec3>; 2] = Default::default();
+    let round = |t: f64, s: &mut Snapshot| {
+        let turn = DQuat::from_rotation_y(-rate * t);
+        let com = s.com;
+        let whole = [&mut s.pelvis, &mut s.upper]
+            .into_iter()
+            .chain(&mut s.boots);
+        for pose in whole.chain(s.skis.iter_mut().map(|k| &mut k.pose)) {
+            pose.p = com + turn * (pose.p - com);
+            pose.q = turn * pose.q;
+        }
+        s.trick.on = true;
+        s.trick.rate = [rate, 0.];
+        s.trick.tuck = 0.6;
+        s.control.tuck = 0.5;
+    };
+    drop_from(
+        Body::default(),
+        4.905 * secs * secs,
+        20.,
+        round,
+        |s, anim, pose| {
+            // The first moment brings them there from the snow, the last one back.
+            if s.mode == SkierMode::Airborne && (1.4..0.6 + secs).contains(&s.time) {
+                let rot = |b| anim.skeleton().world_bone_rotation(b, &pose.bones);
+                for (ways, pole) in ways.iter_mut().zip([Bone::PoleL, Bone::PoleR]) {
+                    ways.push(rot(Bone::Spine3).conjugate() * (rot(pole) * DVec3::NEG_Y));
+                }
+            }
+        },
+    );
+    for ways in ways {
+        let path: f64 = ways.windows(2).map(|w| w[0].angle_between(w[1])).sum();
+        let pace = path.to_degrees() / (ways.len() as f64 * DT);
+        println!("{pace:.0} degrees a second about the chest");
+        assert!(pace < 60., "a pole swings at {pace:.0} degrees a second");
+        assert!(ways.iter().all(|w| w.z < 0.), "and stays behind the hands");
+    }
+}
+
 /// A ski boot lets the shin lean forward a little and hardly to the side.
 #[test]
 fn ankles_stay_in_their_boots() {

@@ -634,7 +634,9 @@ impl Animator {
         let relative =
             |a: RagdollBone, b: RagdollBone| rag[a as usize].q.conjugate() * rag[b as usize].q;
         let lim = self.skeleton.limits;
-        let tuck = snapshot.control.tuck.clamp(0.0, 1.0);
+        // Holding on to go fast tucks a skier on the snow. A trick in the air has its
+        // own way to be small.
+        let tuck = snapshot.control.tuck.clamp(0.0, 1.0) * (1. - self.flight.turning());
         let effort = snapshot.control.effort.clamp(0.0, 1.0);
 
         let total_load = (snapshot.skis[0].load + snapshot.skis[1].load).max(0.0);
@@ -1484,6 +1486,10 @@ impl Animator {
             let trail_back = -travel_fwd;
             let trail_out = (spine3_tf.q * DVec3::X) * sign;
             let speed_sweep = (speed / 22.0).clamp(0.0, 1.0);
+            // On the snow the shafts trail along the path. In the air they go with
+            // the body: held to the path, a spin sweeps them once round the skier
+            // with every turn.
+            let trail_back = trail_back.lerp(pelvis_q * DVec3::NEG_Z, flight.aloft);
             let desired_trail_dir = if tuck > 0.15 {
                 let natural = (DVec3::NEG_Y * (0.85 - 0.35 * speed_sweep)
                     + trail_back * (0.45 + 0.45 * speed_sweep)
@@ -1493,21 +1499,19 @@ impl Animator {
                     (trail_back * 0.96 + DVec3::NEG_Y * 0.14 + trail_out * 0.34).normalize();
                 natural.lerp(tucked, tuck).normalize()
             } else {
-                let inertia = -self.filtered_accel * 0.015 * (1. - flight.aloft);
-                let natural = (DVec3::NEG_Y * (0.85 - 0.25 * speed_sweep + lead)
+                let inertia = -self.filtered_accel * 0.015;
+                (DVec3::NEG_Y * (0.85 - 0.25 * speed_sweep + lead)
                     + trail_back * (0.44 + 0.33 * speed_sweep - lead)
                     + trail_out * (0.205 + 0.9 * lead)
                     + inertia)
-                    .normalize_or_zero();
-                // In a flight they trail along the body, not along a path
-                // that may go straight down, with some of the wind in them.
-                // They lag behind a hand on the move.
-                let wind = trail_back * 0.14 * (speed / 30.).min(1.);
-                let lag = spine3_tf.q * self.hand_springs[side_idx].vel * -0.10;
-                let body = pelvis_q * flight.pole(sign) + wind + lag;
-                let body = body.normalize_or(DVec3::NEG_Y);
-                (natural.lerp(body, flight.aloft)).normalize_or(body)
+                    .normalize_or(DVec3::NEG_Y)
             };
+            // They lag a little behind a hand on the move.
+            let lag = spine3_tf.q * self.hand_springs[side_idx].vel * -0.10;
+            let body = (pelvis_q * flight.pole(sign) + lag).normalize_or(DVec3::NEG_Y);
+            let desired_trail_dir = desired_trail_dir
+                .lerp(body, flight.aloft)
+                .normalize_or(body);
             let desired_trail_local = spine3_tf.q.conjugate() * desired_trail_dir;
             substep_spring(
                 &mut self.pole_springs[side_idx],

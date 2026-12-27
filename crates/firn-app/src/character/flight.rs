@@ -507,7 +507,7 @@ impl Flight {
             .to(&tucked, together)
             .to(&c.float, open)
             // With the stick let go they open out of it, long and with the arms wide.
-            .to(&c.float, self.whirl.max(self.ball))
+            .to(&c.float, self.turning())
             .to(&c.spin, self.whirl * self.tuck)
             .to(&c.flip, self.ball * self.tuck)
             .to(&held.stance, hold)
@@ -516,7 +516,8 @@ impl Flight {
         // --- Never still ---
         let a = &c.alive;
         let slow = |hz: f64, k: f64| wave(self.time, hz, self.seed + 0.377 * k);
-        let loose = (0.4 + 0.6 * size) * (1. - 0.6 * self.reach) * (1. - 0.7 * hold);
+        let busy = hold.max(self.turning());
+        let loose = (0.4 + 0.6 * size) * (1. - 0.6 * self.reach) * (1. - 0.7 * busy);
         let catch = [0, 1].map(|i| {
             let k = i as f64;
             slow(0.46 + 0.09 * k, 3. + k).max(0.).powi(2) * size * loose * a.catch
@@ -602,8 +603,9 @@ impl Flight {
             let k = i as f64;
             let [x, y, z] = stance.hands;
             let small = a.hands * loose;
-            // Opened out, one arm is high and ahead and the other low and behind.
-            let apart = sign * self.side * open * (1. - self.reach);
+            // Opened out, one arm is high and ahead and the other low and behind. Going
+            // round, both stay where they are.
+            let apart = sign * self.side * open * (1. - self.reach) * (1. - self.turning());
             // Skis to the right leave the left hand behind and high.
             let left_behind = (-sign * turn).max(0.);
             let to = DVec3::new(
@@ -667,6 +669,11 @@ impl Flight {
         } else {
             (ahead.normalize(), self.whirl * blind)
         }
+    }
+
+    /// How much a spin or a flip has the body to itself, 0 to 1.
+    pub fn turning(&self) -> f64 {
+        self.whirl.max(self.ball)
     }
 
     /// How much the skier turns over, so that the horizon says nothing, 0 to 1.
