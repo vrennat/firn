@@ -1638,14 +1638,15 @@ fn lip_within(s: &Skier, terrain: &dyn Terrain, time: f64) -> bool {
 /// Whether a turn that has come so far, rad, at that pace, rad/s, and is let go now ends
 /// near a whole number of rounds. A flip that has no time for one more goes on being told
 /// so a little longer, because later is only worse. Without the time to open up nobody is
-/// told anything. A flip needs twice that: its boots are overhead then, and come down sooner
-/// than they seem to.
+/// told anything. One flip on a small jump needs twice that: the boots are overhead then, and
+/// come down sooner than they seem to.
 fn says(t: &TrickTuning, air: &Air, i: usize, [angle, rate, ends]: [f64; 3]) -> bool {
     let [from, to, late] = t.says[i];
     let whole = libm::floor((ends - from) / TAU);
     let one_more = angle + rate * air.left > (whole + 1.0) * TAU + from;
     let past = ends - whole * TAU;
-    let opens = air.left > t.thumb + [1.0, 2.0][i] * t.stretched[i][1];
+    let slow = if i == 1 && whole < 2.0 { 2.0 } else { 1.0 };
+    let opens = air.left > t.thumb + slow * t.stretched[i][1];
     opens && whole > 0.0 && (past < to || !one_more && past < late)
 }
 
