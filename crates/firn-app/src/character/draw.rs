@@ -264,7 +264,7 @@ impl Skiers {
                     }
                 };
                 #[cfg(target_arch = "wasm32")]
-                let ready = self.worker.request(g, order);
+                let ready = self.worker.request(g, order, &skier.look, skier.skis);
                 if let Some(mesh) = ready {
                     if !same {
                         place.clear();
@@ -314,7 +314,7 @@ impl Skiers {
                 worker.request(None);
             }
             #[cfg(target_arch = "wasm32")]
-            self.worker.request(g, None);
+            self.worker.cancel();
         }
     }
 

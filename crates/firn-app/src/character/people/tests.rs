@@ -147,6 +147,10 @@ fn colours_and_patterns_need_no_new_pieces() {
         choice.pattern = Pattern::Blocks;
         choice.dyes = [Dye(3), Dye(9), Dye(20)];
     }
+    look.part_mut(Part::Skis).style = 3;
+    let shape = |l: &Look| Shape::new(l, SkiPreset::AllMountain, false);
+    assert_eq!(shape(&Look::default()), shape(&look));
+    assert_ne!(shape(&with(Part::Gloves, 1)), shape(&look));
     assert_eq!(mesh, made(&look, Detail::Far));
     let after = table(&look, SkiPreset::AllMountain);
     assert_ne!(bytemuck::bytes_of(&before), bytemuck::bytes_of(&after));

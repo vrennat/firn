@@ -2,8 +2,43 @@
 // Runs in a standard Web Worker (no SharedArrayBuffer or nightly Rust needed)
 // and transfers the built world as an ArrayBuffer zero-copy to the main thread.
 
+// A separate worker fits skiers. Yield between pieces so a new choice can
+// replace an unfinished outfit without waiting behind the rest of it.
+let moduleReady, latest;
+async function fit(msg) {
+  latest = msg.serial;
+  if (!msg.code) return;
+  try {
+    moduleReady ??= import("./pkg/firn_app.js").then(async app => {
+      await app.default();
+      return app;
+    });
+    const { Outfit } = await moduleReady;
+    if (latest !== msg.serial) return;
+    const outfit = new Outfit(msg.code, msg.ski, msg.plinth, msg.detail);
+    try {
+      while (latest === msg.serial) {
+        const until = performance.now() + 1;
+        do {
+          if (outfit.piece()) {
+            const parts = [outfit.vertices(), outfit.indices()];
+            self.postMessage({ serial: latest, parts }, parts.map(p => p.buffer));
+            return;
+          }
+        } while (performance.now() < until);
+        await new Promise(requestAnimationFrame);
+      }
+    } finally {
+      outfit.free();
+    }
+  } catch (error) {
+    self.postMessage({ serial: msg.serial, error: String(error) });
+  }
+}
+
 self.onmessage = async (event) => {
   const msg = event.data || {};
+  if (msg.type === "fit") return fit(msg);
   if (msg.type !== "load-world") return;
 
   const { gzUrl, rawUrl } = msg;

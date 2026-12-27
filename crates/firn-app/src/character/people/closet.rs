@@ -148,6 +148,7 @@ impl Sewing {
 }
 
 /// Still pictures and tests wait for all the pieces.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn build(
     look: &Look,
     skis: SkiPreset,
@@ -158,4 +159,40 @@ pub fn build(
     let mut work = Sewing::new(Shape::new(look, skis, on_plinth), detail);
     while !work.step(closet) {}
     work.mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_unused_piece_goes_first() {
+        let mut closet = Closet::default();
+        let key = |piece| Key {
+            piece,
+            detail: Detail::Far,
+            body: Body::default(),
+            styles: [0; PARTS],
+            skis: SkiPreset::default(),
+        };
+        let mut mesh = SkinMesh::default();
+        for i in 0..PIECES {
+            closet.take(key(i), SkinMesh::default, &mut mesh);
+        }
+        closet.take(key(0), || panic!("still in use"), &mut mesh);
+        closet.take(key(PIECES), SkinMesh::default, &mut mesh);
+        assert_eq!(closet.held.front().unwrap().0.piece, 2);
+        assert_eq!(closet.held.len(), PIECES);
+        closet.take(key(0), || panic!("worn again"), &mut mesh);
+        closet.take(
+            key(1),
+            || SkinMesh {
+                vertices: Vec::with_capacity(ROOM / size_of::<SkinVertex>() + 1),
+                ..Default::default()
+            },
+            &mut mesh,
+        );
+        assert_eq!(closet.bytes, 0);
+        assert!(closet.held.is_empty());
+    }
 }
