@@ -74,6 +74,8 @@ fn traverse_holds_its_line() {
                 break;
             }
         }
+        let across = (sim.snapshot().com.x - from.x) * side;
+        assert!(across > 1.0, "only traversed {across:.2} m");
     }
 }
 
@@ -356,6 +358,7 @@ fn soak(seed: u64, length: f64) {
             }
         }
     }
+    assert_eq!(sim.snapshot().tick, seconds(length) as u64, "seed {seed}");
     println!("seed {seed}: {falls} falls in {length} s");
 }
 
@@ -372,6 +375,7 @@ fn mirrored_input_gives_a_mirrored_run() {
     let mut a = stand(&hill, DVec3::Z, 9.0, Setup::default());
     let mut b = stand(&hill, DVec3::Z, 9.0, Setup::default());
     let mut worst: f64 = 0.0;
+    let mut apart: f64 = 0.0;
     for i in 0..seconds(5.0) {
         let steer = match i {
             0..800 => 0.0,
@@ -382,10 +386,12 @@ fn mirrored_input_gives_a_mirrored_run() {
         a.step(&hill, &input);
         b.step(&hill, &input.mirrored());
         let (p, q) = (a.snapshot().com, b.snapshot().com);
+        apart = apart.max(q.x - p.x);
         worst = worst.max((p - DVec3::new(-q.x, q.y, q.z)).length());
     }
     println!("mirror error {:.2e} m", worst);
     assert!(a.fall().is_none());
+    assert!(apart > 2.0, "mirrored turns separated by only {apart:.2} m");
     assert!(worst < 1.0e-3, "{worst:.2e} m apart");
 }
 
@@ -522,6 +528,7 @@ fn both_skis_lie_still_in_a_settled_turn() {
                     if side > 0.0 { e } else { [e[1], e[0]] }
                 })
                 .collect();
+            assert!(side * sim.snapshot().com.x < -1.0, "no turn at {speed} m/s");
             // What changes faster than the turn itself, some 1.5 Hz.
             let half = seconds(0.2);
             for i in seconds(1.2)..edges.len() - half {
@@ -587,6 +594,10 @@ fn gliding_slightly_off_the_fall_line_stays_quiet() {
             assert!(sim.fall().is_none());
             assert_eq!(s.poles, DVec3::ZERO);
         }
+        assert!(
+            sim.snapshot().com.z > 1.0,
+            "side {side}: never glided downhill"
+        );
         assert!(
             peak_edge < 5.0 && peak_twist < 5.0,
             "side {side}: peak edge request {peak_edge:.2}°, twist {peak_twist:.2}°"
@@ -906,6 +917,10 @@ fn a_face_that_flattens_at_speed_does_not_fold_the_skier() {
         }
         let fell = sim.fall().is_some();
         let how = format!("{snow:?} {from} to {to} degrees at {speed} m/s, stick {steer}");
+        assert!(
+            sim.snapshot().com.z > over,
+            "{how}: never crossed the transition"
+        );
         println!(
             "{how}: hips down to {low:.2} m, hand along the path {along:.1} N{}",
             if fell { ", fell" } else { "" }
@@ -1037,6 +1052,11 @@ fn letting_go_of_a_hard_stop_stands_the_skier_up() {
                 }
                 let f = sim.skier.control.sense;
                 let how = format!("{snow:?} from {speed} m/s, held {held} s, then stick {after}");
+                assert!(
+                    after == 0.0 || most.to_degrees() > 10.0,
+                    "{how}: leaned only {:.1} degrees into the next turn",
+                    most.to_degrees()
+                );
                 println!(
                     "{how}: hips down to {low:.2} m, skis {:.0} off the path, leans {:.0}",
                     f.skid.to_degrees(),
@@ -1188,6 +1208,7 @@ fn a_long_flight_over_cliffs_is_calm() {
         let (mut air, mut tilt, mut quick) = (0.0, 0.0f64, 0.0f64);
         let mut spine = Vec::new();
         let (mut astray, mut held) = (0.0, 0.0);
+        let mut landed = false;
         for _ in 0..seconds(8.0) {
             // Short of what starts a spin.
             let steer = if held > 0.0 { 0.55 * hold(held) } else { 0.0 };
@@ -1198,7 +1219,7 @@ fn a_long_flight_over_cliffs_is_calm() {
             let s = &sim.skier;
             let touching = s.skis.iter().any(|ski| ski.report.load > 0.0);
             // A drop of 100 m ends in a crash, so only the flight has to be clean.
-            let landed = touching && air > 1.0;
+            landed = touching && air > 1.0;
             assert!(
                 landed || sim.fall().is_none(),
                 "fell at {:?}",
@@ -1235,6 +1256,7 @@ fn a_long_flight_over_cliffs_is_calm() {
             "stick {which}: {air:.1} s of air, chest {tilt:.0} degrees off vertical and {quick:.0} \
              in 0.1 s, skis {astray:.0} off the path at the end"
         );
+        assert!(landed, "stick {which}: never touched down");
         assert!(air > 2.5, "only {air:.1} s of air");
         assert!(tilt < 25.0, "chest {tilt:.0} degrees off vertical");
         assert!(quick < 15.0, "chest turned {quick:.0} degrees in 0.1 s");
@@ -1251,10 +1273,12 @@ struct Dips {
     long: f64,
 }
 
+const FIRST_DIP: f64 = 25.0;
+
 impl Terrain for Dips {
     fn surface(&self, x: f64, z: f64) -> SurfacePoint {
         let mut p = self.hill.surface(x, z);
-        let (k, u) = (std::f64::consts::TAU / self.long, x.abs() - 25.0);
+        let (k, u) = (std::f64::consts::TAU / self.long, x.abs() - FIRST_DIP);
         if u > 0.0 {
             p.height -= self.deep * 0.5 * (1.0 - (k * u).cos());
             p.dhdx -= self.deep * 0.5 * k * (k * u).sin() * x.signum();
@@ -1296,6 +1320,10 @@ fn a_dip_at_speed_does_not_swallow_the_skier() {
             sim.step(&hill, &stick(steer, 0.0, 0.0));
             low = low.min(sim.skier.control.sense.offset.z);
         }
+        assert!(
+            sim.snapshot().com.x.abs() > FIRST_DIP + long,
+            "never crossed a full dip at {slope} degrees"
+        );
         println!("{slope} degrees, dips of {deep} m: body down to {low:.2} m over the feet");
         if sim.fall().is_some() {
             fell.push((slope, deep, steer));
@@ -1462,6 +1490,7 @@ fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
                 let heading = DVec3::new(heading.sin(), 0.0, heading.cos());
                 let mut sim = stand(&hill, heading, speed, Setup::default());
                 let (mut splay, mut wedges, mut wedged) = (0.0f64, 0, false);
+                let mut touched = false;
                 for i in 0..seconds(3.0) {
                     let t = i as f64 * TICK;
                     let left = if t > 0.2 { 1.0 } else { 0.0 };
@@ -1473,12 +1502,17 @@ fn slow_stops(snow: SnowPreset, stick_at: fn(f64) -> f64) -> (f64, usize) {
                     // Both skis leave the snow as a fall begins, and then
                     // nothing here holds them.
                     if sim.skier.skis.iter().any(|ski| ski.report.contact) {
+                        touched = true;
                         splay = splay.max(a.angle_between(b).to_degrees());
                     }
                     let wedge = sim.skier.control.wedge;
                     wedges += usize::from(!wedged && wedge > 0.6);
                     wedged = wedge > if wedged { 0.3 } else { 0.6 };
                 }
+                assert!(
+                    touched,
+                    "no contact at {speed} m/s, {slope} degrees, heading {aim}"
+                );
                 (splay, wedges)
             })
         })
@@ -1518,16 +1552,24 @@ fn skis_stay_parallel_in_fast_turns() {
             across: 0.8,
         };
         let mut pilot = Pilot::new(links, seed);
+        let (mut left, mut right) = (false, false);
         for _ in 0..seconds(8.0) {
             let input = pilot.drive(&sim, &hill);
             sim.step(&hill, &input);
             assert!(sim.fall().is_none(), "run {seed} fell");
             if sim.skier.skis.iter().all(|ski| ski.report.contact) {
+                let across = sim.snapshot().velocity.x;
+                left |= across > 1.0;
+                right |= across < -1.0;
                 let [a, b] = (sim.skier.feet.each_ref())
                     .map(|f| f.pose.forward().reject_from_normalized(up));
                 most = most.max(a.angle_between(b).to_degrees());
             }
         }
+        assert!(
+            left && right,
+            "run {seed}: never turned both ways on the snow"
+        );
     }
     println!("skis at most {most:.1} degrees apart");
     assert!(most < 5.0, "skis {most:.1} degrees apart");
@@ -1545,16 +1587,24 @@ fn a_turn_in_powder_keeps_the_weight_on_the_outside_leg() {
         }
         let turn = InputFrame::from_axes(1.0, 0.0, 1.0, 0.0, Buttons::default());
         let mut seen = Vec::new();
+        let mut extra_load = 0.0;
         for i in 0..seconds(4.5) {
             sim.step(&hill, &turn);
             assert!(sim.fall().is_none(), "fell at {speed} m/s");
             if i > seconds(1.5) {
+                extra_load += sim.skier.skis[0].report.load - sim.skier.skis[1].report.load;
                 seen.push([
                     sim.skier.skis[0].report.load,
                     100.0 * sim.skier.legs[0].length,
                 ]);
             }
         }
+        // Tiny differences between the skis on a straight glide don't count.
+        let extra = extra_load / seen.len() as f64;
+        assert!(
+            extra > 1.0,
+            "outside ski carried {extra:.1} N more at {speed} m/s"
+        );
         // How far it strays from its mean, N and cm.
         let stray = [0, 1].map(|k| {
             let mean = seen.iter().map(|s| s[k]).sum::<f64>() / seen.len() as f64;

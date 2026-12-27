@@ -411,7 +411,8 @@ fn a_pop_asked_for_just_over_the_rail_still_comes() {
 #[test]
 fn a_rail_nobody_goes_for_changes_nothing() {
     let slope = Garden::new(12.0, &[]);
-    let far = Garden::new(12.0, &[(40.0, 14.0, plan(Style::Tube, 0.1, 10.0))]);
+    let rail_z = 14.0;
+    let far = Garden::new(12.0, &[(40.0, rail_z, plan(Style::Tube, 0.1, 10.0))]);
     let run = |hill: &Garden| {
         let mut sim = Sim::new(hill, start(0.0, 8.0), Setup::default());
         for i in 0..4000 {
@@ -420,7 +421,9 @@ fn a_rail_nobody_goes_for_changes_nothing() {
         }
         sim.snapshot().clone()
     };
-    assert_eq!(run(&slope), run(&far));
+    let open = run(&slope);
+    assert!(open.com.z > rail_z, "never skied past the rail");
+    assert_eq!(open, run(&far));
 }
 
 #[test]
@@ -431,7 +434,10 @@ fn the_same_keys_give_the_same_slide() {
             keys(0.0, f64::from(s > 8.0))
         })
     };
-    assert_eq!(go().snaps, go().snaps);
+    let first = go();
+    assert!(first.on().next().is_some(), "never got on the rail");
+    assert!(first.exit.is_some(), "never left the rail");
+    assert_eq!(first.snaps, go().snaps);
 }
 
 #[test]

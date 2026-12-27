@@ -74,6 +74,10 @@ fn a_recording_runs_the_same_twice() {
         tape.push(input);
         sim.step(&hill, &input);
     }
+    assert!(
+        sim.snapshot().com.x < -1.0,
+        "the recorded turn never started"
+    );
     let mut again = Sim::new(&hill, tape.spawn, tape.setup);
     for input in tape.ticks() {
         again.step(&hill, &input);
