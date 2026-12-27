@@ -17,21 +17,23 @@
             note: "The easy way down: summit dome, snowfields, forest",
             at: (2240,200),
             line: [(2250,330),(2200,520),(2110,700),(2060,900),(1960,1090),(1850,1290),(1800,1470),(1720,1650),(1675,1810),(1665,1960),(1720,2130),(1850,2290),(1960,2460),(1945,2640),(2010,2800)],
-            run: Some((width:30,bank:1.5,even:40,clear:Some(38),pitch:Some((9,29)))),
+            // Follow the line south from the dome instead of sliding west off its shoulder.
+            entry: Some((width:44,bank:3,profile:[(-55,2781),(0,2765),(65,2744),(130,2723),(200,2701)])),
+            run: Some((width:30,bank:1.5,even:40,clear:Some(38),pitch:Some((15.5,29)))),
         ),
         (
             name: "Falling Glass",
             note: "Over the lip and down the headwall into the hidden bowl",
-            at: (1290,390),
-            line: [(1258,480),(1243,560),(1258,660),(1225,790),(1185,980),(1140,1170),(1040,1310),(1005,1480),(1000,1640),(1045,1800),(1090,1940),(1230,2080),(1350,2240),(1420,2400),(1465,2570),(1420,2760),(1350,2880)],
-            run: Some((width:34,bank:4,mouth:Some((50,11,480)),even:32,clear:Some(40),pitch:Some((9,39)))),
+            at: (1290,390), facing: Some(197),
+            line: [(1258,480),(1243,560),(1258,660),(1225,790),(1185,980),(1140,1170),(1040,1310),(1005,1480),(1000,1640),(1045,1800),(1090,1940),(1230,2080),(1350,2240),(1420,2400),(1465,2570),(1420,2760),(1364,2856)],
+            run: Some((width:34,bank:4,mouth:Some((50,11,480)),even:32,clear:Some(40),pitch:Some((15.5,39)))),
         ),
         (
             name: "Cold Front",
             note: "A long gully in the shade, then a trail of its own",
             at: (682,770),
             line: [(680,900),(684,1010),(712,1120),(742,1210),(800,1300),(855,1420),(862,1560),(860,1720),(920,1880),(900,2060),(800,2230),(740,2420),(800,2600),(760,2780),(820,2880)],
-            run: Some((width:30,bank:4,mouth:Some((46,11,460)),even:32,clear:Some(36),pitch:Some((9,38)))),
+            run: Some((width:30,bank:4,mouth:Some((46,11,460)),even:32,clear:Some(36),pitch:Some((16,38)))),
         ),
         (
             name: "High Pressure",
@@ -40,14 +42,14 @@
             // The shelves are those of the ridge: one cut into the slope above the headwall,
             // one at the foot of that and a long one that ends at the edge of the creek's terrace.
             line: [(1538,1250),(1552,1350),(1535,1470),(1520,1552),(1462,1700),(1500,1880),(1612,2020),(1600,2200),(1628,2310),(1640,2385),(1668,2560),(1720,2720),(1680,2840)],
-            run: Some((width:26,bank:1.6,mouth:Some((44,6,300)),even:14,clear:Some(36),pitch:Some((8,38)))),
+            run: Some((width:26,bank:1.6,mouth:Some((44,6,300)),even:14,clear:Some(36),pitch:Some((13,38)))),
         ),
         (
             name: "Splinter",
             note: "A narrow gully into the second ravine. The steepest start",
-            at: (2535,1070),
-            line: [(2540,1180),(2545,1300),(2555,1420),(2580,1540),(2590,1680),(2500,1830),(2520,2000),(2640,2180),(2600,2380),(2700,2560),(2640,2760),(2580,2870)],
-            run: Some((width:28,bank:4,mouth:Some((44,12,500)),even:32,clear:Some(33),pitch:Some((9,41)))),
+            at: (2535,1070), facing: Some(178),
+            line: [(2540,1180),(2545,1300),(2555,1420),(2580,1540),(2590,1680),(2500,1830),(2520,2000),(2640,2180),(2600,2380),(2700,2560),(2640,2760),(2592,2848)],
+            run: Some((width:28,bank:4,mouth:Some((44,12,500)),even:32,clear:Some(33),pitch:Some((15.5,41)))),
         ),
     ],
     // Branching chutes and forest connectors linking the ravines.
@@ -95,6 +97,10 @@
     ],
     // Wind has filled the shelves of High Pressure and scoured the benches below them.
     stamps: [
+        // Ease the crossing west from the snowfields, taking height from the lip above the ravine.
+        Lower(1560,785,220,190,16),
+        // Round the bench below the headwall and let it run into the hidden bowl.
+        Raise(1285,555,330,1090,130),
         Flatten(1537,1452,115,62,0.75),
         Raise(1536,1482,100,34,3),
         Lower(1614,2045,95,50,3),

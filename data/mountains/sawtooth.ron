@@ -12,8 +12,8 @@
     ground: Ridge((
         crest: [(0, 360), (640, 210), (1280, 360), (1600, 420), (1920, 350), (2560, 200), (3200, 390)],
         crown: [(0, 2640), (640, 2945), (1280, 2760), (1600, 2690), (1920, 2770), (2560, 2955), (3200, 2560)],
-        face: [(0, 2910), (260, 2720), (600, 2460), (1020, 2180), (1500, 1940), (2040, 1760), (2580, 1665), (2960, 1640), (3200, 1636)],
-        shoulder: [(0, 2860), (420, 2560), (960, 2210), (1560, 1920), (2200, 1730), (2800, 1650), (3200, 1636)],
+        face: [(0, 2910), (260, 2720), (600, 2460), (1020, 2180), (1500, 1980), (2040, 1825), (2580, 1680), (2960, 1640), (3200, 1636)],
+        shoulder: [(0, 2860), (420, 2560), (960, 2210), (1560, 1950), (2200, 1795), (2780, 1670), (3200, 1636)],
         piste_path: [(2920, 0), (2890, 1100), (2860, 2200), (2840, 3200)],
         lines: [
             (width: 240, relief: 165, path: [(640, 220), (700, 1000), (760, 1900), (860, 3020)]),
@@ -31,28 +31,28 @@
             note: "Drop inside the western summit ridge over staggered cliff bands and booters",
             at: (740, 290),
             line: [(785, 680), (830, 1120), (860, 1620), (900, 2180), (940, 2720), (980, 3000)],
-            run: Some((width: 28, bank: 3.5, even: 30, clear: Some(38), mouth: Some((46, 8, 380)), pitch: Some((6, 40)))),
+            run: Some((width: 28, bank: 3.5, even: 30, clear: Some(38), mouth: Some((46, 8, 380)), pitch: Some((12, 40)))),
         ),
         (
             name: "Saddle Chute",
             note: "Steep winding central slot funneling between both jagged peaks",
             at: (1600, 460),
             line: [(1575, 820), (1620, 1260), (1585, 1740), (1615, 2260), (1590, 2780), (1600, 3000)],
-            run: Some((width: 22, bank: 5.0, even: 30, clear: Some(32), mouth: Some((44, 10, 380)), pitch: Some((7, 42)))),
+            run: Some((width: 22, bank: 5.0, even: 30, clear: Some(32), mouth: Some((44, 10, 380)), pitch: Some((16, 42)))),
         ),
         (
             name: "South Fang",
             note: "Exposed eastern summit face with huge hips and a fast timber finish",
             at: (2500, 280),
             line: [(2470, 680), (2430, 1140), (2390, 1640), (2340, 2180), (2280, 2720), (2240, 3000)],
-            run: Some((width: 28, bank: 3.2, even: 30, clear: Some(38), mouth: Some((46, 7, 380)), pitch: Some((6, 40)))),
+            run: Some((width: 28, bank: 3.2, even: 30, clear: Some(38), mouth: Some((46, 7, 380)), pitch: Some((12, 40)))),
         ),
         (
             name: "Avalanche Fan",
             note: "Broad open powder bowl sweeping beneath the central snow bridges",
             at: (1180, 420),
             line: [(1210, 800), (1260, 1260), (1310, 1760), (1350, 2280), (1380, 2780), (1400, 3000)],
-            run: Some((width: 36, bank: 2.0, even: 34, clear: Some(48), mouth: Some((50, 5, 360)), pitch: Some((6, 34)))),
+            run: Some((width: 36, bank: 2.0, even: 34, clear: Some(48), mouth: Some((50, 5, 360)), pitch: Some((16, 34)))),
         ),
     ],
     ways: [
@@ -63,7 +63,7 @@
     ],
     jumps: [
         (line: 0, at: 520, side: 15, width: 7, height: 4.4, ramp: 27, lip: Drop),
-        (line: 0, at: 1020, side: -15, width: 7, height: 2.3, ramp: 18, lip: Boot),
+        (line: 0, at: 1020, side: -15, width: 7, height: 2.2, ramp: 18, lip: Boot),
         (line: 0, at: 1400, side: 15, width: 7, height: 2.0, ramp: 17, lip: Boot),
         (line: 0, at: 1560, side: 15, width: 7, height: 2.1, ramp: 17, lip: Hip),
         (line: 0, at: 2100, side: -15, width: 8, height: 4.0, ramp: 26, lip: Drop),
