@@ -97,7 +97,7 @@ fn tent(p: vec2f, wide: bool) -> Dug {
 
 // How much this is a trench in soft snow and not a mark on firm, 0 to 1.
 fn trench(d: Dug) -> f32 {
-    return smoothstep(.02, .07, max(d.loose, d.loose - d.height));
+    return smoothstep(.012, .052, max(d.loose, d.loose - d.height));
 }
 
 // Height change and trench for a vertex of ring `l`, averaged over about as
@@ -137,27 +137,51 @@ fn dent(p: vec2f, l: i32) -> vec2f {
 
 // Clear the grid vertices that carry the base, out to the rocker
 // at both ends. Leave the physical snow untouched once a ski passes.
+// Extrapolate along the local slope outside the base and keep the lateral
+// apron to one grid cell so SSAO never shades a wide trench beside the ski.
 // See render/contact.rs for the camera-relative sections.
-fn partSnow(p:vec3f, spacing:f32)->f32 {
-    var y=p.y;
-    for(var i=0;i<2;i++){
-        let base=frame.skiContacts[i][0];
-        let d=p.xz-base.xz;
-        if base.w<=0. || dot(d,d)>1.96 {continue;}
-        let axis=frame.skiContacts[i][1];
-        let s=(dot(d,axis.xy)-axis.z)*axis.w;
-        let beyond=abs(s-clamp(s,0.,32.))/axis.w;
-        let across=dot(d,vec2f(axis.y,-axis.x));
-        if beyond>1.3*spacing+.08 || abs(across)>.23+1.3*spacing {continue;}
-        let j=clamp(i32(s),0,31);
-        let row=mix(frame.skiContacts[i][2+j],frame.skiContacts[i][3+j],saturate(s-f32(j)));
-        let off=across-row.x;
-        let rim=max(beyond,abs(off)-row.z);
-        // Every corner of a triangle that reaches over the ski goes down with
-        // it, or the snow between them would rise towards the edges.
-        let amount=1.-smoothstep(1.3*spacing,1.3*spacing+.078,rim);
-        let surface=base.y+row.y+row.w*clamp(off,-row.z,row.z)-.005;
-        y=min(y,p.y-amount*clamp(p.y-surface,0.,base.w));
+fn partSnow(p: vec3f, spacing: f32, slope: vec2f) -> f32 {
+    var y = p.y;
+    for (var i = 0; i < 2; i++) {
+        let base = frame.skiContacts[i][0];
+        let d = p.xz - base.xz;
+        if base.w <= 0. || dot(d, d) > 1.96 { continue; }
+        let axis = frame.skiContacts[i][1];
+        let left = vec2f(axis.y, -axis.x);
+        let s = (dot(d, axis.xy) - axis.z) * axis.w;
+        let clampedS = clamp(s, 0., 32.);
+        let alongOut = (s - clampedS) / axis.w;
+        let beyond = abs(alongOut);
+        let across = dot(d, left);
+        let diag = abs(axis.x) + abs(axis.y);
+        let gridSpan = diag * spacing;
+        if beyond > 1.25 * gridSpan + .06 || abs(across) > .24 + 1.25 * gridSpan { continue; }
+        let j = clamp(i32(s), 0, 31);
+        let row = mix(frame.skiContacts[i][2 + j], frame.skiContacts[i][3 + j], saturate(s - f32(j)));
+        let off = across - row.x;
+        let clampedOff = clamp(off, -row.z, row.z);
+        let acrossOut = off - clampedOff;
+        let outside = axis.xy * alongOut + left * acrossOut;
+        let surface = base.y + row.y + row.w * clampedOff + dot(outside, slope) - .005;
+        let rimAcross = abs(off) - row.z;
+        // Include full rolled-edge depth and thrown berm height over the base so a
+        // wide edged ski in deep powder never hits the centerline `base.w` ceiling.
+        let overBase = 1. - smoothstep(0., 1.2 * gridSpan, max(0., rimAcross));
+        let maxDrop = base.w + (abs(row.w) * row.z + .12) * overBase;
+        let drop = clamp(p.y - surface, 0., maxDrop);
+        if drop <= 0. { continue; }
+        let shallowK = smoothstep(.008, .030, drop);
+        let deepK = smoothstep(.055, .145, drop);
+        // Sub-centimetre reach on hardpack piste, one half-cell at float depth (no
+        // wide SSAO valley), and a full straddling cell in deep powder trenches.
+        let flatAcross = (.18 + .30 * shallowK + .68 * deepK) * gridSpan;
+        let rampAcross = (.18 + .14 * shallowK + .35 * deepK) * spacing + .010 + .022 * deepK;
+        let wAcross = 1. - smoothstep(flatAcross, flatAcross + rampAcross, rimAcross);
+        let isTip = s > 16.;
+        let flatEnd = select((.22 + .35 * deepK) * gridSpan, (.72 + .30 * deepK) * gridSpan, isTip);
+        let rampEnd = select(.22 * spacing + .010, .40 * spacing + .018, isTip);
+        let wEnd = 1. - smoothstep(flatEnd, flatEnd + rampEnd, beyond);
+        y = min(y, p.y - wAcross * wEnd * drop);
     }
     return y;
 }
@@ -212,7 +236,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     var p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
     if l<=2 && (frame.skiContacts[0][0].w>0. || frame.skiContacts[1][0].w>0.) {
         let spacing=origin.z*(1.+morph);
-        p.y=mix(partSnow(p,spacing),p.y,smoothstep(.20,.40,spacing));
+        p.y=mix(partSnow(p,spacing,data.yz),p.y,smoothstep(.11,.20,spacing));
     }
     // The kind of snow goes over to the next ring as the shape does. Samples just outside
     // the slivers at the seam would otherwise make up snow that is nowhere, dot by dot.

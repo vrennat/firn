@@ -37,7 +37,8 @@ const BINS: u64 = 256 * 4;
 /// Alpha of the picture behind solid spray, below 0. `post.wgsl` knows it too.
 const VEIL: f64 = 7.;
 
-const SOURCES: usize = 23 * 23;
+const SOURCES: usize = 440;
+const DRIFT_QUADS: u32 = 12;
 const LOADS: usize = 96;
 /// Two triangles per cell of the moving surface in `front`.
 const FRONT: u32 = 6 * 16 * 12;
@@ -417,8 +418,10 @@ impl Particles {
         self.count = (self.count + data.len()).min(CAP);
     }
 
-    /// Loose snow at fixed places around the eye. Each place feeds a short
-    /// stream downwind. The shader follows it over the lip and into the lee.
+    /// Loose snow at world-locked places across three nested scales around the
+    /// eye, from near saltation snakes out to far ridge and slope sheets. The
+    /// shader gates every stream by the shared travelling gusts and cross-fades
+    /// the scales by vertex distance so nothing pops in at a fixed radius.
     pub fn drift(
         &mut self,
         q: &Queue,
@@ -428,78 +431,15 @@ impl Particles {
         hip: DVec3,
         cfg: &Settings,
     ) {
-        self.streams = 0;
-        if wind.length_squared() < 2.6 * 2.6 || cfg.spindrift <= 0. {
-            return;
-        }
-        let bearing = ((-wind.x).atan2(wind.z) / std::f64::consts::FRAC_PI_4).round() as i32 & 7;
         let mut data = [Vec4::ZERO; 1 + SOURCES * 3];
-        let along = wind.normalize();
-        self.rocks.clear();
-        hill.obstacles(eye.x, eye.z, 40., &mut |o| {
-            if o.kind == firn_sim::terrain::ObstacleKind::Rock && o.radius > 0.38 {
-                self.rocks.push(((o.position - eye).with_y(0.), o.radius));
-            }
-        });
-        data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
-        let radius = if cfg.medium { 7 } else { 11 };
-        for j in -radius..=radius {
-            for i in -radius..=radius {
-                let x = (eye.x / 3.).round() as i32 + i;
-                let z = (eye.z / 3.).round() as i32 + j;
-                let mut rng =
-                    firn_sim::math::Pcg32::new((x as u64).wrapping_mul(0x9e3779b9), z as u64);
-                let x = (x as f64 + rng.range(-0.48, 0.48)) * 3.;
-                let z = (z as f64 + rng.range(-0.48, 0.48)) * 3.;
-                let d = (x - eye.x).hypot(z - eye.z);
-                let fade = ((radius as f64 * 3. - d) / 6.).clamp(0., 1.) as f32;
-                if fade == 0. {
-                    continue;
-                }
-                let (exposure, canopy) = hill.world().map_or((0., 0.), |w| {
-                    let site = w.land(x, z);
-                    (
-                        f32::from(site.exposure[bearing as usize]) / 127.,
-                        site.tree_density,
-                    )
-                });
-                let (threshold, supply) = loose(hill.appearance(x, z), exposure);
-                if supply <= 0. {
-                    continue;
-                }
-                let at = 1 + self.streams as usize * 3;
-                data[at] = Vec4::new(
-                    (x - eye.x) as f32,
-                    (z - eye.z) as f32,
-                    threshold,
-                    supply * fade,
-                );
-                data[at + 1] = Vec4::new(
-                    exposure,
-                    rng.unit() as f32,
-                    (hill.height(x, z) - eye.y) as f32,
-                    canopy,
-                );
-                // Closest boulder along this stream. Centre and radius
-                // stay fixed in the world as the camera moves past.
-                let start = DVec3::new(x - eye.x, 0., z - eye.z);
-                let mut closest = 1.5;
-                for &(rock, radius) in &self.rocks {
-                    let to = rock - start;
-                    let off = (to - along * to.dot(along).clamp(0., 15.)).length() - radius;
-                    if off < closest {
-                        closest = off;
-                        data[at + 2] = Vec4::new(rock.x as f32, rock.z as f32, radius as f32, 0.);
-                    }
-                }
-                self.streams += 1;
-            }
+        self.streams = fill_drift_sources(&mut self.rocks, hill, eye, wind, hip, cfg, &mut data);
+        if self.streams > 0 {
+            q.write_buffer(
+                &self.sources,
+                0,
+                bytemuck::cast_slice(&data[..1 + self.streams as usize * 3]),
+            );
         }
-        q.write_buffer(
-            &self.sources,
-            0,
-            bytemuck::cast_slice(&data[..1 + self.streams as usize * 3]),
-        );
     }
 
     /// Just the loads still in the air, immediately before the sluff
@@ -711,7 +651,7 @@ impl Particles {
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         if self.streams > 0 {
             pass.set_pipeline(&self.drift);
-            pass.draw_indexed(0..6, 0, 0..self.streams * 12);
+            pass.draw_indexed(0..6, 0, 0..self.streams * DRIFT_QUADS);
         }
         if self.loads > 0 {
             pass.set_pipeline(&self.falling);
@@ -726,6 +666,112 @@ impl Particles {
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);
     }
+}
+
+fn fill_drift_sources(
+    rocks: &mut Vec<(DVec3, f64)>,
+    hill: &crate::ride::Hill,
+    eye: DVec3,
+    wind: DVec3,
+    hip: DVec3,
+    cfg: &Settings,
+    data: &mut [Vec4; 1 + SOURCES * 3],
+) -> u32 {
+    if wind.length_squared() < 2.6 * 2.6 || cfg.spindrift <= 0. {
+        return 0;
+    }
+    let bearing = ((-wind.x).atan2(wind.z) / std::f64::consts::FRAC_PI_4).round() as i32 & 7;
+    let along = wind.normalize();
+    rocks.clear();
+    hill.obstacles(eye.x, eye.z, 46., &mut |o| {
+        if o.kind == firn_sim::terrain::ObstacleKind::Rock && o.radius > 0.38 {
+            rocks.push(((o.position - eye).with_y(0.), o.radius));
+        }
+    });
+    data[0] = (hip - eye).as_vec3().extend(cfg.spindrift);
+    // Nested world-locked rings: (tier, cell step m, half-grid count, outer r m, upwind shift m).
+    // Sparser grids feed fewer, longer multi-link snakes and veils that overlap along the flow.
+    let tiers: &[(usize, f64, i32, f64, f64)] = if cfg.medium {
+        &[
+            (0, 5.0, 7, 33., 6.),
+            (1, 15.0, 6, 88., 12.),
+            (2, 34.0, 6, 190., 22.),
+        ]
+    } else {
+        &[
+            (0, 4.2, 9, 37., 7.),
+            (1, 12.5, 8, 102., 15.),
+            (2, 28.0, 8, 236., 26.),
+        ]
+    };
+    let mut streams = 0u32;
+    'tiers: for &(tier, step, radius, outer, upwind) in tiers {
+        let center_x = eye.x - along.x * upwind;
+        let center_z = eye.z - along.z * upwind;
+        let gx0 = (center_x / step).round() as i32;
+        let gz0 = (center_z / step).round() as i32;
+        for j in -radius..=radius {
+            for i in -radius..=radius {
+                if streams as usize >= SOURCES {
+                    break 'tiers;
+                }
+                let gx = gx0 + i;
+                let gz = gz0 + j;
+                let seed_key = ((gx as u64).wrapping_mul(0x9e37_79b9))
+                    ^ ((gz as u64).wrapping_mul(0x85eb_ca6b))
+                    ^ ((tier as u64).wrapping_mul(0xc2b2_ae35));
+                let mut rng = firn_sim::math::Pcg32::new(seed_key, (tier as u64) * 17 + 3);
+                let x = (gx as f64 + rng.range(-0.46, 0.46)) * step;
+                let z = (gz as f64 + rng.range(-0.46, 0.46)) * step;
+                if (x - center_x).hypot(z - center_z) > outer {
+                    continue;
+                }
+                let rel_y = hill.height(x, z) - eye.y;
+                // Sparse world-locked thinning leaves natural gaps between saltation
+                // snakes while keeping ridge crests and rock wakes well-fed.
+                let chance = rng.unit();
+                let (relief, canopy) = hill.world().map_or((0., 0.), |w| {
+                    let site = w.land(x, z);
+                    let exp = f32::from(site.exposure[bearing as usize]) / 127.;
+                    // `exposure` is negative on any downwind-facing slope; local
+                    // curvature distinguishes convex ribs/ridges from sheltered hollows.
+                    let rel = (-site.curvature * 3.2 + 0.45 * exp.max(0.)).clamp(-1., 1.);
+                    (rel, site.tree_density)
+                });
+                if canopy >= 0.75 {
+                    continue;
+                }
+                let keep = 0.50 + 0.26 * relief.max(0.) - 0.24 * (-relief).max(0.);
+                if chance > f64::from(keep.clamp(0.18, 0.82)) {
+                    continue;
+                }
+                let (threshold, supply) = loose(hill.appearance(x, z), relief);
+                if supply <= 0. {
+                    continue;
+                }
+                let at = 1 + streams as usize * 3;
+                data[at] = Vec4::new((x - eye.x) as f32, (z - eye.z) as f32, threshold, supply);
+                data[at + 1] = Vec4::new(relief, rng.unit() as f32, rel_y as f32, canopy);
+                // Closest boulder along near streams. Pack the scale tier in w.
+                let mut rock_vec = Vec4::new(0., 0., 0., tier as f32);
+                if tier == 0 {
+                    let start = DVec3::new(x - eye.x, 0., z - eye.z);
+                    let mut closest = 1.6;
+                    for &(rock, r) in rocks.iter() {
+                        let to = rock - start;
+                        let off = (to - along * to.dot(along).clamp(-1., 15.)).length() - r;
+                        if off < closest {
+                            closest = off;
+                            rock_vec = Vec4::new(rock.x as f32, rock.z as f32, r as f32, 0.);
+                        }
+                    }
+                }
+                data[at + 2] = rock_vec;
+                streams += 1;
+            }
+        }
+    }
+    streams
 }
 
 fn crumb_texture(g: &Gpu) -> TextureView {
@@ -783,6 +829,81 @@ mod tests {
         }
         cold.wetness = 0.25;
         assert_eq!(loose(cold, 1.).1, 0.);
+    }
+
+    #[test]
+    fn world_locked_drift_spans_all_three_scales() {
+        let hill = crate::ride::Hill::Fixture(TestHill::default());
+        let wind = DVec3::new(3., 0., 13.);
+        let cfg = Settings::default();
+        let eye_a = DVec3::new(Lane::Powder.centre(), 0., 300.);
+        let eye_b = eye_a + DVec3::new(0.9, -0.4, 1.3);
+        let mut rocks = Vec::new();
+        let mut data_a = [Vec4::ZERO; 1 + SOURCES * 3];
+        let mut data_b = [Vec4::ZERO; 1 + SOURCES * 3];
+        let n_a = fill_drift_sources(&mut rocks, &hill, eye_a, wind, eye_a, &cfg, &mut data_a);
+        let n_b = fill_drift_sources(&mut rocks, &hill, eye_b, wind, eye_b, &cfg, &mut data_b);
+        assert!(n_a > 45 && (n_a as usize) <= SOURCES);
+        assert!(n_b > 45);
+
+        let mut tiers_seen = [false; 3];
+        let mut max_dist = 0.0_f32;
+        let mut world_a = Vec::new();
+        for k in 0..n_a as usize {
+            let rel = data_a[1 + k * 3];
+            let tier = data_a[1 + k * 3 + 2].w.round() as usize;
+            tiers_seen[tier] = true;
+            max_dist = max_dist.max(rel.x.hypot(rel.y));
+            if tier == 0 && rel.x.hypot(rel.y) < 18. {
+                world_a.push((
+                    eye_a.x as f32 + rel.x,
+                    eye_a.z as f32 + rel.y,
+                    data_a[1 + k * 3 + 1].y,
+                ));
+            }
+        }
+        assert_eq!(
+            tiers_seen,
+            [true, true, true],
+            "all three drift scales populate"
+        );
+        assert!(
+            max_dist > 160.,
+            "far drift reaches well beyond old 33 m ring: {max_dist}"
+        );
+
+        let world_b: Vec<_> = (0..n_b as usize)
+            .map(|k| {
+                let rel = data_b[1 + k * 3];
+                (
+                    eye_b.x as f32 + rel.x,
+                    eye_b.z as f32 + rel.y,
+                    data_b[1 + k * 3 + 1].y,
+                )
+            })
+            .collect();
+        for &(wx, wz, seed) in &world_a {
+            let stayed = world_b.iter().any(|&(bx, bz, bseed)| {
+                (wx - bx).hypot(wz - bz) < 2e-3 && (seed - bseed).abs() < 1e-6
+            });
+            assert!(
+                stayed,
+                "near source at ({wx}, {wz}) slid or popped when eye moved"
+            );
+        }
+
+        assert_eq!(
+            fill_drift_sources(
+                &mut rocks,
+                &hill,
+                eye_a,
+                DVec3::X * 1.5,
+                eye_a,
+                &cfg,
+                &mut data_a
+            ),
+            0
+        );
     }
 
     #[test]
