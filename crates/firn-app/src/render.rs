@@ -310,6 +310,17 @@ const GROUND: &str = concat!(
     include_str!("snow.wgsl"),
     include_str!("dye.wgsl")
 );
+/// The widest shadow map as it was last drawn. All that is only in this one is 64 m away or
+/// farther, so it is good for a few frames.
+#[derive(Clone, Copy)]
+struct FarMap {
+    light: Mat4,
+    eye: DVec3,
+    age: u32,
+}
+/// Frames that share it.
+const SHARE: u32 = 3;
+
 pub struct Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
@@ -356,6 +367,8 @@ pub struct Renderer {
     dof: [f32; 2],
     /// Nothing casts a shadow in the far map, and it was wiped.
     far_blank: bool,
+    /// What the far map holds otherwise.
+    far_map: Option<FarMap>,
 }
 /// Plants and poles that the skier touched since the last frame: where each stands, and
 /// how hard. Leaning ones are touched far from their foot.
@@ -503,6 +516,7 @@ impl Renderer {
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
             far_blank: false,
+            far_map: None,
         }
     }
     /// Forgets the last skier, so that the next starts with cloth at rest.
@@ -732,6 +746,7 @@ impl Renderer {
         );
         let sun = sun_over(self.cfg.sun, ride.hill.world());
         if self.made_for.replace((ride.ground(), sun)) != Some((ride.ground(), sun)) {
+            self.far_map = None;
             let work = match &ride.groundwork {
                 Some(work) if work.sun == sun => work.clone(),
                 Some(work) => work.lit(&ride.hill, sun).into(),
@@ -831,6 +846,22 @@ impl Renderer {
         if self.cfg.low {
             // Beyond the second map only the baked shadows of the mountain are left.
             lights[2] = Mat4::ZERO;
+            self.far_map = None;
+        }
+        let kept = (self.far_map).filter(|m| m.age + 1 < SHARE && m.eye.distance(view.eye) < 5.);
+        if let Some(m) = kept {
+            // It stays where it is in the world while the eye moves on.
+            lights[2] = m.light * Mat4::from_translation((view.eye - m.eye).as_vec3());
+            self.far_map = Some(FarMap {
+                age: m.age + 1,
+                ..m
+            });
+        } else if !self.cfg.low {
+            self.far_map = Some(FarMap {
+                light: lights[2],
+                eye: view.eye,
+                age: 0,
+            });
         }
         // Identity also disables temporal corduroy filtering.
         let previous = self
@@ -962,7 +993,7 @@ impl Renderer {
         for i in (0..3).filter(|_| storm < SHADOWLESS) {
             // The far map stays blank on Low. Wiping it once is enough, and has no clock.
             let blank = i == 2 && self.cfg.low;
-            if blank && self.far_blank {
+            if i == 2 && kept.is_some() || blank && self.far_blank {
                 continue;
             }
             let timer = self.timer.as_ref().filter(|_| !blank);
