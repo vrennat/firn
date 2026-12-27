@@ -957,7 +957,7 @@ fn hood(w: &Wearer) -> Piece {
         if p.y > 1.63 {
             -0.05
         } else {
-            mix(-coat.away(p) - 0.004, -0.05, step(1.595, 1.625, p.y))
+            mix(-coat.away(p) - 0.004, -0.05, step(1.560, 1.585, p.y))
         }
     };
     let past = |p: Vec3| opening(p).max(sunk(p)).max(1.540 - p.y);
@@ -1012,21 +1012,31 @@ fn hood(w: &Wearer) -> Piece {
     if hem > 0 {
         // A cord runs in the hem and rounds it.
         for mut ring in skin.loops() {
-            let on = |i: &u32| opening(skin.p[*i as usize]).abs() < 0.003;
-            let Some(first) =
-                (0..ring.len()).find(|&k| on(&ring[(k + 1) % ring.len()]) && !on(&ring[k]))
+            // All but the foot, which is the longest part beside the line of the opening.
+            let on = |i: &u32| opening(skin.p[*i as usize]).abs() < 0.004;
+            let off = |k: usize| {
+                (ring[k..]
+                    .iter()
+                    .chain(&ring[..k])
+                    .rev()
+                    .take_while(|i| !on(i)))
+                .count()
+            };
+            let Some(first) = (0..ring.len())
+                .filter(|&k| on(&ring[k]))
+                .max_by_key(|&k| off(k))
             else {
                 continue;
             };
             ring.rotate_left(first);
-            let mut line: Vec<Vec3> = (ring[1..].iter().take_while(|i| on(i)))
+            let mut line: Vec<Vec3> = (ring.iter().filter(|i| on(i)))
                 .map(|&i| skin.p[i as usize] - skin.n[i as usize] * 0.003)
                 .collect();
             if line.len() < 8 {
                 continue;
             }
             let last = line.len() - 1;
-            for _ in 0..4 {
+            for _ in 0..10 {
                 let old = line.clone();
                 for i in 1..last {
                     line[i] = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;

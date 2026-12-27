@@ -275,9 +275,11 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
     let straps = [1., -1.].map(|side: f32| {
         let on = around[if side > 0. { far } else { count - 1 - far }];
         let on = settle(&|p| under(w, p), on, 0.08).0;
-        // Its end is sewn in behind the rim.
+        // Its end is sewn in behind the rim, which stands off a hood.
         let hinge = hinge(side);
-        (hinge + (hinge - on).normalize_or(Vec3::Z) * 0.010, on)
+        let hood = w.style(Part::Headwear) == hats::HOOD;
+        let sewn = if up && hood { 0.024 } else { 0.010 };
+        (hinge + (hinge - on).normalize_or(Vec3::Z) * sewn, on)
     });
     (around[0], around[count - 1]) = (straps[0].0, straps[1].0);
     let lies = |p: Vec3| {

@@ -1180,7 +1180,7 @@ fn on_coat(form: &Form, p: Vec3) -> Vec3 {
 
 /// Out along `way` until it lies `room` mm over the jacket and the hood on its back.
 fn over_coat(w: &Wearer, mut p: Vec3, way: Vec3, room: f32) -> Vec3 {
-    if p.y > -20. {
+    if p.y > 0. {
         return p;
     }
     for _ in 0..8 {
@@ -1198,7 +1198,15 @@ fn over_coat(w: &Wearer, mut p: Vec3, way: Vec3, room: f32) -> Vec3 {
 fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
     let fine = detail(w) == Detail::Close;
     // Over a pack it ends on the hood.
-    let end = if pack::worn(w) { -104. } else { -228. };
+    let short = pack::worn(w);
+    // A pack pushes the hood up.
+    let room = if short { 38. } else { 21. };
+    let end = if short { -92. } else { -228. };
+    // Then it lies between the head and the hood, and has nowhere to fly.
+    let hold = |p: Vec3| {
+        let free = hang(p);
+        if short { HEAD.mix(free, 0.25) } else { free }
+    };
     // `u` from the right ear around the back to the left one, `v` from the head to the ends.
     let sheet = |u: f32, v: f32, lift: f32| {
         let y = mix(104., end + 26. * u * u, v);
@@ -1225,7 +1233,7 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         let out = n.lerp(Vec3::new(s * 0.8, 0.1, -c), t).normalize();
         // It lies on the hood, each layer on the one below.
         let way = Vec3::new(s * 0.5, 0.25, -c).normalize();
-        (over_coat(w, p, way, 15. + lift), out)
+        (over_coat(w, p, way, room + lift), out)
     };
     let (cols, rows) = match detail(w) {
         Detail::Close => (20, 11),
@@ -1241,11 +1249,11 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                 let wave = 2.5 * (u * 17. + v * 3.).sin() * step(0.1, 0.5, v);
                 // Uneven locks on the inner side too, each as long as it likes.
                 let own = |i: u32| 2. * hash(k as u32 * 5 + 760 + i) - 1.;
-                let end = if inside { 0.78 + 0.07 * own(1) } else { 0.82 };
+                let end = if inside { 0.80 + 0.07 * own(1) } else { 0.88 };
                 let (p, n) = sheet(u, v * end, if inside { -9. + 2. * own(0) } else { wave });
                 let across = Vec3::Y.cross(n) * 0.45 * own(2);
                 let mut c = hair(p, if inside { (across - n).normalize() } else { n });
-                c.hold = hang(p);
+                c.hold = hold(p);
                 c.cloth = Vec2::new(u * 0.12, p.y * 0.001);
                 c.open = if inside { 0.48 + 0.12 * own(3) } else { 0.78 };
                 c.second = if inside { -0.2 } else { (v - 0.72) * 0.15 };
@@ -1280,7 +1288,8 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
         // They run together to a few ends, some long and some short.
         let group = (u * 3.2).round();
         let pair = hash(group as i32 as u32 ^ 0x51) - 0.5;
-        let long = 0.96 + 0.16 * pair + 0.16 * own(2);
+        let uneven = if short { 0.05 } else { 0.16 };
+        let long = 0.96 + uneven * (pair + own(2));
         let top = Vec3::new(8. + 16. * u, 190., mix(-46., -16., u.abs()));
         let ear = spot(scalp, 180. + 84. * u, 104.);
         const HEADS: f32 = 0.30;
@@ -1299,13 +1308,18 @@ fn fall(w: &Wearer, scalp: &Scalp, out: &mut Piece) {
                     sheet(u + bend + to, v * long, 7. + 4. * own(5))
                 };
                 let half = (18. + 6. * own(6)) * step(-0.25, 0.3, t);
-                let tip = ((t - 0.62) / 0.40).max(0.).powf(1.7);
+                // Full nearly to their ends.
+                let from = if short { 0.88 } else { 0.70 };
+                let tip = ((t - from) / (1.03 - from)).max(0.).powf(1.7);
                 (p, n, half * (1. - tip).max(0.03))
             })
             .collect();
-        leaf(&stops, 0.24, i + 300, fine, &hang, out);
+        leaf(&stops, 0.24, i + 300, fine, &hold, out);
     }
     free(&mut out.corners, 58.);
+    if short {
+        out.corners.iter_mut().for_each(|c| c.loose *= 0.3);
+    }
 }
 
 /// A ponytail: it leaves the head at the band, a little upward, and falls of its own weight
