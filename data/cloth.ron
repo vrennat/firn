@@ -4,7 +4,7 @@
 // loose    How far the wind can lift the cloth off the body, m.
 // weight   Heavy cloth moves late and little. A bare shell is 1.
 // stiff    How fast cloth goes back to its cut, 1/s.
-// flutter  Beats a second in a strong wind. Fast beats are also short ones.
+// flutter  Sets the pace of loose folds and eddies. A higher number moves faster.
 (
     jackets: {
         "Shell": (loose: 0.040, weight: 1.0, stiff: 14.0, flutter: 8.0),

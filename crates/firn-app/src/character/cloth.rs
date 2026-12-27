@@ -722,37 +722,51 @@ fn folds(bone: Bone, fabric: Fabric, time: f64, speed: f32, rough: f32) -> [Vec4
         return [Vec4::ZERO; 3];
     }
     let tight = smooth((speed - 6.) / 24.);
-    let depth = fabric.loose * (0.64 + 0.20 * rough) * (1. - 0.68 * tight) / fabric.weight.sqrt();
+    let depth = fabric.loose * (0.51 + 0.16 * rough) * (1. - 0.62 * tight) / fabric.weight.sqrt();
     let (low, high) = match bone {
         Bone::Spine3 => (1.08, 1.29),
-        Bone::ShankL | Bone::ShankR => (0.37, 0.59),
+        Bone::ShankL | Bone::ShankR => (0.42, 0.59),
         _ => (0.18, 0.32),
     };
-    std::array::from_fn(|i| {
+    let mut shapes: [Vec4; 3] = std::array::from_fn(|i| {
         let lane = bone.idx() as i32 * 3 + i as i32;
         let beat =
             time * f64::from(fabric.flutter) * [0.31, 0.417, 0.239][i] + f64::from(lane) * 0.618;
-        let random = |k| eddy(beat.floor(), lane * 5 + k);
+        // The time between folds can stretch or shrink, independently even
+        // on the same leg. The slope of the offset stays below one.
+        let beat = beat + 0.72 * f64::from(eddy(beat * 0.36, lane + 801));
+        let random = |k| sample(beat.floor() as i64, lane * 5 + k);
         let quick = i == 2;
-        let centre = if i == 0 || quick && random(4) < 0. {
-            low
+        let span = if quick {
+            0.15
         } else {
-            high
+            0.36 + 0.085 * random(0)
         };
-        let span = if quick { 0.15 } else { 0.34 + 0.07 * random(0) };
-        let age =
+        let mut age =
             (beat.fract() as f32 - 0.5 - (0.48 - span) * random(1)) / span * (1. + 0.65 * tight);
+        // Air fills a fold more slowly than the cloth snaps back.
+        if !quick {
+            age *= if age > 0. { 1.47 } else { 1.0 };
+        }
         if age.abs() >= 1. {
             return Vec4::ZERO;
         }
-        let width = if quick {
-            0.069
+        let (crest, width, lift) = if quick {
+            // A shiver starts near the cuff or behind the joint.
+            let centre = if random(4) < 0. {
+                low - 0.08
+            } else {
+                high - 0.02
+            };
+            (centre + 0.047 * random(3) - age * 0.115, 0.069, 0.39)
         } else {
-            0.146 + 0.034 * random(2)
+            let centre = if i == 0 { low } else { high };
+            (
+                centre + 0.126 * random(3) - age * 0.065 * random(0),
+                0.146 + 0.034 * random(2),
+                0.64 + 0.36 * random(4),
+            )
         };
-        let travel = if quick { 0.115 } else { 0.044 };
-        let crest = centre + 0.072 * random(3) - age * travel;
-        let lift = if quick { 0.42 } else { 0.78 + 0.22 * random(4) };
         let envelope = 1. - age * age;
         Vec4::new(
             crest,
@@ -760,7 +774,15 @@ fn folds(bone: Bone, fabric: Fabric, time: f64, speed: f32, rough: f32) -> [Vec4
             (1. + 0.25 * tight) / width,
             depth * lift * envelope * envelope,
         )
-    })
+    });
+    // Two crests can meet. There is still only so much slack in the cut.
+    let total = shapes[0].w + shapes[1].w + shapes[2].w;
+    if total > depth {
+        for shape in &mut shapes {
+            shape.w *= depth / total;
+        }
+    }
+    shapes
 }
 
 /// [`Blown::limbs`] of a pose.
@@ -837,15 +859,16 @@ fn within(link: Vec3, rest: Vec3, angle: f32) -> Vec3 {
 fn eddy(x: f64, lane: i32) -> f32 {
     let i = x.floor();
     let t = (x - i) as f32;
-    let at = |i: i64| {
-        let mut h = (i as u32)
-            .wrapping_mul(0x8da6_b343)
-            .wrapping_add((lane as u32).wrapping_mul(0xd816_3841));
-        h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
-        (h ^ (h >> 15)) as f32 / (u32::MAX / 2) as f32 - 1.
-    };
-    let (a, b) = (at(i as i64), at(i as i64 + 1));
+    let (a, b) = (sample(i as i64, lane), sample(i as i64 + 1, lane));
     a + (b - a) * smooth(t)
+}
+
+fn sample(i: i64, lane: i32) -> f32 {
+    let mut h = (i as u32)
+        .wrapping_mul(0x8da6_b343)
+        .wrapping_add((lane as u32).wrapping_mul(0xd816_3841));
+    h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+    (h ^ (h >> 15)) as f32 / (u32::MAX / 2) as f32 - 1.
 }
 
 #[cfg(test)]

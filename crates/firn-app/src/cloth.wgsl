@@ -141,7 +141,7 @@ fn blown(bind: vec3f, m: vec3f, real: vec4f, n: vec3f, slot: u32, j: vec4u, wt: 
     if legs {
         // The bend draws the front taut and leaves room in the crook.
         let knee = skier.cloth.fill[2u + side] * (1. - smoothstep(.04, .21, abs(y - .59)));
-        loose *= 1. - knee * radial.z;
+        loose *= 1. - knee * max(radial.z, -.35);
         fill *= 1. - knee * max(radial.z, 0.);
         // The shell of the boot comes right up under the cloth.
         press *= smoothstep(.34, .43, y);
