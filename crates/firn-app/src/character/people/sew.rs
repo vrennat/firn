@@ -549,10 +549,11 @@ impl Piece {
             let under_lens = joints[0] <= Bone::ClavicleL as u8
                 || joints[0] == Bone::ClavicleR as u8
                 || is(Bone::Pack, Bone::Hair2);
-            let ski = if is(Bone::SkiL0, Bone::SkiL6) {
+            // The open jaws fade with their own ski during retrieval.
+            let ski = if is(Bone::SkiL0, Bone::SkiL6) || joints[0] == Bone::HeelL as u8 {
                 1
             } else {
-                2 * u8::from(is(Bone::SkiR0, Bone::SkiR6))
+                2 * u8::from(is(Bone::SkiR0, Bone::SkiR6) || joints[0] == Bone::HeelR as u8)
             };
             mesh.vertices.push(SkinVertex {
                 position: c.p.to_array(),

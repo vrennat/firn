@@ -51,7 +51,7 @@ struct Puff {
 struct Flake {
     // Relative to the eye, and the radius.
     p: vec4f,
-    // Coverage, kind (its fraction is wetness), a random number.
+    // Coverage, kind (its fraction is wetness), a random number, time aloft.
     info: vec4f,
     // Velocity and glitter.
     v: vec4f,
@@ -416,7 +416,7 @@ fn thrown(i: u32, copies: u32) {
         radius = seed.sizes.y * (.4 + 1.5 * r.y * r.y * r.y);
     }
     let covers = mix(select(.5, .1, cfg.head.w > .3), 1., open(p));
-    emit(Flake(vec4f(p, radius), vec4f(covers, kind + wet * .5, r.x, 0.), vec4f(velocity - .5 * cfg.ride.xyz * f32(kind == GRAIN), seed.throwing.w * select(1., 2.5, fine))));
+    emit(Flake(vec4f(p, radius), vec4f(covers, kind + wet * .5, r.x, t), vec4f(velocity - .5 * cfg.ride.xyz * f32(kind == GRAIN), seed.throwing.w * select(1., 2.5, fine))));
 }
 
 @compute @workgroup_size(64) fn spawn(@builtin(global_invocation_id) id: vec3u) {
@@ -434,19 +434,28 @@ fn thrown(i: u32, copies: u32) {
     let time = cfg.eye.w;
     let wind = cfg.windDir.xy;
     // Two depth layers: near sharp flakes (12 m) and mid soft flakes (30 m).
-    let swirl = vec2f(cos(time * 0.7 + r.y * 20.), sin(time * 0.6 + r.x * 17.)) * 0.65;
+    let rate = vec2f(.5, .42) + .44 * r.zx;
+    let phase = time * rate + r.yx * vec2f(20., 17.);
+    let swirl = vec2f(cos(phase.x), sin(phase.y)) * .65;
+    let drift = vec2f(-sin(phase.x), cos(phase.y)) * rate * .65;
     let share = vec2f(.7 + .4 * sin(r.x + 1.), .7 + .4 * cos(r.z + 1.));
     // Large ones sink slowly.
     let fall = (-1.65 - r.y * 0.9) * (1.3 - .3 * cfg.wind.x);
     // How far it came, not how fast it goes times the time: every gust would move
     // all of the snow by the whole run.
     let gone = vec3f(cfg.windDir.zw * share + swirl, fall * time).xzy;
-    let flow = vec3f(wind.x * share.x, fall, wind.y * share.y) - cfg.ride.xyz;
-    let nearLayer = (i & 1u) == 0u;
+    let flow = vec3f(wind * share + drift, fall).xzy - cfg.ride.xyz;
+    // Use the flake's own index. An odd number of spray grains ahead
+    // of it in this dispatch must not swap the near and distant snow.
+    let nearLayer = (k & 1u) == 0u;
     let box = select(30., 12., nearLayer);
     let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
     let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer) * cfg.wind.x;
-    emit(Flake(vec4f(p, radius), vec4f(select(.66, .86, nearLayer), SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
+    // Fade on both faces of the moving volume before wrapping. Even a
+    // side-on flake can cross the field of view when the camera turns.
+    let edge = max(max(abs(p.x), abs(p.y)), abs(p.z)) / box;
+    let cover = select(.66, .86, nearLayer) * (1. - smoothstep(.42, .5, edge));
+    emit(Flake(vec4f(p, radius), vec4f(cover, SNOWFALL, r.x, 0.), vec4f(flow, 0.)));
 }
 
 // The puffs are drawn far to near. Thin slices of the depth, thinner near the

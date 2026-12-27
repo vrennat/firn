@@ -332,7 +332,7 @@ impl Objects {
         vp: Mat4,
         hill: &dyn Terrain,
         rider: DVec3,
-        skier_hip: DVec3,
+        under: Option<(firn_sim::terrain::Obstacle, DVec3)>,
         skier_vel: DVec3,
         branch_hits: &[(DVec3, f32)],
         canopy: &crate::branches::Canopy,
@@ -418,7 +418,7 @@ impl Objects {
             };
             add(&sapling, seen);
         });
-        self.branches.step(skier_hip, skier_vel, time);
+        self.branches.step(rider, skier_vel, under, time);
         let bent = self.branches.uniform(eye);
         g.queue
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));

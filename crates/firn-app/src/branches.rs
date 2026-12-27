@@ -3,9 +3,10 @@
 //! skier is do. A sapling or a bush bends over from the root as a whole. The shader
 //! (`objects.wgsl`) does the bending. Here is how far, for each of them.
 
+use firn_sim::{math::smoothstep, terrain::Obstacle};
 use glam::{DVec2, DVec3, Vec3Swizzles, Vec4};
 
-use crate::character::springs::DampedSpring1;
+use crate::character::springs::{DampedSpring1, DampedSpring3};
 
 mod snow;
 pub(crate) use snow::{Canopy, Release};
@@ -41,7 +42,16 @@ pub struct Bent {
     lean: Vec4,
 }
 
-pub type Uniform = [Bent; MOST];
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Uniform {
+    /// Foot of the tree above the fallen skier, at shoulder height,
+    /// relative to the eye. Pressure on the branches in w.
+    trunk: Vec4,
+    /// Horizontal direction from the trunk to the skier.
+    toward: Vec4,
+    bent: [Bent; MOST],
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Brushed {
@@ -54,23 +64,26 @@ struct Brushed {
     round: f64,
     /// Angle about the trunk and angle over, rad.
     turn: DampedSpring1,
-    lean: DampedSpring1,
+    lean: DampedSpring3,
 }
 
 #[derive(Default)]
 pub struct Branches {
     list: Vec<Brushed>,
     time: f64,
+    trunk: DVec3,
+    pressure: DampedSpring3,
 }
 
 impl Branches {
     pub fn clear(&mut self) {
         self.list.clear();
+        self.pressure = DampedSpring3::default();
     }
 
     /// The skier touches the plant that stands at `foot`, a little (0) or in full (1).
     pub fn brush(&mut self, foot: DVec3, amp: f64, time: f64) {
-        let amp = amp.clamp(0.2, 1.);
+        let amp = amp.clamp(0., 1.);
         let near = |b: &&mut Brushed| (b.foot - foot).xz().length() < SAME;
         if let Some(b) = self.list.iter_mut().find(near) {
             b.amp = if time - b.last < HOLD {
@@ -92,20 +105,30 @@ impl Branches {
             way: DVec2::X,
             round: 1.,
             turn: DampedSpring1::new(0.),
-            lean: DampedSpring1::new(0.),
+            lean: DampedSpring3::new(DVec3::ZERO),
         });
     }
 
     /// Moves them all on to `time`, for a skier with the hips at `hip`.
-    pub fn step(&mut self, hip: DVec3, velocity: DVec3, time: f64) {
+    pub fn step(
+        &mut self,
+        hip: DVec3,
+        velocity: DVec3,
+        under: Option<(Obstacle, DVec3)>,
+        time: f64,
+    ) {
         // Back to the start, or to an earlier moment of a replay.
         self.list.retain(|b| time >= b.last && time - b.last < 2.);
         let dt = (time - self.time).clamp(0., 0.1);
+        if time < self.time {
+            self.pressure = DampedSpring3::default();
+        }
+        self.lift(under, dt);
         self.time = time;
         for b in &mut self.list {
             if time - b.last >= HOLD {
                 b.turn.step(0., SWINGS[0], SWINGS[1], dt);
-                b.lean.step(0., SWINGS[0], SWINGS[1], dt);
+                b.lean.step(DVec3::ZERO, SWINGS[0], SWINGS[1], dt);
                 continue;
             }
             let from = (hip - b.foot).xz();
@@ -115,22 +138,63 @@ impl Branches {
             b.foot.y = hip.y - MIDDLE;
             // Straight at the trunk no side is the right one.
             let across = (b.toward.perp_dot(b.way) / 0.35).clamp(-1., 1.);
-            b.round = if across < 0. { -1. } else { 1. };
-            let much = 0.6 + 0.4 * b.amp;
+            // A glancing brush still shows. A skier resting against
+            // the trunk should barely stir it.
+            let much = b.amp.sqrt();
             let turn = (ROOM / far.max(0.5)).min(TURN) * much * across;
             b.turn.step(turn, PUSHED, 1., dt);
-            b.lean.step(LEAN * much, PUSHED, 1., dt);
+            // Change sides only as the branch passes back through rest.
+            // After a rebound the skier can reverse long before the wood.
+            b.round = b.turn.pos.signum();
+            b.lean
+                .step(b.way.extend(0.) * (LEAN * much), PUSHED, 1., dt);
+        }
+    }
+
+    // A brush ends long before the skier stands up. Follow the shoulders
+    // under the low branches, easing both the pressure and its direction.
+    fn lift(&mut self, under: Option<(Obstacle, DVec3)>, dt: f64) {
+        let mut push = DVec3::ZERO;
+        if let Some((tree, shoulders)) = under {
+            let height = shoulders.y - tree.position.y;
+            let reach = crate::models::branches(&tree, height + 0.27);
+            let out = (shoulders - tree.position).with_y(0.);
+            if reach > 0. && out.length() < reach + 0.26 {
+                let at = tree.position.with_y(shoulders.y);
+                if self.trunk.xz() != at.xz() {
+                    self.pressure = DampedSpring3::default();
+                }
+                self.trunk = if self.pressure.pos.length_squared() < 1e-6 {
+                    at
+                } else {
+                    self.trunk.lerp(at, 1. - (-21. * dt).exp())
+                };
+                let load = 1. - smoothstep(reach - 0.56, reach + 0.26, out.length());
+                push = out.normalize_or_zero() * load;
+            }
+        }
+        if push == DVec3::ZERO {
+            self.pressure.step(push, SWINGS[0], 1., dt);
+        } else {
+            self.pressure.step(push, 23., 1., dt);
         }
     }
 
     pub fn uniform(&self, eye: DVec3) -> Uniform {
-        let mut all = Uniform::default();
-        for (to, b) in all.iter_mut().zip(&self.list) {
-            let [toward, way] = [b.toward, b.way].map(|v| v.as_vec2());
+        let pressure = self.pressure.pos.as_vec3();
+        let mut all = Uniform {
+            trunk: (self.trunk - eye).as_vec3().extend(pressure.length()),
+            toward: pressure.normalize_or_zero().extend(0.),
+            ..Uniform::default()
+        };
+        for (to, b) in all.bent.iter_mut().zip(&self.list) {
+            let toward = b.toward.as_vec2();
+            let lean = b.lean.pos.xy();
+            let way = lean.normalize_or_zero().as_vec2();
             *to = Bent {
                 at: (b.foot - eye).as_vec3().extend(1.),
                 turn: Vec4::new(toward.x, toward.y, b.turn.pos as f32, b.round as f32),
-                lean: Vec4::new(way.x, way.y, b.lean.pos as f32, 0.),
+                lean: Vec4::new(way.x, way.y, lean.length() as f32, 0.),
             };
         }
         all
@@ -167,8 +231,8 @@ mod tests {
                     all.brush(DVec3::ZERO, 0.8, time);
                     told = time;
                 }
-                all.step(hip, DVec3::Z * speed, time);
-                all.uniform(DVec3::ZERO)[0]
+                all.step(hip, DVec3::Z * speed, None, time);
+                all.uniform(DVec3::ZERO).bent[0]
             })
             .collect()
     }
@@ -191,6 +255,76 @@ mod tests {
     }
 
     #[test]
+    fn the_shoulders_hold_up_the_branches_until_the_skier_slides_clear() {
+        let tree = Obstacle {
+            kind: firn_sim::terrain::ObstacleKind::Tree,
+            position: DVec3::new(15., 205., 62.),
+            height: 9.5,
+            radius: 0.16,
+            variant: 1,
+        };
+        for hz in [30, 60, 120] {
+            let mut all = Branches::default();
+            let eye = tree.position - 2. * DVec3::Z;
+            let mut last = 0.;
+            for i in 1..=hz * 3 {
+                let time = f64::from(i) / f64::from(hz);
+                let hip = tree.position + DVec3::X * (0.8 + 3. * (time - 2.).max(0.));
+                let shoulder = hip + DVec3::Y * time.min(1.2);
+                all.step(hip, DVec3::ZERO, Some((tree, shoulder)), time);
+                let b = all.uniform(eye);
+                let lift = b.trunk.w;
+                assert!((lift - last).abs() < 0.31, "{hz} Hz, {last} to {lift}");
+                last = lift;
+                if (1.5..=2.).contains(&time) {
+                    assert!(lift > 0.98 && b.toward.x > 0.99);
+                    assert!((b.trunk.y - 1.2).abs() < 0.01);
+                    assert_eq!(b.trunk.z, 2.);
+                }
+                if i == hz * 3 {
+                    assert!(lift < 0.01);
+                }
+            }
+            all.step(DVec3::ZERO, DVec3::ZERO, None, 0.);
+            assert_eq!(all.uniform(eye).trunk.w, 0.);
+        }
+    }
+
+    #[test]
+    fn a_tap_barely_tips_a_sapling() {
+        let mut all = Branches::default();
+        all.brush(DVec3::ZERO, 0.005, 0.);
+        for i in 1..20 {
+            all.step(DVec3::X, DVec3::Z, None, f64::from(i) * DT);
+            let b = all.uniform(DVec3::ZERO).bent[0];
+            assert!(b.lean.z < 0.1 && b.turn.z.abs() < 0.05, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn a_sapling_cannot_reverse_in_a_frame_when_the_skier_rebounds() {
+        let mut all = Branches::default();
+        let mut bend = |k: i32, way: DVec3| {
+            let time = f64::from(k) * DT;
+            all.brush(DVec3::ZERO, 1., time);
+            all.step(DVec3::X, way, None, time);
+            let b = all.uniform(DVec3::ZERO).bent[0];
+            (b.lean.y * b.lean.z, b.turn.z, b.turn.w)
+        };
+        for k in 0..10 {
+            bend(k, DVec3::Z);
+        }
+        let (over, _, _) = bend(10, DVec3::Z);
+        let (next, turn, round) = bend(11, -DVec3::Z);
+        assert!(over > 0.8 && (next - over).abs() < 0.25, "{over} -> {next}");
+        assert!(turn * round > 0., "the loaded bough switched sides");
+        for k in 12..24 {
+            bend(k, -DVec3::Z);
+        }
+        assert!(bend(24, -DVec3::Z).0 < -0.8);
+    }
+
+    #[test]
     fn a_long_brush_pushes_once() {
         // Twenty reports in a row hold the branch. They do not shake it.
         let mut all = Branches::default();
@@ -200,7 +334,7 @@ mod tests {
             if k % 5 == 0 {
                 all.brush(DVec3::ZERO, 0.8, time);
             }
-            all.step(DVec3::X, DVec3::Z, time);
+            all.step(DVec3::X, DVec3::Z, None, time);
             turn.push(all.list[0].turn.pos);
         }
         assert!(turn.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{turn:?}");
@@ -210,8 +344,8 @@ mod tests {
     fn a_restart_leaves_nothing_bent() {
         let mut all = Branches::default();
         all.brush(DVec3::ZERO, 1., 50.);
-        all.step(DVec3::X, DVec3::Z, 50.);
-        all.step(DVec3::X, DVec3::Z, 0.);
-        assert_eq!(all.uniform(DVec3::ZERO)[0].at.w, 0.);
+        all.step(DVec3::X, DVec3::Z, None, 50.);
+        all.step(DVec3::X, DVec3::Z, None, 0.);
+        assert_eq!(all.uniform(DVec3::ZERO).bent[0].at.w, 0.);
     }
 }

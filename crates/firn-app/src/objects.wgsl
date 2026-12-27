@@ -15,7 +15,12 @@ struct Bent {
     // Where a small plant bends and how far, rad.
     lean: vec4f,
 }
-@group(2) @binding(7) var<uniform> brushed: array<Bent, 32>;
+struct Branches {
+    trunk: vec4f,
+    toward: vec4f,
+    bent: array<Bent, 32>,
+}
+@group(2) @binding(7) var<uniform> branches: Branches;
 // Up to the first size, m, a plant bends over as a whole. From the second on only
 // its branches move.
 const SMALL = vec2f(2.5, 4.5);
@@ -180,7 +185,9 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
         let hinge = u32(flex);
         flex = f32(hinge & 31u) / 31.;
         // The full load already hangs low in the mesh.
-        if atlas.z > 0. {
+        let load = branches.trunk;
+        let lifting = load.w > .001 && distance(origin.xz, load.xz) < .1;
+        if atlas.z > 0. || lifting {
             let radial = normalize(vec2f(f32(hinge >> 18u), f32((hinge >> 12u) & 63u)) - 31.5);
             let root = f32((hinge >> 5u) & 127u) / 127.;
             let dir = rot * radial;
@@ -199,7 +206,16 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
                 xz -= (xz - dir*dot(xz,dir)) * gone;
                 localPos.y += corner.props.w * gone;
             }
-            let angle = bareAmount*.15;
+            var angle = bareAmount*.15;
+            if lifting {
+                // The whole bough pivots at the trunk, snow and all. Only
+                // branches on the skier's side, near the shoulders, yield.
+                let across = dot(dir, branches.toward.xz);
+                let level = origin.y + root * origin.w - load.y;
+                let here = smoothstep(.04, .72, across) * smoothstep(-1.48, -.85, level);
+                let lift = 1.05 - .38 * smoothstep(-.35, .65, level);
+                angle += lift * load.w * here * (1. - smoothstep(.49, 1.48, level));
+            }
             let c = cos(angle);
             let s = sin(angle);
             let v = vec2f(dot(xz, dir), localPos.y - root);
@@ -226,7 +242,7 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     let whippy = select(1., -1. - atlas.x, springs);
     if (atlas.y > 0. || springs) && (flex > .001 || small > 0.) {
         for (var i = 0u; i < 32u; i++) {
-            let b = brushed[i];
+            let b = branches.bent[i];
             if b.at.w <= 0. { break; }
             if distance(origin.xz, b.at.xz) > .85 { continue; }
             // Branches at the skier and ahead go along, those behind are free again.

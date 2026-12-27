@@ -403,7 +403,7 @@ fn brushed(s: &Snapshot, world: Option<&firn_world::World>) -> Vec<(glam::DVec3,
             position,
             speed,
             rock: false,
-        } => Some((position, (speed as f32 / 4.).clamp(0.3, 1.))),
+        } => Some((position, (speed as f32 / 4.).clamp(0., 1.))),
         _ => None,
     });
     let foot = |p| world.and_then(|w| w.foot(p)).unwrap_or(p);
@@ -710,7 +710,6 @@ impl Renderer {
     }
 
     /// Where a part of the drawn skier is in the world.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn part(&self, bone: crate::character::skeleton::Bone) -> glam::DVec3 {
         let bones = self.animator.skeleton();
         bones.world_bone_position(bone, self.pose.origin, &self.pose.bones)
@@ -730,14 +729,7 @@ impl Renderer {
             .replace(s.time)
             .map_or(1. / 60., |last| (s.time - last).clamp(0., 0.05));
         self.animator.fitting = fitting;
-        self.pose = self.animator.update(
-            s,
-            &crate::character::AnimView {
-                ground: &|x, z| hill.height(x, z),
-                look_ahead: None,
-                dt,
-            },
-        );
+        self.pose = self.animator.on_hill(s, hill, dt);
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn draw(
@@ -870,7 +862,9 @@ impl Renderer {
             seen,
             &*ride.hill,
             self.pose.origin,
-            s.pelvis.p,
+            self.animator
+                .nearby_tree()
+                .map(|tree| (tree, self.part(Bone::Spine3))),
             s.velocity,
             &branch_hits,
             &ride.canopy,

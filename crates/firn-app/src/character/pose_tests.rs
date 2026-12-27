@@ -195,6 +195,153 @@ fn flat() -> AnimView<'static> {
 }
 
 #[test]
+fn getting_up_eases_a_displaced_ankle_into_the_binding_pose() {
+    let mut s = on_snow(0.);
+    s.mode = SkierMode::Crashed;
+    s.velocity = DVec3::ZERO;
+    s.ragdoll[RagdollBone::Pelvis as usize] = s.pelvis;
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut ankle = |s: &Snapshot| {
+        let pose = anim.update(s, &flat());
+        let skel = anim.skeleton();
+        let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        let sole = at(Bone::BootR)
+            - skel.world_bone_rotation(Bone::BootR, &pose.bones) * firn_sim::skier::ANKLE;
+        assert!(sole.distance(at(Bone::SkiR3)) < 0.001);
+        at(Bone::BootR)
+    };
+    // The first support solve can change the ankle target by 30 cm
+    // even when the skier was motionless on the snow.
+    s.boots[1].p.y += 0.30;
+    for _ in 0..24 {
+        ankle(&s);
+    }
+    let start = ankle(&s);
+    let mut last = start;
+    s.boots[1].p.y -= 0.30;
+    for frame in 1..=16 {
+        s.rise = f64::from(frame) / 40.;
+        let next = ankle(&s);
+        assert!(
+            last.distance(next) < 0.06,
+            "ankle {last} -> {next} at {frame}"
+        );
+        last = next;
+    }
+    assert!((start.y - last.y - 0.30).abs() < 0.002);
+}
+
+#[test]
+fn a_loaded_tip_unwinds_when_the_binding_lets_go() {
+    let shape = SkiShape::preset(SkiPreset::AllMountain);
+    let mut s = on_snow(0.);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut tip = |s: &Snapshot| {
+        let pose = anim.update(s, &flat());
+        let point = |b| {
+            anim.skeleton()
+                .world_bone_position(b, pose.origin, &pose.bones)
+        };
+        (point(Bone::SkiL6) - point(Bone::SkiL3)).y
+    };
+    let nodes = &mut s.skis[0].nodes;
+    let ds = shape.length / (nodes.len() - 1) as f64;
+    for (i, n) in nodes.iter_mut().enumerate() {
+        n.s = shape.tail() + i as f64 * ds;
+        n.height = shape.base(n.s) + 0.06 * n.s.max(0.).powi(2);
+    }
+    let loaded = tip(&s);
+    assert!(loaded > 0.04);
+    s.mode = SkierMode::Crashed;
+    s.skis[0].attached = false;
+    s.skis[0].nodes = Default::default();
+    let first = tip(&s);
+    assert!(
+        (0.6 * loaded..loaded).contains(&first),
+        "tip {loaded} -> {first}"
+    );
+    for _ in 0..8 {
+        tip(&s);
+    }
+    assert!(tip(&s).abs() < 0.001);
+}
+
+#[test]
+fn a_change_of_effort_modulates_the_next_breath() {
+    let mut s = on_snow(0.);
+    let mut easy = Animator::new(&CharacterTuning::default());
+    let view = flat();
+    for frame in 0..60 {
+        s.time = 61.5 + f64::from(frame) * view.dt;
+        easy.update(&s, &view);
+    }
+    let mut hard = easy.clone();
+    let mut most = 0_f64;
+    for frame in 0..90 {
+        s.time = 62.5 + f64::from(frame) * view.dt;
+        let mut pitch = |anim: &mut Animator, effort| {
+            s.control.effort = effort;
+            let pose = anim.update(&s, &view);
+            anim.skeleton()
+                .world_bone_rotation(Bone::Spine3, &pose.bones)
+        };
+        let diff = pitch(&mut easy, 0.).angle_between(pitch(&mut hard, 1.));
+        if frame == 0 {
+            assert!(diff < 0.001, "chest skipped {diff} rad in one frame");
+        }
+        most = most.max(diff);
+    }
+    assert!(most > 0.005, "the breathing rate never changed");
+}
+
+#[test]
+fn the_near_glove_yields_to_a_bough_but_not_to_a_low_shrub() {
+    for (i, sign) in [(0, 1.), (1, -1.)] {
+        let mut s = on_snow(0.);
+        let mut clear = Animator::new(&CharacterTuning::default());
+        for _ in 0..60 {
+            clear.update(&s, &flat());
+        }
+        let mut brush = clear.clone();
+        let mut low = clear.clone();
+        let near = [Bone::HandL, Bone::HandR][i];
+        let mut most = 0_f64;
+        for frame in 0..60 {
+            s.time += flat().dt;
+            let mut hand = |anim: &mut Animator, height: Option<f64>| {
+                s.events.clear();
+                if let Some(y) = height
+                    && (frame == 0 || frame == 5)
+                {
+                    s.events.push(SimEvent::BranchBrush {
+                        position: DVec3::new(sign, y, 0.),
+                        intensity: 0.8,
+                        side: -sign,
+                    });
+                }
+                let pose = anim.update(&s, &flat());
+                anim.skeleton()
+                    .world_bone_position(near, pose.origin, &pose.bones)
+            };
+            let reference = hand(&mut clear, None);
+            assert!(hand(&mut low, Some(0.12)).distance(reference) < 0.001);
+            let guard = hand(&mut brush, Some(1.25)) - reference;
+            if frame == 0 || frame == 59 {
+                assert!(guard.length() < 0.01, "glove at {frame}: {guard}");
+            }
+            if frame == 5 {
+                assert!(
+                    -sign * guard.x > 0.03 && guard.y > 0.05,
+                    "late glove: {guard}"
+                );
+            }
+            most = most.max(-sign * guard.x);
+        }
+        assert!(most > 0.045, "{near:?} came in only {most} m");
+    }
+}
+
+#[test]
 fn baskets_pin_before_both_edge_changes_and_release_at_speed() {
     for sign in [1., -1.] {
         let mut s = on_snow(0.);

@@ -11,7 +11,7 @@
 //! | `FROM`, `TO` | Seconds of the run to write down |
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 use crate::{
-    character::{AnimView, Animator, Bone},
+    character::{Animator, Bone},
     runlog::Run,
 };
 use firn_sim::{math::Pose, sim::TICK};
@@ -86,12 +86,7 @@ pub(super) fn run(out: &Path) -> Result<(), String> {
             tick = end;
             let mut s = ride.snapshot().clone();
             s.events = events;
-            let view = AnimView {
-                look_ahead: None,
-                ground: &|x, z| ride.hill.height(x, z),
-                dt,
-            };
-            let pose = animator.update(&s, &view);
+            let pose = animator.on_hill(&s, &*ride.hill, dt);
             if (tick as f64) * TICK < from {
                 continue;
             }

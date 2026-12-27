@@ -125,19 +125,24 @@ impl Ragdoll {
         {
             return;
         }
+        let feet = [0, 1].map(|side| self.stance(side));
         for i in self.order {
             // A released ski skips back to the boot during the rise.
             if !self.linked(i) {
                 continue;
             }
             let b = &self.bodies[i];
+            let pose = if i >= SKI { feet[i - SKI].0 } else { b.pose };
             for (k, local, radius) in super::snow::pads(i, &self.tune, self.order[4] != 4) {
-                let mut centre = b.pose.point(local);
+                let mut centre = pose.point(local);
                 if k == 0
                     && let Some(side) = SHANK.iter().position(|&s| s == i)
                     && !self.attached[side]
                 {
-                    centre = self.boot(side).point(DVec3::Y * radius - ANKLE);
+                    // The rubber sole is 4 cm above the ski base. A boot
+                    // beside the binding can print, a lifted heel cannot.
+                    let sole = DVec3::Y * 0.04 - ANKLE;
+                    centre = feet[side].1.point(sole + DVec3::Y * radius);
                 }
                 let surface = terrain.surface(centre.x, centre.z);
                 let n = surface.normal();
@@ -149,7 +154,7 @@ impl Ragdoll {
                 // traces then meet instead of leaving a ridge down the ski.
                 let mut at = centre - n * radius;
                 if i >= SKI {
-                    at -= b.pose.left() * (0.5 * local.x);
+                    at -= pose.left() * (0.5 * local.x);
                 }
                 terrain.profile(at.x, at.z, &mut self.profile);
                 let firm = self.profile.loading(0.).slope > self.tune.firm_stiffness
@@ -168,7 +173,7 @@ impl Ragdoll {
                     if i >= SKI {
                         // A planted ski supports along its base, even with no
                         // travel. The turned-up ends have a much shorter patch.
-                        let axis = b.pose.forward().with_y(0.);
+                        let axis = pose.forward().with_y(0.);
                         mark.along = axis.normalize_or(DVec3::Z);
                         mark.across = DVec3::Y.cross(mark.along);
                         let patch = if local.z.abs() < 0.68 {
@@ -176,7 +181,7 @@ impl Ragdoll {
                         } else {
                             0.12
                         };
-                        let tilt = b.pose.forward().dot(n).abs();
+                        let tilt = pose.forward().dot(n).abs();
                         let contact = (2. * depth + 0.01) / tilt.max(0.001);
                         mark.length = (axis.length() * patch.min(contact)) as f32;
                         mark.half_width = EDGE as f32;

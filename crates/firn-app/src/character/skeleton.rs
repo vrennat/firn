@@ -1,4 +1,4 @@
-//! Skier skeleton definition: 47 bones, bind poses, inverse bind transforms,
+//! Skier skeleton definition, bind poses, inverse bind transforms,
 //! and joint limits.
 //!
 //! Conventions (from `SPEC.md` section 10.1 and `firn-sim`):
@@ -84,9 +84,13 @@ pub enum Bone {
     /// Fingers and thumb round the grip. They turn with the pole.
     FistL = 45,
     FistR = 46,
+
+    /// Heel clamps rotate on the ski, independently of the boot.
+    HeelL = 47,
+    HeelR = 48,
 }
 
-pub const BONE_COUNT: usize = 47;
+pub const BONE_COUNT: usize = 49;
 
 const _: () = assert!(BONE_COUNT <= MAX_BONES);
 
@@ -139,6 +143,8 @@ impl Bone {
         Bone::Hair2,
         Bone::FistL,
         Bone::FistR,
+        Bone::HeelL,
+        Bone::HeelR,
     ];
 
     #[inline]
@@ -207,6 +213,8 @@ impl Bone {
 
             FistL => Some(HandL),
             FistR => Some(HandR),
+            HeelL => Some(SkiL3),
+            HeelR => Some(SkiR3),
         }
     }
 }
@@ -472,6 +480,10 @@ impl Skeleton {
                 let bone = Bone::ski_bone(side_idx, seg);
                 bind[bone.idx()] = RigidTransform::new(DVec3::new(x, 0.0, s), DQuat::IDENTITY);
             }
+            let heel = [Bone::HeelL, Bone::HeelR][side_idx];
+            let ankle = bind[Bone::BootL.idx()].p.z;
+            bind[heel.idx()] =
+                RigidTransform::new(DVec3::new(x, 0.052, ankle - 0.144), DQuat::IDENTITY);
         }
 
         // Small freeride backpack behind upper torso.

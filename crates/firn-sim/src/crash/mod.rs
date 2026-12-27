@@ -360,6 +360,17 @@ impl Ragdoll {
         Pose::new(shank.point(-DVec3::Y * 0.215), q)
     }
 
+    /// The ski and boot that press the snow and appear in the snapshot.
+    /// During a step the boot can be above the end of the collision leg.
+    fn stance(&self, side: usize) -> (Pose, Pose) {
+        let mut ski = self.bodies[SKI + side].pose;
+        let mut boot = self.boot(side);
+        if let Some(rise) = &self.rise {
+            rise.stance(side, self.rising(), &mut ski, &mut boot);
+        }
+        (ski, boot)
+    }
+
     /// Fill only crash-owned fields. Time, tick and event collection belong to the caller.
     pub fn write_snapshot(&self, out: &mut Snapshot) {
         out.mode = SkierMode::Crashed;
@@ -378,16 +389,9 @@ impl Ragdoll {
         out.com /= mass;
         out.velocity /= mass;
         for side in 0..2 {
-            out.boots[side] = self.boot(side);
             let ski = &mut out.skis[side];
-            ski.pose = self.bodies[SKI + side].pose;
+            (ski.pose, out.boots[side]) = self.stance(side);
             ski.attached = self.attached[side];
-            if let Some(rise) = &self.rise
-                && out.rise > rise::BACK
-            {
-                ski.pose = rise.stance(side, ski.pose, out.rise);
-                out.boots[side] = Pose::new(ski.pose.point(ANKLE), ski.pose.q);
-            }
             for (k, node) in ski.nodes.iter_mut().enumerate() {
                 node.s = (k as f64 - 8.) * 0.11;
                 node.height = rocker(node.s);

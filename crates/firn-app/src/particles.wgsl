@@ -343,12 +343,16 @@ struct Speck {
     var cover = f.info.x;
     var v = f.v.xyz;
     let random = f.info.z;
+    var spinTime = f.info.w;
     if kind < SNOWFALL {
         let rest = ground(p.xz) + max(.004, .4 * r);
         let under = rest - p.y;
         if under > 0. {
             p.y = rest;
-            v = vec3f(0.);
+            // Lose the streak as the grain beds in. Keep the face a
+            // tumbling clod landed on instead of snapping back to rest.
+            spinTime -= min(spinTime, under / max(.6, -v.y));
+            v *= 1. - smoothstep(0., .08, under);
             cover *= 1. - smoothstep(.02, .30, under);
             r *= 1. - select(0., smoothstep(.05, .45, under), clod);
         }
@@ -370,7 +374,7 @@ struct Speck {
     let speed = length(flow);
     var dir = flow / max(speed, .001);
     if clod || speed < .2 {
-        let turn = random * 6.283 + select(0., frame.eye.w * (14. * random - 7.), speed >= .2);
+        let turn = random * 6.283 + spinTime * (14. * random - 7.);
         dir = vec2f(cos(turn), sin(turn));
     }
     // A short exposure draws each grain out along its path.
@@ -386,7 +390,7 @@ struct Speck {
     var color = snowLight(face, lit, wet, .5, behind(p)) + through(p, lit) + warmLamps(p,face,.22);
     // Now and then a face flashes.
     let spin = fract(random * 53.7 + frame.eye.w * (2.5 + 5. * fract(random * 13.3)));
-    let flash = smoothstep(.93, 1., spin) * min(1., 3. * pixel / r);
+    let flash = .35 * (1. - smoothstep(0., .1, abs(spin - .5))) * min(1., 3. * pixel / r);
     color += vec3f(1., .96, .84) * lit * f.v.w * 5. * flash * frame.direct.w / 16.;
     return Speck(onScreen(corner), q, air(p, color), vec3f(cover, random, f32(clod)));
 }
@@ -921,7 +925,7 @@ fn powder(t: Drift, density: f32) -> vec4f {
     let core = sources[at];
     let age = sources[at+1u].w;
     let info = sources[at+2u];
-    if age >= info.x+.03 {
+    if age >= info.x+.5 {
         return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
     }
     let k = f32(id%24u);
@@ -932,8 +936,19 @@ fn powder(t: Drift, density: f32) -> vec4f {
     let v = fract((floor(k*.25)+info.z)*vec3f(.5698,.235,.7548))-.5;
     let off = (v*(.12+.42*age)+(seed-.5)*(.085+.20*split))*wide
         + vec3f(0., (.5-seed.x)*min(age,.6)*.7, 0.);
-    let p = core.xyz + off;
-    let turn = seed.z*6.28 + (seed.y-.5)*age*13.;
+    // The centre stops at its landing, but the clumps have separated
+    // by then. Let each finish its own fall onto the local snow.
+    var p = core.xyz + off;
+    p.y -= 4.905 * max(0., age*age - info.x*info.x);
+    let rest = ground(p.xz) + .35 * radius;
+    let sunk = max(0., rest - p.y);
+    let flying = sqrt(max(0., age*age - sunk/4.905));
+    let loose = 1. - smoothstep(0., .065 + .08*seed.y, age - flying);
+    if loose == 0. {
+        return Speck(hidden(),vec2f(0.),vec3f(0.),vec3f(0.));
+    }
+    p.y = max(rest, p.y);
+    let turn = seed.z*6.28 + (seed.y-.5)*flying*13.;
     let axis = vec2f(cos(turn),sin(turn));
     let q = QUAD[i];
     let local = axis*q.x + vec2f(-axis.y,axis.x)*q.y*(.64+.35*seed.y);
@@ -941,7 +956,7 @@ fn powder(t: Drift, density: f32) -> vec4f {
     let face = normalize(vec3f(axis.x,1.18,axis.y));
     let lit = openSun(p);
     let color = snowLight(face,lit,0.,.05,.1) * (.76+.16*seed.z);
-    let cover = smoothstep(0.,.05,age)*smoothstep(-.03,.025,info.x-age)*smoothstep(.15,.55,length(p));
+    let cover = smoothstep(0.,.05,age)*loose*(1.-smoothstep(.35,.5,age-info.x))*smoothstep(.15,.55,length(p));
     return Speck(onScreen(corner),q,air(p,color),vec3f(cover,seed.x,1.));
 }
 

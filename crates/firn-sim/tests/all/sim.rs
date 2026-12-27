@@ -262,6 +262,75 @@ fn restart_after_hitting_a_tree_does_not_face_it_again() {
 }
 
 #[test]
+fn getting_up_by_a_tree_leaves_room_for_the_tails_to_swing_past() {
+    use firn_sim::ski::SkiPreset;
+    use firn_sim::test_hill::{Lane, TestHill};
+
+    // On ice the tail used to start inside the trunk. At lower speed it
+    // could also catch as the skis turned downhill a few tenths later.
+    for (lane, z, ski, speed, offset, radius) in [
+        (Lane::Ice, 60., SkiPreset::Float, 1.65, 0.315, 0.435),
+        (Lane::Ice, 60., SkiPreset::Float, 1.65, -0.095, 0.435),
+        (Lane::Groomed, 60., SkiPreset::Float, 2., -0.05, 0.115),
+        // Standing directly above this trunk on 25° ice led to a
+        // second fall after more than a second of unsteered sideslip.
+        (Lane::Ice, 210., SkiPreset::Carver, 5.674, -0.037, 0.449),
+    ] {
+        let spawn = Spawn {
+            x: lane.centre(),
+            z,
+            speed,
+            heading: DVec3::Z,
+        };
+        let (x, z) = (spawn.x + offset, spawn.z + speed + 1.);
+        let tree = Obstacle {
+            kind: ObstacleKind::Tree,
+            position: DVec3::new(x, TestHill::default().height(x, z), z),
+            radius,
+            height: 9.5,
+            variant: 1,
+        };
+        let hill = TestHill::with_only(tree);
+        let setup = Setup {
+            ski,
+            ..Default::default()
+        };
+        let mut sim = Sim::new(&hill, spawn, setup);
+        let mut hit = None;
+        let mut back = None;
+        for tick in 0..6000 {
+            let down = sim.snapshot().mode == SkierMode::Crashed;
+            let push = down && tick - *hit.get_or_insert(tick) == 600;
+            let buttons = if push {
+                Buttons::POLE_PUSH
+            } else {
+                Buttons::default()
+            };
+            sim.step(&hill, &hold(buttons));
+            let s = sim.snapshot();
+            if s.events.contains(&SimEvent::BackUp) {
+                back = Some(tick);
+            }
+            if let Some(up) = back {
+                assert_eq!(
+                    s.mode,
+                    SkierMode::Skiing,
+                    "{lane:?} {offset}, {} ms after standing",
+                    tick - up
+                );
+                if tick - up == 1500 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            hit.is_some() && back.is_some_and(|up| up < 4500),
+            "{lane:?} {offset}"
+        );
+    }
+}
+
+#[test]
 fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hill = Lane {
         slope: hill(),
