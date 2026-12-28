@@ -855,3 +855,75 @@ fn no_pole_is_planted_between_turns_at_full_go() {
         assert_eq!(touched, planted, "tuck {tuck}");
     }
 }
+
+#[test]
+fn settling_the_skis_does_not_call_for_a_pole_plant() {
+    for hz in [30, 60, 120, 240] {
+        let view = AnimView {
+            dt: 1. / f64::from(hz),
+            ..flat()
+        };
+        // The last sample in flight, a landing wholly between pictures,
+        // or the end of a double pole push.
+        for (mode, stroke, landed) in [
+            (SkierMode::Airborne, 0., false),
+            (SkierMode::Skiing, 0., true),
+            (SkierMode::Skiing, 1.9, false),
+        ] {
+            for right in [false, true] {
+                let mut anim = Animator::new(&CharacterTuning::default());
+                let mut s = on_snow(0.);
+                let side = if right { 1. } else { -1. };
+                s.mode = mode;
+                s.velocity = DVec3::Z * 20.;
+                s.control.stroke = stroke;
+                s.control.edge_target = -side * 0.18;
+                anim.update(&s, &view);
+                s.mode = SkierMode::Skiing;
+                s.control.stroke = 0.;
+                for i in 0..hz / 2 {
+                    s.tick += 1;
+                    s.time += view.dt;
+                    // Both edges flatten briefly and then bite on the same side.
+                    let peak = if stroke > 0. { 0.13 } else { 0.06 };
+                    let dip = (1. - (s.time - peak).abs() / 0.06).max(0.);
+                    s.control.edge_target = side * (0.21 * dip - 0.18);
+                    if i == 0 && landed {
+                        s.events.push(SimEvent::Landing { speed: 1. });
+                    }
+                    anim.update(&s, &view);
+                    s.events.clear();
+                    assert_eq!(
+                        anim.diagnostics().pole_planted,
+                        [false; 2],
+                        "{hz} Hz, {mode:?}, stroke {stroke}, landed {landed}, t={}",
+                        s.time,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_real_edge_change_at_touchdown_still_gets_a_plant() {
+    for right in [false, true] {
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut s = on_snow(0.);
+        s.mode = SkierMode::Airborne;
+        anim.update(&s, &flat());
+        s.mode = SkierMode::Skiing;
+        s.events.push(SimEvent::Landing { speed: 1. });
+        s.events.push(SimEvent::EdgeChange { right });
+        let mut planted = [false; 2];
+        for _ in 0..20 {
+            s.tick += 1;
+            anim.update(&s, &flat());
+            s.events.clear();
+            for (seen, down) in planted.iter_mut().zip(anim.diagnostics().pole_planted) {
+                *seen |= down;
+            }
+        }
+        assert_eq!(planted, [!right, right]);
+    }
+}
