@@ -77,7 +77,7 @@ const BINS = 256u;
 // Radius over distance from where on puffs near the lens are left out.
 const BROAD = .055;
 // Optical depth below which only some puffs are drawn.
-const FAINT = .06;
+const FAINT = .052;
 // Puffs in a finger of thrown snow.
 const STEPS = 4.;
 // How far thrown snow stays packed, m, and how much of it a puff still shows after that.
@@ -279,15 +279,32 @@ fn thrown(i: u32, copies: u32) {
     let finger = select(sub % fingers, min(sub / u32(STEPS), fingers - 1u), kind == PUFF);
     let g = group * 64u + select(finger, sub, impact);
     let one = random3(g + 61403u);
-    if random(select(g, k, kind == GRAIN) + 9472u) > select(sqrt(load), .75 * load, kind == GRAIN) {
+    // On a light edge keep the base of the sheet continuous. Thin the
+    // individual crystals independently so they don't leave in volleys.
+    let sheet = !impact && kind == PUFF;
+    let chance = select(sqrt(load), .75 * load, kind == GRAIN);
+    if !sheet && random(k + 9472u) > chance {
         return;
     }
-    let phase = fract(random(g + 83472u) + select(0., .12 * r.y, kind == GRAIN));
+    let sweep = seed.a.xyz - seed.lastA.xyz;
+    let travel = smoothstep(.03, .26, length(sweep));
+    let slice = (f32(finger) + random(g + 83472u)) / f32(fingers);
+    // Stagger the four speeds within a finger. Firing them together
+    // concentrates an entire strip of the ski into one moving tuft.
+    // A stationary stop keeps the fingers together at the edge.
+    let offset = f32(sub % u32(STEPS)) * .38197 * travel;
+    let phase = select(random(k + 83472u), fract(slice + offset), sheet);
     let t = cfg.eye.w - seed.a.w + (1. - phase) * seed.lastA.w;
     if t < 0. {
         return;
     }
-    let along = select((f32(finger) + one.x) / f32(fingers), one.x, impact);
+    // Stratify the cut along the edge, without locking position to
+    // departure time. The same samples work in switch and in a stop.
+    let section = (f32(finger) + one.x) / f32(fingers);
+    // Scatter grains locally about the same root without correlating their
+    // lift, size or lifetime with their position along the base.
+    let stray = (random(k + 73343u) - .5) * (.06 + .28 * travel);
+    let along = select(saturate(section + select(stray, 0., sheet)), one.x, impact);
     var root = mix(mix(seed.lastA.xyz, seed.lastB.xyz, along), mix(seed.a.xyz, seed.b.xyz, along), phase);
     // Snow lies in lumps, and a lump flies further than what is loose around it. Without that the
     // top of the sheet would be as even as a hedge.
@@ -380,31 +397,37 @@ fn thrown(i: u32, copies: u32) {
     let wet = min(seed.more.x, .98);
     if kind == DUST {
         let radius = seed.shares.w * (1.1 + 3.2 * sqrt(age)) * (.7 + .6 * r.y);
-        let shown = smoothstep(.04, .3, age) * (1. - age) * smoothstep(1.5, 4., length(p));
+        let shown = smoothstep(.04, .3, age) * (1. - age) * (1. - smoothstep(.35, .9, age))
+            * smoothstep(1.5, 4., length(p));
         soft(p, radius, HAZE * load * seed.v.w * shown, vec3f(r.x, age, wet), velocity * .04);
         return;
     }
     if puffy {
         // It leaves the ski packed and white. The same snow over more room covers less.
         let first = .28 * seed.shares.w;
-        let radius = first * (1. + 3.6 * sqrt(age)) * (.75 + .5 * r.y);
+        let spread = select(1., 1. + travel * mix(.45, .06, smoothstep(0., .45, age)), sheet);
+        let radius = first * (1. + 3.6 * sqrt(age)) * (.75 + .5 * r.y) * spread;
         let reach = .72 / STEPS;
         var half = .5 * drag * vigour * (leave(on, aside, n * lift, turn, far + reach)
             - leave(on, aside, n * lift, turn, far - reach));
         if impact {
             half = velocity * .02;
         } else {
-            // And by how it moves past the skier while the shutter is open.
-            half += (velocity - cfg.ride.xyz) * .008;
+            // Cover the intervening section of edge as the snow peels
+            // away. A glancing cut stretches back into a thin streamer.
+            half += (velocity - cfg.ride.xyz) * .003 - .22 * sweep / f32(fingers);
         }
         // Packed where it leaves the ski, and two hands further it is a veil.
         let gone = length(v) * drag;
         // The veil of a hard cut is thicker, and a body breaks out more in one piece.
         let veil = select(VEIL * mix(.7, 1.6, load), .16, impact);
         let packed = veil + (1. - veil) * exp(-gone / select(PACKED, .5, impact) - 3. * t);
-        let depth = min(seed.more.w * seed.v.w * load * mix(1.4, .6, far) * 2. * smoothstep(.2, .75, lump), .15 + .5 * load) * packed
+        let clumping = smoothstep(.2, .75, lump);
+        let fill = select(clumping, .18 + .72 * clumping, sheet);
+        let depth = min(seed.more.w * seed.v.w * load * mix(1.4, .6, far) * 2. * fill, .15 + .5 * load) * packed
             * smoothstep(0., .02, t) * (1. - age * age);
-        soft(p, radius, depth, vec3f(one.y, age, wet), half);
+        let area = select(1., chance / (spread * spread * (1. + .35 * travel)), sheet);
+        soft(p, radius, depth * area, vec3f(one.y, age, wet), half);
         return;
     }
     // Grains thin out by number, not by turning to grey glass.

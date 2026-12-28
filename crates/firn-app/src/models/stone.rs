@@ -253,17 +253,42 @@ pub fn serac(k: &mut Kit) {
         }
     }
 }
-/// Broken crust: a few slabs and crumbs in a loose row, the tallest 1 high.
+
+/// A wind-scoured crust breaks into low flakes. The unbroken end disappears
+/// into the slope and the raised end shows a thin, freshly fractured face.
 pub fn lumps(k: &mut Kit, shape: usize) {
-    // Bluer than snow on a roof, as the snow around them is in the shade.
-    let shade = |g: f32| mix([0.3, 0.52, 0.8, 0.1], [0.5, 0.72, 0.94, 0.15], g);
-    let top = [0.62, 0.82, 1., 0.2];
     for (at, half, yaw) in firn_world::scenery::lumps(shape) {
         let (at, half) = (at.as_vec3(), half.as_vec3());
-        let turn = pose(yaw as f32, k.range(-0.35, 0.35), k.range(-0.3, 0.3));
-        k.chunk(at, half, turn, 3, 0.15, &shade, top);
+        let turn = Mat3::from_rotation_y(yaw as f32);
+        let place = |x, y, z| at + turn * (half * v(x, y, z));
+        let lift = k.range(0.68, 0.96);
+        let tilt = k.range(-0.21, 0.21);
+        let lip = k.range(0.2, 0.47);
+        let mut cap = vec![place(lip, lift, 0.)];
+        let mut foot = Vec::new();
+        let mut faces = Vec::new();
+        // Keep the same footprint and scale as the individual crust contacts.
+        const N: usize = 7;
+        for i in 0..N {
+            let a = (i as f32 + k.range(-0.25, 0.25)) * std::f32::consts::TAU / N as f32;
+            let x = a.cos() * k.range(0.78, 1.03);
+            let z = a.sin() * k.range(0.64, 1.);
+            let y = lift - 0.24 - (lip - x).max(0.) * 0.74 + tilt * z + k.range(-0.13, 0.13);
+            cap.push(place(x, y, z));
+            foot.push(place(x * 1.1, -1.25, z * 1.18));
+            faces.push([0, 1 + (i + 1) % N, 1 + i]);
+        }
+        k.snow(&cap, &faces, |i| cap[i].y < 0.);
+        let inside = place(0., -0.65, 0.);
+        for i in 0..N {
+            let j = (i + 1) % N;
+            let shade = mix([0.70, 0.80, 0.88, 0.6], SNOW, k.range(0.1, 0.7));
+            k.quad(inside, [cap[i + 1], foot[i], foot[j], cap[j + 1]], shade);
+            k.face(inside, [place(0., -1.25, 0.), foot[i], foot[j]], SNOW);
+        }
     }
 }
+
 /// Flat stones piled up by hand, 1.3 m high in metres.
 pub fn cairn(k: &mut Kit, sunk: f32) {
     let grey = |g: f32| mix(MASONRY, SILVER, g);
