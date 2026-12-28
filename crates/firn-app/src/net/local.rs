@@ -7,7 +7,7 @@ mod worker;
 use std::sync::Arc;
 use worker::Worker;
 
-use super::{GameSession, Mode, Partner, ReturnTo, Screen, Shown, spray::Spray};
+use super::{GameSession, Mode, Partner, Screen, Shown, spray::Spray};
 use crate::{
     character::{draw::Fitting, look::presets},
     cuts::{Cut, Recorder, Strip},
@@ -300,17 +300,7 @@ impl Locals {
     pub fn frame(&mut self, game: &mut GameSession, fit: impl Fn(usize) -> Fitting) -> Vec<Shown> {
         let mode = game.settings.local_skiers;
         let live = game.screen == Screen::Skiing && !game.scout_from_overview;
-        let paused = matches!(
-            game.screen,
-            Screen::Pause
-                | Screen::MountainMap
-                | Screen::Settings {
-                    return_to: ReturnTo::Pause
-                }
-                | Screen::Controls {
-                    return_to: ReturnTo::Pause
-                }
-        );
+        let paused = game.screen.pauses_run();
         let enabled = mode != LocalSkiers::Off
             && (live || paused)
             && game.ride.sim().is_some()

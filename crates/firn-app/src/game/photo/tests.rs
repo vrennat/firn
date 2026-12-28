@@ -69,6 +69,7 @@ fn photograph(game: &mut GameSession) {
         },
     );
     assert!(game.photo.is_some());
+    assert!(game.holds_detail() && game.holds_skiers());
     assert!(!game.wants_active_haptics() && game.wants_paused_audio());
     // The same sticks that were scrubbing or navigating must not move the eye.
     game.step_frame(0.05, held, DVec2::X, Default::default());

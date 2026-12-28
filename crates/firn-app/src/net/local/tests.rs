@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::ReturnTo;
 use crate::settings::{TEST_HILL, UserSettings};
 use firn_sim::{
     input::InputFrame,

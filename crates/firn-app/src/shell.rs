@@ -361,7 +361,8 @@ impl Game {
         };
         let time = now();
         let was_framing = self.session.photo.is_some();
-        if time >= self.check && !was_framing {
+        let held_detail = self.session.holds_detail();
+        if time >= self.check && !held_detail {
             self.check = time + 1.;
             self.reload[0].update("render.ron", &mut self.session.render_cfg);
             self.reload[3].update("spray.ron", &mut self.renderer.particles.looks);
@@ -387,12 +388,12 @@ impl Game {
         // Changing the frame budget changes flake and spray counts. Hold
         // the selected picture steady, and keep stills out of the budget.
         #[cfg(target_arch = "wasm32")]
-        if !was_framing {
+        if !held_detail {
             self.budget
                 .adapt_blind(dt, 0.0185, &mut self.session.render_cfg);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !was_framing {
+        if !held_detail {
             let wanted = self.goal();
             let goal = self.pace.now(wanted);
             let room = self.pace.room(goal);
@@ -515,6 +516,7 @@ impl Game {
             self.session.step_frame(dt, sim_input, look, actions);
         }
         let framing = self.session.photo.is_some();
+        let hold_skiers = self.session.holds_skiers();
         #[cfg(not(target_arch = "wasm32"))]
         let offline = {
             if self
@@ -530,7 +532,7 @@ impl Game {
         };
         #[cfg(target_arch = "wasm32")]
         let offline = true;
-        if offline && !framing {
+        if offline && !hold_skiers {
             self.renderer.others = self
                 .locals
                 .frame(&mut self.session, |i| self.renderer.skiers.fitting(i));
@@ -541,8 +543,8 @@ impl Game {
             net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
             // Keep the connection alive, but hold the displayed partner and
-            // defer incoming tracks until this exposure has been put away.
-            if !framing {
+            // defer incoming tracks until the scene starts moving again.
+            if !hold_skiers {
                 self.renderer.others = net.shown(&self.session);
                 net.follow(&mut self.session.ride);
             }
@@ -665,10 +667,12 @@ impl Game {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
             let (clear_spray, mut spray) = self.session.take_pending_spray();
-            self.locals.spray(&self.session, &mut spray);
+            if !hold_skiers {
+                self.locals.spray(&self.session, &mut spray);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             let spray = match &mut self.net {
-                Some(net) if !framing => [spray, net.spray(&self.session)].concat(),
+                Some(net) if !hold_skiers => [spray, net.spray(&self.session)].concat(),
                 _ => spray,
             };
             if clear_spray || !spray.is_empty() {
@@ -690,8 +694,11 @@ impl Game {
             let exp_finish = leg.and_then(|e| e.finish_goal());
             let exp_crossed =
                 leg.is_some_and(|e| e.outcome == Some(crate::game::expedition::Outcome::Clear));
-            self.renderer
-                .set_finishes(exp_finish, exp_crossed, self.session.finishes.crossed_ids());
+            self.renderer.set_finishes(
+                exp_finish,
+                exp_crossed,
+                self.session.finishes.crossed_ids(),
+            );
             let replay_tiles = self.session.replay_tiles.as_mut();
             let glass = self.renderer.cfg.glass;
             if framing {

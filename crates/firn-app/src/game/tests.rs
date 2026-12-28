@@ -224,6 +224,10 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     for _ in 0..30 {
         session.step_frame(1.0 / 60.0, carve, DVec2::ZERO, MenuActions::default());
     }
+    assert!(!session.holds_detail() && !session.holds_skiers());
+    session.note_open = true;
+    assert!(session.holds_detail() && session.holds_skiers());
+    session.note_open = false;
     let before_pause = session.ride.snapshot().clone();
 
     // Pause for 5 seconds of frames: simulation must NOT advance by even 1 tick!
@@ -240,8 +244,13 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     assert!(!session.wants_active_haptics());
     assert!(session.wants_paused_audio());
 
+    let picture = session.view();
     for _ in 0..300 {
+        assert!(session.holds_detail() && session.holds_skiers());
         session.step_frame(1.0 / 60.0, carve, DVec2::ZERO, MenuActions::default());
+        assert_eq!(session.view().eye, picture.eye);
+        assert_eq!(session.view().direction, picture.direction);
+        assert_eq!(session.ride.snapshot(), &before_pause);
     }
     assert_eq!(session.ride.snapshot().tick, before_pause.tick);
     assert_eq!(session.ride.snapshot().pelvis, before_pause.pelvis);
@@ -258,6 +267,8 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     assert_eq!(session.screen, Screen::Pause);
     session.apply_command(UiCommand::Resume);
     assert_eq!(session.screen, Screen::Skiing);
+
+    assert!(!session.holds_detail() && !session.holds_skiers());
 
     // Pin via InputFrame, ski on, return via hold RESTART
     session.step_frame(
@@ -850,7 +861,9 @@ fn replay_pause_holds_the_directors_lens_as_well_as_the_skier() {
     game.enter_replay();
     press(&mut game, |_| {});
     let before = game.view();
+    assert!(!game.holds_detail());
     game.apply_command(UiCommand::ReplayTogglePause);
+    assert!(game.holds_detail());
     let at = game.last_snapshot.time;
     for _ in 0..60 {
         press(&mut game, |_| {});

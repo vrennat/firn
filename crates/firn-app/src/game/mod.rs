@@ -105,6 +105,23 @@ pub enum Screen {
     },
 }
 
+impl Screen {
+    /// Leave the same skiers and snow behind menus over the current run.
+    pub(crate) fn pauses_run(self) -> bool {
+        matches!(
+            self,
+            Self::Pause
+                | Self::MountainMap
+                | Self::Settings {
+                    return_to: ReturnTo::Pause
+                }
+                | Self::Controls {
+                    return_to: ReturnTo::Pause
+                }
+        )
+    }
+}
+
 /// Active category filter inside the Mountains / Places screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlacesTab {
@@ -699,6 +716,21 @@ impl GameSession {
         self.replay_tiles = None;
         self.replay_marks_cursor = None;
         self.pending_marks.clear();
+    }
+
+    /// The camera can still move while the skiers and snow stay put.
+    pub(crate) fn holds_skiers(&self) -> bool {
+        self.note_open || self.photo.is_some() || self.screen.pauses_run()
+    }
+
+    /// Keep render scale, spray and flake budgets stable across still frames.
+    pub(crate) fn holds_detail(&self) -> bool {
+        self.holds_skiers()
+            || self.screen == Screen::Replay
+                && self
+                    .replay_player
+                    .as_ref()
+                    .is_none_or(ReplayPlayer::is_paused)
     }
 
     /// True only during active live skiing (not pause, menus, replay, map, or scout).

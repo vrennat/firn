@@ -27,7 +27,7 @@ use glam::DVec3;
 use crate::{
     camera::Mode,
     character::{Look, draw::Shown},
-    game::{GameSession, ReturnTo, Screen},
+    game::{GameSession, Screen},
     ride::Ride,
 };
 use partner::Partner;
@@ -249,17 +249,7 @@ impl Net {
         self.speak(game, now);
         // Feedback freezes a ski run in place without changing which screens show a friend.
         self.seen = (game.screen == Screen::Skiing && !game.scout_from_overview)
-            || matches!(
-                game.screen,
-                Screen::Pause
-                    | Screen::MountainMap
-                    | Screen::Settings {
-                        return_to: ReturnTo::Pause
-                    }
-                    | Screen::Controls {
-                        return_to: ReturnTo::Pause
-                    }
-            );
+            || game.screen.pauses_run();
         if self.seen {
             self.partner.animator.fitting = self.fitting;
             self.partner.wind(game.ride.air(), game.last_view.eye);
@@ -324,7 +314,7 @@ impl Net {
     }
 
     /// Brings the tracks of the other skier into the snow of the player. Call after
-    /// every [`Net::frame`].
+    /// [`Net::frame`] when showing live movement. Queued cuts wait during pause.
     pub fn follow(&mut self, ride: &mut Ride) {
         self.tracks.follow(ride, true);
     }
