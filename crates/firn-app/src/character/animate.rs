@@ -1015,6 +1015,7 @@ impl Animator {
                     self.tuning.leg_soft_ratio,
                 );
         }
+        self.gather.hips(snapshot, &mut pelvis_tf.p, dt);
         self.trunk.snow.back(
             &mut pelvis_tf,
             rag[RagdollBone::Chest as usize].q,

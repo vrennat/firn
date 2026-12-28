@@ -1411,7 +1411,7 @@ fn the_hands_finish_their_swing_when_the_last_tree_falls_behind() {
 
 #[test]
 fn the_hips_settle_as_the_skis_clear_a_glancing_hit() {
-    for hz in [30, 60, 120] {
+    for hz in [30, 60, 120, 240] {
         let change = tree_recovery(8., 0.12, 0.34, hz).hip_accel;
         // Letting go the instant the tips clear the tree throws the
         // hips back at over 75 m/s² during an otherwise quiet rise.
