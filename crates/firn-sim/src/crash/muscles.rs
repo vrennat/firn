@@ -110,7 +110,7 @@ impl Ragdoll {
             if self.linked(i) {
                 let b = &self.bodies[i];
                 w.mass += b.mass;
-                w.com += b.pose.p * b.mass;
+                w.com += b.com() * b.mass;
                 w.velocity += b.velocity * b.mass;
             }
         }
@@ -120,7 +120,7 @@ impl Ragdoll {
         for i in self.order {
             if self.linked(i) {
                 let b = &self.bodies[i];
-                let r = b.pose.p - w.com;
+                let r = b.com() - w.com;
                 turning += r.cross((b.velocity - w.velocity) * b.mass) + b.spin * b.inertia.x;
                 w.inertia += DMat3::IDENTITY * (b.inertia.x + b.mass * r.length_squared())
                     - DMat3::from_cols(r * r.x, r * r.y, r * r.z) * b.mass;
@@ -261,9 +261,9 @@ impl Ragdoll {
             }
             // Boots are stiff whatever the skier does.
             let tone = if i >= SKI { 1. } else { tone };
-            let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
             let target = j.limit.project(joints[i]);
-            let off = a.pose.q * target * b.pose.q.conjugate();
+            let off = self.axes(j.parent) * target * self.axes(i).conjugate();
+            let [a, b] = self.bodies.get_disjoint_mut([j.parent, i]).unwrap();
             let off = if off.w < 0. { -off } else { off };
             let w = b.spin - a.spin;
             let inv = a.inertia.x.recip() + b.inertia.x.recip();
@@ -304,7 +304,7 @@ impl Ragdoll {
         for i in self.order {
             if self.linked(i) {
                 let b = &mut self.bodies[i];
-                b.velocity += change.cross(b.pose.p - w.com);
+                b.velocity += change.cross(b.com() - w.com);
                 b.spin += change;
             }
         }

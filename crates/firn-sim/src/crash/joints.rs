@@ -74,7 +74,7 @@ impl Ragdoll {
                 continue;
             }
             let j = self.joints[i - 1];
-            let rel = self.bodies[j.parent].pose.q.conjugate() * self.bodies[i].pose.q;
+            let rel = self.axes(j.parent).conjugate() * self.axes(i);
             error = error.max(2. * (j.limit.project(rel) * rel.conjugate()).xyz().length());
         }
         error
@@ -85,13 +85,13 @@ impl Ragdoll {
         let mut lambda = [DVec3::ZERO; N];
         let alpha = self.tune.compliance / (h * h);
         let old = self.bodies.map(|b| b.pose);
-        // Last tick's split floor corrections can leave anchors apart.
-        // Solve only this step's motion. The final projection below closes
-        // the old gaps without feeding them back as velocity.
+        // Both the floor and the face of a rock can leave anchors apart.
+        // Carry the split on all axes. Feeding the sideways displacement
+        // back as velocity would deliver the same impact a second time.
         let mut gap = [DVec3::ZERO; N];
         for i in 1..N {
             let j = self.joints[i - 1];
-            gap[i].y = old[i].point(j.b).y - old[j.parent].point(j.a).y;
+            gap[i] = old[i].point(j.b) - old[j.parent].point(j.a);
         }
         for b in &mut self.bodies {
             b.pose.p += b.velocity * h;

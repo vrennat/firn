@@ -4,10 +4,12 @@ use crate::math::{G, Pcg32, Pose};
 use crate::ski::Body;
 use crate::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
 use crate::snow::ContactProfile;
+use alloc::boxed::Box;
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 mod apart;
+mod board;
 mod joints;
 mod marks;
 mod muscles;
@@ -15,6 +17,7 @@ mod obstacles;
 mod rig;
 mod rise;
 mod snow;
+mod transfer;
 pub mod trial;
 pub use marks::press;
 use muscles::Mind;
@@ -25,7 +28,7 @@ pub use rise::RiseTuning;
 const SKI: usize = RAGDOLL_BODIES;
 const N: usize = SKI + 2;
 const SHANK: [usize; 2] = [11, 13];
-const ANKLE: DVec3 = DVec3::new(0., 0.14, -0.03);
+use crate::skier::ANKLE;
 
 /// Foot pose origins are on the ski base, including for an open binding.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +289,8 @@ impl Blows {
 #[derive(Clone, Debug)]
 pub struct Ragdoll {
     bodies: [Body; N],
+    transfer: Option<Box<transfer::Transfer>>,
+    board: Box<board::Board>,
     attached: [bool; 2],
     joints: [Joint; N - 1],
     order: [usize; N],
@@ -350,11 +355,15 @@ impl Ragdoll {
     pub fn mechanical_energy(&self) -> f64 {
         self.bodies
             .iter()
-            .map(|b| b.kinetic() + G * b.mass * b.pose.p.y)
+            .map(|b| b.kinetic() + G * b.mass * b.com().y)
             .sum()
     }
 
     pub fn boot(&self, side: usize) -> Pose {
+        if self.attached[side] && self.transfer.is_some() {
+            let ski = self.bodies[SKI + side].pose;
+            return Pose::new(ski.point(ANKLE), ski.q);
+        }
         let shank = self.bodies[SHANK[side]].pose;
         let q = self.boot_rotation(side);
         Pose::new(shank.point(-DVec3::Y * 0.215), q)
@@ -381,9 +390,13 @@ impl Ragdoll {
         let mut mass = 0.;
         out.com = DVec3::ZERO;
         out.velocity = DVec3::ZERO;
-        for b in &self.bodies[..SKI] {
+        for i in self.order {
+            if !self.linked(i) {
+                continue;
+            }
+            let b = &self.bodies[i];
             mass += b.mass;
-            out.com += b.pose.p * b.mass;
+            out.com += b.com() * b.mass;
             out.velocity += b.velocity * b.mass;
         }
         out.com /= mass;
@@ -392,16 +405,9 @@ impl Ragdoll {
             let ski = &mut out.skis[side];
             (ski.pose, out.boots[side]) = self.stance(side);
             ski.attached = self.attached[side];
-            for (k, node) in ski.nodes.iter_mut().enumerate() {
-                node.s = (k as f64 - 8.) * 0.11;
-                node.height = rocker(node.s);
-                node.twist = 0.;
-            }
+            ski.nodes = self.board.nodes;
         }
     }
-}
-fn rocker(s: f64) -> f64 {
-    (s.abs() - 0.68).max(0.) * if s > 0. { 0.42 } else { 0.14 }
 }
 
 impl Ragdoll {
@@ -523,7 +529,15 @@ impl Ragdoll {
                     self.stun(contacts.peak);
                 }
             }
+            if let Some(t) = &self.transfer {
+                t.centres(&mut self.bodies);
+            }
             let joint = self.solve(h);
+            if let Some(t) = &mut self.transfer
+                && !t.surfaces(&mut self.bodies, self.elapsed)
+            {
+                self.transfer = None;
+            }
             contacts.damp(self, terrain, &old, h);
             let now = time - (steps - 1 - step) as f64 * h;
             let hit = self.obstacles(terrain, &old, &mut event, h, now);
@@ -611,7 +625,7 @@ impl Ragdoll {
         for i in self.order {
             let b = self.bodies[i];
             let g = group(i);
-            available[g] += old[i].kinetic() + b.mass * G * (old[i].pose.p.y - b.pose.p.y);
+            available[g] += old[i].kinetic() + b.mass * G * (old[i].com().y - b.com().y);
             kinetic[g] += b.kinetic();
         }
         for (i, b) in self.bodies.iter_mut().enumerate() {
@@ -619,6 +633,7 @@ impl Ragdoll {
             if kinetic[g] > available[g] {
                 if available[g] < 0. {
                     b.pose = old[i].pose;
+                    b.centre = old[i].centre;
                     b.velocity = DVec3::ZERO;
                     b.spin = DVec3::ZERO;
                 } else {

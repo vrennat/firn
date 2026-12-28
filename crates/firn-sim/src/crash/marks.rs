@@ -133,7 +133,9 @@ impl Ragdoll {
             }
             let b = &self.bodies[i];
             let pose = if i >= SKI { feet[i - SKI].0 } else { b.pose };
-            for (k, local, radius) in super::snow::pads(i, &self.tune, self.order[4] != 4) {
+            for (k, local, radius) in
+                super::snow::pads(i, &self.tune, &self.board, self.order[4] != 4)
+            {
                 let mut centre = pose.point(local);
                 if k == 0
                     && let Some(side) = SHANK.iter().position(|&s| s == i)

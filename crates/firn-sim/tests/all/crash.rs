@@ -7,7 +7,7 @@ use firn_sim::{
     input::{Buttons, InputFrame},
     math::{Pcg32, Pose},
     sim::{Setup, Sim, Spawn, TICK},
-    ski::Body,
+    ski::{Body, SkiPreset},
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::{BODY, ContactProfile, SkiMark, SnowPreset, SnowTiles, Spray, SurfaceDesc},
     terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
@@ -69,6 +69,59 @@ fn transfer_preserves_both_momenta() {
     assert_eq!(m, mass);
     assert!((p - u).length() < 1e-9);
     assert!((l - w).length() < 1e-8);
+}
+
+/// Trip the fall detector on a live, loaded pair of skis. A step of the
+/// solver has already happened when the fall starts, so compare with its
+/// output rather than the previous tick's published pose.
+#[test]
+fn transfer_keeps_the_last_loaded_stance() {
+    let hill = Plane::preset(18., SnowPreset::FirmGroomed);
+    for ski in SkiPreset::ALL {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                heading: DVec3::Z,
+                speed: 18.,
+                ..Default::default()
+            },
+            Setup {
+                ski,
+                ..Default::default()
+            },
+        );
+        for _ in 0..300 {
+            sim.step(&hill, &InputFrame::default());
+        }
+        assert!(sim.fall().is_none());
+        sim.falls.hip_height = 2.;
+        sim.step(&hill, &InputFrame::default());
+        let start = sim.toppled().unwrap();
+        let s = sim.snapshot();
+        for i in 0..2 {
+            let foot = start.feet[i];
+            let b = &sim.fall().unwrap().bodies()[15 + i];
+            let pose = foot.pose;
+            assert_eq!(b.pose, pose, "{ski:?} ski {i}");
+            assert_eq!(s.skis[i].pose, pose);
+            assert_eq!(s.boots[i].p, sim.skier.ankle(i));
+            assert_eq!(s.boots[i].q, pose.q);
+            assert_eq!(b.spin, foot.spin);
+            assert!(b.velocity_at(pose.p).distance(foot.velocity_at(pose.p)) < 1e-9);
+            let board = &sim.skier.skis[i];
+            let nodes = &s.skis[i].nodes;
+            for (k, node) in nodes.iter().enumerate() {
+                let z =
+                    board.shape.tail() + board.shape.length * k as f64 / (nodes.len() - 1) as f64;
+                assert_eq!(node.s, z);
+                assert_eq!((node.height, node.twist), board.deflection(z));
+            }
+        }
+        assert_eq!(s.pelvis, start.pelvis.pose);
+        assert_eq!(s.upper, start.upper.pose);
+        assert!(s.com.distance(sim.skier.com()) < 1e-9);
+        assert!(s.velocity.distance(sim.skier.velocity()) < 1e-9);
+    }
 }
 
 /// Flashover, 45.3 s. One ski ran away fore/aft while the other still

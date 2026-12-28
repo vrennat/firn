@@ -63,6 +63,8 @@ pub(super) struct Rise {
     /// Where every part was when it began, and will be at the end.
     from: [Pose; N],
     to: [Pose; N],
+    /// Accumulated split contact corrections along each chain at rest.
+    slack: [DVec3; N],
     joints: [[DQuat; N]; 2],
     /// The ground under both, and how far it moves meanwhile.
     start: DVec3,
@@ -396,7 +398,7 @@ impl Ragdoll {
 
     /// Starts to get up into the stance `to`, standing at `spawn`.
     pub fn begin_rise(&mut self, terrain: &dyn Terrain, mut spawn: Spawn, to: &CrashStart) {
-        let end = Self::with_tuning(to, self.tune.clone());
+        let end = Self::fit(to, self.tune.clone(), self.board.clone());
         let w = self.whole();
         let joints = |bodies: &[Body; N]| {
             let mut q = [DQuat::IDENTITY; N];
@@ -422,6 +424,13 @@ impl Ragdoll {
             );
         }
         let from = self.bodies.map(|b| b.pose);
+        let mut slack = [DVec3::ZERO; N];
+        for i in 1..N {
+            if self.linked(i) {
+                let j = self.joints[i - 1];
+                slack[i] = slack[j.parent] + (from[i].point(j.b) - from[j.parent].point(j.a));
+            }
+        }
         // The rig stands a little beside the stance it was fitted to.
         let mut goal = end.bodies.map(|b| b.pose);
         goal[0] = to.pelvis.pose;
@@ -441,6 +450,7 @@ impl Ragdoll {
         self.rise = Some(Rise {
             from,
             to: goal,
+            slack,
             joints: [joints(&self.bodies), joints(&end.bodies)],
             start: floor(w.com.x, w.com.z),
             end: place,
@@ -450,7 +460,7 @@ impl Ragdoll {
             speed: [speed, spawn.speed],
             support: 0.,
             support_speed: 0.,
-            pressure: w.mass * G / (2. * 1.7 * 0.095),
+            pressure: w.mass * G / (2. * self.board.area),
             sink: 0.,
             time,
             done: 0.,
@@ -475,6 +485,14 @@ impl Ragdoll {
         shift(terrain, &mut r.end, gone, &mut r.to);
         (r.spawn.x, r.spawn.z) = (r.end.x, r.end.z);
         self.shape(terrain, &mut r, part, &old, h);
+        // Pick up the slack without turning a bank under one ski into a
+        // launch. Leave the actual slide and the motion of the hips alone.
+        if part < 0.24 {
+            let left = 1. - smoothstep(0., 0.24, part);
+            for (body, slack) in self.bodies.iter_mut().zip(&r.slack) {
+                body.pose.p += *slack * left;
+            }
+        }
         for (b, old) in self.bodies.iter_mut().zip(old) {
             b.velocity = (b.pose.p - old.p) / h;
             let turn = b.pose.q * old.q.conjugate();
@@ -641,7 +659,11 @@ impl Ragdoll {
                 let lateral = (foot.point(ANKLE) - pelvis.p).dot(out);
                 foot.p += out * fmax(width - lateral, 0.);
                 let mut under: f64 = 0.;
-                for z in if r.lost[i] { [-0.1, 0.1] } else { [-0.8, 0.72] } {
+                for z in if r.lost[i] {
+                    [-0.1, 0.1]
+                } else {
+                    [self.board.edges[1].z, self.board.edges[3].z]
+                } {
                     under = fmax(under, over(foot.point(DVec3::Z * z), 0.));
                 }
                 foot.p += n * under;
@@ -746,7 +768,7 @@ impl Ragdoll {
         }
         for i in 0..2 {
             if !r.lost[i] {
-                for z in [-0.68, 0., 0.68] {
+                for z in [self.board.edges[1].z, 0., self.board.edges[3].z] {
                     let at = self.bodies[SKI + i].pose.point(DVec3::Z * z);
                     gap = fmin(gap, clearance(at, 0.));
                 }
