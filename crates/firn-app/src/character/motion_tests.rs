@@ -438,7 +438,7 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
         toe_in: [false; 2],
         closed: [None; 2],
     };
-    let mut bindings = [None; 2];
+    let mut bindings: [Option<(DVec3, DVec3, bool)>; 2] = [None; 2];
     let mut tips = [None; 2];
     let mut previous = None;
     let mut velocity = DVec3::ZERO;
@@ -507,6 +507,12 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
             let mid = ski(SKI_BONES / 2);
             let attached = s.skis[side].attached;
             if let Some((old, step, on)) = bindings[side] {
+                let clicks = s
+                    .events
+                    .iter()
+                    .filter(|e| **e == SimEvent::BindingLatch { ski: side })
+                    .count();
+                assert_eq!(clicks, usize::from(!on && attached), "{side} at {}", s.time);
                 let next: DVec3 = mid - old;
                 if on != attached {
                     let jolt = next.distance(step);

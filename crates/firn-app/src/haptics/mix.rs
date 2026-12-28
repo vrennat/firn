@@ -339,7 +339,10 @@ impl HapticMix {
                     self.snow_pulses[0].trigger(low * wl, high * wl, 55.0);
                     self.snow_pulses[1].trigger(low * wr, high * wr, 55.0);
                 }
-                SimEvent::EdgeChange { .. } | SimEvent::RailOff { .. } | SimEvent::BackUp => {}
+                SimEvent::EdgeChange { .. }
+                | SimEvent::RailOff { .. }
+                | SimEvent::BindingLatch { .. }
+                | SimEvent::BackUp => {}
             }
         }
 

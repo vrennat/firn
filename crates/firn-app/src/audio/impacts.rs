@@ -15,6 +15,7 @@ pub(super) enum Kind {
     Scatter,
     Edge,
     Release,
+    Latch,
     Fall,
     Body,
     Tree,
@@ -49,6 +50,7 @@ impl Kind {
             Self::Scatter => takes!("scatter"),
             Self::Edge => takes!("edge"),
             Self::Release => takes!("release"),
+            Self::Latch => takes!("latch"),
             Self::Fall => takes!("fall"),
             Self::Body => takes!("body"),
             Self::Tree => takes!("tree"),
@@ -284,6 +286,10 @@ impl Bank {
                 return;
             }
             SoundEvent::BindingRelease { ski } => (Kind::Release, c.release, side(ski != 0)),
+            // The boot closes under the skier, closer and quieter than a ski flying off.
+            SoundEvent::BindingLatch { ski } => {
+                (Kind::Latch, 0.82 * c.release, 0.6 * side(ski != 0))
+            }
             SoundEvent::Crash { energy } => {
                 // The obstacle and binding have their own attacks. Let the
                 // snow absorb the body instead of stacking three more hits.
@@ -378,8 +384,8 @@ impl Bank {
 fn no_knock_repeats_fast_enough_to_become_a_tone() {
     use Kind::*;
     for kind in [
-        Firm, Deep, Edge, Release, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back, Drop,
-        Plant, Shell, Scatter, Clank, Clack,
+        Firm, Deep, Edge, Release, Latch, Fall, Body, Tree, Rock, Crust, Rut, Move, Select, Back,
+        Drop, Plant, Shell, Scatter, Clank, Clack,
     ] {
         let mut bank = Bank::new(48000.);
         let mut played = 0;

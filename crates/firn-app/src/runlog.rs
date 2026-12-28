@@ -434,6 +434,7 @@ fn events(out: &mut String, s: &Snapshot) {
             SimEvent::PolePush => write!(out, "push"),
             SimEvent::EdgeChange { .. } => write!(out, "edge"),
             SimEvent::BindingRelease { ski } => write!(out, "release:{ski}"),
+            SimEvent::BindingLatch { ski } => write!(out, "latch:{ski}"),
             SimEvent::Crash { .. } => write!(out, "crash"),
             SimEvent::ObstacleHit { speed, .. } => write!(out, "hit:{speed:.1}"),
             SimEvent::BranchBrush { intensity, .. } => write!(out, "brush:{intensity:.2}"),

@@ -387,6 +387,9 @@ pub enum SoundEvent {
     BindingRelease {
         ski: u8,
     },
+    BindingLatch {
+        ski: u8,
+    },
     Crash {
         energy: f32,
     },
@@ -461,6 +464,9 @@ impl SoundEvent {
             }
             SimEvent::BindingRelease { ski } => Some(Self::BindingRelease {
                 ski: (ski.min(1)) as u8,
+            }),
+            SimEvent::BindingLatch { ski } => Some(Self::BindingLatch {
+                ski: ski.min(1) as u8,
             }),
             SimEvent::Crash { energy } => Some(Self::Crash {
                 energy: clamp_finite(energy as f32, 0.0, 50_000.0),

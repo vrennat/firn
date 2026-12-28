@@ -259,6 +259,40 @@ fn random_parameters_no_nan_denormal_or_clip() {
 }
 
 #[test]
+fn each_heel_clicks_on_its_own_side() {
+    use firn_sim::snapshot::{SimEvent, Snapshot};
+
+    let snap = Snapshot::default();
+    let ring = EventRing::new();
+    for ski in 0..2 {
+        let event = SoundEvent::from_sim_event(&SimEvent::BindingLatch { ski }, &snap, 0.).unwrap();
+        assert!(ring.push(event));
+        let event = ring.pop().unwrap();
+        assert_eq!(event, SoundEvent::BindingLatch { ski: ski as u8 });
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut state = SoundState::default();
+        state.volumes.wind = 0.;
+        state.volumes.ambience = 0.;
+        synth.set_state(state);
+        let mut audio = [0.; 2 * 7200];
+        synth.render(&mut audio);
+        assert!(synth.push_event(event));
+        synth.render(&mut audio);
+        let power = |side: usize| audio.chunks_exact(2).map(|v| v[side].powi(2)).sum::<f32>();
+        assert!(power(ski) > power(1 - ski));
+        assert!(
+            rms_range(&audio, 0, 960) > 0.005,
+            "heel {ski} missed its cue"
+        );
+        assert!(rms_range(&audio, 5760, 7200) < 0.001, "heel {ski} rang on");
+    }
+    assert_eq!(
+        SoundEvent::from_sim_event(&SimEvent::BackUp, &snap, 0.),
+        None
+    );
+}
+
+#[test]
 fn lock_free_channels_roundtrip_and_multithread() {
     let tb = Arc::new(StateTripleBuffer::default());
     let ring = Arc::new(EventRing::new());

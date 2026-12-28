@@ -95,6 +95,12 @@ Lowered stone clatter for rock.
 
 Mechanical clicks. Coupled catches for release, short accents for firm, move, select and drop.
 
+The three heel latches are 100 ms edits of the corresponding release and
+rut WAVs above. The first catch starts at 92, 8 or 5 ms in the release
+recording. The second starts at 129, 65 or 65 ms and follows the first by
+19–21 ms. A filtered, slower rut knock gives the boot some weight. Each
+edit is faded, softly limited and matched for loudness.
+
 [Preview](https://cdn.freesound.org/previews/519/519453_2669559-hq.mp3) · CC0 · SHA-256 `43ee5a20f108755f0603294ae00211320e6a415fef46a548101667e773e13254`
 
 # Rails, boxes and logs
