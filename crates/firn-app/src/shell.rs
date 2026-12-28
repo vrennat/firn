@@ -1591,6 +1591,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             ..Default::default()
         },
     );
+    // The first archive entry now loads a different mountain from the title.
+    crate::capture::menus::wait_for_place(&mut session)?;
     assert_eq!(session.screen, Screen::Overview);
     for _ in 0..24 {
         session.step_frame(
