@@ -427,7 +427,20 @@ impl Contacts {
                     j * print.mu,
                 );
                 self.loads[print.body] += print.n * j - slip.normalize_or_zero() * drag;
-                b.pose.p.y += (depth - max_d) / print.n.y;
+                // A loaded shovel may start under the hard surface.
+                // Measure from the same pad before the solve so that ten
+                // pads cannot each lift the ski by a full correction.
+                let mut lift = depth - max_d;
+                if print.body >= SKI && lift > rag.tune.limb_speed * h {
+                    let p = print.from;
+                    let before =
+                        (terrain.height(p.x, p.z) - p.y) * print.n.y + print.radius - max_d;
+                    // A deeply buried edge clears faster as it unloads.
+                    // Decay over 24 ms, finishing at the limb speed.
+                    let speed = (before / 0.024).max(rag.tune.limb_speed);
+                    lift -= (before - speed * h).max(0.);
+                }
+                b.pose.p.y += lift.max(0.) / print.n.y;
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);
             if d > 0. {

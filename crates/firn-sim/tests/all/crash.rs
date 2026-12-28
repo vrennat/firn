@@ -251,6 +251,38 @@ impl Terrain for Field<'_> {
 }
 
 #[test]
+fn a_buried_edge_loads_the_leg_instead_of_kicking_the_binding_up() {
+    let hill = Plane::preset(0., SnowPreset::Ice);
+    let mut entry = start(
+        DVec3::new(6., 0.02, 8.),
+        DQuat::IDENTITY,
+        DVec3::new(0., -2., 17.),
+        DVec3::ZERO,
+    );
+    // The last loaded beam flexed against the snow. Its relaxed tip
+    // would already be well below the surface.
+    for foot in &mut entry.feet {
+        foot.pose.q = DQuat::from_rotation_x(0.30);
+    }
+    let mut rag = Ragdoll::from_skier(&entry);
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    for tick in 1..=180 {
+        let before = rag.bodies()[15];
+        rag.step(&hill, &mut tiles, &mut spray, TICK, |_| {});
+        let ski = rag.bodies()[15];
+        let moved = (ski.pose.p - before.pose.p).y;
+        assert!(moved.abs() < 0.02, "step {tick}, moved {moved:.3} m");
+    }
+    let mut s = Snapshot::default();
+    rag.write_snapshot(&mut s);
+    let ski = &s.skis[0];
+    for node in ski.nodes {
+        let y = ski.pose.point(DVec3::new(0., node.height, node.s)).y;
+        assert!(y > -0.03, "edge still {y:.3} m down");
+    }
+}
+
+#[test]
 fn an_already_caught_shovel_takes_the_hit_without_popping_the_boot() {
     let plane = Plane::preset(0., SnowPreset::FirmGroomed);
     let entry = start(
