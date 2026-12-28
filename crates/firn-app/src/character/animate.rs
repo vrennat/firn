@@ -167,8 +167,8 @@ pub struct Animator {
 impl Animator {
     pub fn new(tuning: &CharacterTuning) -> Self {
         let skeleton = Self::fitted(&Look::default(), SkiPreset::AllMountain);
-        let default_hand_l = DVec3::new(0.39, -0.289, 0.378);
-        let default_hand_r = DVec3::new(-0.39, -0.289, 0.378);
+        let default_hand_l = DVec3::new(0.35, -0.289, 0.365);
+        let default_hand_r = DVec3::new(-0.35, -0.289, 0.365);
         let default_pole = DVec3::new(0.0, -0.82, -0.57).normalize();
         let default_leg_d = (skeleton.thigh_len + skeleton.shank_len) * tuning.cruise_leg_ratio;
         Self {
@@ -1417,20 +1417,29 @@ impl Animator {
                 )
             };
 
-            // Outside hand leads, inside elbow opens. A skier falling right
-            // reaches right while lifting the other arm for counterbalance.
+            // Start opening the loaded arm before the pole drags. The
+            // grip has to clear the shin through the end of a hard stop.
+            let skiing = snapshot.mode == SkierMode::Skiing;
+            let drag = if skiing {
+                smoothstep(6., 25., -sign * snapshot.control.pole)
+            } else {
+                0.
+            };
+
+            // Keep the elbows bent when a bank, soft snow and a balance
+            // correction all ask the same arm to reach out at once.
             let lead = sign * (0.011 * (t * 2.1).sin() + 0.045 * turn);
             let reach = (-sign * balance).max(0.);
             let mut local_target = DVec3::new(
-                sign * (0.39 + 0.12 * reach),
+                sign * (0.35 + 0.07 * (reach + drag)),
                 -0.289 + 0.075 * sign * balance,
-                0.374 + lead,
+                0.365 + lead,
             );
             // At rest, bring the hands back over the pole tips and soften
             // the elbows. Release into the downhill stance as we push off.
             let rest = (1. - smoothstep(0.3, 3.2, speed)) * (1. - flight.aloft);
             local_target +=
-                DVec3::new(-sign * 0.065, 0.055 + sign * 0.015, -0.076 + sign * 0.022) * rest;
+                DVec3::new(-sign * 0.025, 0.055 + sign * 0.015, -0.067 + sign * 0.022) * rest;
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -1440,12 +1449,13 @@ impl Animator {
             }
 
             // Powder: hands wider and higher for balance in deep snow.
-            local_target += DVec3::new(sign * 0.092, 0.055, -0.024) * powder_factor;
+            local_target += DVec3::new(sign * 0.045, 0.045, -0.024) * powder_factor;
 
+            // Open the elbows a little and let the outside hand lead.
             if sign * turn < 0. {
-                local_target += DVec3::new(sign * 0.095, 0.045, 0.015) * carve_depth;
+                local_target += DVec3::new(sign * 0.025, 0.025, 0.015) * carve_depth;
             } else {
-                local_target += DVec3::new(sign * 0.055, 0.085, 0.055) * carve_depth;
+                local_target += DVec3::new(sign * 0.025, 0.05, 0.025) * carve_depth;
             }
 
             // Subtle next-turn hand prep matching the head glance.
@@ -1473,9 +1483,11 @@ impl Animator {
             local_target.y = local_target.y.min(-0.10);
             local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
-            // In the air they are nearer to the eyes already.
-            local_target +=
-                DVec3::new(-sign * 0.01, 0.22, 0.12) * (self.worn * (1. - 0.4 * flight.aloft));
+            // Carry the grips low in the helmet view. Lifting them to
+            // eye level can put the snow beyond the reach of the pole.
+            let lift = DVec3::new(0., 0.08, 0.025)
+                .lerp(DVec3::new(-sign * 0.006, 0.132, 0.072), flight.aloft);
+            local_target += lift * self.worn;
 
             // Big-landing shake-off flick in hands/wrists.
             if hand_shakeoff.abs() > 1e-5 {
@@ -1581,13 +1593,6 @@ impl Animator {
             // A hard stop rotates the shoulders across the skis. Place
             // the loaded hand outside the shin before setting its pole
             // down, so the shaft can still reach the snow beside the boot.
-            let pull = -sign * snapshot.control.pole;
-            let skiing = snapshot.mode == SkierMode::Skiing;
-            let drag = if skiing {
-                smoothstep(6., 25., pull)
-            } else {
-                0.
-            };
             let outside = pelvis_q * DVec3::X * sign;
             let boot = world[[Bone::BootL, Bone::BootR][side_idx].idx()].p;
             let across_boot = (boot - hand_target_world).dot(outside);
