@@ -21,6 +21,43 @@ fn frame(locals: &mut Locals, g: &mut GameSession) -> Vec<Shown> {
 }
 
 #[test]
+fn offline_ski_bends_are_in_metres_from_the_first_frame() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Cruiser, OtherTracks::Seen);
+    let mut first = None;
+    for i in 0..45 {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        let shown = frame(&mut locals, &mut g);
+        if shown[0].fade == 0. {
+            continue;
+        }
+        first.get_or_insert((i, shown[0].fade));
+        let slot = &locals.group.as_ref().unwrap().skiers[0];
+        let sim = slot.skier.as_ref().unwrap().sim.snapshot();
+        let (_, drawn) = slot.partner.snapshot();
+        for (shown, actual) in drawn.skis.iter().zip(&sim.skis) {
+            for (bend, at) in shown.nodes.iter().zip(&actual.nodes) {
+                assert_eq!(
+                    bend.s, at.s,
+                    "bent a local ski as a normalised network packet"
+                );
+            }
+        }
+        assert_eq!(drawn.tick, sim.tick, "trail and rendered skier out of step");
+    }
+    assert_eq!(
+        first,
+        Some((0, 1.)),
+        "the skier belongs on the starting grid"
+    );
+}
+
+#[test]
 fn the_hub_picks_up_skiers_arriving_from_the_summit() {
     let mut settings = UserSettings::default();
     settings.choose_place(firn_world::HOME);

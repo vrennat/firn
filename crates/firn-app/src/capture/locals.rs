@@ -1,6 +1,7 @@
 //! A repeatable pass through offline traffic, from the player's camera.
 //! --capture locals --mountain nightjar --out DIR for stills at 60 Hz,
 //! or add --frames N for the first N frames at 30 Hz and stereo at 48 kHz.
+//! BESIDE=1, 2 or 3 follows the learner, cruiser or racer from the side.
 
 use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
@@ -37,6 +38,10 @@ pub(super) fn run(
     let mut game = GameSession::new_sync(settings, true)?;
     game.drop_in_sync()?;
     let mut locals = Locals::default();
+    let beside = std::env::var("BESIDE")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1));
     let path: Vec<_> = std::iter::once(run.at)
         .chain(place.route(drop))
         .map(DVec2::from)
@@ -83,7 +88,14 @@ pub(super) fn run(
         renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
         renderer.wear(&game.settings.look);
         renderer.model = game.model(renderer.skiers.fitting(0));
-        let (s, view) = (game.last_snapshot.clone(), game.view());
+        let s = game.last_snapshot.clone();
+        let view = beside
+            .and_then(|i| locals.nearby().nth(i))
+            .filter(|(opacity, _)| *opacity > 0.)
+            .map_or_else(
+                || game.view(),
+                |(_, guest)| super::partner::beside(&game, guest.com, None),
+            );
         if let Some((file, synth)) = &mut audio {
             let mut state = SoundState::on_hill(
                 &s,

@@ -1,13 +1,13 @@
 //! Offline company on groomed runs. A local skier is another pilot of
-//! the 1 kHz game, with their own input, skis and snow. Only poses and
-//! ski cuts cross into the player's ride, just like a guest on the LAN.
+//! the 1 kHz game, with their own input, skis and snow. The rendered
+//! bodies come straight from that simulation. Only the cuts use LAN sampling.
 
 mod guide;
 mod worker;
 use std::sync::Arc;
 use worker::Worker;
 
-use super::{GameSession, Knocks, Mode, Moment, Partner, ReturnTo, Screen, Shown, spray::Spray};
+use super::{GameSession, Mode, Partner, ReturnTo, Screen, Shown, spray::Spray};
 use crate::{
     character::{draw::Fitting, look::presets},
     cuts::{Cut, Recorder, Strip},
@@ -22,18 +22,16 @@ use firn_sim::{
 use glam::Vec3Swizzles;
 use guide::{Guide, Neighbour, Piste, Style, styles};
 
-/// Match a 20 Hz peer. Feed all the physics ticks between poses, even if
-/// multiple poses fall in one slow frame.
-const SEND: u64 = 50;
+/// Match the 20 Hz guest track recorder, independently of rendering.
+const CUT_INTERVAL: u64 = 50;
 
 struct Skier {
     sim: Box<Sim>,
     guide: Guide,
     cuts: Recorder,
     last: Option<Cut>,
-    knocks: Knocks,
     start: u64,
-    poses: Vec<Moment>,
+    events: Vec<SimEvent>,
     tracks: Vec<Strip>,
 }
 
@@ -53,9 +51,8 @@ impl Skier {
             guide: Guide::new(style, at),
             cuts: Recorder::default(),
             last: None,
-            knocks: Knocks::default(),
             start,
-            poses: Vec::new(),
+            events: Vec::new(),
             tracks: Vec::new(),
         }
     }
@@ -65,16 +62,10 @@ impl Skier {
             let input = self.guide.drive(&self.sim, hill, piste, others);
             self.sim.step(&**hill, &input);
             let s = self.sim.snapshot();
-            self.knocks.note(&s.events);
-            if !s.tick.is_multiple_of(SEND) {
+            self.events.extend_from_slice(&s.events);
+            if !s.tick.is_multiple_of(CUT_INTERVAL) {
                 continue;
             }
-            self.poses.push(Moment {
-                stretch: 0,
-                time: s.tick as u32,
-                knocks: std::mem::take(&mut self.knocks),
-                skier: s.clone(),
-            });
             self.cuts.observe(&self.sim, &**hill, 0, 0, false);
             for mut cut in self.cuts.cuts.drain(..) {
                 cut.hold(&**hill);
@@ -154,10 +145,6 @@ impl SkierSlot {
             return;
         };
         std::mem::swap(&mut self.tracks, &mut skier.tracks);
-        for pose in skier.poses.drain(..) {
-            let when = (skier.start + u64::from(pose.time)) as f64 * 0.001;
-            self.partner.hear(pose, self.style.skis, when);
-        }
         let s = skier.sim.snapshot();
         let gap = s.com.distance(player.com);
         // Finish the line, or make room for a new skier once this one
@@ -184,9 +171,11 @@ impl Group {
     fn new(ride: &Ride, drop: usize, mode: LocalSkiers, selected: bool) -> Option<Self> {
         let piste = Arc::new(Piste::for_run(&ride.hill, drop)?);
         let at = piste.nearest(ride.snapshot().com.xz(), None);
+        let spawn = ride.spawn();
+        let start = glam::DVec2::new(spawn.x, spawn.z);
         Some(Self {
             workers: Worker::for_group(styles(mode).len(), &piste),
-            from_start: selected && at < 6,
+            from_start: selected && ride.snapshot().com.xz().distance(start) < 6.,
             piste,
             at,
             skiers: styles(mode).iter().copied().map(SkierSlot::new).collect(),
@@ -198,7 +187,9 @@ impl Group {
     fn step(&mut self, ride: &mut Ride, felt: bool) {
         let player = ride.snapshot();
         let elapsed = player.tick.saturating_sub(self.last);
-        if elapsed == 0 {
+        // Place the group before the first frame of a drop. Later
+        // arrivals wait until time advances, including while paused.
+        if elapsed == 0 && !(self.clock == 0 && player.tick <= 50) {
             return;
         }
         self.last = player.tick;
@@ -292,8 +283,12 @@ impl Locals {
                     distance = d;
                     nearest = Some(i);
                 }
-                // Let skiers leave the scene naturally when a player
-                // ducks off the side or takes a shortcut through trees.
+                // Crossing two piste centrelines should not replace the
+                // group in front of the player at every crossing.
+                if Some(i) == old && d < 16. * 16. {
+                    return old;
+                }
+                // Let skiers leave the scene naturally on a shortcut.
                 if Some(i) == old && d < 160. * 160. {
                     keep = Some(i);
                 }
@@ -368,7 +363,16 @@ impl Locals {
                 p.animator.fitting = fit(i + 1);
                 p.wind(game.ride.air(), eye);
                 if live {
-                    p.step(now, &*game.ride.hill);
+                    if let Some(skier) = &mut slot.skier {
+                        p.local(
+                            skier.sim.snapshot(),
+                            &mut skier.events,
+                            now,
+                            &*game.ride.hill,
+                        );
+                    } else {
+                        p.step(now, &*game.ride.hill);
+                    }
                 }
                 // Occupy a stable renderer slot even when fading behind
                 // the camera. The next skier never borrows this one's clothes.

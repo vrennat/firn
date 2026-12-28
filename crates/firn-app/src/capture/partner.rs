@@ -293,7 +293,7 @@ impl Two {
 }
 
 /// From the side, at the middle between the two skiers or at the other one alone.
-fn beside(game: &GameSession, at: DVec3, own: Option<DVec3>) -> View {
+pub(super) fn beside(game: &GameSession, at: DVec3, own: Option<DVec3>) -> View {
     let s = &game.last_snapshot;
     let way = s.velocity.with_y(0.).normalize_or(DVec3::Z);
     let middle = own.map_or(at, |own| (at + own) * 0.5);

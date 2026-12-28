@@ -132,9 +132,9 @@ impl Piste {
             style.speed > 17.
         };
         let place = if behind {
-            from.saturating_sub(if first { 13 } else { 32 })
+            from.saturating_sub(32)
         } else {
-            from + style.ahead + if first { 0 } else { 54 }
+            from + style.ahead + if first { 0 } else { 106 }
         };
         for add in [0, 5, 12, 20] {
             let k = if behind {
@@ -148,7 +148,14 @@ impl Piste {
             let f = self.direction(k);
             for shift in [style.lane, -style.lane, 0.] {
                 let p = self.offset(k, shift);
-                if p.distance(player) < if first { 7. } else { 22. }
+                let minimum = if behind {
+                    20.
+                } else if first {
+                    7.
+                } else {
+                    95.
+                };
+                if p.distance(player) < minimum
                     || !hill.bounds().contains(p.x, p.y)
                     || hill.world().is_some_and(|w| !w.groomed(p.x, p.y))
                 {

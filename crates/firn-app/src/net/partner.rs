@@ -191,6 +191,29 @@ impl Partner {
         (self.presence, &self.shown)
     }
 
+    /// An offline pilot already has the final ski geometry in metres,
+    /// including all the events between this frame and the last. There is
+    /// no packet interpolation, packet loss or arrival fade to wait for.
+    pub(super) fn local(
+        &mut self,
+        s: &Snapshot,
+        events: &mut Vec<SimEvent>,
+        now: f64,
+        hill: &dyn Terrain,
+    ) {
+        let dt = (now - self.now).clamp(0., 0.05);
+        self.now = now;
+        self.presence = 1.;
+        self.shown.clone_from(s);
+        self.shown.events.clear();
+        self.shown.events.append(events);
+        if self.fresh {
+            self.fresh = false;
+            self.shown.events.push(SimEvent::Restart);
+        }
+        self.pose = self.animator.on_hill(&self.shown, hill, dt);
+    }
+
     pub fn step(&mut self, now: f64, hill: &dyn Terrain) {
         let gone = (now - self.now).max(0.);
         self.now = now;
