@@ -105,7 +105,7 @@ pub(super) fn draw_skiing(
     }
 
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
-        corner::speed(&fg, theme, session, scale);
+        corner::on_snow(&fg, scale, || corner::speed(&fg, theme, session, scale));
     }
 
     // The clock of a race course.
@@ -208,7 +208,9 @@ pub(super) fn draw_skiing(
         }
     } else if session.camera.mode != CamMode::Scout {
         if session.restart_hold_progress > 0.01 {
-            recovery::restart(&fg, theme, session, device, scale);
+            corner::on_snow(&fg, scale, || {
+                recovery::restart(&fg, theme, session, device, scale)
+            });
         } else if let Some(crate::game::hints::Cue::Lift(drop)) = session.hints.cue {
             return lift::draw(ctx, theme, session, device, scale, drop);
         } else {

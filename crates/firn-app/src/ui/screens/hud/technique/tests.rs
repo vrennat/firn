@@ -15,6 +15,38 @@ fn skier() -> GameSession {
 }
 
 #[test]
+fn corner_ink_stays_close_to_the_speed_and_controls() {
+    let mut game = skier();
+    game.hints.cue = Some(Cue::Start);
+    game.hints.opacity = 1.;
+    let ctx = egui::Context::default();
+    let theme = UiTheme::load_embedded();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    let output = ctx.run_pass(input, |ctx| {
+        draw_skiing(ctx, &theme, &game, Gamepad, 1.);
+    });
+    let labels = output.shapes.iter().filter_map(|item| match &item.shape {
+        Shape::Text(text) => Some(text.galley.text()),
+        _ => None,
+    });
+    let unit = game.settings.units.speed(0.).1;
+    assert!(labels.clone().any(|t| t == unit));
+    assert!(labels.into_iter().any(|t| t == "Turn"));
+    // Both labels are visible. Neither corner should darken the open
+    // snow above them or the margin underneath them.
+    for item in output.shapes {
+        let bounds = item.shape.visual_bounding_rect();
+        if bounds.intersects(screen) && bounds.bottom() > 620. {
+            assert!(bounds.top() >= 620. && bounds.bottom() < 716., "{bounds:?}");
+        }
+    }
+}
+
+#[test]
 fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
     let mut game = skier();
     game.set_controller(Some("Pad"), PadStyle::PlayStation);

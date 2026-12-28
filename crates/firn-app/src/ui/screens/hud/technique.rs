@@ -224,67 +224,57 @@ pub(super) fn draw(
         let detail = p.layout_no_wrap(r.detail, FontId::proportional(16. * scale), r.ink);
         (name, detail, r.opacity * ease(game.hints.feature))
     });
-    let mut shade = p.clone();
-    let mut height = 52. * scale;
-    if let Some((name, detail, alpha)) = &note {
-        let result_width = (name.size().x + detail.size().x + 14. * scale).max(145. * scale);
-        w = result_width + (w - result_width).max(0.) * opacity;
-        shade.set_opacity(alpha.max(opacity));
-        height = (52. + 34. * alpha) * scale;
-    } else {
-        shade.set_opacity(opacity);
-    }
-    if note.is_some() || hint.is_some() {
-        corner::shade(&shade, origin, vec2(-w - 35. * scale, height), scale);
-    }
-    // The soft shadow reaches farther than the prompt, especially on
-    // compact screens. Keep the grade above it at full contrast.
     if let Some(grade) = landing {
         landing::draw(p, theme, grade, game.hints.feature, w, scale);
     }
 
-    let right = origin - vec2(29., 33.) * scale;
-    if let Some((name, detail, alpha)) = note {
+    if note.is_none() && hint.is_none() {
+        return;
+    }
+    corner::on_snow(p, scale, || {
+        let right = origin - vec2(29., 33.) * scale;
+        if let Some((name, detail, alpha)) = note {
+            let mut ink = p.clone();
+            ink.set_opacity(alpha);
+            let at = right - vec2(0., 32.) * scale;
+            let gap = if detail.text().is_empty() {
+                0.
+            } else {
+                14. * scale
+            };
+            let x = detail.size().x;
+            ink.galley(at - vec2(x, detail.size().y * 0.5), detail, Color32::WHITE);
+            ink.galley(
+                at - vec2(x + gap + name.size().x, name.size().y * 0.5 + 2. * scale),
+                name,
+                Color32::WHITE,
+            );
+        }
         let mut ink = p.clone();
-        ink.set_opacity(alpha);
-        let at = right - vec2(0., 32.) * scale;
-        let gap = if detail.text().is_empty() {
-            0.
-        } else {
-            14. * scale
-        };
-        let x = detail.size().x;
-        ink.galley(at - vec2(x, detail.size().y * 0.5), detail, Color32::WHITE);
-        ink.galley(
-            at - vec2(x + gap + name.size().x, name.size().y * 0.5 + 2. * scale),
-            name,
-            Color32::WHITE,
-        );
-    }
-    let mut ink = p.clone();
-    ink.set_opacity(opacity);
-    if let Some((width, label)) = pin {
-        let c = right - vec2(width, 0.);
-        let warm = theme.accent_warm();
-        let flag = |x, y| c + vec2(x, y) * scale;
-        ink.line_segment(
-            [flag(1., -8.), flag(1., 8.)],
-            Stroke::new(1.6 * scale, warm),
-        );
-        ink.add(Shape::convex_polygon(
-            vec![flag(1., -8.), flag(12., -4.), flag(1., 0.)],
-            warm,
-            Stroke::NONE,
-        ));
-        ink.galley(c + vec2(20. * scale, -label.size().y * 0.5), label, warm);
-    }
-    for (glyph, text, offset, width) in content {
-        let left = right - vec2(width, 0.);
-        paint_badge(&ink, theme, left, glyph, device, hands, scale);
-        ink.galley(
-            right - vec2(offset, text.size().y * 0.5),
-            text,
-            Color32::WHITE,
-        );
-    }
+        ink.set_opacity(opacity);
+        if let Some((width, label)) = pin {
+            let c = right - vec2(width, 0.);
+            let warm = theme.accent_warm();
+            let flag = |x, y| c + vec2(x, y) * scale;
+            ink.line_segment(
+                [flag(1., -8.), flag(1., 8.)],
+                Stroke::new(1.6 * scale, warm),
+            );
+            ink.add(Shape::convex_polygon(
+                vec![flag(1., -8.), flag(12., -4.), flag(1., 0.)],
+                warm,
+                Stroke::NONE,
+            ));
+            ink.galley(c + vec2(20. * scale, -label.size().y * 0.5), label, warm);
+        }
+        for (glyph, text, offset, width) in content {
+            let left = right - vec2(width, 0.);
+            paint_badge(&ink, theme, left, glyph, device, hands, scale);
+            ink.galley(
+                right - vec2(offset, text.size().y * 0.5),
+                text,
+                Color32::WHITE,
+            );
+        }
+    });
 }
