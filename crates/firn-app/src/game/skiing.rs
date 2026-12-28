@@ -27,6 +27,7 @@ impl GameSession {
             return;
         }
         self.remember_live_view();
+        self.playback = playback::Playback::new(&clip.events);
         let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
         player.set_reduced_motion(self.settings.reduced_motion);
         self.pending_spray.clear();
@@ -322,11 +323,17 @@ impl GameSession {
             self.apply_command(UiCommand::ReplayNextView);
         }
         if let Some(player) = &mut self.replay_player {
+            if player.is_paused() || actions != MenuActions::default() {
+                self.playback.wake();
+            } else {
+                self.playback.advance(dt_clamped as f32);
+            }
             if player.is_free_orbit() {
                 let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
                 let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
                 let zoom = (input.slow() - input.go()) * dt_clamped * 9.0;
                 if yaw.abs() > 1e-5 || pitch.abs() > 1e-5 || zoom.abs() > 1e-5 {
+                    self.playback.wake();
                     orbit_camera(player, yaw, pitch, zoom);
                 }
             } else {
@@ -365,6 +372,11 @@ impl GameSession {
 
     /// From the director's shots to every view to ski with, and back.
     pub(super) fn next_replay_view(&mut self) {
+        if let Some(player) = &mut self.replay_player
+            && player.is_free_orbit()
+        {
+            exit_free_orbit(player);
+        }
         let views = CameraPreset::ALL;
         let next = match &self.replay_camera {
             None => Some(views[0]),
@@ -381,8 +393,6 @@ impl GameSession {
             camera
         });
         self.camera_cut_needed = true;
-        let name = next.map_or("Director", CameraPreset::label);
-        self.show_banner(format!("Camera: {name}"), 1.4);
     }
 
     /// The view to draw, with the player's share of the motion blur.

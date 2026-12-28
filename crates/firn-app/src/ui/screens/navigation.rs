@@ -281,6 +281,67 @@ fn replay_controls_and_map_cancel_are_clickable() {
 }
 
 #[test]
+fn replay_gets_out_of_the_way_and_the_first_input_still_works() {
+    let mut game = session();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.begin_drop_in();
+    ski(&mut game, 100);
+    game.enter_replay();
+    let visible = |game: &mut GameSession, events| {
+        painted(&ctx, game, size, events)
+            .0
+            .iter()
+            .any(|(s, _)| s == "Pause" || s == "Play")
+    };
+    visible(&mut game, vec![]);
+    assert!(visible(&mut game, vec![]));
+    ski(&mut game, 180);
+    assert!(!visible(&mut game, vec![]));
+    // Motion wakes a hidden control. Resting a mouse over the scene does not.
+    visible(&mut game, vec![egui::Event::PointerMoved(pos2(130., 60.))]);
+    assert!(visible(&mut game, vec![]));
+    ski(&mut game, 180);
+    assert!(!visible(&mut game, vec![]));
+    let step = |game: &mut GameSession, actions| {
+        game.step_frame(1. / 60., Default::default(), glam::DVec2::ZERO, actions)
+    };
+    step(
+        &mut game,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    ski(&mut game, 180);
+    assert!(visible(&mut game, vec![]));
+    let lines = painted(&ctx, &mut game, size, vec![]).0;
+    let title = lines.iter().find(|(s, _)| s.contains("Paused")).unwrap().1;
+    let seek = click_at(&ctx, &mut game, size, pos2(size.x * 0.6, title.center().y));
+    assert!(matches!(seek, UiCommand::ReplayScrub(_)));
+    game.apply_command(seek);
+    let player = game.replay_player.as_ref().unwrap();
+    assert!(player.is_paused());
+    assert!((player.clip().start_time()..player.clip().end_time()).contains(&player.replay_time()));
+    click_label(&ctx, &mut game, size, "Play");
+    ski(&mut game, 180);
+    assert!(!visible(&mut game, vec![]));
+    step(
+        &mut game,
+        MenuActions {
+            right: true,
+            ..Default::default()
+        },
+    );
+    assert!(visible(&mut game, vec![]));
+    click_label(&ctx, &mut game, size, "Free orbit");
+    click_label(&ctx, &mut game, size, "View");
+    assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
+    assert!(game.replay_camera.is_some());
+}
+
+#[test]
 fn pointer_can_get_up_after_a_fall() {
     let mut game = session();
     let ctx = egui::Context::default();

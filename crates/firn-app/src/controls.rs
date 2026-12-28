@@ -1025,8 +1025,9 @@ mod tests {
                         Escape => pad.east = true,
                         KeyE => pad.rb = true,
                         KeyQ => pad.lb = true,
-                        KeyX => pad.west = true,
-                        KeyY => pad.north = true,
+                        KeyX | KeyT => pad.west = true,
+                        KeyY | KeyO => pad.north = true,
+                        KeyC => pad.dpad_up = true,
                         _ => unreachable!(),
                     }
                 }
@@ -1124,6 +1125,7 @@ mod tests {
             assert_eq!(game.screen, Screen::Skiing);
             assert_eq!(game.ride.place(), game.settings.place);
             assert_eq!(game.settings.drop_index, choice);
+            check_playback(&mut game, &mut press);
             game.focus_lost();
             press(&mut game, ArrowDown);
             press(&mut game, ArrowDown);
@@ -1156,6 +1158,44 @@ mod tests {
             assert_eq!(game.last_snapshot.tick, tick);
             check_settings_path(&mut game, press, device);
         }
+    }
+
+    fn check_playback(
+        game: &mut crate::game::GameSession,
+        press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
+    ) {
+        use crate::game::{Screen, UiCommand};
+        let idle = |g: &mut crate::game::GameSession, frames| {
+            for _ in 0..frames {
+                g.step_frame(
+                    1. / 60.,
+                    Default::default(),
+                    DVec2::ZERO,
+                    Default::default(),
+                );
+            }
+        };
+        idle(game, 110);
+        let tick = game.ride.snapshot().tick;
+        game.apply_command(UiCommand::EnterReplay);
+        idle(game, 170);
+        assert_eq!(game.playback.opacity(false), 0.);
+        press(game, Enter);
+        assert!(game.replay_player.as_ref().unwrap().is_paused());
+        assert_eq!(game.playback.opacity(false), 1.);
+        let at = game.replay_player.as_ref().unwrap().replay_time();
+        press(game, ArrowLeft);
+        assert!(game.replay_player.as_ref().unwrap().replay_time() < at);
+        press(game, KeyT);
+        assert!(game.replay_player.as_ref().unwrap().manual_slow_motion());
+        press(game, KeyO);
+        assert!(game.replay_player.as_ref().unwrap().is_free_orbit());
+        press(game, KeyC);
+        assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
+        assert!(game.replay_camera.is_some());
+        assert_eq!(game.ride.snapshot().tick, tick);
+        press(game, Escape);
+        assert_eq!(game.screen, Screen::Skiing);
     }
 
     fn check_settings_path(

@@ -13,6 +13,7 @@ mod menus;
 pub use menus::{Confirm, Guide, MenuItem, Tone};
 pub(crate) use menus::{OverviewOrigin, weather_sliders};
 pub mod places;
+pub(crate) mod playback;
 pub mod race;
 mod runs;
 mod skiing;
@@ -331,6 +332,7 @@ pub struct GameSession {
     pub snow_tune: SnowTuning,
     pub replay_buffer: ReplayBuffer,
     pub replay_player: Option<ReplayPlayer>,
+    pub(crate) playback: playback::Playback,
     pub last_replay_frame: Option<ReplayFrame>,
     pub trail: Trail,
     pub(crate) map: map::MountainMap,
@@ -463,6 +465,7 @@ impl GameSession {
             snow_tune,
             replay_buffer: ReplayBuffer::new(&replay_cfg),
             replay_player: None,
+            playback: Default::default(),
             last_replay_frame: None,
             trail: Trail::default(),
             map: Default::default(),
@@ -776,6 +779,7 @@ impl GameSession {
         if self.screen != next {
             if self.screen == Screen::Replay {
                 self.replay_player = None;
+                self.playback = Default::default();
                 self.replay_camera = None;
                 self.last_replay_frame = None;
                 self.replay_spray_cursor = None;

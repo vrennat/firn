@@ -3,17 +3,22 @@ use super::*;
 pub(super) fn draw_replay(
     ctx: &egui::Context,
     theme: &UiTheme,
-    session: &GameSession,
+    session: &mut GameSession,
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
-    let screen = ctx.content_rect();
-
-    let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("replay_hud_bg"),
-    ));
-
+    if ctx.input(|i| {
+        i.pointer.any_down()
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PointerMoved(_)))
+    }) {
+        session.playback.wake();
+    }
+    let opacity = session.playback.opacity(session.settings.reduced_motion);
+    if opacity <= 0. {
+        return UiCommand::None;
+    }
     let Some(player) = &session.replay_player else {
         return UiCommand::None;
     };
@@ -40,67 +45,6 @@ pub(super) fn draw_replay(
     } else {
         format!("{speed:.1}×")
     };
-    let title = bg.layout_no_wrap(
-        format!("Replay   /   {shot}   /   {rate}"),
-        FontId::proportional(16. * scale),
-        theme.text_primary(),
-    );
-    let hdr = Rect::from_min_size(
-        screen.min + vec2(22., 20.) * scale,
-        title.size() + vec2(32., 22.) * scale,
-    );
-    bg.rect_filled(hdr, 7., theme.panel_bg());
-    bg.galley(
-        hdr.center() - title.size() * 0.5,
-        title,
-        theme.text_primary(),
-    );
-
-    let clip = player.clip();
-    let start = clip.start_time();
-    let duration = (clip.end_time() - start).max(0.01);
-    let t = player.replay_time() - start;
-    let w = (screen.width() - 48. * scale).min(810. * scale);
-    let bar = Rect::from_center_size(
-        pos2(screen.center().x, screen.bottom() - 96. * scale),
-        vec2(w, 40. * scale),
-    );
-    bg.rect_filled(bar, 7., theme.bar_bg());
-    let time = |x, align, sec: f64| {
-        bg.text(
-            pos2(x, bar.center().y),
-            align,
-            format!("{sec:.1}s"),
-            FontId::monospace(13. * scale),
-            theme.text_primary(),
-        )
-    };
-    let left = time(bar.left() + 14. * scale, Align2::LEFT_CENTER, t);
-    let right = time(bar.right() - 14. * scale, Align2::RIGHT_CENTER, duration);
-    let track = Rect::from_min_max(
-        pos2(left.right() + 18. * scale, bar.top()),
-        pos2(right.left() - 18. * scale, bar.bottom()),
-    );
-    let mut cmd = UiCommand::None;
-    egui::Area::new(egui::Id::unique("replay_transport"))
-        .fade_in(false)
-        .fixed_pos(bar.min)
-        .default_size(bar.size())
-        .show(ctx, |ui| {
-            ui.set_min_size(bar.size());
-            if let Some(f) = slider_track(
-                ui,
-                theme,
-                ui.scope_id().with("time"),
-                track,
-                (t / duration).clamp(0., 1.) as f32,
-                false,
-                scale,
-            ) {
-                cmd = UiCommand::ReplayScrub(start + f64::from(f) * duration);
-            }
-        });
-
     let mut actions = vec![
         (
             PromptGlyph::Confirm,
@@ -134,12 +78,161 @@ pub(super) fn draw_replay(
         actions.push((PromptGlyph::Scrub, "Scrub", UiCommand::None));
     }
     actions.push((PromptGlyph::Back, "Exit", UiCommand::ExitReplay));
-    let action = action_bar(ctx, theme, device, session.pad_style(), &actions, scale);
-    if action == UiCommand::None {
-        cmd
-    } else {
-        action
+    // Keep the strip still when the camera, input device or play state changes.
+    let screen = ctx.content_rect();
+    let s = scale.min(screen.width() / 810.);
+    let size = vec2((854. * s).min(screen.width() - 28. * s), 69. * s);
+    let panel = Rect::from_center_size(
+        screen.center_bottom() - vec2(0., 7. * s + size.y * 0.5),
+        size,
+    );
+    let row =
+        crate::ui::prompts::ActionRow::new(ctx, theme, device, session.pad_style(), &actions, s);
+    egui::Area::new(egui::Id::unique("replay_transport"))
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(panel.min)
+        .default_size(panel.size())
+        .show(ctx, |ui| {
+            ui.set_min_size(size);
+            ui.set_opacity(opacity);
+            let p = ui.painter();
+            p.rect_filled(panel, 8., theme.bar_bg());
+            let top = Rect::from_min_size(panel.min, vec2(size.x, 31. * s));
+            let y = top.center().y + s;
+            let caption = session.playback.caption(player.replay_time());
+            let title = p.text(
+                pos2(top.left() + 20. * s, y),
+                Align2::LEFT_CENTER,
+                format!("{caption}   /   {shot}   /   {rate}"),
+                FontId::proportional(15. * s),
+                theme.text_primary(),
+            );
+            let start = player.clip().start_time();
+            let duration = (player.clip().end_time() - start).max(0.01);
+            let t = player.replay_time() - start;
+            let time = p.text(
+                pos2(top.right() - 20. * s, y),
+                Align2::RIGHT_CENTER,
+                format!("{t:.1} / {duration:.1} s"),
+                FontId::monospace(13. * s),
+                theme.text_muted(),
+            );
+            // Keep the track fixed across automatic shot and speed changes.
+            let track = Rect::from_min_max(
+                pos2(
+                    (top.left() + 304. * s).max(title.right() + 18. * s),
+                    top.top(),
+                ),
+                pos2(
+                    (top.right() - 142. * s).min(time.left() - 18. * s),
+                    top.bottom(),
+                ),
+            );
+            let seek = timeline(
+                ui,
+                theme,
+                track,
+                &session.playback.moments,
+                (start, duration, t),
+                s,
+            );
+            let command = row.draw(ui, Rect::from_min_max(top.left_bottom(), panel.max));
+            if command == UiCommand::None {
+                seek
+            } else {
+                command
+            }
+        })
+        .inner
+}
+
+/// A jump occupies time. A fall happens at an instant. Use different
+/// shapes so the two can be read without relying on colour.
+fn timeline(
+    ui: &mut Ui,
+    theme: &UiTheme,
+    track: Rect,
+    moments: &[crate::game::playback::Moment],
+    (start, duration, t): (f64, f64, f64),
+    s: f32,
+) -> UiCommand {
+    use crate::game::playback::Moment;
+    let response = ui
+        .interact(
+            track.expand2(vec2(8. * s, 0.)),
+            ui.scope_id().with("time"),
+            egui::Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = ui.painter();
+    let y = track.center().y;
+    let x = |dt: f64| track.left() + track.width() * (dt / duration).clamp(0., 1.) as f32;
+    let at = |px: f32| duration * f64::from(((px - track.left()) / track.width()).clamp(0., 1.));
+    let now = pos2(x(t), y);
+    p.line_segment(
+        [track.left_center(), track.right_center()],
+        Stroke::new(3. * s, theme.outline()),
+    );
+    p.line_segment(
+        [track.left_center(), now],
+        Stroke::new(3. * s, theme.accent()),
+    );
+    let hover = response
+        .interact_pointer_pos()
+        .or_else(|| response.hover_pos());
+    let mut label = None;
+    for moment in moments {
+        let (left, right, name) = match *moment {
+            Moment::Jump { takeoff, landing } => {
+                let a = x(takeoff - start);
+                let b = x(landing - start);
+                let top = y - 8. * s;
+                p.add(Shape::line(
+                    vec![
+                        pos2(a, top + 3. * s),
+                        pos2(a, top),
+                        pos2(b, top),
+                        pos2(b, top + 3. * s),
+                    ],
+                    Stroke::new(1.8 * s, theme.accent()),
+                ));
+                (a, b, "Jump")
+            }
+            Moment::Fall(time) => {
+                let a = x(time - start);
+                let top = pos2(a, y - 5. * s);
+                p.add(Shape::convex_polygon(
+                    vec![top, top + vec2(-5., -7.) * s, top + vec2(5., -7.) * s],
+                    theme.accent_alert(),
+                    Stroke::NONE,
+                ));
+                (a, a, "Fall")
+            }
+        };
+        if hover.is_some_and(|h| (left - 6. * s..=right + 6. * s).contains(&h.x)) {
+            label = Some(name);
+        }
     }
+    p.circle_filled(now, 5. * s, theme.text_primary());
+    if let Some(h) = hover {
+        let preview = match label {
+            Some(name) => format!("{name}   {:.1} s", at(h.x)),
+            None => format!("{:.1} s", at(h.x)),
+        };
+        let text = p.layout_no_wrap(preview, FontId::proportional(14. * s), theme.text_primary());
+        let r = Rect::from_center_size(
+            pos2(h.x.clamp(track.left(), track.right()), y - 40. * s),
+            text.size(),
+        );
+        p.rect_filled(r.expand2(vec2(10., 5.) * s), 5., theme.panel_solid());
+        p.galley(r.min, text, theme.text_primary());
+    }
+    response
+        .interact_pointer_pos()
+        .map_or(UiCommand::None, |pt| {
+            UiCommand::ReplayScrub(start + at(pt.x))
+        })
 }
 
 fn shot_kind_name(kind: ShotKind) -> &'static str {

@@ -50,6 +50,8 @@ The table shows Classic controls with Xbox names. Under **Settings → Controls*
 
 Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
 
+In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.
+
 In Settings, Q / E or the bumpers switch sections. Use up and down to choose a row and left and right to adjust it. In Camera, Display or Graphics, Y opens a one-row preview. The title skier keeps moving there. A paused run stays frozen. Changes take effect as you edit. Esc or B returns to the same setting. X resets just the current section after confirmation.
 
 **Display → Render scale** shows the dimensions of the scene and interface. Auto adjusts scene width and height between 50% and 100% to keep up with the frame rate. One step left from Auto selects native size. Menu and HUD text stay at full resolution. **Graphics** sets the base quality and individual effects. Low keeps the player's distant shadow and soft shading preferences for when they raise quality again.
@@ -126,6 +128,8 @@ firn-app --scenario shell --size 2560x1440 --scale 2 --out DIR/hidpi
 ```
 
 The main sequence covers the trip from title to snow, playback and settings. `--overview` shows other drops, weather, skis and light. `--menus` fills in the guide, wardrobe, dialogs, expedition and contextual overlays. Some states, including the companion and later expedition outcomes, are staged for visual review. `--large` selects the player's large interface size. `--scale` sets pixels per logical point independently of that setting. Inspect the PNGs at playing size and at native resolution.
+
+Compare `10c-playing` and `10d-scrub` in `--menus` for idle playback and the first seek. Check `10e-fall` in the main sequence and `10f-jump` in `--hints` for timeline markers from recorded simulation events.
 
 `--settings` compares six cameras at the same two moments on Blue Amphitheatre, then pauses to inspect every settings section, previews and pairs of render options. It supplies sample 144 Hz and 60 Hz display reports, an 81.2% Auto step, a sample frame rate and a known amount of snow on the lens. The render scale comparison uses real 75% and 100% scene targets. Compare sharpening at each scale in the `18-upscale` and `18-sharpness` pairs. The flare comparison faces the sun. These captures check layout and visible effects. They do not measure performance or display timing.
 

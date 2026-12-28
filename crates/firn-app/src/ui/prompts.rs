@@ -250,26 +250,14 @@ pub fn action_bar(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
-    let painter = bar_painter(ctx);
-    let widths: Vec<_> = items
-        .iter()
-        .map(|&(key, label, _)| {
-            let text = painter.layout_no_wrap(
-                label.to_owned(),
-                FontId::proportional(16. * scale),
-                theme.text_primary(),
-            );
-            key.width(device, style, scale) + text.size().x + 40. * scale
-        })
-        .collect();
-    let desired = widths.iter().sum::<f32>() + 12. * scale;
-    let ratio = ((screen.width() - 32. * scale) / desired).min(1.);
-    let s = scale * ratio;
+    let actions = ActionRow::new(ctx, theme, device, style, items, scale);
     let area = Rect::from_center_size(
         pos2(screen.center().x, screen.bottom() - 42. * scale),
-        vec2(desired * ratio, 52. * scale),
+        vec2(
+            actions.desired.min(screen.width() - 32. * scale),
+            52. * scale,
+        ),
     );
-    let mut command = UiCommand::None;
     egui::Area::new(egui::Id::unique("scene_actions"))
         .order(egui::Order::Foreground)
         .fade_in(false)
@@ -278,41 +266,99 @@ pub fn action_bar(
         .show(ctx, |ui| {
             ui.set_min_size(area.size());
             ui.painter().rect_filled(area, 8., theme.bar_bg());
-            let mut x = area.left() + 6. * s;
-            for ((glyph, label, action), width) in items.iter().zip(widths) {
-                let row =
-                    Rect::from_min_size(pos2(x, area.top()), vec2(width * ratio, area.height()));
-                let clickable = *action != UiCommand::None;
-                if clickable {
-                    let hit = ui
-                        .interact(row, ui.scope_id().with(label), egui::Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if hit.hovered() {
-                        ui.painter().rect_filled(
-                            row.shrink2(vec2(0., 5.) * scale),
-                            5.,
-                            theme.panel_hi(),
-                        );
-                    }
-                    if hit.clicked() {
-                        command = action.clone();
-                    }
-                }
-                let at = row.left_center() + vec2(16. * s, 0.);
-                let badge = paint_badge(ui.painter(), theme, at, *glyph, device, style, s);
-                ui.painter().text(
-                    at + vec2(badge + 8. * s, 0.),
-                    Align2::LEFT_CENTER,
-                    label,
-                    FontId::proportional(16. * s),
-                    if clickable {
-                        theme.text_primary()
-                    } else {
-                        theme.text_muted()
-                    },
+            actions.draw(ui, area)
+        })
+        .inner
+}
+
+/// A row may also share a panel with a timeline. Measuring the same glyphs
+/// and text that will be painted keeps pointer targets on their labels.
+pub(super) struct ActionRow<'a> {
+    theme: &'a UiTheme,
+    device: InputDevice,
+    style: PadStyle,
+    items: &'a [(PromptGlyph, &'a str, UiCommand)],
+    scale: f32,
+    widths: Vec<f32>,
+    desired: f32,
+}
+
+impl<'a> ActionRow<'a> {
+    pub(super) fn new(
+        ctx: &egui::Context,
+        theme: &'a UiTheme,
+        device: InputDevice,
+        style: PadStyle,
+        items: &'a [(PromptGlyph, &'a str, UiCommand)],
+        scale: f32,
+    ) -> Self {
+        let painter = bar_painter(ctx);
+        let widths: Vec<_> = items
+            .iter()
+            .map(|&(key, label, _)| {
+                let text = painter.layout_no_wrap(
+                    label.to_owned(),
+                    FontId::proportional(16. * scale),
+                    theme.text_primary(),
                 );
-                x = row.right();
+                key.width(device, style, scale) + text.size().x + 40. * scale
+            })
+            .collect();
+        let desired = widths.iter().sum::<f32>() + 12. * scale;
+        Self {
+            theme,
+            device,
+            style,
+            items,
+            scale,
+            widths,
+            desired,
+        }
+    }
+
+    pub(super) fn draw(self, ui: &mut egui::Ui, area: Rect) -> UiCommand {
+        let theme = self.theme;
+        let ratio = (area.width() / self.desired).clamp(0., 1.);
+        let s = self.scale * ratio;
+        let gap = (area.width() - self.desired).max(0.) / self.items.len().max(1) as f32;
+        let mut command = UiCommand::None;
+        let mut x = area.left() + 6. * s;
+        for ((glyph, label, action), width) in self.items.iter().zip(self.widths) {
+            let row = Rect::from_min_size(
+                pos2(x, area.top()),
+                vec2(width * ratio + gap, area.height()),
+            );
+            let clickable = *action != UiCommand::None;
+            if clickable {
+                let hit = ui
+                    .interact(row, ui.scope_id().with(label), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if hit.hovered() {
+                    ui.painter().rect_filled(
+                        row.shrink2(vec2(0., 5.) * self.scale),
+                        5.,
+                        theme.panel_hi(),
+                    );
+                }
+                if hit.clicked() {
+                    command = action.clone();
+                }
             }
-        });
-    command
+            let at = row.left_center() + vec2(16. * s + gap * 0.5, 0.);
+            let badge = paint_badge(ui.painter(), theme, at, *glyph, self.device, self.style, s);
+            ui.painter().text(
+                at + vec2(badge + 8. * s, 0.),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(16. * s),
+                if clickable {
+                    theme.text_primary()
+                } else {
+                    theme.text_muted()
+                },
+            );
+            x = row.right();
+        }
+        command
+    }
 }
