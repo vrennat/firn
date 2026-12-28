@@ -1,36 +1,49 @@
-//! Local shade falls away into the snow on both axes. The underlying image
-//! stays untouched between the instruments, including just behind the skis.
+//! Keep the snow visible right up to the lettering, even on bright runs.
 use super::*;
 use crate::game::hints::ease;
 
-pub(super) fn shade(p: &egui::Painter, bottom: Pos2, extent: egui::Vec2, scale: f32) {
-    let mut mesh = egui::Mesh::default();
-    let x = extent.x.abs();
-    let y = extent.y;
-    let width = x + 137. * scale;
-    let height = y + 87. * scale;
-    const N: u32 = 12;
-    for j in 0..=N {
-        let v = height * j as f32 / N as f32;
-        for i in 0..=N {
-            let u = width * i as f32 / N as f32;
-            // A soft elliptical falloff instead of a dark rectangle with a
-            // moving edge. The centre sits a little inside the glass.
-            let a = (u - 0.44 * x).max(0.) / (width - 0.44 * x);
-            let b = (v - 0.38 * y).max(0.) / (height - 0.38 * y);
-            let r = (a * a + b * b).sqrt();
-            let opacity = 1. - ease((r - 0.40) / 0.60);
-            let c = Color32::from_rgba_unmultiplied(15, 32, 42, (235. * opacity) as u8);
-            let at = bottom + vec2(extent.x.signum() * u, -v);
-            mesh.colored_vertex(at, c);
-            if i > 0 && j > 0 {
-                let n = j * (N + 1) + i;
-                mesh.add_triangle(n - N - 2, n - N - 1, n - 1);
-                mesh.add_triangle(n - 1, n - N - 1, n);
+/// Put the shadow behind just this group of labels and button glyphs.
+/// Reuse the laid-out text, including each cue's current opacity. A single
+/// pass behind the group keeps neighbouring strokes off the key faces.
+pub(super) fn on_snow<T>(p: &egui::Painter, scale: f32, draw: impl FnOnce() -> T) -> T {
+    let behind = p.add(Shape::Noop);
+    let result = draw();
+    let px = (0.85 * scale).max(1. / p.pixels_per_point());
+    p.ctx().graphics_mut(|g| {
+        let layer = g.entry(p.layer_id());
+        let mut shadows = Vec::new();
+        for item in layer.all_entries().skip(behind.0 + 1) {
+            match &item.shape {
+                Shape::Text(text) => {
+                    let opacity = f32::from(text.fallback_color.a()) / 255.;
+                    for (x, y, alpha) in [
+                        (-1., 0., 158),
+                        (1., 0., 158),
+                        (0., -1., 122),
+                        (0., 1.3, 224),
+                    ] {
+                        let ink = Color32::from_rgba_unmultiplied(9, 22, 33, alpha);
+                        shadows.push(Shape::galley_with_override_text_color(
+                            text.pos + vec2(x, y) * px,
+                            text.galley.clone(),
+                            ink.gamma_multiply(opacity),
+                        ));
+                    }
+                }
+                Shape::LineSegment { .. } | Shape::Path(_) | Shape::Circle(_) | Shape::Rect(_) => {
+                    let mut glyph = item.shape.clone();
+                    egui::epaint::shape_transform::adjust_colors(&mut glyph, |ink| {
+                        *ink = Color32::from_black_alpha(ink.a()).gamma_multiply(0.68);
+                    });
+                    glyph.translate(vec2(0., px));
+                    shadows.push(glyph);
+                }
+                _ => {}
             }
         }
-    }
-    p.add(Shape::mesh(mesh));
+        layer.set(behind, p.clip_rect(), Shape::Vec(shadows));
+    });
+    result
 }
 
 pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scale: f32) {
@@ -51,16 +64,7 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
     let font = |size| FontId::proportional(size * scale);
     let (speed, unit) = game.settings.units.speed(snap.velocity.length());
     let row = if weather { 59. } else { 40. };
-    // Reserve a stable alignment for three-digit speeds, a stance and the
-    // weather. No speedometer movement when a hint or warning comes and goes.
-    let wide = if weather || uphill.is_some() {
-        1.
-    } else {
-        switch
-    };
     let stacked = uphill.is_some() && switch > 0.;
-    let height = row + 22. + if stacked { 30. } else { 0. };
-    shade(p, origin, vec2(137. + wide * 94., height) * scale, scale);
     let value = p.text(
         at(27., row),
         Align2::LEFT_CENTER,
@@ -73,7 +77,7 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
         Align2::LEFT_CENTER,
         unit,
         font(15.),
-        theme.text_muted(),
+        theme.text_primary(),
     );
     if switch > 0. {
         let mut stance = p.clone();

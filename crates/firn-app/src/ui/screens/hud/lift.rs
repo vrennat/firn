@@ -35,12 +35,11 @@ pub(super) fn draw(
         .show(ctx, |ui| {
             ui.set_min_size(area.size());
             ui.set_opacity(ease(game.hints.opacity));
-            corner::shade(ui.painter(), end, vec2(-w, 53. * s), s);
             // A quick pass can leave the apron before the cue fades.
             if !available {
                 ui.disable();
             }
-            actions.draw(ui, area)
+            corner::on_snow(&ui.painter().clone(), s, || actions.draw(ui, area))
         })
         .inner
 }
