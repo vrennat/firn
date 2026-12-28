@@ -3,6 +3,8 @@
 
 mod feet;
 mod photo;
+#[cfg(target_os = "windows")]
+mod touchpad;
 pub(crate) use photo::PhotoInput;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod feet_tests;
@@ -138,10 +140,16 @@ impl NavRepeat {
 /// specify touchpad:b13. WGI encodes raw buttons as their zero-based index.
 /// Standard Xbox mappings and Sony's Access controller have other layouts.
 #[cfg(any(target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+fn sony_click(vendor: Option<u16>, product: Option<u16>) -> Option<usize> {
+    match (vendor?, product?) {
+        (0x054c, 0x05c4 | 0x09cc | 0x0ba0 | 0x0ce6 | 0x0df2) => Some(13),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "windows", all(test, not(target_arch = "wasm32"))))]
 fn windows_touchpad(vendor: Option<u16>, product: Option<u16>, code: u32) -> bool {
-    vendor == Some(0x054c)
-        && matches!(product, Some(0x05c4 | 0x09cc | 0x0ba0 | 0x0ce6 | 0x0df2))
-        && code == 13
+    sony_click(vendor, product) == Some(code as usize)
 }
 
 /// Snapshot of gamepad channels after polling `gilrs` or Web Gamepad API.
@@ -280,6 +288,8 @@ pub struct Controls {
     wait_for_release: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pad: Option<gilrs::Gilrs>,
+    #[cfg(target_os = "windows")]
+    touchpads: touchpad::Pads,
     #[cfg(target_os = "macos")]
     mac: Option<macos::MacPads>,
     #[cfg(target_arch = "wasm32")]
@@ -319,6 +329,8 @@ impl Controls {
             wait_for_release: false,
             #[cfg(not(target_arch = "wasm32"))]
             pad,
+            #[cfg(target_os = "windows")]
+            touchpads: touchpad::Pads::default(),
             #[cfg(target_os = "macos")]
             mac: macos::MacPads::new(),
             #[cfg(target_arch = "wasm32")]
@@ -492,6 +504,10 @@ impl Controls {
         };
         let mut taps = Vec::new();
         while let Some(ev) = pad.next_event() {
+            #[cfg(target_os = "windows")]
+            if matches!(ev.event, EventType::Connected | EventType::Disconnected) {
+                self.touchpads.reset();
+            }
             match ev.event {
                 EventType::ButtonPressed(button, code) => taps.push((ev.id, button, code)),
                 EventType::Disconnected => {
@@ -532,8 +548,8 @@ impl Controls {
                 dpad_down: bp(DPadDown),
                 dpad_left: bp(DPadLeft),
                 dpad_right: bp(DPadRight),
-                // gilrs 0.11 exposes the WGI button code even though it has no
-                // named Touchpad button. Keep the code separate from Create.
+                // Preserve short taps from gilrs as well as raw Sony clicks
+                // that the standard Windows gamepad layout omits.
                 #[cfg(target_os = "windows")]
                 touchpad: {
                     let is_click = |code: gilrs::ev::Code| {
@@ -545,6 +561,7 @@ impl Controls {
                         || taps
                             .iter()
                             .any(|&(key, _, code)| key == id && is_click(code))
+                        || self.touchpads.click(p.vendor_id(), p.product_id())
                 },
                 #[cfg(not(target_os = "windows"))]
                 touchpad: false,
@@ -922,6 +939,8 @@ mod tests {
             parked: None,
             wait_for_release: false,
             pad: None,
+            #[cfg(target_os = "windows")]
+            touchpads: touchpad::Pads::default(),
             #[cfg(target_os = "macos")]
             mac: None,
             active_pad: None,
@@ -999,6 +1018,31 @@ mod tests {
                     assert!(!a.mountain_map);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_raw_touchpad_click_opens_the_map_when_standard_buttons_stay_up() {
+        let mut c = test_controls(HashSet::new());
+        for (code, opens) in [
+            (14, false),
+            (13, true),
+            (13, false),
+            (12, false),
+            (13, true),
+        ] {
+            let mut raw = [false; 15];
+            raw[code] = true;
+            let index = sony_click(Some(0x054c), Some(0x0ce6)).unwrap();
+            let snap = PadSnapshot {
+                touchpad: raw[index],
+                ..Default::default()
+            };
+            let selected = c.select_pad(&[(1, snap)]);
+            let nav = c
+                .frame_with_pad(selected, 1. / 240., InputOptions::default())
+                .2;
+            assert_eq!(nav.mountain_map, opens);
         }
     }
 
