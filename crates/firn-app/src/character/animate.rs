@@ -1987,20 +1987,25 @@ impl Animator {
             let turn = self.heels[side_idx].turn(ski_tf, boot, ski.attached, snapshot.rise, dt);
             world[heel.idx()] = ski_tf.compose(RigidTransform::new(pivot, turn));
 
-            // Only the residual bend needs interpolating. The unloaded
-            // profile is already in the mesh. Crash skis are rigid.
+            // A falling ski still carries its bend and twist as it unloads.
+            // Older falls supplied either no profile or a generic length.
             let mut bend = ski.nodes;
+            let profile = !others
+                && (bend[0].s - shape.tail()).abs() < 0.001
+                && (bend[bend.len() - 1].s - shape.tip()).abs() < 0.001;
             for node in &mut bend {
-                if others || snapshot.mode == SkierMode::Crashed || !ski.attached {
-                    (node.height, node.twist) = (0., 0.);
-                } else {
+                if profile {
+                    // The unloaded shape is already in the mesh.
                     node.height -= shape.base(node.s);
+                } else {
+                    (node.height, node.twist) = (0., 0.);
                 }
             }
+            let unloading = profile && snapshot.mode == SkierMode::Crashed;
             for (seg, flex) in self.bends[side_idx].iter_mut().enumerate() {
                 let bone = Bone::ski_bone(side_idx, seg);
                 let s = self.skeleton.bind[bone.idx()].p.z;
-                let local_tf = flex.section(&bend, s, dt);
+                let local_tf = flex.section(&bend, s, dt, unloading);
                 world[bone.idx()] = ski_tf.compose(local_tf);
             }
         }

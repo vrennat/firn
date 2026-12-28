@@ -267,6 +267,60 @@ fn a_loaded_tip_unwinds_when_the_binding_lets_go() {
 }
 
 #[test]
+fn a_falling_ski_follows_the_unloading_profile_on_and_off_the_boot() {
+    use firn_sim::math::smoothstep;
+    let shape = SkiShape::preset(SkiPreset::AllMountain);
+    for hz in [30, 60, 120, 240] {
+        let view = AnimView {
+            dt: 1. / f64::from(hz),
+            ..flat()
+        };
+        let mut s = on_snow(0.);
+        let mut anim = Animator::new(&CharacterTuning::default());
+        for frame in 0..=hz / 5 {
+            s.tick += 1;
+            s.time = f64::from(frame) * view.dt;
+            if frame > 0 {
+                s.mode = SkierMode::Crashed;
+                s.skis[1].attached = false;
+            }
+            // The first fall sample still carries the full bend. Measure
+            // the tip and tail relative to the binding as the beam unloads.
+            let load = 1. - smoothstep(0., 0.085, s.time - view.dt);
+            for ski in &mut s.skis {
+                let ds = shape.length / (ski.nodes.len() - 1) as f64;
+                for (i, n) in ski.nodes.iter_mut().enumerate() {
+                    n.s = shape.tail() + i as f64 * ds;
+                    let bend = load * smoothstep(0.15, 0.6, n.s.abs());
+                    n.height = shape.base(n.s) + 0.04 * bend;
+                    n.twist = 0.10 * bend;
+                }
+            }
+            let pose = anim.update(&s, &view);
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let q = |b| sk.world_bone_rotation(b, &pose.bones);
+            for side in 0..2 {
+                let mid = Bone::ski_bone(side, 3);
+                for end in [0, 6] {
+                    let tip = Bone::ski_bone(side, end);
+                    let height = (q(mid).conjugate() * (at(tip) - at(mid))).y;
+                    let twist = (q(mid).conjugate() * q(tip)).to_scaled_axis().z;
+                    assert!(
+                        (height - 0.04 * load).abs() < 0.004,
+                        "{hz} Hz frame {frame} {tip:?} height {height}"
+                    );
+                    assert!(
+                        (twist - 0.10 * load).abs() < 0.01,
+                        "{hz} Hz frame {frame} {tip:?} twist {twist}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_change_of_effort_modulates_the_next_breath() {
     let mut s = on_snow(0.);
     let mut easy = Animator::new(&CharacterTuning::default());

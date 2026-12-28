@@ -75,10 +75,19 @@ pub fn sample(nodes: &[SkiNode; SKI_NODES], q: f64) -> (f64, f64) {
 /// One section in the frame of the boot. Only the flex carries momentum,
 /// never the binding or the trajectory of a released ski.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Flex(Option<DampedSpring3>);
+pub(super) struct Flex {
+    spring: Option<DampedSpring3>,
+    unloading: Option<DVec3>,
+}
 
 impl Flex {
-    pub fn section(&mut self, nodes: &[SkiNode; SKI_NODES], s: f64, dt: f64) -> RigidTransform {
+    pub fn section(
+        &mut self,
+        nodes: &[SkiNode; SKI_NODES],
+        s: f64,
+        dt: f64,
+        unloading: bool,
+    ) -> RigidTransform {
         if s == 0. {
             return RigidTransform::IDENTITY;
         }
@@ -87,7 +96,15 @@ impl Flex {
         let hi = (s + 0.04).min(nodes[SKI_NODES - 1].s);
         let slope = (sample(nodes, hi).0 - sample(nodes, lo).0) / (hi - lo).max(1e-4);
         let target = DVec3::new(h, -slope.atan(), tw);
-        let spring = self.0.get_or_insert_with(|| DampedSpring3::new(target));
+        let spring = self
+            .spring
+            .get_or_insert_with(|| DampedSpring3::new(target));
+        // The fall already eases the beam back to rest. Carry the change
+        // directly so the spring only settles the offset at handoff.
+        if unloading && let Some(last) = self.unloading {
+            spring.pos += target - last;
+        }
+        self.unloading = unloading.then_some(target);
         // A bump pushing up on the base needs a quicker response than
         // chatter or the ski unwinding as the binding releases.
         let push = smoothstep(0.02, 0.10, h - spring.pos.x);
