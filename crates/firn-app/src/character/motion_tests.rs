@@ -770,6 +770,68 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
 }
 
 #[test]
+fn a_bracing_hand_stays_clear_at_the_shoulder_stop() {
+    // The socket clipped the first turn short. In the second fall the
+    // moving arm carried the handle through the tree while slowing down.
+    for (lane, start, speed, offset, radius, dx, dz) in [
+        (
+            Lane::Groomed,
+            203.,
+            19.50673,
+            -0.16619,
+            0.35019,
+            2.7681,
+            2.3795,
+        ),
+        (
+            Lane::Crust,
+            89.,
+            17.2751,
+            -0.13616,
+            0.30447,
+            1.86537,
+            1.12308,
+        ),
+    ] {
+        for hz in [30, 60, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                SkiPreset::AllMountain,
+                start,
+                speed,
+                &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+            );
+            let r = measure_recovery(ride, &trees, hz);
+            assert!(
+                r.limbs > 0.08 && r.shaft > 0.014,
+                "{speed} m/s, {hz} Hz {r:?}"
+            );
+            assert!(r.wrist_speed < 12., "{speed} m/s, {hz} Hz {r:?}");
+        }
+    }
+}
+
+#[test]
+fn a_splayed_tip_comes_back_before_it_swings_past_the_bark() {
+    // Both boots stayed in. The long shovel changed sides of the trunk
+    // between frames and the correction jerked the whole skier forward.
+    for hz in [30, 60, 120] {
+        let (ride, trees) = trees_on_slope(
+            Lane::Crust,
+            SkiPreset::Powder,
+            203.,
+            3.2877,
+            &[(0.11677, 0., 0.21727), (0.11677 - 0.08313, 1.83325, 0.31)],
+        );
+        let r = measure_recovery(ride, &trees, hz);
+        assert!(r.ski > 0.06 && r.body > 0., "{hz} Hz {r:?}");
+        if hz == 60 {
+            assert!(r.hip_accel < 300., "{hz} Hz {r:?}");
+        }
+    }
+}
+
+#[test]
 fn the_hands_finish_their_swing_when_the_last_tree_falls_behind() {
     // The skier slides out of reach mid-swing, sometimes while still
     // getting up. Dropping the arm correction moved a wrist 78 cm in 1/60 s.

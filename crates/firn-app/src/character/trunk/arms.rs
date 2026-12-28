@@ -5,8 +5,9 @@ use glam::{DQuat, DVec3};
 use super::{Trunk, snow::Snow};
 use crate::character::{
     clear::{self, Thick},
+    joints::socket,
     plant,
-    skeleton::Skeleton,
+    skeleton::{RigidTransform, Skeleton},
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -38,17 +39,18 @@ impl Trunk {
     pub fn sleeve(
         &mut self,
         side: usize,
-        shoulder: DVec3,
+        joint: RigidTransform,
         upper: DQuat,
         hinge: DQuat,
         skeleton: &Skeleton,
         dt: f64,
-    ) -> Option<DQuat> {
+    ) -> DQuat {
         if self.tree.is_none() && !self.guiding {
-            return None;
+            return upper;
         }
         // The skier can slide out of reach mid-swing. Let the arm
         // finish the turn even after the last tree leaves the query.
+        let shoulder = joint.p;
         let trees = self.nearby();
         let elbow = upper * DVec3::NEG_Y * skeleton.upper_arm_len;
         let wrist = elbow + upper * hinge * DVec3::NEG_Y * skeleton.forearm_len;
@@ -112,8 +114,31 @@ impl Trunk {
             let excess = back - back.clamp_length_max(10. * dt);
             arm.shoulder = (DQuat::from_scaled_axis(excess) * arm.shoulder).normalize();
         }
+        let limit = |q| joint.q * socket(joint.q.conjugate() * q, false, skeleton.limits);
+        let mut actual = limit(arm.shoulder * upper);
+        if self.guiding {
+            // The shoulder stop and the wrist speed limit can undo part of
+            // the turn. Check the fitted elbow and glove, then remember the
+            // pose that made it to the screen for the next frame's swing.
+            for tree in trees.into_iter().flatten() {
+                let root = (shoulder - tree.position).with_y(0.);
+                for (target, radius) in [(elbow, 0.14), (wrist, 0.21)] {
+                    let link = actual * upper.conjugate() * target;
+                    let delta = root + link.with_y(0.);
+                    let need = tree.radius + radius - delta.length();
+                    if need > 0. {
+                        let out = delta.normalize_or(root.normalize_or_zero());
+                        let mut shift = DQuat::IDENTITY;
+                        outside(&mut shift, link, out, link.dot(out) + need, 1.);
+                        let change = shift.to_scaled_axis().clamp_length_max(9. * dt);
+                        actual = limit(DQuat::from_scaled_axis(change) * actual);
+                    }
+                }
+            }
+        }
+        arm.shoulder = actual * upper.conjugate();
         arm.held = Some((arm.shoulder * wrist).normalize_or(DVec3::NEG_Y));
-        (arm.shoulder != DQuat::IDENTITY).then_some(arm.shoulder)
+        actual
     }
 
     pub fn pole(

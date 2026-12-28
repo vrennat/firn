@@ -115,6 +115,32 @@ impl Fit {
         }
     }
 
+    /// When the skis point apart, one tip can need to sweep from one
+    /// side of a tree to the other. Start drawing it back while the
+    /// skier is still low, before the closest side of the bark changes.
+    fn withdraw(
+        &mut self,
+        i: usize,
+        feet: [RigidTransform; 2],
+        shape: &SkiShape,
+        tree: Obstacle,
+        weight: f64,
+    ) {
+        let at = (feet[i].p - tree.position).with_y(0.) + self.shift;
+        let foot = self.foot(feet[i], i);
+        let way = foot.q * DVec3::Z;
+        let other = feet[1 - i].q * DVec3::Z;
+        let split = 1. - smoothstep(-0.4, 0.4, way.dot(other));
+        if split == 0. || at.dot(way) >= 0. {
+            return;
+        }
+        let near = super::closest(shape, at - foot.q * ANKLE, way);
+        let end = smoothstep(0.48, 0.68, (near - at).length());
+        let close = 1. - smoothstep(0.38, 0.82, near.length() - tree.radius);
+        let room = (tree.radius + shape.tip() + 0.10 - at.length()).max(0.);
+        self.shift += at.normalize_or_zero() * (room * split * end * close * weight);
+    }
+
     fn pivot(&mut self, side: usize, correction: f64) {
         self.turn[side] =
             (self.turn[side] + correction.clamp(-0.18, 0.18)).clamp(-MAX_TURN, MAX_TURN);
@@ -220,6 +246,9 @@ impl Trunk {
             for tree in trees.into_iter().flatten() {
                 for i in 0..2 {
                     if bound[i] {
+                        if bound[1 - i] && s.rise > 0. {
+                            fit.withdraw(i, feet, shape, tree, smoothstep(0., 0.12, s.rise));
+                        }
                         fit.deflect(i, feet[i], shape, tree, speed(i));
                     }
                 }

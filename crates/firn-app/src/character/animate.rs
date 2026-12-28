@@ -1646,14 +1646,14 @@ impl Animator {
             let elbow = (arm_sol.bend_angle + fall * (folded - arm_sol.bend_angle))
                 .clamp(lim.elbow_flex.0, lim.elbow_flex.1);
             let hinge = DQuat::from_rotation_x(-elbow);
-            let upper = if let Some(turn) =
-                self.trunk
-                    .sleeve(side_idx, shoulder_p, upper, hinge, &self.skeleton, dt)
-            {
-                clav_tf.q * socket(clav_tf.q.conjugate() * turn * upper, false, lim)
-            } else {
-                upper
-            };
+            let upper = self.trunk.sleeve(
+                side_idx,
+                RigidTransform::new(shoulder_p, clav_tf.q),
+                upper,
+                hinge,
+                &self.skeleton,
+                dt,
+            );
             let lower = upper * hinge;
             let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
             let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
