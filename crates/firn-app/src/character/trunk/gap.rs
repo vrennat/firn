@@ -12,6 +12,16 @@ pub(super) struct Gap {
     weight: f64,
 }
 
+impl Gap {
+    /// The feet already point along the gap. Reserve 10 cm on each
+    /// side for the stance and ski edge, then allow only as much extra
+    /// yaw as the tip can sweep. Keep a little play in a dead end.
+    pub(super) fn cuff_limit(self, tip: f64, free: f64) -> f64 {
+        let reach = ((self.half - 0.10) / tip).clamp(0.14, free.sin());
+        free - (free - reach.asin()) * self.weight
+    }
+}
+
 impl Trunk {
     /// Share the turn between the ski tips and the skier. Only centre
     /// the hips when their path actually takes them between both trunks.
@@ -139,9 +149,10 @@ impl Trunk {
             let narrow = 1. - smoothstep(0.57, if one { 0.93 } else { 0.81 }, gap.half);
             // With both boots fastened the upper body can lie across
             // the entire opening. Start turning a shoulder's width
-            // before the helmet reaches the far trunk.
+            // before the helmet reaches the far trunk. Let the shoulders
+            // straighten again where there is space to pass facing forward.
             let broad = if s.skis.iter().all(|ski| ski.attached) {
-                smoothstep(-0.12, 0., width - gap.half)
+                smoothstep(-0.12, 0., width - gap.half) * smoothstep(0., 0.25, narrow)
             } else {
                 0.
             };

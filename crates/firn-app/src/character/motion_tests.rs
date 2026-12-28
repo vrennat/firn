@@ -818,6 +818,66 @@ fn a_sideways_slide_turns_the_helmet_clear_of_the_second_tree() {
 }
 
 #[test]
+fn the_skis_and_shoulders_take_only_the_turn_the_gap_needs() {
+    use super::{Look, people};
+
+    // Both skis stay on. In the narrow gap a second turn at the cuff
+    // swung the tip around the wrong side of the trunk. In the wider
+    // gaps too much shoulder rotation sent the helmet into the bark.
+    let look = Look::default();
+    let mut closet = people::Closet::default();
+    for (lane, ski, start, speed, offset, radius, dx, dz) in [
+        (
+            Lane::Groomed,
+            SkiPreset::Carver,
+            166.,
+            8.09848,
+            0.08145,
+            0.32685,
+            -1.48613,
+            -0.70916,
+        ),
+        (
+            Lane::Ice,
+            SkiPreset::AllMountain,
+            181.,
+            5.06807,
+            -0.20008,
+            0.24292,
+            1.66268,
+            1.30342,
+        ),
+        (
+            Lane::Ice,
+            SkiPreset::AllMountain,
+            76.,
+            6.25112,
+            -0.09073,
+            0.17824,
+            1.68932,
+            1.03586,
+        ),
+    ] {
+        let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
+        for hz in [60, 30, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                ski,
+                start,
+                speed,
+                &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+            );
+            let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+            assert!(!released);
+            assert!(
+                bark >= 0.,
+                "{ski:?} at {speed} m/s, {hz} Hz, trunk gap {bark} m"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
     use super::{Look, people};
 
