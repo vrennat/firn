@@ -187,7 +187,12 @@ fn open(lines: &Lines, p: DVec2) -> f64 {
 /// they are felt as a gentle swell.
 fn drift(mountain: &Mountain, lines: &Lines, land: &mut Snowscape) {
     let (height, seed) = (mountain.scenery.drifts, mountain.seed);
-    let starts: Vec<_> = mountain.drops.iter().map(|d| DVec2::from(d.at)).collect();
+    let starts: Vec<_> = mountain
+        .drops
+        .iter()
+        .filter(|d| !d.itinerary)
+        .map(|d| DVec2::from(d.at))
+        .collect();
     let n = land.n;
     let bed = land.h.to_vec();
     let m = n.div_ceil(2);

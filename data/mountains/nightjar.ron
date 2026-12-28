@@ -39,6 +39,22 @@
             line: [(1483,314),(1539,447),(1593,562),(1559,627),(1490,727),(1417,825),(1419,931),(1441,1027),(1380,1157),(1240,1263),(1140,1347),(1096,1434),(1054,1552)],
             run: Some((width:15,bank:2.3,mouth:Some((29,3.1,180)),even:22,clear:Some(22),pitch:Some((9,38)))),
         ),
+        // Ski these alternatives on the original snow. The same lifts,
+        // banks and clearings serve both approaches.
+        (
+            name: "Chapel Cut",
+            itinerary: true,
+            note: "Follow Lamplighter, cut across to Bell Tower above the church and return through the alleys",
+            at: (887,188),
+            line: [(887,273),(846,352),(767,432),(706,495),(662,565),(634,677),(681,780),(770,876),(842,971),(891,1050),(944,1142),(992,1242),(975,1341),(922,1388),(872,1449),(843,1516),(843,1551)],
+        ),
+        (
+            name: "West Shoulder",
+            itinerary: true,
+            note: "Hold the outside shoulder past the pines, then sweep back across Quiet Fields",
+            at: (214,524),
+            line: [(210,624),(172,696),(167,751),(205,786),(277,850),(326,933),(391,1031),(451,1120),(518,1262),(650,1366),(719,1455),(740,1552)],
+        ),
     ],
     // Five links between bowls. Two more streets cross above the square.
     ways: [

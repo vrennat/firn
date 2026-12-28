@@ -166,7 +166,7 @@ impl Placement {
                 continue;
             }
             let near = |(a, b): (f64, f64)| hypot(x - a, z - b) < if tree { 45. } else { 90. };
-            if mountain.drops.iter().any(|d| near(d.at)) {
+            if mountain.drops.iter().any(|d| !d.itinerary && near(d.at)) {
                 continue;
             }
             if world.props.taken(x, z) {

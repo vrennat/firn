@@ -408,7 +408,7 @@ fn arrive(g: &mut GameSession, run: usize) {
 }
 
 #[test]
-fn lift_stations_are_reachable_from_all_four_finishes() {
+fn lift_stations_are_reachable_from_all_nightjar_finishes() {
     let mut g = nightjar();
     assert!(g.nearby_lift().is_none());
     press(&mut g, |a| a.mountain_map = true);
@@ -416,7 +416,7 @@ fn lift_stations_are_reachable_from_all_four_finishes() {
     press(&mut g, |a| a.lift = true);
     assert!(g.map.ascent.is_none(), "moving the map cannot board");
     press(&mut g, |a| a.back = true);
-    for run in [0, 1, 2, 3] {
+    for run in 0..g.ride.hill.world().unwrap().drop_points().len() {
         arrive(&mut g, run);
         g.settings.drop_index = run;
         assert_eq!(

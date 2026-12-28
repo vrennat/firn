@@ -833,7 +833,11 @@ impl Lines {
             (((c - r) / 4.).ceil().max(0.) as usize)..=(((c + r) / 4.) as usize).min(m - 1)
         };
         let ways = mountain.ways.iter().map(|w| metres(w.path[0], &w.path));
-        let drops = (0..mountain.drops.len()).map(|i| mountain.route(i));
+        // An itinerary is ink on the map. A new route between existing
+        // banks must not move a drift, a tree or the snow in an older run.
+        let drops = (0..mountain.drops.len())
+            .filter(|&i| !mountain.drops[i].itinerary)
+            .map(|i| mountain.route(i));
         let all: Vec<_> = drops
             .flat_map(|r| r.step_by(4))
             .chain(ways.flat_map(|w| w.step_by(4)))
@@ -1015,6 +1019,7 @@ impl Props {
         // The four-metre grid can miss the last three metres of a run.
         // Keep its actual end clear, including where the piste curves.
         let finishes: Vec<_> = (0..mountain.drops.len())
+            .filter(|&i| !mountain.drops[i].itinerary)
             .filter_map(|i| mountain.route(i).last())
             .chain(mountain.ways.iter().filter_map(|w| w.path.last().copied()))
             .map(DVec2::from)
@@ -1122,7 +1127,13 @@ impl Props {
         finishes: &[DVec2],
     ) {
         let size = world.size();
-        let starts: Vec<_> = world.mountain().drops.iter().map(|d| d.at).collect();
+        let starts: Vec<_> = world
+            .mountain()
+            .drops
+            .iter()
+            .filter(|d| !d.itinerary)
+            .map(|d| d.at)
+            .collect();
         let total: f64 = rule.what.iter().map(|w| w.1).sum();
         let pitch = (10000. / rule.per_hectare).sqrt();
         let (width, share) = rule.groups;

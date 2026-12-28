@@ -225,6 +225,9 @@ pub struct Descent {
     /// The line keeps to the `Piste` stamp between its corners.
     #[serde(default)]
     pub on_piste: bool,
+    /// Suggested line through existing terrain, with no new clearing or grading.
+    #[serde(default)]
+    pub(crate) itinerary: bool,
     #[serde(default)]
     pub(crate) entry: Option<Entry>,
     #[serde(default)]
@@ -245,6 +248,7 @@ impl Descent {
             facing: None,
             line: vec![end],
             on_piste: false,
+            itinerary: false,
             entry: None,
             run: None,
         }
@@ -428,6 +432,9 @@ impl Mountain {
             return fail("needs a drop".into());
         }
         for d in &self.drops {
+            if d.itinerary && (d.run.is_some() || d.on_piste || d.entry.is_some()) {
+                return fail(format!("itinerary \"{}\" cannot reshape the hill", d.name));
+            }
             let mut line = std::iter::once(&d.at).chain(&d.line);
             let ends = d.line.iter().zip(line.clone());
             let bad = |e: &Entry| {

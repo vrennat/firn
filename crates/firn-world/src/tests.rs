@@ -321,6 +321,25 @@ fn every_place_file_is_in_the_game() {
 mod scenery;
 
 #[test]
+fn adding_the_two_nightjar_itineraries_keeps_the_old_snow_and_obstacles() {
+    let place = mountain("nightjar").unwrap();
+    let mut original = (**place).clone();
+    original.drops.retain(|d| !d.itinerary);
+    assert_eq!(original.drops.len(), 4);
+    assert_eq!(place.drops.len(), 6);
+    let w = World::build(place).unwrap();
+    // Retain the same cache key on this in-memory copy. The bytes include
+    // ground heights, snow masks and horizon at every post.
+    let before = World::build(&std::sync::Arc::new(original)).unwrap();
+    assert!(w.to_bytes() == before.to_bytes());
+    assert!(w.props.things == before.props.things);
+    assert!(w.props.solids == before.props.solids);
+    assert!(w.miniature_file() == before.miniature_file());
+    assert_eq!(w.drop_points()[4].position, w.drop_points()[0].position);
+    assert_eq!(w.drop_points()[5].position, w.drop_points()[2].position);
+}
+
+#[test]
 fn nightjar_connections_keep_falling_through_the_junctions() {
     let w = World::build(mountain("nightjar").unwrap()).unwrap();
     let m = w.mountain();

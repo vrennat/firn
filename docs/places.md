@@ -196,9 +196,15 @@ Seven graded links let a skier change their mind while moving, including
 crossings to Quiet Fields (the darker glades west of town) and Back Alley
 (rails and a long way down the east side). Three gondolas leave the square.
 
+Two more lines on the map use that same snow. After Bell Tower, ride back
+up and take Chapel Cut. Start under the lamps and cross into the tracks you
+left above the church. For a longer stretch of shared snow, ski Quiet Fields
+and come back by West Shoulder. Stay wide past the pines before cutting back
+across the glades. In either order the first descent changes the second.
+
 The 1,792 m square uses a hand-shaped field of heights at 8 m intervals,
-reproducible with the `heights` example. The mountain builder grades each
-route and eases the banks at named junctions. Choose Night in the lighting
+reproducible with the `heights` example. The mountain builder grades the four
+main runs and eases the banks at named junctions. Choose Night in the lighting
 settings for the lamps. The runs are also skiable in daylight.
 
 ### 9. Plumb Line (mountain)

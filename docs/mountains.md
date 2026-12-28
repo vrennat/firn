@@ -47,7 +47,7 @@ above the sea. Unknown fields are errors.
 | `trees` | `full` forest below one height, `none` above the other, `density` (1 is usual), and `south: Some((from, to))` where it thins out to the south |
 | `ground` | `Ridge((..))`, `Stored((rain: 40, slides: 20))`, `Slope([(z, height), ..])` or `Lanes((..))`, see below |
 | `relief` | `Some((detail, ridge, rock))`, how strong the invented detail is. Fitted to real mountains if left out |
-| `drops` | Places to start: `name`, `note`, `at`, `line`, and optionally `facing` (bearing at the start, if not along the line), `on_piste`, `entry` and `run` |
+| `drops` | Places to start with `name`, `note`, `at` and `line`. Optional fields include `facing` (bearing at the start), `on_piste`, `entry`, `run` and `itinerary`. |
 | `ways` | Shaped ways without a start, as `(path, run)`: branches and shortcuts |
 | `jumps` | Jumps beside the lines. `line` counts the drops from 0 |
 | `bands` | Heights of layers of hard rock |
@@ -57,6 +57,11 @@ above the sea. Unknown fields are errors.
 | `laps` | `true` where lines are skied over and over: a restart goes to the top of the line one is on. Its last stretch is the way out, from where it goes back to the start one came from |
 | `courses` | Race courses: gates and a clock on one of the drops. See `docs/courses.md` |
 | `scenery` | Huts, crags, lifts, lone trees, birds, drifts. See `docs/scenery.md` |
+
+Use `itinerary: true` to mark another way down the same snow. The map draws
+the line and lifts can serve the start. It leaves the drifts, trees and other
+obstacles in place along the entire line, including at both ends. Check the
+start, finish and every turn. Leave out `entry`, `run` and `on_piste`.
 
 `line` lists the corners of the suggested way down after the start. Lines may run
 in any direction. `entry` lays a graded, banked floor from the start:
