@@ -48,6 +48,8 @@ The timed window opens with the tuning panel visible. Drop numbers follow the fi
 
 The table shows Classic controls with Xbox names. Under **Settings → Controls**, Twin Edges and Two Feet split steering between the sticks. Two Feet uses the triggers to load each ski. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Controls** from the title or pause menu to compare the keyboard and controller side by side.
 
+In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and Right change only that row. Clicking a tile selects it and focuses its row. Enter or the bottom face button starts the run.
+
 Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
 
 In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.

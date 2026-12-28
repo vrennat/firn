@@ -135,6 +135,7 @@ impl GameSession {
                     }
                 };
                 self.overview_tab = OverviewTab::DropPoint;
+                self.gear_row = GearRow::Skis;
                 self.scroll_to_focus = true;
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Overview);
@@ -325,11 +326,13 @@ impl GameSession {
                 if !self.settings.progress.ski(ski) {
                     return;
                 }
+                self.gear_row = GearRow::Skis;
                 self.settings.ski = ski;
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
             }
             UiCommand::SelectTimeOfDay(tod) => {
+                self.gear_row = GearRow::Light;
                 self.settings.time_of_day = tod;
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();

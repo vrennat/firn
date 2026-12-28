@@ -78,7 +78,25 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     click(&mut game, "Choose a run");
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Powder.name());
+    assert_eq!(game.gear_row, crate::game::GearRow::Skis);
     click(&mut game, "Night");
+    assert_eq!(game.gear_row, crate::game::GearRow::Light);
+    let move_across = |game: &mut GameSession, right| {
+        game.step_frame(
+            1. / 60.,
+            Default::default(),
+            glam::DVec2::ZERO,
+            MenuActions {
+                right,
+                left: !right,
+                ..Default::default()
+            },
+        );
+    };
+    move_across(&mut game, true);
+    assert_eq!(game.settings.time_of_day, TimeOfDay::Dawn);
+    assert_eq!(game.settings.ski, SkiPreset::Powder);
+    move_across(&mut game, false);
     click(&mut game, "Drop in");
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
@@ -89,6 +107,9 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     click(&mut game, "Choose a run");
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Carver.name());
+    move_across(&mut game, false);
+    assert_eq!(game.settings.ski, SkiPreset::Float);
+    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
     click(&mut game, "Low Sun");
     click(&mut game, "Pause");
     assert_eq!(game.screen, Screen::Pause);

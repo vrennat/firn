@@ -990,16 +990,22 @@ mod tests {
 
     #[test]
     fn keyboard_and_gamepad_choose_a_run_without_a_held_press_dropping_in() {
-        exercise_picker(false);
+        exercise_picker(crate::settings::TEST_HILL);
     }
 
     #[test]
     #[ignore = "loads Mount Firn and bakes custom weather for each device"]
     fn keyboard_and_gamepad_choose_a_line_on_mount_firn() {
-        exercise_picker(true);
+        exercise_picker("firn");
     }
 
-    fn exercise_picker(mountain: bool) {
+    #[test]
+    #[ignore = "loads Alderhorn and bakes custom weather for each device"]
+    fn keyboard_and_gamepad_choose_a_line_on_alderhorn() {
+        exercise_picker(firn_world::HOME);
+    }
+
+    fn exercise_picker(place: &str) {
         use crate::{
             game::{GameSession, Guide, OverviewTab, Screen, UiCommand, wardrobe::Tab},
             settings::UserSettings,
@@ -1007,9 +1013,7 @@ mod tests {
         for device in [InputDevice::Gamepad, InputDevice::KeyboardMouse] {
             let mut controls = test_controls(HashSet::new());
             let mut settings = UserSettings::default();
-            if !mountain {
-                settings.choose_place(crate::settings::TEST_HILL);
-            }
+            settings.choose_place(place);
             let mut game = GameSession::new_sync(settings, false).unwrap();
             let mut press = |game: &mut GameSession, key| {
                 let mut pad = PadSnapshot::default();
@@ -1057,7 +1061,7 @@ mod tests {
             let initial_run = game.settings.drop_index;
             press(&mut game, ArrowDown);
             let choice = game.settings.drop_index;
-            assert_eq!(initial_run != choice, mountain);
+            assert_eq!(initial_run != choice, place != crate::settings::TEST_HILL);
             press(&mut game, KeyE);
             assert_eq!(game.overview_tab, OverviewTab::Conditions);
             while game.settings.weather_index < game.custom_weather_index() {
@@ -1072,8 +1076,22 @@ mod tests {
             press(&mut game, KeyE);
             assert_eq!(game.overview_tab, OverviewTab::GearAndLight);
             let light = game.settings.time_of_day;
+            let ski = game.settings.ski;
             press(&mut game, ArrowDown);
+            assert_eq!(
+                game.settings.time_of_day, light,
+                "changing rows keeps the light"
+            );
+            press(&mut game, ArrowRight);
             assert_ne!(game.settings.time_of_day, light);
+            assert_eq!(game.settings.ski, ski);
+            let next_light = game.settings.time_of_day;
+            press(&mut game, ArrowUp);
+            press(&mut game, ArrowLeft);
+            assert_ne!(game.settings.ski, ski);
+            assert_eq!(game.settings.time_of_day, next_light);
+            press(&mut game, ArrowRight);
+            assert_eq!(game.settings.ski, ski);
             press(&mut game, KeyQ);
             press(&mut game, KeyX);
             assert!(matches!(game.screen, Screen::Settings { .. }));

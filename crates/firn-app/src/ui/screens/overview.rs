@@ -282,9 +282,9 @@ pub(super) fn draw_overview(
         });
 
     let choose = match session.overview_tab {
-        OverviewTab::GearAndLight => "Skis / light",
-        OverviewTab::Conditions if session.custom_focus > 0 => "Adjust",
-        _ => "Choose",
+        OverviewTab::GearAndLight => (PromptGlyph::Vertical, "Row"),
+        OverviewTab::Conditions if session.custom_focus > 0 => (PromptGlyph::Navigate, "Adjust"),
+        _ => (PromptGlyph::Navigate, "Choose"),
     };
     let action = action_bar(
         ctx,
@@ -295,7 +295,7 @@ pub(super) fn draw_overview(
             (PromptGlyph::Confirm, "Drop in", UiCommand::DropIn),
             (PromptGlyph::ActionY, "Scout", UiCommand::ScoutDrop),
             (PromptGlyph::Tabs, "Section", UiCommand::None),
-            (PromptGlyph::Navigate, choose, UiCommand::None),
+            (choose.0, choose.1, UiCommand::None),
             (PromptGlyph::ActionX, "Settings", UiCommand::OpenSettings),
             (PromptGlyph::Back, back_label, UiCommand::Back),
         ],

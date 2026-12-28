@@ -1469,7 +1469,6 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             PadStyle::from_controller_name("DualSense Wireless Controller"),
         );
         session.apply_command(UiCommand::GoOverview);
-        session.apply_command(UiCommand::SelectSki(SkiPreset::Powder));
         for (label, drop, tab, time, device, frames) in [
             (
                 "comb",
@@ -1531,6 +1530,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             session.apply_command(UiCommand::SelectDrop(drop));
             session.apply_command(UiCommand::SelectOverviewTab(tab));
             session.apply_command(UiCommand::SelectTimeOfDay(time));
+            // Show focus on skis here and on light in the evening shot.
+            if tab == OverviewTab::GearAndLight && device == InputDevice::KeyboardMouse {
+                session.apply_command(UiCommand::SelectSki(SkiPreset::Powder));
+            }
             for i in 0..frames {
                 session.step_frame(
                     dt,
