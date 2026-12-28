@@ -5,6 +5,7 @@
 //! light, `AGAINST=1` puts the sun low ahead of the skier, `SPEED=27.8` sets
 //! how fast he starts, m/s, `STATS=1` prints how much snow the skis threw.
 //! `FILM=1` records six seconds of one scene with stereo game audio.
+//! `RIG=helmet` or `RIG=chase` repeats the same ride from another camera.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
@@ -391,7 +392,15 @@ pub(super) fn run(
         let target = texture.create_view(&Default::default());
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
-        let chase = wanted != "sluff" || std::env::var("CHASE").is_ok();
+        let rig = std::env::var("RIG").ok();
+        match rig.as_deref() {
+            Some("helmet") => camera.set_mode(crate::camera::Mode::Helmet),
+            Some("chase") => camera.set_mode(crate::camera::Mode::Chase),
+            Some("ski") => camera.set_mode(crate::camera::Mode::Ski),
+            Some("action") | None => {}
+            Some(_) => return Err("choose RIG=action, chase, helmet or ski".into()),
+        }
+        let chase = rig.is_some() || wanted != "sluff" || std::env::var("CHASE").is_ok();
         // The skier faces across the hill at the end of the stop. Use
         // the normal chase stick to watch the release run past.
         let look = glam::DVec2::new(
