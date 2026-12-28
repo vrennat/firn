@@ -1,9 +1,10 @@
-//! Read the current move in one corner. The start of a run, a crouch,
-//! a rail and a grab each have their own cue. Only a time-critical release
-//! belongs near the skier's sightline.
+//! Keep live technique in the corner and the landed trick below the skis.
+//! Only a time-critical release belongs near the skier's sightline.
 use super::*;
 use crate::game::hints::{Cue, ease};
 use crate::ui::prompts::paint_badge;
+
+mod landing;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
@@ -61,7 +62,7 @@ struct ResultLine {
     opacity: f32,
 }
 
-fn result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
+fn live_result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
     if game.settings.hud == HudMode::Off {
         return None;
     }
@@ -83,13 +84,14 @@ fn result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
             "Air".into()
         };
         let detail = if game.lets_go_now() && !game.says_let_go() {
-            "Let go"
+            "Let go".to_owned()
         } else {
-            air.grab.map_or("", |g| g.name())
+            air.grab
+                .map_or_else(String::new, |g| landing::title(g.name()))
         };
         return Some(ResultLine {
             name,
-            detail: detail.into(),
+            detail,
             ink: theme.accent(),
             opacity: 1.,
         });
@@ -124,18 +126,7 @@ fn result(game: &GameSession, theme: &UiTheme) -> Option<ResultLine> {
             opacity,
         });
     }
-    let (trick, landed, left) = game.trick_note?;
-    let (word, ink) = match landed {
-        Landed::Clean => ("Clean", theme.accent()),
-        Landed::Sketchy => ("Sketchy", theme.accent_warm()),
-        Landed::Bail => ("Bail", theme.accent_alert()),
-    };
-    Some(ResultLine {
-        name: trick.name(),
-        detail: word.into(),
-        ink,
-        opacity: ease(left / 0.35),
-    })
+    None
 }
 
 pub(super) fn draw(
@@ -172,13 +163,18 @@ pub(super) fn draw(
         }
     }
 
-    let result = result(game, theme);
+    let result = live_result(game, theme);
+    let landing = game.trick_note.filter(|_| {
+        game.settings.hud != HudMode::Off
+            && game.last_snapshot.mode == SkierMode::Skiing
+            && result.is_none()
+    });
     let hint = game.hints.cue.filter(|&cue| match cue {
         Cue::Pin => game.ride.pin().is_some(),
         Cue::Runout => true,
         _ => game.settings.button_hints,
     });
-    if result.is_none() && hint.is_none() {
+    if result.is_none() && hint.is_none() && landing.is_none() {
         return;
     }
     let hands = game.pad_style();
@@ -238,7 +234,14 @@ pub(super) fn draw(
     } else {
         shade.set_opacity(opacity);
     }
-    corner::shade(&shade, origin, vec2(-w - 35. * scale, height), scale);
+    if note.is_some() || hint.is_some() {
+        corner::shade(&shade, origin, vec2(-w - 35. * scale, height), scale);
+    }
+    // The soft shadow reaches farther than the prompt, especially on
+    // compact screens. Keep the grade above it at full contrast.
+    if let Some(grade) = landing {
+        landing::draw(p, theme, grade, game.hints.feature, w, scale);
+    }
 
     let right = origin - vec2(29., 33.) * scale;
     if let Some((name, detail, alpha)) = note {
