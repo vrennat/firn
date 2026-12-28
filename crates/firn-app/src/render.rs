@@ -890,7 +890,7 @@ impl Renderer {
         self.skiers.place(g, view.eye, seen, sun, shown);
         self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
-            ((s.time - last).clamp(0.001, 0.05) * 60.0) as f32
+            ((s.time - last).clamp(0., 0.05) * 60.0) as f32
         });
         self.trails.step_frames = frame_units;
         self.grooves.step_frames = frame_units;
@@ -1050,6 +1050,14 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t2 = std::time::Instant::now();
 
+        let mut subject = crate::particles::Subject::of(s);
+        if self.model.is_none() && s.mode != firn_sim::snapshot::SkierMode::Crashed {
+            // Follow the drawn jacket in a tuck or a lean. The centre of
+            // mass passes well outside the torso during a hard edge change.
+            subject.hip = self.part(Bone::Pelvis);
+            subject.head = self.part(Bone::Head);
+            subject.clear = 0.22;
+        }
         self.particles.place(
             g,
             &mut enc,
@@ -1058,7 +1066,7 @@ impl Renderer {
             sun,
             &picture,
             air,
-            crate::particles::Subject::of(s),
+            subject,
             hill,
             self.timer.as_ref(),
         );

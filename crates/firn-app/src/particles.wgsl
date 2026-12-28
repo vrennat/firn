@@ -346,7 +346,8 @@ struct Speck {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) color: vec3f,
-    // Coverage, random number, 1 for a clod.
+    // Coverage, seed, then 1 for a clod, 0 for spray, or the negative
+    // screen radius in pixels for falling snow.
     @location(2) @interpolate(flat) how: vec3f,
 }
 
@@ -398,9 +399,12 @@ struct Speck {
     // A thrown grain leaves a short glint. Spread its coverage along
     // the exposure instead of stretching a solid white line across the ski.
     var trail = 0.;
-    if kind == SNOWFALL {
-        trail = min(speed * .0021, .05);
-    } else if !clod {
+    // No streak on a held frame, after a camera cut, or with blur off.
+    let exposed = frame.groom.w > 0.;
+    if kind == SNOWFALL && exposed {
+        trail = min(speed * .00115, 1.2 * r);
+        cover *= r / (r + .55 * trail);
+    } else if kind != SNOWFALL && !clod && exposed {
         trail = min(speed * .0008, f.p.w * (.55 + 1.1 * random));
         cover *= r / (r + trail);
     }
@@ -417,7 +421,46 @@ struct Speck {
     let spin = fract(random * 53.7 + frame.eye.w * (2.5 + 5. * fract(random * 13.3)));
     let flash = .35 * (1. - smoothstep(0., .1, abs(spin - .5))) * min(1., 3. * pixel / r);
     color += vec3f(1., .96, .84) * lit * f.v.w * 5. * flash * frame.direct.w / 16.;
-    return Speck(onScreen(corner), q, air(p, color), vec3f(cover, random, f32(clod)));
+    var uv = q;
+    var shape = f32(clod);
+    if kind == SNOWFALL {
+        // The crystal tumbles in its own time, independent of refresh rate.
+        // Foreshorten one axis as the plate rolls away from the eye.
+        let phase = 6.283185 * random + frame.eye.w * (1.7 * fract(random * 23.7) - .85);
+        let axis = vec2f(cos(phase), sin(phase));
+        let tilt = sin(phase * 2.3 + 17. * random);
+        uv = vec2f(dot(q, axis), dot(q, vec2f(-axis.y,axis.x)));
+        uv.y *= 1. + .96 * tilt * tilt;
+        shape = -min(128., .5 * r / max(pixel, .00001));
+    }
+    return Speck(onScreen(corner), uv, air(p, color), vec3f(cover, random, shape));
+}
+
+// Fold to the closest of six growth directions. At a distance a crystal
+// covers a fraction of a pixel. Resolve its facets and branches only when
+// they span enough samples. The centre varies from a plate to an open dendrite.
+fn crystal(uv: vec2f, seed: f32, pixels: f32) -> f32 {
+    let p = abs(uv);
+    let diag = dot(p, vec2f(.5, .8660254));
+    let x = max(p.x, diag);
+    let y = select(p.y, abs(.8660254 * p.x - .5 * p.y), diag > p.x);
+    let edge = max(.014, .47 / max(1., pixels));
+    if pixels < 1.5 {
+        return 1. - smoothstep(.20, 1., x);
+    }
+    let plate = .19 + .38 * fract(seed * 19.9);
+    let spine = .045 + .044 * fract(seed * 7.3);
+    let core = x - plate;
+    let ray = max(y - spine * (1.25 - .55 * x), x - .96);
+    // Two finer ribs grow at sixty degrees from each stem.
+    let fork = x - .57735 * y;
+    let first = abs(fork - (.35 + seed * .09));
+    let second = abs(fork - (.62 + seed * .06));
+    let ribs = min(max(first - .76 * spine, y - .25),
+                   max(second - .64 * spine, y - .17));
+    let branches = min(core, min(ray, ribs));
+    let d = mix(x - .64, branches, smoothstep(1.5, 6.5, pixels));
+    return 1. - smoothstep(-edge, edge, d);
 }
 
 // `how` is the same in all pixels of a grain, so all of them ask for `fwidth` or none. A
@@ -427,7 +470,9 @@ struct Speck {
 @fragment fn grain_paint(t: Speck) -> Paint {
     var inside = 1. - smoothstep(.55, 1.05, dot(t.uv, t.uv));
     var color = t.color;
-    if t.how.z > .5 {
+    if t.how.z < 0. {
+        inside = crystal(t.uv, t.how.y, -t.how.z);
+    } else if t.how.z > .5 {
         let cut = chip(t.uv, t.how.y);
         inside = saturate(cut.x / max(fwidth(cut.x), .02) + .5);
         color *= .86 + .18 * dot(cut.yz, vec2f(.4, .9)) * step(cut.x, .5);

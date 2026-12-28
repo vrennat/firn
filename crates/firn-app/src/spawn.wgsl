@@ -469,7 +469,10 @@ fn thrown(i: u32, copies: u32) {
     if kind == CLOD {
         radius = seed.sizes.y * (.4 + 1.5 * r.y * r.y * r.y);
     }
-    let covers = mix(select(.5, .1, cfg.head.w > .3), 1., open(p));
+    // Let a few chips pass in front, but don't seed a white spray across
+    // the back and shoulders. The ribbon at the feet stays fully visible.
+    let space = open(p);
+    let covers = mix(select(.035, .10, kind == CLOD || cfg.head.w > .3), 1., space);
     // Fine powder reads as a brief veil near the goggles. Keep
     // spilled lumps at their original size even on a heavy turn.
     let near = 1. - smoothstep(2.1, 4.5, length(p));
@@ -511,11 +514,13 @@ fn thrown(i: u32, copies: u32) {
     let nearLayer = (k & 1u) == 0u;
     let box = select(30., 12., nearLayer);
     let p = (fract(r + (gone - cfg.eye.xyz) / box) - .5) * box;
-    let radius = select(.010 + .010 * r.y, .005 + .006 * r.y, nearLayer) * cfg.wind.x;
+    let radius = select(.007 + .008 * r.y, .004 + .005 * r.y, nearLayer) * cfg.wind.x;
     // Fade on both faces of the moving volume before wrapping. Even a
     // side-on flake can cross the field of view when the camera turns.
     let edge = max(max(abs(p.x), abs(p.y)), abs(p.z)) / box;
-    let cover = select(.66, .86, nearLayer) * (1. - smoothstep(.42, .5, edge));
+    // A crystal practically touching the lens is out of focus.
+    let cover = select(.68, .91, nearLayer) * (1. - smoothstep(.42, .5, edge))
+        * smoothstep(.14, .48, length(p));
     emit(Flake(vec4f(p, radius), vec4f(cover, SNOWFALL, r.x, 0.), vec4f(flow, 0.)), 0.);
 }
 
