@@ -136,7 +136,7 @@ impl Model {
             Self::Chair | Self::Cabin => &[],
             Self::Dwarf => &[Post(0., 0., 0.08, 0.75)],
             Self::Snag => &[Post(0., 0., 0.045, 0.9)],
-            Self::OldPine => &[Post(0., 0., 0.06, 0.8)],
+            Self::OldPine => &[Post(0., 0., 0.035, 0.8)],
             Self::Birch => &[Post(0., 0., 0.016, 0.9)],
             Self::Log => &[
                 Ball(-3.2, 0.25, 0., 0.33),

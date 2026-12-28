@@ -1,8 +1,9 @@
 //! Trees and undergrowth, one metre high unless it says otherwise.
+mod stone_pine;
 use super::kit::*;
 use crate::mesh::PropMat;
 use glam::{Vec2, Vec3};
-use std::f32::consts::TAU;
+pub use stone_pine::old_pine;
 
 fn level(a: f32) -> Vec3 {
     v(a.cos(), 0., a.sin())
@@ -251,138 +252,6 @@ pub fn snag(k: &mut Kit, lod: usize) {
                 SNOW,
             );
         }
-    }
-}
-
-/// An old stone pine that stands alone: thick, crooked, with a broad, open crown.
-pub fn old_pine(k: &mut Kit, lod: usize) {
-    k.blob = [80, 20, 20, 20, 8][lod];
-    // Round enough for the size it is seen at.
-    let sides = [8, 6, 4, 3, 3][lod];
-    let mut at = v(0., -0.12, 0.);
-    let mut r = 0.075;
-    for (i, step) in [
-        v(0.03, 0.3, 0.01),
-        v(-0.05, 0.24, 0.03),
-        v(0.04, 0.22, -0.03),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let next = at + step;
-        if lod < 4 {
-            k.smooth_bar(
-                at,
-                next,
-                r,
-                r * 0.76,
-                sides,
-                BARK,
-                PropMat::Bark,
-                [0.0, 0.0],
-            );
-        }
-        if i > 0 {
-            for j in 0..4 {
-                let a = j as f32 * TAU / 4. + i as f32 * 0.9 + k.range(-0.3, 0.3);
-                let long = k.range(0.2, 0.36) * (1.2 - 0.25 * i as f32);
-                let from = at.lerp(next, k.range(0.1, 0.9));
-                let tip = from + level(a) * long + Vec3::Y * long * k.range(0.05, 0.4);
-                if lod >= 2 {
-                    if lod == 2 || j % 2 == 0 {
-                        clump(k, from.lerp(tip, 0.8), long * 0.62, lod);
-                    }
-                    continue;
-                }
-                k.smooth_bar(
-                    from,
-                    tip,
-                    r * 0.34,
-                    r * 0.16,
-                    5,
-                    BARK,
-                    PropMat::Bark,
-                    [0.0, 0.35],
-                );
-                tuft(k, tip, long * 0.54, lod);
-                let near = from.lerp(tip, 0.55) + Vec3::Y * 0.03;
-                tuft(k, near, long * 0.38, lod);
-            }
-        }
-        at = next;
-        r *= 0.76;
-    }
-    if lod >= 2 {
-        clump(k, at + v(0., 0.13, 0.), 0.24, lod);
-        if lod == 4 {
-            // The trunk in one piece.
-            let foot = v(0., -0.12, 0.);
-            k.smooth_bar(foot, at, 0.075, r, 3, BARK, PropMat::Bark, [0.0, 0.0]);
-        }
-        return;
-    }
-    k.smooth_bar(
-        at,
-        at + v(0., 0.14, 0.),
-        r,
-        r * 0.4,
-        6,
-        BARK,
-        PropMat::Bark,
-        [0.0, 0.1],
-    );
-    for (x, y, z, s) in [
-        (0., 0.18, 0., 0.16),
-        (0.12, 0.08, 0.05, 0.14),
-        (-0.11, 0.1, -0.04, 0.15),
-    ] {
-        tuft(k, at + v(x, y, z), s, lod);
-    }
-    // One dead limb low down.
-    k.smooth_bar(
-        v(0.01, 0.17, 0.),
-        v(-0.22, 0.24, 0.1),
-        0.02,
-        0.006,
-        5,
-        SILVER,
-        PropMat::Bark,
-        [0.0, 0.2],
-    );
-}
-/// What is left of a whole bough from afar.
-fn clump(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
-    k.blob(at, v(s * 0.86, s * 0.42, s * 0.78), SNOW, PINE);
-    if lod == 2 {
-        for i in 0..3 {
-            let a = i as f32 * TAU / 3. + s * 40.;
-            let tip = at + level(a) * (s * 1.2) - Vec3::Y * s * 0.12;
-            k.foliage_card(at, tip, s * 0.6, 0.7, PINE, 1.0, [0.3, 1.0]);
-        }
-    }
-}
-
-/// Needles in a clump with soft snow cushion and multi-angled 3D pine spray clusters.
-fn tuft(k: &mut Kit, at: Vec3, s: f32, lod: usize) {
-    k.blob(at, v(s * 0.78, s * 0.36, s * 0.70), PINE, PINE);
-    k.blob(
-        at + Vec3::Y * s * 0.24,
-        v(s * 0.72, s * 0.22, s * 0.64),
-        SNOW,
-        PINE,
-    );
-    let cards = if lod == 0 { 6 } else { 3 };
-    for i in 0..cards {
-        let a = i as f32 * TAU / cards as f32 + s * 40.;
-        let root = at + level(a) * s * 0.16;
-        let pitch = k.range(-0.18, 0.22);
-        let tip = at + (level(a) + Vec3::Y * pitch).normalize() * (s * 1.18);
-        let roll = if i % 2 == 0 {
-            k.range(0.4, 0.95)
-        } else {
-            k.range(-0.95, -0.4)
-        };
-        k.foliage_card(root, tip, s * 0.56, roll, PINE, 1.0, [0.3, 1.0]);
     }
 }
 

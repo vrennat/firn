@@ -864,6 +864,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn stone_pine_keeps_its_crown_when_the_camera_moves() {
+        let model = Model::OldPine;
+        for shape in 0..shapes(model) {
+            // The same crown viewed from twelve angles at every distance.
+            let profile = |lod| {
+                let tree = scenery(model, shape, lod);
+                let mut base = 0.0_f32;
+                let mut height = 0.0_f32;
+                let mut outline = [0.0_f32; 12];
+                for vertex in &tree.vertices {
+                    let [x, y, z] = vertex.position;
+                    height = height.max(y);
+                    if y <= 0.05 && vertex.meta[2] == PropMat::Bark as u8 as f32 {
+                        base = base.max(x.hypot(z));
+                    }
+                    for (i, extent) in outline.iter_mut().enumerate() {
+                        let (s, c) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
+                        *extent = extent.max(x * c + z * s);
+                    }
+                }
+                (base, height, outline)
+            };
+            let (_, top, near) = profile(0);
+            let [firn_world::scenery::Solid::Post(_, _, radius, _)] = model.solids() else {
+                panic!("expected a trunk");
+            };
+            for lod in 0..=edges(model).len() {
+                let (base, height, outline) = profile(lod);
+                assert!(
+                    (0.02..0.05).contains(&base) && (base - *radius as f32).abs() < 0.006,
+                    "shape {shape} lod {lod} trunk {base}"
+                );
+                assert!((0.9..1.1).contains(&height) && (top - height).abs() < 0.04);
+                for (a, b) in outline.into_iter().zip(near) {
+                    assert!(
+                        (a - b).abs() < 0.055,
+                        "shape {shape} lod {lod} changed from {b} to {a}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Places grow thousands of these, and most of them stand hundreds of metres away.
     /// Old pines with 3304 triangles each once took 45 of 60 ms at the Sawtooth.
     #[test]
