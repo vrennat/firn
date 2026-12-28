@@ -157,7 +157,10 @@ impl Trunk {
         // Leave room for the sole and the shift of weight onto one hip.
         let excess = (reach.abs() - gap.half + 0.34).max(0.);
         let inward = (lower * DVec3::Z).dot(across) * reach.signum();
-        let fold = (3.5 * excess * inward).clamp(0., 1.44);
+        // On one ski the hips pivot over the planted boot. Take more
+        // of the swing at the free knee so the toe clears with the ankle.
+        let bend = if supported { 4.6 } else { 3.5 };
+        let fold = (bend * excess * inward).clamp(0., 1.44);
         // A long swing can reach the trunk before the skier starts to
         // get up. Begin to bend during the tumble, then release the knee
         // before the toe has to find the binding.
