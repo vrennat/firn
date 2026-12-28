@@ -277,6 +277,15 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **0.4.11 on Mac and Windows** (2026-12-27). The player asked for the latest
+  UI and animation work together. Check these on the mountain.
+  - Choose **Drop in** or preview a run from Pause. Back should return to
+    the same skier, skis and conditions. Try the keyboard, mouse and a pad.
+  - Cut across the slope, turn uphill and ski back down. The amber **Uphill**
+    angle should appear only while travelling uphill.
+  - Fall near two trees. Watch the shoulders, poles and ski tips as the
+    skier gets up. Listen for each heel as the boot locks back into the ski.
+
 - **0.4.10 on Mac** (2026-12-27). The agent reworked the snow after the player's
   notes on Stormglass, Mount Firn and the Park. Check these in play.
   - In Chase, snow thrown from a turning ski fans out from the edge. The
