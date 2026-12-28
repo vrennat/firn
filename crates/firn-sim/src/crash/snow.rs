@@ -357,7 +357,7 @@ impl Contacts {
                 let r = b.com() - w.com;
                 let own = b.velocity - w.velocity - w.spin.cross(r);
                 b.velocity = slide + spin.cross(r) + own * limbs;
-                b.spin = spin + (b.spin - w.spin).clamp_length_max(14.) * limbs;
+                b.spin = spin + (b.spin - w.spin).clamp_length_max(LIMB_SPIN) * limbs;
             } else {
                 // Brake arms dig in even when the rails carry very little load.
                 if let Some(p) = skis.iter().find(|p| p.body == i) {

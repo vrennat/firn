@@ -251,6 +251,49 @@ impl Terrain for Field<'_> {
 }
 
 #[test]
+fn a_head_impact_loads_the_chest_before_the_neck_hits_its_stop() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for side in [-1., 1.] {
+        let entry = start(
+            DVec3::new(7., 1.2, 10.),
+            DQuat::IDENTITY,
+            DVec3::Z * 22.,
+            DVec3::ZERO,
+        );
+        let mut rag = Ragdoll::from_skier(&entry);
+        let head = rag.bodies()[3].pose.p;
+        let field = Field {
+            base: &hill,
+            objects: vec![Obstacle {
+                kind: ObstacleKind::Rock,
+                position: head + DVec3::new(0.04 * side, -0.03, 0.75),
+                radius: 0.13,
+                height: 0.,
+                variant: 0,
+            }],
+        };
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut hit = false;
+        let mut fastest: f64 = 0.;
+        let mut chest: f64 = 0.;
+        let neck = |r: &Ragdoll| r.bodies()[2].pose.q.conjugate() * r.bodies()[3].pose.q;
+        for _ in 0..90 {
+            let before = neck(&rag);
+            rag.step(&field, &mut tiles, &mut spray, TICK, |e| {
+                if let SimEvent::ObstacleHit { speed, .. } = e {
+                    hit |= speed > 14.;
+                }
+            });
+            fastest = fastest.max(before.angle_between(neck(&rag)) / TICK);
+            chest = chest.max(rag.bodies()[2].spin.length());
+            assert!(rag.limit_error() < 0.01);
+        }
+        assert!(hit && chest > 3.);
+        assert!(fastest < 32., "neck reached {fastest:.1} rad/s");
+    }
+}
+
+#[test]
 fn a_buried_edge_loads_the_leg_instead_of_kicking_the_binding_up() {
     let hill = Plane::preset(0., SnowPreset::Ice);
     let mut entry = start(

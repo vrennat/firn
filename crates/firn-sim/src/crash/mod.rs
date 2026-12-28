@@ -30,6 +30,8 @@ pub use rise::RiseTuning;
 const SKI: usize = RAGDOLL_BODIES;
 const N: usize = SKI + 2;
 const SHANK: [usize; 2] = [11, 13];
+/// Angular speed of a limb relative to the whole body, rad/s.
+const LIMB_SPIN: f64 = 14.;
 use crate::skier::ANKLE;
 
 /// Foot pose origins are on the ski base, including for an open binding.
