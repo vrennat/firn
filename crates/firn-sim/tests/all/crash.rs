@@ -250,6 +250,48 @@ impl Terrain for Field<'_> {
     }
 }
 
+#[test]
+fn an_already_caught_shovel_takes_the_hit_without_popping_the_boot() {
+    let plane = Plane::preset(0., SnowPreset::FirmGroomed);
+    let entry = start(
+        DVec3::new(5., 0.18, 5.),
+        DQuat::IDENTITY,
+        DVec3::new(0., -6., 13.),
+        DVec3::ZERO,
+    );
+    let start = entry.feet[0].pose.p;
+    let field = Field {
+        base: &plane,
+        objects: vec![Obstacle {
+            kind: ObstacleKind::Rock,
+            position: start + DVec3::new(0., -0.074, 0.53),
+            radius: 0.18,
+            height: 0.,
+            variant: 0,
+        }],
+    };
+    let mut rag = Ragdoll::from_skier(&entry);
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut hit = false;
+    let mut last = start;
+    for tick in 0..100 {
+        rag.step(&field, &mut tiles, &mut spray, TICK, |event| {
+            if let SimEvent::ObstacleHit { speed, .. } = event {
+                hit |= speed > 3.;
+            }
+        });
+        let now = rag.bodies()[15].pose.p;
+        let moved = now.distance(last);
+        assert!(moved < 0.03, "ski moved {moved:.3} m on step {tick}");
+        last = now;
+    }
+    assert!(hit);
+    let ski = rag.bodies()[15].pose;
+    let rock = field.objects[0];
+    let local = ski.inv_point(rock.position);
+    assert!(local.truncate().length() > rock.radius, "{local:?}");
+}
+
 fn mass_error(r: &Ragdoll, tiles: &SnowTiles, spray: &Spray) -> f64 {
     (tiles.net_mass() + spray.airborne_mass()).abs() / r.displaced_mass().max(1e-12)
 }

@@ -82,7 +82,15 @@ impl Ragdoll {
                 if i >= SKI {
                     contacts.torque[i - SKI] += (point - b.pose.point(ANKLE)).cross(reaction) / h;
                 }
-                b.pose.p += n * (radius - (point - centre).dot(n)).max(0.);
+                // The incoming ski may already overlap a rounded box
+                // edge. Stop all new penetration now, but clear the old
+                // overlap at a finite rate. Snapping it out in one tick
+                // pulls the boot away from the shin and kicks the knee.
+                let before = start[0].lerp(start[1], u);
+                let overlap = radius + r - (before - centre).dot(n);
+                let remaining = (overlap - 2.5 * h).max(0.);
+                let depth = radius - (point - centre).dot(n);
+                b.pose.p += n * (depth - remaining).max(0.);
                 if speed > self.tune.impact_speed {
                     if self.blows[1].new_blow(speed) {
                         event(impact(point, speed));
