@@ -886,8 +886,8 @@ fn hood_away(p: Vec3) -> f32 {
         p,
         Vec3::new(0., 1.672, -0.024),
         Vec3::new(0., 1.565, -0.022),
-        0.084,
-        0.109,
+        0.078,
+        0.100,
     );
     d = blend(d, neck, 0.05);
     // It rises to a soft point behind, and falls in folds from there to the neck.
@@ -898,9 +898,13 @@ fn hood_away(p: Vec3) -> f32 {
     );
     d = blend(d, point, 0.08);
     let a = p.x.atan2(-p.z - 0.02);
-    let fold =
-        (p.y * 62. + 1.4 * (a * 1.3).cos() + 1.6 * noise(Vec2::new(a * 1.7 + 5., p.y * 14.))).sin();
-    d - 0.0062 * fold * step(1.77, 1.67, p.y) * step(1.59, 1.64, p.y) * step(0.05, -0.02, p.z)
+    // Gathered fabric lies in curved folds between the goggle strap and
+    // the shoulder seam. Keep the back continuous across the centre panel.
+    let gathered = step(1.73, 1.67, p.y) * step(1.56, 1.62, p.y) * step(0.065, -0.035, p.z);
+    let slack = (p.y - 1.621) * 107.
+        + 1.9 * (1.6 * a).cos()
+        + 0.8 * noise(Vec2::new(a * 1.7 + 5., p.y * 14.));
+    d - gathered * (0.004 + 0.008 * slack.sin())
 }
 
 /// How far a place is before the opening of a hood: an arch over the forehead, whose sides
@@ -918,7 +922,7 @@ fn opening(p: Vec3) -> f32 {
         );
     let around = p.x.abs().atan2(p.z + 0.02);
     let half = curve(
-        &[(1.560, 0.50), (1.620, 0.56), (1.665, 0.64), (1.705, 0.72)],
+        &[(1.560, 0.10), (1.620, 0.28), (1.665, 0.53), (1.705, 0.72)],
         p.y,
     );
     let low = (half - around) * p.x.hypot(p.z + 0.02);
@@ -977,6 +981,11 @@ fn hood(w: &Wearer) -> Piece {
         c.cloth = Vec2::new(p.x + p.z * 0.4, p.y);
         // Three panels, the middle one narrower at the neck.
         c.seam = p.x.abs() - mix(0.028, 0.044, step(1.64, 1.74, p.y));
+        // Carry the jacket yoke up under the chin and round the nape.
+        // A bound edge separates the outer shell from the face opening.
+        let collar = 1.645 + 0.15 * p.z + 0.014 * (p.x * 28.).cos();
+        c.second = collar - p.y;
+        c.trim = opening(p) + 0.009;
         c.loose = 0.45 * step(0.01, 0.05, -opening(p));
         c.open = (0.35 + 0.65 * (field(p + n * 0.02) / 0.02).clamp(0., 1.))
             * mix(0.6, 1., step(1.555, 1.60, p.y));
@@ -994,6 +1003,7 @@ fn hood(w: &Wearer) -> Piece {
     inner.thin(target / 3, |_| 1.);
     let lined = |p: Vec3, n: Vec3| {
         let mut c = corner(p - n * THICK, -n);
+        c.slot = Slot::Lining;
         (c.open, c.snow, c.seam) = (0.42, 0., 0.2);
         c
     };
@@ -1049,7 +1059,7 @@ fn hood(w: &Wearer) -> Piece {
             let line: Vec<_> = line.into_iter().map(|p| (p, 0.0052)).collect();
             out.cord(&line, hem, |p, n, at| {
                 let mut c = corner(p, n);
-                (c.cloth, c.trim, c.seam, c.open) = (at, 0., 0.2, 0.9);
+                (c.cloth, c.trim, c.seam, c.open) = (at, 0.02, 0.2, 0.9);
                 c
             });
         }
