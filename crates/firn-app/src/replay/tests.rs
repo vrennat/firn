@@ -463,3 +463,38 @@ fn orbit_lifts_on_the_first_reverse_input_and_stays_level_overhead() {
     }
     assert!((tilt(1.).camera_orientation * DVec3::Z).y < -0.995);
 }
+
+#[test]
+fn director_rejects_a_sightline_that_only_clears_the_torso() {
+    use super::director::{has_clear_los, skier_chest_world};
+    let mut hill = ForestHill {
+        base: TestHill::default(),
+        obstacles: vec![],
+    };
+    let clip = fast_line(&hill);
+    let opening = |h: &ForestHill| {
+        ReplayPlayer::new(clip.clone(), h, ReplayConfig::default())
+            .step(0., h)
+            .unwrap()
+    };
+    let first = opening(&hill);
+    let skier = &first.snapshot;
+    let chest = skier_chest_world(skier);
+    let boots = (skier.boots[0].p + skier.boots[1].p) * 0.5;
+    let knees = skier.com.lerp(boots, 0.5);
+    let point = first.camera_position.lerp(knees, 0.4);
+    let base = hill.height(point.x, point.z);
+    hill.obstacles.push(Obstacle {
+        position: point.with_y(base),
+        height: point.y - base,
+        kind: ObstacleKind::Tree,
+        radius: 0.15,
+        variant: 0,
+    });
+    let clear = |eye, target| has_clear_los(eye, target, 0.02, 0.35, &hill);
+    assert!(clear(first.camera_position, chest));
+    assert!(!clear(first.camera_position, knees));
+    let next = opening(&hill);
+    assert!(clear(next.camera_position, chest));
+    assert!(clear(next.camera_position, knees));
+}

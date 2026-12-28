@@ -664,16 +664,19 @@ impl Director {
             for mut shot in candidates {
                 let eval = self.verify_shot(&shot, clip, terrain);
                 shot.verified_los = eval.los_clear;
-                if eval.terrain_clear && eval.obstacle_clear && eval.los_clear {
-                    let score = eval.score + kind_bonus;
-                    if best_clean.as_ref().is_none_or(|(s, _)| score > *s) {
-                        best_clean = Some((score, shot));
-                    }
-                } else if eval.terrain_clear && eval.obstacle_clear {
-                    let score = eval.score + kind_bonus;
-                    if best_fallback.as_ref().is_none_or(|(s, _)| score > *s) {
-                        best_fallback = Some((score, shot));
-                    }
+                if !eval.terrain_clear || !eval.obstacle_clear {
+                    continue;
+                }
+                // A clear view down the hill from a helmet is still a POV.
+                // Prefer a clear view of the skier whenever one is available.
+                let best = if eval.los_clear && kind != ShotKind::Helmet {
+                    &mut best_clean
+                } else {
+                    &mut best_fallback
+                };
+                let score = eval.score + kind_bonus;
+                if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    *best = Some((score, shot));
                 }
             }
         }
@@ -909,9 +912,22 @@ impl Director {
                 obstacle_clear = false;
             }
 
-            // Line of sight from camera to skier chest/COM (not applicable for Helmet POV itself).
+            // A ridge can hide the turn while the skier's chest is still
+            // visible. Test lower on the body without requiring a clear view
+            // all the way to the skis, which can be buried in powder.
             if shot.kind != ShotKind::Helmet {
-                let target_body = skier_chest_world(snap);
+                let chest = skier_chest_world(snap);
+                let body = snapshot_anchor(snap);
+                let boots = (snap.boots[0].p + snap.boots[1].p) * 0.5;
+                let knees = body.lerp(boots, 0.5);
+                let target_body = if snap.mode != SkierMode::Crashed
+                    && boots.distance_squared(body) < 4.
+                    && knees.y < chest.y
+                {
+                    knees
+                } else {
+                    chest
+                };
                 if !has_clear_los(
                     cam.position,
                     target_body,
