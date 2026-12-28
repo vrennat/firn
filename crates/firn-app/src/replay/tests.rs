@@ -386,19 +386,22 @@ fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
             let chest = skier_chest_world(s);
             let eye = f.camera_position;
             assert!((f64::from(f.focus_distance) - eye.distance(chest)).abs() < 1e-4);
+            // A centred dot on the far side of the course is hard to follow.
+            // Check the field of view used by the renderer, including its limits.
+            let lens = crate::camera::View::from_replay(&f).fov.to_radians();
+            let height = 2. * eye.distance(chest) * (lens * 0.5).tan();
+            assert!(
+                height < 17.,
+                "{hz} Hz {:?} at {previous} shows {height:.1} m",
+                f.shot_kind
+            );
             assert!(
                 has_clear_los(eye, chest, 0.02, 0.35, &hill),
                 "{hz} Hz {:?} at {previous}",
                 f.shot_kind
             );
             for point in [chest, chest + DVec3::Y * 0.46, s.boots[0].p, s.boots[1].p] {
-                let projected = project_point(
-                    point,
-                    eye,
-                    f.camera_orientation,
-                    f.fov_y_rad.into(),
-                    16. / 9.,
-                );
+                let projected = project_point(point, eye, f.camera_orientation, lens, 16. / 9.);
                 assert!(
                     projected.is_some_and(|(x, y, _)| x.abs() < 0.94 && y.abs() < 0.94),
                     "{hz} Hz {:?} at {previous} projects to {projected:?}",

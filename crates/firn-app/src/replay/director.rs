@@ -11,6 +11,9 @@ use glam::{DQuat, DVec3};
 use super::buffer::{ReplayClip, snapshot_anchor};
 use super::config::DirectorConfig;
 
+/// Vertical limit shared by the shot planner and the replay projection.
+pub(crate) const TELEPHOTO_DEG: f64 = 12.;
+
 /// Side of the skier's travel axis (`+Y x forward` is Left in Firn's `+X` left frame).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraSide {
@@ -1030,8 +1033,12 @@ impl Director {
                 // opening wide as they rip past the lens.
                 let dist = (skier_pos - pos).length();
                 let zoom_t = clamp((dist - 4.5) / 16.0, 0.0, 1.0);
-                let tele_fov = 18.0f64.to_radians();
-                fov_y = lerp(p.fov_y_rad, tele_fov, zoom_t * 0.72);
+                let pass = lerp(p.fov_y_rad, 18.0f64.to_radians(), zoom_t * 0.72);
+                // A fast exit can put the skier 60+ metres from the tripod.
+                // Keep about ten metres of vertical scene until the lens
+                // reaches its limit, while retaining the wide close pass.
+                let distant = 2. * 5.0_f64.atan2(dist);
+                fov_y = pass.min(distant).max(TELEPHOTO_DEG.to_radians());
                 let close_lead = clamp((dist - 2.5) / 10.0, 0.10, 0.45);
                 let target = chest + lead_vec * (lead_mag * close_lead);
                 (pos, target)
