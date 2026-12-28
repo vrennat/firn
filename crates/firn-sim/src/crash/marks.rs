@@ -141,10 +141,7 @@ impl Ragdoll {
                     && let Some(side) = SHANK.iter().position(|&s| s == i)
                     && !self.attached[side]
                 {
-                    // The rubber sole is 4 cm above the ski base. A boot
-                    // beside the binding can print, a lifted heel cannot.
-                    let sole = DVec3::Y * 0.04 - ANKLE;
-                    centre = feet[side].1.point(sole + DVec3::Y * radius);
+                    centre = feet[side].1.point(binding::heel_centre(radius));
                 }
                 let surface = terrain.surface(centre.x, centre.z);
                 let n = surface.normal();

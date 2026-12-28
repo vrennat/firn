@@ -251,6 +251,49 @@ impl Terrain for Field<'_> {
 }
 
 #[test]
+fn a_head_impact_loads_the_chest_before_the_neck_hits_its_stop() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for side in [-1., 1.] {
+        let entry = start(
+            DVec3::new(7., 1.2, 10.),
+            DQuat::IDENTITY,
+            DVec3::Z * 22.,
+            DVec3::ZERO,
+        );
+        let mut rag = Ragdoll::from_skier(&entry);
+        let head = rag.bodies()[3].pose.p;
+        let field = Field {
+            base: &hill,
+            objects: vec![Obstacle {
+                kind: ObstacleKind::Rock,
+                position: head + DVec3::new(0.04 * side, -0.03, 0.75),
+                radius: 0.13,
+                height: 0.,
+                variant: 0,
+            }],
+        };
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let mut hit = false;
+        let mut fastest: f64 = 0.;
+        let mut chest: f64 = 0.;
+        let neck = |r: &Ragdoll| r.bodies()[2].pose.q.conjugate() * r.bodies()[3].pose.q;
+        for _ in 0..90 {
+            let before = neck(&rag);
+            rag.step(&field, &mut tiles, &mut spray, TICK, |e| {
+                if let SimEvent::ObstacleHit { speed, .. } = e {
+                    hit |= speed > 14.;
+                }
+            });
+            fastest = fastest.max(before.angle_between(neck(&rag)) / TICK);
+            chest = chest.max(rag.bodies()[2].spin.length());
+            assert!(rag.limit_error() < 0.01);
+        }
+        assert!(hit && chest > 3.);
+        assert!(fastest < 32., "neck reached {fastest:.1} rad/s");
+    }
+}
+
+#[test]
 fn a_buried_edge_loads_the_leg_instead_of_kicking_the_binding_up() {
     let hill = Plane::preset(0., SnowPreset::Ice);
     let mut entry = start(
@@ -510,6 +553,41 @@ fn mirror_and_replay() {
             assert!((left[i].spin * reflect + right[j].spin).length() < 1e-5);
         }
     }
+}
+
+#[test]
+fn a_released_boot_leaves_from_its_binding_and_follows_the_shin() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    let mut entry = launch(1.);
+    entry.feet[1].pose.q *= DQuat::from_rotation_y(0.93);
+    let mut rag = Ragdoll::with_tuning(
+        &entry,
+        CrashTuning {
+            twist_release: 0.,
+            lean_release: 0.,
+            ..CrashTuning::default()
+        },
+    );
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut boot = rag.boot(1);
+    for tick in 1..=185 {
+        let held = rag.attached()[1];
+        rag.step(&hill, &mut tiles, &mut spray, TICK, |_| {});
+        let next = rag.boot(1);
+        if held {
+            // The instant it opens, neither side has moved apart yet.
+            let ski = rag.bodies()[16].pose;
+            assert!(ski.point(firn_sim::skier::ANKLE).distance(next.p) < 1e-8);
+            assert!(ski.q.dot(next.q).abs() > 1. - 1e-10);
+        }
+        assert!(next.q.angle_between(boot.q) < 0.08, "step {tick}");
+        assert!(next.p.distance(boot.p) < 0.045, "step {tick}");
+        boot = next;
+    }
+    assert!(!rag.attached()[1]);
+    let shin = rag.bodies()[13].pose;
+    assert!(shin.point(-DVec3::Y * 0.215).distance(boot.p) < 1e-8);
+    assert!(shin.q.dot(boot.q).abs() > 1. - 1e-10);
 }
 
 #[test]
@@ -855,6 +933,47 @@ fn nobody_gets_up_before_they_press() {
             sim.step(&ground, &push);
             after += 1;
             assert!(after < 2500, "{}: does not get up", case.name);
+        }
+    }
+}
+
+#[test]
+fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
+    let all = cases();
+    for name in ["Edge-ColdPowder-13-21-l", "Tree-Ice-33-37-r"] {
+        let case = all.iter().find(|case| case.name == name).unwrap();
+        let ground = case.ground();
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&case.start);
+        let idle = InputFrame::default();
+        let mut fastest: f64 = 0.;
+        for _ in 0..8000 {
+            sim.step(&ground, &idle);
+            let rag = sim.fall().unwrap();
+            if rag.at_rest() {
+                break;
+            }
+            fastest = [6, 9]
+                .map(|i| rag.bodies()[i].velocity.length())
+                .into_iter()
+                .fold(0., f64::max);
+        }
+        assert!(sim.fall().unwrap().at_rest());
+        assert!(
+            fastest < 0.3,
+            "{name} froze a moving glove at {fastest:.3} m/s"
+        );
+        let rest = sim.snapshot().ragdoll;
+        for _ in 0..1000 {
+            sim.step(&ground, &idle);
+            assert_eq!(sim.snapshot().ragdoll, rest);
+        }
+        let ask = InputFrame::from_axes(0., 0., 0., 0., Buttons::POLE_PUSH);
+        sim.step(&ground, &ask);
+        sim.step(&ground, &idle);
+        assert!(sim.snapshot().rise > 0.);
+        for (old, new) in rest.into_iter().zip(sim.snapshot().ragdoll) {
+            assert!(old.p.distance(new.p) < 0.015, "{name}: jumped on rising");
         }
     }
 }

@@ -254,6 +254,14 @@ impl Ragdoll {
     fn pull(&mut self, joints: &[DQuat; N], h: f64) {
         let t = &self.tune;
         let tone = self.mind.tone;
+        // Let the arms settle under their own weight once the slide
+        // runs out. Reduce damping with the square root of stiffness so
+        // a relaxed elbow still bends freely as the glove comes down.
+        let rest = smoothstep(1.6, 0.2, self.speed)
+            * smoothstep(0.06, 0.30, self.rested)
+            * (1. - self.mind.tumble);
+        let hold = 1. - 0.96 * rest;
+        let yield_arm = crate::math::sqrt(hold);
         let mut budget = t.motor_power * h;
         for &i in &self.order[1..] {
             if !self.linked(i) {
@@ -272,6 +280,11 @@ impl Ragdoll {
             let off = if off.w < 0. { -off } else { off };
             let w = b.spin - a.spin;
             let inv = a.inertia.x.recip() + b.inertia.x.recip();
+            let (k, d) = if (4..10).contains(&i) {
+                (k * hold, d * yield_arm)
+            } else {
+                (k, d)
+            };
             let (k, d) = (k * tone, d * (0.35 + 0.65 * tone));
             // Implicit, so that it settles instead of ringing.
             let torque = (off.xyz() * (2. * k) - w * (d + k * h)) / (1. + inv * h * (d + k * h));

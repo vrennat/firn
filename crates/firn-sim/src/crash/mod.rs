@@ -30,6 +30,8 @@ pub use rise::RiseTuning;
 const SKI: usize = RAGDOLL_BODIES;
 const N: usize = SKI + 2;
 const SHANK: [usize; 2] = [11, 13];
+/// Angular speed of a limb relative to the whole body, rad/s.
+const LIMB_SPIN: f64 = 14.;
 use crate::skier::ANKLE;
 
 /// Foot pose origins are on the ski base, including for an open binding.
@@ -294,6 +296,7 @@ pub struct Ragdoll {
     transfer: Option<Box<transfer::Transfer>>,
     board: Box<board::Board>,
     attached: [bool; 2],
+    cuffs: [Option<binding::Cuff>; 2],
     joints: [Joint; N - 1],
     order: [usize; N],
     tune: CrashTuning,
@@ -361,16 +364,6 @@ impl Ragdoll {
             .sum()
     }
 
-    pub fn boot(&self, side: usize) -> Pose {
-        if self.attached[side] && self.transfer.is_some() {
-            let ski = self.bodies[SKI + side].pose;
-            return Pose::new(ski.point(ANKLE), ski.q);
-        }
-        let shank = self.bodies[SHANK[side]].pose;
-        let q = self.boot_rotation(side);
-        Pose::new(shank.point(-DVec3::Y * 0.215), q)
-    }
-
     /// The ski and boot that press the snow and appear in the snapshot.
     /// During a step the boot can be above the end of the collision leg.
     fn stance(&self, side: usize) -> (Pose, Pose) {
@@ -434,6 +427,7 @@ impl Ragdoll {
     /// a new crash, with time enough to come down again.
     pub fn blast(&mut self, velocity: DVec3) {
         self.board.release();
+        self.cuffs = [None; 2];
         let over = DVec3::Y.cross(velocity).normalize_or(DVec3::X);
         for b in &mut self.bodies {
             // Clear of the snow, which would hold on to them.
@@ -560,7 +554,15 @@ impl Ragdoll {
             }
             let speed = self.bodies.iter().map(|b| b.kinetic()).sum::<f64>() * 2.
                 / self.tune.masses.iter().sum::<f64>();
-            if speed < self.tune.sleep_speed * self.tune.sleep_speed {
+            // A light glove or a loose ski can still be swinging when
+            // its contribution to the whole body's energy is negligible.
+            let still = self.tune.sleep_speed * self.tune.sleep_speed;
+            if speed < still
+                && self
+                    .bodies
+                    .iter()
+                    .all(|b| b.velocity.length_squared() < 2.25 * still)
+            {
                 self.quiet += h;
                 if self.at_rest() {
                     for b in &mut self.bodies {

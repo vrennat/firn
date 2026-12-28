@@ -122,20 +122,16 @@ impl Ragdoll {
         smoothstep(TOE_IN, BACK, rise)
     }
 
-    pub(super) fn boot_rotation(&self, side: usize) -> DQuat {
+    pub(super) fn boot_rotation(&self, side: usize, free: DQuat) -> DQuat {
         let ski = self.bodies[SKI + side].pose.q;
-        if self.attached[side] {
-            return ski;
-        }
-        let shank = self.bodies[SHANK[side]].pose.q;
         let seat = self
             .rise
             .as_ref()
             .map_or(0., |r| r.seating(side, self.rising()));
         if seat == 0. {
-            shank
+            free
         } else {
-            shank.slerp(ski, seat)
+            free.slerp(ski, seat)
         }
     }
 

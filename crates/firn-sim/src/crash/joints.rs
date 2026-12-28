@@ -104,6 +104,21 @@ impl Ragdoll {
         let mut lambda = [DVec3::ZERO; N];
         let alpha = self.tune.compliance / (h * h);
         let old = self.bodies.map(|b| b.pose);
+        let neck = old[2].q.conjugate() * old[3].q;
+        let project = |i: usize, limit: Limit, rel: DQuat| {
+            // A direct hit can stop the head before the shoulders arrive.
+            // Resist the excess turn in the joint solve so the chest takes
+            // the opposite torque. The head and chest can each turn at
+            // LIMB_SPIN against the body, even in a fast somersault.
+            if i == 3 {
+                let turn = shortest(rel * neck.conjugate()).xyz();
+                let half = LIMB_SPIN * h;
+                if turn.length_squared() > half * half {
+                    return limit.project(rotate(neck, turn.normalize() * (2. * half)));
+                }
+            }
+            limit.project(rel)
+        };
         // Both the floor and the face of a rock can leave anchors apart.
         // Carry the split on all axes. Feeding the sideways displacement
         // back as velocity would deliver the same impact a second time.
@@ -143,7 +158,7 @@ impl Ragdoll {
                 b.pose.p -= delta / b.mass;
                 a.pose.q = rotate(a.pose.q, ra.cross(delta) * ia);
                 b.pose.q = rotate(b.pose.q, rb.cross(-delta) * ib);
-                let desired = a.pose.q * j.limit.project(a.pose.q.conjugate() * b.pose.q);
+                let desired = a.pose.q * project(i, j.limit, a.pose.q.conjugate() * b.pose.q);
                 let correction = shortest(desired * b.pose.q.conjugate()).xyz() * (2. / (ia + ib));
                 a.pose.q = rotate(a.pose.q, -correction * ia);
                 b.pose.q = rotate(b.pose.q, correction * ib);
@@ -166,7 +181,7 @@ impl Ragdoll {
             if i != 0 {
                 let j = self.joints[i - 1];
                 let p = self.bodies[j.parent].pose;
-                b.pose.q = (p.q * j.limit.project(p.q.conjugate() * b.pose.q)).normalize();
+                b.pose.q = (p.q * project(i, j.limit, p.q.conjugate() * b.pose.q)).normalize();
                 let pos = p.point(j.a) - b.pose.q * j.b;
                 offset += (b.pose.p - pos) * b.mass;
                 b.pose.p = pos;

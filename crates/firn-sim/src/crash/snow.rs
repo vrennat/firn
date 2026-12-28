@@ -108,9 +108,11 @@ impl Ragdoll {
         let mut c = Contacts::default();
         for i in self.order {
             let free = !self.linked(i);
+            let heel = self.heel(i);
             let b = &mut self.bodies[i];
             for (k, local, r) in pads(i, &self.tune, &self.board, self.order[4] != 4, self.elapsed)
             {
+                let local = if k == 0 { heel.unwrap_or(local) } else { local };
                 c.sample(
                     terrain,
                     tiles,
@@ -355,7 +357,7 @@ impl Contacts {
                 let r = b.com() - w.com;
                 let own = b.velocity - w.velocity - w.spin.cross(r);
                 b.velocity = slide + spin.cross(r) + own * limbs;
-                b.spin = spin + (b.spin - w.spin).clamp_length_max(14.) * limbs;
+                b.spin = spin + (b.spin - w.spin).clamp_length_max(LIMB_SPIN) * limbs;
             } else {
                 // Brake arms dig in even when the rails carry very little load.
                 if let Some(p) = skis.iter().find(|p| p.body == i) {
