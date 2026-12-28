@@ -604,7 +604,7 @@ mod tests {
                 let shot = square(&g, &map);
                 map.reset();
                 let contrast = |start: usize| {
-                    let rows = shot.chunks_exact(256).skip(start).take(12);
+                    let rows = shot.as_chunks::<256>().0.iter().skip(start).take(12);
                     rows.flatten().map(dark).sum::<f32>() / 12.
                 };
                 let a = contrast(36);
@@ -616,7 +616,9 @@ mod tests {
                     "{pass} {side}: {a} {b} {c}"
                 );
                 let rim = |start| {
-                    shot.chunks_exact(256)
+                    shot.as_chunks::<256>()
+                        .0
+                        .iter()
                         .skip(start)
                         .take(12)
                         .flatten()
