@@ -209,6 +209,7 @@ pub fn touch_load(s: &Skier, incoming: DVec3, speed: f64) -> f64 {
 /// What one ski has reported to the renderer so far.
 #[derive(Clone, Copy, Debug, Default)]
 struct MarkState {
+    backwards: bool,
     tail: Option<DVec3>,
     swept: DVec3,
 }
@@ -854,46 +855,60 @@ impl Sim {
             trail.tail = None;
             return;
         }
-        // The back of the running length leaves the final groove. A skidding
-        // ski also wipes the snow it slides over, all along its length.
-        let tail = -ski.shape.rise_from_tail * 0.96;
+        // The last part of the running length leaves the final groove.
+        // Going switch that's the shovel. Keep the same end through the
+        // small changes of direction in a sideslip or a stop.
+        let speed = ski.report.forward_speed;
+        if fabs(speed) > 1. && trail.backwards != (speed < 0.) {
+            trail.backwards = speed < 0.;
+            trail.tail = None;
+        }
+        let back = -ski.shape.rise_from_tail * 0.96;
+        let front = ski.shape.rise_from_tip * 0.96;
+        let tail = if trail.backwards { front } else { back };
         let at = pose.point(DVec3::new(0.0, 0.0, tail));
         let Some(last) = trail.tail else {
             trail.tail = Some(at);
             trail.swept = pose.p;
             return;
         };
+        let mut print = |s: f64, length: f64| {
+            let mut mark = slice(ski, &pose, terrain, s, length, hardness, i);
+            // The end of a ski lifts a little now and then, over snow that the
+            // middle has pressed before it.
+            let pressed = ski.report.depth_mid.min(0.003) as f32;
+            let lift = (pressed - mark.depth[0].max(mark.depth[1])).max(0.0);
+            mark.depth = mark.depth.map(|d| d + lift);
+            // The stroke goes in the direction of travel. Keep 'across'
+            // with the ski so the depths still identify the loaded edge.
+            if trail.backwards {
+                mark.along = -mark.along;
+            }
+            self.marks.push(mark);
+        };
         let moved = (at - last).length();
+        if moved > 0.02 {
+            print(tail, moved.min(0.08));
+            trail.tail = Some(at);
+        }
+        // A ski that also moves sideways wipes the snow with all of its edge that
+        // is in it, a finger's width further each time. So a drift of three degrees
+        // leaves a narrow smear, and a stop one as wide as the ski is long.
         let since = pose.p - trail.swept;
         let slide = fabs(since.dot(pose.left()));
-        // The tail alone covers the snow of a ski that drifts by a degree or two.
-        let skids = slide > 0.1 * fabs(since.dot(pose.forward()));
-        if slide > 0.03 {
+        if slide > 0.012 {
             trail.swept = pose.p;
-        }
-        if slide > 0.03 && skids {
-            let (a, b) = (tail, ski.shape.rise_from_tip);
-            let parts = 10;
-            let step = (b - a) / f64::from(parts);
-            for k in 0..parts {
-                let s = a + (f64::from(k) + 0.5) * step;
-                self.marks
-                    .push(slice(ski, &pose, terrain, s, step, hardness, i));
+            // Steering can turn the current ski across an old chord even
+            // in a clean carve. Confirm actual sideways slip at the boot.
+            if fabs(ski.report.slip_speed) > 0.02 * fabs(speed)
+                && let Some([lo, hi]) = ski.contact_span()
+            {
+                let (a, b) = (fmax(lo, back), fmin(hi, front));
+                if b - a > 0.1 {
+                    print((a + b) * 0.5, b - a);
+                }
             }
-        } else if moved > 0.02 {
-            self.marks.push(slice(
-                ski,
-                &pose,
-                terrain,
-                tail,
-                moved.min(0.08),
-                hardness,
-                i,
-            ));
-        } else {
-            return;
         }
-        trail.tail = Some(at);
     }
 
     fn publish(&mut self, terrain: &dyn Terrain) {

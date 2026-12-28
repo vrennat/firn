@@ -52,8 +52,12 @@ fn frost(p: vec2f, footprint: f32) -> f32 {
 }
 
 fn weight(p: vec2f) -> f32 {
+    // The map snaps every 80 cm, six metres ahead of the eye. Fade by
+    // distance to the moving viewer, reserving the outer texels for wrap.
     let r = abs(p - frame.grooves.xy);
-    return (1. - smoothstep(15., 18.9, max(r.x, r.y))) * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
+    let safe = 1. - smoothstep(16., 18.6, max(r.x, r.y));
+    let near = 1. - smoothstep(8., 18., length(p - frame.eye.xz));
+    return near * safe * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
 }
 
 struct Tile {
@@ -104,21 +108,22 @@ fn trench(d: Dug) -> f32 {
 // much ground as the vertex stands for.
 fn fineDent(p: vec2f, l: i32) -> vec2f {
     if l == 0 {
-        let m = mass(p);
-        return vec2f(m.x, trench(Dug(m.x, m.y, vec2f(0.))));
+        let m = tent(p, false);
+        return vec2f(m.height, trench(m));
     }
+    // A ski is only about 10 cm wide. Once a vertex stands for more
+    // than that, a full-depth displacement aliases into a row of teeth.
+    // Low-pass the geometry before the rings morph. The fragment shader
+    // still sees the full depth, lips and normals of the original cut.
     if l == 1 {
-        let u = vec2f(.05, 0.);
-        let m = .25 * (mass(p + u) + mass(p - u) + mass(p + u.yx) + mass(p - u.yx));
-        return vec2f(m.x, trench(Dug(m.x, m.y, vec2f(0.))));
+        let u = vec2f(.04, .04);
+        let v = vec2f(u.x, -u.y);
+        let m = .25 * (mass(p + u) + mass(p - u) + mass(p + v) + mass(p - v));
+        return vec2f(.58 * m.x, trench(Dug(m.x, m.y, vec2f(0.))));
     }
-    if l > 3 {return vec2f(0.);}
-    var m = block(p).x;
-    if l == 3 {
-        let u = vec2f(.2, 0.);
-        m = .25 * (block(p + u).x + block(p - u).x + block(p + u.yx).x + block(p - u.yx).x);
-    }
-    return vec2f(m, smoothstep(.01, .05, abs(m)));
+    if l > 2 {return vec2f(0.);}
+    let m = tent(p, true);
+    return vec2f(.12 * m.height, trench(m));
 }
 
 // How far the 5 cm map of the tracks has given way to the 20 cm one. After a cut, while
@@ -230,7 +235,12 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
         let broad=smoothstep(.010,.037,avg.w);
         displacement=mix(.07,.52,broad)*avg.x*min(1.,.060/spacing);
     }
-    let height = mix(made.x, displacement, blend);
+    // Keep the full relief at the boots. Beyond them a grazing view
+    // magnifies each step in the walls. Use the same continuous falloff
+    // for both sides of a ring boundary, leaving the stored snow alone.
+    let focus = frame.levels[0].xy * frame.levels[0].z + .025;
+    let reliefScale = 1. - .72 * smoothstep(1., 4., length(xz - focus));
+    let height = mix(made.x * reliefScale, displacement, blend);
     let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
     let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
     var p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
@@ -327,8 +337,7 @@ fn foot(p: vec2f) -> Foot {
 
 // The tracks as lines, from the finest map that reaches this far.
 fn line(p: vec2f, f: Foot) -> f32 {
-    let r = abs(p - frame.lines[0].xy);
-    let reach = max(r.x, r.y);
+    let reach = length(p - frame.eye.xz);
     let out = smoothstep(500., 580., reach);
     if out >= 1. {return 0.;}
     let taps = samples(f, 1.5 * f.thin);
@@ -336,7 +345,7 @@ fn line(p: vec2f, f: Foot) -> f32 {
     // are as long as the gap between samples, or a line slips through the gaps
     // and turns to dashes.
     let gap = max(f.thin, f.length / taps * 1.2);
-    let level = clamp(max(log2(reach / 17.), log2(gap / .025)), 0., 4.);
+    let level = clamp(log2(max(max(reach / 15., gap / .025), 1.)), 0., 4.);
     let l = min(i32(level), 3);
     let k = smoothstep(.55, 1., level - f32(l));
     var sum = 0.;
@@ -365,10 +374,10 @@ fn stain(p: vec2f, f: Foot, drawn: f32) -> f32 {
 }
 
 // A track lies in the shade of its own walls, so it loses sun more than sky.
-// Looking back, the whole line has to read on the face: with distance it gets
-// bolder than an average of its snow would be.
+// Match the near cavity tint through the crossfade. Increase contrast
+// only once the track is distant enough to disappear into the face.
 fn stainTint(amount: f32, dist: f32) -> vec3f {
-    let bold = mix(1., 1.8, smoothstep(50., 450., dist));
+    let bold = mix(.34, 1.8, smoothstep(74., 450., dist));
     return 1. - min(.75, amount * bold) * vec3f(1., .88, .67);
 }
 
@@ -595,22 +604,15 @@ fn surfaceColor(t:Tile)->vec4f{
     var slope=vec2f(0.);
     var print=vec4f(0.,min(1.,drawn*1.2),0.,0.);
     var ribbon=min(1.,drawn*3.);
-    var pTrack = p;
     if printed > 0. {
-        // Near-field 4-step Parallax Occlusion Mapping on carved tracks & powder lips.
-        let pomFade = (1. - smoothstep(6., 16., dist)) * (1. - deep) * (1. - frame.effects.w);
-        if pomFade > .01 {
-            let vRay = (-v.xz / max(v.y, .28)) * (.048 * pomFade);
-            var hCur = .024;
-            let hStep = hCur * .25;
-            var q = p;
-            for (var s = 0; s < 4; s++) {
-                let dSample = detail(q).x;
-                if dSample >= hCur { break; }
-                q += vRay * .25;
-                hCur -= hStep;
-            }
-            pTrack = q;
+        // The vertex pass already moved the surface. Offset the fine
+        // relief by its signed height along the sightline on this slope.
+        // At untouched snow the offset must be zero at every camera angle.
+        let fade = (1. - smoothstep(5., 13., dist)) * blend * (1. - frame.effects.w);
+        var pTrack = p;
+        if fade > .01 {
+            let ray = v.xz * (hill.y / max(dot(v, hill), .32));
+            pTrack += ray * (clamp(detail(p).x, -.006, .006) * fade);
         }
         let fine=detail_filtered(pTrack,footprint);
         print=mix(print,fine,printed);
@@ -645,8 +647,12 @@ fn surfaceColor(t:Tile)->vec4f{
     // Rock is where the skis meet it. The wall of a trench is snow, and so is a groomed one.
     let rock=select(max(t.b.w,(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
     let rubble=broken*(1.-smoothstep(4.,14.,dist));
+    // The polished centre is smooth. Loose snow bunches up on the walls
+    // and the outer shoulder in small clods that stay put as the eye moves.
+    let edge = max(smoothstep(.08, .62, length(bend)) * deep, smoothstep(.003, .025, dug.loose));
+    let shoulder = edge * (1. - smoothstep(.009, .04, footprint)) * (1. - ice);
     var crumb=vec3f(0.);
-    if rubble>.001 {crumb=crumbs(w)*rubble;}
+    if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + 1.24 * shoulder);}
     let fine = 1. - smoothstep(.005, .025, footprint);
     // Loose snow lies on the ribs where a body slid. A ski throws up less.
     let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
@@ -666,7 +672,8 @@ fn surfaceColor(t:Tile)->vec4f{
         * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
         * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
     shade *= cordShadow;
-    let cavity = saturate(track * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
+    // Fade only once. The track mask already contains (1. - blur).
+    let cavity = saturate(cut.y * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
     let lit = sunThrough(t.p, n, deep, open) * shade;
     let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
     let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
@@ -692,9 +699,11 @@ fn surfaceColor(t:Tile)->vec4f{
         );
     }
     let absorb = vec3f(.31, .21, .125);
-    // Contrast at the scale of a turn survives even in open shade.
-    let grooming = cord*(.035*sin(6.2831853*lanePhase) - .095*joinLine);
-    let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine);
+    // Adjacent grooming passes overlap. Leave a faint change of nap at
+    // their joins, well below the contrast of the individual ribs.
+    let grooming = cord*(.015*sin(6.2831853*lanePhase) - .02*joinLine);
+    let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
+        + shoulder * (.13 * crumb.y + .07 * fresh.fine);
     // Light that comes down through a wall turns blue. A floor the sun reaches is white.
     var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
     let facing = dot(hill.xz, sun.xz);

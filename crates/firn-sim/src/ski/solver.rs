@@ -469,6 +469,13 @@ impl Ski {
         }
     }
 
+    /// Extent of the loaded edge on the last tick, in metres from the boot.
+    pub(crate) fn contact_span(&self) -> Option<[f64; 2]> {
+        let mut loaded = self.stations.iter().filter(|st| st.touches());
+        let first = loaded.next()?.s;
+        Some(loaded.fold([first; 2], |[a, b], st| [fmin(a, st.s), fmax(b, st.s)]))
+    }
+
     /// Forgets the snow. Call after moving the ski by hand.
     pub fn reset(&mut self) {
         for s in &mut self.slices {

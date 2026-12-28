@@ -53,6 +53,42 @@ fn press(sim: &mut Sim, hill: &Plane, side: f64) {
 }
 
 #[test]
+fn a_pivot_wipes_one_contact_span_then_trails_the_shovel_in_switch() {
+    let hill = Plane::preset(16., SnowPreset::FirmGroomed);
+    let mut sim = on(&hill, 18.);
+    let mut swept = [0; 2];
+    let mut lines = [[0; 2]; 2];
+    for tick in 0..2400 {
+        let tap = if tick == 500 {
+            Buttons::SWITCH
+        } else {
+            Buttons::default()
+        };
+        sim.step(&hill, &InputFrame::from_axes(0., 0., 0., 0., tap));
+        let mut edge = [false; 2];
+        for m in sim.marks.drain().into_iter().filter(|m| m.ski < 2) {
+            let i = usize::from(m.ski);
+            let boot = sim.snapshot().boots[i];
+            if m.length > 0.08 {
+                assert!(!edge[i], "overlapping sections of ski {i} on tick {tick}");
+                assert!(m.length > 0.1 && m.length < 2.1);
+                edge[i] = true;
+                swept[i] += 1;
+            } else if !(500..=2100).contains(&tick) {
+                let end = m.position - boot.p;
+                let backwards = tick > 2100;
+                assert!(end.dot(m.along) < -0.3, "{tick} mark is ahead of the boot");
+                assert_eq!(end.dot(boot.forward()) > 0., backwards);
+                assert!(m.along.dot(sim.snapshot().velocity) > 0.);
+                lines[usize::from(backwards)][i] += 1;
+            }
+        }
+    }
+    assert!(swept.iter().all(|&n| n > 10), "{swept:?}");
+    assert!(lines.iter().flatten().all(|&n| n > 50), "{lines:?}");
+}
+
+#[test]
 fn pivot_slides_both_boots_on_the_plane_without_a_pop() {
     let hill = Plane::preset(16., SnowPreset::FirmGroomed);
     let n = hill.surface(0., 0.).normal();

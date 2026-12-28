@@ -31,9 +31,9 @@ const MIPS: u32 = 8;
 const PAUSE: u32 = 30;
 /// Seconds to restore old tracks. Always finish a tile we have started.
 const RESTORE: f64 = 0.0015;
-/// The 5 cm map hands over to the 20 cm one at this distance, in metres, and begins to
-/// that much before.
-const REACH_FINE: f32 = 75.;
+/// The 5 cm map has 76.8 m on each side of its centre. Allow half a tile
+/// for snapping its storage to the grid and a metre for the filter taps.
+const REACH_FINE: f32 = 74.;
 const FADE: f32 = 9.;
 
 /// The part of the 5 cm map that is shown is a square. After a cut it grows from the skis,
@@ -279,11 +279,6 @@ impl Window {
             4,
             bytemuck::cast_slice(data),
         );
-    }
-
-    /// Its middle, world X and Z.
-    fn centre(&self) -> DVec2 {
-        (self.lo.unwrap_or_default() + self.tiles() / 2).as_dvec2() * TILE
     }
 }
 
@@ -586,10 +581,9 @@ impl Trails {
             }
             self.near.has(*k)
         });
-        let shown = Shown {
-            skis,
-            viewer: self.near.centre(),
-        };
+        // Fade about the moving eye. The map origin jumps by 3.2 m at a
+        // tile boundary, enough to switch half the blend in one frame.
+        let shown = Shown { skis, viewer };
         // The next one is the last.
         self.coming
             .sort_by_cached_key(|k| std::cmp::Reverse((shown.reaches(*k) * 1e6) as i64));
@@ -626,7 +620,7 @@ impl Trails {
                 self.waited = 0.0;
             }
         }
-        let (a, b) = (middle.as_vec2(), self.mid.centre().as_vec2());
+        let (a, b) = (middle.as_vec2(), viewer.as_vec2());
         Vec4::new(a.x, a.y, b.x, b.y)
     }
 
@@ -1017,7 +1011,11 @@ mod tests {
             assert!(fade < end && end - fade <= FADE);
             [middle - f64::from(end), middle + f64::from(end)]
         };
-        assert_eq!(shown.area(1.), (shown.viewer, [66., 75.]));
+        assert_eq!(shown.area(1.), (shown.viewer, [65., 74.]));
+        // Even at the farthest the eye can be from the rounded tile
+        // centre, the filter still reads inside the 5 cm map.
+        let limit = 0.5 * (N as f64 * CELL - TILE);
+        assert!(f64::from(shown.area(1.).1[1]) + 1. <= limit);
         // It touches no tile before its time.
         let tile = |i: i32| IVec2::new(i % 47 - 10, i / 47 - 25);
         for (k, part) in (0..47 * 47).map(|i| (tile(i), shown.reaches(tile(i)))) {

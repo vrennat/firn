@@ -3,13 +3,12 @@
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
 use crate::{
-    bands::{Band, Bands, LIMB, POLE, RUNNEL, SLICES, aside, limb, single, wipes},
+    bands::{Band, Bands, LIMB, POLE, RUNNEL, aside, limb, single, wipes},
     poles::FIRST as POLES,
     render::*,
 };
 use firn_sim::snow::{BODY, SkiMark};
 use glam::{DVec2, IVec2, Vec2, Vec3Swizzles, Vec4};
-use std::collections::VecDeque;
 use wgpu::*;
 const N: i32 = 3072;
 /// Texels per metre of the profile, and of the lines from near to far.
@@ -271,8 +270,6 @@ pub struct Grooves {
     lines: [Map; LINES.len()],
     /// The newest bit of track of each tail and pole.
     last: [Option<SkiMark>; 4],
-    /// The newest slices of each skidding ski, from tail to tip.
-    wiped: [VecDeque<SkiMark>; 4],
     /// Bands the lines still lack, and 60 Hz frame units since they were last printed.
     waiting: Vec<Band>,
     waited: f32,
@@ -311,7 +308,6 @@ impl Grooves {
             profile: Map::new(d, near, 0, RATE, "imprint"),
             lines: std::array::from_fn(|i| Map::new(d, lines.clone(), i as u32, LINES[i], "line")),
             last: [None; 4],
-            wiped: Default::default(),
             waiting: vec![],
             waited: 0.0,
             step_frames: 1.0,
@@ -339,7 +335,6 @@ impl Grooves {
             map.origin = None;
         }
         self.last = [None; 4];
-        self.wiped = Default::default();
         self.waiting.clear();
     }
     /// The newest mark as a band, joined to the one before it. `None` if other
@@ -351,30 +346,18 @@ impl Grooves {
         let pen = usize::from(m.ski).min(3);
         let point = m.position.xz();
         let along = m.along.xz().normalize_or_zero();
-        // A tenth of a sliding ski goes on from the same tenth a moment ago.
-        // Its neighbour along the ski says nothing about how the ski moves.
-        let last = if wipes(&m) {
-            let wiped = &mut self.wiped[pen];
-            wiped.push_back(m);
-            (wiped.len() > SLICES as usize)
-                .then(|| wiped.pop_front())
-                .flatten()
-        } else {
-            self.last[pen].replace(m)
-        };
+        if wipes(&m) {
+            return Some(single(&m, DVec2::ZERO));
+        }
+        let last = self.last[pen].replace(m);
         let delta = last.map_or(DVec2::ZERO, |prev| point - prev.position.xz());
-        // Consecutive tail stamps can have gaps. Do not join distant
-        // slices, independent ski nodes or a takeoff and a landing.
+        // Consecutive tail stamps can have gaps. Do not join a takeoff and a landing.
         let travel = delta.length();
-        let joins = m.ski < POLES && !wipes(&m) && travel < 0.06 && delta.dot(along) > 0.;
+        let joins = m.ski < POLES && travel < 0.06 && delta.dot(along) > 0.;
         let sweep = if joins { delta } else { DVec2::ZERO };
-        // Even at walking speed, a ski moving almost broadside
-        // sweeps a band. A speed threshold alone leaves isolated
-        // parallel cuts every time the solver emits a new slice.
+        // The whole ski wipes over what its tail leaves when it moves almost broadside.
         let slides = m.ski < POLES && (0.01..0.15).contains(&travel);
-        let aside = if slides { aside(delta, along) } else { 0. };
-        // The whole ski wipes over what its tail leaves then.
-        (wipes(&m) || aside < 0.5).then(|| single(&m, sweep, aside))
+        (!slides || aside(delta, along) < 0.5).then(|| single(&m, sweep))
     }
     /// Prints new marks, and the old ones that came into view. Returns the
     /// windows of the maps for the shader, the finest first.
@@ -541,12 +524,9 @@ mod tests {
             for i in 0..60 {
                 let z = 0.6 + f64::from(i) * 0.034;
                 marks.push(mark(-0.5, z - 0.01, 0.02, 0.004));
-                for k in 0..10 {
-                    let shake = f64::from((i * 7 + k * 3) % 5) * 0.001;
-                    let clear = i % 4 == 1 && !(2..8).contains(&k);
-                    let depth = if clear { -0.002 } else { 0.002 + shake };
-                    marks.push(mark((f64::from(k) - 4.5) * 0.096, z, 0.096, depth));
-                }
+                let shake = f64::from((i * 7) % 5) * 0.001;
+                let contact = if i % 4 == 1 { 0.576 } else { 0.96 };
+                marks.push(mark(0., z, contact, 0.002 + shake));
             }
             let mut look = |marks| {
                 let mut e = g.device.create_command_encoder(&Default::default());

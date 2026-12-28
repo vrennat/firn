@@ -15,7 +15,11 @@ struct Slice {
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
 @location(2) profile: vec4f, @location(3) relative: vec4f) -> Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
-    let local = uv * (abs(path.zw) * .5 + across.z + .33);
+    // Along the way and across it, with room for the soft edges and the mask.
+    let long = vec2f(-across.y, across.x);
+    let texel = across.w / 3072.;
+    let room = select(vec2f(across.z + .33), vec2f(across.z + .22, max(.12, texel)), relative.z < 1.);
+    let local = long * uv.y * (abs(dot(path.zw, long)) * .5 + room.y) + across.xy * uv.x * room.x;
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
     return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, floor(relative.z),
         relative.w, 1. - 4. * fract(relative.z));
@@ -44,7 +48,7 @@ fn scatter(cell: vec2u) -> f32 {
 // Lumps about `size` texels wide that stay where they are in the world, 0 to 1.
 fn lumps(at: vec2f, size: f32) -> f32 {
     let p = at / size;
-    let c = vec2u(p);
+    let c = vec2u(vec2i(floor(p)));
     let f = fract(p);
     let w = f * f * (3. - 2. * f);
     let o = vec2u(1, 0);
@@ -172,52 +176,68 @@ fn freshPrint(s: Slice) -> vec4f {
         smoothstep(.026, .078, mean_d),
         soft_pack * smoothstep(.006, .026, max(mean_d, deep * .55)),
     );
-    let skid = s.contact.z;
     let ice = smoothstep(.80, .95, s.hardness) * (1. - soft);
-    let base = width + skid * .048;
-    let edge = width * side;
+    // Snow that was wiped and not cut: by the edge alone below 0, which leaves
+    // the next print beside this one, and over the whole width above 0.
+    let wiped = abs(s.contact.z);
+    let skid = max(0., s.contact.z);
+    let flat_raw = flatness(s.contact.xy, width);
+    let flat_base = flat_raw * (1. - wiped) * (1. - soft);
+    let whole = max(skid, flat_raw * wiped);
+    // Rubble and scraped patches that stay where they are in the world, so that
+    // print after print over the same snow brings out the same ones. Turned, or
+    // the rows of the map would show as ribs.
+    let turned = vec2f(.8 * s.pos.x + .6 * s.pos.y, .8 * s.pos.y - .6 * s.pos.x + 3072.);
+    let grain = lumps(turned, 3.3);
+    let scrap = lumps(turned + 503., 13.);
+    let rough = smoothstep(.2, .8, .6 * grain + .4 * scrap);
+    let edge = width * side * (1. - whole);
     // Encode a broad squared-distance lobe in the polish channel. It
     // survives bilinear interpolation even for a sub-texel edge centre.
-    // Grow a single swept band from the loaded edge. Cross-fading two
-    // profiles would pop from narrow to wide at the polish threshold.
-    let offset = max(0., abs(x - edge * (1.-skid)) - base * .86 * skid);
+    let offset = max(0., abs(x - edge) - width * whole + wiped * .02 * (.5 * scrap + .5 * grain - .4));
     // Tip and tail of a ski that slides sideways come out of the snow slowly.
     let ends = skid * smoothstep(.1, .25, width);
-    let uEdge = offset / (.041 + .065*skid + .2*ends);
+    let uEdge = offset / (.041 + .022*wiped + .2*ends);
     let line = saturate(1. - uEdge * uEdge);
     let cut = 1. - smoothstep(.001, mix(.019, .012, ice), offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
-    let flat_raw = flatness(s.contact.xy, width);
-    let flat_base = flat_raw * (1. - skid) * (1. - soft);
     let bed = flat_base * (1. - smoothstep(width * .7, width + .012, abs(x)));
-    let blur=skid*(1.-soft);
+    let blur = wiped * (1.-soft);
     let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
-    let depth = mix(min(deep, mix(.0045, .001, ice)) * (1. - flat_base), max(0., tilt), soft) * track
+    let scraped = mix(1., .25 + .5 * rough, blur);
+    let depth = mix(min(deep, mix(.0045, .001, ice)) * scraped * (1. - flat_base), max(0., tilt), soft) * track
         + .0012 * bed * (1. - ice);
     let outside = side * x;
-    let rimX = mix(mix(width + .019, base + .022, skid), width + .062, soft);
+    let rimX = mix(width + .019, width + .062, soft);
     let rimWidth = mix(.024, .056, soft);
     let rimSide = 1. - smoothstep(.0, rimWidth, abs(outside - rimX));
     let rimBoth = soft * flat_raw * (1. - smoothstep(.0, rimWidth, abs(-outside - rimX)));
     let rim = max(rimSide, rimBoth);
-    let polish = saturate(.52 + s.contact.w / 110000. + skid * .15);
+    let polish = saturate(.52 + s.contact.w / 110000. + wiped * .15);
     // Polish fades more gradually than depth at the ends of a wipe.
     // Round the corners where the edge and tip falloffs meet.
     let tail=max(0.,abs(y)-.009);
     let endPolish=saturate(1.-tail*tail*5.6);
-    let polished=line*(1.-.129*skid)*mix(blend,endPolish,blur);
-    // Polish shows from .79 up, see `detail` in snow.wgsl.
-    let base_polish = (.79 * step(.001, bed) + .067 * bed) * blend;
-    let faint = 1. - ice * mix(.125, .045, max(skid, flat_base));
+    // Polish shows from .79 up, see `detail` in snow.wgsl. A cut is dark, and a
+    // wipe fainter and as uneven as the rubble in it. What hardly touched the
+    // snow hardly shows, so that no print begins or ends as a rectangle.
+    let touch = smoothstep(0., .0015, deep);
+    let strength = mix(1., mix(.876, .887, rough), wiped);
+    let whole_line = line * strength * mix(blend,endPolish,blur);
+    let polished = select(whole_line, .79 + (whole_line - .79) * touch, whole_line > .79);
+    let base_polish = (.79 * step(.001, bed) + (.061 + .012 * rough) * bed * touch) * blend;
+    let faint = 1. - ice * mix(.125, .045, max(wiped, flat_base));
     let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish) * faint;
-    let lip = mix(.068 * polish * (1.-skid*.8) * (1. - flat_base) * (1. - .6 * ice), min(.13,deep),soft);
+    let lip = mix(.068 * polish * (1.-wiped) * (1. - flat_base) * (1. - .6 * ice), min(.13,deep),soft);
+    // Crumbs that a wipe leaves lying on it.
+    let crumbs = .16 * blur * (1. - ice) * touch * smoothstep(.62, .95, grain) * smoothstep(.0, .5, line);
     // Cover the entire derivative footprint of the mechanical cut.
     // A tighter mask lets one corner of a 5 cm cell poke through the wall.
-    let mask = (1. - smoothstep(base + .122, base + .211, abs(x))) * blend;
+    let mask = (1. - smoothstep(width + .122, width + .211, abs(x))) * blend;
     // Fade the depth at the tips of a broad wipe without breaking its polish.
-    let pressure = mix(1., 1.-smoothstep(.54,1.,abs(x)/base), ends);
-    return vec4f(sqrt(depth / .38 * pressure) * blend, rim * blend * lip, imprint, mask);
+    let pressure = mix(1., 1.-smoothstep(.54,1.,abs(x)/width), ends);
+    return vec4f(sqrt(depth / .38 * pressure) * blend, max(rim * lip, crumbs) * blend, imprint, mask);
 }
 
 // The same track on a coarser map: how much darker a texel is on average. A
@@ -245,15 +265,17 @@ fn freshPrint(s: Slice) -> vec4f {
         s.kind < .5,
     );
     let ice = smoothstep(.80, .95, s.hardness);
-    let skid = s.contact.z;
-    let flat_base = flatness(s.contact.xy, width) * (1. - skid) * (1. - soft);
+    let wiped = abs(s.contact.z);
+    let skid = max(0., s.contact.z);
+    let flat_base = flatness(s.contact.xy, width) * (1. - wiped) * (1. - soft);
     var middle = width * side * (1. - max(max(skid, soft), flat_base));
-    var half = mix(mix(mix(.016, width, flat_base), width + .02, skid), width + .01, soft);
+    var half = mix(mix(mix(.016, width, flat_base), width + .015, skid), width + .01, soft);
     // As `detail` in snow.wgsl shades the full profile.
-    var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .129 * skid), .39, soft);
+    var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .12 * wiped), .39, soft);
+    if s.kind < .5 {strength *= mix(smoothstep(0., .0015, deep), 1., soft);}
     strength *= mix(1., .3, flat_base);
     // As `faint` in `imprint` comes out.
-    strength *= 1. - ice * (1. - soft) * mix(.55, .73, max(skid, flat_base));
+    strength *= 1. - ice * (1. - soft) * mix(.55, .73, max(wiped, flat_base));
     if s.kind > .5 {
         middle = 0.;
         half = width;
