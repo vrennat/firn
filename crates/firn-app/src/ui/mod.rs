@@ -79,10 +79,10 @@ impl UiOverlay {
         &mut self,
         window: &Window,
         event: &winit::event::WindowEvent,
-        modal_text_open: bool,
+        paste_target: bool,
     ) -> bool {
         #[cfg(target_arch = "wasm32")]
-        let _ = modal_text_open;
+        let _ = paste_target;
         #[cfg(not(target_arch = "wasm32"))]
         match event {
             winit::event::WindowEvent::ModifiersChanged(m) => {
@@ -97,7 +97,7 @@ impl UiOverlay {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.paste_modifier
-            && (modal_text_open || self.wants_keyboard_input())
+            && (paste_target || self.wants_keyboard_input())
             && let winit::event::WindowEvent::KeyboardInput { event: kev, .. } = event
             && kev.state.is_pressed()
             && matches!(
@@ -105,8 +105,12 @@ impl UiOverlay {
                 winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyV)
             )
             && let Some(state) = &mut self.winit_state
-            && let Some(clip) = crate::clipboard::paste()
         {
+            // egui-winit uses an in-memory clipboard here. Don't reuse an
+            // old address or note when the system clipboard has no text.
+            let Some(clip) = crate::clipboard::paste() else {
+                return true;
+            };
             state.set_clipboard_text(clip);
         }
         self.winit_state

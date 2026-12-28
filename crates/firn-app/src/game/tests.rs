@@ -577,11 +577,22 @@ fn a_spillway_restart_never_goes_back_to_pendulum() {
     game.settings = UserSettings::load(&store);
     drop(&mut game, 10);
     assert_eq!(game.ride.pin(), Some(pin));
-    game.apply_command(UiCommand::ClearPin);
+    game.apply_command(UiCommand::Pause);
+    press(&mut game, |a| a.action_y = true);
     assert_eq!(game.ride.pin(), None);
+    press(&mut game, |a| a.action_y = true);
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.settings.run_pin(firn_world::HOME), Some(pin));
+    press(&mut game, |a| a.action_y = true);
+    game.apply_command(UiCommand::Resume);
+    game.flush_settings(&store);
+    game.settings = UserSettings::load(&store);
     drop(&mut game, 8);
     assert_eq!(game.ride.pin(), Some(pipe));
     drop(&mut game, 10);
+    game.apply_command(UiCommand::Pause);
+    assert!(game.pause_pin_action().is_none());
+    press(&mut game, |a| a.action_y = true);
     assert_eq!(game.ride.pin(), None);
 }
 

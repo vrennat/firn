@@ -399,14 +399,32 @@ impl GameSession {
                 self.reset_replay_snow_state();
                 self.show_banner("Fresh snow — tracks cleared", 2.2);
             }
-            UiCommand::ClearPin => {
+            UiCommand::ClearPin | UiCommand::UndoClearPin => {
+                if self.expedition.is_some() || self.confirm.is_some() {
+                    return;
+                }
+                let (pin, message) = if cmd == UiCommand::ClearPin {
+                    let Some(pin) = self.ride.pin() else {
+                        return;
+                    };
+                    self.removed_pin = (self.screen == Screen::Pause).then_some(pin);
+                    (None, "Restart pin removed")
+                } else {
+                    if self.screen != Screen::Pause || self.ride.pin().is_some() {
+                        return;
+                    }
+                    let Some(pin) = self.removed_pin.take() else {
+                        return;
+                    };
+                    (Some(pin), "Restart pin restored")
+                };
                 self.play_ui(UiSound::Select);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
-                self.settings.set_run_pin(self.ride.place(), None);
+                self.settings.set_run_pin(self.ride.place(), pin);
                 self.settings_dirty = true;
                 self.restore_pin();
-                self.show_banner("Pin removed", 2.2);
+                self.show_banner(message, 2.2);
             }
             UiCommand::CycleOverlay => {
                 self.overlay = self.overlay.cycle();

@@ -544,6 +544,19 @@ impl GameSession {
         }
     }
 
+    /// One shortcut for the current run, shared by pointer, keyboard and pad.
+    pub(crate) fn pause_pin_action(&self) -> Option<(&'static str, UiCommand)> {
+        if self.screen != Screen::Pause || self.expedition.is_some() || self.confirm.is_some() {
+            return None;
+        }
+        if self.ride.pin().is_some() {
+            Some(("Remove restart pin", UiCommand::ClearPin))
+        } else {
+            self.removed_pin
+                .map(|_| ("Undo pin removal", UiCommand::UndoClearPin))
+        }
+    }
+
     pub(super) fn step_pause(&mut self, actions: MenuActions) {
         // Exact pause: DO NOT step `self.ride` or mutate its remainder!
         if actions.pause || actions.back {
@@ -554,8 +567,10 @@ impl GameSession {
             self.enter_map();
             return;
         }
-        if actions.action_y && self.ride.pin().is_some() && self.expedition.is_none() {
-            self.apply_command(UiCommand::ClearPin);
+        if actions.action_y
+            && let Some((_, command)) = self.pause_pin_action()
+        {
+            self.apply_command(command);
             return;
         }
         let items = self.pause_items();
@@ -573,7 +588,7 @@ impl GameSession {
         actions: MenuActions,
     ) -> UiCommand {
         let count = items.len();
-        // Entries can disappear, such as "Remove Pin" after using it.
+        // The list can change between visits.
         *focus = (*focus).min(count - 1);
         if actions.up || actions.down {
             *focus = (*focus + if actions.down { 1 } else { count - 1 }) % count;

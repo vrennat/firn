@@ -619,6 +619,69 @@ fn a_pin_confirmed_in_the_corner_replaces_the_drop_in_controls() {
 }
 
 #[test]
+fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused() {
+    use firn_sim::input::{Buttons, InputFrame};
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    game.begin_drop_in();
+    ski(&mut game, 20);
+    game.step_frame(
+        1. / 60.,
+        InputFrame {
+            buttons: Buttons::SET_PIN,
+            ..Default::default()
+        },
+        glam::DVec2::ZERO,
+        Default::default(),
+    );
+    let pin = game.ride.pin().unwrap();
+    game.apply_command(UiCommand::Pause);
+    game.pause_focus = 1;
+    let tick = game.ride.snapshot().tick;
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    let frame = |g: &mut GameSession| painted(&ctx, g, size, vec![]).0;
+    frame(&mut game);
+    let labels = frame(&mut game);
+    let remove: Vec<_> = labels
+        .iter()
+        .filter(|(text, _)| text == "Remove restart pin")
+        .collect();
+    assert_eq!(remove.len(), 1);
+    let target = remove[0].1;
+    assert!(target.top() > size.y * 0.88 && target.right() < size.x);
+    assert!(labels.iter().any(|(t, _)| t == "Restart from pin"));
+    assert!(!labels.iter().any(|(t, _)| t == "Clear pin"));
+    game.apply_command(UiCommand::Ask(Confirm::Leave));
+    assert_eq!(
+        click_at(&ctx, &mut game, size, target.center()),
+        UiCommand::None
+    );
+    assert_eq!(game.ride.pin(), Some(pin));
+    game.step_frame(
+        1. / 60.,
+        Default::default(),
+        glam::DVec2::ZERO,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    click_label(&ctx, &mut game, size, "Remove restart pin");
+    assert_eq!(game.ride.pin(), None);
+    assert!(frame(&mut game).iter().any(|(t, _)| t == "Restart run"));
+    assert_eq!(
+        game.pause_items()[game.pause_focus].command,
+        UiCommand::RestartRun
+    );
+    click_label(&ctx, &mut game, size, "Undo pin removal");
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.ride.snapshot().tick, tick);
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.pause_focus, 1);
+}
+
+#[test]
 fn pause_controls_returns_to_same_row_and_preserves_the_run() {
     let mut game = session();
     game.settings.ui_size = UiSize::Large;
