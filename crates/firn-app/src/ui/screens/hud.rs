@@ -1,4 +1,5 @@
 mod corner;
+mod lift;
 mod recovery;
 mod technique;
 
@@ -163,24 +164,8 @@ pub(super) fn draw_skiing(
     } else if session.camera.mode != CamMode::Scout {
         if session.restart_hold_progress > 0.01 {
             recovery::restart(&fg, theme, session, device, scale);
-        } else if let Some(lift) = session.nearby_lift() {
-            let name = &session.mapped_place().lines[lift.drop].0;
-            return action_bar(
-                ctx,
-                theme,
-                device,
-                session.pad_style(),
-                &[
-                    (
-                        PromptGlyph::Gondola,
-                        &format!("Gondola to {name}"),
-                        UiCommand::Gondola,
-                    ),
-                    (PromptGlyph::MountainMap, "Map", UiCommand::EnterMountainMap),
-                    (PromptGlyph::Pause, "Pause", UiCommand::Pause),
-                ],
-                scale,
-            );
+        } else if let Some(crate::game::hints::Cue::Lift(drop)) = session.hints.cue {
+            return lift::draw(ctx, theme, session, device, scale, drop);
         } else {
             technique::draw(&fg, theme, session, device, scale);
         }

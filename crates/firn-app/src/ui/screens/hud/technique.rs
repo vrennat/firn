@@ -20,6 +20,7 @@ fn controls(cue: Cue, device: InputDevice) -> &'static [(PromptGlyph, &'static s
         Cue::Rail => &[(Turn, "Tap to turn"), (Pop, "Pop off")],
         Cue::Wall if device == InputDevice::KeyboardMouse => &[(Pop, "Hold, release at the lip")],
         Cue::Wall => &[(Pop, "Pop at the lip")],
+        Cue::Lift(_) => &[], // The clickable boarding cue owns the corner.
         Cue::Pop if device == InputDevice::KeyboardMouse => &[(Pop, "Release to pop")],
         Cue::Pop => &[(Stand, "Flick up to pop")],
         Cue::Runout => &[(HoldRestart, "Hold for another run"), (Pause, "Pause")],

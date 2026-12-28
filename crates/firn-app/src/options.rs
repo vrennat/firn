@@ -321,7 +321,7 @@ impl OptionId {
         match self {
             Self::Units => "Switch speed, height and distance between metric and imperial units.",
             Self::Hud => "Show speed, weather, switch stance and an uphill warning.",
-            Self::ButtonHints => "Show brief coaching at the start, in the air and on rails.",
+            Self::ButtonHints => "Show coaching on snow and boarding controls near lifts.",
             Self::LookSensitivity => {
                 "Adjust how far the camera moves with your mouse or right stick."
             }

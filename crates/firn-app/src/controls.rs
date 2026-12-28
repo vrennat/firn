@@ -1032,6 +1032,8 @@ mod tests {
                         KeyX | KeyT => pad.west = true,
                         KeyY | KeyO => pad.north = true,
                         KeyC => pad.dpad_up = true,
+                        KeyM => pad.touchpad = true,
+                        Space => pad.rt = 1.,
                         _ => unreachable!(),
                     }
                 }
@@ -1146,6 +1148,7 @@ mod tests {
             assert_eq!(game.ride.place(), game.settings.place);
             assert_eq!(game.settings.drop_index, choice);
             check_playback(&mut game, &mut press);
+            check_map(&mut game, &mut press);
             game.focus_lost();
             press(&mut game, ArrowDown);
             press(&mut game, ArrowDown);
@@ -1217,6 +1220,38 @@ mod tests {
         assert_eq!(focus(game).0, Tab::Looks);
     }
 
+    fn check_map(
+        game: &mut crate::game::GameSession,
+        press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
+    ) {
+        use crate::game::Screen;
+        press(game, KeyM);
+        assert_eq!(game.screen, Screen::MountainMap);
+        let drop = game.settings.drop_index;
+        let tick = game.ride.snapshot().tick;
+        let next = (game.map.selected + 1) % game.mapped_place().lines.len();
+        press(game, ArrowDown);
+        assert_eq!(game.map.preview_run(), next);
+        press(game, Enter);
+        assert!(game.map.on_mark());
+        assert_eq!(game.map.zoom, 1., "holding Mark also zoomed the map");
+        press(game, Enter);
+        assert!(game.map.waypoint.is_none());
+        let overlay = game.overlay;
+        press(game, KeyY);
+        assert_eq!(game.overlay, overlay.cycle());
+        press(game, KeyQ);
+        assert!(game.map.zoom > 1.);
+        press(game, KeyQ);
+        assert_eq!(game.map.zoom, 1.);
+        press(game, Space);
+        assert!(game.map.zoom > 1. && game.map.waypoint.is_none());
+        assert_eq!(game.settings.drop_index, drop);
+        assert_eq!(game.ride.snapshot().tick, tick);
+        press(game, KeyM);
+        assert_eq!(game.screen, Screen::Skiing);
+    }
+
     fn check_playback(
         game: &mut crate::game::GameSession,
         press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
@@ -1247,6 +1282,22 @@ mod tests {
         assert!(game.replay_player.as_ref().unwrap().manual_slow_motion());
         press(game, KeyO);
         assert!(game.replay_player.as_ref().unwrap().is_free_orbit());
+        let eye = game.last_view.eye;
+        // The button is still held on the frame after pausing. It sends
+        // a pole push as it would on skis but no second confirm edge.
+        game.step_frame(
+            1. / 60.,
+            InputFrame {
+                buttons: Buttons::POLE_PUSH,
+                ..Default::default()
+            },
+            DVec2::ZERO,
+            Default::default(),
+        );
+        assert_eq!(
+            game.last_view.eye, eye,
+            "holding Pause moved the orbit camera"
+        );
         press(game, KeyC);
         assert!(!game.replay_player.as_ref().unwrap().is_free_orbit());
         assert!(game.replay_camera.is_some());

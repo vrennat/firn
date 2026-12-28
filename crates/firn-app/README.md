@@ -52,6 +52,8 @@ In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and R
 
 In **Skier**, start with a complete look. Q / E or the bumpers switch between Looks, Body, Clothing and Gear. On the top row, Left and Right choose a piece and Down starts editing it. Select a colour row to open its palette. Back returns to that row. **Share outfit** under Looks opens the code for copying or pasting.
 
+On the **Mountain map**, Up and Down preview a run. The same number highlights its trail and marks the row above its profile. Use Y or the top face button beside the track key to cycle overlays. When a lift is in reach, **Board lift** shows where it goes. A change at Bell House takes a second press. Your chosen run stays highlighted on both rides. Hiding button hints removes the boarding prompt on snow and keeps the map controls available.
+
 Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
 
 In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.

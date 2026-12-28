@@ -53,6 +53,13 @@ impl MountainMap {
     pub fn on_mark(&self) -> bool {
         self.waypoint.is_some_and(|p| p.distance(self.cursor) <= 2.)
     }
+
+    /// Keep the preview on the planned run while the cabin heads to a
+    /// connecting station. The simulation still unloads at the first stop.
+    pub fn preview_run(&self) -> usize {
+        self.ascent
+            .map_or(self.selected, |ride| ride.lift.destination())
+    }
 }
 
 impl GameSession {

@@ -18,6 +18,11 @@ struct Connection {
 }
 
 impl Lift {
+    /// The run the player asked for, including the leg after a change.
+    pub fn destination(self) -> usize {
+        self.change.map_or(self.drop, |leg| leg.destination)
+    }
+
     pub fn change_at(self, game: &GameSession) -> Option<&str> {
         let change = self.change?;
         let m = game.ride.hill.world()?.mountain();

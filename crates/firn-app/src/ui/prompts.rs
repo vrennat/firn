@@ -280,7 +280,7 @@ pub(super) struct ActionRow<'a> {
     items: &'a [(PromptGlyph, &'a str, UiCommand)],
     scale: f32,
     widths: Vec<f32>,
-    desired: f32,
+    pub(super) desired: f32,
 }
 
 impl<'a> ActionRow<'a> {

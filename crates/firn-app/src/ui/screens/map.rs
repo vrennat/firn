@@ -9,6 +9,8 @@ use glam::DVec2;
 mod ink;
 mod key;
 mod relief;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 
 /// Wheel and pinch keep the ground under the pointer steady. Dragging at
 /// full extent moves the cursor. At higher magnification it pans the sheet.
@@ -168,7 +170,10 @@ pub(super) fn draw(
     if let Some(index) = info.runs(list) {
         cmd = UiCommand::MapRun(index);
     }
-    info.readings(key, &view);
+    let action = info.readings(key, &view);
+    if action != UiCommand::None {
+        cmd = action;
+    }
     if game.confirm.is_some() {
         return UiCommand::None;
     }
@@ -203,7 +208,6 @@ pub(super) fn draw(
         (PromptGlyph::Zoom, "Zoom", UiCommand::None),
         (PromptGlyph::PrevShot, centre, UiCommand::MapCentre),
         (PromptGlyph::Confirm, mark, UiCommand::MapMark),
-        (PromptGlyph::ActionY, "Overlay", UiCommand::CycleOverlay),
         (PromptGlyph::ActionX, "Replay", UiCommand::EnterReplay),
     ];
     if game.expedition.is_none() {
@@ -212,14 +216,6 @@ pub(super) fn draw(
             "Clear tracks",
             UiCommand::Ask(Confirm::ClearTracks),
         ));
-    }
-    let label;
-    if let Some(lift) = game.nearby_lift() {
-        let stop = lift
-            .change_at(game)
-            .unwrap_or(&game.mapped_place().lines[lift.drop].0);
-        label = format!("Lift to {stop}");
-        actions.push((PromptGlyph::Gondola, &label, UiCommand::Gondola));
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
     let bar = action_bar(ctx, theme, device, game.pad_style(), &actions, s);

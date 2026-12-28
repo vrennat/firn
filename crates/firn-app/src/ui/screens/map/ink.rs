@@ -97,7 +97,7 @@ fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
 
 fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
     let place = game.mapped_place();
-    let selected = game.map.selected;
+    let selected = game.map.preview_run();
     if let Some(world) = game.ride.hill.world() {
         for path in world.mountain().connections() {
             let points: Vec<_> = path.iter().map(|&v| view.at(v.into())).collect();
@@ -238,7 +238,7 @@ fn gates(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
             .mountain()
             .courses
             .iter()
-            .find(|c| c.plan.drop == game.map.selected)
+            .find(|c| c.plan.drop == game.map.preview_run())
     {
         for gate in &course.gates {
             let color = if gate.red { YOU } else { ROUTE };
@@ -266,7 +266,7 @@ fn numbers(
             .flatten()
     });
     let place = game.mapped_place();
-    let selected = game.map.selected;
+    let selected = game.map.preview_run();
     for i in std::iter::once(selected).chain((0..place.lines.len()).filter(|i| *i != selected)) {
         let line = &place.lines[i].1;
         let room = p.clip_rect().shrink(13. * s);
@@ -312,7 +312,7 @@ fn stations(p: &Painter, game: &GameSession, view: &Projection, s: f32, avoid: &
         if !room.contains(at) {
             continue;
         }
-        let active = station.departures.contains(&game.map.selected);
+        let active = station.departures.contains(&game.map.preview_run());
         let fill = if active { LIFT } else { INK };
         let name = p.layout_no_wrap(station.name.clone(), FontId::proportional(14. * s), PAPER);
         let size = name.size() + vec2(15., 5.) * s;

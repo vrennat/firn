@@ -14,6 +14,7 @@ pub(crate) enum Cue {
     Air,
     Grab,
     Forward,
+    Lift(usize),
     Runout,
 }
 
@@ -122,6 +123,7 @@ impl GameSession {
         let runout = self.expedition.is_none() && self.lap_over();
         let release = self.says_let_go();
         let speed = snap.velocity.length();
+        let lift = self.nearby_lift();
         let hints = &mut self.hints;
         let interrupted = self.camera.mode == CamMode::Scout
             || snap.mode == SkierMode::Crashed
@@ -188,6 +190,8 @@ impl GameSession {
 
         let next = if self.restart_hold_progress > 0. {
             None
+        } else if let Some(lift) = lift {
+            self.settings.button_hints.then_some(Cue::Lift(lift.drop))
         } else if runout {
             Some(Cue::Runout)
         } else if hints.pin_left > 0. && !air && !rail && !wall && hints.crouch_time < 0.10 {
@@ -223,6 +227,13 @@ impl GameSession {
         } else {
             None
         };
-        hints.transition(next, dt);
+        if self.settings.reduced_motion
+            && (matches!(next, Some(Cue::Lift(_))) || matches!(hints.cue, Some(Cue::Lift(_))))
+        {
+            hints.cue = next;
+            hints.opacity = if next.is_some() { 1. } else { 0. };
+        } else {
+            hints.transition(next, dt);
+        }
     }
 }

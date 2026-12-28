@@ -899,6 +899,12 @@ impl GameSession {
         // Enter and pad A also set POLE_PUSH, even with a trigger held.
         let camera_confirm =
             actions.confirm && (input.go != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
+        // InputFrame::go() combines the trigger with a pole push. On the map
+        // and in orbit, holding Confirm must not zoom after the button edge.
+        let mut input = input;
+        if matches!(self.screen, Screen::MountainMap | Screen::Replay) {
+            input.buttons.0 &= !Buttons::POLE_PUSH.0;
+        }
 
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
