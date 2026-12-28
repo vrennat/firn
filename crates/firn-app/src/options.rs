@@ -3,8 +3,8 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, LocalSkiers, OtherTracks, Resolution,
-    SkiControls, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, LocalSkiers, Resolution, SkiControls, UiSize,
+    Units, UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -52,7 +52,7 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Interface => &[UiSize, Units, Hud, ButtonHints, LocalSkiers, OtherTracks],
+            Self::Interface => &[UiSize, Units, Hud, ButtonHints, LocalSkiers],
             Self::Controls => &[
                 SkiLayout,
                 LookSensitivity,
@@ -100,7 +100,6 @@ pub enum OptionId {
     Hud,
     ButtonHints,
     LocalSkiers,
-    OtherTracks,
     SkiLayout,
     LookSensitivity,
     InvertLookY,
@@ -214,7 +213,6 @@ const SKIERS: [LocalSkiers; 5] = [
     LocalSkiers::Racer,
     LocalSkiers::Mixed,
 ];
-const TRACKS: [OtherTracks; 2] = [OtherTracks::Seen, OtherTracks::Felt];
 const LAYOUTS: [SkiControls; 3] = [
     SkiControls::Classic,
     SkiControls::TwinEdges,
@@ -293,7 +291,6 @@ impl OptionId {
             Self::LensSnow => "Snow on lens",
             Self::ReducedMotion => "Reduced motion",
             Self::LocalSkiers => "Local skiers",
-            Self::OtherTracks => "Other skiers’ tracks",
             Self::SkiLayout => "Ski controls",
             #[cfg(target_os = "macos")]
             Self::AdaptiveTriggers => "Adaptive triggers",
@@ -342,9 +339,6 @@ impl OptionId {
             Self::LensSnow => "Set how much spray and falling snow can stick to the lens.",
             Self::Fullscreen => "Switch between a window and borderless fullscreen.",
             Self::LocalSkiers => "Practice on groomed runs offline. Mixed brings all three skiers.",
-            Self::OtherTracks => {
-                "Felt changes the snow. Seen only draws new tracks. Old cuts stay."
-            }
             Self::SkiLayout => {
                 "Twin Edges splits turns across both sticks. Two Feet adds trigger pressure."
             }
@@ -435,7 +429,6 @@ impl OptionId {
                 &["Off", "Learner", "Cruiser", "Racer", "Mixed"],
                 index_of(&SKIERS, s.local_skiers),
             ),
-            Self::OtherTracks => Choice(&["Seen", "Felt"], index_of(&TRACKS, s.other_tracks)),
             Self::SkiLayout => Choice(
                 &["Classic", "Twin Edges", "Two Feet"],
                 index_of(&LAYOUTS, s.ski_controls),
@@ -526,7 +519,6 @@ impl OptionId {
             Value::Index(i) => match self {
                 Self::Units => s.units = UNITS[i],
                 Self::LocalSkiers => s.local_skiers = SKIERS[i],
-                Self::OtherTracks => s.other_tracks = TRACKS[i],
                 Self::SkiLayout => s.ski_controls = LAYOUTS[i],
                 Self::Hud => s.hud = HUDS[i],
                 Self::Camera => s.camera = CameraPreset::ALL[i],

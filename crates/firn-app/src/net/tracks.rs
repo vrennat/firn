@@ -111,8 +111,7 @@ pub struct Tracks {
     theirs: Theirs,
     /// Which snow of this ride has theirs, and which start of it that was.
     snow: Option<(u64, u64)>,
-    /// What came since the last picture, and what still waits for the ride. That keeps
-    /// whether the player wanted to feel tracks when it came.
+    /// Cuts received since the last picture, then those still waiting for the ride.
     strips: Vec<Strip>,
     waiting: VecDeque<(Strip, bool)>,
     trace: VecDeque<Trace>,
@@ -306,8 +305,7 @@ impl Tracks {
         (got.unwrap_or(0), own.end())
     }
 
-    /// Hands the new ones to the ride, as far as it has room. `felt` is for those that
-    /// came since the last call.
+    /// Live cuts press the snow. Only the isolated comparison harness draws them alone.
     pub fn follow(&mut self, ride: &mut Ride, felt: bool) {
         if std::mem::take(&mut self.parted) {
             ride.part();
@@ -315,7 +313,7 @@ impl Tracks {
         let new = self.strips.drain(..).map(|s| (s, felt));
         self.waiting.extend(new);
         if !felt {
-            // Whoever wants tracks only seen feels none from now on.
+            // Keep the comparison run identical to its solo baseline.
             self.waiting.iter_mut().for_each(|(_, felt)| *felt = false);
             ride.only_show();
         }

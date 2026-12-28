@@ -122,7 +122,7 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
         game.step_frame(FRAME, input, DVec2::ZERO, MenuActions::default());
         let began = Instant::now();
         let company = net.frame(&game, now);
-        net.follow(&mut game.ride, true);
+        net.follow(&mut game.ride);
         let took = began.elapsed().as_secs_f64() * 1e3;
         slowest = slowest.max(took);
         work += took;

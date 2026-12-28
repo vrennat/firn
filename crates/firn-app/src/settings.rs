@@ -238,7 +238,7 @@ pub enum SkiControls {
     TwoFeet,
 }
 
-/// Offline free skiing. Other players still use the selected track setting.
+/// Offline free skiing. Every skier on the slope leaves physical tracks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LocalSkiers {
     #[default]
@@ -247,13 +247,6 @@ pub enum LocalSkiers {
     Cruiser,
     Racer,
     Mixed,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OtherTracks {
-    Seen,
-    #[default]
-    Felt,
 }
 
 /// Personal limits within a quality tier. Defaults leave the original
@@ -619,7 +612,6 @@ pub struct UserSettings {
     pub stick_deadzone: f32,
     pub ski_controls: SkiControls,
     pub local_skiers: LocalSkiers,
-    pub other_tracks: OtherTracks,
     pub units: Units,
     pub button_hints: bool,
     /// Flips and whole spins landed so far, up to [`TRICKS_LEARNT`]. Until then the game
@@ -697,7 +689,6 @@ impl Default for UserSettings {
             } else {
                 LocalSkiers::Mixed
             },
-            other_tracks: OtherTracks::Felt,
             units: Units::Metric,
             button_hints: true,
             flips_landed: 0,

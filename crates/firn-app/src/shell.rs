@@ -516,8 +516,7 @@ impl Game {
             net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.other_tracks == crate::settings::OtherTracks::Felt;
-            net.follow(&mut self.session.ride, felt);
+            net.follow(&mut self.session.ride);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {

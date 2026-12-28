@@ -12,7 +12,7 @@ use crate::{
     character::{draw::Fitting, look::presets},
     cuts::{Cut, Recorder, Strip},
     ride::{Hill, Ride},
-    settings::{LocalSkiers, OtherTracks},
+    settings::LocalSkiers,
 };
 use firn_sim::{
     sim::{Sim, Spawn},
@@ -184,7 +184,7 @@ impl Group {
         })
     }
 
-    fn step(&mut self, ride: &mut Ride, felt: bool) {
+    fn step(&mut self, ride: &mut Ride) {
         let player = ride.snapshot();
         let elapsed = player.tick.saturating_sub(self.last);
         // Place the group before the first frame of a drop. Later
@@ -241,7 +241,7 @@ impl Group {
             slot.receive(piste, clock, player);
         }
         for slot in &mut self.skiers {
-            ride.follow(slot.tracks.drain(..).map(|s| (s, felt)));
+            ride.follow(slot.tracks.drain(..).map(|s| (s, true)));
         }
     }
 }
@@ -340,12 +340,8 @@ impl Locals {
         let Some(group) = &mut self.group else {
             return Vec::new();
         };
-        let felt = game.settings.other_tracks == OtherTracks::Felt;
-        if !felt {
-            game.ride.only_show();
-        }
         if live {
-            group.step(&mut game.ride, felt);
+            group.step(&mut game.ride);
         }
         let eye = game.last_view.eye;
         let own = if game.camera.mode == Mode::Scout {

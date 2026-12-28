@@ -18,8 +18,7 @@ run with your original setup.
 
 **Settings → Gameplay → Local Skiers** brings practice partners onto groomed
 runs in offline free skiing. Pick Learner, Cruiser, Racer, Mixed or Off.
-**Other Skiers’ Tracks** lets you choose whether to feel their tracks or
-just see them.
+Their skis cut into the snow. You can feel their tracks on your next turn.
 
 Try **Legacy archive → Sidetrack → Third Rail → Skis & light → Night** for
 a lit run through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
@@ -144,10 +143,9 @@ cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
 If the system asks whether the game may use the local network or accept connections, say
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
-pins alone. **Gameplay → Other Skiers’ Tracks → Seen** lets you see the
-other skier's cuts without feeling them. You meet on the same mountain
-in the same weather. If one of you
-leaves, the other skis on, and joining again works at any time.
+pins alone. Both skiers leave tracks you can ski across. You share the same
+mountain and weather. If one of you leaves, the other skis on. You can
+join again at any time.
 
 The game talks to the other computer directly, without a server, and tries to stay on the
 network yours uses for everything else, if that is a home network. It cannot be sure

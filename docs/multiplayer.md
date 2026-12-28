@@ -17,8 +17,8 @@ the combined plan.
 | Default | Multiplayer is on |
 | Tracks | You feel every other player's tracks, strangers included |
 
-Both of the last two are starting points ("the way to go to start") and stay
-switches: Shared, Party only or Solo, and tracks Felt or Seen.
+Players choose Shared, Party only or Solo. Whenever another skier is
+present, their skis leave physical tracks.
 
 ## Decided by the agent, from what both designs agree on
 
@@ -90,7 +90,7 @@ they stay inside the $5 plan if nothing else on the account uses the allowance.
 
 | Stage | What | Proof |
 | --- | --- | --- |
-| 1 | **Two Macs on one network.** `--host` and `--join ADDRESS`, standard library only, no server, no cost. Real skiers, felt tracks, a switch between Felt and Seen | Same input with traffic but tracks set to Seen gives the same run, bit for bit. A cut never lands under your own skis. Tracks never join up across a gap, a restart or two skiers. A logged run with a partner skis again exactly. Falls of the robots on a slope with 12 tracks against a clean one. Then the player and a second person |
+| 1 | **Two Macs on one network.** `--host` and `--join ADDRESS`, standard library only, no server, no cost. Real skiers who shape a shared snow surface | The test harness can isolate network traffic from changes to the snow. With track physics isolated, the same input gives the same run, bit for bit. A cut never lands under your own skis. Tracks never join up across a gap, a restart or two skiers. A logged run with a partner skis again exactly. Falls of the robots on a slope with 12 tracks against a clean one. Then the player and a second person |
 | 2 | Cost of 1, 8 and 15 others on this Mac | 60 frames a second holds at the player's window size |
 | 3 | Cloudflare room, private. Needs the player's go and an independent security review | Two networks; join after an hour of skiing and see all of it; cut the connection mid-run |
 | 4 | Parties: link or code, shared pin, join a friend uphill, the first two activities | Two people, start to finish |
@@ -132,9 +132,8 @@ connects only when a player hosts or joins. Local Skiers run offline.
   When the friend leaves, what still waits is dropped, and what is pressed stays. One piece is pressed before each
   tick, from the tail to the tip of the ski and less deep where the tip bends up. Pieces
   never join across a jump, a fall or a new run. Loose snow beside a track is not sent.
-- **Felt or Seen.** Gameplay, "Friends' Tracks". Felt is the start setting. With Only
-  Seen the tracks are drawn and your own run stays the same bit for bit. That also goes
-  for pieces that already wait when you change to Only Seen.
+- **Shared snow.** Tracks from local skiers and friends change the snow. A run
+  records when the skis pressed each cut so it replays without the other skier.
 - **Never under your own skis.** A piece within about 2.2 m of your skis waits until
   you are away from it.
 - **Limits on tracks.** A piece counts only if all its skis lie within 8 m of the way of
@@ -147,8 +146,7 @@ connects only when a player hosts or joins. Local Skiers run offline.
   by 1.6 rad at most. No cell outside of the map is pressed, and none deeper than skis get
   in the snow of that very cell. That takes 17 to 124 µs a piece on a test Mac. A long slide
   sideways makes the next piece wait, so one tick has little work (4.4 ms for one of 4.9 m,
-  and then nothing for 13 ticks). A piece that came while tracks were only seen stays
-  so. Of the lines that are drawn, 1,000 are kept in a
+  and then nothing for 13 ticks). Of the lines that are drawn, 1,000 are kept in a
   square of 6.4 m and 200,000 in all, the newest ones. A message that cannot be read ends
   the conversation. 270,000 made-up pieces dug 0.6 m at the deepest, in snow where that is
   the limit.

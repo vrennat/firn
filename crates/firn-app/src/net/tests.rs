@@ -117,7 +117,11 @@ impl Pair {
         self.clock.set(self.clock.get() + dt);
         for side in &mut self.sides {
             side.game.company = Some(side.net.frame(&side.game, self.clock.get()));
-            side.net.follow(&mut side.game.ride, side.felt);
+            if side.felt {
+                side.net.follow(&mut side.game.ride);
+            } else {
+                side.net.draw_for_comparison(&mut side.game.ride);
+            }
         }
     }
 }
@@ -351,9 +355,9 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
 /// How far the snow of both may be apart, half and 90 % of the cells, mm.
 const SAME: [f64; 2] = [3., 30.];
 
-/// The player's run must not know about any of this.
+/// Only the snow changes the run. The network and drawing alone cannot influence it.
 #[test]
-fn a_run_is_the_same_bit_for_bit_with_and_without_company() {
+fn another_skiers_tracks_are_what_changes_a_run() {
     let run = |company: bool, felt: bool, plan: Plan, ahead: f64| {
         // Right on top of each other, one falling all the time.
         let mut pair = Pair::new(plan, true, uneven());
@@ -553,14 +557,14 @@ fn rejected_pose_cannot_authorize_snow_changes() {
     let mut a = Alone::new();
 
     a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(20., 100)]);
-    a.net.follow(&mut a.game.ride, true);
+    a.net.follow(&mut a.game.ride);
 
     let room = a.game.ride.room();
 
     a.frame([pose_at(200., 50), one_cut(200, 45)]);
     assert!(a.net.open && a.net.same_world());
 
-    a.net.follow(&mut a.game.ride, true);
+    a.net.follow(&mut a.game.ride);
     assert_eq!(
         a.game.ride.room(),
         room,
@@ -573,7 +577,7 @@ fn matching_world_changes_require_a_new_pose() {
     let mut a = Alone::new();
 
     a.frame([a.hello(SkiPreset::AllMountain, 1), pose_at(100., 100)]);
-    a.net.follow(&mut a.game.ride, true);
+    a.net.follow(&mut a.game.ride);
 
     let old = a.game.grounds().world;
     a.game.settings.weather_index = 2;
@@ -587,7 +591,7 @@ fn matching_world_changes_require_a_new_pose() {
     a.frame([a.hello(SkiPreset::AllMountain, 1), one_cut(100, 45)]);
     assert!(a.net.open && a.net.same_world());
 
-    a.net.follow(&mut a.game.ride, true);
+    a.net.follow(&mut a.game.ride);
     assert_eq!(
         a.game.ride.room(),
         room,

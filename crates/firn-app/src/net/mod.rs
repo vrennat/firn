@@ -5,8 +5,7 @@
 //! - [`Link`]: what carries them. [`tcp`] is the one for a local network, and
 //!   another for browsers and a server is to come.
 //! - [`partner`]: the other skier as drawn here.
-//! - [`Net`]: puts them together once a frame. Seen keeps the solo run
-//!   exact. Felt lets the other skier's tracks change the snow.
+//! - [`Net`]: puts them together once a frame. The other skier's tracks change the snow.
 //!
 //! See `docs/multiplayer.md`.
 
@@ -326,8 +325,14 @@ impl Net {
 
     /// Brings the tracks of the other skier into the snow of the player. Call after
     /// every [`Net::frame`].
-    pub fn follow(&mut self, ride: &mut Ride, felt: bool) {
-        self.tracks.follow(ride, felt);
+    pub fn follow(&mut self, ride: &mut Ride) {
+        self.tracks.follow(ride, true);
+    }
+
+    /// Compare the same line with and without a visible second skier in a render benchmark.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn draw_for_comparison(&mut self, ride: &mut Ride) {
+        self.tracks.follow(ride, false);
     }
 
     fn listen(&mut self, game: &GameSession, now: f64) {
