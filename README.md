@@ -251,8 +251,10 @@ offers three gamepad layouts. The table below covers **Classic** and keyboard.
   brake. Crouch and flick up with both sticks to pop. Centre the sticks after
   takeoff, then use the left for rotation and the right for a grab.
 
-On macOS with a DualSense, **Adaptive Triggers** adjusts resistance within
-**Rumble Strength**. In Two Feet each trigger follows its ski's load and grip.
+On macOS and Windows, **Adaptive Triggers** adjusts DualSense resistance
+within **Rumble Strength**. In Two Feet each trigger follows its ski's load
+and grip. On Windows, connect one DualSense or DualSense Edge of each model
+directly. A virtual Xbox controller can hide the physical device from the game.
 
 | Action | Xbox | PlayStation | Keyboard / Mouse |
 | --- | --- | --- | --- |

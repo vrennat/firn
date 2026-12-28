@@ -9,6 +9,8 @@
 //! - `gilrs_sink` (not on macOS or `wasm32`): `gilrs` force-feedback backend for Windows/Linux.
 
 pub mod config;
+#[cfg(any(target_os = "windows", test))]
+mod dualsense;
 #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
 mod gilrs_sink;
 #[cfg(target_os = "macos")]
@@ -38,7 +40,7 @@ pub use sink::{HapticsController, HapticsSink};
 /// Constructs the default platform haptics sink.
 ///
 /// - macOS: [`MacOsSink`] (Apple `GameController` + `CoreHaptics`)
-/// - Windows / Linux: [`GilrsSink`] (`gilrs` force feedback)
+/// - Windows / Linux: [`GilrsSink`] (direct DualSense output on Windows, otherwise `gilrs`)
 /// - `wasm32`: Gamepad API dual rumble when available
 pub fn default_sink() -> PlatformSink {
     #[cfg(target_os = "macos")]

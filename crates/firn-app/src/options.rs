@@ -60,7 +60,7 @@ impl OptionsTab {
                 InvertLookX,
                 StickDeadzone,
                 Rumble,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 AdaptiveTriggers,
             ],
             Self::Camera => &[
@@ -106,7 +106,7 @@ pub enum OptionId {
     InvertLookX,
     StickDeadzone,
     Rumble,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     AdaptiveTriggers,
     Camera,
     FieldOfView,
@@ -292,7 +292,7 @@ impl OptionId {
             Self::ReducedMotion => "Reduced motion",
             Self::LocalSkiers => "Local skiers",
             Self::SkiLayout => "Ski controls",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::AdaptiveTriggers => "Adaptive triggers",
             Self::Fullscreen => "Fullscreen",
             Self::VSync => "VSync",
@@ -342,7 +342,7 @@ impl OptionId {
             Self::SkiLayout => {
                 "Twin Edges splits turns across both sticks. Two Feet adds trigger pressure."
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::AdaptiveTriggers => {
                 "Feel the snow through the DualSense triggers. Two Feet loads each ski separately."
             }
@@ -395,7 +395,7 @@ impl OptionId {
             Self::LookSensitivity => &mut s.look_sensitivity,
             Self::StickDeadzone => &mut s.stick_deadzone,
             Self::Rumble => &mut s.rumble,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::AdaptiveTriggers => &mut s.adaptive_triggers,
             Self::FieldOfView => &mut s.fov,
             Self::CameraShake => &mut s.camera_shake,
@@ -433,7 +433,7 @@ impl OptionId {
                 &["Classic", "Twin Edges", "Two Feet"],
                 index_of(&LAYOUTS, s.ski_controls),
             ),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::AdaptiveTriggers => amount(s.adaptive_triggers),
             Self::Hud => Choice(OFF_ON, index_of(&HUDS, s.hud)),
             Self::ButtonHints => on(s.button_hints),

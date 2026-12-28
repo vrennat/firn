@@ -314,6 +314,48 @@ impl HapticsSink for FakeHapticDevice {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_carve_cannot_keep_buzzing_through_pause_map_and_title() {
+    use crate::game::{GameSession, Screen, UiCommand};
+    use crate::settings::UserSettings;
+    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    assert!(game.wants_active_haptics());
+    let mut ctrl = HapticsController::new(
+        FakeHapticDevice {
+            connected: true,
+            ..Default::default()
+        },
+        HapticsConfig::default(),
+    );
+    ctrl.set_triggers(true, 1.);
+    let ski = base_ski(SurfaceKind::Ice, 0.96);
+    let mut s = snap_with_skis(ski, ski, 20.);
+    s.skis[1].slip_speed = 5.;
+    for _ in 0..30 {
+        ctrl.update(&s, 1. / 60.);
+    }
+    assert!(!ctrl.sink().last_sent.is_silent());
+    let count = ctrl.sink().set_count;
+    for (command, screen) in [
+        (UiCommand::Pause, Screen::Pause),
+        (UiCommand::EnterMountainMap, Screen::MountainMap),
+        (UiCommand::Back, Screen::Pause),
+        (UiCommand::QuitToTitle, Screen::Title),
+    ] {
+        game.apply_command(command);
+        assert_eq!(game.screen, screen);
+        ctrl.set_paused(!game.wants_active_haptics());
+        for _ in 0..60 {
+            // Even a stale snapshot with chatter should never restart a motor.
+            ctrl.update(&s, 1. / 60.);
+            assert!(ctrl.sink().last_sent.is_silent());
+        }
+        assert_eq!(ctrl.sink().set_count, count);
+    }
+}
+
 #[test]
 fn sink_lifecycle_handles_hotplug_pause_focus_and_sleep_recovery() {
     let cfg = HapticsConfig::default();

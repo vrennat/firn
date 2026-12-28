@@ -641,6 +641,7 @@ dependencies = [
  "block2 0.6.2",
  "bytemuck",
  "cpal",
+ "crc32fast",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -664,6 +665,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

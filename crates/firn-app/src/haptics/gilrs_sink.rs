@@ -1,11 +1,14 @@
 //! Cross-platform `gilrs` force-feedback backend for Windows and Linux.
 //!
-//! Compiled on all non-wasm targets so clippy and tests validate it everywhere;
-//! selected automatically by [`super::default_sink`] on non-macOS native platforms.
+//! Windows.Gaming.Input can expose a DualSense as a raw controller with
+//! no regular rumble motors. Pair its input with a dedicated HID writer.
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat, Replay, Ticks};
 use gilrs::{Button, EventType, GamepadId, Gilrs};
+use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
+use super::dualsense;
 use super::mix::HapticFrame;
 use super::sink::HapticsSink;
 
@@ -104,6 +107,9 @@ pub struct GilrsSink {
     active_pad: Option<GamepadId>,
     active_name: Option<String>,
     effect: Option<Effect>,
+    #[cfg(target_os = "windows")]
+    direct: Option<dualsense::Pad>,
+    last_pulse: Option<Instant>,
     last_low: f32,
     last_high: f32,
     stopped: bool,
@@ -124,6 +130,9 @@ impl GilrsSink {
             active_pad: None,
             active_name: None,
             effect: None,
+            #[cfg(target_os = "windows")]
+            direct: None,
+            last_pulse: None,
             last_low: 0.0,
             last_high: 0.0,
             stopped: false,
@@ -135,6 +144,10 @@ impl GilrsSink {
     fn clear_active(&mut self) {
         if let Some(effect) = self.effect.take() {
             let _ = effect.stop();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.direct = None;
         }
         self.active_pad = None;
         self.active_name = None;
@@ -150,9 +163,19 @@ impl GilrsSink {
 
         let connected: Vec<(GamepadId, bool)> = gilrs
             .gamepads()
-            .map(|(id, gp)| (id, gp.is_ff_supported()))
+            .map(|(id, gp)| {
+                let supported = gp.is_ff_supported();
+                #[cfg(target_os = "windows")]
+                let supported =
+                    supported || dualsense::product(gp.vendor_id(), gp.product_id()).is_some();
+                (id, supported)
+            })
             .collect();
         let desired = self.tracker.target_pad(&connected);
+        #[cfg(target_os = "windows")]
+        let model = desired
+            .and_then(|id| gilrs.connected_gamepad(id))
+            .and_then(|gp| dualsense::product(gp.vendor_id(), gp.product_id()));
 
         if desired == self.active_pad {
             return;
@@ -170,6 +193,10 @@ impl GilrsSink {
 
         if let Some((id, name)) = next {
             log::info!("gilrs haptics attached to controller '{name}'");
+            #[cfg(target_os = "windows")]
+            {
+                self.direct = model.and_then(dualsense::Pad::spawn);
+            }
             self.active_pad = Some(id);
             self.active_name = Some(name);
         }
@@ -187,6 +214,12 @@ impl HapticsSink for GilrsSink {
         if self.stopped {
             return;
         }
+        #[cfg(target_os = "windows")]
+        if let Some(pad) = &self.direct {
+            // Trigger resistance can be present with both motors at rest.
+            pad.set(frame);
+            return;
+        }
         let low = 0.5 * (frame.left.low + frame.right.low);
         let high = 0.5 * (frame.left.high + frame.right.high);
 
@@ -201,6 +234,9 @@ impl HapticsSink for GilrsSink {
         }
 
         if self.effect.is_some()
+            && self
+                .last_pulse
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(70))
             && (low - self.last_low).abs() < QUANT_EPS
             && (high - self.last_high).abs() < QUANT_EPS
         {
@@ -238,7 +274,7 @@ impl HapticsSink for GilrsSink {
                 },
                 envelope: Default::default(),
             })
-            .repeat(Repeat::Infinitely)
+            .repeat(Repeat::For(duration))
             .gamepads(&[pad])
             .finish(gilrs);
 
@@ -248,6 +284,7 @@ impl HapticsSink for GilrsSink {
             }
             if new_effect.play().is_ok() {
                 self.effect = Some(new_effect);
+                self.last_pulse = Some(Instant::now());
                 self.last_low = low;
                 self.last_high = high;
             }
@@ -256,6 +293,10 @@ impl HapticsSink for GilrsSink {
 
     fn stop(&mut self) {
         self.stopped = true;
+        #[cfg(target_os = "windows")]
+        if let Some(pad) = &self.direct {
+            pad.set(HapticFrame::ZERO);
+        }
         if let Some(effect) = self.effect.take() {
             let _ = effect.stop();
         }
@@ -271,6 +312,7 @@ impl HapticsSink for GilrsSink {
 
     fn poll(&mut self) {
         let mut saw_event = false;
+        let mut changed = false;
         let mut last_pressed = None;
         if let Some(ref mut gilrs) = self.gilrs {
             while let Some(ev) = gilrs.next_event() {
@@ -295,15 +337,21 @@ impl HapticsSink for GilrsSink {
                         );
                     }
                     EventType::Disconnected => {
+                        changed = true;
                         self.tracker.on_disconnected(ev.id);
                         if last_pressed == Some(ev.id) {
                             last_pressed = None;
                         }
                     }
-                    EventType::Connected => {}
+                    EventType::Connected => changed = true,
                     _ => {}
                 }
             }
+        }
+        if changed {
+            // Recheck the HID path even if WGI reuses a gamepad id, or
+            // another controller of the same model just appeared.
+            self.clear_active();
         }
         if let Some(id) = last_pressed {
             self.tracker.on_button_pressed(id);

@@ -3,9 +3,7 @@
 //!
 //! It also sets the adaptive triggers of a DualSense.
 //!
-//! This and `controls/macos.rs` are the only files in the workspace that contain
-//! `unsafe` code. Every
-//! `unsafe` block is kept minimal and paired with a `SAFETY:` justification.
+//! Each `unsafe` block documents the Objective-C contract it relies on.
 //! Supports stereo left/right handle localities when available, falling back to
 //! `GCHapticsLocalityDefault`, and recovers transparently after sleep, focus
 //! loss, or controller hot-plug.
@@ -29,7 +27,6 @@ unsafe extern "C" {
     static GCHapticsLocalityDefault: &'static NSString;
     static GCHapticsLocalityLeftHandle: &'static NSString;
     static GCHapticsLocalityRightHandle: &'static NSString;
-    static GCHapticDurationInfinite: f32;
 }
 
 #[link(name = "CoreHaptics", kind = "framework")]
@@ -45,6 +42,14 @@ const CH_HAPTIC_TIME_IMMEDIATE: f64 = 0.0;
 const PARAM_EPS: f32 = 0.015;
 const RETRY_BACKOFF: Duration = Duration::from_millis(400);
 
+// The OS owns each pulse. Even if the game stalls or the async stop fails,
+// the last command can only buzz for a fraction of a second.
+const PULSE: Duration = Duration::from_millis(280);
+const RENEW: Duration = Duration::from_millis(180);
+fn needs_pulse(started: Option<Instant>, now: Instant) -> bool {
+    started.is_none_or(|at| now.saturating_duration_since(at) >= RENEW)
+}
+
 /// One CoreHaptics engine + continuous dynamic-parameter player for a single locality.
 struct HandleEngine {
     engine: Retained<AnyObject>,
@@ -54,6 +59,7 @@ struct HandleEngine {
     last_intensity: f32,
     last_sharpness: f32,
     last_retry: Option<Instant>,
+    pulse_started: Option<Instant>,
     /// Kept alive while attached to `CHHapticEngine.stoppedHandler` / `resetHandler`.
     _stopped_block: RcBlock<dyn Fn(isize)>,
     _reset_block: RcBlock<dyn Fn()>,
@@ -105,6 +111,7 @@ impl HandleEngine {
             last_intensity: 0.0,
             last_sharpness: 0.5,
             last_retry: None,
+            pulse_started: None,
             _stopped_block: stopped_block,
             _reset_block: reset_block,
         })
@@ -139,19 +146,32 @@ impl HandleEngine {
             return false;
         };
 
+        self.player = Some(player);
+        true
+    }
+
+    fn renew(&mut self) -> bool {
+        let now = Instant::now();
+        if !needs_pulse(self.pulse_started, now) {
+            return true;
+        }
+        let Some(player) = &self.player else {
+            return false;
+        };
         let mut start_err: *mut NSError = std::ptr::null_mut();
         let ok: Bool = {
             // SAFETY: `player` conforms to `CHHapticPatternPlayer` and accepts
             // `startAtTime:error:` with `CHHapticTimeImmediate` (`0.0`).
             unsafe {
-                msg_send![&*player, startAtTime: CH_HAPTIC_TIME_IMMEDIATE, error: &mut start_err]
+                msg_send![&**player, startAtTime: CH_HAPTIC_TIME_IMMEDIATE, error: &mut start_err]
             }
         };
-        self.player = Some(player);
         if !ok.as_bool() || self.needs_restart.load(Ordering::Acquire) {
             self.stop();
             return false;
         }
+        self.pulse_started = Some(now);
+        // Each restart begins at zero. Refresh even on an unchanging carve.
         self.last_intensity = -1.0;
         self.last_sharpness = -1.0;
         true
@@ -169,7 +189,7 @@ impl HandleEngine {
             }
             return;
         }
-        if !self.ensure_started() {
+        if !self.ensure_started() || !self.renew() {
             return;
         }
         if (intensity - self.last_intensity).abs() < PARAM_EPS
@@ -186,13 +206,8 @@ impl HandleEngine {
         }
     }
 
-    fn send_dynamic(&self, intensity: f32, sharpness: f32) -> bool {
-        let Some(ref player) = self.player else {
-            return false;
-        };
-        let Some(dyn_cls) = AnyClass::get(c"CHHapticDynamicParameter") else {
-            return false;
-        };
+    fn controls(intensity: f32, sharpness: f32) -> Option<Retained<NSArray<AnyObject>>> {
+        let dyn_cls = AnyClass::get(c"CHHapticDynamicParameter")?;
         let (p_int, p_sharp) = {
             // SAFETY: `CHHapticDynamicParameter` is a CoreHaptics class implementing
             // `initWithParameterID:value:relativeTime:` with CoreHaptics extern `NSString` IDs.
@@ -214,7 +229,16 @@ impl HandleEngine {
                 (a, b)
             }
         };
-        let arr = NSArray::from_slice(&[&*p_int, &*p_sharp]);
+        Some(NSArray::from_slice(&[&*p_int, &*p_sharp]))
+    }
+
+    fn send_dynamic(&self, intensity: f32, sharpness: f32) -> bool {
+        let Some(ref player) = self.player else {
+            return false;
+        };
+        let Some(arr) = Self::controls(intensity, sharpness) else {
+            return false;
+        };
         let mut err: *mut NSError = std::ptr::null_mut();
         let ok: Bool = {
             // SAFETY: `player` conforms to `CHHapticPatternPlayer` and `arr` is a valid
@@ -244,6 +268,7 @@ impl HandleEngine {
             }
         }
         self.player = None;
+        self.pulse_started = None;
         if self.running {
             // SAFETY: `self.engine` is a valid `CHHapticEngine`; passing a null completion handler
             // to `stopWithCompletionHandler:` is explicitly permitted by the CoreHaptics header.
@@ -365,6 +390,9 @@ pub struct MacOsSink {
     triggers: Option<Triggers>,
     stopped: bool,
     last_poll: Option<Instant>,
+    // Repeat the release once after the stop so a late driver update cannot
+    // leave a trigger shaking in the map or title screen.
+    release_again: Option<Instant>,
 }
 
 impl MacOsSink {
@@ -376,6 +404,7 @@ impl MacOsSink {
             triggers: None,
             stopped: false,
             last_poll: None,
+            release_again: None,
         };
         sink.poll_now();
         sink
@@ -454,6 +483,7 @@ impl HapticsSink for MacOsSink {
 
     fn stop(&mut self) {
         self.stopped = true;
+        self.release_again = Some(Instant::now() + Duration::from_millis(80));
         if let Some(triggers) = &mut self.triggers {
             triggers.release();
         }
@@ -470,6 +500,7 @@ impl HapticsSink for MacOsSink {
 
     fn on_resume(&mut self) {
         self.stopped = false;
+        self.release_again = None;
         if let Some(ref mut rig) = self.rig {
             match rig {
                 EngineRig::Stereo { left, right } => {
@@ -488,6 +519,12 @@ impl HapticsSink for MacOsSink {
     }
 
     fn poll(&mut self) {
+        if self.stopped && self.release_again.is_some_and(|at| Instant::now() >= at) {
+            self.release_again = None;
+            if let Some(triggers) = &mut self.triggers {
+                triggers.release();
+            }
+        }
         // Poll at ~4 Hz to detect hot-plug connect/disconnect cheaply without overhead.
         if let Some(prev) = self.last_poll
             && prev.elapsed() < Duration::from_millis(250)
@@ -594,7 +631,7 @@ fn build_rig(device_haptics: &AnyObject) -> Option<EngineRig> {
     HandleEngine::create(device_haptics, default_loc).map(|engine| EngineRig::Mono { engine })
 }
 
-/// Builds a looping-duration continuous `CHHapticPatternPlayer` modulated via dynamic parameters.
+/// A finite continuous player. Start silent until the requested level arrives.
 fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
     let param_cls = AnyClass::get(c"CHHapticEventParameter")?;
     let event_cls = AnyClass::get(c"CHHapticEvent")?;
@@ -620,8 +657,7 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
     };
     let params = NSArray::from_slice(&[&*p_int, &*p_sharp]);
 
-    // SAFETY: GameController exports this float sentinel for controller events.
-    let duration = unsafe { f64::from(GCHapticDurationInfinite) };
+    let duration = PULSE.as_secs_f64();
 
     let event: Retained<AnyObject> = {
         // SAFETY: `CHHapticEvent` implements `initWithEventType:parameters:relativeTime:duration:`.
@@ -637,14 +673,14 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
         }
     };
     let events = NSArray::from_slice(&[&*event]);
-    let empty_params: Retained<NSArray<AnyObject>> = NSArray::new();
+    let initial = HandleEngine::controls(0., 0.)?;
 
     let mut pat_err: *mut NSError = std::ptr::null_mut();
     let pattern: Option<Retained<AnyObject>> = {
         // SAFETY: `CHHapticPattern` implements `initWithEvents:parameters:error:`.
         unsafe {
             let p: Allocated<AnyObject> = msg_send![pattern_cls, alloc];
-            msg_send![p, initWithEvents: &*events, parameters: &*empty_params, error: &mut pat_err]
+            msg_send![p, initWithEvents: &*events, parameters: &*initial, error: &mut pat_err]
         }
     };
     let pattern = pattern?;
@@ -655,4 +691,31 @@ fn create_continuous_player(engine: &AnyObject) -> Option<Retained<AnyObject>> {
         unsafe { msg_send![engine, createPlayerWithPattern: &*pattern, error: &mut player_err] }
     };
     player
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sustained_carves_renew_before_expiring_and_stalls_drop_to_silence() {
+        let start = Instant::now();
+        let mut last = None;
+        let mut pulses = 0;
+        for n in 0..120 {
+            let frame = start + Duration::from_millis(16 * n);
+            if needs_pulse(last, frame) {
+                if let Some(at) = last {
+                    assert!(frame < at + PULSE);
+                }
+                pulses += 1;
+                last = Some(frame);
+            }
+        }
+        assert_eq!(pulses, 10);
+        let pause = start + Duration::from_millis(16 * 120);
+        assert!(last.unwrap() + PULSE <= pause + Duration::from_millis(300));
+        assert!(needs_pulse(last, pause + Duration::from_secs(5)));
+        assert!(needs_pulse(None, pause));
+    }
 }

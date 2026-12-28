@@ -1411,14 +1411,12 @@ There is no music.
 Low-frequency rumble follows compression and powder load. High-frequency
 rumble follows edge slip and chatter. Landings thump.
 
-`gilrs` drives rumble on Windows and Linux, and the browser Gamepad API drives
-it on the web. The `gilrs` feature tables found on 2026-12-23 list no rumble
-on macOS. So Mac rumble needs Apple's GameController framework, which means an
-extra dependency and `unsafe`. Attempt it last. If it is not clean, ship the
-Mac build without rumble and log it.
+Mac rumble uses GameController and CoreHaptics. Windows uses direct HID
+output for a single identifiable DualSense or DualSense Edge and `gilrs`
+for other controllers. Linux uses `gilrs` and the web uses the Gamepad API.
 
 **Adaptive triggers** (Playtest, 2026-12-24: "can we add adaptive trigger (dualsense)
-support?"), on a Mac with a DualSense. The left trigger gets stiffer with speed, and
+support?"), on macOS and Windows with a DualSense. The left trigger gets stiffer with speed, and
 shakes when the skis scrape over hard snow. The right one is light, and heavy while
 the poles push. Both are loose in the air, in a fall, in menus and when rumble is set
 to zero. The numbers are in `data/haptics.ron`.
