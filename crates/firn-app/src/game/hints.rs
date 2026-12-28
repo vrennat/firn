@@ -152,10 +152,10 @@ impl GameSession {
         };
         // A wall ride includes the floor, descent and short hops. Use the
         // same landing estimate as the skier, including over a pipe lip.
-        let left = skier.map_or(0., |s| {
+        let [elapsed, left] = skier.map_or([0.; 2], |s| {
             s.ride
                 .flight()
-                .map_or(s.control.flight.left, |[_, left]| left)
+                .unwrap_or([s.control.flight.air, s.control.flight.left])
         });
         hints.air_time = if air { hints.air_time + dt } else { 0. };
         let hands_busy = snap.trick.grab.is_some() || snap.trick.due;
@@ -223,21 +223,23 @@ impl GameSession {
             Some(Cue::Rail)
         } else if air {
             let [spin, flip] = snap.trick.turned;
-            // Start one readable cue per jump. Keep it stable as rotation
-            // builds, then leave the approach to the landing clear.
+            // A trick can start well after takeoff. Allow half a second
+            // to read a new prompt before the cue ends or landing begins.
+            let age = elapsed.max(f64::from(hints.air_time));
             if !(0.24..0.95).contains(&hints.air_time) || hints.air_done {
                 None
             } else if matches!(hints.cue, Some(Cue::Air | Cue::Grab)) {
                 hints.cue
-            } else if left < 0.95 {
+            } else if age > 0.45 || left < 0.95 {
                 None
             } else if spin.abs() > 0.5 || flip.abs() > TURNED_OVER {
                 Some(Cue::Grab)
             } else {
-                Some(Cue::Air)
+                // Don't teach the turn while the skier is winding it up.
+                (snap.trick.tuck <= 0.2).then_some(Cue::Air)
             }
         } else if wall {
-            (hints.crouch_time >= 0.18).then_some(Cue::Pop)
+            (hints.crouch_time >= 0.20).then_some(Cue::Pop)
         } else if switch {
             hints.landed_switch.then_some(Cue::Forward)
         } else if hints.crouch_time >= 0.10 {
