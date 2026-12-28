@@ -42,8 +42,12 @@ impl Trunk {
         let offset = (at - middle).with_y(0.);
         let width = offset.dot(across).abs();
         let depth = offset.cross(across).y.abs();
+        // The first trunk is the nearer one. Once the hips are a half
+        // body width past its centre, pulling back towards the opening
+        // can swing the boots through the far side of a thin trunk.
+        let leave = (left.radius + 0.22).min(0.50);
         let weight = (1. - smoothstep(0.92, 1.24, half))
-            * (1. - smoothstep(0.02, 0.50, width - half))
+            * (1. - smoothstep(0.02, leave, width - half))
             * (1. - smoothstep(0.84, 1.26, depth))
             * (1. - smoothstep(0.47, 0.69, s.rise));
         if weight <= 0. {

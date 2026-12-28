@@ -857,6 +857,18 @@ fn the_skis_and_shoulders_take_only_the_turn_the_gap_needs() {
             1.68932,
             1.03586,
         ),
+        // The skier has already slipped beyond a thin tree. Continuing
+        // to aim for the gap would bring the hip back through that trunk.
+        (
+            Lane::Groomed,
+            SkiPreset::AllMountain,
+            201.,
+            3.31034,
+            0.21356,
+            0.16379,
+            0.8746,
+            -1.48041,
+        ),
     ] {
         let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
         for hz in [60, 30, 120] {
