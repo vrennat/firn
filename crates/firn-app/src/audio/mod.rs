@@ -10,6 +10,7 @@ pub mod config;
 pub mod dsp;
 pub mod engine;
 mod impacts;
+mod lift;
 pub mod params;
 mod playback;
 mod scene;

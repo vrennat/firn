@@ -8,6 +8,7 @@ use super::playback::{Bed, clip};
 pub const CONTROL_BLOCK: usize = 32;
 
 pub(super) struct Mountain {
+    lift: super::lift::Machinery,
     air: [Bed; 2],
     trees: [Bed; 2],
     rush: [Bed; 2],
@@ -23,6 +24,7 @@ impl Mountain {
     pub fn new(sr: f32, c: &AudioConfig) -> Self {
         let bed = |clip, seed| Bed::new(clip, seed, sr, c.grain_ms, c.param_smooth_ms * 0.001);
         Self {
+            lift: super::lift::Machinery::new(sr),
             air: [201, 202].map(|seed| bed(clip!("air"), seed)),
             trees: [203, 204].map(|seed| bed(clip!("trees"), seed)),
             rush: [207, 208].map(|seed| bed(clip!("wind"), seed)),
@@ -37,6 +39,7 @@ impl Mountain {
 
     pub fn update(&mut self, s: &SoundState, c: &AudioConfig) {
         let env = s.ambience;
+        self.lift.update(&s.listener);
         let a = &c.ambience;
         self.spread = pan_gains(a.width);
         let air = a.exposure * env.altitude
@@ -73,7 +76,8 @@ impl Mountain {
         let l = self.air[0].next() + self.trees[0].next() + self.rush[0].next();
         let r = self.air[1].next() + self.trees[1].next() + self.rush[1].next();
         let (far, near) = self.spread;
-        (l * near + r * far, r * near + l * far)
+        let [left, right] = self.lift.next();
+        (l * near + r * far + left, r * near + l * far + right)
     }
 
     pub fn nearby_snow(&mut self) -> (f32, f32) {

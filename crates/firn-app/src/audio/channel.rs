@@ -12,7 +12,7 @@ use firn_sim::snow::SurfaceKind;
 
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
 
-const STATE_WORDS: usize = 49;
+const STATE_WORDS: usize = 55;
 const DIRTY_BIT: u8 = 0x04;
 const IDX_MASK: u8 = 0x03;
 
@@ -60,6 +60,7 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         | (u32::from(s.skis[1].attached) << 4)
         | (u32::from(s.listener.support) << 5)
         | (u32::from(s.rising) << 6)
+        | (u32::from(s.listener.arrival) << 7)
         | ((surface_to_u32(s.skis[0].surface) & 0x0F) << 8)
         | ((surface_to_u32(s.skis[1].surface) & 0x0F) << 12)
         | (rail_bits(s.skis[0].rail) << 16)
@@ -117,6 +118,12 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         s.listener.glide[1].to_bits(),
         s.listener.scrape[0].to_bits(),
         s.listener.scrape[1].to_bits(),
+        s.listener.cable[0].to_bits(),
+        s.listener.cable[1].to_bits(),
+        s.listener.rollers[0].to_bits(),
+        s.listener.rollers[1].to_bits(),
+        s.listener.bell[0].to_bits(),
+        s.listener.bell[1].to_bits(),
     ]
 }
 
@@ -160,6 +167,10 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
             clearance: f32::from_bits(w[44]),
             glide: [f32::from_bits(w[45]), f32::from_bits(w[46])],
             scrape: [f32::from_bits(w[47]), f32::from_bits(w[48])],
+            cable: [f32::from_bits(w[49]), f32::from_bits(w[50])],
+            rollers: [f32::from_bits(w[51]), f32::from_bits(w[52])],
+            bell: [f32::from_bits(w[53]), f32::from_bits(w[54])],
+            arrival: flags & (1 << 7) != 0,
             support: (flags & (1 << 5)) != 0,
         },
         ambience: Ambience {

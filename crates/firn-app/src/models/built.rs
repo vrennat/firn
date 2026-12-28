@@ -191,11 +191,18 @@ pub fn bell(k: &mut Kit) {
     }
     k.block(v(0., 4.55, 0.), v(3.9, 0.34, 0.36), 0., PLANK);
     k.block(v(0., 4.8, 0.), v(4., 0.2, 0.5), 0., SNOW);
+    // Bolt the crown to the beam. The gap shows against the sky at the bell.
+    k.bar(v(0., 4.27, 0.), v(0., 4.44, 0.), 0.11, 0.11, 6, BLACK);
     let rings = [
         (4.3, 0.12),
         (4.1, 0.42),
+        (3.99, 0.45),
+        (3.94, 0.49),
+        (3.9, 0.46),
         (3.4, 0.55),
         (2.95, 0.72),
+        (2.82, 0.88),
+        (2.8, 0.92),
         (2.75, 0.9),
     ];
     for w in rings.windows(2) {

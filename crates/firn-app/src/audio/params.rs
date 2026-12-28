@@ -154,6 +154,12 @@ pub struct Listener {
     /// and a ski scraping across the hill have different envelopes.
     pub glide: [f32; 2],
     pub scrape: [f32; 2],
+    /// Moving cabins and roller banks at the towers, per ear.
+    pub cable: [f32; 2],
+    pub rollers: [f32; 2],
+    /// The bell is fixed at the lodge. Only an arriving car rings it.
+    pub bell: [f32; 2],
+    pub arrival: bool,
     /// Predicted clearance above the slope in flight, m.
     pub clearance: f32,
     /// The sliding contact is passing over a support beneath the rail.
@@ -171,6 +177,10 @@ impl Listener {
             sluff: self.sluff.map(unit),
             glide: self.glide.map(unit),
             scrape: self.scrape.map(unit),
+            cable: self.cable.map(unit),
+            rollers: self.rollers.map(unit),
+            bell: self.bell.map(unit),
+            arrival: self.arrival,
             clearance: clamp_finite(self.clearance, 0., 100.),
             support: self.support,
         }

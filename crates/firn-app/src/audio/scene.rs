@@ -109,6 +109,9 @@ impl SoundState {
         state.listener.worn = view.shot.worn as f32;
         state.listener.passing = passing;
         state.listener.rustle = rustle;
+        if let Some(world) = ride.hill.world() {
+            state.listener.lifts(world, s.com, right, s.time);
+        }
         if let Some(flow) = flow {
             state.listener.sluff = passing_snow(flow, s.com, right);
         }
