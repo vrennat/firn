@@ -523,6 +523,8 @@ pub struct UserSettings {
     pub tier: GraphicsTier,
     pub volumes: Volumes,
     pub rumble: f32,
+    /// Scales resistance and vibration at the triggers alone.
+    pub adaptive_triggers: f32,
     pub hud: HudMode,
     pub reduced_motion: bool,
     pub invert_look_x: bool,
@@ -592,6 +594,7 @@ impl Default for UserSettings {
             tier: GraphicsTier::High,
             volumes: Volumes::default(),
             rumble: 0.85,
+            adaptive_triggers: 1.0,
             hud: HudMode::Minimal,
             reduced_motion: false,
             invert_look_x: false,
@@ -686,6 +689,7 @@ impl UserSettings {
         };
         self.fov = finite(self.fov, 57.0, 42.0, 95.0);
         self.rumble = finite(self.rumble, 0.85, 0.0, 1.0);
+        self.adaptive_triggers = finite(self.adaptive_triggers, 1.0, 0.0, 1.0);
         for share in [
             &mut self.motion_blur,
             &mut self.camera_shake,

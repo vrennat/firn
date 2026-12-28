@@ -15,6 +15,7 @@ mod gilrs_sink;
 pub mod macos;
 pub mod mix;
 pub mod sink;
+mod support;
 pub mod triggers;
 #[cfg(target_arch = "wasm32")]
 mod web;

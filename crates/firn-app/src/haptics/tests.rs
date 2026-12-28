@@ -6,6 +6,7 @@ use glam::{DQuat, DVec3};
 use super::config::HapticsConfig;
 use super::mix::{HapticFrame, HapticMix};
 use super::sink::{HapticsController, HapticsSink};
+use super::triggers::TriggerFeel;
 
 fn base_ski(surface: SurfaceKind, hardness: f64) -> SkiSnap {
     SkiSnap {
@@ -35,6 +36,126 @@ fn snap_with_skis(left: SkiSnap, right: SkiSnap, speed: f64) -> Snapshot {
         skis: [left, right],
         ..Snapshot::default()
     }
+}
+
+#[test]
+fn each_trigger_reports_support_bite_washout_and_release() {
+    use TriggerFeel::*;
+    let cfg = HapticsConfig::default();
+    let firm = |feel| match feel {
+        Firm(pair) => pair,
+        _ => panic!("expected support, got {feel:?}"),
+    };
+    for hz in [30, 60, 120] {
+        let mut mix = HapticMix::new();
+        mix.set_triggers(true, 1.);
+        let mut step = |s: &Snapshot| mix.step(s, 1. / hz as f32, &cfg, Some(1.)).triggers;
+        let ice = base_ski(SurfaceKind::Ice, 0.98);
+        let mut s = snap_with_skis(ice, ice, 15.);
+        s.skis[0].load = 140.;
+        for _ in 0..hz / 2 {
+            step(&s);
+        }
+        let load = step(&s);
+        assert!(firm(load[0])[1] + 0.3 < firm(load[1])[1]);
+        s.skis[1].side_force = 230.;
+        s.skis[1].grip_used = 0.98;
+        for _ in 0..hz / 4 {
+            step(&s);
+        }
+        let warning = step(&s);
+        assert_eq!(warning[0], load[0]);
+        assert!(firm(warning[1])[0] > firm(load[1])[0] + 0.15);
+        for (slip, buzz) in [(2.8, false), (-3.1, true), (2.5, true), (1.8, false)] {
+            s.skis[1].slip_speed = slip;
+            let felt = step(&s);
+            assert_eq!(felt[0], load[0]);
+            assert_eq!(matches!(felt[1], Shake(..)), buzz);
+        }
+        s.skis[1].load = 0.;
+        assert_eq!(step(&s), [load[0], Loose]);
+        s.skis.swap(0, 1);
+        s.skis[1].slip_speed = 5.;
+        assert!(matches!(step(&s), [Loose, Shake(..)]));
+        s.skis[1].attached = false;
+        assert_eq!(step(&s), [Loose; 2]);
+        s.skis = [ice; 2];
+        for _ in 0..hz / 3 {
+            step(&s);
+        }
+        s.events.push(SimEvent::CrustBreak { ski: 0 });
+        let crust = step(&s);
+        assert!(firm(crust[0])[0] > firm(crust[1])[0] + 0.25);
+        s.events.clear();
+        for _ in 0..hz / 8 {
+            step(&s);
+        }
+        let after = step(&s);
+        assert_eq!(after[0], after[1]);
+        s.skis[0].hardness = 0.08;
+        s.skis[0].slip_speed = 5.;
+        s.skis[0].sinkage = 0.2;
+        for _ in 0..hz / 3 {
+            step(&s);
+        }
+        let powder = step(&s);
+        assert!(firm(powder[0])[1] + 0.14 < firm(powder[1])[1]);
+        s.grind.on = true;
+        s.grind.load = [0., 600.];
+        assert!(matches!(step(&s), [Loose, Firm(_)]));
+        s.grind.on = false;
+        for mode in [SkierMode::Airborne, SkierMode::Crashed] {
+            s.mode = mode;
+            assert_eq!(step(&s), [Loose; 2]);
+        }
+    }
+}
+
+#[test]
+fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
+    use TriggerFeel::*;
+    let fake = FakeHapticDevice {
+        connected: true,
+        ..Default::default()
+    };
+    let mut ctrl = HapticsController::new(fake, HapticsConfig::default());
+    let mut ice = base_ski(SurfaceKind::Ice, 0.98);
+    ice.slip_speed = 4.;
+    let s = snap_with_skis(SkiSnap::default(), ice, 18.);
+    let active = |c: &mut HapticsController<FakeHapticDevice>| {
+        assert!(matches!(c.update(&s, 0.02).triggers, [Loose, Shake(..)]));
+    };
+    ctrl.set_triggers(true, 1.);
+    active(&mut ctrl);
+    ctrl.set_focused(false);
+    assert!(ctrl.sink().last_sent.is_silent());
+    ctrl.set_focused(true);
+    active(&mut ctrl);
+    ctrl.set_paused(true);
+    assert!(ctrl.sink().last_sent.is_silent());
+    ctrl.set_paused(false);
+    active(&mut ctrl);
+    ctrl.sink_mut().connected = false;
+    assert!(ctrl.update(&s, 0.02).is_silent());
+    ctrl.sink_mut().connected = true;
+    active(&mut ctrl);
+    ctrl.set_triggers(true, 0.);
+    let grip = ctrl.update(&s, 0.02);
+    assert_eq!(grip.triggers, [Loose; 2]);
+    assert!(grip.mean() > 0.);
+    ctrl.set_paused(true);
+    ctrl.set_paused(false);
+    assert_eq!(ctrl.update(&s, 0.02).triggers, [Loose; 2]);
+    ctrl.set_triggers(false, 1.);
+    assert!(matches!(
+        ctrl.update(&s, 0.02).triggers,
+        [Shake(..), Firm(_)]
+    ));
+    ctrl.set_triggers(true, 1.);
+    ctrl.set_strength(0.);
+    assert!(ctrl.sink().last_sent.is_silent());
+    ctrl.set_strength(0.5);
+    active(&mut ctrl);
 }
 
 #[test]

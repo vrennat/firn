@@ -65,6 +65,11 @@ impl<S: HapticsSink> HapticsController<S> {
         &mut self.sink
     }
 
+    /// Match the role of the triggers in the selected control layout.
+    pub fn set_triggers(&mut self, two_feet: bool, gain: f32) {
+        self.mix.set_triggers(two_feet, gain);
+    }
+
     /// Sets user rumble strength in `0.0..=1.0`. Setting `0.0` immediately silences output.
     pub fn set_strength(&mut self, strength: f32) {
         let muted = self.strength <= 1e-4;

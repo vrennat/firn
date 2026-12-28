@@ -505,6 +505,10 @@ impl Game {
         #[cfg(target_arch = "wasm32")]
         self.haptics.sink_mut().select(self.input.web_pad.as_ref());
         self.haptics.set_strength(self.session.settings.rumble);
+        self.haptics.set_triggers(
+            self.session.settings.ski_controls == crate::settings::SkiControls::TwoFeet,
+            self.session.settings.adaptive_triggers,
+        );
         self.haptics.set_focused(self.focused);
         self.haptics.set_paused(!haptics_active);
         if haptics_active {

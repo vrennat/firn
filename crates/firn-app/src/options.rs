@@ -53,6 +53,8 @@ impl OptionsTab {
                 InvertLookX,
                 StickDeadzone,
                 Rumble,
+                #[cfg(target_os = "macos")]
+                AdaptiveTriggers,
             ],
             Self::Camera => &[
                 Camera,
@@ -89,6 +91,8 @@ pub enum OptionId {
     InvertLookX,
     StickDeadzone,
     Rumble,
+    #[cfg(target_os = "macos")]
+    AdaptiveTriggers,
     Camera,
     FieldOfView,
     CameraShake,
@@ -225,6 +229,8 @@ impl OptionId {
             Self::InvertLookX => "Invert Look X",
             Self::StickDeadzone => "Stick Dead Zone",
             Self::Rumble => "Rumble Strength",
+            #[cfg(target_os = "macos")]
+            Self::AdaptiveTriggers => "Adaptive Triggers",
             Self::Camera => "Default Camera",
             Self::FieldOfView => "Field of View",
             Self::CameraShake => "Camera Shake",
@@ -259,7 +265,11 @@ impl OptionId {
             Self::InvertLookY => "Push up to look down.",
             Self::InvertLookX => "Push right to look left.",
             Self::StickDeadzone => "Raise this if the skier drifts with the stick at rest.",
-            Self::Rumble => "Controller vibration from snow, chatter and landings.",
+            Self::Rumble => "Overall controller feedback from snow, chatter and landings.",
+            #[cfg(target_os = "macos")]
+            Self::AdaptiveTriggers => {
+                "DualSense resistance within Rumble Strength. In Two Feet, feel each ski."
+            }
             Self::Camera => "The view each run starts in. You can still switch while skiing.",
             Self::FieldOfView => "Base field of view applied across views. Wider feels faster.",
             Self::CameraShake => "Knocks from landings and the sway of the camera's arm.",
@@ -305,6 +315,8 @@ impl OptionId {
             Self::LookSensitivity => &mut s.look_sensitivity,
             Self::StickDeadzone => &mut s.stick_deadzone,
             Self::Rumble => &mut s.rumble,
+            #[cfg(target_os = "macos")]
+            Self::AdaptiveTriggers => &mut s.adaptive_triggers,
             Self::FieldOfView => &mut s.fov,
             Self::CameraShake => &mut s.camera_shake,
             Self::MotionBlur => &mut s.motion_blur,

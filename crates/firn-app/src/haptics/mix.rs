@@ -13,6 +13,7 @@ use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 
 use super::config::HapticsConfig;
+use super::support::Support;
 use super::triggers::{TriggerFeel, TriggerMix};
 
 /// Dual-band motor intensities for one side of the controller, each in `0.0..=1.0`.
@@ -131,6 +132,8 @@ pub struct HapticMix {
     rolling_avg: f32,
     rail_phase: f32,
     triggers: TriggerMix,
+    feet: Option<[Support; 2]>,
+    trigger_gain: f32,
 }
 
 impl Default for HapticMix {
@@ -152,12 +155,25 @@ impl HapticMix {
             rolling_avg: 0.0,
             rail_phase: 0.,
             triggers: TriggerMix::default(),
+            feet: None,
+            trigger_gain: 1.,
         }
     }
 
     /// Resets transient envelopes and phase accumulators (e.g. on restart or pause).
     pub fn reset(&mut self) {
+        let (feet, gain) = (self.feet.is_some(), self.trigger_gain);
         *self = Self::new();
+        self.set_triggers(feet, gain);
+    }
+
+    pub(super) fn set_triggers(&mut self, two_feet: bool, gain: f32) {
+        let gain = clamp01(gain);
+        if two_feet != self.feet.is_some() || gain != self.trigger_gain {
+            self.feet = two_feet.then_some([Support::default(); 2]);
+            self.triggers = TriggerMix::default();
+            self.trigger_gain = gain;
+        }
     }
 
     /// A fine buzz on steel, a smoother slide on plastic and a low rasp on wood.
@@ -404,15 +420,20 @@ impl HapticMix {
             };
         }
 
+        let pull = if airborne {
+            0.
+        } else {
+            strength * self.trigger_gain
+        };
+        let triggers = if let Some(feet) = &mut self.feet {
+            [0, 1].map(|i| feet[i].step(i, snap, &config.triggers, pull, dt))
+        } else {
+            self.triggers.step(snap, &config.triggers, pull, dt)
+        };
         let frame = HapticFrame {
             left: sides[0],
             right: sides[1],
-            triggers: self.triggers.step(
-                snap,
-                &config.triggers,
-                if airborne { 0. } else { strength },
-                dt,
-            ),
+            triggers,
         };
 
         // Update leaky rolling average.
