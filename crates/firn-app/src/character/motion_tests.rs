@@ -1007,6 +1007,17 @@ fn the_pack_glove_and_free_boot_clear_the_tree_during_the_rise() {
     let tall = Body::STEPS - 1;
     let mut closet = people::Closet::default();
     for (lane, ski, height, start, speed, [radius, offset, dx, dz], free) in [
+        // The ankle clears the first trunk but the toe of the free
+        // boot can still catch it as the hips turn on the other ski.
+        (
+            Lane::Ice,
+            SkiPreset::Carver,
+            normal,
+            210.,
+            4.5,
+            [0.275, -0.19, 1.638, 0.1988],
+            true,
+        ),
         // Same opening as the slower two-ski turn. Here the right boot
         // comes free and the pack still has to pass the second trunk.
         (
