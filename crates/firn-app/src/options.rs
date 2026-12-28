@@ -27,11 +27,11 @@ impl OptionsTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Gameplay => "GAMEPLAY",
-            Self::Controls => "CONTROLS",
-            Self::Camera => "CAMERA",
-            Self::Display => "DISPLAY",
-            Self::Audio => "AUDIO",
+            Self::Gameplay => "Gameplay",
+            Self::Controls => "Controls",
+            Self::Camera => "Camera",
+            Self::Display => "Display",
+            Self::Audio => "Audio",
         }
     }
 
@@ -241,8 +241,8 @@ impl OptionId {
     pub fn help(self) -> &'static str {
         match self {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
-            Self::Hud => "Speed, slope and live wind in the corner while you ski.",
-            Self::ButtonHints => "The strip of button prompts along the bottom while you ski.",
+            Self::Hud => "Speed, wind and a warning when you ski uphill.",
+            Self::ButtonHints => "Hints fade at speed and return for stops and tricks.",
             Self::LookSensitivity => "How far the camera swings for the same stick or mouse move.",
             Self::InvertLookY => "Push up to look down.",
             Self::InvertLookX => "Push right to look left.",
@@ -266,7 +266,7 @@ impl OptionId {
                 "Lower ones simplify shadows, effects and snow for a higher rate or resolution."
             }
             Self::UiSize => "Size of text, menus and the HUD.",
-            Self::ShowFps => "Frames per second, picture size and what limits them, top left.",
+            Self::ShowFps => "Show frames per second, resolution and what limits them.",
             Self::MasterVolume => "Everything. The - and = keys change this at any time.",
             Self::SnowVolume => "Edges, spray and impacts.",
             Self::WindVolume => "Air rushing past as you speed up.",

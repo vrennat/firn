@@ -40,10 +40,7 @@ pub(super) fn draw(
         ),
         vec2(256.0 * scale, 62.0 * scale),
     );
-    let slant = theme.slant * 0.75 * scale;
-    paint_slant_rect(p, rect, slant, theme.panel_bg(), Stroke::NONE);
-    let stripe = Rect::from_min_max(rect.min, pos2(rect.left() + 6.0 * scale, rect.max.y));
-    paint_slant_rect(p, stripe, slant, theme.accent(), Stroke::NONE);
+    p.rect_filled(rect, 7., theme.panel_bg());
     let text = |at: egui::Pos2, align, text: String, size: f32, color| {
         p.text(at, align, text, FontId::proportional(size * scale), color);
     };
@@ -59,16 +56,16 @@ pub(super) fn draw(
     text(
         pos2(left, rect.bottom() - 12.0 * scale),
         Align2::LEFT_CENTER,
-        course.name.to_uppercase(),
-        10.5,
+        course.name.clone(),
+        13.,
         theme.accent(),
     );
     if let Some(best) = best {
         text(
             pos2(right, rect.top() + 14.0 * scale),
             Align2::RIGHT_CENTER,
-            "BEST".into(),
-            10.5,
+            "Best".into(),
+            13.,
             theme.text_muted(),
         );
         text(
@@ -84,7 +81,7 @@ pub(super) fn draw(
         pos2(right, rect.bottom() - 12.0 * scale),
         Align2::RIGHT_CENTER,
         gates,
-        10.5,
+        13.,
         theme.text_muted(),
     );
 
@@ -98,14 +95,14 @@ pub(super) fn draw(
     };
     let note = match (day.result(), day.note()) {
         (Some(r), _) if race.state == State::Done => Some(match r.behind {
-            None => ("FIRST TIME ON THE BOARD".into(), theme.accent()),
-            Some(gap) if gap < 0.0 => (format!("NEW BEST  {}", gap_text(gap)), worse(gap)),
+            None => ("First finish".into(), theme.accent()),
+            Some(gap) if gap < 0.0 => (format!("New best  {}", gap_text(gap)), worse(gap)),
             Some(gap) => (gap_text(gap), worse(gap)),
         }),
         (_, Some(Note::Missed(gate))) => {
             let cost = course.plan.penalty;
             Some((
-                format!("GATE {gate} MISSED  +{cost:.0} s"),
+                format!("Gate {gate} missed  +{cost:.0} s"),
                 theme.accent_alert(),
             ))
         }
@@ -116,19 +113,24 @@ pub(super) fn draw(
     if let Some((words, color)) = note {
         let wide = (words.len() as f32 * 9.6 + 34.0) * scale;
         let line = Rect::from_center_size(middle, vec2(wide, 27.0 * scale));
-        paint_slant_rect(p, line, 5.0 * scale, theme.panel_bg(), Stroke::NONE);
+        p.rect_filled(line, 5., theme.panel_bg());
         text(middle, Align2::CENTER_CENTER, words, 15.0, color);
     }
     if race.state == State::Done {
         let row = middle + vec2(0.0, 30.0 * scale);
-        let back = Rect::from_center_size(row, vec2(104.0 * scale, 27.0 * scale));
-        paint_slant_rect(p, back, 5.0 * scale, theme.panel_bg(), Stroke::NONE);
-        let line = row - vec2(37.0 * scale, 0.0);
+        let back = Rect::from_center_size(row, vec2(142. * scale, 27.0 * scale));
+        p.rect_filled(back, 5., theme.panel_bg());
+        let line = row - vec2(57. * scale, 0.0);
         let size = paint_badge(p, theme, line, PromptGlyph::HoldRestart, device, pad, scale);
         text(
             line + vec2(size + 8.0 * scale, 0.0),
             Align2::LEFT_CENTER,
-            "Again".into(),
+            if device == InputDevice::Gamepad {
+                "Hold to retry"
+            } else {
+                "Retry"
+            }
+            .into(),
             13.0,
             theme.text_primary(),
         );

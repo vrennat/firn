@@ -32,11 +32,11 @@ pub(super) fn draw(
     text(
         0.,
         0.,
-        format!("EXPEDITION    /    {:08X}", e.seed),
+        format!("Expedition    /    {:08X}", e.seed),
         13.,
         blue,
     );
-    let gap = (panel.height() / scale - 200.) / 5.;
+    let gap = (panel.height() / scale - 200.) / (LEGS - 1) as f32;
     let node = |i: usize| {
         origin
             + vec2(
@@ -54,12 +54,12 @@ pub(super) fn draw(
         );
     }
     for (i, name) in [
-        "SUMMIT",
-        "HIGH HUT",
-        "MID MOUNTAIN",
-        "LOW HUT",
-        "TREE LINE",
-        "VALLEY",
+        "Summit",
+        "High hut",
+        "Mid mountain",
+        "Low hut",
+        "Tree line",
+        "Valley",
     ]
     .iter()
     .enumerate()
@@ -102,13 +102,13 @@ pub(super) fn draw(
     let units = session.settings.units;
     let done = matches!(e.phase, Phase::Won | Phase::Lost);
     let gate_line = format!(
-        "Pass 3 of 4 red gates, {} wide. Finish on your skis.",
+        "Ski through 3 of 4 gates, {} wide. Finish on your skis.",
         units.height_text(e.gate_half_width() * 2.)
     );
     let description = match e.phase {
         Phase::Hut => "Take one pair for the next descents, or keep your skis.",
         Phase::Recover if e.outcome == Some(Outcome::Missed) => {
-            "Missed two gates. Pass at least three pairs of blue flags."
+            "Two gates missed. Ski through at least three pairs of flags."
         }
         Phase::Recover => "A crash ends the attempt. Retry the same route and skis.",
         Phase::Won => "All six descents complete. You made it to the valley.",
@@ -122,8 +122,15 @@ pub(super) fn draw(
         x,
         0.,
         format!(
-            "{} / {} CLEARED     •     {} RECOVERIES",
-            e.cleared, LEGS, e.recoveries
+            "{} of {} cleared     •     {} {}",
+            e.cleared,
+            LEGS,
+            e.recoveries,
+            if e.recoveries == 1 {
+                "recovery"
+            } else {
+                "recoveries"
+            }
         ),
         15.,
         warm,
@@ -138,12 +145,13 @@ pub(super) fn draw(
     text(x, 61., description.into(), 14., muted);
     let seconds = e.seconds as u64;
     let summary = format!(
-        "{}:{:02}    /    {} vertical    /    {} peak    /    {} falls",
+        "{}:{:02}    /    {} vertical    /    {} peak    /    {} {}",
         seconds / 60,
         seconds % 60,
         units.height_text(e.vertical),
         units.speed_text(e.top_speed),
-        e.crashes
+        e.crashes,
+        if e.crashes == 1 { "fall" } else { "falls" }
     );
     text(x, 91., summary, 14., if done { white } else { blue });
     let items = session.expedition_items();
@@ -159,8 +167,14 @@ pub(super) fn draw(
         .fixed_pos(top)
         .default_size(size)
         .show(ctx, |ui| {
+            if session.confirm.is_some() {
+                ui.disable();
+            }
             cmd = menu_list(ui, theme, &items, &mut focus, size, 60. * scale, scale);
         });
+    if session.confirm.is_some() {
+        return UiCommand::None;
+    }
     session.expedition.as_mut().unwrap().focus = focus;
     paint_prompt_bar(
         ctx,
@@ -172,7 +186,7 @@ pub(super) fn draw(
             (PromptGlyph::Confirm, "Select"),
             (
                 PromptGlyph::Back,
-                if done { "Title" } else { "End Expedition" },
+                if done { "Title" } else { "End expedition" },
             ),
         ],
         scale,
@@ -205,11 +219,11 @@ pub(super) fn hud(
                 );
             let gate = e.gate_number();
             let label = if u < 0. {
-                format!("< GATE {gate}")
+                format!("< Gate {gate}")
             } else if u > 1. {
-                format!("GATE {gate} >")
+                format!("Gate {gate} >")
             } else {
-                format!("GATE {gate}")
+                format!("Gate {gate}")
             };
             paint_world_beacon(
                 bg.ctx(),
@@ -224,25 +238,24 @@ pub(super) fn hud(
     }
     let pos = screen.left_top() + vec2(24., 24.) * scale;
     let card = Rect::from_min_size(pos, vec2(302., 72.) * scale);
-    paint_slant_rect(
-        bg,
-        card,
-        theme.slant * 0.6 * scale,
-        theme.panel_bg(),
-        Stroke::new(scale, theme.outline()),
-    );
+    bg.rect_filled(card, 7., theme.panel_bg());
     let z = session.last_snapshot.com.z;
     let remaining = session.settings.units.distance_text(e.remaining(z));
     let status = match e.outcome {
-        Some(Outcome::Fall) => "FALL".into(),
-        Some(Outcome::Missed) => "MISSED TWO GATES".into(),
-        Some(Outcome::Clear) if e.cleared + 1 == LEGS => "VALLEY REACHED".into(),
-        Some(Outcome::Clear) => "DESCENT CLEARED".into(),
+        Some(Outcome::Fall) => "Fall".into(),
+        Some(Outcome::Missed) => "Missed two gates".into(),
+        Some(Outcome::Clear) if e.cleared + 1 == LEGS => "Valley reached".into(),
+        Some(Outcome::Clear) => "Descent cleared".into(),
         None => format!(
-            "{remaining} left   •   {}/{} gates   •   {} retries",
+            "{remaining} left   •   {}/{} gates   •   {} {}",
             e.passed.min(REQUIRED),
             REQUIRED,
             e.recoveries,
+            if e.recoveries == 1 {
+                "retry"
+            } else {
+                "retries"
+            },
         ),
     };
     for (y, label, c) in [
@@ -251,7 +264,7 @@ pub(super) fn hud(
             format!("{} / {}    {}", e.cleared + 1, LEGS, e.line_name()),
             theme.text_primary(),
         ),
-        (41., status, theme.accent_warm()),
+        (41., status, theme.accent()),
     ] {
         bg.text(
             pos + vec2(16., y) * scale,

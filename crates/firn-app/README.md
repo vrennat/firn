@@ -84,11 +84,25 @@ A screen touches these places. The list of mountains (`Screen::Places`) is a sma
 1. `game/mod.rs`: a variant of `Screen`, its focus as a field of `GameSession`, a `UiCommand` for everything a click can do, and a line in `step_frame` that calls the screen's step. If it opens from the title and from pause, give the variant a `return_to: ReturnTo` like `Settings`.
 2. `game/menus.rs`: the entry in `title_items` or `pause_items`, and a `step_...` method that turns `MenuActions` (keyboard and controller) into the same commands as the mouse.
 3. `game/commands.rs`: what each command does, and where `Back` leads.
-4. `ui/screens/NAME.rs`: a `draw_...` function that paints from the session and returns a `UiCommand`. Use `paint_panel` or the panel of `places.rs`, `slant_menu_button`, `slant_tab` and `paint_prompt_bar`. Sizes are multiplied by `scale`. Call it from `draw_screen` in `ui/screens.rs`.
+4. In `ui/screens/NAME.rs`, draw from the session and return a `UiCommand`. Use `menu_button`, `choice_row` and `tab_button` from the theme. Use `action_bar` for clickable shortcuts and `paint_prompt_bar` for hints. Multiply sizes by `scale`. Call the screen from `draw_screen` in `ui/screens.rs`.
 5. `shell.rs`: the name of the screen for the browser, and a picture of it in `run_scenario_shell`.
 6. What must be kept goes into `UserSettings` in `settings.rs`, with a default so that old files still open.
 
-Then run `firn-app --scenario shell --out DIR` and look at the picture, and add the screen to `every_menu_fits_the_window_at_every_size`.
+Add a pointer journey in `ui/screens/navigation.rs` or the screen's tests. Check a key or pad held through a screen change, where Back lands, and which item has focus. The input tests in `controls.rs` use the game's device mapping.
+
+### Reviewing the shell offscreen
+
+Run the release binary from the repository root with a disposable profile and a separate output directory for each pass. These commands render the game without opening a window.
+
+```sh
+firn-app --scenario shell --size 1280x720 --out DIR/main
+firn-app --scenario shell --size 1280x720 --overview --out DIR/overview
+firn-app --scenario shell --size 1280x720 --menus --out DIR/menus
+firn-app --scenario shell --size 960x540 --large --out DIR/small
+firn-app --scenario shell --size 2560x1440 --scale 2 --out DIR/hidpi
+```
+
+The main sequence covers the trip from title to snow, playback and settings. `--overview` shows other drops, weather, skis and light. `--menus` fills in the guide, wardrobe, dialogs, expedition and contextual overlays. Some states, including the companion and later expedition outcomes, are staged for visual review. `--large` selects the player's large interface size. `--scale` sets pixels per logical point independently of that setting. Inspect the PNGs at playing size and at native resolution.
 
 ## Integration
 

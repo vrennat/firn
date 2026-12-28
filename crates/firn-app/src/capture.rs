@@ -7,6 +7,7 @@ mod limbs;
 mod lines;
 mod load;
 mod logged;
+pub(crate) mod menus;
 mod models;
 mod park;
 mod partner;

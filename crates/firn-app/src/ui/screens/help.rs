@@ -1,7 +1,17 @@
-//! Controls reference card, for both input devices.
-
+//! The controls guide uses the same device glyphs as the on-snow prompts.
 use super::*;
-use crate::ui::prompts::{PadStyle, paint_badge};
+use crate::{
+    game::Guide,
+    ui::prompts::{PadStyle, paint_badge},
+};
+
+fn page_name(page: Guide) -> &'static str {
+    match page {
+        Guide::Skiing => "Skiing",
+        Guide::Tricks => "Tricks & rails",
+        Guide::Camera => "Camera & menus",
+    }
+}
 
 pub(super) fn draw_controls(
     ctx: &egui::Context,
@@ -10,70 +20,94 @@ pub(super) fn draw_controls(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    use PromptGlyph::*;
     let mut cmd = UiCommand::None;
-    let (panel, bg) = paint_panel(ctx, theme, "CONTROLS", session.transition_t, scale);
-    let left = panel.left() + 26.0 * scale;
-    let width = panel.width() - 52.0 * scale;
+    let scale = scale
+        .min(ctx.content_rect().width() / 876.)
+        .min(ctx.content_rect().height() / 570.);
+    let (panel, bg) = paint_panel(ctx, theme, "Controls", session.transition_t, scale);
+    let left = panel.left() + 26. * scale;
+    let width = panel.width() - 52. * scale;
+
     let restart = if session.ride.pin().is_some() {
         "Hold to return to your pin"
     } else {
         "Hold to restart the run"
     };
-    let rows = [
-        (PromptGlyph::Turn, "Steer and carve"),
-        (PromptGlyph::Go, "Push off, then tuck for speed"),
-        (PromptGlyph::Slow, "Wedge to slow down. Steer hard to stop"),
-        (PromptGlyph::Switch, "Ski backwards or turn forward again"),
-        (PromptGlyph::Pop, "Crouch, then pop off snow or a rail"),
-        (PromptGlyph::Shift, "Shift your weight"),
-        (
-            PromptGlyph::Spin,
-            "Hold at takeoff to spin. Land a 180 in switch",
+    let (rows, tip): (&[(PromptGlyph, &str)], &str) = match session.guide {
+        Guide::Skiing => (
+            &[
+                (Turn, "Steer and carve"),
+                (Go, "Push off, then tuck for speed"),
+                (Slow, "Wedge to slow down"),
+                (Switch, "Ski backwards or face forward again"),
+                (Shift, "Shift your weight"),
+                (Stand, "Stand tall"),
+                (SetPin, "Set a restart pin"),
+                (HoldRestart, restart),
+            ],
+            "To stop quickly, brake and steer hard across the slope.",
         ),
-        (
-            PromptGlyph::Flip,
-            "Pull back or push forward in the air to flip",
+        Guide::Tricks => (
+            &[
+                (Pop, "Crouch, then pop off the snow or a rail"),
+                (Spin, "Hold at takeoff to spin"),
+                (Flip, "Pull back or push forward in the air to flip"),
+                (Grab, "Grab in the air and release before landing"),
+                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Switch, "Land a 180 backwards, then turn forward"),
+            ],
+            "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip.",
         ),
-        (PromptGlyph::Grab, "Grab in the air. Release before landing"),
-        (PromptGlyph::Stand, "Stand tall"),
-        (
-            PromptGlyph::Turn,
-            "On a rail, tap to turn, hold to spin and pop to that side",
+        Guide::Camera => (
+            &[
+                (Look, "Look around"),
+                (Camera, "Change camera"),
+                (FreeOrbit, "Free camera in replay"),
+                (Scrub, "Move through a replay"),
+                (Navigate, "Move through menus"),
+                (Tabs, "Change section or replay shot"),
+                #[cfg(not(target_arch = "wasm32"))]
+                (Feedback, "Write a feedback note"),
+                (Pause, "Pause"),
+            ],
+            "Open Settings from pause to adjust the camera, stick sensitivity and button hints.",
         ),
-        (PromptGlyph::HoldRestart, restart),
-        (PromptGlyph::SetPin, "Drop a pin to restart from"),
-        (PromptGlyph::Look, "Look around"),
-        (PromptGlyph::Camera, "Change camera"),
-        (PromptGlyph::FreeOrbit, "Free camera in replay"),
-        #[cfg(not(target_arch = "wasm32"))]
-        (PromptGlyph::Feedback, "Feedback"),
-        (PromptGlyph::Pause, "Pause"),
-        (PromptGlyph::Navigate, "Move through menus"),
-    ];
-
-    let top = panel.top() + 66.0 * scale;
-    let bottom = panel.bottom() - 108.0 * scale;
-    let row_h = (bottom - top - 24.0 * scale) / rows.len() as f32;
-    // Keycaps are 21 points tall. At large UI sizes on short displays
-    // the panel runs out of room before the controls do.
-    let keys = scale.min(row_h / 23.);
-    let text_size = (14.0 * scale).min(row_h * 0.74);
-    let columns = [left, left + width * 0.23, left + width * 0.48];
-    let style = session.pad_style();
-    let pad_name = match style {
-        PadStyle::Xbox => "CONTROLLER",
-        PadStyle::PlayStation => "PLAYSTATION",
     };
-    for (x, title, active) in [
-        (columns[0], pad_name, device == InputDevice::Gamepad),
-        (columns[1], "KEYBOARD", device == InputDevice::KeyboardMouse),
-        (columns[2], "ACTION", false),
+
+    egui::Area::new(egui::Id::unique("guide_tabs"))
+        .fade_in(false)
+        .fixed_pos(pos2(left, panel.top() + 64. * scale))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for page in Guide::ALL {
+                    if tab_button(ui, theme, page_name(page), session.guide == page, scale)
+                        .clicked()
+                    {
+                        cmd = UiCommand::SelectGuide(page);
+                    }
+                }
+            });
+        });
+
+    let top = panel.top() + 126. * scale;
+    let row_h = ((panel.bottom() - top - 114. * scale) / rows.len() as f32).min(50. * scale);
+    let cols = [left + width * 0.51, left + width * 0.76];
+    let style = session.pad_style();
+    let pad = match style {
+        PadStyle::Xbox => "Controller",
+        PadStyle::PlayStation => "PlayStation",
+    };
+    for (x, label, active) in [
+        (left, "Action", false),
+        (cols[0], pad, device == InputDevice::Gamepad),
+        (cols[1], "Keyboard", device == InputDevice::KeyboardMouse),
     ] {
         bg.text(
-            pos2(x, top + 8.0 * scale),
+            pos2(x, top),
             Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(12.0 * scale),
+            label,
+            FontId::proportional(14. * scale),
             if active {
                 theme.accent()
             } else {
@@ -81,56 +115,46 @@ pub(super) fn draw_controls(
             },
         );
     }
-    for (i, (glyph, action)) in rows.into_iter().enumerate() {
-        let y = top + 24.0 * scale + row_h * (i as f32 + 0.5);
-        if i % 2 == 0 {
-            bg.rect_filled(
-                Rect::from_center_size(
-                    pos2(left + width * 0.5, y),
-                    vec2(width + 12.0 * scale, row_h),
-                ),
-                0.0,
-                theme.well().gamma_multiply(0.55),
-            );
-        }
-        for (x, d) in [
-            (columns[0], InputDevice::Gamepad),
-            (columns[1], InputDevice::KeyboardMouse),
-        ] {
-            paint_badge(&bg, theme, pos2(x, y), glyph, d, style, keys);
-        }
+    for (i, &(glyph, action)) in rows.iter().enumerate() {
+        let y = top + 18. * scale + row_h * i as f32;
+        bg.hline(left..=left + width, y, Stroke::new(1., theme.outline()));
+        let cy = y + row_h * 0.5;
         bg.text(
-            pos2(columns[2], y),
+            pos2(left, cy),
             Align2::LEFT_CENTER,
             action,
-            FontId::proportional(text_size),
+            FontId::proportional(16. * scale),
             theme.text_primary(),
         );
+        for (x, d) in [
+            (cols[0], InputDevice::Gamepad),
+            (cols[1], InputDevice::KeyboardMouse),
+        ] {
+            paint_badge(&bg, theme, pos2(x, cy), glyph, d, style, scale);
+        }
     }
 
-    let tip = "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip.";
     bg.text(
-        pos2(left, panel.bottom() - 90.0 * scale),
+        pos2(left, panel.bottom() - 74. * scale),
         Align2::LEFT_CENTER,
         tip,
-        FontId::proportional(13.0 * scale),
-        theme.accent_warm(),
+        FontId::proportional(14. * scale),
+        theme.text_muted(),
     );
     egui::Area::new(egui::Id::unique("controls_actions"))
         .fade_in(false)
-        .fixed_pos(pos2(left, panel.bottom() - 52.0 * scale))
+        .fixed_pos(pos2(left, panel.bottom() - 50. * scale))
         .show(ctx, |ui| {
-            if slant_tab(ui, theme, "DONE", true, scale).clicked() {
+            if action_button(ui, theme, vec2(94., 34.) * scale, "Done", true, scale).clicked() {
                 cmd = UiCommand::Back;
             }
         });
-
     paint_prompt_bar(
         ctx,
         theme,
         device,
         style,
-        &[(PromptGlyph::Back, "Back")],
+        &[(Tabs, "Section"), (Back, "Back")],
         scale,
     );
     cmd

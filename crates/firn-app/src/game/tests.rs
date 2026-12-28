@@ -286,6 +286,55 @@ fn paused_run() -> GameSession {
 }
 
 #[test]
+fn cancelling_a_preview_keeps_the_paused_run_and_its_recording() {
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    game.start_recording();
+    press(&mut game, |_| {});
+    press(&mut game, |a| a.pause = true);
+    let setup = game.setup_summary();
+    let original = game.settings.clone();
+    let tick = game.ride.snapshot().tick;
+    let view = game.last_view;
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::SelectWeather(game.custom_weather_index()));
+    game.apply_command(UiCommand::SelectTimeOfDay(TimeOfDay::Night));
+    let store = MemoryStorage::default();
+    game.flush_settings(&store);
+    let saved = UserSettings::load(&store);
+    assert_eq!(saved.time_of_day, original.time_of_day);
+    assert_eq!(saved.weather_index, original.weather_index);
+    game.apply_command(UiCommand::ScoutDrop);
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.screen, Screen::Overview);
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.setup_summary(), setup);
+    assert_eq!(game.ride.snapshot().tick, tick);
+    assert_eq!(game.last_view.eye, view.eye);
+    assert_eq!(game.last_view.direction, view.direction);
+    assert!(game.ride.is_recording());
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::SelectTimeOfDay(TimeOfDay::Night));
+    game.apply_command(UiCommand::DropIn);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert!(!game.ride.is_recording());
+}
+
+#[test]
+fn confirming_cancel_does_not_change_the_overlay_behind_a_dialog() {
+    let mut game = paused_run();
+    game.apply_command(UiCommand::EnterLookBack);
+    let overlay = game.overlay;
+    game.apply_command(UiCommand::Ask(Confirm::ClearTracks));
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!(game.confirm, None);
+    assert_eq!(game.screen, Screen::LookBack);
+    assert_eq!(game.overlay, overlay);
+}
+
+#[test]
 fn dialog_defaults_to_cancel_and_takes_all_input() {
     let mut game = paused_run();
     let last = game.pause_items().len() - 1;

@@ -70,6 +70,14 @@ impl GameSession {
         if matches!(self.screen, Screen::Loading { .. }) {
             return;
         }
+        if matches!(
+            std::mem::take(&mut self.overview_return),
+            OverviewOrigin::Pause(_)
+        ) {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.end_input_session();
+            self.settings_dirty = true;
+        }
         self.play_ui(UiSound::Drop);
         self.scout_from_overview = false;
         let preset = self.active_weather();
@@ -473,6 +481,10 @@ fn build_drop_infos(world: &World) -> Vec<DropInfo> {
             world.height(x, z) as f32
         });
         let low = f64::from(heights[64]);
+        let lane = world
+            .park()
+            .and_then(|park| park.tracks().get(i))
+            .map(|track| &track.plan);
         let s = world.surface(dp.position.x, dp.position.z);
         let pitch = s.dhdx.hypot(s.dhdz).atan().to_degrees().round() as i32;
         DropInfo {
@@ -480,9 +492,15 @@ fn build_drop_infos(world: &World) -> Vec<DropInfo> {
             elevation_m: dp.position.y.round() as i32,
             vertical_m: (dp.position.y - low).max(0.0).round() as i32,
             pitch_deg: pitch,
-            tagline: mountain.drops[i].note.clone(),
+            tagline: lane
+                .map_or(&mountain.drops[i].note, |lane| &lane.tagline)
+                .clone(),
             is_test_hill: false,
-            profile: Some(RunProfile { length_m, heights }),
+            profile: Some(RunProfile {
+                length_m,
+                heights,
+                level: lane.map(|l| l.level),
+            }),
         }
     };
     world.drop_points().iter().enumerate().map(about).collect()

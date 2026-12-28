@@ -23,12 +23,12 @@ pub const REQUIRED: usize = 3;
 /// Gate half-width tightens leg by leg from open summit bowls to the valley gale.
 const HALF_WIDTHS: [f64; LEGS] = [11.5, 10.8, 10.2, 9.6, 9.0, 8.5];
 const LINES: [&str; 6] = [
-    "BELLWETHER",
-    "NEEDLE GATE",
-    "KESTREL COMB",
-    "BLUE AMPHITHEATRE",
-    "CHALK FLUTE",
-    "LANTERN ROAD",
+    "Bellwether",
+    "Needle Gate",
+    "Kestrel Comb",
+    "Blue Amphitheatre",
+    "Chalk Flute",
+    "Lantern Road",
 ];
 
 /// The weather of each leg, worse and worse: the first of these presets that there is, and
@@ -435,13 +435,13 @@ impl Expedition {
 
     pub fn heading(&self) -> &'static str {
         match self.phase {
-            Phase::Fork if self.cleared + 1 == LEGS => "FINAL DESCENT",
-            Phase::Fork => "CHOOSE A LINE",
-            Phase::Hut => "MOUNTAIN HUT",
-            Phase::Recover => "TAKE A BREATHER",
-            Phase::Won => "VALLEY REACHED",
-            Phase::Lost => "EXPEDITION OVER",
-            Phase::Riding => "EXPEDITION",
+            Phase::Fork if self.cleared + 1 == LEGS => "Final descent",
+            Phase::Fork => "Choose a line",
+            Phase::Hut => "Mountain hut",
+            Phase::Recover => "Take a breather",
+            Phase::Won => "Valley reached",
+            Phase::Lost => "Expedition over",
+            Phase::Riding => "Expedition",
         }
     }
 
@@ -517,7 +517,7 @@ impl GameSession {
         let mut items = vec![];
         let units = self.settings.units;
         let option = |label, detail: String, choice| {
-            MenuItem::new(label, UiCommand::ExpeditionChoice(choice), Tone::Warm).detail(detail)
+            MenuItem::new(label, UiCommand::ExpeditionChoice(choice), Tone::Normal).detail(detail)
         };
         match e.phase {
             Phase::Fork => {
@@ -564,12 +564,12 @@ impl GameSession {
                 }
             }
             Phase::Recover => items.push(option(
-                "RETRY THIS LINE",
+                "Retry this line",
                 "Spend one recovery to return to the start".into(),
                 Choice::Retry,
             )),
             Phase::Won | Phase::Lost => items.push(
-                MenuItem::new("NEW EXPEDITION", UiCommand::NewExpedition, Tone::Warm)
+                MenuItem::new("New expedition", UiCommand::NewExpedition, Tone::Warm)
                     .detail("New route and three recoveries"),
             ),
             Phase::Riding => return items,
@@ -577,9 +577,9 @@ impl GameSession {
         let done = matches!(e.phase, Phase::Won | Phase::Lost);
         items.push(MenuItem::new(
             if done {
-                "BACK TO TITLE"
+                "Back to title"
             } else {
-                "END EXPEDITION"
+                "End expedition"
             },
             if done {
                 UiCommand::QuitToTitle
@@ -844,7 +844,7 @@ mod tests {
         game.apply_command(
             game.title_items()
                 .into_iter()
-                .find(|item| item.label == "EXPEDITION")
+                .find(|item| item.command == UiCommand::NewExpedition)
                 .unwrap()
                 .command,
         );

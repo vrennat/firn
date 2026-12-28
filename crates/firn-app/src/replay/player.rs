@@ -133,6 +133,11 @@ impl ReplayPlayer {
         self.paused
     }
 
+    /// True when the player forced slow motion, including while paused.
+    pub(crate) fn manual_slow_motion(&self) -> bool {
+        self.manual_speed.is_some()
+    }
+
     pub fn is_free_orbit(&self) -> bool {
         self.orbit.enabled
     }

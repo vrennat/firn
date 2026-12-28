@@ -2,8 +2,8 @@
 //! between gamepad glyphs (Xbox or PlayStation) and keyboard keycaps based on
 //! the last-used device.
 
-use crate::controls::InputDevice;
-use crate::ui::theme::{UiTheme, paint_slant_rect};
+use crate::ui::theme::UiTheme;
+use crate::{controls::InputDevice, game::UiCommand};
 use egui::{Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 
 /// Face-button and shoulder/trigger naming style for gamepad prompts.
@@ -53,7 +53,7 @@ enum PlayStationSymbol {
 enum Badge {
     RoundLetter(&'static str, Color32),
     PlayStationFace(PlayStationSymbol, Color32),
-    Pill(&'static str, Color32),
+    Pill(&'static str),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -70,7 +70,10 @@ pub enum PromptGlyph {
     Navigate,
     Camera,
     ReplayView,
+    PrevShot,
+    NextShot,
     Orbit,
+    Fly,
     Zoom,
     Scrub,
     SlowMo,
@@ -92,12 +95,12 @@ pub enum PromptGlyph {
 
 impl PromptGlyph {
     fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
-        const NEUTRAL: Color32 = Color32::from_rgb(164, 196, 230);
         if device == InputDevice::Gamepad
             && let Some(shared) = match self {
                 Self::Navigate => Some("D-PAD"),
                 Self::ReplayView => Some("D-PAD UP"),
                 Self::Orbit => Some("RS"),
+                Self::Fly => Some("LS"),
                 Self::Scrub => Some("LS"),
                 Self::Switch => Some("D-PAD DOWN"),
                 Self::Turn | Self::Spin => Some("LS LEFT / RIGHT"),
@@ -109,7 +112,7 @@ impl PromptGlyph {
                 _ => None,
             }
         {
-            return Badge::Pill(shared, NEUTRAL);
+            return Badge::Pill(shared);
         }
         match (device, style) {
             (InputDevice::Gamepad, PadStyle::Xbox) => match self {
@@ -121,15 +124,17 @@ impl PromptGlyph {
                 Self::ActionY | Self::SetPin | Self::FreeOrbit => {
                     Badge::RoundLetter("Y", Color32::from_rgb(255, 194, 52))
                 }
-                Self::Pause => Badge::Pill("START", NEUTRAL),
+                Self::Pause => Badge::Pill("START"),
                 #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("VIEW", NEUTRAL),
-                Self::Tabs => Badge::Pill("LB / RB", NEUTRAL),
-                Self::Camera => Badge::Pill("RB", NEUTRAL),
-                Self::Zoom => Badge::Pill("LT / RT", NEUTRAL),
-                Self::Go => Badge::Pill("RT", NEUTRAL),
-                Self::Slow => Badge::Pill("LT", NEUTRAL),
-                Self::Look => Badge::Pill("LB + RS", NEUTRAL),
+                Self::Feedback => Badge::Pill("VIEW"),
+                Self::Tabs => Badge::Pill("LB / RB"),
+                Self::PrevShot => Badge::Pill("LB"),
+                Self::NextShot => Badge::Pill("RB"),
+                Self::Camera => Badge::Pill("RB"),
+                Self::Zoom => Badge::Pill("LT / RT"),
+                Self::Go => Badge::Pill("RT"),
+                Self::Slow => Badge::Pill("LT"),
+                Self::Look => Badge::Pill("LB + RS"),
                 _ => unreachable!(),
             },
             (InputDevice::Gamepad, PadStyle::PlayStation) => match self {
@@ -151,45 +156,50 @@ impl PromptGlyph {
                     PlayStationSymbol::Triangle,
                     Color32::from_rgb(66, 224, 174),
                 ),
-                Self::Pause => Badge::Pill("OPTIONS", NEUTRAL),
+                Self::Pause => Badge::Pill("OPTIONS"),
                 #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("CREATE", NEUTRAL),
-                Self::Tabs => Badge::Pill("L1 / R1", NEUTRAL),
-                Self::Camera => Badge::Pill("R1", NEUTRAL),
-                Self::Zoom => Badge::Pill("L2 / R2", NEUTRAL),
-                Self::Go => Badge::Pill("R2", NEUTRAL),
-                Self::Slow => Badge::Pill("L2", NEUTRAL),
-                Self::Look => Badge::Pill("L1 + RS", NEUTRAL),
+                Self::Feedback => Badge::Pill("CREATE"),
+                Self::Tabs => Badge::Pill("L1 / R1"),
+                Self::PrevShot => Badge::Pill("L1"),
+                Self::NextShot => Badge::Pill("R1"),
+                Self::Camera => Badge::Pill("R1"),
+                Self::Zoom => Badge::Pill("L2 / R2"),
+                Self::Go => Badge::Pill("R2"),
+                Self::Slow => Badge::Pill("L2"),
+                Self::Look => Badge::Pill("L1 + RS"),
                 _ => unreachable!(),
             },
             (InputDevice::KeyboardMouse, _) => match self {
-                Self::Confirm => Badge::Pill("ENTER", Color32::from_rgb(56, 214, 142)),
-                Self::Back | Self::Pause => Badge::Pill("ESC", Color32::from_rgb(246, 92, 96)),
-                Self::ActionX => Badge::Pill("X", Color32::from_rgb(76, 168, 255)),
-                Self::HoldRestart => Badge::Pill("HOLD R", Color32::from_rgb(76, 168, 255)),
-                Self::TapRestart => Badge::Pill("R", Color32::from_rgb(76, 168, 255)),
-                Self::ActionY => Badge::Pill("Y", Color32::from_rgb(255, 194, 52)),
-                Self::SetPin => Badge::Pill("P", Color32::from_rgb(255, 194, 52)),
-                Self::Tabs => Badge::Pill("Q / E", NEUTRAL),
-                Self::Navigate => Badge::Pill("ARROWS", NEUTRAL),
-                Self::Camera | Self::ReplayView => Badge::Pill("C", NEUTRAL),
-                Self::Orbit => Badge::Pill("WASD / ARROWS", NEUTRAL),
-                Self::Zoom => Badge::Pill("SPACE / SHIFT", NEUTRAL),
-                Self::Scrub => Badge::Pill("LEFT / RIGHT", NEUTRAL),
-                Self::SlowMo => Badge::Pill("T", Color32::from_rgb(76, 168, 255)),
-                Self::FreeOrbit => Badge::Pill("O", Color32::from_rgb(255, 194, 52)),
+                Self::Confirm => Badge::Pill("ENTER"),
+                Self::Back | Self::Pause => Badge::Pill("ESC"),
+                Self::ActionX => Badge::Pill("X"),
+                Self::HoldRestart => Badge::Pill("HOLD R"),
+                Self::TapRestart => Badge::Pill("R"),
+                Self::ActionY => Badge::Pill("Y"),
+                Self::SetPin => Badge::Pill("P"),
+                Self::Tabs => Badge::Pill("Q / E"),
+                Self::PrevShot => Badge::Pill("Q"),
+                Self::NextShot => Badge::Pill("E"),
+                Self::Navigate => Badge::Pill("ARROWS"),
+                Self::Camera | Self::ReplayView => Badge::Pill("C"),
+                Self::Orbit => Badge::Pill("ARROWS"),
+                Self::Fly => Badge::Pill("WASD"),
+                Self::Zoom => Badge::Pill("SPACE / SHIFT"),
+                Self::Scrub => Badge::Pill("LEFT / RIGHT"),
+                Self::SlowMo => Badge::Pill("T"),
+                Self::FreeOrbit => Badge::Pill("O"),
                 #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("F", NEUTRAL),
-                Self::Go => Badge::Pill("W", NEUTRAL),
-                Self::Slow => Badge::Pill("S / SHIFT", NEUTRAL),
-                Self::Switch => Badge::Pill("V", NEUTRAL),
-                Self::Turn | Self::Spin => Badge::Pill("A / D", NEUTRAL),
-                Self::Flip => Badge::Pill("S / W", NEUTRAL),
-                Self::Grab => Badge::Pill("ARROWS", NEUTRAL),
-                Self::Pop => Badge::Pill("SPACE, LET GO", NEUTRAL),
-                Self::Shift => Badge::Pill("PAD ONLY", NEUTRAL),
-                Self::Stand => Badge::Pill("E", NEUTRAL),
-                Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG", NEUTRAL),
+                Self::Feedback => Badge::Pill("F"),
+                Self::Go => Badge::Pill("W"),
+                Self::Slow => Badge::Pill("S / SHIFT"),
+                Self::Switch => Badge::Pill("V"),
+                Self::Turn | Self::Spin => Badge::Pill("A / D"),
+                Self::Flip => Badge::Pill("S / W"),
+                Self::Grab => Badge::Pill("ARROWS"),
+                Self::Pop => Badge::Pill("SPACE, LET GO"),
+                Self::Shift => Badge::Pill("PAD ONLY"),
+                Self::Stand => Badge::Pill("E"),
+                Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG"),
             },
         }
     }
@@ -249,6 +259,33 @@ fn paint_ps_symbol(
     }
 }
 
+fn key_text(
+    painter: &egui::Painter,
+    theme: &UiTheme,
+    label: &str,
+    scale: f32,
+) -> std::sync::Arc<egui::Galley> {
+    painter.layout_no_wrap(
+        label.to_owned(),
+        FontId::proportional(11.5 * scale),
+        theme.text_primary(),
+    )
+}
+
+fn badge_width(
+    painter: &egui::Painter,
+    theme: &UiTheme,
+    glyph: PromptGlyph,
+    device: InputDevice,
+    style: PadStyle,
+    scale: f32,
+) -> f32 {
+    match glyph.badge(device, style) {
+        Badge::Pill(key) => key_text(painter, theme, key, scale).size().x + 14. * scale,
+        _ => 22. * scale,
+    }
+}
+
 /// Paints one keycap or controller button with its left edge at `left`, and
 /// returns its width.
 pub fn paint_badge(
@@ -261,7 +298,7 @@ pub fn paint_badge(
     scale: f32,
 ) -> f32 {
     let badge = glyph.badge(device, pad_style);
-    let key_h = 21.0 * scale;
+    let key_h = 22.0 * scale;
     let round = |center: egui::Pos2| Rect::from_center_size(center, vec2(key_h, key_h));
     match badge {
         Badge::RoundLetter(key_txt, accent) => {
@@ -281,30 +318,59 @@ pub fn paint_badge(
             paint_ps_symbol(painter, krect.center(), key_h * 0.5, sym, accent, scale);
             key_h
         }
-        Badge::Pill(key_txt, accent) => {
-            let galley = painter.layout_no_wrap(
-                key_txt.to_owned(),
-                FontId::proportional(10.5 * scale),
-                theme.text_primary(),
-            );
-            let key_w = galley.size().x + 16.0 * scale;
-            let krect =
-                Rect::from_center_size(pos2(left.x + key_w * 0.5, left.y), vec2(key_w, key_h));
-            paint_slant_rect(
-                painter,
+        Badge::Pill(key_txt) => {
+            let galley = key_text(painter, theme, key_txt, scale);
+            let key_w = galley.size().x + 14.0 * scale;
+            let krect = Rect::from_min_size(left - vec2(0., key_h * 0.5), vec2(key_w, key_h));
+            painter.rect(
                 krect,
-                3.5 * scale,
-                Color32::from_rgba_unmultiplied(24, 44, 82, 240),
-                Stroke::new(1.2 * scale, accent),
+                4.,
+                theme.well(),
+                Stroke::new(1., theme.outline()),
+                StrokeKind::Inside,
             );
-            let at = krect.center() - galley.size() * 0.5 + vec2(1.5 * scale, 0.0);
+            let at = krect.center() - galley.size() * 0.5;
             painter.galley(at, galley, Color32::WHITE);
             key_w
         }
     }
 }
 
-/// Paints a sleek full-width bottom prompt strip with vector keycaps / gamepad buttons.
+fn bar_painter(ctx: &egui::Context) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("firn_prompt_bar"),
+    ))
+}
+
+/// The title already has a shaded margin. Keep its two hints there.
+pub fn paint_title_prompts(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    device: InputDevice,
+    pad_style: PadStyle,
+    items: &[(PromptGlyph, &str)],
+    left: f32,
+    scale: f32,
+) {
+    let screen = ctx.content_rect();
+    let mut x = left;
+    let y = screen.bottom() - 38. * scale;
+    let painter = bar_painter(ctx);
+    for &(glyph, text) in items {
+        x += paint_badge(&painter, theme, pos2(x, y), glyph, device, pad_style, scale) + 8. * scale;
+        let r = painter.text(
+            pos2(x, y),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(14. * scale),
+            theme.text_muted(),
+        );
+        x = r.right() + 24. * scale;
+    }
+}
+
+/// Paint the active input device's controls.
 pub fn paint_prompt_bar(
     ctx: &egui::Context,
     theme: &UiTheme,
@@ -313,10 +379,20 @@ pub fn paint_prompt_bar(
     items: &[(PromptGlyph, &str)],
     scale: f32,
 ) {
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::unique("firn_prompt_bar"),
-    ));
+    paint_prompt_bar_with_opacity(ctx, theme, device, pad_style, items, scale, 1.);
+}
+
+pub(super) fn paint_prompt_bar_with_opacity(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    device: InputDevice,
+    pad_style: PadStyle,
+    items: &[(PromptGlyph, &str)],
+    scale: f32,
+    opacity: f32,
+) {
+    let mut painter = bar_painter(ctx);
+    painter.set_opacity(opacity);
     let screen = ctx.content_rect();
     paint_strip(
         &painter,
@@ -356,50 +432,118 @@ fn paint_strip(
     items: &[(PromptGlyph, &str)],
     scale: f32,
 ) {
-    let bar_h = 36.0 * scale;
-    let bar = Rect::from_min_max(
-        pos2(screen.left(), screen.bottom() - bar_h),
-        pos2(screen.right(), screen.bottom()),
+    // Measure the whole strip so the final action (often Back) survives
+    // narrow windows, large UI and longer device-specific key names.
+    let inset = 22. * scale;
+    let total: f32 = items
+        .iter()
+        .map(|&(glyph, label)| {
+            let badge = badge_width(painter, theme, glyph, device, pad_style, scale);
+            let text = painter.layout_no_wrap(
+                label.to_owned(),
+                FontId::proportional(14. * scale),
+                theme.text_primary(),
+            );
+            badge + text.size().x + 30. * scale
+        })
+        .sum();
+    let s = scale * ((screen.width() - inset * 2.) / total.max(1.)).clamp(0.1, 1.);
+    let cy = screen.bottom() - 26. * scale;
+    let width = total * s / scale;
+    let bar = Rect::from_center_size(
+        pos2(screen.center().x, cy),
+        vec2(width + 8. * s, 38. * scale),
     );
-    painter.rect_filled(bar, 0.0, fill);
-    painter.line_segment(
-        [pos2(bar.left(), bar.top()), pos2(bar.right(), bar.top())],
-        Stroke::new(
-            1.5 * scale,
-            Color32::from_rgba_unmultiplied(56, 168, 235, 150),
-        ),
-    );
-
-    let mut x = bar.left() + 20.0 * scale;
-    let cy = bar.center().y;
+    painter.rect_filled(bar, 7., fill);
+    let mut x = bar.left() + 15. * s;
     for &(glyph, label) in items {
-        let key_w = paint_badge(painter, theme, pos2(x, cy), glyph, device, pad_style, scale);
-        x += key_w + 7.0 * scale;
-        let galley = painter.layout_no_wrap(
-            label.to_string(),
-            FontId::proportional(12.0 * scale),
-            theme.text_muted(),
+        let key_w = paint_badge(painter, theme, pos2(x, cy), glyph, device, pad_style, s);
+        x += key_w + 8. * s;
+        let text = painter.text(
+            pos2(x, cy),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(14. * s),
+            theme.text_primary(),
         );
-        let lw = galley.size().x;
-        painter.galley(pos2(x, cy - galley.size().y * 0.5), galley, Color32::WHITE);
-        x += lw + 18.0 * scale;
-        // Room for one more, clear of the name of the device.
-        if x > bar.right() - 220.0 * scale {
-            break;
-        }
+        x = text.right() + 22. * s;
     }
+}
 
-    // Device badge on right corner so it's unmistakable which prompts are active.
-    let dev_label = match (device, pad_style) {
-        (InputDevice::Gamepad, PadStyle::PlayStation) => "PLAYSTATION",
-        (InputDevice::Gamepad, PadStyle::Xbox) => "GAMEPAD",
-        (InputDevice::KeyboardMouse, _) => "KEY / MOUSE",
-    };
-    painter.text(
-        pos2(bar.right() - 18.0 * scale, cy),
-        Align2::RIGHT_CENTER,
-        dev_label,
-        FontId::proportional(11.0 * scale),
-        Color32::from_rgba_unmultiplied(166, 204, 240, 225),
+/// A row of shortcuts is also a set of pointer targets. Directional hints
+/// have no click action. Every command goes through the same session handler.
+pub fn action_bar(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    device: InputDevice,
+    style: PadStyle,
+    items: &[(PromptGlyph, &str, UiCommand)],
+    scale: f32,
+) -> UiCommand {
+    let screen = ctx.content_rect();
+    let painter = bar_painter(ctx);
+    let widths: Vec<_> = items
+        .iter()
+        .map(|&(key, label, _)| {
+            let text = painter.layout_no_wrap(
+                label.to_owned(),
+                FontId::proportional(16. * scale),
+                theme.text_primary(),
+            );
+            badge_width(&painter, theme, key, device, style, scale) + text.size().x + 40. * scale
+        })
+        .collect();
+    let desired = widths.iter().sum::<f32>() + 12. * scale;
+    let ratio = ((screen.width() - 32. * scale) / desired).min(1.);
+    let s = scale * ratio;
+    let area = Rect::from_center_size(
+        pos2(screen.center().x, screen.bottom() - 42. * scale),
+        vec2(desired * ratio, 52. * scale),
     );
+    let mut command = UiCommand::None;
+    egui::Area::new(egui::Id::unique("scene_actions"))
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .fixed_pos(area.min)
+        .default_size(area.size())
+        .show(ctx, |ui| {
+            ui.set_min_size(area.size());
+            ui.painter().rect_filled(area, 8., theme.bar_bg());
+            let mut x = area.left() + 6. * s;
+            for ((glyph, label, action), width) in items.iter().zip(widths) {
+                let row =
+                    Rect::from_min_size(pos2(x, area.top()), vec2(width * ratio, area.height()));
+                let clickable = *action != UiCommand::None;
+                if clickable {
+                    let hit = ui
+                        .interact(row, ui.scope_id().with(label), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if hit.hovered() {
+                        ui.painter().rect_filled(
+                            row.shrink2(vec2(0., 5.) * scale),
+                            5.,
+                            theme.panel_hi(),
+                        );
+                    }
+                    if hit.clicked() {
+                        command = action.clone();
+                    }
+                }
+                let at = row.left_center() + vec2(16. * s, 0.);
+                let badge = paint_badge(ui.painter(), theme, at, *glyph, device, style, s);
+                ui.painter().text(
+                    at + vec2(badge + 8. * s, 0.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(16. * s),
+                    if clickable {
+                        theme.text_primary()
+                    } else {
+                        theme.text_muted()
+                    },
+                );
+                x = row.right();
+            }
+        });
+    command
 }

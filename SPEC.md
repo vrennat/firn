@@ -1159,8 +1159,9 @@ drawn, or it is out of reach. Brushwood and bent firs under 2 m give way.
   Night uses moonlight, a skier's headlamp and local pools of light below
   park floodlights.
 - **Texture:** painted, low-frequency and procedural. Nothing photographic.
-- **Interface:** slanted panels, bright gradient bars, big type, snappy
-  transitions.
+- The **interface** keeps the angled Firn wordmark, warm route markers and
+  open views of the mountain. Quiet charcoal backgrounds support pale type
+  and a cool focus mark.
 
 ### 12.2 Frame
 
@@ -1387,11 +1388,13 @@ to zero. The numbers are in `data/haptics.ron`.
   peak speed and falls, with a fresh seed one selection away. The trip stays
   in memory and uses the same skiing and landing rules as free riding.
 
-- **Flow:** title, list of mountains (pick the place), overview (pick drop
-  point, conditions, ski and time of day), drop in, ski. The title can also drop
-  straight in at the last choice. Pause offers resume, restart, remove pin,
-  replay, look back, change drop, clear tracks, skier, controls, settings, quit
-  to title and quit, beside the run's time, top speed, vertical and distance.
+- **Drop in** starts the last choice with one press on the title screen.
+  **Choose a run** opens the current mountain's lines, terrain notes, elevation
+  profile, conditions, skis and light. **Mountains & parks** changes place.
+  From pause, previewing a different setup leaves the live run intact until
+  the player drops in. Back returns to the item that opened the picker.
+  Pause also offers resume, restart, clear pin, replay, look back, skier,
+  settings and leave run. Look back has the option to clear tracks.
 - **List of mountains:** every mountain and park and the Test Hill, each with a
   small turning model, its lines, name, height, character and drops. It works
   without loading anything. The game remembers the last place, and the last drop
@@ -1421,7 +1424,7 @@ to zero. The numbers are in `data/haptics.ron`.
 | Custom | Seed and sliders |
 
 - **Settings:** five tabs, each with a reset to defaults.
-  - Gameplay: units, HUD (off, or speed and slope angle), button
+  - Gameplay: units, HUD (off, or speed, weather and an uphill warning), button
     hints, pause in background.
   - Controls: look sensitivity, look inversion, stick dead zone, rumble.
   - Camera: default camera, field of view, camera
@@ -1429,7 +1432,9 @@ to zero. The numbers are in `data/haptics.ron`.
   - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
     rate.
   - Audio: master and group volumes.
-- **Controls card:** every skiing control for keyboard and controller.
+- **Controls** pairs keyboard and controller bindings on three pages covering
+  skiing, tricks and rails, and cameras and menus. With button hints enabled,
+  routine hints fade at speed and return at a stop or for a trick.
 - **Run log** (native builds): one file per run with every drawn frame's body
   and ski positions, forces and exact input. It names the place. The newest 40
   are kept.

@@ -688,6 +688,16 @@ impl Controls {
         options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.poll_pad();
+        self.frame_with_pad(pad, dt, options)
+    }
+
+    /// Snapshot shared by native, browser and scripted gamepad input.
+    fn frame_with_pad(
+        &mut self,
+        pad: PadSnapshot,
+        dt: f64,
+        options: InputOptions,
+    ) -> (InputFrame, DVec2, MenuActions) {
         let pad = self.centred(pad, dt, options.riding);
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
@@ -789,6 +799,156 @@ mod tests {
             #[cfg(target_os = "macos")]
             mac: None,
             active_pad: None,
+        }
+    }
+
+    #[test]
+    fn keyboard_and_gamepad_choose_a_run_without_a_held_press_dropping_in() {
+        exercise_picker(false);
+    }
+
+    #[test]
+    #[ignore = "loads Mount Firn and bakes custom weather for each device"]
+    fn keyboard_and_gamepad_choose_a_line_on_mount_firn() {
+        exercise_picker(true);
+    }
+
+    fn exercise_picker(mountain: bool) {
+        use crate::{
+            game::{GameSession, Guide, OverviewTab, Screen, UiCommand, wardrobe::Tab},
+            settings::UserSettings,
+        };
+        for device in [InputDevice::Gamepad, InputDevice::KeyboardMouse] {
+            let mut controls = test_controls(HashSet::new());
+            let mut settings = UserSettings::default();
+            if !mountain {
+                settings.choose_place(crate::settings::TEST_HILL);
+            }
+            let mut game = GameSession::new_sync(settings, false).unwrap();
+            let mut press = |game: &mut GameSession, key| {
+                let mut pad = PadSnapshot::default();
+                if device == InputDevice::KeyboardMouse {
+                    controls.key_event(key, true);
+                } else {
+                    match key {
+                        ArrowDown => pad.dpad_down = true,
+                        ArrowRight => pad.dpad_right = true,
+                        ArrowLeft => pad.dpad_left = true,
+                        ArrowUp => pad.ly = 1.,
+                        Enter => pad.south = true,
+                        Escape => pad.east = true,
+                        KeyE => pad.rb = true,
+                        KeyQ => pad.lb = true,
+                        KeyX => pad.west = true,
+                        KeyY => pad.north = true,
+                        _ => unreachable!(),
+                    }
+                }
+                // Hold across screen changes, then release. A new screen must
+                // not hear another button edge from that same press.
+                for (index, snapshot) in [pad, pad, PadSnapshot::default()].into_iter().enumerate()
+                {
+                    if index == 2 && device == InputDevice::KeyboardMouse {
+                        controls.key_event(key, false);
+                    }
+                    let dt = 1. / 60.;
+                    let selected = controls.select_pad(&[(1, snapshot)]);
+                    let (input, look, actions) =
+                        controls.frame_with_pad(selected, dt, InputOptions::default());
+                    game.step_frame(dt, input, look, actions);
+                    assert_eq!(controls.last_device(), device);
+                }
+            };
+            assert_eq!(
+                game.title_items()[game.title_focus].command,
+                UiCommand::DropIn
+            );
+            press(&mut game, ArrowDown);
+            press(&mut game, Enter);
+            crate::capture::menus::wait_for_place(&mut game).unwrap();
+            assert_eq!(game.screen, Screen::Overview);
+            let initial_run = game.settings.drop_index;
+            press(&mut game, ArrowDown);
+            let choice = game.settings.drop_index;
+            assert_eq!(initial_run != choice, mountain);
+            press(&mut game, KeyE);
+            assert_eq!(game.overview_tab, OverviewTab::Conditions);
+            while game.settings.weather_index < game.custom_weather_index() {
+                let previous = game.settings.weather_index;
+                press(&mut game, ArrowDown);
+                assert_eq!(game.settings.weather_index, previous + 1);
+            }
+            press(&mut game, ArrowDown);
+            let seed = game.settings.custom_weather.seed;
+            press(&mut game, ArrowRight);
+            assert_eq!(game.settings.custom_weather.seed, seed.wrapping_add(1));
+            press(&mut game, KeyE);
+            assert_eq!(game.overview_tab, OverviewTab::GearAndLight);
+            let light = game.settings.time_of_day;
+            press(&mut game, ArrowDown);
+            assert_ne!(game.settings.time_of_day, light);
+            press(&mut game, KeyQ);
+            press(&mut game, KeyX);
+            assert!(matches!(game.screen, Screen::Settings { .. }));
+            press(&mut game, ArrowDown);
+            let row = game.options_focus;
+            press(&mut game, KeyX);
+            let dialog = game.confirm.unwrap();
+            assert_eq!(game.confirm_choice, dialog.cancel_index());
+            press(&mut game, Enter);
+            assert!(game.confirm.is_none());
+            assert_eq!(game.options_focus, row);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Overview);
+            assert_eq!(game.settings.drop_index, choice);
+            assert_eq!(game.overview_tab, OverviewTab::Conditions);
+            press(&mut game, KeyQ);
+            press(&mut game, KeyY);
+            assert!(game.scout_from_overview);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Overview);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Title);
+            assert_eq!(
+                game.title_items()[game.title_focus].command,
+                UiCommand::GoOverview
+            );
+            game.apply_command(UiCommand::OpenControls);
+            press(&mut game, ArrowRight);
+            assert_eq!(game.guide, Guide::Tricks);
+            press(&mut game, KeyE);
+            assert_eq!(game.guide, Guide::Camera);
+            press(&mut game, ArrowLeft);
+            assert_eq!(game.guide, Guide::Tricks);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Title);
+            game.apply_command(UiCommand::OpenWardrobe);
+            press(&mut game, KeyE);
+            assert_eq!(game.wardrobe.as_ref().unwrap().tab, Tab::Body);
+            let original = game.settings.look;
+            press(&mut game, KeyX);
+            assert_ne!(game.settings.look, original);
+            press(&mut game, KeyY);
+            assert_eq!(game.settings.look, original);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Title);
+            press(&mut game, ArrowUp);
+            press(&mut game, Enter);
+            crate::capture::menus::wait_for_place(&mut game).unwrap();
+            assert_eq!(game.screen, Screen::Skiing);
+            assert_eq!(game.ride.place(), game.settings.place);
+            assert_eq!(game.settings.drop_index, choice);
+            game.focus_lost();
+            press(&mut game, ArrowDown);
+            press(&mut game, ArrowDown);
+            press(&mut game, Enter);
+            assert_eq!(game.screen, Screen::Overview);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Pause);
+            assert_eq!(
+                game.pause_items()[game.pause_focus].command,
+                UiCommand::GoOverview
+            );
         }
     }
 

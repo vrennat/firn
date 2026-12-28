@@ -420,7 +420,14 @@ impl Wardrobe {
 
     /// What the skier has on in the picture: nothing before a face that is being chosen.
     fn fitted(&self, look: &Look) -> Look {
-        if self.on_face() {
+        if self.tab == Tab::Part(Part::Hair) {
+            // Only the fitting preview changes. The rider keeps the helmet.
+            let mut preview = bare_face(*look);
+            if let Some(none) = Part::Headwear.styles().iter().find(|s| s.name == "None") {
+                preview.part_mut(Part::Headwear).style = none.like;
+            }
+            preview
+        } else if self.on_face() {
             bare_face(*look)
         } else {
             *look
@@ -496,10 +503,19 @@ impl Wardrobe {
 
         let size = f64::from(self.worn.as_ref().unwrap_or(look).body.scale());
         let target = self.place + DVec3::Y * self.shot.at * size;
-        let away = self.shot.away * size.max(0.95) * self.zoom;
+        let [x, aspect] = self.stage.map(f64::from);
+        // On a narrow stage, leave space for both sleeves and the tips of
+        // the skis. The close-up still follows the player's own zoom.
+        let room = ((1. - x) * aspect).max(0.1);
+        let needed = match self.tab {
+            Tab::Part(Part::Skis) => 0.94,
+            Tab::Part(Part::Jacket | Part::Gloves | Part::Pack) => 0.8,
+            _ => 0.62,
+        };
+        let fit = (needed / room).max(1.);
+        let away = self.shot.away * size.max(0.95) * self.zoom * fit;
         let eye = target - self.ahead * away + DVec3::Y * self.shot.above;
         let half = (self.cfg.fov.to_radians() * 0.5).tan();
-        let [x, aspect] = self.stage.map(f64::from);
         let aside = (x * aspect * half).atan();
         let direct = (target - eye).normalize();
         View {
@@ -564,6 +580,16 @@ impl GameSession {
             return;
         };
         room.turn_by(look.x * dt * 2.6);
+        self.wardrobe_input(actions);
+        if self.wardrobe.is_some() {
+            self.show_model(dt);
+        }
+    }
+
+    pub(super) fn wardrobe_input(&mut self, actions: MenuActions) {
+        let Some(room) = &mut self.wardrobe else {
+            return;
+        };
         let tab = room.tab;
         let rows = tab.rows();
         let row = rows[room.row.min(rows.len() - 1)];
@@ -590,12 +616,8 @@ impl GameSession {
             Dress::Set(row, to as usize)
         };
         let command = if actions.back {
-            if !room.in_palette {
-                self.apply_command(UiCommand::Back);
-                return;
-            }
-            room.in_palette = false;
-            None
+            self.apply_command(UiCommand::Back);
+            return;
         } else if actions.tab_prev {
             Some(Dress::Tab(tab.step(Tab::COUNT - 1)))
         } else if actions.tab_next {
@@ -617,6 +639,7 @@ impl GameSession {
         } else if room.in_palette {
             if actions.confirm {
                 room.in_palette = false;
+                self.scroll_to_focus = true;
             }
             let by = across + down * PALETTE_COLUMNS as i32;
             (by != 0).then(|| to(by))
@@ -624,6 +647,7 @@ impl GameSession {
             match row {
                 Row::Dye(_) => {
                     room.in_palette = true;
+                    self.scroll_to_focus = true;
                     None
                 }
                 Row::Preset(_) => Some(Dress::Set(row, 0)),
@@ -646,7 +670,6 @@ impl GameSession {
             self.scroll_to_focus = true;
             self.dress(command);
         }
-        self.show_model(dt);
     }
 
     pub(super) fn dress(&mut self, command: Dress) {
@@ -673,6 +696,9 @@ impl GameSession {
                 // A click also moves the focus to what it changes.
                 if let Some(at) = room.tab.rows().iter().position(|&r| r == row) {
                     room.focus(at);
+                    if !matches!(row, Row::Dye(_)) {
+                        room.in_palette = false;
+                    }
                 }
                 let mut look = before;
                 row.set(room.tab, &mut look, value);
@@ -875,6 +901,19 @@ mod tests {
         let room = session.wardrobe.as_ref().unwrap();
         assert_eq!(room.fitted(&worn), worn);
         assert!(room.wanted().away == whole);
+    }
+
+    #[test]
+    fn hair_preview_lifts_the_helmet_without_changing_the_outfit() {
+        let mut game = open();
+        let worn = game.settings.look;
+        game.dress(Dress::Tab(Tab::Part(Part::Hair)));
+        let shown = game.wardrobe.as_ref().unwrap().fitted(&worn);
+        assert_ne!(shown.part(Part::Headwear), worn.part(Part::Headwear));
+        assert_eq!(shown.part(Part::Hair), worn.part(Part::Hair));
+        game.dress(Dress::Tab(Tab::Part(Part::Headwear)));
+        assert_eq!(game.wardrobe.as_ref().unwrap().fitted(&worn), worn);
+        assert_eq!(game.settings.look, worn);
     }
 
     #[test]

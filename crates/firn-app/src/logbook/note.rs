@@ -8,9 +8,9 @@ use crate::{
     controls::{Controls, InputDevice, MenuActions},
     game::{GameSession, Screen},
     render::Gpu,
-    ui::theme::{UiTheme, paint_slant_rect},
+    ui::theme::{UiTheme, action_button},
 };
-use egui::{Align2, Color32, FontId, Key, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, FontId, Key, Rect, pos2, vec2};
 
 #[derive(Clone)]
 pub struct Note {
@@ -231,12 +231,12 @@ impl Logbook {
         let pad_x = 18.0 * scale;
         let inner_w = box_w - pad_x * 2.0;
         let edit_id = egui::Id::unique("feedback_note_input");
-        let height = |h: f32| (h + 50.0 * scale).max(116.0 * scale);
+        let height = |h: f32| (h + 124. * scale).max(192. * scale);
         let previous = ctx
             .read_response(edit_id)
             .filter(|_| !first)
             .map_or(0., |r| r.rect.height());
-        let max_edit = (screen.height() - 120. * scale).max(66. * scale);
+        let max_edit = (screen.height() - 196. * scale).max(66. * scale);
         let mut card = Rect::from_center_size(
             screen.center() - vec2(0., 24. * scale),
             vec2(box_w, height(previous.min(max_edit))),
@@ -252,7 +252,7 @@ impl Logbook {
         area.show(ctx, |ui| {
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
             let inner =
-                Rect::from_min_size(card.min + vec2(pad_x, 14. * scale), vec2(inner_w, max_edit));
+                Rect::from_min_size(card.min + vec2(pad_x, 54. * scale), vec2(inner_w, max_edit));
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 ui.set_width(inner_w);
                 let edit = egui::TextEdit::multiline(&mut note.text)
@@ -262,42 +262,64 @@ impl Logbook {
                     .desired_rows(3)
                     .font(FontId::proportional(15.0 * scale))
                     .text_color(theme.text_primary())
-                    .background_color(Color32::from_rgba_unmultiplied(6, 12, 26, 248));
+                    .hint_text("What happened here?")
+                    .background_color(theme.well());
                 let response = egui::ScrollArea::vertical()
                     .max_height(max_edit)
                     .show(ui, |ui| ui.add(edit));
                 // Fit a paste on this pass. The next pass centres the larger card.
                 card.max.y = card.top() + height(response.inner.rect.height().min(max_edit));
             });
+            ui.painter().text(
+                card.min + vec2(pad_x, 27. * scale),
+                Align2::LEFT_CENTER,
+                "Feedback",
+                FontId::proportional(23. * scale),
+                theme.text_primary(),
+            );
+            ui.painter().text(
+                card.right_top() + vec2(-pad_x, 27. * scale),
+                Align2::RIGHT_CENTER,
+                format!("{} / 500", note.text.chars().count()),
+                FontId::proportional(13. * scale),
+                theme.text_muted(),
+            );
+            let buttons = Rect::from_min_size(
+                card.left_bottom() + vec2(pad_x, -52. * scale),
+                vec2(inner_w, 36. * scale),
+            );
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(buttons));
+            row.horizontal(|ui| {
+                save |= action_button(
+                    ui,
+                    theme,
+                    vec2(134., 36.) * scale,
+                    "Save  ·  Enter",
+                    true,
+                    scale,
+                )
+                .clicked();
+                cancel |= action_button(
+                    ui,
+                    theme,
+                    vec2(130., 36.) * scale,
+                    "Cancel  ·  Esc",
+                    false,
+                    scale,
+                )
+                .clicked();
+            });
         });
         let scrim = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::unique("feedback_note_bg"),
         ));
-        scrim.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 10, 24, 118));
-        paint_slant_rect(
-            &scrim,
-            card,
-            theme.slant * 0.55 * scale,
-            theme.panel_solid(),
-            Stroke::new(1.8 * scale, theme.accent()),
-        );
+        scrim.rect_filled(screen, 0., theme.scrim());
+        scrim.rect_filled(card, 10., theme.panel_solid());
 
         if note.text.contains(['\r', '\n']) {
             note.text = note.text.replace("\r\n", " ").replace(['\r', '\n'], " ");
         }
-        ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            egui::Id::unique("feedback_note_hint"),
-        ))
-        .text(
-            pos2(card.left() + pad_x, card.bottom() - 16.0 * scale),
-            Align2::LEFT_CENTER,
-            "Enter saves, Esc cancels",
-            FontId::proportional(12.0 * scale),
-            theme.text_muted(),
-        );
-
         if first || !(save || cancel) {
             return false;
         }

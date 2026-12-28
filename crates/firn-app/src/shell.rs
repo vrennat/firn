@@ -1228,12 +1228,22 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     let mut out = std::path::PathBuf::from("evidence/11");
     let mut overview_only = false;
+    let mut menus = false;
+    let mut large = false;
     let mut feedback_large = false;
     let mut size = [1280u32, 720u32];
     let mut pixels_per_point = 1.0f32;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--menus" => {
+                menus = true;
+                i += 1;
+            }
+            "--large" => {
+                large = true;
+                i += 1;
+            }
             "--overview" => {
                 overview_only = true;
                 i += 1;
@@ -1290,6 +1300,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let target = texture.create_view(&Default::default());
 
     let mut session = GameSession::new_sync(UserSettings::default(), true)?;
+    if large {
+        session.settings.ui_size = crate::settings::UiSize::Large;
+    }
     let dt = 1.0 / 60.0;
 
     let capture = |name: &str,
@@ -1357,6 +1370,11 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             .emit(&gpu.queue, &**hill, spray, session.last_snapshot.time);
     };
 
+    if menus {
+        return crate::capture::menus::run(&mut session, |name, game, device| {
+            capture(name, game, &mut renderer, &mut ui, device)
+        });
+    }
     if overview_only {
         use crate::{game::OverviewTab, settings::TimeOfDay};
         use firn_sim::ski::SkiPreset;
@@ -1452,15 +1470,22 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     )?;
 
     // 2. Where to ski, then the overview framing the 3D mountain and selected drop point.
-    session.step_frame(
-        dt,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions {
-            down: true,
-            ..Default::default()
-        },
-    );
+    let mountains = session
+        .title_items()
+        .iter()
+        .position(|item| item.command == UiCommand::GoPlaces)
+        .unwrap();
+    for _ in 0..mountains {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions {
+                down: true,
+                ..Default::default()
+            },
+        );
+    }
     session.step_frame(
         dt,
         InputFrame::default(),

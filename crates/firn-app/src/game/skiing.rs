@@ -10,6 +10,14 @@ pub const TURNED_OVER: f64 = 1.;
 const TRICK_SECS: f32 = 1.8;
 
 impl GameSession {
+    fn remember_live_view(&mut self) {
+        // Switching from Look back to Replay is part of the same visit.
+        if !matches!(self.screen, Screen::Replay | Screen::LookBack) {
+            self.live_view = self.last_view;
+            self.playback_from_pause = self.screen == Screen::Pause;
+        }
+    }
+
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
     pub fn enter_replay(&mut self) {
@@ -18,9 +26,7 @@ impl GameSession {
             self.show_banner("No run recorded yet", 2.0);
             return;
         }
-        if !matches!(self.screen, Screen::Replay | Screen::LookBack) {
-            self.live_view = self.last_view;
-        }
+        self.remember_live_view();
         let mut player = ReplayPlayer::new(clip, &*self.ride.hill, self.replay_cfg.clone());
         player.set_reduced_motion(self.settings.reduced_motion);
         self.pending_spray.clear();
@@ -42,7 +48,7 @@ impl GameSession {
 
     /// Enters Look-Back mode framing the uphill face and skied trail.
     pub fn enter_look_back(&mut self) {
-        self.live_view = self.last_view;
+        self.remember_live_view();
         self.camera.reset_look_back();
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::LookBack);
@@ -59,12 +65,7 @@ impl GameSession {
         // Scout launched from overview: Back returns to overview, Confirm drops in!
         if self.scout_from_overview && self.camera.mode == CamMode::Scout {
             if actions.back {
-                self.scout_from_overview = false;
-                self.camera
-                    .set_mode(CamMode::from_preset(self.settings.camera));
-                self.restore_world_if_needed();
-                self.play_ui(UiSound::Back);
-                self.set_screen(Screen::Overview);
+                self.apply_command(UiCommand::Back);
                 return;
             }
             if camera_confirm {
@@ -116,6 +117,12 @@ impl GameSession {
             }
         };
 
+        if dt_clamped > 0.
+            && std::mem::take(&mut self.get_up_requested)
+            && self.last_snapshot.mode == SkierMode::Crashed
+        {
+            sim_input.buttons = sim_input.buttons.with(Buttons::POLE_PUSH);
+        }
         if self.expedition.is_some() {
             sim_input.buttons.0 &= !(Buttons::RESTART.0 | Buttons::SET_PIN.0);
             if ending {
@@ -268,6 +275,10 @@ impl GameSession {
     ) {
         if actions.back {
             self.apply_command(UiCommand::Back);
+            return;
+        }
+        if actions.camera_cycle {
+            self.apply_command(UiCommand::Ask(Confirm::ClearTracks));
             return;
         }
         if actions.action_y || camera_confirm {

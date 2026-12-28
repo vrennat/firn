@@ -1,6 +1,5 @@
-//! Early-2000s console sports visual theme: slanted bars, bold italic vector
-//! wordmarks (zero bundled fonts), cobalt-navy panels, electric cyan & alpine
-//! gold accents, and responsive sizing for 720p through Retina displays.
+//! Firn's vector wordmark, glacier colours, typography and focus treatments.
+//! Keep the scene visible, with dark surfaces behind text on bright snow.
 
 use crate::settings::UiSize;
 use egui::emath::GuiRounding;
@@ -21,7 +20,6 @@ pub struct UiTheme {
     pub text_primary: (u8, u8, u8, u8),
     pub text_muted: (u8, u8, u8, u8),
     pub text_dark: (u8, u8, u8, u8),
-    pub slant: f32,
     pub bar_thickness: f32,
     pub slide_px: f32,
 }
@@ -29,18 +27,17 @@ pub struct UiTheme {
 impl Default for UiTheme {
     fn default() -> Self {
         Self {
-            panel_bg: (10, 20, 42, 214),
-            panel_hi: (20, 40, 78, 232),
-            bar_bg: (8, 16, 34, 224),
-            accent: (38, 218, 255, 255),
-            accent_warm: (255, 178, 36, 255),
-            accent_alert: (255, 76, 86, 255),
-            text_primary: (246, 250, 255, 255),
-            text_muted: (176, 204, 234, 255),
-            text_dark: (10, 18, 36, 255),
-            slant: 10.0,
-            bar_thickness: 5.0,
-            slide_px: 34.0,
+            panel_bg: (16, 26, 33, 243),
+            panel_hi: (42, 60, 68, 255),
+            bar_bg: (13, 22, 28, 238),
+            accent: (184, 222, 216, 255),
+            accent_warm: (255, 185, 121, 255),
+            accent_alert: (255, 153, 141, 255),
+            text_primary: (246, 248, 247, 255),
+            text_muted: (186, 201, 207, 255),
+            text_dark: (13, 31, 35, 255),
+            bar_thickness: 2.0,
+            slide_px: 12.0,
         }
     }
 }
@@ -68,14 +65,14 @@ impl UiTheme {
     }
     /// Dims the scene behind a panel.
     pub fn scrim(&self) -> Color32 {
-        Color32::from_rgba_unmultiplied(6, 14, 30, 170)
+        Color32::from_rgba_unmultiplied(6, 13, 18, 169)
     }
     /// Recessed fill for tracks and unselected choices.
     pub fn well(&self) -> Color32 {
-        Color32::from_rgba_unmultiplied(22, 42, 82, 220)
+        Color32::from_rgba_unmultiplied(38, 51, 59, 242)
     }
     pub fn outline(&self) -> Color32 {
-        Color32::from_rgba_unmultiplied(92, 148, 214, 140)
+        Color32::from_rgba_unmultiplied(185, 209, 216, 55)
     }
     pub fn accent(&self) -> Color32 {
         Self::c(self.accent)
@@ -99,7 +96,13 @@ impl UiTheme {
     /// Computes a gentle responsive scale factor from logical viewport height
     /// so menus stay crisp and readable from 720p (`1.0`) up to 3024x1964.
     pub fn scale_for(screen: Rect, size: UiSize) -> f32 {
-        (screen.height() / 720.0).clamp(0.92, 1.45) * size.factor()
+        let linear = screen.height() / 720.;
+        let scale = if linear > 1.5 {
+            1.5 + (linear - 1.5) * 0.65
+        } else {
+            linear
+        };
+        scale.clamp(0.92, 2.5) * size.factor()
     }
 
     /// Smooth cubic ease-out slide offset in logical pixels for snappy menu entries.
@@ -109,7 +112,7 @@ impl UiTheme {
         (1.0 - ease) * self.slide_px * scale
     }
 
-    /// Configures egui's global visuals to match our cobalt-slate alpine theme.
+    /// Configures egui's global visuals for standard widgets inside the hand-drawn screens.
     pub fn apply_to_ctx(&self, ctx: &egui::Context, scale: f32) {
         let mut style = (*ctx.global_style()).clone();
         // Trailing space in a scroll area inherits this offset from the last widget.
@@ -120,52 +123,21 @@ impl UiTheme {
         style.visuals.override_text_color = Some(self.text_primary());
         style.visuals.panel_fill = self.panel_bg();
         style.visuals.window_fill = self.panel_bg();
-        style.visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(6, 12, 26, 235);
+        style.visuals.extreme_bg_color = self.bar_bg();
         style.visuals.selection.bg_fill = self.accent();
         style.visuals.selection.stroke = Stroke::new(1.5, self.text_dark());
-        style.visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(22, 42, 82, 220);
-        style.visuals.widgets.inactive.weak_bg_fill =
-            Color32::from_rgba_unmultiplied(22, 42, 82, 210);
-        style.visuals.widgets.inactive.bg_stroke =
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(92, 148, 214, 140));
-        style.visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(34, 72, 128, 240);
+        style.visuals.widgets.inactive.bg_fill = self.well();
+        style.visuals.widgets.inactive.weak_bg_fill = self.well();
+        style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, self.outline());
+        style.visuals.widgets.hovered.bg_fill = self.panel_hi();
+        style.visuals.widgets.hovered.weak_bg_fill = self.panel_hi();
+        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, self.text_primary());
+        style.visuals.widgets.active.weak_bg_fill = self.accent();
         style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.5, self.accent());
         style.visuals.widgets.active.bg_fill = self.accent();
         style.visuals.widgets.active.fg_stroke = Stroke::new(1.5, self.text_dark());
         ctx.set_global_style(style);
     }
-}
-
-/// Paints a right-leaning slanted parallelogram (top edge shifted right by `slant`).
-pub fn paint_slant_rect(
-    painter: &egui::Painter,
-    rect: Rect,
-    slant: f32,
-    fill: Color32,
-    stroke: Stroke,
-) {
-    let pts = vec![
-        pos2(rect.left() + slant, rect.top()),
-        pos2(rect.right() + slant, rect.top()),
-        pos2(rect.right(), rect.bottom()),
-        pos2(rect.left(), rect.bottom()),
-    ];
-    painter.add(Shape::convex_polygon(pts, fill, stroke));
-}
-
-/// Paints a thick two-tone slanted sports accent bar (primary cyan + warm gold tip).
-pub fn paint_accent_bar(
-    painter: &egui::Painter,
-    rect: Rect,
-    slant: f32,
-    primary: Color32,
-    secondary: Color32,
-) {
-    let split = rect.left() + rect.width() * 0.78;
-    let left_rect = Rect::from_min_max(rect.min, pos2(split - 3.0, rect.max.y));
-    let right_rect = Rect::from_min_max(pos2(split + 3.0, rect.min.y), rect.max);
-    paint_slant_rect(painter, left_rect, slant * 0.45, primary, Stroke::NONE);
-    paint_slant_rect(painter, right_rect, slant * 0.45, secondary, Stroke::NONE);
 }
 
 /// Space after a letter of a wordmark, for a height of 1.
@@ -181,13 +153,6 @@ fn glyph_width(upper: char) -> f32 {
     }
 }
 
-/// The height, up to `height`, at which a wordmark is no wider than `room`.
-pub fn wordmark_height(text: &str, height: f32, room: f32) -> f32 {
-    let wide = |ch: char| glyph_width(ch.to_ascii_uppercase()) + GLYPH_GAP;
-    let width: f32 = text.chars().map(wide).sum();
-    height.min(room / width.max(1.0))
-}
-
 /// Paints a custom bold-italic geometric display wordmark using only vector
 /// strokes (no external font files). Sharp at both 720p and Retina DPI.
 pub fn paint_italic_wordmark(
@@ -200,7 +165,7 @@ pub fn paint_italic_wordmark(
 ) -> f32 {
     let gap = height * GLYPH_GAP;
     let shear = 0.22;
-    let thick = (height * 0.155).clamp(2.2, 11.0);
+    let thick = (height * 0.155).max(2.2);
     let mut x = origin.x;
 
     let mut paths = Vec::new();
@@ -280,37 +245,31 @@ pub fn pointer_moved(ui: &Ui) -> bool {
     ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
 }
 
-/// Draws a slanted button that highlights subtly under the pointer while keeping
-/// `focused` visually distinct as the current selection.
-pub fn slant_menu_button(
+/// A choice previews a place, run or weather preset. Only the selection
+/// carries a marker. Hovering a different row must not change the preview.
+pub fn choice_row(
     ui: &mut Ui,
     theme: &UiTheme,
-    width: f32,
-    height: f32,
-    label: &str,
-    subtitle: Option<&str>,
-    focused: bool,
-    accent: Color32,
+    size: egui::Vec2,
+    selected: bool,
     scale: f32,
 ) -> egui::Response {
-    let hovered = ui.rect_contains_pointer(Rect::from_min_size(
-        ui.next_widget_position(),
-        vec2(width, height),
-    ));
-    draw_menu_button(
-        ui,
-        theme,
-        vec2(width, height),
-        label,
-        subtitle,
-        focused,
-        hovered,
-        accent,
-        scale,
-    )
+    let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(r, 5., theme.panel_hi());
+        let mark = Rect::from_min_size(
+            r.min + vec2(0., 9.) * scale,
+            vec2(3. * scale, r.height() - 18. * scale),
+        );
+        ui.painter().rect_filled(mark, 2., theme.accent());
+    } else if response.hovered() {
+        ui.painter().rect_filled(r, 5., theme.well());
+    }
+    response
 }
 
-/// Draws a slanted menu button, highlighted only when `active`.
+/// Mark the current row in the margin. Its geometry stays visible even
+/// when a player cannot distinguish the focus colour.
 pub fn menu_button(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -321,147 +280,85 @@ pub fn menu_button(
     accent: Color32,
     scale: f32,
 ) -> egui::Response {
-    draw_menu_button(
-        ui, theme, size, label, subtitle, active, false, accent, scale,
-    )
+    let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let p = ui.painter().with_clip_rect(r);
+    let active = active && ui.is_enabled();
+    let ink = if active {
+        theme.text_primary()
+    } else {
+        theme.text_muted()
+    };
+    if active {
+        let at = r.left_center() + vec2(3., 0.) * scale;
+        p.add(Shape::line(
+            vec![
+                at + vec2(-2., -5.) * scale,
+                at + vec2(3., 0.) * scale,
+                at + vec2(-2., 5.) * scale,
+            ],
+            Stroke::new(2.4 * scale, accent),
+        ));
+    }
+    let mut at = r.left_center() + vec2(15. * scale, 0.);
+    if let Some(sub) = subtitle {
+        let s = scale.min(r.height() / 42.);
+        at.y -= 9. * s;
+        p.text(
+            at,
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(17. * s),
+            ink,
+        );
+        p.text(
+            at + vec2(0., 20.) * s,
+            egui::Align2::LEFT_CENTER,
+            sub,
+            FontId::proportional(13. * s),
+            if active { ink } else { theme.text_muted() },
+        );
+    } else {
+        let font = (if active { 22. } else { 19. } * scale).min(r.height() * 0.65);
+        p.text(
+            at,
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(font),
+            ink,
+        );
+    }
+    response
 }
 
-fn draw_menu_button(
+/// Fixed actions map to the prompts under the list, independent of row focus.
+pub fn action_button(
     ui: &mut Ui,
     theme: &UiTheme,
     size: egui::Vec2,
     label: &str,
-    subtitle: Option<&str>,
-    focused: bool,
-    hovered: bool,
-    accent: Color32,
+    primary: bool,
     scale: f32,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let slant = theme.slant * scale * 0.85;
-    let fill = if focused {
-        theme.panel_hi()
-    } else if hovered {
-        Color32::from_rgba_unmultiplied(16, 33, 64, 224)
-    } else {
-        theme.panel_bg()
+    let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (fill, ink) = match (primary, response.hovered()) {
+        (true, true) => (theme.text_primary(), theme.text_dark()),
+        (true, false) => (theme.accent(), theme.text_dark()),
+        (false, true) => (theme.panel_hi(), theme.text_primary()),
+        (false, false) => (theme.well(), theme.text_primary()),
     };
-    let border = if focused {
-        Stroke::new(2.0 * scale, accent)
-    } else if hovered {
-        Stroke::new(1.25 * scale, accent.gamma_multiply(0.6))
-    } else {
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(110, 160, 220, 85))
-    };
-    let draw_rect = rect.shrink2(vec2(slant * 0.5, 0.0));
-    paint_slant_rect(ui.painter(), draw_rect, slant, fill, border);
-
-    // Thick left focus stripe.
-    let stripe_w = if focused {
-        8.0
-    } else if hovered {
-        5.5
-    } else {
-        4.0
-    };
-    let stripe = Rect::from_min_max(
-        draw_rect.min,
-        pos2(draw_rect.left() + stripe_w * scale, draw_rect.max.y),
+    ui.painter().rect_filled(r, 5., fill);
+    ui.painter().text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(17. * scale),
+        ink,
     );
-    paint_slant_rect(
-        ui.painter(),
-        stripe,
-        slant,
-        if focused {
-            accent
-        } else if hovered {
-            accent.gamma_multiply(0.65)
-        } else {
-            Color32::from_rgba_unmultiplied(80, 130, 195, 110)
-        },
-        Stroke::NONE,
-    );
-
-    let text_x = draw_rect.left() + 20.0 * scale + slant * 0.35;
-    let right_pad = if focused { 28.0 } else { 12.0 } * scale;
-    let avail_w = (draw_rect.right() - right_pad - text_x).max(24.0);
-    let text_clip = Rect::from_min_max(
-        pos2(text_x, draw_rect.top()),
-        pos2(text_x + avail_w, draw_rect.bottom()),
-    );
-    let text_painter = ui.painter().with_clip_rect(text_clip);
-    let title_col = if focused || hovered {
-        theme.text_primary()
-    } else {
-        Color32::from_rgba_unmultiplied(218, 232, 248, 235)
-    };
-    if let Some(sub) = subtitle {
-        let title_size = (15.5 * scale).min(draw_rect.height() * 0.36);
-        let title_galley = ui.painter().layout_no_wrap(
-            label.to_owned(),
-            FontId::proportional(title_size),
-            title_col,
-        );
-        // Wrap long subtitles to two lines instead of truncating with an ellipsis.
-        let mut sub_size = 11.2 * scale;
-        let mut sub_galley = ui.painter().layout(
-            sub.to_owned(),
-            FontId::proportional(sub_size),
-            theme.text_muted(),
-            avail_w,
-        );
-        let pad_y = 4.0 * scale;
-        let max_sub_h =
-            (draw_rect.height() - title_galley.size().y - pad_y * 2.5).max(10.0 * scale);
-        while sub_galley.size().y > max_sub_h && sub_size > 8.2 * scale {
-            sub_size = (sub_size - 0.6 * scale).max(8.2 * scale);
-            sub_galley = ui.painter().layout(
-                sub.to_owned(),
-                FontId::proportional(sub_size),
-                theme.text_muted(),
-                avail_w,
-            );
-        }
-        let gap = 2.0 * scale;
-        let total_h = title_galley.size().y + gap + sub_galley.size().y;
-        let top = draw_rect.center().y - total_h * 0.5;
-        text_painter.galley(pos2(text_x, top), title_galley, title_col);
-        text_painter.galley(
-            pos2(text_x, top + (total_h - sub_galley.size().y)),
-            sub_galley,
-            theme.text_muted(),
-        );
-    } else {
-        let title_size = (16.5 * scale).min(draw_rect.height() * 0.50);
-        text_painter.text(
-            pos2(text_x, draw_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(title_size),
-            title_col,
-        );
-    }
-
-    // Active focus chevron on the right edge (only on the selected item).
-    if focused {
-        let cx = draw_rect.right() - 16.0 * scale;
-        let cy = draw_rect.center().y;
-        let r = 5.0 * scale;
-        ui.painter().line_segment(
-            [pos2(cx - r, cy - r), pos2(cx + r * 0.4, cy)],
-            Stroke::new(2.4 * scale, accent),
-        );
-        ui.painter().line_segment(
-            [pos2(cx + r * 0.4, cy), pos2(cx - r, cy + r)],
-            Stroke::new(2.4 * scale, accent),
-        );
-    }
-
-    resp
+    response
 }
 
-/// Compact pill button for tabs and quick actions.
-pub fn slant_tab(
+/// Compact tabs and secondary actions.
+pub fn tab_button(
     ui: &mut Ui,
     theme: &UiTheme,
     label: &str,
@@ -469,43 +366,27 @@ pub fn slant_tab(
     scale: f32,
 ) -> egui::Response {
     let color = if selected {
-        theme.text_dark()
+        theme.accent()
     } else {
         theme.text_primary()
     };
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(12.5 * scale), color);
-    let width = galley.size().x + 30.0 * scale;
-    let height = 30.0 * scale;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
-    let slant = theme.slant * 0.55 * scale;
-    let fill = if selected {
-        theme.accent()
-    } else if resp.hovered() {
-        theme.panel_hi()
-    } else {
-        theme.bar_bg()
-    };
-    paint_slant_rect(
-        ui.painter(),
-        rect.shrink2(vec2(slant * 0.5, 0.0)),
-        slant,
-        fill,
-        Stroke::new(
-            1.0,
-            if selected {
-                theme.accent()
-            } else {
-                Color32::from_rgba_unmultiplied(110, 160, 220, 100)
-            },
-        ),
-    );
-    let tpos = pos2(
-        rect.center().x + slant * 0.25 - galley.size().x * 0.5,
-        rect.center().y - galley.size().y * 0.5,
-    );
-    ui.painter().galley(tpos, galley, Color32::WHITE);
+            .layout_no_wrap(label.to_owned(), FontId::proportional(14. * scale), color);
+    let size = vec2(galley.size().x + 24. * scale, 32. * scale);
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 4., theme.panel_hi());
+    }
+    if selected {
+        ui.painter().hline(
+            r.x_range().shrink(11. * scale),
+            r.bottom() - scale,
+            Stroke::new(theme.bar_thickness * scale, color),
+        );
+    }
+    ui.painter()
+        .galley(r.center() - galley.size() * 0.5, galley, color);
     resp
 }
 
