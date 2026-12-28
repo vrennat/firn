@@ -1,4 +1,10 @@
-# Twelve places
+# Alderhorn and the legacy archive
+
+Alderhorn connects 13 runs on one mountain. Bell House is the interchange
+between the upper bowls and the valley. Village Square is the lower station.
+The original places remain playable under **Legacy archive**.
+
+## Original twelve-place brief
 
 Playtest, 2026-12-24: "making multiple mountains and parks. Ideally, you know, based
 off of real world and video game stuff", "eventually a dozen different mountains

@@ -5,11 +5,18 @@ simulation, with a WebGPU renderer (Metal on macOS, Vulkan on Windows and Linux,
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and a mix of CC0 field recordings and original ski sound effects.
 
-**Drop in** starts the selected run with one press. **Choose a run** previews
-other lines on this mountain. From Pause, Back returns to your run with
-your original setup.
+**Drop in** starts on Bell Run at Alderhorn's mid-mountain lodge the first time
+you play. **Choose a run** previews all 13 starts. Try **Top to Town** for a
+continuous descent from North Bowl past Bell House to Village Square. The
+gondolas take you back up on the same snow. From Pause, Back returns to your
+run with your original setup.
 
-Try **Mountains & parks → Sidetrack → Third Rail → Skis & light → Night** for
+**Settings → Gameplay → Local Skiers** brings practice partners onto groomed
+runs in offline free skiing. Pick Learner, Cruiser, Racer, Mixed or Off.
+**Other Skiers’ Tracks** lets you choose whether to feel their tracks or
+just see them.
+
+Try **Legacy archive → Sidetrack → Third Rail → Skis & light → Night** for
 a lit run through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
 the two new mountain grids, and a short test route.
 
@@ -30,7 +37,9 @@ and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
 On macOS, `bash packaging/macos/build.sh` builds the local ad-hoc signed
 **Firn.app** in `dist` along with a ZIP and checksum. Copy the app to
-Applications. Its version shows the day and the commit it was built from.
+Applications. The upper-right corner of the game shows the release and short
+commit ID for screenshots and feedback. Unstamped development builds show
+`dev` in place of a commit ID.
 
 Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 (`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
@@ -100,14 +109,19 @@ snow run past the skier, use `--capture spray-sluff` with
 
 ### Two computers, one mountain
 
-Both need the same version of the game and the same network at home. On the
-first:
+Use the same build on two native clients on a trusted home network. Open
+**Ski together** on the title screen. Pick **Host a run** on one computer.
+On the other, pick **Join a friend** and enter the address the host shows.
+Both players can then pick **Meet at Bell House** to start on Bell Run in
+Bluebird powder. Each can take a different lift.
+
+For a command-line start on an archived mountain, run this on the first computer.
 
 ```bash
 cargo run --release -p firn-app -- --host --mountain firn --drop 6
 ```
 
-It prints what the second one needs, with the first one's address in it:
+Use the address it prints on the second computer.
 
 ```bash
 cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
@@ -116,8 +130,9 @@ cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
 If the system asks whether the game may use the local network or accept connections, say
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
-pins alone. Your friend's tracks are cut into your snow and you feel them; Gameplay,
-"Friends' Tracks" changes that to only seeing them. You only meet on the same mountain in the same weather. If one of you
+pins alone. **Gameplay → Other Skiers’ Tracks → Seen** lets you see the
+other skier's cuts without feeling them. You meet on the same mountain
+in the same weather. If one of you
 leaves, the other skis on, and joining again works at any time.
 
 The game talks to the other computer directly, without a server, and tries to stay on the
@@ -204,15 +219,27 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-The game has 18 places, 10 mountains and 8 parks, with room for more.
+Alderhorn is the home mountain. **Legacy archive** keeps the 10 earlier
+mountains and 8 parks. Choose **Return to Alderhorn** to come home.
 [docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
 
 ## Controls
 
-Gamepad (Xbox / PlayStation) and keyboard/mouse are both supported; prompts switch
-to the device last used. There is one control setup:
+Prompts follow the last device used. **Settings → Controls → Ski Controls**
+offers three gamepad layouts. The table below covers **Classic** and keyboard.
+
+- **Twin Edges** steers one ski per stick. Tip both sticks into the turn to
+  carve harder. The triggers still control speed and braking.
+- **Two Feet** adds pressure under each foot. To turn right, tip both sticks
+  right and press the left trigger to load the outside ski. Move one stick
+  forward and the other back to stagger the skis. Tip the sticks inward to
+  brake. Crouch and flick up with both sticks to pop. Centre the sticks after
+  takeoff, then use the left for rotation and the right for a grab.
+
+On macOS with a DualSense, **Adaptive Triggers** adjusts resistance within
+**Rumble Strength**. In Two Feet each trigger follows its ski's load and grip.
 
 | Action | Xbox | PlayStation | Keyboard / Mouse |
 | --- | --- | --- | --- |
@@ -276,39 +303,37 @@ use D-pad left.
 
 ### Ride another lap
 
-Choose **Places → Mountains → Nightjar** and start at **Lamplighter**.
-Both sides of the first fork reach the village. Ski up to the lower
-station and press D-pad right or `L`. On the map, preview Bell Tower
-before boarding to ride up to the same saddle and follow the other side.
-Back cancels the ride. Confirm skips to the top. With reduced motion
+Follow **Bell Run** to **Village Square**. Open the map near the station,
+select **North Bowl** and press D-pad right or `L`. At **Bell House**, press
+it again for the upper gondola. The map remembers your selection through the
+transfer. Back cancels a ride. Confirm skips to the top. With reduced motion
 you arrive immediately.
 
 You keep your tracks, snow and restart pin. Boarding also works on other
 mountains with a gondola near a marked start. The prompt appears near
-the lower station with your skis on the snow in solo free skiing. Lifts
-are disabled during courses, Expedition, input recording and playback.
+the lower station with your skis on the snow. Lifts are disabled on
+dedicated race hills, in Expedition and during input recording and playback.
 
 ## Expedition
 
 Choose **Expedition** from the solo title screen. Pick one of two lines before
-each of the first five descents. The six legs run from roughly 800 m to
-1,220 m south. You switch lines between legs, so their elevation ranges
-can overlap. Each choice influences the next fork.
+each of the first five descents. Six legs take you from high on Alderhorn
+past Bell House into the trees. Each choice influences the next fork.
 
 Follow the diamond to each pair of blue flags. Pass between at least three
 of the four pairs, then reach the finish on your skis. Jumps through gates
 count. You can miss one gate and keep going. A second miss ends the attempt.
 The camera stays with the skier through a fall or a glide past the finish.
 
-Start with your selected skier, skis and weather. After descents two and four,
+Start with your selected skier and skis. Conditions change from Bluebird
+powder to a gale as the gates narrow. After descents two and four,
 keep your skis or take another unlocked pair at the hut. You have three
 recoveries. Retrying after a crash or two missed gates costs one, as does
 choosing **Retry line** from pause. If you fail with none left, the trip ends.
 Pins and free restarts stay in Free Ride.
 
-Choose **New expedition** on the results screen for a new seed. Native builds
-regenerate terrain on Mount Firn’s ridge layout. The browser varies the route
-and hut offers on its prebuilt mountain. The trip and borrowed skis last only
+Choose **New expedition** on the results screen for a new seed. It varies
+the route and gates on Alderhorn. The trip and borrowed skis last only
 for this session. Your usual mountain, skis and pins stay available in **Drop in**.
 
 ## Your skier

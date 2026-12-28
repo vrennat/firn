@@ -98,11 +98,14 @@ they stay inside the $5 plan if nothing else on the account uses the allowance.
 
 ## What stage 1 has so far
 
-One Mac starts with `--host`, the other with `--join ADDRESS` (the README has the
-lines). Without those flags no port opens and nothing about the network runs.
+Two native clients can use **Ski together** on the title screen. One hosts,
+the other enters the host's address, then both choose **Meet at Bell House**.
+The command-line equivalents are `--host` and `--join ADDRESS`. The game
+connects only when a player hosts or joins. Local Skiers run offline.
 
 | Part | Where in `crates/firn-app/src` |
 | --- | --- |
+| Host, join, meet on Alderhorn and disconnect | `game/lobby.rs`, `ui/screens/together.rs` |
 | The conversation: who speaks, when, and what the corner says | `net/mod.rs` |
 | Bytes of a message, and every check on them | `net/wire.rs` |
 | The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |

@@ -2,7 +2,11 @@
 
 ## First run
 
-Choose **Mountains & parks → Sidetrack → Sidecar**. Under **Skis & light**, pick
+On Alderhorn, try **Freight Yard** for rails, **Spillway** for pipe walls
+or **Juniper Park** for the bowl, hip and quarterpipe.
+
+For a straight approach, choose **Legacy archive → Sidetrack → Sidecar**.
+Under **Skis & light**, pick
 **All-mountain** and **Night**. Drop in and let the skier run straight.
 The five boxes are in line. Change to **Third Rail** to try the same
 approach on narrow steel. Use **Rewind** for the three wide takeoffs.

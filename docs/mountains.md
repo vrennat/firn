@@ -4,6 +4,15 @@ Each place to ski is a file in `data/mountains`. Its name without `.ron` is the
 place's id. The command line, settings, run logs and saved worlds use the id, so
 do not change it later.
 
+## Alderhorn
+
+`alderhorn.ron` describes the home mountain. Its `stations` list maps each
+boarding area to the runs it serves. A drop with `itinerary: true` follows
+existing terrain. The `ways` join runs without adding starts to the map.
+The two race courses use `through: true` so the descent continues past the
+finish. The height generator lives in
+`crates/firn-world/examples/heights/alderhorn.rs`.
+
 ## Add a place
 
 1. Write `data/mountains/<id>.ron`. `firn.ron` is a complete example.

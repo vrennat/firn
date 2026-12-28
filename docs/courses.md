@@ -1,12 +1,12 @@
 # Race courses
 
-A place can have race courses: gates down a groomed run, a clock and a best time.
-Clatter Hill (`data/mountains/clatter.ron`) has two. Free skiing everywhere else
-stays without any score.
+On Alderhorn choose **Bobbin** for slalom or **Pendulum** for giant slalom.
+Both courses let you ski through the finish and on to Village Square.
+**Legacy archive → Clatter Hill** has two dedicated race starts.
 
 ## For a player
 
-- Pick **Clatter Hill** and one of its two starts. The skier stands in the start
+- Pick a race start. The skier stands in the start
   gate. The hill gets you going, the clock starts at the wand.
 - Ski between the two poles of every gate, red and blue in turn. The thick pole is
   the one to turn around, and the blue dye on the snow is a tidy way down.
@@ -24,7 +24,7 @@ A missed gate costs time and does not end the run, so that a run with one mistak
 still worth finishing. Two seconds is more than any gate saves: robots that skip one to
 five gates on purpose are 1.5 to 9 s slower than those that make them all.
 
-On a race hill the air is still and the snow is firm whatever the weather, so times can
+On Clatter Hill the air is still and the snow is firm whatever the weather, so times can
 be compared. The player's first run on Short Fuse was on the storm day, with 11 m/s of wind
 mostly in his face. Played again, his own stick and R2 give 26 to 30 km/h in that wind
 and 37 to 40 without it.
