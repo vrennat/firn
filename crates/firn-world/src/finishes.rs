@@ -291,10 +291,7 @@ pub(crate) fn build(world: &World) -> Vec<FinishGoal> {
         let mut pos = centers[id];
         let sum_fwd: DVec2 = group.iter().map(|c| c.forward).sum();
         let forward = sum_fwd.normalize_or(group[0].forward);
-        let mut hw = group
-            .iter()
-            .map(|c| c.half_width)
-            .fold(0.0_f64, f64::max);
+        let mut hw = group.iter().map(|c| c.half_width).fold(0.0_f64, f64::max);
 
         // Keep adjacent standalone portals cleanly separated (e.g. Halfmoon pipes).
         let nearest_other = centers
@@ -522,7 +519,14 @@ fn mountain_candidate(world: &World, drop: usize) -> Candidate {
             } else {
                 base.max(13.5)
             };
-            (px, pz, fwd, GoalKind::Run, mountain.drops[drop].name.clone(), hw)
+            (
+                px,
+                pz,
+                fwd,
+                GoalKind::Run,
+                mountain.drops[drop].name.clone(),
+                hw,
+            )
         }
     };
 

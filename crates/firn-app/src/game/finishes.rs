@@ -163,7 +163,12 @@ impl FinishTracker {
 
     /// Returns the active drop's uncrossed finish goal and distance to it when the skier
     /// is uphill and approaching within `max_dist` metres.
-    pub fn approaching(&self, active_drop: usize, com: DVec3, max_dist: f64) -> Option<(&FinishGoal, f64)> {
+    pub fn approaching(
+        &self,
+        active_drop: usize,
+        com: DVec3,
+        max_dist: f64,
+    ) -> Option<(&FinishGoal, f64)> {
         let goal = self
             .goals
             .iter()
@@ -210,27 +215,24 @@ mod tests {
             .unwrap()
             .clone();
 
-        let step = |tracker: &mut FinishTracker,
-                    drop: usize,
-                    pos: DVec3,
-                    time: f64,
-                    restart: bool| {
-            let mut snap = Snapshot {
-                time,
-                com: pos,
-                mode: SkierMode::Skiing,
-                ..Snapshot::default()
+        let step =
+            |tracker: &mut FinishTracker, drop: usize, pos: DVec3, time: f64, restart: bool| {
+                let mut snap = Snapshot {
+                    time,
+                    com: pos,
+                    mode: SkierMode::Skiing,
+                    ..Snapshot::default()
+                };
+                if restart {
+                    snap.events.push(SimEvent::Restart);
+                }
+                let mut stats = RunStats::default();
+                stats.time = time;
+                stats.distance = 1000.0;
+                stats.vertical = 500.0;
+                stats.top_speed = 22.0;
+                tracker.observe(drop, &snap, &stats, false)
             };
-            if restart {
-                snap.events.push(SimEvent::Restart);
-            }
-            let mut stats = RunStats::default();
-            stats.time = time;
-            stats.distance = 1000.0;
-            stats.vertical = 500.0;
-            stats.top_speed = 22.0;
-            tracker.observe(drop, &snap, &stats, false)
-        };
 
         let before = |g: &FinishGoal| {
             let p = g.center - DVec3::new(g.forward.x, 0.0, g.forward.y) * 5.0;
@@ -519,7 +521,10 @@ mod tests {
             let last = world.mountain().drops.len() - 1;
             for drop in [0, last] {
                 let arrival = ski_approach_and_verify(&world, drop, None);
-                assert!(arrival.is_target, "{id}/drop-{drop}: expected target arrival");
+                assert!(
+                    arrival.is_target,
+                    "{id}/drop-{drop}: expected target arrival"
+                );
             }
         }
     }

@@ -156,7 +156,10 @@ impl Expedition {
 
     pub fn remaining(&self, z: f64) -> f64 {
         let target = SECTIONS[self.cleared.min(LEGS - 1)].1;
-        let end_z = self.finish.as_ref().map_or(target, |f| f.center.z.min(target));
+        let end_z = self
+            .finish
+            .as_ref()
+            .map_or(target, |f| f.center.z.min(target));
         (end_z - z).max(0.)
     }
 
@@ -292,13 +295,7 @@ impl Expedition {
             format!("Leg {} Finish", self.cleared + 1)
         };
         self.finish = Some(firn_world::FinishGoal::expedition(
-            mountain,
-            self.line,
-            end_z,
-            finish_hw,
-            label,
-            &height,
-            safe,
+            mountain, self.line, end_z, finish_hw, label, &height, safe,
         ));
         self.prev_com = Some(start);
         self.set(Phase::Riding);
@@ -1355,8 +1352,8 @@ mod tests {
                         let goal = goal.clone();
                         trip.next = GATES.len();
                         trip.passed = GATES.len();
-                        let start_at = goal.center
-                            - DVec3::new(goal.forward.x, 0.0, goal.forward.y) * 65.0;
+                        let start_at =
+                            goal.center - DVec3::new(goal.forward.x, 0.0, goal.forward.y) * 65.0;
                         let approach_spawn = Spawn {
                             x: start_at.x,
                             z: start_at.z,
@@ -1372,8 +1369,8 @@ mod tests {
                         let mut pilot = Pilot::new(Plan::Glide, seed as u64 + leg as u64);
                         for tick in 0..12_000 {
                             if tick % 20 == 0 {
-                                let aim = DVec2::new(goal.center.x, goal.center.z)
-                                    + goal.forward * 25.0;
+                                let aim =
+                                    DVec2::new(goal.center.x, goal.center.z) + goal.forward * 25.0;
                                 pilot.plan = Plan::Reach {
                                     x: aim.x,
                                     z: aim.y,

@@ -137,7 +137,10 @@ impl PennantCloth {
         let rest_2d = |c: usize, r: usize| -> (f32, f32) {
             let u = c as f32 / (CLOTH_COLS - 1) as f32;
             let v = r as f32 / (CLOTH_ROWS - 1) as f32;
-            (u * spec.length, (v - 0.5) * hoist_h * shape_taper(spec.shape, c))
+            (
+                u * spec.length,
+                (v - 0.5) * hoist_h * shape_taper(spec.shape, c),
+            )
         };
 
         let mut rest_h = [[0.0_f32; CLOTH_ROWS]; CLOTH_COLS - 1];
@@ -320,8 +323,8 @@ impl PennantCloth {
                 let wind_local = if wind_speed > 0.15 {
                     let v_eff = wind_speed.min(30.0);
                     let w1 = (omega * t - 5.6 * u_mid + self.phase).sin();
-                    let w2 = (omega * 1.71 * t - 9.4 * u_mid + self.phase * 1.9 + r as f32 * 0.45)
-                        .sin();
+                    let w2 =
+                        (omega * 1.71 * t - 9.4 * u_mid + self.phase * 1.9 + r as f32 * 0.45).sin();
                     let lift1 = (omega * 0.92 * t - 5.2 * u_mid + self.phase * 2.3).cos();
                     let lift2 = (omega * 1.63 * t - 8.7 * u_mid + self.phase * 0.7).sin();
                     let lat_amp = v_eff * (0.28 + 0.40 * u_mid);
@@ -548,8 +551,7 @@ impl PennantCloth {
                 let i10 = node_idx(c + 1, r);
                 let i11 = node_idx(c + 1, r + 1);
                 let i01 = node_idx(c, r + 1);
-                let n = (self.pos[i10] - self.pos[i00])
-                    .cross(self.pos[i11] - self.pos[i00])
+                let n = (self.pos[i10] - self.pos[i00]).cross(self.pos[i11] - self.pos[i00])
                     + (self.pos[i11] - self.pos[i00]).cross(self.pos[i01] - self.pos[i00]);
                 normals[i00] += n;
                 normals[i10] += n;
@@ -808,7 +810,11 @@ impl WorldFlags {
         }
     }
 
-    pub(crate) fn set_markers(&mut self, ground: u64, markers: impl Iterator<Item = WorldFlagDesc>) {
+    pub(crate) fn set_markers(
+        &mut self,
+        ground: u64,
+        markers: impl Iterator<Item = WorldFlagDesc>,
+    ) {
         if self.ground == ground {
             return;
         }

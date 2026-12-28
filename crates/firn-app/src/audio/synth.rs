@@ -60,7 +60,11 @@ impl ArrivalChime {
             let [a, b] = *state;
             let y = flush_denormal(*fb * a - *loss * b + *gain * exc);
             *state = [y, a];
-            let (gl, gr) = if i % 2 == 0 { (0.56, 0.44) } else { (0.44, 0.56) };
+            let (gl, gr) = if i % 2 == 0 {
+                (0.56, 0.44)
+            } else {
+                (0.44, 0.56)
+            };
             l += y * gl;
             r += y * gr;
         }

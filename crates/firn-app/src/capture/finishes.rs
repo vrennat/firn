@@ -83,7 +83,12 @@ pub(super) fn run(
     session.finishes.place(&session.ride);
     session.finishes.reset();
     for _ in 0..2 {
-        session.step_frame(DT, InputFrame::default(), DVec2::ZERO, MenuActions::default());
+        session.step_frame(
+            DT,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
     }
 
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -129,7 +134,12 @@ pub(super) fn run(
         let along = goal.signed_along(pos);
         let aim = if session.finishes.arrival().is_some() || along > -28.0 {
             DVec2::new(goal.center.x, goal.center.z)
-                + goal.forward * if session.finishes.arrival().is_some() { 65.0 } else { 24.0 }
+                + goal.forward
+                    * if session.finishes.arrival().is_some() {
+                        65.0
+                    } else {
+                        24.0
+                    }
         } else {
             let near = route[start_idx..=goal_idx]
                 .iter()
@@ -150,13 +160,8 @@ pub(super) fn run(
         };
         let mut input = pilot.drive(session.ride.sim().unwrap(), &*session.ride.hill);
         if session.last_snapshot.velocity.length() < 9.5 {
-            input = InputFrame::from_axes(
-                input.steer(),
-                input.stance(),
-                0.8,
-                0.0,
-                Default::default(),
-            );
+            input =
+                InputFrame::from_axes(input.steer(), input.stance(), 0.8, 0.0, Default::default());
         }
         session.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
 
@@ -256,8 +261,7 @@ pub(super) fn run_expedition(
         let leg_ref = session.expedition.as_ref();
         let (flags, passed) = leg_ref.map_or((&[][..], 0), |e| (&e.flags[..], e.next));
         renderer.route_flags(flags, passed);
-        let exp_crossed = leg_ref
-            .is_some_and(|e| e.outcome == Some(expedition::Outcome::Clear));
+        let exp_crossed = leg_ref.is_some_and(|e| e.outcome == Some(expedition::Outcome::Clear));
         renderer.set_finishes(leg_ref.and_then(|e| e.finish_goal()), exp_crossed, &[]);
         let view = session.view();
         renderer.draw(gpu, &target, size, &mut session.ride, &snap, view);

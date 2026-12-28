@@ -111,14 +111,7 @@ impl PortalKit {
         self.mesh.indices.extend([base, base + 1, base + 2]);
     }
 
-    fn quad_mat(
-        &mut self,
-        p: [Vec3; 4],
-        n: Vec3,
-        color: Colour,
-        ao: [f32; 4],
-        mat: PropMat,
-    ) {
+    fn quad_mat(&mut self, p: [Vec3; 4], n: Vec3, color: Colour, ao: [f32; 4], mat: PropMat) {
         let w = p[0].distance(p[1]) * 0.45;
         let h = p[0].distance(p[3]) * 0.45;
         self.tri(
@@ -146,13 +139,7 @@ impl PortalKit {
             .cross(pts[2] - pts[0])
             .normalize_or(Vec3::Y);
         let lift = n * 0.006;
-        self.quad_mat(
-            pts.map(|p| p + lift),
-            n,
-            color,
-            [0.95; 4],
-            PropMat::Plain,
-        );
+        self.quad_mat(pts.map(|p| p + lift), n, color, [0.95; 4], PropMat::Plain);
         let back = [pts[1], pts[0], pts[3], pts[2]].map(|p| p - lift);
         self.quad_mat(back, -n, color, [0.95; 4], PropMat::Plain);
     }
@@ -457,7 +444,13 @@ pub(crate) fn build_portal_meshes(
                     0.5 * (z_l + z_h),
                     pal.stripe,
                 ),
-                (b_mid + 0.35, board_high, 0.5 * (z_l + z_h), z_h, pal.primary),
+                (
+                    b_mid + 0.35,
+                    board_high,
+                    0.5 * (z_l + z_h),
+                    z_h,
+                    pal.primary,
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -549,7 +542,11 @@ pub(crate) fn build_portal_meshes(
         });
 
         // Angled corner knee brace (high enough to leave full opening clear).
-        let knee_foot = at_xz(side - sign * 0.12, 0.0, (beam_y - 2.0).max(plinth_top + 1.2));
+        let knee_foot = at_xz(
+            side - sign * 0.12,
+            0.0,
+            (beam_y - 2.0).max(plinth_top + 1.2),
+        );
         let knee_head = at_xz(side - sign * 2.4, 0.0, beam_y + 0.15);
         kit.beam(knee_foot, knee_head, 0.12, 0.12, TIMBER, PropMat::Timber);
     }
@@ -692,12 +689,7 @@ pub(crate) fn build_portal_meshes(
         let dm = at_xz(0.0, face_z * 1.18, upper_y + 0.92);
         let dr = 0.72;
         kit.sheet(
-            [
-                dm - left * dr,
-                dm - up * dr,
-                dm + left * dr,
-                dm + up * dr,
-            ],
+            [dm - left * dr, dm - up * dr, dm + left * dr, dm + up * dr],
             pal.primary,
         );
         let ir = 0.38;
@@ -753,7 +745,14 @@ pub(crate) fn build_portal_meshes(
     // 5. Hung bronze alpine bell for shared Station arrivals (Bell House & Village Square).
     if goal.kind == GoalKind::Station {
         let crown = at_xz(0.0, 0.0, beam_y + 0.05);
-        kit.beam(crown + up * 0.25, crown - up * 0.12, 0.07, 0.07, STEEL, PropMat::Metal);
+        kit.beam(
+            crown + up * 0.25,
+            crown - up * 0.12,
+            0.07,
+            0.07,
+            STEEL,
+            PropMat::Metal,
+        );
         let bell_rings = [
             (0.08, 0.16),
             (0.24, 0.34),
@@ -956,7 +955,11 @@ impl BuiltPortal {
         for p in &self.pennants {
             p.write_vertices(Vec3::ZERO, &mut self.cloth_scratch);
         }
-        q.write_buffer(&self.cloth_vbuf, 0, bytemuck::cast_slice(&self.cloth_scratch));
+        q.write_buffer(
+            &self.cloth_vbuf,
+            0,
+            bytemuck::cast_slice(&self.cloth_scratch),
+        );
     }
 
     fn draw_cloth(&self, p: &mut RenderPass, instance_idx: u32) {
@@ -1004,7 +1007,11 @@ impl Finishes {
         }
         self.static_portals = goals.iter().map(|g| BuiltPortal::from_goal(d, g)).collect();
         self.seen = vec![false; self.static_portals.len()];
-        self.instances = Some(buffer(d, self.static_portals.len() * 48, BufferUsages::VERTEX));
+        self.instances = Some(buffer(
+            d,
+            self.static_portals.len() * 48,
+            BufferUsages::VERTEX,
+        ));
     }
 
     /// Sets the active Expedition finish portal (or `None` for normal free-ride/runs)
@@ -1134,7 +1141,11 @@ mod tests {
             assert_eq!(base.indices.len() % 3, 0);
             assert!(!glow.vertices.is_empty());
             assert_eq!(glow.indices.len() % 3, 0);
-            assert!(pennants.len() >= 2, "{} should have pylon pennants", goal.label);
+            assert!(
+                pennants.len() >= 2,
+                "{} should have pylon pennants",
+                goal.label
+            );
             assert_eq!(lamps.len(), 3);
             assert!(
                 base.indices.len() / 3 < 6000,
