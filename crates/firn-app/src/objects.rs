@@ -347,7 +347,7 @@ impl Objects {
         let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
-        self.finishes.update(g, eye, &planes);
+        self.finishes.update(g, eye, &planes, air, time);
         self.batches_scratch.iter_mut().for_each(Copies::clear);
         let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
