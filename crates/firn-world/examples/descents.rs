@@ -3,6 +3,9 @@
 //! `PLACE` picks a mountain or park by the name of its file and `WEATHER` a
 //! preset, `DROPS=1,4` limits the lines, `PACE=12,18` sets the speeds it aims
 //! for, m/s. `slow` lists the metres down the line where 100 m took over 25 s.
+//! `LINKS=1` follows each connecting way, skiing from the nearest main
+//! run above its entrance to the nearest main run below its exit.
+//! Set `FALLS=1` for the speed, location and contact events at each fall.
 
 mod place;
 
@@ -34,6 +37,7 @@ struct Descent {
 fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: Setup) -> Descent {
     let mut sim = Sim::with_tuning(world, start, setup, SkierTuning::default());
     let mut pilot = Pilot::new(Plan::Glide, 2);
+    let explain = std::env::var("FALLS").as_deref() == Ok("1");
     let mut at = 0;
     let mut out = Descent {
         falls: vec![],
@@ -56,6 +60,20 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
         let airborne = sim.skier.skis.iter().all(|s| s.report.load <= 0.0);
         out.air += TICK * f64::from(u8::from(airborne));
         if sim.fall().is_some() {
+            if explain {
+                let s = sim.snapshot();
+                let (x, z) = path[at];
+                let pitch = world.surface(p.x, p.z).normal().y.acos().to_degrees();
+                eprintln!(
+                    "fall at {at} m aiming for {pace} m/s. At ({:.1},{:.1}) with {:.1} m/s, {:.1} m off line on a {:.1}° slope. {:.1?}",
+                    p.x,
+                    p.z,
+                    s.velocity.length(),
+                    (p.x - x).hypot(p.z - z),
+                    pitch,
+                    s.events
+                );
+            }
             out.falls.push(path[at].1);
             // Up again just past the place, so that each trap counts once.
             at = (at + 25).min(path.len() - 1);
@@ -73,6 +91,52 @@ fn descend(world: &World, path: &[(f64, f64)], start: Spawn, pace: f64, setup: S
     }
     out.done = (at + 40).min(path.len()) as f64 / path.len() as f64;
     out
+}
+
+type Point = (f64, f64);
+
+struct Line {
+    drop: usize,
+    name: String,
+    path: Vec<Point>,
+}
+
+// Approach each junction with the speed and heading earned on the way
+// down. Starting the pilot *at* the turn misses bumps on both approaches.
+fn circuits<'a>(main: &[Line], ways: impl Iterator<Item = &'a [Point]>) -> Vec<Line> {
+    let nearest = |(x, z): Point| {
+        let mut best = (f64::INFINITY, 0, 0);
+        for (i, line) in main.iter().enumerate() {
+            for (k, &(a, b)) in line.path.iter().enumerate() {
+                let d = (x - a).hypot(z - b);
+                if d < best.0 {
+                    best = (d, i, k);
+                }
+            }
+        }
+        (best.1, best.2)
+    };
+    ways.enumerate()
+        .map(|(i, way)| {
+            let (drop, start) = nearest(way[0]);
+            let (exit, end) = nearest(*way.last().unwrap());
+            let mut path = main[drop].path[..=start].to_vec();
+            for &(x, z) in way.iter().chain(std::iter::once(&main[exit].path[end])) {
+                let &(a, b) = path.last().unwrap();
+                let n = (x - a).hypot(z - b).ceil() as usize;
+                for j in 1..=n {
+                    let t = j as f64 / n as f64;
+                    path.push((a + t * (x - a), b + t * (z - b)));
+                }
+            }
+            path.extend_from_slice(&main[exit].path[end + 1..]);
+            Line {
+                drop,
+                name: format!("Link {} to {}", i + 1, main[exit].name),
+                path,
+            }
+        })
+        .collect()
 }
 
 fn main() {
@@ -94,8 +158,21 @@ fn main() {
     };
     let paces = list("PACE", "12,18");
     let drops = list("DROPS", "");
-    let jobs: Vec<(usize, f64)> = (0..mountain.drops.len())
-        .filter(|d| drops.is_empty() || drops.contains(&(*d as f64 + 1.0)))
+    let mut lines: Vec<_> = mountain
+        .drops
+        .iter()
+        .enumerate()
+        .map(|(drop, d)| Line {
+            drop,
+            name: d.name.clone(),
+            path: mountain.route(drop).collect(),
+        })
+        .collect();
+    if std::env::var("LINKS").as_deref() == Ok("1") {
+        lines = circuits(&lines, mountain.connections());
+    }
+    let jobs: Vec<(usize, f64)> = (0..lines.len())
+        .filter(|&i| drops.is_empty() || drops.contains(&(lines[i].drop as f64 + 1.0)))
         .flat_map(|d| paces.iter().map(move |p| (d, *p)))
         .collect();
     let next = AtomicUsize::new(0);
@@ -105,15 +182,15 @@ fn main() {
         for _ in 0..threads.min(jobs.len()) {
             scope.spawn(|| {
                 while let Some(&(i, pace)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let d = &world.drop_points()[i];
+                    let line=&lines[i];
+                    let d = &world.drop_points()[line.drop];
                     let start = Spawn {
                         x: d.position.x,
                         z: d.position.z,
                         heading: d.facing.with_y(0.0).normalize_or(DVec3::Z),
                         speed: 2.5,
                     };
-                    let path: Vec<_> = mountain.route(i).collect();
-                    let r = descend(&world, &path, start, pace, setup);
+                    let r = descend(&world, &line.path, start, pace, setup);
                     // Where a skier has to push: 100 m that took over 25 s.
                     let slow: Vec<_> = (0..r.parts.len())
                         .filter(|k| r.parts[*k] > 25.0)
@@ -121,8 +198,8 @@ fn main() {
                         .collect();
                     println!(
                         "{} {:18} at {pace:2.0} m/s  falls {:2}  {:3.0} s  done {:3.0}%  top {:2.0} m/s  air {:4.1} s  at z {:.0?}  slow {slow:?}",
-                        i + 1,
-                        d.name,
+                        line.drop + 1,
+                        line.name,
                         r.falls.len(),
                         r.seconds,
                         100.0 * r.done,

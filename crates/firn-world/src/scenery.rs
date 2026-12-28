@@ -466,6 +466,8 @@ pub struct Scatter {
 /// Shapes of the snow beside a line, for light and shadow to fall on.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
+    /// Round the lips between crossing runs, centre and radius in metres.
+    Junction(Spot, f64),
     /// A crest: where its middle is, length, half width and height, m. It runs
     /// along the line, turned by some degrees, and is steep on the near side.
     Rib(Spot, f64, f64, f64, f64),
@@ -573,7 +575,9 @@ impl Scenery {
         for s in &self.shapes {
             let fits = match s {
                 Shape::Rib(at, length, width, _, _) => found(at) && *length > 0. && *width > 0.,
-                Shape::Knoll(at, radius, _) => found(at) && *radius > 0.,
+                Shape::Knoll(at, radius, _) | Shape::Junction(at, radius) => {
+                    found(at) && *radius > 0. && radius.is_finite()
+                }
                 Shape::Creek(line, from, to, _, width, _) => {
                     from < to && on(*line, *to) && *width > 0.
                 }

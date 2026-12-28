@@ -124,7 +124,7 @@ impl Place {
                     LineKind::Race
                 } else if m.kind == Kind::Park {
                     LineKind::Park
-                } else if m.drops[i].on_piste {
+                } else if m.drops[i].is_groomed() {
                     LineKind::Groomed
                 } else {
                     LineKind::Freeride

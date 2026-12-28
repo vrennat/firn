@@ -27,6 +27,32 @@ impl Snowscape<'_> {
         let near = crate::weights(p.x, p.y, 2., self.n);
         near.iter().map(|&(k, w)| f64::from(self.h[k]) * w).sum()
     }
+    /// Ease the banks where graded runs cross. A symmetric stencil keeps
+    /// the fall of a plane. Read each pass before applying it so that a turn
+    /// heading west is treated the same as one heading east.
+    fn junction(&mut self, at: DVec2, radius: f64) {
+        let mut edits = Vec::new();
+        for step in [1, 2, 3, 4, 3, 2, 1] {
+            self.each(at, radius, |land, k, p| {
+                let n = land.n;
+                let (x, z) = (k % n, k / n);
+                if x < step || z < step || x + step >= n || z + step >= n {
+                    return;
+                }
+                let blend = smoothstep(radius, radius * 0.48, p.distance(at));
+                if blend > 0. {
+                    let h = |i: usize| f64::from(land.h[i]);
+                    let mean =
+                        (h(k - step) + h(k + step) + h(k - n * step) + h(k + n * step)) * 0.25;
+                    edits.push((k, lerp(h(k), mean, 0.65 * blend) as f32));
+                }
+            });
+            for (k, y) in edits.drain(..) {
+                self.h[k] = y;
+            }
+        }
+    }
+
     /// Calls `visit` with every post within `reach` of `at` along each axis.
     fn each(&mut self, at: DVec2, reach: f64, mut visit: impl FnMut(&mut Self, usize, DVec2)) {
         let n = self.n;
@@ -57,6 +83,7 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     }
     for shape in &scenery.shapes {
         match *shape {
+            Shape::Junction(spot, radius) => land.junction(spot.find(mountain).0, radius),
             Shape::Rib(spot, length, width, height, turn) => {
                 let (at, down) = spot.find(mountain);
                 // The steep side looks at the line.
@@ -206,6 +233,37 @@ fn drift(mountain: &Mountain, lines: &Lines, land: &mut Snowscape) {
             if part > 0.15 {
                 land.keep(k);
             }
+        }
+    }
+}
+
+#[test]
+fn junction_eases_a_bank_without_flattening_a_plane_or_changing_the_surrounds() {
+    let n = 25;
+    let plane: Vec<_> = (0..n * n)
+        .map(|i| (100 + n - i / n + i % n) as f32)
+        .collect();
+    let mut h = plane.clone();
+    let ease = |h: &mut [f32]| {
+        Snowscape {
+            h,
+            n,
+            mask: &mut [],
+        }
+        .junction(DVec2::splat(24.), 18.);
+    };
+    ease(&mut h);
+    assert_eq!(h, plane);
+    let mid = 12 * n + 12;
+    h[mid] += 8.;
+    ease(&mut h);
+    assert!(h[mid] > plane[mid] && h[mid] < plane[mid] + 2.);
+    assert!(h[mid + 1] > plane[mid + 1]);
+    assert_eq!(h[mid + 1] - plane[mid + 1], h[mid - 1] - plane[mid - 1]);
+    for (i, &v) in h.iter().enumerate() {
+        let p = DVec2::new((i % n) as f64, (i / n) as f64);
+        if p.distance_squared(DVec2::splat(12.)) >= 9. * 9. {
+            assert_eq!(v, plane[i]);
         }
     }
 }

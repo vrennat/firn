@@ -320,6 +320,36 @@ fn every_place_file_is_in_the_game() {
 
 mod scenery;
 
+#[test]
+fn nightjar_connections_keep_falling_through_the_junctions() {
+    let w = World::build(mountain("nightjar").unwrap()).unwrap();
+    let m = w.mountain();
+    assert_eq!(m.drops[0].at, m.drops[1].at);
+    let fork = |i| m.route(i).find(|&(_, z)| z > 675.).unwrap().0;
+    assert!(fork(1) - fork(0) > 450.);
+    assert_eq!(m.connections().count(), 7);
+    let mut errors = vec![];
+    for (i, way) in m.connections().enumerate() {
+        let line: Vec<_> = crate::mountain::metres(way[0], way).collect();
+        let h: Vec<_> = line.iter().map(|&(x, z)| w.height(x, z)).collect();
+        let worst = h
+            .windows(31)
+            .enumerate()
+            .map(|(i, v)| (i, v[0] - v[30]))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        if worst.1 < 0.5 {
+            errors.push(format!(
+                "way {} at {} m drops {:.1} m in the next 30 m",
+                i + 1,
+                worst.0,
+                worst.1
+            ));
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 // The natural fall line sent a neutral skier off the side of these
 // starts before they could build up speed on the marked line.
 fn check_roll_in(w: &World, drop: usize) {

@@ -3,6 +3,7 @@
 //! `cargo run --release --features fit --example heights -- kiln DEM.tif`
 //! `cargo run --release --features fit --example heights -- stormglass DEM.tif`
 //! `cargo run --release --features fit --example heights -- paperwood`
+//! `cargo run --release --features fit --example heights -- nightjar`
 //!
 //! It writes `data/mountains/<id>.heights`, a height every 8 m in rows from north
 //! to south as little-endian `u16`. The two heights it tells belong to 0 and 65535
@@ -27,7 +28,8 @@ fn main() -> Result<(), Failure> {
         "kiln" => kiln(tile(4.)?),
         "stormglass" => stormglass(tile(4.)?),
         "paperwood" => paperwood(),
-        _ => return Err("kiln, stormglass or paperwood".into()),
+        "nightjar" => nightjar(),
+        _ => return Err("kiln, stormglass, paperwood or nightjar".into()),
     };
     let path = format!("data/mountains/{name}.heights");
     let (low, high) = ground.write(&path)?;
@@ -434,4 +436,106 @@ fn paperwood() -> Grid {
     out = out.blur(6.);
     out.change(|_, z, y| y + 0.10 * (z - 2430.).max(0.));
     out
+}
+
+/// The village sits in the lee of a long tooth of rock. A single saddle
+/// feeds both sides, then the bowls open into one meadow above the roofs.
+/// Leave the flanks higher so the two outer lifts also get a full descent.
+fn nightjar() -> Grid {
+    let valley = [
+        (0., 2280.),
+        (135., 2218.),
+        (300., 2162.),
+        (444., 2110.),
+        (590., 2050.),
+        (766., 1964.),
+        (902., 1918.),
+        (1070., 1840.),
+        (1200., 1808.),
+        (1330., 1768.),
+        (1410., 1750.),
+        (1550., 1715.),
+        (1640., 1709.),
+        (1718., 1708.),
+        (1792., 1720.),
+    ];
+    let mut hill = Grid::new(1792., |x, z| {
+        let hump = |x0: f64, z0: f64, w: f64, l: f64| {
+            let u = (x - x0) / w;
+            let v = (z - z0) / l;
+            (-u * u - v * v).exp()
+        };
+        let a = x - 896.;
+        let side = ease(290., 845., a.abs());
+        let open = ease(150., 460., z) * ease(1460., 1000., z);
+        let walls = ease(480., 850., a.abs()) * ease(1650., 950., z);
+        let gully = open * (16. * noise(8, x / 174., z / 236.) + 4. * noise(9, x / 77., z / 80.));
+        let spur = hump(891. + 23. * (z / 68.).sin(), 668., 91., 242.)
+            * ease(348., 506., z)
+            * ease(959., 803., z);
+        let rock = 114. + 21. * noise(10, x / 50., z / 66.) + 8. * noise(11, x / 19., z / 29.);
+        let shoulders = 75. * hump(426., 517., 151., 198.)
+            + 81. * hump(1354., 412., 124., 216.)
+            + 43. * hump(1277., 1046., 85., 182.)
+            + 44. * hump(540., 946., 99., 197.);
+        let outskirts =
+            walls * (89. * noise(12, x / 190., z / 270.) + 24. * noise(13, x / 66., z / 122.));
+        curve(&valley, z)
+            + 0.00025 * a * a * ease(1720., 1200., z)
+            + 65. * side
+            + 26. * hump(905., 1277., 50., 82.)
+            + spur * rock
+            + shoulders
+            + gully
+            + outskirts
+            + 125. * (hump(391., 46., 230., 152.) + hump(1550., 75., 270., 220.))
+    });
+    erode(&mut hill, 36, 0.005, 0.14);
+    // The traverse would otherwise run straight into the west buttress.
+    // Shape the shelves at the scale of the mountain before the narrower
+    // run floors and side hits are cut at two-metre resolution.
+    hill.grade(
+        &[
+            (824., 363., 2139.),
+            (767., 432., 2115.),
+            (678., 502., 2087.),
+            (587., 641., 2047.),
+            (541., 753., 2019.),
+            (494., 888., 1985.),
+            (391., 1031., 1942.),
+            (366., 1096., 1920.),
+        ],
+        23.,
+        58.,
+        0.75,
+    );
+    hill.grade(
+        &[
+            (280., 888., 2065.),
+            (326., 933., 2015.),
+            (391., 1031., 1942.),
+            (441., 1113., 1898.),
+            (518., 1262., 1833.),
+            (650., 1366., 1783.),
+            (719., 1455., 1744.),
+        ],
+        28.,
+        49.,
+        1.2,
+    );
+    hill.grade(
+        &[
+            (1438., 146., 2417.),
+            (1461., 218., 2389.),
+            (1483., 314., 2349.),
+            (1539., 447., 2296.),
+            (1593., 562., 2240.),
+            (1559., 627., 2187.),
+            (1490., 727., 2111.),
+        ],
+        28.,
+        62.,
+        0.9,
+    );
+    hill.blur(4.)
 }

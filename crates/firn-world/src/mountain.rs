@@ -42,7 +42,7 @@ macro_rules! place {
 
 /// Every mountain and park. Settings and run logs from before there was a choice
 /// mean the first.
-const PLACES: [Source; 17] = [
+const PLACES: [Source; 18] = [
     place!("firn"),
     place!("kiln", heights),
     place!("stormglass", heights),
@@ -60,6 +60,7 @@ const PLACES: [Source; 17] = [
     place!("splitstone", heights),
     place!("cinderbank", heights),
     place!("sidetrack"),
+    place!("nightjar", heights),
 ];
 
 struct Source {
@@ -231,6 +232,11 @@ pub struct Descent {
 }
 
 impl Descent {
+    /// Grooming can follow a ridge's piste or the floor of a cut run.
+    pub fn is_groomed(&self) -> bool {
+        self.on_piste || groomed(self.run.as_ref())
+    }
+
     fn simple(name: &str, note: String, at: (f64, f64), end: (f64, f64)) -> Self {
         Self {
             name: name.into(),

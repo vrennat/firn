@@ -28,11 +28,11 @@ Four things decide whether a place earns its spot:
 | 6 | Halfmoon | Park | A super-pipe, a small pipe, a bowl, a gully, a spine | Super-pipes, skate bowls | With `half-pipe` |
 | + | Clatter Hill | Park | Two race courses against the clock: slalom and giant slalom | World Cup slalom hills | Built |
 | 7 | Whalebone | Mountain | A fluted wall of spines above the sea | Coast ranges of south-east Alaska (real ground) | Built |
-| 8 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Planned |
+| 8 | Nightjar | Mountain | Lamps, a village and its streets at night | Night skiing, street stages of old snow games | Built |
 | 9 | Plumb Line | Mountain | Long, straight couloirs between towers | Granite walls of the Alps (real ground) | Built |
 
 Built besides these: Splitstone, Sawtooth (mountains), Cinderbank, Supernova,
-Skyline, Rollercoaster, Timberyard and Sidetrack (parks), 17 places in total. Earlier
+Skyline, Rollercoaster, Timberyard and Sidetrack (parks), 18 places in total. Earlier
 duplicate and experimental places (including Switchyard, Big Top and Slow Thunder)
 were retired.
 
@@ -51,7 +51,7 @@ How they differ, side by side:
 | Halfmoon | Pipes and bowls | Small | 17.5° floor, upright walls | Firm | Few | Clear day | Rhythm: wall to wall |
 | Clatter Hill | Two pistes side by side | 105 and 121 m | 7 to 11.5° | Firm groomed in any weather | Between and beside the pistes | From the side, so that gates shine | 50 s, one more run |
 | Whalebone | Ribs and flutes | 1,100 m | 40 to 48°, long flat run-out | Sticky, deep, sheds as you ski | None | Sun from the side, sea glare | One committed minute |
-| Nightjar | Rounded hill, streets | 600 m | 10 to 20° | Firm groomed | Gardens and avenues | Night, lamps, aurora | Cruising, tricks on walls |
+| Nightjar | Forked ridge and village | 480 to 670 m | 5 to 39° | Groomed and loose | Seven crossings | Lamps at night | Follow a new way down |
 | Plumb Line | Slots between towers | 1,400 m | 42 to 45°, straight | Cold chalk | None | Deep shade, a strip of sun | Held breath, 2 min |
 
 ## Built
@@ -190,12 +190,16 @@ off with the skier, at least for show.
 
 ### 8. Nightjar (mountain)
 
-A round hill above a small town after dark. Lamps mark the groomed runs, windows
-light the lanes, and the last kilometre goes through the streets: stairs, a covered
-bridge, a market square, the frozen harbour. *Drops:* Lamplighter (the lit
-boulevard), Rooftops (from roof to roof), Back Alley (narrow, with stairs, handrails
-and banks), Quiet Fields (unlit, by the light of the sky). *Needs:* night light,
-buildings that collide, the rails of `grinds`.
+Two runs share the saddle. Follow Lamplighter's amber lamps into the western
+bowl or peel right into Bell Tower. The two meet again above the church.
+Seven graded links let a skier change their mind while moving, including
+crossings to Quiet Fields (the darker glades west of town) and Back Alley
+(rails and a long way down the east side). Three gondolas leave the square.
+
+The 1,792 m square uses a hand-shaped field of heights at 8 m intervals,
+reproducible with the `heights` example. The mountain builder grades each
+route and eases the banks at named junctions. Choose Night in the lighting
+settings for the lamps. The runs are also skiable in daylight.
 
 ### 9. Plumb Line (mountain)
 

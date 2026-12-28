@@ -39,7 +39,7 @@ straight down the line, or from south for `At`.
 | `scatter` | Things strewn by rule, see below |
 | `places` | One thing each: `what`, `at`, and optionally `turn`, `size` and `sink` (metres into the snow) |
 | `rows` | The same thing every few metres beside a line. `sides` are taken in turn |
-| `shapes` | `Rib(spot, length, half width, height, turn)`, `Knoll(spot, radius, height)`, `Creek(line, from, to, side, half width, depth)` |
+| `shapes` | `Junction(spot, radius)`, `Rib(spot, length, half width, height, turn)`, `Knoll(spot, radius, height)`, `Creek(line, from, to, side, half width, depth)` |
 | `lifts` | `Disused` (rusty, with a few old chairs) or `Gondola` (cabins that run). `towers` between the two stations, `height` of the ropes at a tower |
 | `flocks` | Birds that circle over a spot |
 | `plumes` | `Smoke`, `Steam` or `Spindrift` (snow blown off a crest). Chimneys of huts smoke without one |
@@ -86,6 +86,9 @@ little below 0: only what is below 0 is drawn down to lower snow.
 - Nothing hangs over a slope. What stands goes on down to the lowest snow under its
   foot, also where a skier hits it. What lies (`Log`, `Lumps`, `Dwarf`, `FallenChair`)
   is tilted with the slope.
+- A `Junction` softens the lip where two banked runs meet. It keeps the general
+  fall of the slope and fades back to the original banks at its radius. Jumps
+  are shaped later and keep their full lip.
 - Drifts and ribs keep their edges under new snow. They fade out on pistes and in
   the opening of a drop, and leave a quarter of their height in the middle of a run.
 
