@@ -160,7 +160,7 @@ impl Displacement {
                 if spray_mass > 1e-6 {
                     let position = surface(centre, tiles);
                     let velocity = launch(forward, side, normal, along, slip, bank, density);
-                    spray.throw(Thrown {
+                    let mut thrown = Thrown {
                         parcel: Parcel {
                             position,
                             velocity,
@@ -171,11 +171,64 @@ impl Displacement {
                         edge,
                         previous_edge: strip(previous[j]),
                         span,
-                    });
+                    };
+                    let kg_per_m = mass / (speed * span);
+                    if let Some(mut bow) =
+                        peel(&mut thrown, i == 0, kg_per_m, forward, normal, along)
+                    {
+                        bow.parcel.position = surface(bow.parcel.position, tiles);
+                        spray.throw(bow);
+                    }
+                    spray.throw(thrown);
                 }
             }
         }
     }
+}
+
+/// The upturned end carries some loose snow with the ski until it peels
+/// off. On a switch turn the tail leads. Both strips keep the full sweep
+/// in time, but the bow only leaves the leading third of the loaded edge.
+fn peel(
+    rest: &mut Thrown,
+    tip: bool,
+    kg_per_m: f64,
+    forward: DVec3,
+    normal: DVec3,
+    along: f64,
+) -> Option<Thrown> {
+    if tip != (along > 0.) {
+        return None;
+    }
+    let loose = 1. - smoothstep(112., 210., rest.parcel.density);
+    let running = smoothstep(4., 10., along.abs());
+    let load = smoothstep(0.012, 0.15, kg_per_m);
+    let share = 0.22 * loose * running * load;
+    if share <= 0. {
+        return None;
+    }
+
+    let front = |[a, b]: [DVec3; 2]| {
+        if tip {
+            [a, a.lerp(b, 0.32)]
+        } else {
+            [a.lerp(b, 0.68), b]
+        }
+    };
+    let mut bow = *rest;
+    bow.edge = front(bow.edge);
+    bow.previous_edge = front(bow.previous_edge);
+    bow.parcel.position = (bow.edge[0] + bow.edge[1]) * 0.5;
+
+    // Shift momentum from the rest of the spray, keeping the original
+    // mass and net impulse on each side of each ski.
+    let extra =
+        forward * (0.57 * along) + normal * fmin(1.05, 4.75 - rest.parcel.velocity.dot(normal));
+    bow.parcel.mass *= share;
+    bow.parcel.velocity += extra;
+    rest.parcel.mass *= 1. - share;
+    rest.parcel.velocity -= extra * (share / (1. - share));
+    Some(bow)
 }
 
 /// Retain part of the ski's forward motion. The fan opens with lateral
@@ -199,4 +252,55 @@ pub fn launch(
     let lift = (0.25 + run * (0.065 + 0.04 * bank.abs())) * (0.56 + 0.6 * soft)
         + cut * (0.24 + 0.04 * soft - 0.1 * chip);
     forward * (0.38 * along) + side * out + normal * fmin(lift, 4.5)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bow_follows_the_leading_end_and_conserves_total_impulse() {
+        let forward = DVec3::new(0., -0.6, 0.8);
+        let normal = DVec3::new(0., 0.8, 0.6);
+        for along in [16_f64, -16.] {
+            let tip = along > 0.;
+            let at = forward * along.signum();
+            let edge = if tip {
+                [at, DVec3::ZERO]
+            } else {
+                [DVec3::ZERO, at]
+            };
+            let velocity = launch(forward, DVec3::X, normal, along, 4., 0.65, 110.);
+            let step = forward * (0.014 * along);
+            let mut rest = Thrown {
+                parcel: Parcel {
+                    position: 0.5 * at,
+                    velocity,
+                    mass: 0.08,
+                    density: 110.,
+                    age: 0.,
+                },
+                edge,
+                previous_edge: edge.map(|p| p - step),
+                span: 0.014,
+            };
+            let original = rest;
+            for (end, load) in [(!tip, 0.4), (tip, 0.01)] {
+                assert!(peel(&mut rest, end, load, forward, normal, along).is_none());
+                assert_eq!(rest, original);
+            }
+            let bow = peel(&mut rest, tip, 0.4, forward, normal, along).unwrap();
+            let sum = bow.parcel.mass + rest.parcel.mass;
+            let impulse =
+                bow.parcel.velocity * bow.parcel.mass + rest.parcel.velocity * rest.parcel.mass;
+            assert!((sum - original.parcel.mass).abs() < 1e-14);
+            assert!(impulse.distance(velocity * original.parcel.mass) < 1e-13);
+            assert!((bow.parcel.mass / sum - 0.22).abs() < 1e-12);
+            assert!(bow.parcel.position.dot(at) > 0.8);
+            assert!((bow.parcel.velocity.dot(forward) - 0.95 * along).abs() < 1e-12);
+            for (i, point) in bow.edge.iter().enumerate() {
+                assert!(point.distance(bow.previous_edge[i] + step) < 1e-12);
+            }
+        }
+    }
 }

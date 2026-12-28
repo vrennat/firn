@@ -65,6 +65,50 @@ fn powder_leaves_the_loaded_edge_above_the_surface_then_settles() {
 }
 
 #[test]
+fn only_a_small_share_of_loose_powder_rides_the_leading_edge() {
+    let measure = |preset, speed| {
+        let hill = Plane::preset(24., preset);
+        let n = hill.surface(0., 0.).normal();
+        let mut sled = Sled::new(
+            &SkiShape::preset(SkiPreset::Powder),
+            90.,
+            0.,
+            Default::default(),
+            Default::default(),
+        );
+        sled.place(&hill, 0., 0., DVec3::Z, speed);
+        let mut fast = [0.; 2];
+        let mut total = 0.;
+        let mut peak = 0usize;
+        for _ in 0..700 {
+            sled.step_towed(&hill, speed, TICK);
+            peak = peak.max(sled.spray.parcels.len());
+            let along = sled.body.pose.forward().reject_from(n).normalize();
+            for shot in sled.spray.drain_new() {
+                let p = shot.parcel;
+                total += p.mass;
+                if p.velocity.dot(along) > speed * 0.72 {
+                    let local = p.position - sled.body.pose.p;
+                    assert!(local.dot(along) > 0.42 && p.velocity.dot(n) > 0.);
+                    fast[usize::from(local.dot(n.cross(along)) > 0.)] += p.mass;
+                }
+            }
+        }
+        println!(
+            "{preset:?} {speed} m/s, {total:.3} kg, leading left/right {fast:.3?}, peak {peak} parcels"
+        );
+        (total, fast)
+    };
+    let (total, fast) = measure(SnowPreset::ColdPowder, 16.);
+    let (_, firm) = measure(SnowPreset::FirmGroomed, 16.);
+    let (_, slow) = measure(SnowPreset::ColdPowder, 3.);
+    assert!(fast.iter().all(|kg| *kg > 0.));
+    assert!((0.01..0.31).contains(&((fast[0] + fast[1]) / total)));
+    assert_eq!(firm, [0.; 2]);
+    assert_eq!(slow, [0.; 2]);
+}
+
+#[test]
 fn the_same_spray_is_drawn_at_any_frame_rate() {
     let hill = Plane::preset(20., SnowPreset::ColdPowder);
     let run = |frame_ticks| {

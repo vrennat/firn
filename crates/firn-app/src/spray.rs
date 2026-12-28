@@ -181,14 +181,31 @@ impl Burst {
         let normal = hill.surface(middle.x, middle.z).normal();
         let heavy = parcel.mass as f32 / l.full.max(1e-6);
         let axis = (edge[0] - edge[1]).normalize_or_zero();
+        // Powder at the leading end rides with the ski. Measure that
+        // motion from the recorded sweep, including through a replay
+        // or switch turn, before thinning out the trailing spray.
+        let run = ((edge[0] - before[0]) + (edge[1] - before[1])).dot(axis) * 0.5;
+        let ride = if self.impact || span < 1e-4 || run.abs() < 0.01 {
+            0.
+        } else {
+            let speed = run / span;
+            let fraction = parcel.velocity.dot(axis) / speed;
+            (smoothstep(0.64, 0.91, fraction)
+                * smoothstep(4., 10., speed.abs())
+                * (1. - smoothstep(125., 205., parcel.density))
+                * smoothstep(0.00008, 0.0012, parcel.mass)) as f32
+        };
+        // The carried mass leaves roughly a third as much edge. Its
+        // local load drives lift. Opacity still follows the actual mass.
+        let local = heavy * (1. + 2.1 * ride);
         let (share, throw) = if self.impact {
             (1., 1.)
         } else {
             let cut = cutting(parcel.velocity, axis, normal) as f32;
-            let share = l.run + (1. - l.run) * cut;
-            (share, effort(share * heavy))
+            let share = l.run + (1. - l.run) * cut.max(ride);
+            (share, effort(share * local))
         };
-        let load = share * heavy.min(1.);
+        let load = share * local.min(1.);
         // The simulation throws all snow about as fast. A little snow brushed aside stays low, and
         // much of it, cut hard, piles up and is flung high.
         let along = axis * parcel.velocity.dot(axis);
@@ -198,7 +215,7 @@ impl Burst {
             v3(edge[0]).extend(self.time as f32),
             v3(edge[1]).extend(load.sqrt()),
             v3(before[0]).extend(span as f32),
-            v3(before[1]).extend(f32::from(self.impact)),
+            v3(before[1]).extend(f32::from(self.impact) - ride),
             // A heavy load makes the sheet thicker once all copies are in use.
             velocity
                 .as_vec3()
@@ -658,6 +675,36 @@ mod tests {
         // Sideways speed at 15 m/s without slip, and with 4 m/s of it.
         let (straight, turning) = (load(0.83), load(4.1));
         assert!(straight < 0.15 * turning, "{straight} of {turning}");
+    }
+
+    #[test]
+    fn the_carried_spray_follows_the_recorded_sweep_in_either_direction() {
+        let looks = SprayLooks::default();
+        let hill = TestHill::default();
+        let at = DVec3::new(Lane::Powder.centre(), 0., 200.);
+        let n = hill.surface(at.x, at.z).normal();
+        let forward = DVec3::X.cross(n).normalize();
+        let edge = [at + forward * 0.25, at];
+        let kind = |thrown| Burst::new(1., thrown).seed(&looks, &hill)[3].w;
+        for speed in [15., -15.] {
+            let run = forward * speed;
+            let (_, mut thrown) = blow(0., run * 0.95 + n * 2., 0.02);
+            thrown.edge = edge;
+            thrown.previous_edge = edge.map(|p| p - run * 0.014);
+            assert_eq!(kind(thrown), 1.); // body impact
+            thrown.span = 0.014;
+            assert_eq!(kind(thrown), -1.);
+            let mut ordinary = thrown;
+            ordinary.parcel.velocity = run * 0.38 + n * 2.;
+            assert_eq!(kind(ordinary), 0.);
+            ordinary = thrown;
+            ordinary.parcel.density = 300.;
+            assert_eq!(kind(ordinary), 0.);
+            for gap in [0., 3.] {
+                thrown.previous_edge = edge.map(|p| p - forward * gap);
+                assert_eq!(kind(thrown), 0.);
+            }
+        }
     }
 
     /// The shader asks for a share of the specks and must get that share, or
