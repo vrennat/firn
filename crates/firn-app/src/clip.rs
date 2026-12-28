@@ -19,6 +19,7 @@ use wgpu::{util::DeviceExt, *};
 const N: i32 = 128;
 const R: i32 = 60;
 const LEVELS: usize = 10;
+const STRIP: i32 = 12;
 /// The finest ring that is there from the first frame of a view. Its cells are 1.6 m.
 const COARSE: usize = 5;
 /// Seconds of a frame for finer rings, and for places the view may cut to later.
@@ -34,7 +35,8 @@ pub struct Clip {
     /// Pictures of a single view do.
     pub live: bool,
     pub index: Buffer,
-    ranges: Vec<Range<u32>>,
+    rows: [Range<u32>; 5],
+    strips: [Range<u32>; 5],
     rings: [usize; LEVELS],
     first: usize,
     centre: [Option<IVec2>; LEVELS],
@@ -318,16 +320,16 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
     }
 }
 
-impl Clip {
-    pub fn new(g: &crate::render::Gpu) -> Self {
-        let d = &g.device;
-        let mut indices = vec![];
-        let mut ranges = vec![];
-        for k in 0..5 {
-            let start = indices.len() as u32;
-            let hole = Rect::square(IVec2::new(k % 2, k / 2) - R / 2, R);
+// Four possible offsets of the hole, then the closed centre.
+fn index_rings(indices: &mut Vec<u16>, width: i32) -> [Range<u32>; 5] {
+    std::array::from_fn(|k| {
+        let start = indices.len() as u32;
+        let k = k as i32;
+        let offset = IVec2::new(k % 2, k / 2);
+        let hole = Rect::square(offset - R / 2, R);
+        for left in (-R..R).step_by(width as usize) {
             for z in -R..R {
-                for x in -R..R {
+                for x in left..(left + width).min(R) {
                     let p = IVec2::new(x, z);
                     if k != 4 && p.cmpge(hole.lo).all() && p.cmplt(hole.hi).all() {
                         continue;
@@ -337,8 +339,17 @@ impl Clip {
                     indices.extend([i, j, i + 1, i + 1, j, j + 1]);
                 }
             }
-            ranges.push(start..indices.len() as u32);
         }
+        start..indices.len() as u32
+    })
+}
+
+impl Clip {
+    pub fn new(g: &crate::render::Gpu) -> Self {
+        let d = &g.device;
+        let mut indices = vec![];
+        let rows = index_rings(&mut indices, 2 * R);
+        let strips = index_rings(&mut indices, STRIP);
         let index = d.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("rings"),
             contents: bytemuck::cast_slice(&indices),
@@ -361,7 +372,8 @@ impl Clip {
             grains,
             along,
             index,
-            ranges,
+            rows,
+            strips,
             live: false,
             rings: [4; LEVELS],
             first: 0,
@@ -593,16 +605,41 @@ impl Clip {
             }
         });
     }
+    // A full row spans 121 vertices. On the 5–40 cm grids, shorter rows
+    // let the GPU reuse the previous row's expensive terrain samples.
+    // Keep the distant draw order: changing it shifts the interpolation
+    // of very thin faces on Metal, leaving occasional dark pixels.
+    fn ranges(&self, level: usize) -> &[Range<u32>; 5] {
+        if level < 4 { &self.strips } else { &self.rows }
+    }
     pub fn rings(&self, mut draw: impl FnMut(Range<u32>, u32)) {
         for (l, &k) in self.rings.iter().enumerate().skip(self.first) {
             let k = if l == self.first { 4 } else { k };
-            draw(self.ranges[k].clone(), l as u32);
+            draw(self.ranges(l)[k].clone(), l as u32);
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_keep_both_triangles_of_each_cell_outside_the_hole() {
+        let mut indices = vec![];
+        let rows = index_rings(&mut indices, 2 * R);
+        let strips = index_rings(&mut indices, STRIP);
+        for (k, range) in strips.into_iter().enumerate() {
+            let span = range.start as usize..range.end as usize;
+            let (cells, rest) = indices[span.clone()].as_chunks_mut::<6>();
+            assert!(rest.is_empty());
+            cells.sort_unstable();
+            let row = &rows[k];
+            let squares = if k == 4 { 4 } else { 3 };
+            assert_eq!(span.len(), 6 * squares * (R * R) as usize);
+            assert_eq!(indices[span], indices[row.start as usize..row.end as usize]);
+        }
+    }
+
     #[test]
     fn wraps_negative_strips_once() {
         let a = Rect::square(IVec2::new(-80, -1), N);
@@ -643,8 +680,10 @@ mod tests {
             let mut drawn = Vec::new();
             clip.rings(|indices, _| drawn.push(indices));
             assert_eq!(drawn.len(), LEVELS - clip.first);
-            assert_eq!(drawn[0], clip.ranges[4]);
-            assert!(drawn[1..].iter().all(|r| clip.ranges[..4].contains(r)));
+            assert_eq!(drawn[0], clip.ranges(clip.first)[4]);
+            for (i, r) in drawn.iter().enumerate().skip(1) {
+                assert!(clip.ranges(clip.first + i)[..4].contains(r));
+            }
         }
     }
 
