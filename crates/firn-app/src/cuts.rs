@@ -15,7 +15,7 @@ use std::{
 };
 
 use firn_sim::{
-    math::Pose,
+    math::{Pose, lerp, smoothstep},
     sim::Sim,
     ski::{SkiPreset, SkiShape},
     snapshot::{SKI_NODES, SkiNode, SkierMode, Snapshot},
@@ -435,11 +435,21 @@ impl Strip {
         let middle = 0.5 * (shape.rise_from_tip - shape.rise_from_tail);
         let strip = *self;
         let way = self.to.at().distance(self.from.at());
-        let skid = (self.aside() / 0.12).min(1.);
+        // A whole 50 ms sample of a turn can cover a metre. Its chord
+        // alone would widen the print in one square step. Each end tells
+        // us the actual lateral speed. Interpolate it through the turn,
+        // adding more slices only where the width changes quickly.
+        let ratio = SLIP * (EVERY as f64 / 1000.) / way.max(0.12);
+        let slip = [self.from, self.to].map(|g| (f64::from(g.slip) * ratio).clamp(-1., 1.));
+        let change = (slip[1] - slip[0]).abs() * reach;
         let pieces = if way < 0.01 {
             0
         } else {
-            (way / 0.3).max(self.turn().abs() / 0.15).ceil().min(24.) as u32
+            (way / 0.3)
+                .max(self.turn().abs() / 0.15)
+                .max(change / 0.027)
+                .ceil()
+                .min(24.) as u32
         };
         (0..pieces).map(move |i| {
             let t = |i: u32| f64::from(i) / f64::from(pieces);
@@ -447,16 +457,16 @@ impl Strip {
             let (b, to) = strip.along(t(i + 1));
             let forward = DVec2::from_angle(0.5 * (from + to));
             let path = b - a;
-            // The whole ski wipes over the snow when it slides sideways.
-            let aside = forward.perp_dot(path.normalize_or_zero()).abs();
-            let wipes = aside > 0.1;
-            let half = if wipes {
-                half + (reach - half).max(0.) * aside
-            } else {
-                half
-            };
-            let shift = if wipes { forward * middle } else { DVec2::ZERO };
             let share = t(i) + 0.5 / f64::from(pieces);
+            // Bound the estimate with the observed movement. A late or
+            // missing network cut must still show a slide, and a ski
+            // turning in place cannot lay a full-width stripe.
+            let geom = forward.perp_dot(path.normalize_or_zero()).abs();
+            let measured = lerp(slip[0], slip[1], share).abs();
+            let aside = measured.clamp((geom - 0.24).max(0.), (geom + 0.24).min(1.));
+            let skid = smoothstep(0.035, 0.205, aside);
+            let half = half + (reach - half).max(0.) * aside * skid;
+            let shift = forward * (middle * skid);
             let mix = |f: &dyn Fn(&Groove) -> f64| {
                 (f(&strip.from) * (1. - share) + f(&strip.to) * share) as f32
             };
@@ -473,7 +483,7 @@ impl Strip {
                 path: path.as_vec2().to_array(),
                 half_width: half as f32,
                 depth,
-                skid: if wipes { skid as f32 } else { 0. },
+                skid: skid as f32,
                 pressure: mix(&|g| f64::from(g.pressure) * PRESS),
                 hardness: mix(&|g| f64::from(g.hardness) / 255.),
             }

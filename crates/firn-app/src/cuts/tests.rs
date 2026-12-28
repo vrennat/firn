@@ -89,6 +89,44 @@ pub fn some() -> Vec<Cut> {
     run(Lane::Groomed, SkiPreset::AllMountain, links, 3.).1
 }
 
+#[test]
+fn a_guest_skis_into_a_skid_without_a_square_step_in_the_track() {
+    // The ski is pointing down X at 16 m/s. Lateral speed goes from
+    // zero through 6.4 m/s to zero again over two 50 ms cuts.
+    let mark = |x, z, slip| Groove {
+        at: [x, z],
+        edges: [40, 6],
+        slip,
+        ..Default::default()
+    };
+    let a = mark(0, 0, 0);
+    let b = mark(800, -160, 64);
+    let c = mark(1600, -320, 0);
+    let strip = |from, to| Strip {
+        skis: SkiPreset::AllMountain,
+        from,
+        to,
+    };
+    let widths = |s: Strip| s.bands().map(|b| b.half_width).collect::<Vec<_>>();
+    let enter = widths(strip(a, b));
+    let leave = widths(strip(b, c));
+    assert!(
+        enter[0] < 0.06 && *enter.last().unwrap() > 0.20,
+        "{enter:?}"
+    );
+    assert!(
+        leave.last().unwrap() < &0.06 && leave[0] > 0.20,
+        "{leave:?}"
+    );
+    let joined = [enter, leave].concat();
+    assert!(
+        joined.windows(2).all(|w| (w[0] - w[1]).abs() < 0.045),
+        "{joined:?}"
+    );
+    let straight = widths(strip(a, mark(800, 0, 0)));
+    assert!(straight.iter().all(|&w| w < 0.06));
+}
+
 /// One ski that went from `a` to `b` in the firm snow of the Test Hill.
 pub fn line(a: DVec3, b: DVec3) -> Vec<Strip> {
     let way = (b - a).xz();
