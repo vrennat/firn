@@ -194,6 +194,25 @@ fn village(
         }
         if transfer {
             capture("plan", g, Gamepad)?;
+            // Stage a second skier, a pin and a waypoint together on this
+            // actual descent. Restore all three before the pilot boards.
+            let points = g.trail.points();
+            let friend = points[points.len() / 2].pos;
+            let mark = points[points.len() * 3 / 4].pos;
+            let pin = g.ride.pin();
+            let spawn = g.ride.spawn();
+            let target = g.map.on_sheet(mark.x, mark.z);
+            let waypoint = g.map.waypoint.replace(target);
+            let company = g.company.replace(crate::net::Company {
+                line: "With a friend".into(),
+                at: Some(friend),
+            });
+            g.ride.sim_mut().unwrap().set_pin(Some(spawn));
+            let captured = capture("connection", g, KeyboardMouse);
+            g.ride.sim_mut().unwrap().set_pin(pin);
+            g.company = company;
+            g.map.waypoint = waypoint;
+            captured?;
         }
         for drop in transfer.then_some(0).into_iter().chain([next]) {
             assert_eq!(g.map.selected, next);
@@ -258,6 +277,14 @@ pub(crate) fn run(
     game.apply_command(OpenTogether);
     settle(game);
     capture("01b-together", game, Gamepad)?;
+    game.apply_command(Together(crate::game::lobby::Action::Address));
+    settle(game);
+    capture("01b-address", game, KeyboardMouse)?;
+    game.lobby.type_address("192.0.2.999");
+    game.apply_command(Together(crate::game::lobby::Action::Join));
+    assert!(game.lobby.error.is_some());
+    capture("01c-invalid", game, KeyboardMouse)?;
+    game.apply_command(Back);
     game.apply_command(Together(crate::game::lobby::Action::Address));
     game.lobby.type_address("192.0.2.14");
     settle(game);
