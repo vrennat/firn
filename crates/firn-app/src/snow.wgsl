@@ -566,8 +566,10 @@ fn surfaceColor(t:Tile)->vec4f{
     let kept=select(t.a,vec4f(t.a.x,1.,t.a.zw),built);
     let fresh=untouched(w,normalize(t.normal),kept,t.b,pixelFoot.thin,dx,dy,travel*frame.groom.w);
     var landscape=vec3f(0.);
+    var rangeNormal = vec3f(0.);
     if far>0. {
         let n=normalize(normalize(t.normal)-fresh.tilt);
+        rangeNormal = n;
         let lit=open*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
         let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
@@ -585,204 +587,210 @@ fn surfaceColor(t:Tile)->vec4f{
         let rock=select(steep(normalize(t.normal).y)*(1.-t.a.y),0.,built);
         landscape=alpineFace(w,n,lit,snow,rock,0.,dx,dy);
         landscape*=stainTint(stain(p,pixelFoot,drawn),dist)*dyed(p,footprint);
-        if far>=1. {
-            var haze=rangeAir(t.p,landscape,n);
-            if dist<510. {haze=mix(air(t.p,landscape),haze,smoothstep(180.,510.,dist));}
-            return vec4f(haze,1.);
+    }
+    var baseColor = landscape;
+    if far < 1. {
+        // The cells show shape and colour as long as pixels are finer than they are.
+        let hill=normalize(vec3f(-t.ground.y,1.,-t.ground.z));
+        let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),coarse(p));
+        var worn=block(p);
+        if pixelFoot.length>.3 {
+            let n=samples(pixelFoot,.4);
+            for(var i=0.;i<n;i+=1.) {worn=max(worn,abs(block(spread(p,pixelFoot,i,n))));}
         }
-    }
-    // The cells show shape and colour as long as pixels are finer than they are.
-    let hill=normalize(vec3f(-t.ground.y,1.,-t.ground.z));
-    let blur=max(max(smoothstep(.05,.11,pixelFoot.thin),smoothstep(.5,.8,pixelFoot.length)),coarse(p));
-    var worn=block(p);
-    if pixelFoot.length>.3 {
-        let n=samples(pixelFoot,.4);
-        for(var i=0.;i<n;i+=1.) {worn=max(worn,abs(block(spread(p,pixelFoot,i,n))));}
-    }
-    // Every sample says for itself whether it is a trench. Asked of their mean,
-    // a trench far off would come and go with how it falls on the pixels.
-    var dug=Dug();
-    var deep=0.;
-    var bend=vec2f(0.);
-    if !built && (worn.x!=0. || worn.y>0.) {
-        if blur<1. {
-            let taps=samples(pixelFoot,.1);
-            for(var i=0.;i<taps;i+=1.) {
-                let d=tent(spread(p,pixelFoot,i,taps),false);
-                dug.height+=d.height/taps;
-                dug.loose+=d.loose/taps;
-                let t=trench(d)/taps;
-                deep+=t;
-                bend+=d.slope*t;
+        // Every sample says for itself whether it is a trench. Asked of their mean,
+        // a trench far off would come and go with how it falls on the pixels.
+        var dug=Dug();
+        var deep=0.;
+        var bend=vec2f(0.);
+        if !built && (worn.x!=0. || worn.y>0.) {
+            if blur<1. {
+                let taps=samples(pixelFoot,.1);
+                for(var i=0.;i<taps;i+=1.) {
+                    let d=tent(spread(p,pixelFoot,i,taps),false);
+                    dug.height+=d.height/taps;
+                    dug.loose+=d.loose/taps;
+                    let t=trench(d)/taps;
+                    deep+=t;
+                    bend+=d.slope*t;
+                }
+            }
+            if blur>0. {
+                var d=Dug();
+                var far_deep=0.;
+                var far_bend=vec2f(0.);
+                let taps=samples(pixelFoot,.4);
+                for(var i=0.;i<taps;i+=1.) {
+                    let e=tent(spread(p,pixelFoot,i,taps),true);
+                    let t=trench(e)/taps;
+                    d.height+=e.height/taps;
+                    far_deep+=t;
+                    far_bend+=e.slope*t;
+                }
+                dug=Dug(mix(dug.height,d.height,blur),dug.loose*(1.-blur),vec2f(0.));
+                deep=mix(deep,far_deep,blur);
+                bend=mix(bend,far_bend,blur);
             }
         }
-        if blur>0. {
-            var d=Dug();
-            var far_deep=0.;
-            var far_bend=vec2f(0.);
-            let taps=samples(pixelFoot,.4);
-            for(var i=0.;i<taps;i+=1.) {
-                let e=tent(spread(p,pixelFoot,i,taps),true);
-                let t=trench(e)/taps;
-                d.height+=e.height/taps;
-                far_deep+=t;
-                far_bend+=e.slope*t;
+        let packed=max(0.,dug.loose-dug.height);
+        let printed=weight(p)*mapped;
+        let blend=printed*(1.-deep);
+        let bent=t.ground.yz+bend;
+        let ground=normalize(vec3f(-bent.x,1.,-bent.y));
+        // On the floor of a trench each ski still leaves its own ribbon.
+        let floor=deep*smoothstep(.72,.95,dot(ground,hill));
+        var shade=1.;
+        var slope=vec2f(0.);
+        var print=vec4f(0.,min(1.,drawn*1.2),0.,0.);
+        var ribbon=min(1.,drawn*3.);
+        if printed > 0. {
+            // The vertex pass already moved the surface. Offset the fine
+            // relief by its signed height along the sightline on this slope.
+            // At untouched snow the offset must be zero at every camera angle.
+            let fade = (1. - smoothstep(5., 13., dist)) * blend * (1. - frame.effects.w);
+            var pTrack = p;
+            if fade > .01 {
+                let ray = v.xz * (hill.y / max(dot(v, hill), .32));
+                pTrack += ray * (clamp(detail(p).x, -.006, .006) * fade);
             }
-            dug=Dug(mix(dug.height,d.height,blur),dug.loose*(1.-blur),vec2f(0.));
-            deep=mix(deep,far_deep,blur);
-            bend=mix(bend,far_bend,blur);
+            let fine=detail_filtered(pTrack,footprint);
+            print=mix(print,fine,printed);
+            ribbon=mix(ribbon,smoothstep(.02,.09,fine.w),printed);
+            print.w=min(print.w,.012);
+            let bed=printed*floor;
+            let ex=vec2f(max(frame.grooves.w,footprint*.22),0);
+            let ez=ex.yx;
+            slope=vec2f(detail_filtered(pTrack+ex,footprint).x-detail_filtered(pTrack-ex,footprint).x,detail_filtered(pTrack+ez,footprint).x-detail_filtered(pTrack-ez,footprint).x)*(blend+.30*bed)/(2.*ex.x);
+            let wall=detail_filtered(pTrack+normalize(sun.xz)*.033,footprint).x-fine.x;
+            shade=1.-(blend+.25*bed)*smoothstep(.003,.023,wall-.033*sun.y);
         }
-    }
-    let packed=max(0.,dug.loose-dug.height);
-    let printed=weight(p)*mapped;
-    let blend=printed*(1.-deep);
-    let bent=t.ground.yz+bend;
-    let ground=normalize(vec3f(-bent.x,1.,-bent.y));
-    // On the floor of a trench each ski still leaves its own ribbon.
-    let floor=deep*smoothstep(.72,.95,dot(ground,hill));
-    var shade=1.;
-    var slope=vec2f(0.);
-    var print=vec4f(0.,min(1.,drawn*1.2),0.,0.);
-    var ribbon=min(1.,drawn*3.);
-    if printed > 0. {
-        // The vertex pass already moved the surface. Offset the fine
-        // relief by its signed height along the sightline on this slope.
-        // At untouched snow the offset must be zero at every camera angle.
-        let fade = (1. - smoothstep(5., 13., dist)) * blend * (1. - frame.effects.w);
-        var pTrack = p;
-        if fade > .01 {
-            let ray = v.xz * (hill.y / max(dot(v, hill), .32));
-            pTrack += ray * (clamp(detail(p).x, -.006, .006) * fade);
+        // Height change, polish, loose and packed snow.
+        let cells=vec4f(dug.height,min(1.,packed*80.)*(1.-.5*deep),dug.loose,packed)*deep;
+        var cut=print*(1.-deep)+cells;
+        cut.y=max(cut.y,floor*ribbon);
+        let track=cut.y*(1.-blur);
+        if deep>0. && blur<1. {
+            let q=frame.lights[0]*vec4f(t.p,1.);
+            let past=smoothstep(.75,.95,max(abs(q.x),abs(q.y)))*(1.-veiled());
+            if past>0. {
+                shade*=mix(1.,wallShade(p,dug.height,t.ground.yz),past*deep*(1.-blur));
+            }
         }
-        let fine=detail_filtered(pTrack,footprint);
-        print=mix(print,fine,printed);
-        ribbon=mix(ribbon,smoothstep(.02,.09,fine.w),printed);
-        print.w=min(print.w,.012);
-        let bed=printed*floor;
-        let ex=vec2f(max(frame.grooves.w,footprint*.22),0);
-        let ez=ex.yx;
-        slope=vec2f(detail_filtered(pTrack+ex,footprint).x-detail_filtered(pTrack-ex,footprint).x,detail_filtered(pTrack+ez,footprint).x-detail_filtered(pTrack-ez,footprint).x)*(blend+.30*bed)/(2.*ex.x);
-        let wall=detail_filtered(pTrack+normalize(sun.xz)*.033,footprint).x-fine.x;
-        shade=1.-(blend+.25*bed)*smoothstep(.003,.023,wall-.033*sun.y);
-    }
-    // Height change, polish, loose and packed snow.
-    let cells=vec4f(dug.height,min(1.,packed*80.)*(1.-.5*deep),dug.loose,packed)*deep;
-    var cut=print*(1.-deep)+cells;
-    cut.y=max(cut.y,floor*ribbon);
-    let track=cut.y*(1.-blur);
-    if deep>0. && blur<1. {
-        let q=frame.lights[0]*vec4f(t.p,1.);
-        let past=smoothstep(.75,.95,max(abs(q.x),abs(q.y)))*(1.-veiled());
-        if past>0. {
-            shade*=mix(1.,wallShade(p,dug.height,t.ground.yz),past*deep*(1.-blur));
+        let powder = t.a.x;
+        let cord = t.a.y;
+        let wind = t.a.z;
+        var ice = t.a.w;
+        if ice * printed > .01 {ice *= 1. - .6 * printed * frost(p,footprint);}
+        let crust = t.b.x;
+        let wet = t.b.y;
+        let hoar = t.b.z;
+        let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
+        // Rock is where the skis meet it. The wall of a trench is snow, and so is a groomed one.
+        let rock=select(max(t.b.w,(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
+        let rubble=broken*(1.-smoothstep(4.,14.,dist));
+        // The polished centre is smooth. Loose snow bunches up on the walls
+        // and the outer shoulder in small clods that stay put as the eye moves.
+        let edge = max(smoothstep(.08, .62, length(bend)) * deep, smoothstep(.003, .025, dug.loose));
+        let shoulder = edge * (1. - smoothstep(.009, .04, footprint)) * (1. - ice);
+        var crumb=vec3f(0.);
+        if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + .62 * shoulder);}
+        let fine = 1. - smoothstep(.005, .025, footprint);
+        // Loose snow lies on the ribs where a body slid. A ski throws up less.
+        let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
+        // Passes run along the groomer. They stay in world space and disappear
+        // where a ski has broken the surface.
+        let intact = (1.-rock)*(1.-track)*(1.-broken);
+        let length_wise = select(p.x,p.y,abs(frame.groom.x) >= abs(frame.groom.y));
+        let lanePhase = across * .22 + .023 * sin(length_wise * .09);
+        let joinLine = 1.-smoothstep(.006,.037,abs(fract(lanePhase+.5)-.5));
+        let bump = frame.groom.xy * (.093 * ribs) * fine;
+        // Thrown snow is grainier than what fell.
+        let left = max(intact, .2) + .8 * smoothstep(.001,.01,cut.z);
+        let n = normalize(ground + crumb*.30 - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8) - fresh.tilt * left);
+        // Raking low-sun micro-horizon self-shadowing in corduroy troughs.
+        let sunAcrossCord = dot(sun.xz, frame.groom.xy);
+        let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
+            * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
+            * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
+        shade *= cordShadow;
+        // Fade only once. The track mask already contains (1. - blur).
+        let cavity = saturate(cut.y * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
+        let lit = sunThrough(t.p, n, deep, open) * shade;
+        let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
+        let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
+        let light = frame.direct.rgb * glow;
+        // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
+        let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
+        let tint = vec3f(.89, .972, 1.) - ice * vec3f(.24, .16, .08) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93)
+            - scrapedSub * vec3f(.12, .06, .01);
+        let fresnel = pow(1. - saturate(dot(n, v)), 4.);
+        // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
+        let polish = saturate(ice + (.62+.5*fresh.patches) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
+        // Even hard snow has a loose, rough skin after a pipe cutter passes.
+        let gloss = polish * (1. - .88 * milled);
+        let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
+        let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5+.5*fresh.patches+.18*fresh.fine) * horizonGuard;
+        let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
+        let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
+        let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
+        // Two-octave seam-free microfacet glint (33% cheaper than 3 octaves, zero 45-deg slope seam).
+        var sparkle = 0.;
+        if glow > .01 && frame.direct.w > 0. {
+            sparkle = max(
+                crystals(w, ground, v, sun, pixel, 8.5, crystal, radius),
+                crystals(w, ground, v, sun, pixel, 2.2, crystal, radius)
+            );
         }
+        let absorb = vec3f(.31, .21, .125);
+        // Adjacent grooming passes overlap. Leave a faint change of nap at
+        // their joins, well below the contrast of the individual ribs.
+        let grooming = cord*(.015*sin(6.2831853*lanePhase) - .02*joinLine);
+        let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
+            + shoulder * (.06 * crumb.y + .02 * fresh.fine);
+        // Light that comes down through a wall turns blue. A floor the sun reaches is white.
+        let hidden = hiddenSky(p, dug.height) * (1. - rock);
+        let diffuse = sky * (1. - hidden * (.24 + absorb));
+        var color = tint * (diffuse + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
+        let facing = dot(hill.xz, sun.xz);
+        color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
+        // Cool skylight scattered back from the walls of a powder trench.
+        color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
+        // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
+        // The environment includes a sun disc, even on the shaded side of
+        // the pipe. Scatter that light broadly and leave glints to lit grains.
+        let rough = mix(clamp(.44 - gloss * .36, .06, .46), .86, milled);
+        let envRef = envReflect(reflect(-v, n), rough) * svf;
+        let mirror = (.08 + gloss * .42 + ice * .22) * (1. - .83 * milled);
+        color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * mirror * (1. - hidden) + lit * shine;
+        // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
+        let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
+        let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
+            * pow(saturate(dot(v, -sun)), 2.5)
+            * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
+        color += sss * (1. - rock)*sunshine();
+        color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit)*daylight();
+        let localLight = warmLamps(t.p, n, gloss);
+        color += tint * localLight * toned * (1.-.34*cavity);
+        color *= 1.+.10*crumb.y;
+        color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
+        if blur>0. {color*=mix(vec3f(1.),stainTint(stain(p,pixelFoot,drawn),dist),blur);}
+        color *= dyed(p, footprint);
+        // Bare rock, and the snow that holds on its ledges.
+        if rock>.01 {
+            let c=crag(w,ground,dx,dy);
+            let facing=saturate(dot(c.n,sun));
+            let bare=stone(c)*(sky*1.5+frame.direct.rgb*lit*(.10+1.02*facing)+localLight);
+            color=mix(color,bare,bared(c,ground,rock,0.));
+        }
+        baseColor = mix(color, landscape, far);
     }
-    let powder = t.a.x;
-    let cord = t.a.y;
-    let wind = t.a.z;
-    var ice = t.a.w;
-    if ice * printed > .01 {ice *= 1. - .6 * printed * frost(p,footprint);}
-    let crust = t.b.x;
-    let wet = t.b.y;
-    let hoar = t.b.z;
-    let broken=(1.-blend*.85)*smoothstep(.045,.14,packed+dug.loose*1.4)*(1.-blur);
-    // Rock is where the skis meet it. The wall of a trench is snow, and so is a groomed one.
-    let rock=select(max(t.b.w,(1.-cord)*steep(hill.y+.04*fresh.patches)),0.,built);
-    let rubble=broken*(1.-smoothstep(4.,14.,dist));
-    // The polished centre is smooth. Loose snow bunches up on the walls
-    // and the outer shoulder in small clods that stay put as the eye moves.
-    let edge = max(smoothstep(.08, .62, length(bend)) * deep, smoothstep(.003, .025, dug.loose));
-    let shoulder = edge * (1. - smoothstep(.009, .04, footprint)) * (1. - ice);
-    var crumb=vec3f(0.);
-    if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + .62 * shoulder);}
-    let fine = 1. - smoothstep(.005, .025, footprint);
-    // Loose snow lies on the ribs where a body slid. A ski throws up less.
-    let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
-    // Passes run along the groomer. They stay in world space and disappear
-    // where a ski has broken the surface.
-    let intact = (1.-rock)*(1.-track)*(1.-broken);
-    let length_wise = select(p.x,p.y,abs(frame.groom.x) >= abs(frame.groom.y));
-    let lanePhase = across * .22 + .023 * sin(length_wise * .09);
-    let joinLine = 1.-smoothstep(.006,.037,abs(fract(lanePhase+.5)-.5));
-    let bump = frame.groom.xy * (.093 * ribs) * fine;
-    // Thrown snow is grainier than what fell.
-    let left = max(intact, .2) + .8 * smoothstep(.001,.01,cut.z);
-    let n = normalize(ground + crumb*.30 - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8) - fresh.tilt * left);
-    // Raking low-sun micro-horizon self-shadowing in corduroy troughs.
-    let sunAcrossCord = dot(sun.xz, frame.groom.xy);
-    let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
-        * saturate((abs(sunAcrossCord) * .42 - sun.y) * 2.3)
-        * smoothstep(.22, -.78, sin(lines + .68 * sign(sunAcrossCord)));
-    shade *= cordShadow;
-    // Fade only once. The track mask already contains (1. - blur).
-    let cavity = saturate(cut.y * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
-    let lit = sunThrough(t.p, n, deep, open) * shade;
-    let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
-    let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
-    let light = frame.direct.rgb * glow;
-    // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.
-    let scrapedSub = smoothstep(.018, .085, packed) * (1. - smoothstep(.005, .026, dug.loose)) * (1. - rock) * (1. - blur);
-    let tint = vec3f(.89, .972, 1.) - ice * vec3f(.24, .16, .08) - wet * vec3f(.19, .18, .14) - rock * vec3f(.81, .90, .93)
-        - scrapedSub * vec3f(.12, .06, .01);
-    let fresnel = pow(1. - saturate(dot(n, v)), 4.);
-    // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
-    let polish = saturate(ice + (.62+.5*fresh.patches) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
-    // Even hard snow has a loose, rough skin after a pipe cutter passes.
-    let gloss = polish * (1. - .88 * milled);
-    let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
-    let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5+.5*fresh.patches+.18*fresh.fine) * horizonGuard;
-    let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
-    let radius = clamp(.86 + .23 * t.ground.x + hoar * .26, .75, 1.6);
-    let pixel = 2. * clip.w * length(frame.inverse[1].xyz) * frame.viewport.w;
-    // Two-octave seam-free microfacet glint (33% cheaper than 3 octaves, zero 45-deg slope seam).
-    var sparkle = 0.;
-    if glow > .01 && frame.direct.w > 0. {
-        sparkle = max(
-            crystals(w, ground, v, sun, pixel, 8.5, crystal, radius),
-            crystals(w, ground, v, sun, pixel, 2.2, crystal, radius)
-        );
+    // The local and distant materials meet before the haze starts to change.
+    // Apply it once to the result. Only the distant face needs a range normal.
+    var haze = baseColor;
+    if dist < 510. {haze = air(t.p, baseColor);}
+    if dist > 180. {
+        let distant = rangeAir(t.p, baseColor, rangeNormal);
+        haze = mix(haze, distant, smoothstep(180., 510., dist));
     }
-    let absorb = vec3f(.31, .21, .125);
-    // Adjacent grooming passes overlap. Leave a faint change of nap at
-    // their joins, well below the contrast of the individual ribs.
-    let grooming = cord*(.015*sin(6.2831853*lanePhase) - .02*joinLine);
-    let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
-        + shoulder * (.06 * crumb.y + .02 * fresh.fine);
-    // Light that comes down through a wall turns blue. A floor the sun reaches is white.
-    let hidden = hiddenSky(p, dug.height) * (1. - rock);
-    let diffuse = sky * (1. - hidden * (.24 + absorb));
-    var color = tint * (diffuse + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
-    let facing = dot(hill.xz, sun.xz);
-    color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
-    // Cool skylight scattered back from the walls of a powder trench.
-    color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
-    // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
-    // The environment includes a sun disc, even on the shaded side of
-    // the pipe. Scatter that light broadly and leave glints to lit grains.
-    let rough = mix(clamp(.44 - gloss * .36, .06, .46), .86, milled);
-    let envRef = envReflect(reflect(-v, n), rough) * svf;
-    let mirror = (.08 + gloss * .42 + ice * .22) * (1. - .83 * milled);
-    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * mirror * (1. - hidden) + lit * shine;
-    // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
-    let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
-    let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
-        * pow(saturate(dot(v, -sun)), 2.5)
-        * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
-    color += sss * (1. - rock)*sunshine();
-    color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit)*daylight();
-    let localLight = warmLamps(t.p, n, gloss);
-    color += tint * localLight * toned * (1.-.34*cavity);
-    color *= 1.+.10*crumb.y;
-    color += vec3f(1., .96, .83) * sparkle * frame.direct.w * glow * (.13+.87*smoothstep(.59,.97,dot(v,reflect(-sun,n))));
-    if blur>0. {color*=mix(vec3f(1.),stainTint(stain(p,pixelFoot,drawn),dist),blur);}
-    color *= dyed(p, footprint);
-    // Bare rock, and the snow that holds on its ledges.
-    if rock>.01 {
-        let c=crag(w,ground,dx,dy);
-        let facing=saturate(dot(c.n,sun));
-        let bare=stone(c)*(sky*1.5+frame.direct.rgb*lit*(.10+1.02*facing)+localLight);
-        color=mix(color,bare,bared(c,ground,rock,0.));
-    }
-    let haze=air(t.p,mix(color,landscape,far));
     return vec4f(haze, 1);
 }
