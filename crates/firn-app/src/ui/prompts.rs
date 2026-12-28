@@ -87,6 +87,7 @@ pub enum PromptGlyph {
     Switch,
     MountainMap,
     MapRuns,
+    MapTurn,
     Gondola,
     Spin,
     Flip,

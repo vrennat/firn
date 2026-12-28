@@ -894,7 +894,7 @@ impl GameSession {
             Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
-            Screen::MountainMap => self.step_map(dt_clamped, input, actions, camera_confirm),
+            Screen::MountainMap => self.step_map(dt_clamped, input, look, actions, camera_confirm),
             Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause => self.step_pause(actions),
             Screen::Settings { return_to } => {

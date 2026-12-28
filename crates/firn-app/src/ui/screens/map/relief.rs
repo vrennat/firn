@@ -1,31 +1,61 @@
-//! North-up shaded relief. Bake once per visited mountain. Static terrain
-//! stays on the GPU, so zooming never resamples snow or rebuilds the forest.
+//! Drape detailed hill shading and contours over the place chooser's relief.
+//! Keep the texture on the GPU between turns of the map.
 use super::*;
+use crate::ui::relief::Relief;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use glam::Vec3;
+use std::sync::Arc;
 
 #[derive(Clone)]
-struct Sheet {
+pub(super) struct Sheet {
     id: String,
-    texture: TextureHandle,
+    pub model: Arc<Relief>,
+    pub texture: TextureHandle,
 }
 
-pub(super) fn texture(ctx: &egui::Context, game: &GameSession) -> TextureHandle {
+pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
     let key = egui::Id::unique("mountain_sheet");
     let id = game.ride.place();
     if let Some(sheet) = ctx.data(|data| data.get_temp::<Sheet>(key))
         && sheet.id == id
     {
-        return sheet.texture;
+        return sheet;
     }
     let texture = ctx.load_texture("mountain relief", raster(game), TextureOptions::LINEAR);
     // Retain just the last sheet, even after touring every resort.
     let sheet = Sheet {
         id: id.to_owned(),
-        texture: texture.clone(),
+        texture,
+        model: game
+            .mapped_place()
+            .relief
+            .clone()
+            .unwrap_or_else(|| unbaked(game)),
     };
-    ctx.data_mut(|data| data.insert_temp(key, sheet));
-    texture
+    ctx.data_mut(|data| data.insert_temp(key, sheet.clone()));
+    sheet
+}
+
+// A new mountain can be skied before xtask has made its .map file.
+fn unbaked(game: &GameSession) -> Arc<Relief> {
+    let width = 129;
+    let step = game.map.size.x / (width - 1) as f64;
+    let rows = (game.map.size.y / step).round() as usize + 1;
+    let heights = (0..rows * width)
+        .map(|i| {
+            let p = game
+                .map
+                .terrain(DVec2::new((i % width) as f64, (i / width) as f64) * step);
+            game.ride.hill.height(p.x, p.y) as f32
+        })
+        .collect();
+    let ground = firn_world::Miniature {
+        across: width,
+        step,
+        heights,
+        cover: vec![Default::default(); rows * width],
+    };
+    Arc::new(Relief::new(ground, DVec2::Y))
 }
 
 /// Bilinear interpolation of the actual 2 m posts. A full physics query for

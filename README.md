@@ -284,14 +284,15 @@ Centre the stick to coast or steer down the pipe to leave the line.
 
 ### Mountain map
 
-Press the touchpad, D-pad left or `M` while skiing. The mountain is north up.
-The orange arrow shows your direction of travel. Use the left stick or WASD to
-move the cursor, the triggers or Space / Shift to zoom, and LB / L1 / Q to
-switch between the whole mountain and a close view of your skier. You can
-also drag, scroll and click the map. If a driver only exposes Xbox controls,
-use D-pad left.
+Press the touchpad, D-pad left or `M` while skiing. The 3D map opens with
+north up. Turn the mountain with the right stick or the left and right arrow
+keys. The compass turns with it. The orange arrow shows your direction of
+travel. Move the cursor with the left stick or WASD, zoom with the triggers
+or Space / Shift, or drag, scroll and click the terrain. LB / L1 / Q returns
+north to the top and switches between the whole mountain and a close view
+of your skier. If a driver only exposes Xbox controls, use D-pad left.
 
-- D-pad up / down, the arrow keys or a click on a run number previews its
+- D-pad up / down, the up and down arrows or a click on a run number previews its
   route and profile. This leaves the current run in place.
 - A / Cross / Enter marks the cursor. Right-click also works. Back on snow,
   follow the gold marker. Open the map and press the same button again to

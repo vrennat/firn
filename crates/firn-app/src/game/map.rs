@@ -11,9 +11,12 @@ pub(crate) struct MountainMap {
     pub cursor: DVec2,
     pub centre: DVec2,
     pub zoom: f64,
+    /// Horizontal orbit about the mountain, zero when north is up.
+    pub turn: f64,
     pub selected: usize,
     // A turn or tuck held while opening the map is not a navigation command.
     ignore_turn: bool,
+    ignore_orbit: bool,
     ignore_zoom: bool,
     /// A visual bearing for this run only. Never a spawn or a saved pin.
     pub waypoint: Option<DVec2>,
@@ -21,7 +24,8 @@ pub(crate) struct MountainMap {
 }
 
 impl MountainMap {
-    pub(super) fn release_first(&mut self, input: InputFrame) {
+    pub(super) fn release_first(&mut self, input: InputFrame, look: DVec2) {
+        self.ignore_orbit = look.x.abs() > 0.12;
         self.ignore_turn = input.steer().abs().max(input.stance().abs()) > 0.12;
         self.ignore_zoom = input.go().max(input.slow()) > 0.12;
     }
@@ -74,7 +78,8 @@ impl GameSession {
         let here = map.on_sheet(p.x, p.z);
         map.point(map.waypoint.unwrap_or(here));
         map.zoom = 1.;
-        map.release_first(InputFrame::default());
+        map.turn = 0.;
+        map.release_first(InputFrame::default(), DVec2::ZERO);
         map.selected = if place.id == TEST_HILL {
             place
                 .lines
@@ -119,6 +124,7 @@ impl GameSession {
         let p = self.last_snapshot.com;
         self.map.point(self.map.on_sheet(p.x, p.z));
         self.map.zoom = if self.map.zoom <= 1. { 5. } else { 1. };
+        self.map.turn = 0.;
         self.play_ui(UiSound::Move);
     }
 
@@ -130,7 +136,14 @@ impl GameSession {
         self.play_ui(UiSound::Select);
     }
 
-    pub(super) fn step_map(&mut self, dt: f64, input: InputFrame, a: MenuActions, confirm: bool) {
+    pub(super) fn step_map(
+        &mut self,
+        dt: f64,
+        input: InputFrame,
+        look: DVec2,
+        a: MenuActions,
+        confirm: bool,
+    ) {
         if self.map.ascent.is_some() {
             self.ride_up(dt, a, confirm);
         } else if a.back || a.mountain_map || a.pause {
@@ -156,7 +169,12 @@ impl GameSession {
         } else {
             let map = &mut self.map;
             let motion = DVec2::new(input.steer(), -input.stance()).clamp_length_max(1.);
+            map.ignore_orbit &= look.x.abs() > 0.12;
+            if !map.ignore_orbit {
+                map.turn = firn_sim::math::wrap_angle(map.turn + look.x * dt * 1.35);
+            }
             map.ignore_turn &= motion.abs().max_element() > 0.12;
+            let motion = DVec2::from_angle(map.turn).rotate(motion);
             map.ignore_zoom &= input.go().max(input.slow()) > 0.12;
             if !map.ignore_turn && motion != DVec2::ZERO {
                 map.point(map.cursor + motion * (dt * 0.56 * map.size.max_element() / map.zoom));

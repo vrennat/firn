@@ -68,7 +68,18 @@ pub(crate) fn map(
     assert_eq!(game.screen, Screen::MountainMap);
     settle(game);
     capture("map", game, Gamepad)?;
+    for _ in 0..25 {
+        game.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::X,
+            Default::default(),
+        );
+    }
+    assert!(game.map.turn > 0.5);
+    capture("orbit", game, Gamepad)?;
     game.apply_command(UiCommand::MapCentre);
+    assert_eq!(game.map.turn, 0.);
     for _ in 0..7 {
         game.step_frame(
             1. / 60.,

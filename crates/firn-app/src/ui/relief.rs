@@ -2,6 +2,9 @@
 //! Exact quadrant-split painter's order around the camera nadir keeps occlusion
 //! artifact-free without a hardware depth buffer, while lighting, contours and
 //! snow sheen respond live as the mountain turns.
+mod chart;
+pub use chart::Projection;
+
 use egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, pos2};
 use firn_world::{Cover, Miniature};
 use glam::{DVec2, DVec3, Vec3, dvec2, dvec3};
@@ -45,7 +48,9 @@ pub struct Relief {
 }
 
 /// How a point of the model lands on the screen under tabletop perspective.
+#[derive(Clone, Copy, PartialEq)]
 pub struct View {
+    down: DVec2,
     middle: Pos2,
     scale: f64,
     centre: DVec3,
@@ -63,9 +68,9 @@ impl View {
         let d = p - self.centre;
         let across = dvec2(d.x, d.z);
         let toward = across.dot(self.front);
-        let up = d.y * DOWN.y - toward * DOWN.x;
+        let up = d.y * self.down.y - toward * self.down.x;
         // Positive depth is farther from the viewer than `centre`.
-        let depth = -toward * DOWN.y - d.y * DOWN.x;
+        let depth = -toward * self.down.y - d.y * self.down.x;
         let persp = self.focal / (self.focal + depth).max(0.25 * self.focal);
         dvec2(across.dot(self.right()) * persp, up * persp)
     }
@@ -133,19 +138,22 @@ impl Relief {
         )
     }
     fn turned(&self, turn: f64) -> View {
+        self.camera(DVec2::from_angle(turn).rotate(self.front), DOWN)
+    }
+    fn camera(&self, front: DVec2, down: DVec2) -> View {
         let size = self.size();
         let middle = size * 0.5;
         let span = size.x.max(size.y).max(200.0);
         let focal = span * CAM_DIST;
-        let front = DVec2::from_angle(turn).rotate(self.front);
         let centre = dvec3(middle.x, self.low + (self.high - self.low) * 0.22, middle.y);
         let eye = centre
             + dvec3(
-                front.x * DOWN.y * focal,
-                DOWN.x * focal,
-                front.y * DOWN.y * focal,
+                front.x * down.y * focal,
+                down.x * focal,
+                front.y * down.y * focal,
             );
         View {
+            down,
             middle: Pos2::ZERO,
             scale: 1.,
             centre,
@@ -171,9 +179,15 @@ impl Relief {
         if every <= 2 {
             self.paint_table_shadow(painter, view);
         }
+        painter.add(Shape::mesh(self.surface(view, every, None)));
+        self.paint_sides(painter, view, every);
+    }
+
+    fn surface(&self, view: &View, every: usize, chart: Option<egui::TextureId>) -> Mesh {
         let g = &self.ground;
         let (across, rows) = ((g.across - 1) / every + 1, (g.rows() - 1) / every + 1);
-        let mut mesh = Mesh::default();
+        let mut mesh = Mesh::with_texture(chart.unwrap_or_default());
+        let size = self.size();
         mesh.reserve_vertices(across * rows);
         mesh.reserve_triangles(2 * (across - 1) * (rows - 1));
 
@@ -197,10 +211,19 @@ impl Relief {
             for col in 0..across {
                 let gi = (col * every).min(g.across - 1);
                 let idx = gj * g.across + gi;
-                let p = self.post(idx);
-                let color =
-                    self.shade_live(&self.posts[idx], to_sun, to_eye, half_vec, contour_weight);
-                mesh.colored_vertex(view.at(p), color);
+                if chart.is_some() {
+                    let pt = self.raw_post(idx);
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: view.at(pt),
+                        uv: pos2((pt.x / size.x) as f32, (pt.z / size.y) as f32),
+                        color: Color32::WHITE,
+                    });
+                } else {
+                    let p = self.post(idx);
+                    let color =
+                        self.shade_live(&self.posts[idx], to_sun, to_eye, half_vec, contour_weight);
+                    mesh.colored_vertex(view.at(p), color);
+                }
             }
         }
 
@@ -223,8 +246,7 @@ impl Relief {
                 mesh.add_triangle(below, k + 1, below + 1);
             }
         }
-        painter.add(Shape::mesh(mesh));
-        self.paint_sides(painter, view, every);
+        mesh
     }
 
     fn shade_live(

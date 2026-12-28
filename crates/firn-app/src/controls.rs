@@ -844,7 +844,7 @@ impl Controls {
         // sticks are disarmed until release even in the two-foot layout.
         let options = if actions.mountain_map {
             InputOptions {
-                layout: SkiControls::Classic,
+                riding: false,
                 ..options
             }
         } else {

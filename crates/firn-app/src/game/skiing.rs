@@ -90,7 +90,7 @@ impl GameSession {
         }
         if actions.mountain_map {
             self.enter_map();
-            self.map.release_first(input);
+            self.map.release_first(input, look);
             return;
         }
         if actions.lift && self.board() {

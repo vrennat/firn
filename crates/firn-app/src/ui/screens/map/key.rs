@@ -182,8 +182,10 @@ impl Legend<'_> {
         let label = |y, text| self.text(at(29., y), text, 16., t.text_muted());
         let skin = t.text_primary();
         let compass = r.right_top() + vec2(-19., 40.) * s;
+        let north = view.direction(-DVec2::Y).normalized();
+        let side = north.rot90();
         p.text(
-            compass - vec2(0., 27.) * s,
+            compass + north * 26. * s,
             Align2::CENTER_CENTER,
             "N",
             FontId::proportional(15. * s),
@@ -191,8 +193,8 @@ impl Legend<'_> {
         );
         p.add(Shape::convex_polygon(
             vec![
-                compass - vec2(0., 15.) * s,
-                compass + vec2(-7., 7.) * s,
+                compass + north * 15. * s,
+                compass - (side + north) * 7. * s,
                 compass,
             ],
             skin,
@@ -200,8 +202,8 @@ impl Legend<'_> {
         ));
         p.add(Shape::convex_polygon(
             vec![
-                compass - vec2(0., 15.) * s,
-                compass + vec2(7., 7.) * s,
+                compass + north * 15. * s,
+                compass + (side - north) * 7. * s,
                 compass,
             ],
             t.accent().gamma_multiply(0.56),

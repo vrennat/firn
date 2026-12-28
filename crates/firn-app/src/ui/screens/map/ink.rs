@@ -405,7 +405,7 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
     } else {
         DVec2::new(body.x, body.z)
     };
-    skier(p, here, vec2(f.x as f32, f.y as f32), s);
+    skier(p, here, view.direction(f), s);
     if here.distance(cursor) > 3. * s && !map.on_mark() {
         for delta in [vec2(1., 0.), vec2(-1., 0.), vec2(0., 1.), vec2(0., -1.)] {
             let ends = [cursor + delta * 4. * s, cursor + delta * 13. * s];

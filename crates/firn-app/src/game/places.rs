@@ -10,7 +10,7 @@ use firn_world::{
     Cover, Kind, Miniature,
     scenery::{LiftKind, Model as PropModel, Spot},
 };
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// Visual role of a marked route on the tabletop map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub struct Place {
     /// What to call the lines.
     pub lines_are: &'static str,
     /// None until `cargo xtask world ID` has made its miniature.
-    pub relief: Option<Relief>,
+    pub relief: Option<Arc<Relief>>,
 }
 
 /// Every mountain and park, and the Test Hill at the end.
@@ -174,7 +174,9 @@ impl Place {
             },
             size: DVec2::splat(m.size as f64),
             heights: m.heights,
-            relief: m.miniature().map(|g| Relief::new(g, front(&lines))),
+            relief: m
+                .miniature()
+                .map(|g| Arc::new(Relief::new(g, front(&lines)))),
             lips: m
                 .jumps()
                 .iter()
@@ -240,7 +242,7 @@ impl Place {
             kind: "PRACTICE",
             size,
             heights: (hill.height(20., LENGTH), hill.height(20., b.min_z)),
-            relief: Some(Relief::new(ground, front(&lines))),
+            relief: Some(Arc::new(Relief::new(ground, front(&lines)))),
             lips: Vec::new(),
             lines,
             line_kinds,

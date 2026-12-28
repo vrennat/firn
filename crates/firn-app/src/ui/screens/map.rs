@@ -1,7 +1,8 @@
-//! The in-run map. Coordinates stay north-up, even for radial volcano
-//! descents. A selected route is a preview and cannot change the live run.
+//! In-run navigation on the place chooser's 3D model. Previewing a
+//! different route never changes the live run.
 use super::*;
 use crate::game::{map::MountainMap, places::LineKind};
+use crate::ui::relief::{Projection, Relief};
 use egui::Painter;
 use glam::DVec2;
 
@@ -9,53 +10,37 @@ mod ink;
 mod key;
 mod relief;
 
-struct Projection {
-    image: Rect,
-    centre: DVec2,
-    px: f32,
-}
-
-impl Projection {
-    fn fit(room: Rect, map: &MountainMap) -> Self {
-        let dims = map.size.as_vec2();
-        let px = (room.width() / dims.x).min(room.height() / dims.y) * map.zoom as f32;
-        let window = DVec2::new(room.width().into(), room.height().into()) / f64::from(px);
-        let half = 0.5 * window.min(map.size);
-        let centre = map.centre.clamp(half, map.size - half);
-        let origin = room.center() - vec2(centre.x as f32, centre.y as f32) * px;
-        let image = Rect::from_min_size(origin, vec2(dims.x, dims.y) * px);
-        Self { image, centre, px }
-    }
-
-    fn at(&self, p: DVec2) -> Pos2 {
-        self.image.min + vec2(p.x as f32, p.y as f32) * self.px
-    }
-
-    fn offset(&self, p: egui::Vec2) -> DVec2 {
-        DVec2::new(p.x.into(), p.y.into()) / f64::from(self.px)
-    }
-
-    fn point(&self, p: Pos2) -> DVec2 {
-        self.offset(p - self.image.min)
-    }
-}
-
 /// Wheel and pinch keep the ground under the pointer steady. Dragging at
 /// full extent moves the cursor. At higher magnification it pans the sheet.
-fn pointer(ctx: &egui::Context, room: Rect, map: &mut MountainMap) -> UiCommand {
-    let view = Projection::fit(room, map);
+fn pointer(
+    ctx: &egui::Context,
+    room: Rect,
+    map: &mut MountainMap,
+    model: &Relief,
+    view: &Projection,
+) -> UiCommand {
     ctx.input(|i| {
         let Some(p) = i.pointer.interact_pos().filter(|&p| room.contains(p)) else {
             return UiCommand::None;
         };
-        let point = view.point(p).clamp(DVec2::ZERO, map.size);
         let steps = (f64::from(i.smooth_scroll_delta.y) / 180. + f64::from(i.zoom_delta()).log2())
             .clamp(-1., 1.);
-        if steps != 0. && view.image.contains(p) {
-            let before = map.zoom;
-            map.magnify(steps);
-            map.centre = point + (view.centre - point) * (before / map.zoom);
+        if steps == 0.
+            && !i.pointer.primary_down()
+            && !i.pointer.primary_clicked()
+            && !i.pointer.secondary_clicked()
+        {
+            return UiCommand::None;
+        }
+        let pointed = view.point(p);
+        let point = pointed.clamp(DVec2::ZERO, map.size);
+        let inside = point.distance_squared(pointed) < 0.01;
+        if steps != 0. && inside {
             map.cursor = point;
+            map.magnify(steps);
+            let zoomed = Projection::fit(room, model, map.centre, map.zoom, map.turn);
+            let anchor = zoomed.at(point) + (room.center() - p);
+            map.centre = zoomed.point(anchor).clamp(DVec2::ZERO, map.size);
         } else if i.pointer.primary_down()
             && i.pointer.is_decidedly_dragging()
             && i.pointer
@@ -65,16 +50,16 @@ fn pointer(ctx: &egui::Context, room: Rect, map: &mut MountainMap) -> UiCommand 
             if map.zoom <= 1. {
                 map.point(point);
             } else {
-                map.point(view.centre - view.offset(i.pointer.delta()));
+                map.point(view.point(room.center() - i.pointer.delta()));
             }
-        } else if view.image.contains(p) && i.pointer.primary_clicked() {
+        } else if inside && i.pointer.primary_clicked() {
             map.cursor = point;
             if i.pointer
                 .button_double_clicked(egui::PointerButton::Primary)
             {
                 map.magnify(1.);
             }
-        } else if view.image.contains(p) && i.pointer.secondary_clicked() {
+        } else if inside && i.pointer.secondary_clicked() {
             map.cursor = point;
             return UiCommand::MapMark;
         }
@@ -156,20 +141,20 @@ pub(super) fn draw(
         list.right_top() + vec2(24. * s, 0.),
         key.left_bottom() - vec2(24. * s, 0.),
     );
-    let view = Projection::fit(room, &game.map);
-    let sheet = relief::texture(ctx, game);
-    let visible = room.intersect(view.image);
-    let paint = p.with_clip_rect(visible);
-    paint.image(
-        sheet.id(),
-        view.image,
-        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-        Color32::WHITE,
+    let sheet = relief::sheet(ctx, game);
+    let view = Projection::fit(
+        room,
+        &sheet.model,
+        game.map.centre,
+        game.map.zoom,
+        game.map.turn,
     );
+    let paint = p.with_clip_rect(room);
+    view.paint(&paint, sheet.texture.id());
     let mut cmd = if let Some(i) = ink::paint(&paint, game, &view, s) {
         UiCommand::MapRun(i)
     } else if game.confirm.is_none() && game.map.ascent.is_none() {
-        pointer(ctx, room, &mut game.map)
+        pointer(ctx, room, &mut game.map, &sheet.model, &view)
     } else {
         UiCommand::None
     };
@@ -214,6 +199,7 @@ pub(super) fn draw(
     };
     let mut actions = vec![
         (PromptGlyph::Fly, "Pan", UiCommand::None),
+        (PromptGlyph::MapTurn, "Rotate", UiCommand::None),
         (PromptGlyph::Zoom, "Zoom", UiCommand::None),
         (PromptGlyph::PrevShot, centre, UiCommand::MapCentre),
         (PromptGlyph::Confirm, mark, UiCommand::MapMark),

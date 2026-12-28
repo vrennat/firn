@@ -136,8 +136,12 @@ fn two_feet_keeps_the_map_camera_brake_and_keyboard_distinct() {
         touchpad: true,
         ..Default::default()
     };
-    let (f, _, a) = poll(press, opt);
+    let (f, look, a) = poll(press, opt);
     assert!(a.mountain_map && f.steer() > 0.7 && f.go() > 0.7);
+    assert!(
+        look.x < -0.6,
+        "opening the map must detect a held right stick: {look:?}"
+    );
     let map = InputOptions {
         riding: false,
         ..opt

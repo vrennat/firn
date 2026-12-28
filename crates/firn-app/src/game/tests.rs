@@ -310,7 +310,7 @@ fn map_opened_mid_carve_waits_for_the_stick_and_trigger_to_be_released() {
     g.step_frame(
         0.016,
         held,
-        DVec2::ZERO,
+        DVec2::X,
         MenuActions {
             mountain_map: true,
             ..Default::default()
@@ -318,14 +318,23 @@ fn map_opened_mid_carve_waits_for_the_stick_and_trigger_to_be_released() {
     );
     let start = g.map.cursor;
     for _ in 0..16 {
-        g.step_frame(0.016, held, DVec2::ZERO, Default::default());
+        g.step_frame(0.016, held, DVec2::X, Default::default());
     }
     assert_eq!(g.map.cursor, start);
     assert_eq!(g.map.zoom, 1.);
+    assert_eq!(g.map.turn, 0.);
     press(&mut g, |_| {});
-    g.step_frame(0.016, held, DVec2::ZERO, Default::default());
+    g.step_frame(0.016, held, DVec2::X, Default::default());
     assert!(g.map.cursor.x > start.x);
     assert!(g.map.zoom > 1.);
+    assert!(g.map.turn > 0.);
+    g.map.turn = core::f64::consts::FRAC_PI_2;
+    let start = g.map.cursor;
+    g.step_frame(0.016, held, DVec2::ZERO, Default::default());
+    assert!((g.map.cursor.x - start.x).abs() < 0.001);
+    assert!(g.map.cursor.y > start.y);
+    g.apply_command(UiCommand::MapCentre);
+    assert_eq!(g.map.turn, 0.);
 }
 
 #[test]
