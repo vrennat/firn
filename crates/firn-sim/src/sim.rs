@@ -453,7 +453,7 @@ impl Sim {
             seed: self.setup.seed ^ self.snapshot.tick,
         };
         self.start = Some(start);
-        Ragdoll::equipped(&start, &s.skis[0].shape)
+        Ragdoll::leaving(&start, &s.skis)
     }
 
     /// Fresh snow everywhere.
@@ -931,7 +931,6 @@ impl Sim {
         let out = &mut self.snapshot;
         if let Some(fall) = &self.fall {
             fall.write_snapshot(out);
-            fall.unload(&self.skier.skis, out);
             out.grind = Default::default();
             out.trick = Default::default();
             for ski in &mut out.skis {

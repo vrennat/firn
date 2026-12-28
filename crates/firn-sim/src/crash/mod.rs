@@ -9,11 +9,13 @@ use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 mod apart;
+mod binding;
 mod board;
 mod joints;
 mod marks;
 mod muscles;
 mod obstacles;
+mod reflex;
 mod rig;
 mod rise;
 mod snow;
@@ -405,7 +407,7 @@ impl Ragdoll {
             let ski = &mut out.skis[side];
             (ski.pose, out.boots[side]) = self.stance(side);
             ski.attached = self.attached[side];
-            ski.nodes = self.board.nodes;
+            ski.nodes = self.board.nodes(side, self.elapsed);
         }
     }
 }
@@ -431,6 +433,7 @@ impl Ragdoll {
     /// Hurls the whole body away at `velocity`, limp and tumbling. It counts as
     /// a new crash, with time enough to come down again.
     pub fn blast(&mut self, velocity: DVec3) {
+        self.board.release();
         let over = DVec3::Y.cross(velocity).normalize_or(DVec3::X);
         for b in &mut self.bodies {
             // Clear of the snow, which would hold on to them.
@@ -508,6 +511,7 @@ impl Ragdoll {
             let old = self.bodies;
             let work = self.work;
             self.elapsed += h;
+            self.unload();
             for b in &mut self.blows {
                 b.fade(h);
             }
@@ -516,7 +520,7 @@ impl Ragdoll {
                 b.velocity /= 1. + h * self.tune.air_drag * b.velocity.length();
             }
             self.act(terrain, h);
-            let contacts = self.contacts(terrain, tiles, h);
+            let mut contacts = self.contacts(terrain, tiles, h);
             self.worst = self.worst.max(contacts.peak);
             if contacts.peak > self.tune.impact_speed {
                 if self.blows[0].new_blow(contacts.peak) {
@@ -525,8 +529,8 @@ impl Ragdoll {
                         speed: contacts.peak,
                     });
                 }
-                if contacts.peak > self.tune.limp_speed {
-                    self.stun(contacts.peak);
+                if contacts.shock > self.tune.limp_speed {
+                    self.stun(contacts.shock);
                 }
             }
             if let Some(t) = &self.transfer {
@@ -534,18 +538,20 @@ impl Ragdoll {
             }
             let joint = self.solve(h);
             if let Some(t) = &mut self.transfer
-                && !t.surfaces(&mut self.bodies, self.elapsed)
+                && !t.surfaces(&mut self.bodies, &self.joints, self.elapsed)
             {
                 self.transfer = None;
             }
             contacts.damp(self, terrain, &old, h);
             let now = time - (steps - 1 - step) as f64 * h;
-            let hit = self.obstacles(terrain, &old, &mut event, h, now);
+            self.obstacles(terrain, &old, &mut contacts, &mut event, h, now);
             contacts.commit(self, terrain, tiles, spray, h);
+            self.feel(&contacts.loads, h);
             self.limit_energy(&old, self.work - work);
-            for i in 0..2 {
+            for k in SKI..N {
+                let i = self.order[k] - SKI;
                 let q = self.bodies[SKI + i].pose.q.conjugate();
-                let external = q * (contacts.torque[i] + hit[i]);
+                let external = q * contacts.torque[i];
                 let constraint = q * joint[i];
                 if self.binding(i, external, constraint, h) {
                     self.throw_ski(i);
@@ -568,46 +574,10 @@ impl Ragdoll {
         }
     }
 
-    fn binding(&mut self, i: usize, external: DVec3, constraint: DVec3, h: f64) -> bool {
-        if !self.attached[i] {
-            return false;
-        }
-        // Nobody walks out of a binding in a slow slip.
-        let slow = 1. - crate::math::smoothstep(2., 7., self.speed);
-        let hold = 1. + self.tune.slow_hold * slow;
-        let over = |v: DVec3| {
-            v.y.abs() > self.tune.twist_release * hold || v.x.abs() > self.tune.lean_release * hold
-        };
-        if over(external) || over(constraint) {
-            self.overload[i] += h;
-        } else {
-            self.overload[i] = 0.;
-        }
-        if self.overload[i] + 1e-12 >= self.tune.release_seconds {
-            self.attached[i] = false;
-            return true;
-        }
-        false
-    }
-
     /// A blow knocks the strength out for a moment.
     fn stun(&mut self, speed: f64) {
         let left = (self.tune.limp_speed / speed - 0.5).clamp(0., 1.);
         self.mind.tone = self.mind.tone.min(left);
-    }
-
-    /// The spring of the binding throws the ski up and out, and the leg back.
-    fn throw_ski(&mut self, i: usize) {
-        let [speed, spin] = self.tune.pop;
-        let [leg, ski] = self.bodies.get_disjoint_mut([SHANK[i], SKI + i]).unwrap();
-        let before = leg.kinetic() + ski.kinetic();
-        let side = if i == 0 { 1. } else { -1. };
-        let way = (ski.pose.up() * -0.45 + ski.pose.left() * (0.7 * side) + DVec3::Y * 0.8)
-            .normalize_or(DVec3::Y);
-        ski.velocity += way * speed;
-        leg.velocity -= way * (speed * ski.mass / leg.mass);
-        ski.spin += (ski.pose.left() * -0.8 + ski.pose.up() * side) * spin;
-        self.work += (leg.kinetic() + ski.kinetic() - before).max(0.);
     }
 
     // Split corrections and finite XPBD iteration can do spurious work.

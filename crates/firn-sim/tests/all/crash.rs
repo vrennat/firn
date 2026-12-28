@@ -124,6 +124,67 @@ fn transfer_keeps_the_last_loaded_stance() {
     }
 }
 
+#[test]
+fn a_recorded_fall_does_not_borrow_bend_from_the_previous_turn() {
+    let hill = Plane::preset(18., SnowPreset::FirmGroomed);
+    let spawn = Spawn {
+        speed: 18.,
+        heading: DVec3::Z,
+        ..Default::default()
+    };
+    let mut warm = Sim::new(&hill, spawn, Setup::default());
+    let mut cold = Sim::new(&hill, spawn, Setup::default());
+    for _ in 0..300 {
+        warm.step(&hill, &InputFrame::default());
+    }
+    assert_ne!(warm.snapshot().skis[0].nodes, cold.snapshot().skis[0].nodes);
+    let fall = start(DVec3::Y * 8., DQuat::IDENTITY, DVec3::Z * 12., DVec3::X);
+    for sim in [&mut warm, &mut cold] {
+        sim.topple(&fall);
+    }
+    for _ in 0..100 {
+        warm.step(&hill, &InputFrame::default());
+        cold.step(&hill, &InputFrame::default());
+        for i in 0..2 {
+            assert_eq!(warm.snapshot().skis[i].nodes, cold.snapshot().skis[i].nodes);
+        }
+    }
+}
+
+#[test]
+fn a_split_with_one_ski_across_the_hill_keeps_one_hinged_knee() {
+    for (i, side) in [1., -1.].into_iter().enumerate() {
+        let mut input = start(
+            DVec3::new(20., 3., -4.),
+            DQuat::IDENTITY,
+            DVec3::new(0., -4., 19.),
+            DVec3::Y * 2.,
+        );
+        input.feet[i].pose.q = DQuat::from_rotation_y(side * 1.48);
+        input.feet[i].pose.p.z += 0.38;
+        let mut rag = Ragdoll::from_skier(&input);
+        let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+        let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+        let leg = 10 + 2 * i;
+        for tick in 0..=165 {
+            let b = rag.bodies();
+            let thigh = b[leg].pose;
+            let shin = b[leg + 1].pose;
+            let bend = firn_sim::crash::trial::bend(&thigh, &shin, side);
+            assert!(bend[1].abs() + bend[2].abs() < 1e-6, "{tick}: {bend:?}");
+            assert!((0.049..2.401).contains(&bend[0]));
+            if tick == 0 {
+                assert_eq!(b[15 + i].pose, input.feet[i].pose);
+                let knee = thigh.point(DVec3::NEG_Y * 0.215);
+                assert!(knee.distance(shin.point(DVec3::Y * 0.215)) < 1e-8);
+                let hip = firn_sim::crash::trial::bend(&b[0].pose, &thigh, side);
+                assert!(hip[2].abs().to_degrees() < 50., "{hip:?}");
+            }
+            rag.step(&hill, &mut tiles, &mut spray, 0.001, |_| {});
+        }
+    }
+}
+
 /// Flashover, 45.3 s. One ski ran away fore/aft while the other still
 /// carried weight. The seat cleared the ground until after both legs split.
 #[test]

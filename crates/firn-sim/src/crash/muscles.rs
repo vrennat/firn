@@ -64,7 +64,7 @@ impl Stance {
 }
 
 /// How the fall looks from outside.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Whole {
     pub mass: f64,
     pub com: DVec3,
@@ -88,6 +88,7 @@ pub(super) struct Mind {
     /// Last way ahead over the snow, and the way up from it.
     pub way: DVec3,
     pub normal: DVec3,
+    pub reflex: reflex::Reflex,
 }
 
 impl Mind {
@@ -99,13 +100,22 @@ impl Mind {
             tone: 1.,
             way: DVec3::ZERO,
             normal: DVec3::Y,
+            reflex: reflex::Reflex::default(),
         }
     }
 }
 
 impl Ragdoll {
     pub(super) fn whole(&self) -> Whole {
-        let mut w = Whole::default();
+        // A matrix defaults to identity. The parallel-axis sum must start
+        // at zero or the body has an extra kg m² about every axis.
+        let mut w = Whole {
+            mass: 0.,
+            com: DVec3::ZERO,
+            velocity: DVec3::ZERO,
+            spin: DVec3::ZERO,
+            inertia: DMat3::ZERO,
+        };
         for i in self.order {
             if self.linked(i) {
                 let b = &self.bodies[i];
@@ -153,10 +163,13 @@ impl Ragdoll {
         let on = smoothstep(t.rolling[0], t.rolling[1], spin);
         self.mind.tumble += (on - self.mind.tumble) * fmin(h / t.notice, 1.);
         self.mind.tone += (1. - self.mind.tone) * fmin(h / t.recover, 1.);
-        let down = self.last_contact.is_some_and(|at| self.elapsed - at < 0.1);
+        let down = self
+            .last_contact
+            .is_some_and(|at| self.elapsed - at <= 1.5 * h);
 
         let (up, face) = (self.trunk_up(), self.bodies[2].pose.forward());
-        let brace = 1. - smoothstep(t.brace[0], t.brace[1], self.elapsed);
+        let control = self.balance(up, &w, h);
+        let brace = control * (1. - smoothstep(t.brace[0], t.brace[1], self.elapsed));
         let slide = (1. - self.mind.tumble) * (1. - brace);
         let mut joints = self.pose(n, up, face, speed).joints();
         // At first the legs hold on to the turn they were in, while the arms
@@ -165,22 +178,14 @@ impl Ragdoll {
             let hold = if (4..10).contains(&i) { 0. } else { brace };
             *q = q.slerp(self.mind.first[i], hold);
         }
-        let lean = up - n * up.dot(n) + along * 0.02;
-        for (arm, side) in [(4, 1.), (7, -1.)] {
-            let chest = self.bodies[2].pose;
-            // The near arm goes for the snow, the other one up for balance.
-            let near = smoothstep(-0.25, 0.35, side * chest.left().dot(lean.normalize_or(n)));
-            let out = chest.left() * (side * 0.8);
-            let reach = (lean.normalize_or(n) - n * 0.6 + out * 0.5 + chest.forward() * 0.3) * near
-                + (out + n * 0.7 + chest.forward() * 0.2) * (1. - near);
-            let aim = chest.q.conjugate() * reach.normalize_or(-chest.up());
-            let q = DQuat::from_rotation_arc(-DVec3::Y, aim);
-            joints[arm] = joints[arm].slerp(q, brace);
-            joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-0.45), brace);
-        }
+        let height = (w.com.y - ground.height) * n.y;
+        self.absorb(&mut joints, &w, brace);
+        self.protect(&mut joints, &w, up, height, brace);
+        let before = self.work;
         self.pull(&joints, h);
         if down {
-            self.turn(&w, n, up, face, slide * smoothstep(0., 2., speed), h);
+            let left = (self.tune.motor_power * h - (self.work - before)).max(0.);
+            self.turn(&w, up, face, slide * smoothstep(0., 2., speed), h, left);
         }
     }
 
@@ -285,7 +290,8 @@ impl Ragdoll {
 
     /// Hands and hips on the snow bring the feet round to the front, and the
     /// body from its belly onto a hip.
-    fn turn(&mut self, w: &Whole, n: DVec3, up: DVec3, face: DVec3, will: f64, h: f64) {
+    fn turn(&mut self, w: &Whole, up: DVec3, face: DVec3, will: f64, h: f64, budget: f64) {
+        let n = self.mind.normal;
         let t = self.tune.mind;
         let across = self.mind.way.cross(n);
         if self.mind.side == 0. || self.mind.tumble > 0.6 {
@@ -299,8 +305,13 @@ impl Ragdoll {
         };
         let pull = (up.cross(head) + face.cross(look) * 0.8) * t.turn[0] - w.spin * t.turn[1];
         let push = pull.clamp_length_max(t.turn[2]) * (will * self.mind.tone * h);
-        let change = w.inertia.inverse() * push;
-        self.work += fmax(change.dot(w.inertia * (w.spin + change * 0.5)), 0.);
+        let mut change = w.inertia.inverse() * push;
+        let work = |delta: DVec3| delta.dot(w.inertia * (w.spin + delta * 0.5)).max(0.);
+        let cost = work(change);
+        if cost > budget {
+            change *= budget / cost;
+        }
+        self.work += work(change);
         for i in self.order {
             if self.linked(i) {
                 let b = &mut self.bodies[i];
@@ -314,6 +325,21 @@ impl Ragdoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rigid_somersault_keeps_its_rate_with_or_without_skis() {
+        let mut rag = Ragdoll::from_skier(&trial::cases()[0].start);
+        let turn = DVec3::new(4.1, 1.3, -2.7);
+        let drift = DVec3::new(2., -6., 18.);
+        for b in &mut rag.bodies {
+            b.velocity = drift + turn.cross(b.com());
+            b.spin = turn;
+        }
+        for attached in [[true; 2], [false, true], [false; 2]] {
+            rag.attached = attached;
+            assert!(rag.whole().spin.distance(turn) < 1e-10);
+        }
+    }
 
     #[test]
     fn a_roll_opens_the_low_elbow_and_leaves_the_trailing_leg_long() {

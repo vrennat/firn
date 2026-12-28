@@ -134,7 +134,7 @@ impl Ragdoll {
             let b = &self.bodies[i];
             let pose = if i >= SKI { feet[i - SKI].0 } else { b.pose };
             for (k, local, radius) in
-                super::snow::pads(i, &self.tune, &self.board, self.order[4] != 4)
+                super::snow::pads(i, &self.tune, &self.board, self.order[4] != 4, self.elapsed)
             {
                 let mut centre = pose.point(local);
                 if k == 0

@@ -42,12 +42,13 @@ impl Ragdoll {
         &mut self,
         terrain: &dyn Terrain,
         old: &[Body; N],
+        contacts: &mut snow::Contacts,
         event: &mut impl FnMut(SimEvent),
         h: f64,
         time: f64,
-    ) -> [DVec3; 2] {
-        let mut torque = [DVec3::ZERO; 2];
+    ) {
         let mut hardest: f64 = 0.;
+        let mut shock: f64 = 0.;
         for i in self.order {
             let (a, z) = snow::segment(i, &self.board);
             let r = self.tune.radii.get(i).copied().unwrap_or(self.board.radius);
@@ -77,8 +78,9 @@ impl Ragdoll {
                         reaction += dir * snow::impulse(b, arm, dir, slip.length(), j * friction);
                     }
                 }
+                contacts.loads[i] += reaction;
                 if i >= SKI {
-                    torque[i - SKI] += (point - b.pose.point(ANKLE)).cross(reaction) / h;
+                    contacts.torque[i - SKI] += (point - b.pose.point(ANKLE)).cross(reaction) / h;
                 }
                 b.pose.p += n * (radius - (point - centre).dot(n)).max(0.);
                 if speed > self.tune.impact_speed {
@@ -87,6 +89,7 @@ impl Ragdoll {
                     }
                     if i < SKI && speed > self.tune.limp_speed {
                         hardest = hardest.max(speed);
+                        shock = shock.max(reflex::shock(i, speed));
                     }
                 }
             };
@@ -138,8 +141,9 @@ impl Ragdoll {
         if hardest > 0. {
             self.hits += 1;
             self.worst = self.worst.max(hardest);
-            self.stun(hardest);
+            if shock > self.tune.limp_speed {
+                self.stun(shock);
+            }
         }
-        torque
     }
 }

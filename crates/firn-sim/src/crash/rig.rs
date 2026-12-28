@@ -268,3 +268,37 @@ fn match_momentum(bodies: &mut [Body], input: &[Body]) {
         b.spin += w;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binding_recoil_keeps_both_momenta_and_spends_only_the_spring() {
+        let cases = trial::cases();
+        for case in cases.iter().step_by(17) {
+            let mut rag = Ragdoll::from_skier(&case.start);
+            for i in 0..2 {
+                if !rag.attached[i] {
+                    continue;
+                }
+                let (m, at, p, l) = totals(rag.bodies());
+                let [speed, spin] = rag.tune.pop;
+                let ski = rag.bodies[SKI + i];
+                let stored = 0.5 * (ski.mass * speed * speed + ski.inertia.x * spin * spin);
+                let energy = rag.mechanical_energy();
+                let work = rag.motor_work();
+                rag.attached[i] = false;
+                rag.throw_ski(i);
+                let (mass, com, linear, angular) = totals(rag.bodies());
+                assert_eq!((m, at), (mass, com));
+                assert!(p.distance(linear) < 1e-9);
+                assert!(l.distance(angular) < 1e-9);
+                let used = rag.motor_work() - work;
+                assert!(used <= stored + 1e-9);
+                assert!(rag.mechanical_energy() - energy <= used + 1e-9);
+                assert_ne!(rag.bodies[SKI + i].velocity, ski.velocity);
+            }
+        }
+    }
+}

@@ -210,6 +210,8 @@ impl Ragdoll {
         self.elapsed > 0.2
             && self.attached == [true; 2]
             && self.hits == 0
+            && self.mind.reflex.standing()
+            && self.worst < self.tune.limp_speed
             && w.velocity.length() < fast
             && up.dot(self.mind.normal) > high
             && up.normalize_or_zero().dot(self.mind.normal) > 0.8
