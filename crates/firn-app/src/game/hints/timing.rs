@@ -44,6 +44,14 @@ fn wall_only_coaches_an_uphill_crouch_and_clears_at_takeoff() {
             assert_eq!(game.hints.cue, None);
         }
     }
+    // A brief pull crossing the bottom can already be opening again.
+    for _ in 0..19 {
+        game.last_snapshot.control.draw = 1.;
+        game.step_hints(0.01);
+        assert_eq!(game.hints.cue, None);
+    }
+    game.last_snapshot.control.draw = 0.;
+    game.step_hints(0.01);
     game.last_snapshot.control.draw = 1.;
     for _ in 0..20 {
         game.step_hints(1. / 60.);
@@ -61,11 +69,55 @@ fn wall_only_coaches_an_uphill_crouch_and_clears_at_takeoff() {
 }
 
 #[test]
+fn a_held_flip_goes_straight_to_release_without_a_flash_of_controls() {
+    let mut game = riding();
+    game.last_snapshot.mode = SkierMode::Airborne;
+    game.last_snapshot.trick.on = true;
+    game.last_snapshot.trick.tuck = 0.8;
+    game.ride.sim_mut().unwrap().skier.control.flight.left = 2.;
+    for frame in 1..=38 {
+        game.last_snapshot.trick.turned[1] = -0.02 * f64::from(frame);
+        game.last_snapshot.trick.due = frame >= 33;
+        game.step_hints(1. / 120.);
+        assert_eq!(game.hints.cue, None, "frame {frame}");
+        assert_eq!(game.hints.release > 0., frame >= 33);
+    }
+}
+
+#[test]
+fn a_trick_started_midflight_does_not_reopen_the_tutorial() {
+    let mut game = riding();
+    game.last_snapshot.mode = SkierMode::Airborne;
+    game.last_snapshot.trick.on = true;
+    for frame in 1..=40 {
+        let flight = &mut game.ride.sim_mut().unwrap().skier.control.flight;
+        flight.air = 0.8 + f64::from(frame) / 60.;
+        flight.left = 2.5 - flight.air;
+        game.step_hints(1. / 60.);
+        assert_eq!(game.hints.cue, None);
+    }
+}
+
+#[test]
+fn a_late_change_in_the_landing_estimate_cannot_start_a_short_prompt() {
+    let mut game = riding();
+    game.last_snapshot.mode = SkierMode::Airborne;
+    game.last_snapshot.trick.on = true;
+    for frame in 1..=60 {
+        let left = if frame < 50 { 0.85 } else { 1.1 };
+        game.ride.sim_mut().unwrap().skier.control.flight.left = left;
+        game.step_hints(1. / 60.);
+        assert_eq!(game.hints.cue, None);
+    }
+}
+
+#[test]
 fn a_long_rotation_offers_a_grab_then_leaves_the_landing_clear() {
     let mut game = riding();
     game.last_snapshot.mode = SkierMode::Airborne;
     game.last_snapshot.trick.on = true;
     game.last_snapshot.trick.turned[0] = 1.;
+    game.last_snapshot.trick.tuck = 0.35;
     let step = |game: &mut GameSession, left| {
         game.ride.sim_mut().unwrap().skier.control.flight.left = left;
         game.step_hints(1. / 60.);
