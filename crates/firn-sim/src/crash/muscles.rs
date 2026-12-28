@@ -298,11 +298,12 @@ impl Ragdoll {
             self.mind.side = if face.dot(across) < 0. { -1. } else { 1. };
         }
         let head = -self.mind.way * 0.96 + n * 0.28;
-        let look = if face.dot(n) < -0.45 {
-            -n
-        } else {
-            n * 0.85 + across * (0.53 * self.mind.side)
-        };
+        // With a forearm under the chest there is purchase to turn
+        // onto a hip. Don't drive the face straight back into the snow.
+        let pressing = smoothstep(0.06, 0.40, self.rested);
+        let roll = -n * (1. - 0.48 * pressing) + across * (self.mind.side * 0.86 * pressing);
+        let hip = n * 0.85 + across * (0.53 * self.mind.side);
+        let look = roll.lerp(hip, smoothstep(-0.66, -0.26, face.dot(n)));
         let pull = (up.cross(head) + face.cross(look) * 0.8) * t.turn[0] - w.spin * t.turn[1];
         let push = pull.clamp_length_max(t.turn[2]) * (will * self.mind.tone * h);
         let mut change = w.inertia.inverse() * push;
