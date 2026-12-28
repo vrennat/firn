@@ -49,50 +49,67 @@ impl Ragdoll {
         let mut torque = [DVec3::ZERO; 2];
         let mut hardest: f64 = 0.;
         for i in self.order {
-            let (a, z) = snow::segment(i);
-            let r = self.tune.radii.get(i).copied().unwrap_or(0.055);
+            let (a, z) = snow::segment(i, &self.board);
+            let r = self.tune.radii.get(i).copied().unwrap_or(self.board.radius);
             let prev = old[i].pose;
             let b = &mut self.bodies[i];
             let start = [prev.point(a), prev.point(z)];
             let reach = r + a.length().max(z.length()) + (b.pose.p - prev.p).length();
-            let mut meet =
-                |axis: [DVec3; 2], radius: f64, impact: &dyn Fn(DVec3, f64) -> SimEvent| {
-                    let end = [b.pose.point(a), b.pose.point(z)];
-                    let Some((u, centre, n)) = sweep(start, end, axis, r + radius) else {
-                        return;
-                    };
-                    let point = end[0].lerp(end[1], u) - n * r;
-                    let arm = point - b.pose.p;
-                    let speed = -b.velocity_at(point).dot(n);
-                    let j = snow::impulse(b, arm, n, speed, f64::INFINITY);
-                    if i >= SKI {
-                        torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(n * j) / h;
-                    }
-                    b.pose.p += n * (radius - (point - centre).dot(n)).max(0.);
-                    if speed > self.tune.impact_speed {
-                        if self.blows[1].new_blow(speed) {
-                            event(impact(point, speed));
-                        }
-                        if i < SKI && speed > self.tune.limp_speed {
-                            hardest = hardest.max(speed);
-                        }
-                    }
+            let mut meet = |axis: [DVec3; 2],
+                            radius: f64,
+                            friction: f64,
+                            impact: &dyn Fn(DVec3, f64) -> SimEvent| {
+                let end = [b.pose.point(a), b.pose.point(z)];
+                let Some((u, centre, n)) = sweep(start, end, axis, r + radius) else {
+                    return;
                 };
+                let point = end[0].lerp(end[1], u) - n * r;
+                let arm = point - b.com();
+                let speed = -b.velocity_at(point).dot(n);
+                let j = snow::impulse(b, arm, n, speed, f64::INFINITY);
+                // A glancing blow can catch a shoulder or twist a tip.
+                // Measure slip after the normal impulse has turned it.
+                let mut reaction = n * j;
+                if j > 0. {
+                    let v = b.velocity_at(point);
+                    let slip = n * n.dot(v) - v;
+                    if let Some(dir) = slip.try_normalize() {
+                        reaction += dir * snow::impulse(b, arm, dir, slip.length(), j * friction);
+                    }
+                }
+                if i >= SKI {
+                    torque[i - SKI] += (point - b.pose.point(ANKLE)).cross(reaction) / h;
+                }
+                b.pose.p += n * (radius - (point - centre).dot(n)).max(0.);
+                if speed > self.tune.impact_speed {
+                    if self.blows[1].new_blow(speed) {
+                        event(impact(point, speed));
+                    }
+                    if i < SKI && speed > self.tune.limp_speed {
+                        hardest = hardest.max(speed);
+                    }
+                }
+            };
             terrain.obstacles(prev.p.x, prev.p.z, reach, &mut |o| {
-                meet(o.axis(), o.radius, &|position, speed| {
-                    SimEvent::ObstacleHit {
+                meet(
+                    o.axis(),
+                    o.radius,
+                    if i < SKI { 0.32 } else { 0.16 },
+                    &|position, speed| SimEvent::ObstacleHit {
                         position,
                         speed,
                         rock: o.kind == ObstacleKind::Rock,
-                    }
-                });
+                    },
+                );
             });
             terrain.contacts(prev.p.x, prev.p.z, reach, time, &mut |c| {
                 if c.kind == crate::terrain::ContactKind::Barrier {
-                    meet(c.axis, c.radius, &|position, speed| SimEvent::ObstacleHit {
-                        position,
-                        speed,
-                        rock: false,
+                    meet(c.axis, c.radius, 0.2, &|position, speed| {
+                        SimEvent::ObstacleHit {
+                            position,
+                            speed,
+                            rock: false,
+                        }
                     });
                 }
             });
@@ -107,13 +124,13 @@ impl Ragdoll {
                 };
                 if !rail.has_beam() {
                     let (p, radius) = rail.near(prev.point((a + z) * 0.5));
-                    meet([p; 2], radius, &metal);
+                    meet([p; 2], radius, 0.1, &metal);
                 }
                 for &(axis, radius) in &rail.bars {
                     let [a, b] = axis;
                     let near = prev.p.clamp(a.min(b), a.max(b));
                     if near.distance_squared(prev.p) <= (reach + radius) * (reach + radius) {
-                        meet(axis, radius, &metal);
+                        meet(axis, radius, 0.1, &metal);
                     }
                 }
             }

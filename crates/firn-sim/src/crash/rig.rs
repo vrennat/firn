@@ -1,5 +1,5 @@
 use super::*;
-use crate::math::look_rotation;
+
 use glam::DMat3;
 
 #[derive(Debug, Clone, Copy)]
@@ -58,7 +58,7 @@ fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
         let arm = 4 + 3 * i;
         let leg = 10 + 2 * i;
         let shoulder = DVec3::new(side * 0.205, 0.095, 0.);
-        let hip = DVec3::new(side * 0.105, -0.035, 0.);
+        let hip = crate::skier::HIP[i];
         j[arm - 1] = joint(2, shoulder, y * 0.155, ball(t.shoulder, side), 2);
         j[arm] = joint(arm, -y * 0.155, y * 0.135, Limit::Hinge(t.elbow), 3);
         j[arm + 1] = joint(arm + 1, -y * 0.135, y * 0.07, ball(t.wrist, side), 4);
@@ -71,12 +71,40 @@ fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
 
 impl Ragdoll {
     pub fn with_tuning(s: &CrashStart, tune: CrashTuning) -> Self {
+        let shape = crate::ski::SkiShape::preset(Default::default());
+        Self::enter(s, tune, board::Board::new(&shape))
+    }
+
+    pub(crate) fn equipped(s: &CrashStart, shape: &crate::ski::SkiShape) -> Self {
+        Self::enter(s, CrashTuning::default(), board::Board::new(shape))
+    }
+
+    fn enter(s: &CrashStart, mut tune: CrashTuning, board: board::Board) -> Self {
+        // A legacy run can have a different equipped mass. Its torso carries
+        // the difference. Leave the two legs, boots and skis alone.
+        let total = s.upper.mass + s.pelvis.mass + s.feet[0].mass + s.feet[1].mass;
+        let load =
+            tune.masses[10..14].iter().sum::<f64>() + tune.masses[SKI] + tune.masses[SKI + 1];
+        let torso = tune.masses[..10].iter().sum::<f64>() + tune.masses[14];
+        if total > load && total != torso + load {
+            let scale = (total - load) / torso;
+            for i in (0..10).chain([14]) {
+                tune.masses[i] *= scale;
+            }
+        }
+        let mut rag = Self::fit(s, tune, Box::new(board));
+        rag.transfer = Some(Box::new(transfer::Transfer::new(&mut rag, s)));
+        rag
+    }
+
+    pub(super) fn fit(s: &CrashStart, tune: CrashTuning, board: Box<board::Board>) -> Self {
         let joints = skeleton(&tune);
         // Isotropic moments use the transverse radius of gyration. This keeps
         // internal impulse pairs angular-momentum neutral even at large spins.
+        let ski = (board.ends().1.z - board.ends().0.z) * 0.5;
         let half = [
             0.16, 0.12, 0.18, 0.12, 0.155, 0.135, 0.07, 0.155, 0.135, 0.07, 0.215, 0.215, 0.215,
-            0.215, 0.17, 0.88, 0.88,
+            0.215, 0.17, ski, ski,
         ];
         let mut bodies: [Body; N] = core::array::from_fn(|i| {
             let m = tune.masses[i];
@@ -103,13 +131,8 @@ impl Ragdoll {
             let leg = 10 + 2 * i;
             let foot = s.feet[i].pose;
             let hip = s.pelvis.pose.point(joints[leg - 1].a);
-            let delta = foot.point(ANKLE) - hip;
-            let up = (-delta).normalize_or(s.pelvis.pose.up());
-            let forward = foot.forward() - up * up.dot(foot.forward());
-            let line = look_rotation(forward.normalize_or(up.any_orthonormal_vector()), up);
-            let bend = crate::math::acos((delta.length() / 0.86).min(1.));
-            bodies[leg].pose.q = line * DQuat::from_rotation_x(-bend);
-            bodies[leg + 1].pose.q = line * DQuat::from_rotation_x(bend);
+            [bodies[leg].pose.q, bodies[leg + 1].pose.q] =
+                rise::leg(hip, foot.point(ANKLE), foot.forward());
             bodies[SKI + i].pose = foot;
         }
         for i in 1..N {
@@ -127,6 +150,8 @@ impl Ragdoll {
         }
         let mut rag = Self {
             bodies,
+            transfer: None,
+            board,
             joints,
             order,
             attached: s.attached,
@@ -168,17 +193,6 @@ impl Ragdoll {
             }
             rag.solve(0.001);
         }
-        for (i, b) in rag.bodies.iter_mut().enumerate() {
-            let source = match i {
-                0 => s.pelvis,
-                10 | 11 | 15 => s.feet[0],
-                12 | 13 | 16 => s.feet[1],
-                _ => s.upper,
-            };
-            b.spin = source.spin;
-            b.velocity = source.velocity_at(b.pose.p);
-        }
-
         let mut ordered = order.map(|i| rag.bodies[i]);
         match_momentum(
             &mut ordered,
@@ -217,18 +231,40 @@ fn totals(bodies: &[Body]) -> (f64, DVec3, DVec3, DVec3) {
 // correction. Otherwise a small change of shape at speed creates a large spin.
 fn match_momentum(bodies: &mut [Body], input: &[Body]) {
     let (_, centre, p, l) = totals(input);
-    let (mass, old, v, _) = totals(bodies);
-    let mut inertia = DMat3::ZERO;
-    for b in &mut *bodies {
+    let (_, old, _, _) = totals(bodies);
+    for (i, b) in bodies.iter_mut().enumerate() {
         b.pose.p += centre - old;
-        b.velocity += (p - v) / mass;
-        let r = b.pose.p - centre;
+        let source = match i {
+            0 => input[1],
+            10 | 11 | 15 => input[2],
+            12 | 13 | 16 => input[3],
+            _ => input[0],
+        };
+        b.spin = source.spin;
+        b.velocity = source.velocity_at(b.pose.p);
+        if (10..14).contains(&i) {
+            // A tip can be stopped while the hip still travels at full
+            // speed. The thigh moves with the hip more than the shank.
+            let hip = if i % 2 == 0 { 0.75 } else { 0.25 };
+            b.velocity = b.velocity.lerp(input[1].velocity_at(b.pose.p), hip);
+            b.spin = b.spin.lerp(input[1].spin, hip);
+        }
+    }
+    // Preserve the velocity and spin at both contact patches. Correct the
+    // linked flesh about its own centroid, or a change of shape kicks a ski
+    // sideways before it even meets the snow.
+    let (mass, body_centre, _, _) = totals(&bodies[..SKI]);
+    let dv = (p - totals(bodies).2) / mass;
+    let mut inertia = DMat3::ZERO;
+    for b in &mut bodies[..SKI] {
+        b.velocity += dv;
+        let r = b.pose.p - body_centre;
         inertia += DMat3::IDENTITY * (b.inertia.x + b.mass * r.length_squared())
             - DMat3::from_cols(r * r.x, r * r.y, r * r.z) * b.mass;
     }
     let w = inertia.inverse() * (l - totals(bodies).3);
-    for b in bodies {
-        b.velocity += w.cross(b.pose.p - centre);
+    for b in &mut bodies[..SKI] {
+        b.velocity += w.cross(b.pose.p - body_centre);
         b.spin += w;
     }
 }

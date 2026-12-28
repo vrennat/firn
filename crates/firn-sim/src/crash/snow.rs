@@ -52,7 +52,7 @@ pub(super) fn impulse(b: &mut Body, r: DVec3, axis: DVec3, speed: f64, bound: f6
     j
 }
 
-pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
+pub(super) fn segment(i: usize, board: &board::Board) -> (DVec3, DVec3) {
     let y = DVec3::Y;
     match i {
         4 | 7 => (-y * 0.11, y * 0.11),
@@ -60,7 +60,7 @@ pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
         10 | 12 => (-y * 0.145, y * 0.145),
         11 | 13 => (-y * 0.215, y * 0.14),
         0 | 2 => (-DVec3::X * 0.063, DVec3::X * 0.063),
-        15 | 16 => (-DVec3::Z * 0.88, DVec3::Z * 0.88),
+        15 | 16 => board.ends(),
         _ => (DVec3::ZERO, DVec3::ZERO),
     }
 }
@@ -69,9 +69,10 @@ pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
 pub(super) fn pads(
     i: usize,
     tune: &CrashTuning,
+    board: &board::Board,
     mirror: bool,
 ) -> impl Iterator<Item = (usize, DVec3, f64)> {
-    let (a, z) = segment(i);
+    let (a, z) = segment(i, board);
     let (r, count) = if i < SKI {
         (tune.radii[i], if a == z { 1 } else { 2 })
     } else {
@@ -85,16 +86,12 @@ pub(super) fn pads(
                 z
             }
         } else {
-            let s = (k / 2) as f64 * 0.44 - 0.88;
-            DVec3::new(
-                if (k + i).is_multiple_of(2) {
-                    0.05
-                } else {
-                    -0.05
-                },
-                r + rocker(s),
-                s,
-            )
+            let mut edge = board.edges[k / 2];
+            if !(k + i).is_multiple_of(2) {
+                edge.x = -edge.x;
+            }
+            edge.y += r;
+            edge
         };
         (k, local, r)
     })
@@ -111,12 +108,13 @@ impl Ragdoll {
         for i in self.order {
             let free = !self.linked(i);
             let b = &mut self.bodies[i];
-            for (k, local, r) in pads(i, &self.tune, self.order[4] != 4) {
+            for (k, local, r) in pads(i, &self.tune, &self.board, self.order[4] != 4) {
                 c.sample(
                     terrain,
                     tiles,
                     &mut self.profile,
                     &self.tune,
+                    self.board.area,
                     h,
                     i,
                     b,
@@ -137,6 +135,7 @@ impl Contacts {
         tiles: &SnowTiles,
         p: &mut ContactProfile,
         t: &CrashTuning,
+        ski_area: f64,
         h: f64,
         i: usize,
         b: &mut Body,
@@ -159,7 +158,7 @@ impl Contacts {
             return;
         }
         terrain.profile(end.x, end.z, p);
-        let arm = from - b.pose.p - n * r;
+        let arm = from - b.com() - n * r;
         let v = b.velocity + b.spin.cross(arm);
         let closing = (-n.dot(v)).max(0.);
         let load = p.loading(d.max(pack));
@@ -178,7 +177,7 @@ impl Contacts {
             0.
         };
         let ski = i >= SKI;
-        let area = if ski { 0.018 } else { 2.4 * r * r };
+        let area = if ski { ski_area / 10. } else { 2.4 * r * r };
         let pressure = static_p + loose_p + dynamic;
         let j = impulse(b, arm, n, closing, pressure * area * h);
         let mut reaction = n * j;
@@ -221,7 +220,7 @@ impl Contacts {
             }
         }
         if ski {
-            self.torque[i - SKI] += (arm - b.pose.q * ANKLE).cross(reaction) / h;
+            self.torque[i - SKI] += (arm - b.pose.q * (ANKLE - b.centre)).cross(reaction) / h;
         } else if j > 0. && closing > self.peak {
             self.peak = closing;
             self.point = from - n * r;
@@ -338,7 +337,7 @@ impl Contacts {
         for i in rag.order {
             if rag.linked(i) {
                 let b = &rag.bodies[i];
-                let own = b.velocity - w.velocity - w.spin.cross(b.pose.p - w.com);
+                let own = b.velocity - w.velocity - w.spin.cross(b.com() - w.com);
                 limbs = limbs.min(t.limb_speed / own.length().max(1e-9));
             }
         }
@@ -347,7 +346,7 @@ impl Contacts {
             let linked = rag.linked(i);
             let b = &mut rag.bodies[i];
             if linked {
-                let r = b.pose.p - w.com;
+                let r = b.com() - w.com;
                 let own = b.velocity - w.velocity - w.spin.cross(r);
                 b.velocity = slide + spin.cross(r) + own * limbs;
                 b.spin = spin + (b.spin - w.spin).clamp_length_max(14.) * limbs;
@@ -409,7 +408,7 @@ impl Contacts {
             if depth > max_d {
                 // An anchor may have pulled a resting contact back into the
                 // floor. Cancel its inward speed at the corrected surface.
-                let arm = end - b.pose.p - print.n * print.radius;
+                let arm = end - b.com() - print.n * print.radius;
                 let closing = -(b.velocity + b.spin.cross(arm)).dot(print.n);
                 let j = impulse(b, arm, print.n, closing, f64::INFINITY);
                 let v = b.velocity + b.spin.cross(arm);
