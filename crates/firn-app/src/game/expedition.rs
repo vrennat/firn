@@ -1023,7 +1023,12 @@ mod tests {
         };
         let ahead = gate.z - pos.z;
         if ahead <= 16. {
-            (gate.x, gate.z.max(pos.z + 18.))
+            // Look through the gate as it comes within a turn. Switching
+            // straight from its centre to the route beyond used to move
+            // the aim dozens of metres sideways in a single frame.
+            let t = (ahead / 16.).clamp(0., 1.);
+            let w = t * t * (3. - 2. * t);
+            (rx + (gate.x - rx) * w, rz + (gate.z - rz) * w)
         } else if ahead <= 135. {
             let g_idx = path
                 .partition_point(|&(_, z)| z < gate.z)
@@ -1031,9 +1036,34 @@ mod tests {
             let gate_offset = gate.x - path[g_idx].0;
             let t = ((135. - ahead) / 119.).clamp(0., 1.);
             let smooth = t * t * (3. - 2. * t);
-            (rx + gate_offset * smooth, rz.min(gate.z))
+            // Take both coordinates from the same point on a bend.
+            let (x, z) = path[idx.min(g_idx)];
+            (x + gate_offset * smooth, z)
         } else {
             (rx, rz)
+        }
+    }
+
+    #[test]
+    fn pilot_looks_through_an_offset_gate_on_a_traverse() {
+        // Metre samples, with a gate 14 m either side of the line.
+        let path: Vec<_> = (0..=250)
+            .map(|i| (0.6 * i as f64, 0.8 * i as f64))
+            .collect();
+        for offset in [-14., 14.] {
+            let gate = DVec3::new(120. + offset, 0., 160.);
+            let aim = |z: f64| {
+                let (x, z) = aim_for_gate(&path, DVec3::Z * z, (z < gate.z).then_some(gate));
+                DVec2::new(x, z)
+            };
+            assert_eq!(aim(144.), DVec2::new(gate.x, gate.z));
+            let mut prev = aim(20.);
+            // Sample a quarter metre at a time across both handoffs.
+            for step in 1..=564 {
+                let next = aim(20. + step as f64 * 0.25);
+                assert!(next.distance(prev) < 2., "{prev} to {next}");
+                prev = next;
+            }
         }
     }
 
