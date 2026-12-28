@@ -26,6 +26,50 @@ fn ski(game: &mut GameSession, frames: usize) {
 }
 
 #[test]
+fn screenshots_identify_the_build_without_covering_other_readouts() {
+    let mut game = session();
+    let ctx = egui::Context::default();
+    game.settings.ui_size = UiSize::Large;
+    game.settings.hud = HudMode::Off;
+    let check = |game: &mut GameSession| {
+        for size in [vec2(960., 540.), vec2(1440., 900.)] {
+            let texts = painted(&ctx, game, size, vec![]).0;
+            let label = crate::version::SCREEN_LABEL.as_str();
+            let stamps: Vec<_> = texts.iter().filter(|(t, _)| t == label).collect();
+            assert_eq!(stamps.len(), 1, "{:?}", game.screen);
+            let stamp = stamps[0].1;
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(stamp));
+            assert!(stamp.right() > size.x * 0.95 && stamp.top() < size.y * 0.03);
+            for (text, r) in texts {
+                if text != label {
+                    assert!(!stamp.expand(2.).intersects(r), "{:?} {text}", game.screen);
+                }
+            }
+        }
+    };
+    check(&mut game);
+    game.begin_drop_in();
+    ski(&mut game, 80);
+    check(&mut game);
+    game.settings.show_fps = true;
+    game.company = Some(crate::net::Company {
+        line: "Together".into(),
+        at: None,
+    });
+    check(&mut game);
+    game.apply_command(UiCommand::EnterMountainMap);
+    assert_eq!(game.screen, Screen::MountainMap);
+    check(&mut game);
+    game.apply_command(UiCommand::Back);
+    game.focus_lost();
+    assert_eq!(game.screen, Screen::Pause);
+    check(&mut game);
+    game.apply_command(UiCommand::EnterReplay);
+    assert_eq!(game.screen, Screen::Replay);
+    check(&mut game);
+}
+
+#[test]
 fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     let mut game = session();
     let ctx = egui::Context::default();

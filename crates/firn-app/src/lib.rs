@@ -20,6 +20,7 @@ mod render;
 mod ride;
 mod shell;
 mod ui;
+mod version;
 
 /// Where to start instead of the shared mountain.
 #[derive(Clone, Debug, Default, PartialEq)]

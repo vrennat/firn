@@ -76,14 +76,37 @@ pub fn draw_screen(
     if !matches!(session.screen, Screen::Loading { .. }) {
         paint_toast(ctx, theme, session, scale);
     }
-    company::paint(ctx, theme, session, scale);
+    let mut top = paint_version(ctx, theme, scale);
     if session.settings.show_fps {
-        paint_fps(ctx, theme, session, scale);
+        top = paint_fps(ctx, theme, session, scale, top);
     }
+    company::paint(ctx, theme, session, scale, top);
     match session.confirm {
         Some(confirm) => confirm::draw_confirm(ctx, theme, session, confirm, device, scale),
         None => below,
     }
+}
+
+/// Also present on the frame saved with feedback, even with the skiing HUD off.
+/// Return the first free row for the other top-right indicators.
+fn paint_version(ctx: &egui::Context, theme: &UiTheme, scale: f32) -> f32 {
+    let p = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("version"),
+    ));
+    let screen = ctx.content_rect();
+    // Stay above the map's north arrow even with large menus in a small window.
+    let s = map::sheet_scale(screen, scale);
+    let line = p.layout_no_wrap(
+        crate::version::SCREEN_LABEL.as_str().to_owned(),
+        FontId::monospace(12. * s),
+        theme.text_primary(),
+    );
+    let text = Align2::RIGHT_TOP.anchor_size(screen.right_top() + vec2(-24., 8.) * s, line.size());
+    let plate = text.expand2(vec2(7., 2.) * s);
+    p.rect_filled(plate, 4. * s, theme.bar_bg().gamma_multiply(0.9));
+    p.galley(text.min, line, theme.text_primary());
+    plate.bottom() + 5. * s
 }
 
 /// Brief notice at the top of whichever screen is showing.
@@ -129,7 +152,13 @@ fn limits(session: &GameSession) -> Option<String> {
     Some(text)
 }
 /// Frames a second and, small, what is aimed for and what is in the way of it.
-fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
+fn paint_fps(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    session: &GameSession,
+    scale: f32,
+    top: f32,
+) -> f32 {
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("fps"),
@@ -147,13 +176,16 @@ fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale:
     let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
         vec2(all.x.max(l.size().x), all.y + l.size().y)
     });
-    let at = if session.screen == Screen::Skiing
+    let left = session.screen == Screen::Skiing
         && session.expedition.is_none()
-        && session.camera.mode != CamMode::Scout
-    {
+        && session.camera.mode != CamMode::Scout;
+    let at = if left {
         screen.min + vec2(24., 22.) * scale
+    } else if session.screen == Screen::MountainMap {
+        // Keep the compass and scale in the right key readable.
+        pos2(screen.center().x - size.x * 0.5, screen.top() + 14. * scale)
     } else {
-        screen.right_top() + vec2(-24., 22.) * scale - vec2(size.x, 0.)
+        pos2(screen.right() - 24. * scale - size.x, top + 7. * scale)
     };
     painter.rect_filled(
         Rect::from_min_size(at, size).expand(7. * scale),
@@ -166,6 +198,7 @@ fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale:
         painter.galley(pos2(at.x, y), line, Color32::WHITE);
         y += height;
     }
+    if left { top } else { y + 12. * scale }
 }
 
 /// Dims the scene and paints the large centred panel shared by Settings and

@@ -201,23 +201,6 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-// All three packages take their release number from this key.
-fn app_version() -> &'static str {
-    let plist = include_str!("../../../../packaging/macos/Info.plist");
-    plist
-        .split_once("<key>CFBundleShortVersionString</key>")
-        .and_then(|(_, rest)| rest.trim_start().strip_prefix("<string>"))
-        .and_then(|v| v.split_once("</string>"))
-        .map_or("unknown", |(v, _)| v)
-}
-
-#[test]
-fn packaged_version_has_three_numbers() {
-    let parts: Vec<_> = app_version().split('.').collect();
-    assert_eq!(parts.len(), 3);
-    assert!(parts.iter().all(|s| s.parse::<u32>().is_ok()));
-}
-
 fn write_session(
     root: PathBuf,
     unix: u64,
@@ -240,7 +223,7 @@ fn write_session(
         .flatten();
     let mut out = format!(
         "0 session unix_ms={unix} version={} {header}\n",
-        app_version()
+        crate::version::release()
     );
     let marker = directory(&dir) && !running.is_symlink();
     if marker && running.exists() {

@@ -8,7 +8,13 @@ const FAR: f64 = 40.;
 /// Above the middle of the body, m.
 const ABOVE: f64 = 1.4;
 
-pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
+pub(super) fn paint(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    session: &GameSession,
+    scale: f32,
+    top: f32,
+) {
     // The sheet marks the actual position instead of projecting through the ski camera.
     if matches!(session.screen, Screen::MountainMap | Screen::Together) {
         return;
@@ -37,7 +43,7 @@ pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession,
         painter.galley(rect.min, galley, Color32::WHITE);
         rect
     };
-    let corner = pos2(screen.right() - 28. * scale, screen.top() + 30. * scale);
+    let corner = pos2(screen.right() - 26. * scale, top + 14. * scale);
     let line = company.line.clone();
     let line = text(corner, Align2::RIGHT_CENTER, line);
     let dot = pos2(line.left() - 17. * scale, corner.y);

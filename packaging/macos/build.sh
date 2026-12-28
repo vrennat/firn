@@ -9,6 +9,8 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 target=${CARGO_TARGET_DIR:-target}
+FIRN_COMMIT=$(git rev-parse --short HEAD)
+export FIRN_COMMIT
 cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
 binary="$target/release/firn-app"
 arch=$(lipo -archs "$binary")
@@ -23,7 +25,7 @@ cp packaging/macos/Firn.icns "$bundle/Contents/Resources/"
 cp packaging/macos/Info.plist "$bundle/Contents/"
 # Which build it is: the day and the commit.
 plutil -replace CFBundleVersion -string "$(date +%Y.%m.%d)" "$bundle/Contents/Info.plist"
-plutil -replace FirnCommit -string "$(git rev-parse --short HEAD)" "$bundle/Contents/Info.plist"
+plutil -replace FirnCommit -string "$FIRN_COMMIT" "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$bundle"
 codesign --verify --deep --strict "$bundle"

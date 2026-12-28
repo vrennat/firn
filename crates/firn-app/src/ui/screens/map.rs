@@ -128,6 +128,12 @@ pub(super) fn bearing(ctx: &egui::Context, theme: &UiTheme, g: &GameSession, s: 
     ));
 }
 
+pub(super) fn sheet_scale(screen: Rect, scale: f32) -> f32 {
+    scale
+        .min(screen.width() / 1130.)
+        .min(screen.height() / 620.)
+}
+
 pub(super) fn draw(
     ctx: &egui::Context,
     theme: &UiTheme,
@@ -136,9 +142,7 @@ pub(super) fn draw(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
-    let s = scale
-        .min(screen.width() / 1130.)
-        .min(screen.height() / 620.);
+    let s = sheet_scale(screen, scale);
     let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("ski_map"));
     let p = ctx.layer_painter(layer);
     p.rect_filled(screen, 0., theme.bar_bg().to_opaque());
