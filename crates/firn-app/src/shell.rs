@@ -950,6 +950,13 @@ impl App {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn accepts_paste(session: &GameSession) -> bool {
+    // The address keypad draws its own field. It accepts a paste shortcut
+    // without taking navigation keys away from the game.
+    session.note_open || (session.screen == Screen::Together && session.lobby.entering)
+}
+
 impl ApplicationHandler for App {
     // macOS Quit can end the loop without sending CloseRequested.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1079,10 +1086,10 @@ impl ApplicationHandler for App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        let modal_open = g.session.note_open;
+        let paste_target = accepts_paste(&g.session);
         #[cfg(target_arch = "wasm32")]
-        let modal_open = false;
-        let consumed = g.ui.on_window_event(&g.window, &event, modal_open);
+        let paste_target = false;
+        let consumed = g.ui.on_window_event(&g.window, &event, paste_target);
         #[cfg(not(target_arch = "wasm32"))]
         g.logbook.window_event(&event);
 
@@ -2264,6 +2271,22 @@ fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn address_keypad_accepts_native_paste_only_while_open() {
+        use crate::game::{UiCommand, lobby::Action};
+        let mut session = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        assert!(!accepts_paste(&session));
+        session.apply_command(UiCommand::OpenTogether);
+        assert!(!accepts_paste(&session));
+        session.apply_command(UiCommand::Together(Action::Address));
+        assert!(accepts_paste(&session));
+        session.apply_command(UiCommand::Back);
+        assert!(!accepts_paste(&session));
+        session.note_open = true;
+        assert!(accepts_paste(&session));
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
