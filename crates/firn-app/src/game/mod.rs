@@ -1,10 +1,11 @@
-//! Top-level game flow, state machine, attract pilot, replay/look-back wiring,
+//! Top-level game flow, state machine, attract pilot, map and replay,
 //! and pause-exact session controller (SPEC section 14).
 
 mod commands;
 mod company;
 pub mod expedition;
 pub mod loader;
+pub(crate) mod map;
 mod menus;
 pub use menus::{Confirm, Guide, MenuItem, Tone};
 pub(crate) use menus::{OverviewOrigin, weather_sliders};
@@ -81,7 +82,7 @@ pub enum Screen {
     Expedition,
     Overview,
     Skiing,
-    LookBack,
+    MountainMap,
     Replay,
     Pause,
     Settings {
@@ -278,7 +279,10 @@ pub enum UiCommand {
     Resume,
     GetUp,
     RestartRun,
-    EnterLookBack,
+    EnterMountainMap,
+    MapRun(usize),
+    MapCentre,
+    MapMark,
     EnterReplay,
     ClearTracks,
     ClearPin,
@@ -314,6 +318,7 @@ pub struct GameSession {
     pub replay_player: Option<ReplayPlayer>,
     pub last_replay_frame: Option<ReplayFrame>,
     pub trail: Trail,
+    pub(crate) map: map::MountainMap,
     pub overlay: LineOverlay,
     pub last_snapshot: Snapshot,
     pub last_view: View,
@@ -442,6 +447,7 @@ impl GameSession {
             replay_player: None,
             last_replay_frame: None,
             trail: Trail::default(),
+            map: Default::default(),
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
@@ -634,7 +640,7 @@ impl GameSession {
         self.pending_marks.clear();
     }
 
-    /// True only during active live skiing (not pause, menus, replay, look-back, or scout).
+    /// True only during active live skiing (not pause, menus, replay, map, or scout).
     pub fn wants_active_haptics(&self) -> bool {
         self.screen == Screen::Skiing && self.camera.mode != CamMode::Scout
     }
@@ -862,9 +868,7 @@ impl GameSession {
             Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
-            Screen::LookBack => {
-                self.step_look_back(dt_clamped, input, look, actions, camera_confirm)
-            }
+            Screen::MountainMap => self.step_map(dt_clamped, input, actions, camera_confirm),
             Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause => self.step_pause(actions),
             Screen::Settings { return_to } => {

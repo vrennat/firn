@@ -18,6 +18,10 @@ pub(super) fn draw_skiing(
     let aspect = screen.width() / screen.height().max(1.0);
     let mut cmd = UiCommand::None;
 
+    if session.settings.hud == HudMode::Minimal {
+        map::bearing(ctx, theme, session, scale);
+    }
+
     // 1. 3D Pin beacon marker in the world.
     if let Some(pin) = session.ride.pin() {
         let pin_y = session.ride.hill.height(pin.x, pin.z);
@@ -458,7 +462,11 @@ pub(super) fn draw_skiing(
                 (PromptGlyph::Flip, "Flip"),
             ]
         } else if snap.velocity.length() < 2.5 {
-            vec![(PromptGlyph::Turn, "Turn"), (PromptGlyph::Go, "Go")]
+            vec![
+                (PromptGlyph::Turn, "Turn"),
+                (PromptGlyph::Go, "Go"),
+                (PromptGlyph::MountainMap, "Map"),
+            ]
         } else {
             vec![
                 (PromptGlyph::Turn, "Turn"),

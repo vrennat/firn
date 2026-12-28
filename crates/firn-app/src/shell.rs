@@ -566,7 +566,10 @@ impl Game {
         let target = surface_target;
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
-        if matches!(self.session.screen, Screen::Loading { .. } | Screen::Places) {
+        if matches!(
+            self.session.screen,
+            Screen::Loading { .. } | Screen::Places | Screen::MountainMap
+        ) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.session.preparing {
                 let (goal, size) = (self.goal(), [self.cfg.width, self.cfg.height]);
@@ -754,7 +757,7 @@ impl Game {
                 Screen::Places => "Places",
                 Screen::Overview => "Overview",
                 Screen::Skiing => "Skiing",
-                Screen::LookBack => "LookBack",
+                Screen::MountainMap => "MountainMap",
                 Screen::Replay => "Replay",
                 Screen::Pause => "Pause",
                 Screen::Settings { .. } => "Settings",
@@ -1215,7 +1218,7 @@ pub fn run(smoke: Option<f64>, choice: crate::Choice) -> Result<(), String> {
 /// Headless scripted scenario runner (`cargo xtask scenario shell`, SPEC Stage 11).
 ///
 /// Drives real input through: title -> overview -> conditions -> drop -> ski ->
-/// crash -> restart -> pin -> return -> replay -> look back -> pause -> settings -> quit,
+/// crash -> restart -> pin -> return -> replay -> map -> pause -> settings -> quit,
 /// saving a rendered PNG (3D scene + console UI) at each step to `out_dir`.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
@@ -1228,6 +1231,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     let mut out = std::path::PathBuf::from("evidence/11");
     let mut overview_only = false;
+    let mut map_place = None;
     let mut menus = false;
     let mut large = false;
     let mut feedback_large = false;
@@ -1243,6 +1247,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             "--large" => {
                 large = true;
                 i += 1;
+            }
+            "--map" if i + 1 < args.len() => {
+                map_place = Some(args[i + 1].as_str());
+                i += 2;
             }
             "--overview" => {
                 overview_only = true;
@@ -1299,7 +1307,15 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     });
     let target = texture.create_view(&Default::default());
 
-    let mut session = GameSession::new_sync(UserSettings::default(), true)?;
+    let mut settings = UserSettings::default();
+    if let Some(id) = map_place {
+        if id != crate::settings::TEST_HILL {
+            crate::find_mountain(id)?;
+        }
+        settings.choose_place(id);
+    }
+    let mut session =
+        GameSession::new_sync(settings, map_place != Some(crate::settings::TEST_HILL))?;
     if large {
         session.settings.ui_size = crate::settings::UiSize::Large;
     }
@@ -1323,7 +1339,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         let view = session.view();
         renderer.wear(&session.settings.look);
         renderer.model = session.model(renderer.skiers.fitting(0));
-        if matches!(session.screen, Screen::Loading { .. } | Screen::Places) {
+        if matches!(
+            session.screen,
+            Screen::Loading { .. } | Screen::Places | Screen::MountainMap
+        ) {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
                 let clear = Color {
@@ -1370,6 +1389,11 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             .emit(&gpu.queue, &**hill, spray, session.last_snapshot.time);
     };
 
+    if map_place.is_some() {
+        return crate::capture::menus::map(&mut session, |name, game, device| {
+            capture(name, game, &mut renderer, &mut ui, device)
+        });
+    }
     if menus {
         return crate::capture::menus::run(&mut session, |name, game, device| {
             capture(name, game, &mut renderer, &mut ui, device)
@@ -1893,16 +1917,15 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     session.apply_command(UiCommand::ExitReplay);
     assert_eq!(session.screen, Screen::Skiing);
 
-    // 11. Look Back, from the pause menu: turn round, frame the face and draw our
-    // speed-colored line on it.
+    // 11. Mountain map, opened from the pause menu.
     let pause = MenuActions {
         pause: true,
         ..Default::default()
     };
     session.step_frame(dt, InputFrame::default(), DVec2::ZERO, pause);
     assert_eq!(session.screen, Screen::Pause);
-    session.apply_command(UiCommand::EnterLookBack);
-    assert_eq!(session.screen, Screen::LookBack);
+    session.apply_command(UiCommand::EnterMountainMap);
+    assert_eq!(session.screen, Screen::MountainMap);
     for _ in 0..10 {
         session.step_frame(
             dt,
@@ -1912,7 +1935,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         );
     }
     capture(
-        "11-lookback",
+        "11-map",
         &mut session,
         &mut renderer,
         &mut ui,

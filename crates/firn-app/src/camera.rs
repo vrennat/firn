@@ -1,4 +1,4 @@
-//! Cameras: the views to ski with, scout free-flight, uphill look-back, 3D
+//! Cameras: the views to ski with, scout free-flight, 3D
 //! mountain overview, attract, and replay conversion (SPEC section 13.1).
 
 mod fall;
@@ -9,7 +9,6 @@ mod response;
 pub mod rig;
 
 use crate::character::springs::DampedSpring1;
-use crate::game::trail::Trail;
 use crate::replay::ReplayFrame;
 use crate::settings::CameraPreset;
 use firn_sim::{
@@ -305,10 +304,6 @@ pub struct Camera {
     overview_eye: DVec3,
     overview_target: DVec3,
     overview_ready: bool,
-    lookback_yaw: f64,
-    lookback_pitch: f64,
-    lookback_zoom: f64,
-    lookback_ready: bool,
 }
 
 impl Default for Camera {
@@ -352,10 +347,6 @@ impl Default for Camera {
             overview_eye: DVec3::ZERO,
             overview_target: DVec3::ZERO,
             overview_ready: false,
-            lookback_yaw: 0.0,
-            lookback_pitch: 0.14,
-            lookback_zoom: 1.0,
-            lookback_ready: false,
         }
     }
 }
@@ -392,13 +383,6 @@ impl Camera {
         self.angles = DVec2::new(flat.x.atan2(flat.z), -0.30);
         self.velocity = DVec2::ZERO;
         self.ready = true;
-    }
-
-    pub fn reset_look_back(&mut self) {
-        self.lookback_yaw = 0.0;
-        self.lookback_pitch = 0.14;
-        self.lookback_zoom = 1.0;
-        self.lookback_ready = false;
     }
 
     /// Has the next overview begin at its drop. The last one was of another mountain, and
@@ -461,55 +445,6 @@ impl Camera {
             direction: (self.overview_target - self.overview_eye).normalize_or(-DVec3::Z),
             roll: 0.0,
             fov: 54.0,
-            ..View::default()
-        }
-    }
-
-    /// Frames the mountain face looking uphill from below the skier so your
-    /// skied line is clearly visible across the slope.
-    pub fn look_back_view(
-        &mut self,
-        trail: &Trail,
-        skier_pos: DVec3,
-        terrain: &dyn Terrain,
-        look: DVec2,
-        zoom_delta: f64,
-        dt: f64,
-    ) -> View {
-        let dt = dt.clamp(0.0, 0.05);
-        self.lookback_yaw = (self.lookback_yaw + look.x * dt * 1.4).clamp(-1.15, 1.15);
-        self.lookback_pitch = (self.lookback_pitch + look.y * dt * 0.9).clamp(-0.20, 0.65);
-        self.lookback_zoom = (self.lookback_zoom - zoom_delta * dt * 0.8).clamp(0.45, 2.2);
-
-        let (target, downhill_dir, span) = if let Some((lo, hi, start, end)) = trail.summary() {
-            let center = (lo + hi) * 0.5;
-            let raw = DVec3::new(end.x - start.x, 0.0, end.z - start.z);
-            let dir = raw.normalize_or(DVec3::Z);
-            let span = (hi - lo).length().clamp(28.0, 420.0);
-            (center + DVec3::Y * 4.0, dir, span)
-        } else {
-            let s = terrain.surface(skier_pos.x, skier_pos.z);
-            let down = DVec3::new(-s.dhdx, 0.0, -s.dhdz).normalize_or(DVec3::Z);
-            (skier_pos - down * 25.0 + DVec3::Y * 8.0, down, 60.0)
-        };
-
-        let right = DVec3::Y.cross(downhill_dir).normalize_or(DVec3::X);
-        let horiz_dir =
-            (downhill_dir * self.lookback_yaw.cos() + right * self.lookback_yaw.sin()).normalize();
-        let dist = (span * 0.95).clamp(32.0, 320.0) * self.lookback_zoom;
-        let elev = self.lookback_pitch;
-        let mut eye = target + horiz_dir * (dist * elev.cos()) + DVec3::Y * (dist * elev.sin());
-        let min_y = terrain.height(eye.x, eye.z) + 4.5;
-        if eye.y < min_y {
-            eye.y = min_y;
-        }
-        self.lookback_ready = true;
-
-        View {
-            eye,
-            direction: (target - eye).normalize_or(-DVec3::Z),
-            roll: 0.0,
-            fov: 52.0,
             ..View::default()
         }
     }

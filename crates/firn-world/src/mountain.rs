@@ -525,6 +525,11 @@ impl Mountain {
             _ => (x, z),
         })
     }
+    /// Branches between named runs, in metres east and south.
+    pub fn connections(&self) -> impl Iterator<Item = &[(f64, f64)]> {
+        self.ways.iter().map(|way| way.path.as_slice())
+    }
+
     pub fn jumps(&self) -> &[Jump] {
         &self.jumps
     }

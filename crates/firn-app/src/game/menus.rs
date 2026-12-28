@@ -270,6 +270,7 @@ impl GameSession {
         if let Some(e) = &self.expedition {
             let mut items = vec![
                 MenuItem::new("Resume", UiCommand::Resume, Normal),
+                MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
                 MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
                     "End expedition",
@@ -300,7 +301,7 @@ impl GameSession {
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
             MenuItem::new("Choose a run", UiCommand::GoOverview, Normal),
             MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
-            MenuItem::new("Look back", UiCommand::EnterLookBack, Normal),
+            MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
             MenuItem::new("Leave run", UiCommand::Ask(Confirm::Leave), Danger),
@@ -516,6 +517,10 @@ impl GameSession {
         // Exact pause: DO NOT step `self.ride` or mutate its remainder!
         if actions.pause || actions.back {
             self.apply_command(UiCommand::Resume);
+            return;
+        }
+        if actions.mountain_map {
+            self.enter_map();
             return;
         }
         if actions.action_y && self.ride.pin().is_some() && self.expedition.is_none() {

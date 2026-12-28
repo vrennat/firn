@@ -1,4 +1,4 @@
-//! Skied line trail recorder and colour overlay for the Look-Back camera (SPEC 14).
+//! Skied line recorder and colour overlay for the mountain map (SPEC 14).
 
 use crate::settings::Units;
 use firn_sim::snapshot::{SimEvent, Snapshot};
@@ -108,51 +108,6 @@ impl Trail {
             slip,
             segment: self.segment,
         });
-    }
-
-    /// Returns `(min_corner, max_corner, first_point, last_point)` for the
-    /// longest recorded segment (so returning to pin doesn't shrink Look-Back
-    /// framing down to a 1 m stub).
-    pub fn summary(&self) -> Option<(DVec3, DVec3, DVec3, DVec3)> {
-        if self.points.is_empty() {
-            return None;
-        }
-        // Pick the segment with the most samples (preferring the latest on tie).
-        let mut best_seg = self.points.last()?.segment;
-        let mut best_count = 0usize;
-        let mut cur_seg = self.points[0].segment;
-        let mut cur_count = 0usize;
-        for pt in &self.points {
-            if pt.segment == cur_seg {
-                cur_count += 1;
-            } else {
-                if cur_count >= best_count {
-                    best_count = cur_count;
-                    best_seg = cur_seg;
-                }
-                cur_seg = pt.segment;
-                cur_count = 1;
-            }
-        }
-        if cur_count >= best_count {
-            best_seg = cur_seg;
-        }
-        let mut lo = DVec3::splat(f64::INFINITY);
-        let mut hi = DVec3::splat(f64::NEG_INFINITY);
-        let mut first = None;
-        let mut last = DVec3::ZERO;
-        for pt in &self.points {
-            if pt.segment != best_seg {
-                continue;
-            }
-            if first.is_none() {
-                first = Some(pt.pos);
-            }
-            last = pt.pos;
-            lo = lo.min(pt.pos);
-            hi = hi.max(pt.pos);
-        }
-        Some((lo, hi, first?, last))
     }
 
     /// Maps a trail point to an RGBA color according to the chosen [`LineOverlay`].

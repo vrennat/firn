@@ -1,0 +1,154 @@
+//! North-up shaded relief. Bake once per visited mountain. Static terrain
+//! stays on the GPU, so zooming never resamples snow or rebuilds the forest.
+use super::*;
+use egui::{ColorImage, TextureHandle, TextureOptions};
+use glam::Vec3;
+
+#[derive(Clone)]
+struct Sheet {
+    id: String,
+    texture: TextureHandle,
+}
+
+pub(super) fn texture(ctx: &egui::Context, game: &GameSession) -> TextureHandle {
+    let key = egui::Id::unique("mountain_sheet");
+    let id = game.ride.place();
+    if let Some(sheet) = ctx.data(|data| data.get_temp::<Sheet>(key))
+        && sheet.id == id
+    {
+        return sheet.texture;
+    }
+    let texture = ctx.load_texture("mountain relief", raster(game), TextureOptions::LINEAR);
+    // Retain just the last sheet, even after touring every resort.
+    let sheet = Sheet {
+        id: id.to_owned(),
+        texture: texture.clone(),
+    };
+    ctx.data_mut(|data| data.insert_temp(key, sheet));
+    texture
+}
+
+/// Bilinear interpolation of the actual 2 m posts. A full physics query for
+/// every texel would also look up surface types, contacts and slope.
+fn sample(world: &firn_world::World, x: f32, z: f32) -> f32 {
+    let n = world.posts();
+    let (u, v) = (x * 0.5, z * 0.5);
+    let (i, j) = ((u as usize).min(n - 2), (v as usize).min(n - 2));
+    let (a, b) = (u - i as f32, v - j as f32);
+    let grid = world.ground();
+    let row = |k| grid[k] * (1. - a) + grid[k + 1] * a;
+    row(j * n + i) * (1. - b) + row((j + 1) * n + i) * b
+}
+
+pub(super) fn interval(game: &GameSession) -> f32 {
+    let (low, high) = game.mapped_place().heights;
+    if high - low > 800. {
+        25.
+    } else if high - low > 300. {
+        10.
+    } else {
+        5.
+    }
+}
+
+fn raster(game: &GameSession) -> ColorImage {
+    let size = game.map.size.as_vec2();
+    let world = game.ride.hill.world();
+    let shapes = game.ride.hill.shapes();
+    let width = if world.is_some() { 1024. } else { 384. };
+    let dims = (size * (width / size.max_element())).round();
+    let [w, h] = [dims.x as usize, dims.y as usize];
+    let step = size.x / dims.x;
+    let mut heights = Vec::with_capacity(w * h);
+    for j in 0..h {
+        for i in 0..w {
+            let (x, z) = ((i as f32 + 0.5) * step, (j as f32 + 0.5) * step);
+            let y = match world {
+                Some(m) => {
+                    let height = sample(m, x, z);
+                    // A curved pipe or bowl lies above the regular elevation grid.
+                    if let Some(shapes) = shapes {
+                        let base = firn_sim::terrain::SurfacePoint {
+                            height: height.into(),
+                            dhdx: 0.,
+                            dhdz: 0.,
+                        };
+                        shapes.over(base, x.into(), z.into()).height as f32
+                    } else {
+                        height
+                    }
+                }
+                None => {
+                    let p = game.map.terrain(DVec2::new(x.into(), z.into()));
+                    game.ride.hill.height(p.x, p.y) as f32
+                }
+            };
+            heights.push(y);
+        }
+    }
+    let spacing = interval(game);
+    let mut pixels = Vec::with_capacity(w * h);
+    // Low northwesterly light. A second, coarser normal makes the large
+    // folds readable even when individual rolls are smaller than a pixel.
+    let mut horizon = vec![f32::NEG_INFINITY; w];
+    for j in 0..h {
+        let mut upwind = f32::NEG_INFINITY;
+        for (i, previous) in horizon.iter_mut().enumerate() {
+            let y = heights[j * w + i];
+            let slope = |radius: usize| {
+                let l = i.saturating_sub(radius);
+                let r = (i + radius).min(w - 1);
+                let t = j.saturating_sub(radius);
+                let b = (j + radius).min(h - 1);
+                let dx = (heights[j * w + r] - heights[j * w + l]) / ((r - l) as f32 * step);
+                let dz = (heights[b * w + i] - heights[t * w + i]) / ((b - t) as f32 * step);
+                Vec3::new(dx, 1., dz)
+            };
+            let fine = slope(1);
+            let n = fine.lerp(slope(8), 0.42).normalize();
+            let light = n.dot(Vec3::new(0.74, 0.59, 0.32));
+            let cast = ((upwind - y) / (step * 5.)).clamp(0., 1.);
+            upwind = std::mem::replace(previous, y.max(upwind) - 0.74 * step);
+            let (trees, rock) = world.map_or((0., 0.), |m| {
+                let l = m.land(
+                    (i as f64 + 0.5) * f64::from(step),
+                    (j as f64 + 0.5) * f64::from(step),
+                );
+                (l.tree_density.min(1.), l.rock)
+            });
+            let lit = (light * 0.85 + 0.36 - cast * 0.17).clamp(0., 1.);
+            let snow = Vec3::new(104., 139., 171.).lerp(Vec3::new(255., 253., 243.), lit);
+            let crag = Vec3::new(56., 77., 104.).lerp(Vec3::new(184., 185., 182.), lit);
+            let glade = Vec3::new(48., 90., 99.).lerp(Vec3::new(154., 188., 167.), lit);
+            let color = snow
+                .lerp(crag, rock * 0.81)
+                .lerp(glade, trees.sqrt() * 0.94);
+            // Contour thickness in pixels, independent of the incline.
+            let level = (y / spacing).round();
+            let distance = (y - level * spacing).abs();
+            let rise = (fine.x.abs() + fine.z.abs()) * step;
+            let major = level as i32 % 4 == 0;
+            let ink = if major { 0.32 } else { 0.15 };
+            let contour = (1. - distance / rise.max(0.01)).clamp(0., 1.)
+                * ink
+                * (rise / 0.10).min(1.)
+                * (spacing / (rise * 3.).max(0.01)).min(1.);
+            let c = color.lerp(Vec3::new(38., 68., 87.), contour);
+            pixels.push(Color32::from_rgb(c.x as u8, c.y as u8, c.z as u8));
+        }
+    }
+    // The same individual trees that are reachable on skis. Small paired
+    // strokes keep the forest edge and isolated trees visible at high zoom.
+    if let Some(m) = world {
+        for tree in m.trees().iter().filter(|t| t.is_whole()) {
+            let x = (tree.position.x / f64::from(step)) as usize;
+            let z = (tree.position.z / f64::from(step)) as usize;
+            if x + 1 < w && z + 1 < h {
+                let k = z * w + x;
+                pixels[k] = pixels[k].gamma_multiply(0.94).to_opaque();
+                pixels[k + 1 + w] = Color32::from_rgb(72, 115, 117);
+            }
+        }
+    }
+    ColorImage::new([w, h], pixels)
+}

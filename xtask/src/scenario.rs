@@ -12,7 +12,7 @@ const EXPECTED_SHELL_CAPTURES: &[&str] = &[
     "09a-hold-ring.png",
     "09-return.png",
     "10-replay.png",
-    "11-lookback.png",
+    "11-map.png",
     "12-pause.png",
     "13-settings-gameplay.png",
     "13-settings-controls.png",

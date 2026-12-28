@@ -197,12 +197,14 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Skiing);
                 }
-                from @ (Screen::LookBack | Screen::Replay) => {
+                from @ (Screen::MountainMap | Screen::Replay) => {
                     self.play_ui(UiSound::Back);
-                    self.last_view = self.live_view;
-                    self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
+                    if from == Screen::Replay {
+                        self.last_view = self.live_view;
+                        self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
+                    }
                     // Replays opened on snow (including a fall) return to live play.
-                    self.set_screen(if from == Screen::LookBack || self.playback_from_pause {
+                    self.set_screen(if self.playback_from_pause {
                         Screen::Pause
                     } else {
                         Screen::Skiing
@@ -321,7 +323,10 @@ impl GameSession {
                 self.camera_cut_needed = true;
                 self.set_screen(Screen::Skiing);
             }
-            UiCommand::EnterLookBack => self.enter_look_back(),
+            UiCommand::EnterMountainMap => self.enter_map(),
+            UiCommand::MapRun(index) => self.select_map_run(index),
+            UiCommand::MapCentre => self.centre_map(),
+            UiCommand::MapMark => self.mark_map(),
             UiCommand::EnterReplay => self.enter_replay(),
             UiCommand::ClearTracks => {
                 self.play_ui(UiSound::Select);

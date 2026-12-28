@@ -247,7 +247,7 @@ impl Net {
             || matches!(
                 game.screen,
                 Screen::Pause
-                    | Screen::LookBack
+                    | Screen::MountainMap
                     | Screen::Settings {
                         return_to: ReturnTo::Pause
                     }

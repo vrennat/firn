@@ -1,4 +1,4 @@
-//! Live skiing, look-back and cinematic playback.
+//! Live skiing, the mountain map and cinematic playback.
 
 use super::*;
 use crate::settings::TRICKS_LEARNT;
@@ -11,8 +11,8 @@ const TRICK_SECS: f32 = 1.8;
 
 impl GameSession {
     fn remember_live_view(&mut self) {
-        // Switching from Look back to Replay is part of the same visit.
-        if !matches!(self.screen, Screen::Replay | Screen::LookBack) {
+        // Switching from the map to a replay is part of the same visit.
+        if !matches!(self.screen, Screen::Replay | Screen::MountainMap) {
             self.live_view = self.last_view;
             self.playback_from_pause = self.screen == Screen::Pause;
         }
@@ -46,12 +46,14 @@ impl GameSession {
         self.set_screen(Screen::Replay);
     }
 
-    /// Enters Look-Back mode framing the uphill face and skied trail.
-    pub fn enter_look_back(&mut self) {
+    pub(super) fn enter_map(&mut self) {
+        if !matches!(self.screen, Screen::Skiing | Screen::Pause) || self.scout_from_overview {
+            return;
+        }
         self.remember_live_view();
-        self.camera.reset_look_back();
+        self.open_map();
         self.play_ui(UiSound::Select);
-        self.set_screen(Screen::LookBack);
+        self.set_screen(Screen::MountainMap);
     }
 
     pub(super) fn step_skiing(
@@ -84,6 +86,11 @@ impl GameSession {
 
         if actions.pause {
             self.pause();
+            return;
+        }
+        if actions.mountain_map {
+            self.enter_map();
+            self.map.release_first(input);
             return;
         }
         let ending = self
@@ -263,41 +270,6 @@ impl GameSession {
                     || (w.mountain().courses.is_empty()
                         && w.park().is_some_and(|p| p.on_runout(at.x, at.z)))
             })
-    }
-
-    pub(super) fn step_look_back(
-        &mut self,
-        dt_clamped: f64,
-        input: InputFrame,
-        look: DVec2,
-        actions: MenuActions,
-        camera_confirm: bool,
-    ) {
-        if actions.back {
-            self.apply_command(UiCommand::Back);
-            return;
-        }
-        if actions.camera_cycle {
-            self.apply_command(UiCommand::Ask(Confirm::ClearTracks));
-            return;
-        }
-        if actions.action_y || camera_confirm {
-            self.apply_command(UiCommand::CycleOverlay);
-        }
-        if actions.action_x {
-            self.enter_replay();
-            return;
-        }
-        let orbit = DVec2::new(look.x + input.steer() * 0.9, look.y + input.stance() * 0.7);
-        let zoom = input.go() - input.slow();
-        self.last_view = self.camera.look_back_view(
-            &self.trail,
-            self.last_snapshot.com,
-            &*self.ride.hill,
-            orbit,
-            zoom,
-            dt_clamped,
-        );
     }
 
     pub(super) fn step_replay(

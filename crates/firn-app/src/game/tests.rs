@@ -109,10 +109,10 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
     );
     assert!(session.ride.pin().is_some());
 
-    // Look-Back & Replay transitions
+    // Mountain map & Replay transitions
     let live_eye = session.last_view.eye;
-    session.apply_command(UiCommand::EnterLookBack);
-    assert_eq!(session.screen, Screen::LookBack);
+    session.apply_command(UiCommand::EnterMountainMap);
+    assert_eq!(session.screen, Screen::MountainMap);
     assert!(!session.wants_active_haptics());
     let before_overlay = session.overlay;
     session.apply_command(UiCommand::CycleOverlay);
@@ -144,7 +144,112 @@ fn state_transitions_cover_full_flow_and_pause_is_exact() {
 }
 
 #[test]
-fn look_back_and_pause_do_not_repeat_pole_push() {
+fn map_opened_mid_carve_waits_for_the_stick_and_trigger_to_be_released() {
+    let mut g = on_the_test_hill();
+    g.begin_drop_in();
+    let held = InputFrame::from_axes(0.88, 0., 1., 0., Default::default());
+    g.step_frame(
+        0.016,
+        held,
+        DVec2::ZERO,
+        MenuActions {
+            mountain_map: true,
+            ..Default::default()
+        },
+    );
+    let start = g.map.cursor;
+    for _ in 0..16 {
+        g.step_frame(0.016, held, DVec2::ZERO, Default::default());
+    }
+    assert_eq!(g.map.cursor, start);
+    assert_eq!(g.map.zoom, 1.);
+    press(&mut g, |_| {});
+    g.step_frame(0.016, held, DVec2::ZERO, Default::default());
+    assert!(g.map.cursor.x > start.x);
+    assert!(g.map.zoom > 1.);
+}
+
+#[test]
+fn mountain_map_is_a_pause_and_waypoints_never_move_the_restart_pin() {
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    let dt = 1. / 60.;
+    let input = InputFrame::from_axes(0., 0., 0., 0., Buttons::SET_PIN);
+    game.step_frame(dt, input, DVec2::ZERO, Default::default());
+    let pin = game.ride.pin().unwrap();
+    let drop = game.settings.drop_index;
+    let saved = game.ride.snapshot().clone();
+    let eye = game.last_view.eye;
+    let track = game.trail.points().len();
+    press(&mut game, |a| a.mountain_map = true);
+    assert_eq!(game.screen, Screen::MountainMap);
+    assert!(!game.wants_active_haptics() && game.wants_paused_audio());
+    let cursor = game.map.cursor;
+    let p = game.map.terrain(cursor);
+    assert!((p.x - game.last_snapshot.com.x).abs() < 1e-6);
+    game.apply_command(UiCommand::MapRun(2));
+    assert_eq!(game.map.selected, 2);
+    press(&mut game, |a| a.map_run = 1);
+    assert_eq!(game.map.selected, 3);
+    game.apply_command(UiCommand::MapCentre);
+    assert_eq!(game.map.cursor, cursor);
+    assert!(game.map.zoom > 1.);
+    let move_cursor = InputFrame::from_axes(0.7, -0.8, 0.6, 0., Default::default());
+    for _ in 0..300 {
+        game.step_frame(dt, move_cursor, DVec2::ZERO, Default::default());
+    }
+    let mark = game.map.cursor;
+    assert_ne!(mark, cursor);
+    assert!(mark.cmple(game.map.size).all());
+    assert!(game.map.zoom <= 24.);
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!(game.map.waypoint, Some(mark));
+    press(&mut game, |a| a.mountain_map = true);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.last_view.eye, eye);
+    assert_eq!(game.ride.snapshot().tick, saved.tick);
+    assert_eq!(game.ride.snapshot().pelvis, saved.pelvis);
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.settings.drop_index, drop);
+    assert_eq!(game.trail.points().len(), track);
+    press(&mut game, |a| a.mountain_map = true);
+    assert!(game.map.on_mark());
+    press(&mut game, |a| a.confirm = true);
+    assert_eq!(game.map.waypoint, None);
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.screen, Screen::Skiing);
+    game.step_frame(dt, Default::default(), DVec2::ZERO, Default::default());
+    // Two frames of unpaused play at 60 Hz, including the partial tick.
+    assert_eq!(game.ride.snapshot().tick, 33);
+}
+
+#[test]
+fn map_mark_is_local_to_a_run_and_clear_tracks_requires_confirmation() {
+    let mut game = paused_run();
+    press(&mut game, |a| a.mountain_map = true);
+    assert_eq!(game.screen, Screen::MountainMap);
+    game.apply_command(UiCommand::MapMark);
+    let mark = game.map.waypoint.unwrap();
+    let before = game.trail.points().len();
+    assert!(before > 0);
+    press(&mut game, |a| a.camera_cycle = true);
+    assert_eq!(game.confirm, Some(Confirm::ClearTracks));
+    press(&mut game, |a| a.mountain_map = true);
+    assert_eq!(game.confirm, Some(Confirm::ClearTracks));
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.trail.points().len(), before);
+    press(&mut game, |a| a.camera_cycle = true);
+    game.apply_command(UiCommand::ChooseConfirm(1));
+    assert!(game.trail.points().is_empty());
+    assert_eq!(game.map.waypoint, Some(mark));
+    press(&mut game, |a| a.mountain_map = true);
+    assert_eq!(game.screen, Screen::Pause);
+    game.apply_command(UiCommand::DropTestHill);
+    assert_eq!(game.map.waypoint, None);
+}
+
+#[test]
+fn map_and_pause_do_not_repeat_pole_push() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
     game.step_frame(
@@ -167,9 +272,9 @@ fn look_back_and_pause_do_not_repeat_pole_push() {
         game.step_frame(0.01, Default::default(), DVec2::ZERO, action);
         assert!(game.last_snapshot.events.is_empty());
     }
-    game.apply_command(UiCommand::EnterLookBack);
+    game.apply_command(UiCommand::EnterMountainMap);
     for (action, then) in [
-        (MenuActions::default(), Screen::LookBack),
+        (MenuActions::default(), Screen::MountainMap),
         (
             MenuActions {
                 back: true,
@@ -325,12 +430,12 @@ fn cancelling_a_preview_keeps_the_paused_run_and_its_recording() {
 #[test]
 fn confirming_cancel_does_not_change_the_overlay_behind_a_dialog() {
     let mut game = paused_run();
-    game.apply_command(UiCommand::EnterLookBack);
+    game.apply_command(UiCommand::EnterMountainMap);
     let overlay = game.overlay;
     game.apply_command(UiCommand::Ask(Confirm::ClearTracks));
     press(&mut game, |a| a.confirm = true);
     assert_eq!(game.confirm, None);
-    assert_eq!(game.screen, Screen::LookBack);
+    assert_eq!(game.screen, Screen::MountainMap);
     assert_eq!(game.overlay, overlay);
 }
 

@@ -29,11 +29,11 @@ The timed window opens with the tuning panel visible. Drop numbers follow the fi
 | Space / Shift | RT / LT | Right / left trigger |
 | Enter / X / Y | A / X / Y | Pole push / hold to restart / set pin |
 | Arrows | Right stick | Look |
-| C | | Chase, close, first person, scout, look back |
-| P | | Pause or resume rider and audio |
+| C | RB | Change camera |
+| M | Touchpad click or D-pad left | Mountain map |
+| Esc | Start | Pause or resume rider and audio |
 | Minus / Equals | | Lower or raise master volume |
 | F1 | | Native tuning panel |
-| Escape | | Quit |
 
 Scout uses WASD to fly and Space / Shift for altitude. Sound starts on first input. DemoSim follows prescribed turns along +Z and ignores rider controls. It can cross obstacles and steep terrain. Camera, sound and tuning controls work independently.
 

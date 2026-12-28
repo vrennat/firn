@@ -75,6 +75,10 @@ pub struct MenuActions {
     pub slow_mo: bool,
     pub free_orbit: bool,
     pub feedback: bool,
+    /// Touchpad click, D-pad left, or M. Never a finger resting on the pad.
+    pub mountain_map: bool,
+    /// Discrete route selection independent of stick movement on the map.
+    pub map_run: i8,
     pub tuning_toggle: bool,
     pub ab_swap: bool,
 }
@@ -109,6 +113,16 @@ impl NavRepeat {
     }
 }
 
+/// The five Sony models whose Windows entries in gilrs' controller database
+/// specify touchpad:b13. WGI encodes raw buttons as their zero-based index.
+/// Standard Xbox mappings and Sony's Access controller have other layouts.
+#[cfg(any(target_os = "windows", all(test, not(target_arch = "wasm32"))))]
+fn windows_touchpad(vendor: Option<u16>, product: Option<u16>, code: u32) -> bool {
+    vendor == Some(0x054c)
+        && matches!(product, Some(0x05c4 | 0x09cc | 0x0ba0 | 0x0ce6 | 0x0df2))
+        && code == 13
+}
+
 /// Snapshot of gamepad channels after polling `gilrs` or Web Gamepad API.
 #[derive(Clone, Copy, Debug, Default)]
 struct PadSnapshot {
@@ -130,10 +144,11 @@ struct PadSnapshot {
     dpad_down: bool,
     dpad_left: bool,
     dpad_right: bool,
+    touchpad: bool,
 }
 
 impl PadSnapshot {
-    fn buttons(self) -> [bool; 12] {
+    fn buttons(self) -> [bool; 13] {
         [
             self.south,
             self.east,
@@ -147,6 +162,7 @@ impl PadSnapshot {
             self.dpad_down,
             self.dpad_left,
             self.dpad_right,
+            self.touchpad,
         ]
     }
 
@@ -446,9 +462,9 @@ impl Controls {
         let mut taps = Vec::new();
         while let Some(ev) = pad.next_event() {
             match ev.event {
-                EventType::ButtonPressed(button, _) => taps.push((ev.id, button)),
+                EventType::ButtonPressed(button, code) => taps.push((ev.id, button, code)),
                 EventType::Disconnected => {
-                    taps.retain(|(id, _)| *id != ev.id);
+                    taps.retain(|(id, _, _)| *id != ev.id);
                     self.pads.retain(|(id, _)| *id != usize::from(ev.id));
                 }
                 _ => {}
@@ -458,7 +474,13 @@ impl Controls {
         for (id, p) in pad.gamepads() {
             let a = |axis| f64::from(p.value(axis));
             let bv = |btn| p.button_data(btn).map_or(0., |d| f64::from(d.value()));
-            let bp = |btn| p.is_pressed(btn) || bv(btn) > 0.5 || taps.contains(&(id, btn));
+            let bp = |btn| {
+                p.is_pressed(btn)
+                    || bv(btn) > 0.5
+                    || taps
+                        .iter()
+                        .any(|&(key, button, _)| key == id && button == btn)
+            };
 
             let snap = PadSnapshot {
                 lx: a(LeftStickX),
@@ -479,6 +501,22 @@ impl Controls {
                 dpad_down: bp(DPadDown),
                 dpad_left: bp(DPadLeft),
                 dpad_right: bp(DPadRight),
+                // gilrs 0.11 exposes the WGI button code even though it has no
+                // named Touchpad button. Keep the code separate from Create.
+                #[cfg(target_os = "windows")]
+                touchpad: {
+                    let is_click = |code: gilrs::ev::Code| {
+                        windows_touchpad(p.vendor_id(), p.product_id(), code.into_u32())
+                    };
+                    p.state()
+                        .buttons()
+                        .any(|(code, data)| data.is_pressed() && is_click(code))
+                        || taps
+                            .iter()
+                            .any(|&(key, _, code)| key == id && is_click(code))
+                },
+                #[cfg(not(target_os = "windows"))]
+                touchpad: false,
             };
             snapshots.push((usize::from(id), snap));
         }
@@ -527,6 +565,10 @@ impl Controls {
                         dpad_down: bp(13),
                         dpad_left: bp(14),
                         dpad_right: bp(15),
+                        // Chromium exposes the Sony click after the 17 standard buttons.
+                        touchpad: bp(17)
+                            && crate::ui::prompts::PadStyle::from_controller_name(&p.id())
+                                == crate::ui::prompts::PadStyle::PlayStation,
                     };
                     snapshots.push((id, snap));
                 }
@@ -748,6 +790,14 @@ impl Controls {
             slow_mo: key_edge(KeyT) || pad_edge(pad.west, self.prev_pad.west),
             free_orbit: key_edge(KeyO) || pad_edge(pad.north, self.prev_pad.north),
             feedback: key_edge(KeyF) || pad_edge(pad.select, self.prev_pad.select),
+            mountain_map: key_edge(KeyM)
+                || pad_edge(pad.touchpad, self.prev_pad.touchpad)
+                || pad_edge(pad.dpad_left, self.prev_pad.dpad_left),
+            map_run: i8::from(
+                key_edge(ArrowDown) || pad_edge(pad.dpad_down, self.prev_pad.dpad_down),
+            ) - i8::from(
+                key_edge(ArrowUp) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
+            ),
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
         };
@@ -800,6 +850,69 @@ mod tests {
             mac: None,
             active_pad: None,
         }
+    }
+
+    #[test]
+    fn map_takes_one_click_and_create_stays_feedback() {
+        let mut controls = test_controls(HashSet::new());
+        let mut poll = |pad| {
+            let selected = controls.select_pad(&[
+                (
+                    0,
+                    PadSnapshot {
+                        lx: 0.6,
+                        ..Default::default()
+                    },
+                ),
+                (5, pad),
+            ]);
+            controls
+                .frame_with_pad(selected, 1. / 60., InputOptions::default())
+                .2
+        };
+        for pad in [
+            PadSnapshot {
+                touchpad: true,
+                ..Default::default()
+            },
+            PadSnapshot {
+                dpad_left: true,
+                ..Default::default()
+            },
+        ] {
+            let a = poll(pad);
+            assert!(a.mountain_map && !a.feedback && !a.pause);
+            for _ in 0..60 {
+                assert!(!poll(pad).mountain_map);
+            }
+            poll(PadSnapshot::default());
+        }
+        let a = poll(PadSnapshot {
+            select: true,
+            ..Default::default()
+        });
+        assert!(a.feedback && !a.mountain_map);
+        controls.key_event(KeyM, true);
+        controls.key_event(KeyM, false);
+        let mut frame = || {
+            controls
+                .frame_with_pad(PadSnapshot::default(), 1. / 60., InputOptions::default())
+                .2
+        };
+        assert!(frame().mountain_map);
+        assert!(!frame().mountain_map);
+    }
+
+    #[test]
+    fn windows_map_matches_only_the_sony_click() {
+        for id in [0x05c4, 0x09cc, 0x0ba0, 0x0ce6, 0x0df2] {
+            let click = |code| windows_touchpad(Some(0x054c), Some(id), code);
+            assert!(click(13));
+            assert!(!click(8) && !click(9) && !click(12) && !click(14) && !click(0x1000d));
+        }
+        assert!(!windows_touchpad(Some(0x054c), Some(0x0e5f), 13));
+        assert!(!windows_touchpad(Some(0x045e), Some(0x0ce6), 13));
+        assert!(!windows_touchpad(None, None, 13));
     }
 
     #[test]

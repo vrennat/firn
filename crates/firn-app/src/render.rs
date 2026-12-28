@@ -872,7 +872,7 @@ impl Renderer {
             s.time,
         );
         self.ranges.look(view.eye, seen);
-        // From far off, as in a look back, the view returns to the skier. Else it may cut to
+        // From far off, the view returns to the skier. Else it may cut to
         // the marker.
         let away = view.eye.distance(s.com) > 30.;
         let next = away.then_some(s.com.xz());

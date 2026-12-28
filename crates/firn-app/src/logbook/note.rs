@@ -54,7 +54,7 @@ impl Logbook {
         let s = &game.last_snapshot;
         let tick = matches!(
             game.screen,
-            Screen::Skiing | Screen::Pause | Screen::Replay | Screen::LookBack
+            Screen::Skiing | Screen::Pause | Screen::Replay | Screen::MountainMap
         )
         .then_some(s.tick);
         let scale = game.render_cfg.scale;
@@ -71,7 +71,7 @@ impl Logbook {
                 .replay_camera
                 .as_ref()
                 .map_or("Director", |c| c.mode.label()),
-            Screen::LookBack => "LookBack",
+            Screen::MountainMap => "MountainMap",
             _ => game.camera.mode.label(),
         };
         let camera = camera.replace(' ', "_");

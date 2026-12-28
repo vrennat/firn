@@ -2,7 +2,7 @@ use super::*;
 use crate::game::OverviewOrigin;
 mod conditions;
 mod gear;
-mod summary;
+pub(super) mod summary;
 
 pub(super) fn draw_overview(
     ctx: &egui::Context,

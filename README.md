@@ -73,6 +73,7 @@ Useful flags:
 - `--test-hill` — drop straight in on the Test Hill
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
+- `--scenario shell --map ID --out DIR` — ski for nine seconds, open the map, mark a point and check the return to the skier
 - `--capture <scene> --out DIR` — render an offscreen capture scene. `--capture run`
   draws moments of a logged run, from any view and in any light: the variables
   (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `STRIP`, `TIMES`) are explained in
@@ -213,7 +214,8 @@ to the device last used. There is one control setup:
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
 | Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `O` |
-| Clear tracks dialog in Look back | `RB` | `R1` | `C` |
+| Mountain map | D-pad left | Press touchpad or D-pad left | `M` |
+| Clear tracks dialog on the map | `RB` | `R1` | `C` |
 | Feedback note (native) | View | Create | `F` |
 
 Native hotkeys:
@@ -231,6 +233,26 @@ flick it up on top of it to jump. On the keyboard hold `Space` and let go.
 On rails, ski up to one and the skier gets on by themselves; tap to the side to turn the
 skis, hold to spin, crouch and flick up to pop off, to the side you hold. In a pipe, steer
 left up one wall and right up the next.
+
+### Mountain map
+
+Press the touchpad, D-pad left or `M` while skiing. The mountain is north up.
+The orange arrow shows your direction of travel. Use the left stick or WASD to
+move the cursor, the triggers or Space / Shift to zoom, and LB / L1 / Q to
+switch between the whole mountain and a close view of your skier. You can
+also drag, scroll and click the map. If a driver only exposes Xbox controls,
+use D-pad left.
+
+- D-pad up / down, the arrow keys or a click on a run number previews its
+  route and profile. This leaves the current run in place.
+- A / Cross / Enter marks the cursor. Right-click also works. Back on snow,
+  follow the gold marker. Open the map and press the same button again to
+  remove it. A waypoint lasts for one run and never moves your restart pin.
+- Y / Triangle / Y changes how the map colours your track. X / Square / X
+  plays the replay. Clearing tracks asks for confirmation and is unavailable
+  in Expedition.
+- Close the map the same way you opened it, or press Back. If you opened it
+  from Pause you'll still be paused.
 
 ## Expedition
 

@@ -42,6 +42,50 @@ pub(crate) fn wait_for_place(game: &mut GameSession) -> Result<(), String> {
     game.load_error().map_or(Ok(()), |err| Err(err.into()))
 }
 
+/// A live run, its map and a waypoint back on skis. Uses the same input,
+/// projection, terrain and controller legend as the interactive game.
+pub(crate) fn map(
+    game: &mut GameSession,
+    mut capture: impl FnMut(&str, &mut GameSession, InputDevice) -> Result<(), String>,
+) -> Result<(), String> {
+    game.set_controller(Some("DualSense Wireless Controller"), PadStyle::PlayStation);
+    game.drop_in_sync()?;
+    for i in 0..540 {
+        let steering = 0.16 * (i as f64 * 0.024).sin();
+        game.step_frame(
+            1. / 60.,
+            InputFrame::from_axes(steering, 0., 0.9, 0., Default::default()),
+            DVec2::ZERO,
+            Default::default(),
+        );
+    }
+    let toggle = MenuActions {
+        mountain_map: true,
+        ..Default::default()
+    };
+    let snap = game.ride.snapshot().clone();
+    step(game, toggle);
+    assert_eq!(game.screen, Screen::MountainMap);
+    settle(game);
+    capture("map", game, Gamepad)?;
+    game.apply_command(UiCommand::MapCentre);
+    for _ in 0..7 {
+        game.step_frame(
+            1. / 60.,
+            InputFrame::from_axes(0., -0.9, 0., 0., Default::default()),
+            DVec2::ZERO,
+            Default::default(),
+        );
+    }
+    game.apply_command(UiCommand::MapMark);
+    capture("detail", game, KeyboardMouse)?;
+    step(game, toggle);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.snapshot().tick, snap.tick);
+    assert_eq!(game.ride.snapshot().pelvis, snap.pelvis);
+    capture("bearing", game, Gamepad)
+}
+
 pub(crate) fn run(
     game: &mut GameSession,
     mut capture: impl FnMut(&str, &mut GameSession, InputDevice) -> Result<(), String>,
@@ -184,7 +228,7 @@ pub(crate) fn run(
     game.apply_command(Back);
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.last_snapshot.time, at);
-    game.apply_command(EnterLookBack);
+    game.apply_command(EnterMountainMap);
     settle(game);
     for name in ["11a-load", "11b-slip", "11c-plain"] {
         game.apply_command(CycleOverlay);

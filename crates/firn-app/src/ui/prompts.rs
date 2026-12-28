@@ -82,6 +82,8 @@ pub enum PromptGlyph {
     Feedback,
     Turn,
     Switch,
+    MountainMap,
+    MapRuns,
     Spin,
     Flip,
     Grab,
@@ -98,6 +100,7 @@ impl PromptGlyph {
         if device == InputDevice::Gamepad
             && let Some(shared) = match self {
                 Self::Navigate => Some("D-PAD"),
+                Self::MapRuns => Some("D-PAD UP / DOWN"),
                 Self::ReplayView => Some("D-PAD UP"),
                 Self::Orbit => Some("RS"),
                 Self::Fly => Some("LS"),
@@ -125,6 +128,7 @@ impl PromptGlyph {
                     Badge::RoundLetter("Y", Color32::from_rgb(255, 194, 52))
                 }
                 Self::Pause => Badge::Pill("START"),
+                Self::MountainMap => Badge::Pill("D-PAD LEFT"),
                 #[cfg(not(target_arch = "wasm32"))]
                 Self::Feedback => Badge::Pill("VIEW"),
                 Self::Tabs => Badge::Pill("LB / RB"),
@@ -157,6 +161,7 @@ impl PromptGlyph {
                     Color32::from_rgb(66, 224, 174),
                 ),
                 Self::Pause => Badge::Pill("OPTIONS"),
+                Self::MountainMap => Badge::Pill("TOUCHPAD"),
                 #[cfg(not(target_arch = "wasm32"))]
                 Self::Feedback => Badge::Pill("CREATE"),
                 Self::Tabs => Badge::Pill("L1 / R1"),
@@ -171,6 +176,7 @@ impl PromptGlyph {
             },
             (InputDevice::KeyboardMouse, _) => match self {
                 Self::Confirm => Badge::Pill("ENTER"),
+                Self::MountainMap => Badge::Pill("M"),
                 Self::Back | Self::Pause => Badge::Pill("ESC"),
                 Self::ActionX => Badge::Pill("X"),
                 Self::HoldRestart => Badge::Pill("HOLD R"),
@@ -181,6 +187,7 @@ impl PromptGlyph {
                 Self::PrevShot => Badge::Pill("Q"),
                 Self::NextShot => Badge::Pill("E"),
                 Self::Navigate => Badge::Pill("ARROWS"),
+                Self::MapRuns => Badge::Pill("UP / DOWN"),
                 Self::Camera | Self::ReplayView => Badge::Pill("C"),
                 Self::Orbit => Badge::Pill("ARROWS"),
                 Self::Fly => Badge::Pill("WASD"),

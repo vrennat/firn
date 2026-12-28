@@ -1,11 +1,12 @@
 //! All game shell screens: Loading, Title, Mountains, Mountain Overview, Skiing HUD,
-//! Look-Back with colored 3D line overlay, Replay bar, Pause, and Settings.
+//! Mountain map, Replay bar, Pause, and Settings.
 
 mod company;
 mod confirm;
 mod expedition;
 mod help;
 mod hud;
+mod map;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod navigation;
 mod overview;
@@ -63,7 +64,7 @@ pub fn draw_screen(
         ),
         Screen::Overview => overview::draw_overview(ctx, theme, session, device, scale),
         Screen::Skiing => hud::draw_skiing(ctx, theme, session, device, scale),
-        Screen::LookBack => playback::draw_look_back(ctx, theme, session, device, scale),
+        Screen::MountainMap => map::draw(ctx, theme, session, device, scale),
         Screen::Replay => playback::draw_replay(ctx, theme, session, device, scale),
         Screen::Pause => draw_pause(ctx, theme, session, device, scale),
         Screen::Settings { .. } => settings::draw_settings(ctx, theme, session, device, scale),
@@ -384,7 +385,7 @@ fn draw_loading(
         "Right stick down before a lip, flick it up on top. The longer, the higher.",
         "Lean on the outside ski on firm snow. Spread your weight in powder.",
         "Shaded slopes stay cold. After a storm, look there for the best powder.",
-        "Pause and look back to see your line coloured by speed, load or slip.",
+        "Open the mountain map to see your line by speed, load or slip.",
         "Scout a run to fly down the face before you commit to it.",
     ];
     let tip = ctx.input(|i| i.time / 6.0) as usize % TIPS.len();

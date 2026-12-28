@@ -63,6 +63,7 @@ pub(super) fn draw_controls(
             &[
                 (Look, "Look around"),
                 (Camera, "Change camera"),
+                (MountainMap, "Open or close the mountain map"),
                 (FreeOrbit, "Free camera in replay"),
                 (Scrub, "Move through a replay"),
                 (Navigate, "Move through menus"),

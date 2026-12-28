@@ -57,7 +57,10 @@ impl Play<'_> {
         );
         let step = ms(start);
         let drawn = Instant::now();
-        let bare = matches!(self.game.screen, Screen::Loading { .. } | Screen::Places);
+        let bare = matches!(
+            self.game.screen,
+            Screen::Loading { .. } | Screen::Places | Screen::MountainMap
+        );
         self.renderer.cfg = self.game.render_cfg;
         if self.game.take_camera_cut() {
             self.renderer.camera_cut();

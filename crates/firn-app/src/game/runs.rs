@@ -273,6 +273,7 @@ impl GameSession {
         self.pending_spray.clear();
         self.clear_spray_needed = true;
         self.trail.clear();
+        self.map = Default::default();
         self.restart_hold_progress = 0.0;
         self.crash_timer = 0.0;
         self.camera

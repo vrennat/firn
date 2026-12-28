@@ -92,7 +92,13 @@ pub(super) fn draw(p: &egui::Painter, theme: &UiTheme, session: &GameSession, ar
     );
 }
 
-fn chart(p: &egui::Painter, theme: &UiTheme, r: Rect, profile: &RunProfile, s: f32) {
+pub(in crate::ui::screens) fn chart(
+    p: &egui::Painter,
+    theme: &UiTheme,
+    r: Rect,
+    profile: &RunProfile,
+    s: f32,
+) {
     let low = profile
         .heights
         .iter()

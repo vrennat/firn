@@ -58,7 +58,7 @@ pub fn screen_name(screen: Screen) -> &'static str {
         Screen::Expedition => "Expedition",
         Screen::Overview => "Overview",
         Screen::Skiing => "Skiing",
-        Screen::LookBack => "LookBack",
+        Screen::MountainMap => "MountainMap",
         Screen::Replay => "Replay",
         Screen::Pause => "Pause",
         Screen::Settings { .. } => "Settings",

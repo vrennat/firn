@@ -9,6 +9,10 @@ const FAR: f64 = 40.;
 const ABOVE: f64 = 1.4;
 
 pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
+    // The sheet marks the actual position instead of projecting through the ski camera.
+    if session.screen == Screen::MountainMap {
+        return;
+    }
     let Some(company) = &session.company else {
         return;
     };
@@ -82,7 +86,7 @@ pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession,
 /// Where the arrow for `at` stands and which way it points: over a skier who is
 /// `far` away in the picture, at the edge for one outside of it, and nowhere for
 /// one who is plain to see.
-fn place(
+pub(super) fn place(
     view: &crate::camera::View,
     at: DVec3,
     screen: Rect,

@@ -1,0 +1,165 @@
+//! In-run navigation. Work in metres east and south of the sheet's upper left.
+//! The Test Hill starts west of zero. Convert at the simulation boundary only.
+
+use super::*;
+use places::{Place, places};
+
+#[derive(Default)]
+pub(crate) struct MountainMap {
+    origin: DVec2,
+    pub size: DVec2,
+    pub cursor: DVec2,
+    pub centre: DVec2,
+    pub zoom: f64,
+    pub selected: usize,
+    // A turn or tuck held while opening the map is not a navigation command.
+    ignore_turn: bool,
+    ignore_zoom: bool,
+    /// A visual bearing for this run only. Never a spawn or a saved pin.
+    pub waypoint: Option<DVec2>,
+}
+
+impl MountainMap {
+    pub(super) fn release_first(&mut self, input: InputFrame) {
+        self.ignore_turn = input.steer().abs().max(input.stance().abs()) > 0.12;
+        self.ignore_zoom = input.go().max(input.slow()) > 0.12;
+    }
+
+    pub fn on_sheet(&self, x: f64, z: f64) -> DVec2 {
+        DVec2::new(x, z) - self.origin
+    }
+
+    pub fn terrain(&self, point: DVec2) -> DVec2 {
+        point + self.origin
+    }
+
+    pub fn point(&mut self, at: DVec2) {
+        self.cursor = at.clamp(DVec2::ZERO, self.size);
+        self.centre = self.cursor;
+    }
+
+    pub fn magnify(&mut self, steps: f64) {
+        if steps != 0. {
+            self.zoom = (self.zoom * steps.exp2()).clamp(1., 24.);
+            self.centre = self.cursor;
+        }
+    }
+
+    pub fn on_mark(&self) -> bool {
+        self.waypoint.is_some_and(|p| p.distance(self.cursor) <= 2.)
+    }
+}
+
+impl GameSession {
+    pub(crate) fn mapped_place(&self) -> &'static Place {
+        let id = self.ride.place();
+        // An expedition reuses the named routes of the first mountain.
+        // Its relief and gates come from the live, seeded world.
+        if id.starts_with("expedition-") {
+            return &places()[0];
+        }
+        places()
+            .iter()
+            .find(|p| p.id == id)
+            .expect("all skiable places have a map")
+    }
+
+    pub(super) fn open_map(&mut self) {
+        let bounds = self.ride.hill.bounds();
+        let place = self.mapped_place();
+        let map = &mut self.map;
+        map.origin = DVec2::new(bounds.min_x, bounds.min_z);
+        map.size = place.size;
+        let p = self.last_snapshot.com;
+        let here = map.on_sheet(p.x, p.z);
+        map.point(map.waypoint.unwrap_or(here));
+        map.zoom = 1.;
+        map.release_first(InputFrame::default());
+        map.selected = if place.id == TEST_HILL {
+            place
+                .lines
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    (a.1[0].x - here.x)
+                        .abs()
+                        .total_cmp(&(b.1[0].x - here.x).abs())
+                })
+                .map_or(0, |(i, _)| i)
+        } else {
+            self.expedition
+                .as_ref()
+                .and_then(|e| place.lines.iter().position(|line| line.0 == e.line_name()))
+                .unwrap_or(self.settings.drop_index)
+                .min(place.lines.len().saturating_sub(1))
+        };
+    }
+
+    pub(super) fn select_map_run(&mut self, index: usize) {
+        if self.screen == Screen::MountainMap
+            && let Some(start) = self
+                .mapped_place()
+                .lines
+                .get(index)
+                .and_then(|line| line.1.first())
+        {
+            self.map.selected = index;
+            self.map.point(*start);
+            self.map.zoom = 1.;
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    /// From the whole mountain go straight to the skier. From close up fit
+    /// the whole mountain again. Either way, put the cursor on the skier.
+    pub(super) fn centre_map(&mut self) {
+        if self.screen != Screen::MountainMap {
+            return;
+        }
+        let p = self.last_snapshot.com;
+        self.map.point(self.map.on_sheet(p.x, p.z));
+        self.map.zoom = if self.map.zoom <= 1. { 5. } else { 1. };
+        self.play_ui(UiSound::Move);
+    }
+
+    pub(super) fn mark_map(&mut self) {
+        if self.screen != Screen::MountainMap {
+            return;
+        }
+        self.map.waypoint = (!self.map.on_mark()).then_some(self.map.cursor);
+        self.play_ui(UiSound::Select);
+    }
+
+    pub(super) fn step_map(&mut self, dt: f64, input: InputFrame, a: MenuActions, confirm: bool) {
+        if a.back || a.mountain_map || a.pause {
+            self.apply_command(UiCommand::Back);
+        } else if a.camera_cycle && self.expedition.is_none() {
+            self.apply_command(UiCommand::Ask(Confirm::ClearTracks));
+        } else if a.action_x {
+            self.enter_replay();
+        } else if a.action_y {
+            self.apply_command(UiCommand::CycleOverlay);
+        } else if a.tab_prev {
+            self.centre_map();
+        } else if a.map_run != 0 {
+            let n = self.mapped_place().lines.len() as isize;
+            if n != 0 {
+                let i = (self.map.selected as isize + isize::from(a.map_run)).rem_euclid(n);
+                self.select_map_run(i as usize);
+            }
+        } else if confirm {
+            self.mark_map();
+        } else {
+            let map = &mut self.map;
+            let motion = DVec2::new(input.steer(), -input.stance()).clamp_length_max(1.);
+            map.ignore_turn &= motion.abs().max_element() > 0.12;
+            map.ignore_zoom &= input.go().max(input.slow()) > 0.12;
+            if !map.ignore_turn && motion != DVec2::ZERO {
+                map.point(map.cursor + motion * (dt * 0.56 * map.size.max_element() / map.zoom));
+            }
+            if !map.ignore_zoom {
+                map.magnify((input.go() - input.slow()) * dt * 2.1);
+            }
+        }
+    }
+}

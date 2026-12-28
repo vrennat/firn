@@ -136,7 +136,55 @@ fn wardrobe_colour_selection_keeps_focus_when_returning_to_rows() {
 }
 
 #[test]
-fn replay_controls_and_look_back_cancel_are_clickable() {
+fn mountain_map_route_buttons_and_mark_obey_the_dialog() {
+    let mut game = session();
+    game.begin_drop_in();
+    game.apply_command(UiCommand::EnterMountainMap);
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    let click = |game: &mut GameSession, label| click_label(&ctx, game, size, label);
+    // The map number and the route entry both preview the run.
+    let drop = game.settings.drop_index;
+    let badges: Vec<_> = painted(&ctx, &mut game, size, vec![])
+        .0
+        .into_iter()
+        .filter(|(t, _)| t == "3")
+        .collect();
+    assert_eq!(badges.len(), 2);
+    let at = badges
+        .iter()
+        .map(|(_, r)| r.center())
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    let cmd = click_at(&ctx, &mut game, size, at);
+    assert_eq!(cmd, UiCommand::MapRun(2));
+    game.apply_command(cmd);
+    assert_eq!(game.map.selected, 2);
+    assert_eq!(game.settings.drop_index, drop);
+    let lane = &game.mapped_place().lines[4].0;
+    click(&mut game, lane);
+    assert_eq!(game.map.selected, 4);
+    click(&mut game, "Find me");
+    assert!(game.map.zoom > 1.);
+    click(&mut game, "Fit map");
+    assert_eq!(game.map.zoom, 1.);
+    click(&mut game, "Mark");
+    assert!(game.map.on_mark());
+    let cursor = game.map.cursor;
+    click(&mut game, "Clear tracks");
+    assert_eq!(game.confirm, Some(Confirm::ClearTracks));
+    let _ = click_at(&ctx, &mut game, size, pos2(480., 62.));
+    assert_eq!(game.map.cursor, cursor);
+    assert_eq!(game.confirm, Some(Confirm::ClearTracks));
+    click(&mut game, "Cancel");
+    click(&mut game, "Remove");
+    assert!(game.map.waypoint.is_none());
+    click(&mut game, "Back");
+    assert_eq!(game.screen, Screen::Skiing);
+}
+
+#[test]
+fn replay_controls_and_map_cancel_are_clickable() {
     let mut game = session();
     let ctx = egui::Context::default();
     let click = |game: &mut GameSession, text| click_label(&ctx, game, vec2(960., 540.), text);
@@ -164,7 +212,7 @@ fn replay_controls_and_look_back_cancel_are_clickable() {
         game.pause_items()[game.pause_focus].command,
         UiCommand::EnterReplay
     );
-    click(&mut game, "Look back");
+    click(&mut game, "Mountain map");
     let overlay = game.overlay;
     click(&mut game, "Clear tracks");
     assert_eq!(game.confirm, Some(Confirm::ClearTracks));
@@ -175,9 +223,9 @@ fn replay_controls_and_look_back_cancel_are_clickable() {
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(
         game.pause_items()[game.pause_focus].command,
-        UiCommand::EnterLookBack
+        UiCommand::EnterMountainMap
     );
-    click(&mut game, "Look back");
+    click(&mut game, "Mountain map");
     click(&mut game, "Replay");
     click(&mut game, "Exit");
     assert_eq!(game.screen, Screen::Pause);

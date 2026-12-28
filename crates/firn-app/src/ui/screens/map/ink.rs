@@ -1,0 +1,341 @@
+//! Geographic marks drawn above relief. Route numbers sit along the line
+//! wherever there is room. The skier, gates, marks and lifts stay at scale.
+use super::*;
+use crate::game::trail::TrailPoint;
+
+pub(super) const INK: Color32 = Color32::from_rgb(23, 48, 62);
+pub(super) const ROUTE: Color32 = Color32::from_rgb(17, 114, 128);
+pub(super) const YOU: Color32 = Color32::from_rgb(242, 94, 39);
+pub(super) const MARK: Color32 = Color32::from_rgb(255, 196, 66);
+pub(super) const LIFT: Color32 = Color32::from_rgb(111, 65, 90);
+const PAPER: Color32 = Color32::from_rgb(248, 251, 249);
+
+pub(super) fn track(game: &GameSession, pt: &TrailPoint) -> Color32 {
+    let [r, g, b, _] = Trail::color_for(pt, game.overlay);
+    Color32::from_rgb(r, g, b)
+}
+
+pub(super) fn skier(p: &Painter, at: Pos2, ahead: egui::Vec2, s: f32) {
+    let axis = ahead.normalized() * s;
+    let side = axis.rot90();
+    p.circle_filled(at, 13. * s, PAPER);
+    p.circle_filled(at, 11.5 * s, INK);
+    p.add(Shape::convex_polygon(
+        vec![
+            at + axis * 14.,
+            at - axis * 7. + side * 7.5,
+            at - axis * 7. - side * 7.5,
+        ],
+        YOU,
+        Stroke::new(1.3 * s, PAPER),
+    ));
+}
+
+pub(super) fn flag(p: &Painter, at: Pos2, color: Color32, s: f32) {
+    let top = at - vec2(0., 19.) * s;
+    p.line_segment([top, at], Stroke::new(4. * s, PAPER));
+    p.line_segment([top, at], Stroke::new(2. * s, INK));
+    p.add(Shape::convex_polygon(
+        vec![top, top + vec2(14., 4.) * s, top + vec2(0., 9.) * s],
+        color,
+        Stroke::new(1.4 * s, INK),
+    ));
+    p.circle(at, 3.3 * s, color, Stroke::new(1.5 * s, INK));
+}
+
+pub(super) fn cabin(p: &Painter, at: Pos2, s: f32) {
+    let house = [(-5., 5.), (-5., -1.), (0., -6.), (5., -1.), (5., 5.)];
+    p.add(Shape::convex_polygon(
+        house
+            .into_iter()
+            .map(|(x, y)| at + vec2(x, y) * s)
+            .collect(),
+        INK,
+        Stroke::new(1.4 * s, PAPER),
+    ));
+    p.line_segment([at + vec2(0., 4.) * s, at], Stroke::new(2. * s, PAPER));
+}
+
+fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
+    let Some(m) = game.ride.hill.world() else {
+        return;
+    };
+    for rope in m.ropes() {
+        let colour = if rope.kind == firn_world::scenery::LiftKind::Gondola {
+            LIFT
+        } else {
+            Color32::from_gray(110)
+        };
+        let stops: Vec<_> = rope
+            .posts
+            .iter()
+            .map(|q| view.at(DVec2::new(q.x, q.z)))
+            .collect();
+        if stops.len() < 2 {
+            continue;
+        }
+        let arm = (stops[1] - stops[0]).normalized().rot90() * (3.6 * s);
+        p.add(Shape::line(stops.clone(), Stroke::new(3.2 * s, PAPER)));
+        p.add(Shape::line(stops.clone(), Stroke::new(1.7 * s, colour)));
+        for &q in &stops[1..stops.len() - 1] {
+            p.line_segment([q - arm, q + arm], Stroke::new(1.7 * s, colour));
+        }
+        for at in [stops[0], stops[stops.len() - 1]] {
+            p.rect_filled(Rect::from_center_size(at, vec2(10., 10.) * s), 1., PAPER);
+            p.rect_filled(Rect::from_center_size(at, vec2(7., 7.) * s), 1., colour);
+        }
+    }
+    for spot in &game.mapped_place().landmarks {
+        let at = view.at(spot.at);
+        if spot.shelter {
+            cabin(p, at, s);
+        } else {
+            p.circle(at, 3.5 * s, INK, Stroke::new(1.1 * s, PAPER));
+        }
+    }
+}
+
+fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
+    let place = game.mapped_place();
+    let selected = game.map.selected;
+    if let Some(world) = game.ride.hill.world() {
+        for path in world.mountain().connections() {
+            let points: Vec<_> = path.iter().map(|&v| view.at(v.into())).collect();
+            p.extend(Shape::dashed_line(
+                &points,
+                Stroke::new(1.7 * s, INK),
+                4. * s,
+                3. * s,
+            ));
+        }
+    }
+    // Keeping the chosen line on top matters in parks with shared runouts.
+    for i in (0..place.lines.len())
+        .filter(|i| *i != selected)
+        .chain(std::iter::once(selected))
+    {
+        let points: Vec<_> = place.lines[i].1.iter().map(|&v| view.at(v)).collect();
+        let active = i == selected;
+        let weight = if active { 3.8 } else { 1.7 } * s;
+        let ink = if active {
+            ROUTE
+        } else {
+            Color32::from_rgb(63, 89, 109)
+        };
+        p.add(Shape::line(
+            points.clone(),
+            Stroke::new(weight + 1.9 * s, PAPER),
+        ));
+        if active || place.line_kinds[i] != LineKind::Freeride {
+            p.add(Shape::line(points.clone(), Stroke::new(weight, ink)));
+        } else {
+            p.extend(Shape::dashed_line(
+                &points,
+                Stroke::new(weight, ink),
+                6. * s,
+                3.5 * s,
+            ));
+        }
+        if active {
+            let mut last = 0.;
+            for leg in points.windows(2) {
+                last += leg[0].distance(leg[1]);
+                if last < 84. * s {
+                    continue;
+                }
+                let tip = leg[1];
+                let axis = (tip - leg[0]).normalized() * s;
+                let base = tip - axis * 7.;
+                let side = axis.rot90() * 4.5;
+                p.add(Shape::line(
+                    vec![base - side, tip, base + side],
+                    Stroke::new(2. * s, ink),
+                ));
+                last = 0.;
+            }
+            if let Some(&end) = points.last() {
+                p.circle(end, 4. * s, ink, Stroke::new(1.5 * s, PAPER));
+            }
+        }
+    }
+}
+
+fn trail(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
+    let points = game.trail.points();
+    let project = |pt: &TrailPoint| view.at(game.map.on_sheet(pt.pos.x, pt.pos.z));
+    let Some(first) = points.first() else {
+        return;
+    };
+    let mut prev = (project(first), first.segment);
+    let mut colour = Vec::new();
+    // Preserve breaks at every restart. Decimate on screen, not in metres.
+    for (i, pt) in points.iter().enumerate().skip(1) {
+        let q = project(pt);
+        if prev.1 == pt.segment {
+            if prev.0.distance(q) < 1.1 * s
+                && points.get(i + 1).is_some_and(|n| n.segment == pt.segment)
+            {
+                continue;
+            }
+            let leg = [prev.0, q];
+            if p.clip_rect().intersects(Rect::from_two_pos(prev.0, q)) {
+                p.line_segment(leg, Stroke::new(5.2 * s, INK));
+                colour.push(Shape::line_segment(
+                    leg,
+                    Stroke::new(2.9 * s, track(game, pt)),
+                ));
+            }
+        }
+        prev = (q, pt.segment);
+    }
+    p.extend(colour);
+}
+
+/// At ski scale the planned jump lips, rails and boxes matter. Keep them
+/// off the smaller sheet, where a park lane may be only a few pixels wide.
+fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
+    use firn_world::park::line::Sort;
+    if view.px < 1.3 * s {
+        return;
+    }
+    let spot = |v: DVec3| view.at(DVec2::new(v.x, v.z));
+    for rail in game.ride.hill.rails() {
+        let pts: Vec<_> = (0..=8)
+            .map(|i| spot(rail.at(f64::from(i) * rail.length() / 8.).p))
+            .collect();
+        p.add(Shape::line(pts.clone(), Stroke::new(4. * s, PAPER)));
+        p.add(Shape::line(pts, Stroke::new(2. * s, INK)));
+    }
+    let Some(park) = game.ride.hill.world().and_then(|w| w.park()) else {
+        return;
+    };
+    for track in park.tracks() {
+        for f in track.features() {
+            if matches!(f.sort, Sort::Jump(_) | Sort::Hit { .. } | Sort::Wall { .. }) {
+                let middle = track.middle(f.at) + f.side;
+                let lip = [-f.half, f.half].map(|x| view.at(DVec2::new(middle + x, f.at)));
+                p.line_segment(lip, Stroke::new(3.7 * s, PAPER));
+                p.line_segment(lip, Stroke::new(1.9 * s, ROUTE));
+            }
+        }
+    }
+}
+
+fn gates(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
+    if let Some(e) = &game.expedition {
+        for (i, [a, b]) in e.flags.iter().enumerate() {
+            let at = view.at(DVec2::new(a.x + b.x, a.z + b.z) * 0.5);
+            let fill = if i == e.next { MARK } else { PAPER };
+            p.circle(at, 6. * s, fill, Stroke::new(1.6 * s, INK));
+        }
+    } else if let Some(world) = game.ride.hill.world()
+        && let Some(course) = world
+            .mountain()
+            .courses
+            .iter()
+            .find(|c| c.plan.drop == game.map.selected)
+    {
+        for gate in &course.gates {
+            let color = if gate.red { YOU } else { ROUTE };
+            let [a, b] = gate.poles.map(|v| view.at(v.into()));
+            p.line_segment([a, b], Stroke::new(1.7 * s, color));
+            for pt in [a, b] {
+                p.circle(pt, 2.1 * s, color, Stroke::new(0.7 * s, PAPER));
+            }
+        }
+    }
+}
+
+fn numbers(
+    p: &Painter,
+    game: &GameSession,
+    view: &Projection,
+    s: f32,
+    mut occupied: Vec<Pos2>,
+) -> Option<usize> {
+    let mut hit = None;
+    let click = p.ctx().input(|i| {
+        i.pointer
+            .primary_clicked()
+            .then(|| i.pointer.interact_pos())
+            .flatten()
+    });
+    let place = game.mapped_place();
+    let selected = game.map.selected;
+    for i in std::iter::once(selected).chain((0..place.lines.len()).filter(|i| *i != selected)) {
+        let line = &place.lines[i].1;
+        let room = p.clip_rect().shrink(13. * s);
+        // Prefer a point a little way down the route, past summit furniture.
+        let skip = line.len() / 10;
+        let location = line[skip..]
+            .iter()
+            .chain(line[..skip].iter())
+            .map(|&v| view.at(v))
+            .find(|&q| room.contains(q) && occupied.iter().all(|r| r.distance(q) > 28. * s));
+        if let Some(at) = location {
+            occupied.push(at);
+            if click.is_some_and(|pt| pt.distance(at) < 13. * s) {
+                hit = Some(i);
+            }
+            let (fg, bg) = if i == selected {
+                (PAPER, ROUTE)
+            } else {
+                (INK, PAPER)
+            };
+            p.circle(at, 10. * s, bg, Stroke::new(1.6 * s, fg));
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                (i + 1).to_string(),
+                FontId::proportional(13. * s),
+                fg,
+            );
+        }
+    }
+    hit
+}
+
+pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) -> Option<usize> {
+    lines(p, game, view, s);
+    lifts(p, view, game, s);
+    features(p, game, view, s);
+    gates(p, game, view, s);
+    trail(p, game, view, s);
+
+    let map = &game.map;
+    let snap = &game.last_snapshot;
+    let here = view.at(map.on_sheet(snap.com.x, snap.com.z));
+    let cursor = view.at(map.cursor);
+    let mut avoid = vec![here, cursor];
+    if let Some(pin) = game.ride.pin() {
+        let at = view.at(map.on_sheet(pin.x, pin.z));
+        flag(p, at, PAPER, s);
+        avoid.push(at);
+    }
+    if let Some(at) = map.waypoint.map(|m| view.at(m)) {
+        flag(p, at, MARK, s);
+        avoid.push(at);
+    }
+    if let Some(other) = game.company.as_ref().and_then(|c| c.at) {
+        let at = view.at(map.on_sheet(other.x, other.z));
+        p.circle(at, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
+        avoid.push(at);
+    }
+    let hit = numbers(p, game, view, s, avoid);
+    let body = snap.pelvis.forward();
+    let d = DVec2::new(snap.velocity.x, snap.velocity.z);
+    let f = if d.length_squared() > 2. {
+        d
+    } else {
+        DVec2::new(body.x, body.z)
+    };
+    skier(p, here, vec2(f.x as f32, f.y as f32), s);
+    if here.distance(cursor) > 3. * s && !map.on_mark() {
+        for delta in [vec2(1., 0.), vec2(-1., 0.), vec2(0., 1.), vec2(0., -1.)] {
+            let ends = [cursor + delta * 4. * s, cursor + delta * 13. * s];
+            p.line_segment(ends, Stroke::new(4. * s, PAPER));
+            p.line_segment(ends, Stroke::new(2. * s, INK));
+        }
+    }
+    hit
+}

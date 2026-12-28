@@ -92,7 +92,7 @@ The run is finished when all of these hold:
 5. The skier is a skinned, boned character driven by IK from the physics, and
    becomes an active ragdoll in a crash. Bindings can release.
 6. The renderer, camera, audio and haptics in sections 12 and 13 are in place.
-7. Drop points, a session pin, a look back at your tracks, and a replay work.
+7. Drop points, a session pin, a mountain map with your tracks, and a replay work.
 8. The same game runs in a WebGPU browser from a `wasm32` build.
 9. `cargo xtask ci` is green, and the evidence folder holds the captures and
    measurements each stage asks for.
@@ -1321,8 +1321,8 @@ bent its picture is, and its shutter.
   movement follow pressure, chatter and landing compression. The chest mount
   has more give than the helmet. Both step back on a fall.
 - **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
-- Also: scout (free flight at a drop point), look-back (frames the face and your
-  line), replay, where the camera button goes through all of the above.
+- Scout allows free flight at a drop point. In a replay the camera button
+  cycles through the skiing views.
 
 In a fall every view steps back within half a second to one place: 5 m behind and
 to one side, the whole body in the picture, clear of snow, trees and rocks. It
@@ -1393,8 +1393,8 @@ to zero. The numbers are in `data/haptics.ron`.
   profile, conditions, skis and light. **Mountains & parks** changes place.
   From pause, previewing a different setup leaves the live run intact until
   the player drops in. Back returns to the item that opened the picker.
-  Pause also offers resume, restart, clear pin, replay, look back, skier,
-  settings and leave run. Look back has the option to clear tracks.
+  Pause also offers resume, restart, clear pin, replay, mountain map, skier,
+  settings and leave run. The map has the option to clear tracks.
 - **List of mountains:** every mountain and park and the Test Hill, each with a
   small turning model, its lines, name, height, character and drops. It works
   without loading anything. The game remembers the last place, and the last drop
@@ -1409,10 +1409,12 @@ to zero. The numbers are in `data/haptics.ron`.
   or the controller in use disconnects.
 - **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
   all tracks for fresh snow.
-- **Look back and replay:** frame the face with your line on it, still readable
-  from across the valley; replay the
-  last run from recorded poses with a few camera angles. An optional overlay
-  colours the line by speed, load or slip.
+- **Mountain map** replaces the uphill camera at vrennat's request. Pressing
+  the touchpad, D-pad left or M freezes the skier and shows the current face,
+  trails, lifts and restart pin. Find the skier, pan, zoom, inspect a route
+  or mark a location to follow. A waypoint is independent of the restart pin.
+  The skied line can show speed, load or slip. Restarts break the line.
+- **Replay** shows the last run from recorded poses with several camera angles.
 - **Conditions:**
 
 | Preset | Story |
@@ -1651,7 +1653,7 @@ falls. Every one of them ends with the skier on the skis again, no joint more th
 
 ### Stage 11: game shell and feel
 
-Menus, drop points, pin, look-back, replay, camera polish, full audio mix,
+Menus, drop points, pin, mountain map, replay, camera polish, full audio mix,
 haptics, settings, tiers, the remaining post effects, falling snow.
 
 Exit: a scripted input run goes title → conditions → drop → ski → crash →

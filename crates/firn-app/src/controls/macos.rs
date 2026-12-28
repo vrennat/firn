@@ -21,7 +21,7 @@ const GESTURE_DISABLED: isize = 2;
 macro_rules! part {
     ($of:expr, $name:ident) => {{
         // SAFETY: every use names a property that returns a nullable object and
-        // that the class of `$of` has had since macOS 10.15 or earlier.
+        // that the receiver's profile supports. Check Sony profiles before reading the click.
         let it: Option<Retained<AnyObject>> = unsafe { msg_send![&*$of, $name] };
         it
     }};
@@ -97,7 +97,11 @@ impl MacPads {
 }
 
 pub(crate) fn dualsense(pad: &AnyObject) -> bool {
-    let Some(class) = AnyClass::get(c"GCDualSenseGamepad") else {
+    has_profile(pad, c"GCDualSenseGamepad")
+}
+
+fn has_profile(pad: &AnyObject, profile: &std::ffi::CStr) -> bool {
+    let Some(class) = AnyClass::get(profile) else {
         return false;
     };
     // SAFETY: every Objective-C object answers `isKindOfClass:`.
@@ -153,6 +157,8 @@ fn snapshot(pad: &AnyObject) -> PadSnapshot {
         rb: pressed(part!(pad, rightShoulder)),
         start: pressed(part!(pad, buttonMenu)),
         select: pressed(part!(pad, buttonOptions)),
+        touchpad: (dualsense(pad) || has_profile(pad, c"GCDualShockGamepad"))
+            && pressed(part!(pad, touchpadButton)),
         ..PadSnapshot::default()
     };
     if let Some(cross) = part!(pad, dpad) {
@@ -176,7 +182,7 @@ mod tests {
         let controller: Retained<AnyObject> =
             unsafe { msg_send![class, controllerWithExtendedGamepad] };
         let pad = part!(controller, extendedGamepad).unwrap();
-        assert_eq!(snapshot(&pad).buttons(), [false; 12]);
+        assert_eq!(snapshot(&pad).buttons(), [false; 13]);
         assert_eq!(snapshot(&pad).axes(), [0.0; 6]);
 
         let set = |part: Option<Retained<AnyObject>>, to: f32| {
