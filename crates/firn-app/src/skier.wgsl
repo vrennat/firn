@@ -459,7 +459,7 @@ fn mirrored(d: vec3f) -> vec3f {
 
 // Snow on the skier, matching the snow underfoot: crisp sunlit snow albedo,
 // realtime alpine diffuse IBL, backlit icy-blue subsurface rim, and delicate crystal glint.
-fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32) -> vec3f {
+fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32, crystals: f32) -> vec3f {
     let sun = frame.sun.xyz;
     let ndl = dot(n, sun);
     let direct = frame.direct.rgb * sunOn(ndl) * lit;
@@ -469,8 +469,8 @@ fn clinging(n: vec3f, v: vec3f, s: vec3f, lit: f32, open: f32, thick: f32) -> ve
     let sss = vec3f(.48, .82, 1.0) * pow(saturate(dot(v, -sun)), 2.5) * (.08 + .16 * lit) * (1. - .45 * thick) * daylight();
     // Crisp micro-crystal snow glint in direct sunlight.
     let h = normalize(sun + v);
-    let sparkCell = grain(s * 340. + floor(v * 2.5) * .35);
-    let glint = smoothstep(.88, .99, sparkCell) * pow(saturate(dot(n, h)), 28.) * lit * frame.direct.w * 1.4;
+    let sparkCell = grain(s * 340.);
+    let glint = crystals * smoothstep(.84, .99, sparkCell) * pow(saturate(dot(n, h)), 28.) * lit * frame.direct.w * 1.4;
     let base = vec3f(.89, .955, 1.0) * (direct + sky * open) * mix(.84, 1.03, thick);
     return base + sss + frame.direct.rgb * glint;
 }
@@ -569,52 +569,72 @@ struct Shade {
         }
     }
 
-    // Snow settles softly on true upward ledges (shoulders, hood, hat crown),
-    // gathers inside actual cloth fold hollows and seams, and dusts lower hems,
-    // staying thin and translucent at the rim and sparse on vertical cloth.
-    let lowHem = smoothstep(.30, .10, t.bind.y);
+    // Loose snow hits boots and sleeves first. In the bind pose a hand
+    // stays outboard even when both arms come together in a tuck. Use
+    // those coordinates for the grains too so they move with the cloth.
+    let lowHem = 1. - smoothstep(.10, .30, t.bind.y);
+    let top = m.span.z < 0.;
     let cloth = weave == SHELL || weave == KNIT || weave == FLEECE;
-    // A fall packs it on from all sides, and most of all into cloth.
+    let cuff = smoothstep(.33, .56, abs(t.bind.x))
+        * (1. - smoothstep(1.34, 1.5, t.bind.y)) * (1. - lowHem);
     let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * skier.state.z;
-    let load = max(t.state.y * skier.origin.w * (.16 + .88 * lowHem), packed);
+    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .69 * cuff);
+    let load = max(loose, packed);
     var snow = 0.;
     var thick = 0.;
     var snowBlend = 0.;
     var gran = vec3f(0.);
+    let crystals = 1. - smoothstep(.0015, .005, pixel);
+    let crumbs = 1. - smoothstep(.004, .013, pixel);
     if load > .004 {
         let s = t.bind;
-        let softC = grain(s * 16. + vec3f(1.3, .7, 4.1));
-        let medC = grain(s * 38. + vec3f(softC * 1.4, .0, 5.3));
-        let fineC = grain(s * 105. + vec3f(medC * 1.1, 3.7, 1.9));
-        let crystal = .42 * softC + .36 * medC + .22 * fineC;
+        // Streaks on the topsheet follow the ski. Break the edge into
+        // little beads at a separate scale from the length of the drift.
+        let stretch = select(vec3f(1.), vec3f(1.52, 1., .67), top);
+        let driftCell = grain(s * stretch * 19. + vec3f(1.3, .7, 4.1));
+        let lumps = grain(s * stretch * 58. + vec3f(driftCell * 1.8, .0, 5.3));
+        let grit = mix(.5, grain(s * 126. + vec3f(lumps, 3.7, 1.9)), crumbs);
+        let flecks = mix(.5, grain(s * 315. + 11.), crystals);
+        let ridges = mix(.5, grain(s * stretch * 173. + 23.), crumbs);
         let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
-        let foldHollow = saturate((1. - hollow) * 3.2 + t.state.z * .75) * .56;
-        let upShelf = smoothstep(.42, .88, t.ledge) * .64;
-        let vertShed = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
-        let lie = (upShelf + lowHem * .66 + seamTrap + foldHollow) * mix(vertShed, 1., saturate(foldHollow + seamTrap))
-            + .42 * packed;
-        let want = saturate(load * lie * 1.25);
-        let thresh = .74 - .54 * want;
-        let raw = smoothstep(thresh, thresh + .46, crystal) * smoothstep(.04, .32, want);
-        let rimSoft = pow(raw, 1.45) * mix(.44, .82, raw);
-        let frost = .30 * smoothstep(.03, .38, want) * smoothstep(.46, .88, .55 * medC + .45 * fineC)
-            * saturate(upShelf + seamTrap * 1.3 + foldHollow * 1.2 + lowHem * .75);
-        snow = saturate(max(rimSoft, frost));
-        thick = smoothstep(thresh + .10, thresh + .46, crystal) * rimSoft;
-        snowBlend = saturate(rimSoft * .55 + frost * .25);
-        gran = (vec3f(grain(s * 140.), grain(s * 140. + 11.), grain(s * 140. + 23.)) - .5) * .20;
+        let fold = saturate((1. - hollow) * 3.2 + t.state.z * .75);
+        let shelf = smoothstep(.34, .88, t.ledge);
+        let keep = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
+        let lie = (.59 * shelf + lowHem * .59 + seamTrap + .56 * fold + cuff * .38)
+            * max(keep, saturate(fold + seamTrap + cuff * .7)) + .42 * packed;
+        let want = saturate(load * lie * 1.18);
+        let cells = .34 * driftCell + .26 * lumps + .15 * grit + .14 * ridges + .11 * flecks;
+        let level = cells - (.73 - .365 * want);
+        let width = .022 + min(.145, 11. * pixel);
+        let bank = smoothstep(-width, width + .048, level) * smoothstep(.03, .50, want);
+        // Grains that stick in the weave beyond the compacted patch.
+        let scattered = smoothstep(.55, .73, .18 * lumps + .32 * grit + .5 * flecks);
+        let dust = scattered * smoothstep(.04, .36, want) * .86;
+        snow = saturate(max(bank * (.87 + .12 * grit), dust));
+        thick = bank * (.36 + .64 * smoothstep(.0, .19, level)) + .25 * dust;
+        snowBlend = saturate(.98 * bank + .7 * dust);
+        gran = (vec3f(flecks, ridges, grit) - .5) * .44;
     }
-    // Soft powder surface grain without a hard paint-lip bevel.
-    let tx = dpdx(thick);
-    let ty = dpdy(thick);
+    // Differentiate the actual relief, in metres. Limit the resulting
+    // slope at a silhouette after converting it to physical units.
+    let depth = thick * select(.0036, .0063, top);
+    let tx = dpdx(depth);
+    let ty = dpdy(depth);
     var snowN = n;
+    var snowLight = vec3f(1.);
     if snowBlend > .001 {
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
-        let snowSlope = (r1 * tx + r2 * ty) * sign(det) / max(abs(det), 1e-12);
-        let clampedSlope = snowSlope * min(1., 1.4 / max(length(snowSlope), 1e-4)) * .0035;
-        snowN = normalize(mix(n, normalize(flat_n - clampedSlope + gran * (.30 + .55 * thick)), snowBlend));
+        let slope = (r1 * tx + r2 * ty) * sign(det) / max(abs(det), 1e-12);
+        let bevel = slope * min(1., .66 / max(length(slope), 1e-4));
+        snowN = normalize(mix(n, normalize(flat_n - bevel + gran), snowBlend));
+        // Even a shaded bank has a bright upper rim and a cool, occluded
+        // lower edge. The darkest grains are where they touch the fabric.
+        let edgeShade = saturate(length(bevel) * 1.3 - (snowN.y - flat_n.y));
+        let shelter = saturate(.63 * edgeShade + .48 * (1. - thick));
+        snowLight = mix(vec3f(1.14, 1.125, 1.1), vec3f(.59, .72, .84), shelter);
+        dye *= 1. - .18 * edgeShade * snowBlend;
     }
     // Only fresh snow is as white as that: white plastic keeps its shape.
     let bright = max(dye.x, max(dye.y, dye.z));
@@ -669,7 +689,7 @@ struct Shade {
         let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
-        c = mix(c, clinging(snowN, v, t.bind, lit, open * svf, thick) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+        c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
         return Shade(vec4f(air(t.p, c), 0.), veil(t));
     }
 
@@ -731,6 +751,6 @@ struct Shade {
     let fuzz_exp = select(3.2, 2.4, weave == KNIT || weave == FLEECE);
     let fuzz = m.sheen * pow(1. - ndv, fuzz_exp);
     c += mix(dye, vec3f(.58, .72, .94), .32) * fuzz * (fill + .30 * frame.direct.rgb * lit * saturate(ndl + .4) + .25 * lampLight);
-    c = mix(c, clinging(snowN, v, t.bind, lit, open * svf, thick) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+    c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
     return Shade(vec4f(air(t.p, c), 0.), veil(t));
 }
