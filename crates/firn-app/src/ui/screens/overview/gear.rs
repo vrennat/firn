@@ -1,6 +1,7 @@
-//! A single viewport. Horizontal input changes skis, vertical input follows
-//! the light down the first column, then down the second.
+//! Each visible row is independent. The highlight follows its current
+//! choice, and the outline and arrows show which row takes horizontal input.
 use super::*;
+use crate::game::GearRow;
 use egui::Mesh;
 use firn_sim::ski::SkiShape;
 
@@ -15,8 +16,18 @@ fn quad(mesh: &mut Mesh, vertices: [Pos2; 4], inks: [Color32; 4]) {
     mesh.add_triangle(first, first + 2, first + 3);
 }
 
-fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, theme: &UiTheme, scale: f32) -> bool {
-    let hit = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
+fn tile(
+    ui: &Ui,
+    rect: Rect,
+    id: (&str, usize),
+    active: bool,
+    focused: bool,
+    theme: &UiTheme,
+    scale: f32,
+) -> bool {
+    let hit = ui
+        .interact(rect, ui.scope_id().with(id), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     let fill = if active || hit.hovered() {
         theme.panel_hi()
@@ -24,7 +35,11 @@ fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, theme: &UiTheme, s
         theme.well()
     };
     p.rect_filled(rect, 5., fill);
-    if active {
+    if active && !focused {
+        let c = rect.center_bottom() - vec2(0., 2. * scale);
+        let v = vec2(rect.width() * 0.23, 0.);
+        p.line_segment([c - v, c + v], Stroke::new(2. * scale, theme.accent()));
+    } else if active {
         p.rect_stroke(
             rect,
             5.,
@@ -37,19 +52,19 @@ fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, theme: &UiTheme, s
 
 // Use the actual planform, including the progressive sidecut and tapered tips.
 fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
-    let px = (rect.width() / 1.90).min(rect.height() / 0.40);
+    let px = (rect.height() / 1.95).min(rect.width() / 0.40);
     for side in [-1., 1.] {
-        let y = rect.center().y + side * px * 0.112;
-        let start = rect.center().x - px * shape.length as f32 * 0.5;
+        let x = rect.center().x + side * px * 0.112;
+        let start = rect.center().y + px * shape.length as f32 * 0.5;
         let edge = |i: usize, sign: f32| {
             let s = shape.length * i as f64 / 36.;
             pos2(
-                start + s as f32 * px,
-                y + sign * shape.half_width(s + shape.tail()) as f32 * px * 1.25,
+                x + sign * shape.half_width(s + shape.tail()) as f32 * px * 1.25,
+                start - s as f32 * px,
             )
         };
         let mut mesh = Mesh::default();
-        let fringe = vec2(0., 0.78);
+        let fringe = vec2(0.78, 0.);
         for i in 0..36 {
             let dye = if (28..31).contains(&i) {
                 Color32::from_rgb(38, 82, 107)
@@ -63,10 +78,10 @@ fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
             quad(&mut mesh, [d, c, c + fringe, d + fringe], fade);
         }
         p.add(Shape::mesh(mesh));
-        let mid = start - shape.tail() as f32 * px;
-        for x in [-0.119, 0.122] {
+        let mid = start + shape.tail() as f32 * px;
+        for offset in [-0.119, 0.122] {
             p.rect_filled(
-                Rect::from_center_size(pos2(mid + x * px, y), vec2(0.097 * px, 0.067 * px)),
+                Rect::from_center_size(pos2(x, mid - offset * px), vec2(0.067 * px, 0.097 * px)),
                 1.,
                 Color32::from_rgb(3, 19, 40),
             );
@@ -167,6 +182,18 @@ fn light(p: &egui::Painter, rect: Rect, time: TimeOfDay) {
     ));
 }
 
+/// Keep the differences between skis with the same waist visible. Preset
+/// geometry supplies the numbers and the silhouettes, not a separate UI table.
+fn feel(ski: SkiPreset) -> (&'static str, &'static str) {
+    match ski {
+        SkiPreset::Carver => ("Tight turns on firm snow", "Camber"),
+        SkiPreset::AllMountain => ("Balanced turns on and off the piste", "Tip rocker"),
+        SkiPreset::Compact => ("Short and easy to turn in tight spaces", "Tip rocker"),
+        SkiPreset::Powder => ("Wide turns in deep snow", "Dual rocker"),
+        SkiPreset::Float => ("Long, stiff skis for open snowfields", "Tip rocker"),
+    }
+}
+
 pub(super) fn draw(
     ui: &mut Ui,
     theme: &UiTheme,
@@ -178,143 +205,162 @@ pub(super) fn draw(
     let (bounds, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter();
-    let scale = scale.min(bounds.width() / 317.).min(height / 345.);
     let width = bounds.width();
-    let gap = 8. * scale;
-    let title = 24. * scale;
-    let use_height = height.min(480. * scale);
-    let top = bounds.top() + 2. * scale;
-    let row = |y, h| Rect::from_min_size(pos2(bounds.left(), y), vec2(width, h));
-    let heading = |row: Rect, title: &str, glyph: PromptGlyph| {
+    let s = scale.min(width / 370.).min(height / 276.);
+    let gap = 6. * s;
+    let content = height.min(456. * s);
+    let heading_h = 28. * s;
+    let space = content - 2. * heading_h - 86. * s;
+    let skis_h = space * 0.57;
+    let time_h = space - skis_h;
+    let left = bounds.left();
+    let top = bounds.top();
+    let light_top = top + heading_h + skis_h + 72. * s;
+
+    let heading = |y, title: &str, row| {
+        let focus = session.gear_row == row;
+        let center = pos2(left, y + heading_h * 0.5);
         p.text(
-            row.left_center(),
+            center,
             Align2::LEFT_CENTER,
             title,
-            FontId::proportional(13. * scale),
-            theme.accent(),
+            FontId::proportional(16. * s),
+            if focus {
+                theme.text_primary()
+            } else {
+                theme.text_muted()
+            },
         );
-        let s = scale * 0.84;
-        let width = glyph.width(device, session.pad_style(), s);
-        crate::ui::prompts::paint_badge(
-            p,
-            theme,
-            row.right_center() - vec2(width, 0.),
-            glyph,
-            device,
-            session.pad_style(),
-            s,
+        if focus {
+            let glyph = PromptGlyph::Horizontal;
+            let style = session.pad_style();
+            let size = 0.86 * s;
+            let w = glyph.width(device, style, size);
+            crate::ui::prompts::paint_badge(
+                p,
+                theme,
+                center + vec2(width - w, 0.),
+                glyph,
+                device,
+                style,
+                size,
+            );
+        }
+    };
+    let label = |rect: Rect, text: &str, y: f32| {
+        let measure = p.layout_no_wrap(
+            text.into(),
+            FontId::proportional(14. * s),
+            theme.text_primary(),
+        );
+        let fit = ((rect.width() - 6. * s) / measure.size().x).min(1.);
+        p.text(
+            pos2(rect.center().x, y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(14. * s * fit),
+            theme.text_primary(),
         );
     };
-    heading(row(top, title), "Skis", PromptGlyph::Horizontal);
     let mut cmd = UiCommand::None;
-    // Three to a row. With the reward track on, what is locked is not here.
-    let mut skis = SkiPreset::ALL.to_vec();
-    skis.retain(|&s| session.settings.progress.ski(s));
-    let tile_h = use_height * 0.156;
-    let tile_w = (width - 2. * gap) / 3.;
-    let skis_top = top + title + gap * 0.5;
-    let rows = skis.len().div_ceil(3) as f32;
-    for (i, preset) in skis.into_iter().enumerate() {
-        let active = session.settings.ski == preset;
-        let shape = SkiShape::preset(preset);
-        let at = pos2(
-            bounds.left() + (i % 3) as f32 * (tile_w + gap),
-            skis_top + (i / 3) as f32 * (tile_h + gap),
+    heading(top, "Skis", GearRow::Skis);
+    let skis = SkiPreset::ALL
+        .into_iter()
+        .filter(|&ski| session.settings.progress.ski(ski));
+    let pitch = (width + gap) / skis.clone().count().max(1) as f32;
+    let skis_top = top + heading_h + gap;
+    for (i, preset) in skis.enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(left + i as f32 * pitch, skis_top),
+            vec2(pitch - gap, skis_h),
         );
-        let rect = Rect::from_min_size(at, vec2(tile_w, tile_h));
-        if tile(ui, rect, ("ski", i), active, theme, scale) {
+        let active = session.settings.ski == preset;
+        if tile(
+            ui,
+            rect,
+            ("ski", i),
+            active,
+            session.gear_row == GearRow::Skis,
+            theme,
+            s,
+        ) {
             cmd = UiCommand::SelectSki(preset);
         }
-        let ink = if active {
-            theme.accent()
-        } else {
-            theme.text_muted()
-        };
-        let center = rect.center();
+        let inset = rect.shrink2(vec2(5., 7.) * s);
+        let drawing = Rect::from_min_max(inset.min, inset.max - vec2(0., 22. * s));
         ski(
             p,
-            Rect::from_center_size(center, vec2(tile_w * 0.80, tile_h * 0.4)),
-            &shape,
-            ink,
+            drawing,
+            &SkiShape::preset(preset),
+            if active {
+                theme.accent()
+            } else {
+                theme.text_muted()
+            },
         );
-        p.text(
-            center - vec2(0., tile_h * 0.31),
-            Align2::CENTER_CENTER,
-            preset.name(),
-            FontId::proportional(13.7 * scale),
-            theme.text_primary(),
-        );
-        p.text(
-            center + vec2(0., tile_h * 0.31),
-            Align2::CENTER_CENTER,
-            format!("{:.0} mm", shape.waist * 1000.),
-            FontId::monospace(11. * scale),
-            ink,
-        );
+        label(rect, preset.name(), rect.bottom() - 15. * s);
     }
+
     let shape = SkiShape::preset(session.settings.ski);
-    let profile = match session.settings.ski {
-        SkiPreset::Carver => "Twin tip • Camber",
-        SkiPreset::AllMountain | SkiPreset::Compact | SkiPreset::Float => "Tip rocker",
-        SkiPreset::Powder => "Dual rocker",
-    };
+    let (description, profile) = feel(session.settings.ski);
+    let detail = pos2(left, skis_top + skis_h);
+    p.text(
+        detail + vec2(0., 19. * s),
+        Align2::LEFT_CENTER,
+        description,
+        FontId::proportional(16. * s),
+        theme.text_primary(),
+    );
     let specs = format!(
-        "{:.0} cm     /     {:.0} m radius     /     {profile}",
+        "{:.0} cm   /   {:.0} mm waist   /   {:.0} m radius   /   {profile}",
         shape.length * 100.,
+        shape.waist * 1000.,
         shape.radius
     );
-    let base = skis_top + rows * (tile_h + gap) - gap;
-    let h = use_height * 0.075;
     p.text(
-        row(base, h).center(),
-        Align2::CENTER_CENTER,
+        detail + vec2(0., 41. * s),
+        Align2::LEFT_CENTER,
         specs,
-        FontId::proportional(12.5 * scale),
+        FontId::proportional(13.5 * s),
         theme.text_muted(),
     );
-    let label_top = base + h + gap;
-    heading(row(label_top, title), "Time of day", PromptGlyph::Vertical);
-    let times_top = label_top + title + gap * 0.5;
-    let times_h = (bounds.top() + use_height - 3. * scale - times_top - 2. * gap) / 3.;
-    let times_w = (width - gap) * 0.5;
+
+    heading(light_top, "Time of day", GearRow::Light);
+    let pitch = (width + gap) / TimeOfDay::ALL.len() as f32;
     for (i, time) in TimeOfDay::ALL.into_iter().enumerate() {
-        let active = session.settings.time_of_day == time;
-        let at = pos2(
-            bounds.left() + (i / 3) as f32 * (times_w + gap),
-            times_top + (i % 3) as f32 * (times_h + gap),
+        let rect = Rect::from_min_size(
+            pos2(left + i as f32 * pitch, light_top + heading_h + gap),
+            vec2(pitch - gap, time_h),
         );
-        let rect = Rect::from_min_size(at, vec2(times_w, times_h));
-        if tile(ui, rect, ("light", i), active, theme, scale) {
+        let active = session.settings.time_of_day == time;
+        if tile(
+            ui,
+            rect,
+            ("light", i),
+            active,
+            session.gear_row == GearRow::Light,
+            theme,
+            s,
+        ) {
             cmd = UiCommand::SelectTimeOfDay(time);
         }
-        let size = vec2((times_w * 0.39).min(83. * scale), times_h - 8. * scale);
+        let inset = rect.shrink(4. * s);
         light(
             p,
-            Rect::from_min_size(
-                rect.right_top() + vec2(-size.x - 4. * scale, 4. * scale),
-                size,
-            ),
+            Rect::from_min_max(inset.min, inset.max - vec2(0., 36. * s)),
             time,
         );
-        let anchor = rect.left_center() + vec2(11. * scale, 0.);
+        label(rect, time.label(), rect.bottom() - 30. * s);
         p.text(
-            anchor - vec2(0., 7.5 * scale),
-            Align2::LEFT_CENTER,
-            time.label(),
-            FontId::proportional(14. * scale),
-            theme.text_primary(),
-        );
-        let hour = if active {
-            theme.accent()
-        } else {
-            theme.text_muted()
-        };
-        p.text(
-            anchor + vec2(0., 8.5 * scale),
-            Align2::LEFT_CENTER,
+            rect.center_bottom() - vec2(0., 13. * s),
+            Align2::CENTER_CENTER,
             time.hour_label(),
-            FontId::monospace(11. * scale),
-            hour,
+            FontId::monospace(12. * s),
+            if active {
+                theme.accent()
+            } else {
+                theme.text_muted()
+            },
         );
     }
     cmd

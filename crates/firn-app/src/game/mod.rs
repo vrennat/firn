@@ -151,6 +151,14 @@ impl PlacesTab {
     }
 }
 
+/// Moving between the two rows never edits the other choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GearRow {
+    #[default]
+    Skis,
+    Light,
+}
+
 /// Active tab inside the Mountain Overview screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverviewTab {
@@ -366,6 +374,7 @@ pub struct GameSession {
     pub places_focus: usize,
     pub places_tab: PlacesTab,
     pub overview_tab: OverviewTab,
+    pub(crate) gear_row: GearRow,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
     /// Set when keys or the pad move the focus, so the list scrolls to it.
@@ -493,6 +502,7 @@ impl GameSession {
             places_focus: 0,
             places_tab: PlacesTab::All,
             overview_tab: OverviewTab::DropPoint,
+            gear_row: GearRow::Skis,
             pause_focus: 0,
             options_tab: OptionsTab::default(),
             options_focus: 0,

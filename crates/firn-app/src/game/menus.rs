@@ -497,38 +497,47 @@ impl GameSession {
                     }
                 }
                 OverviewTab::Conditions => self.step_conditions(actions),
-                OverviewTab::GearAndLight => {
-                    if actions.left || actions.right {
-                        let idx = SkiPreset::ALL
-                            .iter()
-                            .position(|&s| s == self.settings.ski)
-                            .unwrap_or(1);
-                        let n = SkiPreset::ALL.len();
-                        let step = if actions.right { 1 } else { n - 1 };
-                        for offset in 1..=n {
-                            let ski = SkiPreset::ALL[(idx + offset * step) % n];
-                            if self.settings.progress.ski(ski) {
-                                self.apply_command(UiCommand::SelectSki(ski));
-                                break;
-                            }
-                        }
-                    }
-                    if actions.up || actions.down {
-                        let idx = TimeOfDay::ALL
-                            .iter()
-                            .position(|&t| t == self.settings.time_of_day)
-                            .unwrap_or(3);
-                        let next = if actions.down {
-                            (idx + 1) % TimeOfDay::ALL.len()
-                        } else {
-                            (idx + TimeOfDay::ALL.len() - 1) % TimeOfDay::ALL.len()
-                        };
-                        self.settings.time_of_day = TimeOfDay::ALL[next];
-                        self.settings_dirty = true;
-                        self.sync_settings_to_subsystems();
-                        self.play_ui(UiSound::Move);
+                OverviewTab::GearAndLight => self.step_gear(actions),
+            }
+        }
+    }
+
+    fn step_gear(&mut self, actions: MenuActions) {
+        if actions.up != actions.down {
+            let row = if actions.up {
+                GearRow::Skis
+            } else {
+                GearRow::Light
+            };
+            if row != self.gear_row {
+                self.gear_row = row;
+                self.play_ui(UiSound::Move);
+            }
+            return;
+        }
+        if actions.left == actions.right {
+            return;
+        }
+        let next = |i: usize, n: usize| (i + if actions.right { 1 } else { n - 1 }) % n;
+        match self.gear_row {
+            GearRow::Skis => {
+                let skis = SkiPreset::ALL;
+                let mut i = skis.iter().position(|&s| s == self.settings.ski).unwrap();
+                for _ in 0..skis.len() {
+                    i = next(i, skis.len());
+                    if self.settings.progress.ski(skis[i]) {
+                        self.apply_command(UiCommand::SelectSki(skis[i]));
+                        break;
                     }
                 }
+            }
+            GearRow::Light => {
+                let times = TimeOfDay::ALL;
+                let i = times
+                    .iter()
+                    .position(|&t| t == self.settings.time_of_day)
+                    .unwrap();
+                self.apply_command(UiCommand::SelectTimeOfDay(times[next(i, times.len())]));
             }
         }
     }
