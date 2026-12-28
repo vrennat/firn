@@ -105,6 +105,13 @@ fn flatness(edges: vec2f, width: f32) -> f32 {
     return 1. - smoothstep(0., .17, abs(edges.x - edges.y) / (2. * width));
 }
 
+// Height is measured from undisturbed snow. A tail skimming a trough
+// can be below that surface while bearing almost no weight. Keep the
+// trough in the cells, but let the little edge and its lip release.
+fn edgeLoad(pressure: f32, soft: f32) -> f32 {
+    return mix(.08 + .92 * smoothstep(60., 1450., pressure), 1., soft);
+}
+
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
 @fragment fn imprint(s: Slice) -> @location(0) vec4f {
@@ -230,7 +237,8 @@ fn freshPrint(s: Slice) -> vec4f {
     // barely grazes the surface. Keep that grazing contact visible.
     let loaded = smoothstep(160., 2200., s.contact.w) * smoothstep(.0, .0006, deep);
     let buried = smoothstep(0., .0015, deep);
-    let touch = mix(buried, max(buried, loaded), flat_base);
+    let support = edgeLoad(s.contact.w, soft);
+    let touch = mix(buried, max(buried, loaded), flat_base) * support;
     let strength = mix(1., mix(.876, .887, rough), wiped);
     // Reduce peak polish before applying the touch falloff. Doing this
     // after it can drive a shallow cut below the .79 visibility threshold.
@@ -247,7 +255,7 @@ fn freshPrint(s: Slice) -> vec4f {
     let mask = (1. - smoothstep(width + .122, width + .211, abs(x))) * blend;
     // Fade the depth at the tips of a broad wipe without breaking its polish.
     let pressure = mix(1., 1.-smoothstep(.54,1.,abs(x)/width), ends);
-    return vec4f(sqrt(depth / .38 * pressure) * blend, max(rim * lip, crumbs) * blend, imprint, mask);
+    return vec4f(sqrt(depth / .38 * pressure * support) * blend, max(rim * lip * support, crumbs) * blend, imprint, mask);
 }
 
 // The same track on a coarser map: how much darker a texel is on average. A
@@ -283,7 +291,7 @@ fn freshPrint(s: Slice) -> vec4f {
     var half = mix(mix(mix(.016, width, flat_base), width + .015, skid), width + .01, soft);
     // As `detail` in snow.wgsl shades the full profile.
     var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .12 * wiped), .39, soft);
-    if s.kind < .5 {strength *= mix(smoothstep(0., .0015, deep), 1., soft);}
+    if s.kind < .5 {strength *= mix(smoothstep(0., .0015, deep), 1., soft) * edgeLoad(s.contact.w, soft);}
     strength *= mix(1., .3, flat_base);
     // As `faint` in `imprint` comes out.
     strength *= 1. - ice * (1. - soft) * mix(.55, .73, max(wiped, flat_base));

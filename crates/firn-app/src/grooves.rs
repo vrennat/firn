@@ -561,6 +561,74 @@ mod tests {
         }
     }
 
+    // A rolling tail can still be below the original surface as the ski
+    // unloads. The shallow furrow is not a fresh, fully pressed edge.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_ski_that_unweights_loses_its_dark_line_and_raised_lip() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        for side in [-1., 1.] {
+            let mut bands = Bands::default();
+            let mut marks = (0..120)
+                .chain([400])
+                .map(|i| {
+                    let z = 0.1 + f64::from(i) * 0.025;
+                    let share = (z - 1.6).abs().min(1.);
+                    SkiMark {
+                        weather: 0.,
+                        position: DVec3::new(1.60, 0., z),
+                        along: DVec3::Z,
+                        across: DVec3::X * side,
+                        half_width: 0.06,
+                        length: 0.025,
+                        depth: [0.004, -0.027],
+                        slip: 0.3,
+                        pressure: (10. + 2250. * share) as f32,
+                        hardness: 0.68,
+                        ski: 0,
+                    }
+                })
+                .collect();
+            for pass in ["fresh", "revisited"] {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                map.stamp(
+                    &g,
+                    &mut e,
+                    DVec2::ZERO,
+                    std::mem::take(&mut marks),
+                    &mut bands,
+                    None,
+                );
+                g.queue.submit([e.finish()]);
+                let shot = square(&g, &map);
+                map.reset();
+                let contrast = |start: usize| {
+                    let rows = shot.chunks_exact(256).skip(start).take(12);
+                    rows.flatten().map(dark).sum::<f32>() / 12.
+                };
+                let a = contrast(36);
+                let b = contrast(122);
+                let c = contrast(208);
+                eprintln!("{pass} {side}: {a:.2} {b:.2} {c:.2}");
+                assert!(
+                    a.min(c) > 0.8 && b < 0.18 * a.min(c),
+                    "{pass} {side}: {a} {b} {c}"
+                );
+                let rim = |start| {
+                    shot.chunks_exact(256)
+                        .skip(start)
+                        .take(12)
+                        .flatten()
+                        .map(|s| s[1])
+                        .max()
+                        .unwrap()
+                };
+                assert!(rim(122) < rim(36));
+            }
+        }
+    }
+
     /// The same carve, skid and flat ski on groomed snow and on ice.
     #[test]
     #[ignore = "requires a WebGPU adapter"]

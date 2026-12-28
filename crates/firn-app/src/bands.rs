@@ -262,7 +262,12 @@ impl Bands {
             && before.max(now) > -FLAT;
         let harder = (m.hardness - last.hardness).abs() > 0.05;
         let drifts = m.ski < POLES && (drift(m) - drift(&first)).abs() > 0.25;
-        let other = deeper || rolls || harder || drifts;
+        // The archive keeps the heaviest load in a band. Split during
+        // release, or a light tail reappears as half a metre of dark edge.
+        // The imprint shader reaches full contrast at 1450 Pa.
+        let lifts =
+            m.ski < POLES && (m.pressure.min(1450.) - first.pressure.min(1450.)).abs() > 220.;
+        let other = deeper || rolls || harder || drifts || lifts;
         if joined && chord.length() < LONG && off < BEND && !other {
             // Keep the deepest and hardest of what the band stands for. Both
             // depths come from one slice, as they say how the ski was tilted.
