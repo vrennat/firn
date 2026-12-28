@@ -3,8 +3,8 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Resolution, SkiControls, UiSize, Units,
-    UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, LocalSkiers, OtherTracks, Resolution,
+    SkiControls, UiSize, Units, UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -45,7 +45,7 @@ impl OptionsTab {
     pub fn options(self) -> &'static [OptionId] {
         use OptionId::*;
         match self {
-            Self::Gameplay => &[Units, Hud, ButtonHints],
+            Self::Gameplay => &[Units, Hud, ButtonHints, LocalSkiers, OtherTracks],
             Self::Controls => &[
                 SkiLayout,
                 LookSensitivity,
@@ -85,6 +85,8 @@ pub enum OptionId {
     Units,
     Hud,
     ButtonHints,
+    LocalSkiers,
+    OtherTracks,
     SkiLayout,
     LookSensitivity,
     InvertLookY,
@@ -178,6 +180,14 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
+const SKIERS: [LocalSkiers; 5] = [
+    LocalSkiers::Off,
+    LocalSkiers::Learner,
+    LocalSkiers::Cruiser,
+    LocalSkiers::Racer,
+    LocalSkiers::Mixed,
+];
+const TRACKS: [OtherTracks; 2] = [OtherTracks::Seen, OtherTracks::Felt];
 const LAYOUTS: [SkiControls; 3] = [
     SkiControls::Classic,
     SkiControls::TwinEdges,
@@ -223,6 +233,8 @@ impl OptionId {
             Self::Units => "Units",
             Self::Hud => "In-Run HUD",
             Self::ButtonHints => "Button Hints",
+            Self::LocalSkiers => "Local Skiers",
+            Self::OtherTracks => "Other Skiers’ Tracks",
             Self::SkiLayout => "Ski Controls",
             Self::LookSensitivity => "Look Sensitivity",
             Self::InvertLookY => "Invert Look Y",
@@ -258,6 +270,10 @@ impl OptionId {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
             Self::Hud => "Speed, wind and a warning when you ski uphill.",
             Self::ButtonHints => "Hints fade at speed and return for stops and tricks.",
+            Self::LocalSkiers => "Practice on groomed runs offline. Mixed brings all three skiers.",
+            Self::OtherTracks => {
+                "Felt changes the snow. Seen only draws new tracks. Old cuts stay."
+            }
             Self::SkiLayout => {
                 "Twin Edges splits turns across both sticks. Two Feet adds trigger pressure."
             }
@@ -351,6 +367,13 @@ impl OptionId {
         }
         match self {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
+            Self::LocalSkiers => Control::Choice(
+                &["Off", "Learner", "Cruiser", "Racer", "Mixed"],
+                index_of(&SKIERS, s.local_skiers),
+            ),
+            Self::OtherTracks => {
+                Control::Choice(&["Seen", "Felt"], index_of(&TRACKS, s.other_tracks))
+            }
             Self::SkiLayout => Control::Choice(
                 &["Classic", "Twin Edges", "Two Feet"],
                 index_of(&LAYOUTS, s.ski_controls),
@@ -400,6 +423,8 @@ impl OptionId {
                 }
                 match self {
                     Self::Units => pick(&UNITS, i, &mut s.units),
+                    Self::LocalSkiers => pick(&SKIERS, i, &mut s.local_skiers),
+                    Self::OtherTracks => pick(&TRACKS, i, &mut s.other_tracks),
                     Self::SkiLayout => pick(&LAYOUTS, i, &mut s.ski_controls),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),

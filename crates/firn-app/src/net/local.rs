@@ -1,0 +1,367 @@
+//! Offline company on groomed runs. A local skier is another pilot of
+//! the 1 kHz game, with their own input, skis and snow. Only poses and
+//! ski cuts cross into the player's ride, just like a guest on the LAN.
+
+mod guide;
+mod worker;
+use std::sync::Arc;
+use worker::Worker;
+
+use super::{GameSession, Knocks, Mode, Moment, Partner, ReturnTo, Screen, Shown, spray::Spray};
+use crate::{
+    character::{draw::Fitting, look::presets},
+    cuts::{Cut, Recorder, Strip},
+    ride::{Hill, Ride},
+    settings::{LocalSkiers, OtherTracks},
+};
+use firn_sim::{
+    sim::{Sim, Spawn},
+    snapshot::{SimEvent, Snapshot},
+    snow::Thrown,
+};
+use glam::Vec3Swizzles;
+use guide::{Guide, Neighbour, Piste, Style, styles};
+
+/// Match a 20 Hz peer. Feed all the physics ticks between poses, even if
+/// multiple poses fall in one slow frame.
+const SEND: u64 = 50;
+
+struct Skier {
+    sim: Box<Sim>,
+    guide: Guide,
+    cuts: Recorder,
+    last: Option<Cut>,
+    knocks: Knocks,
+    start: u64,
+    poses: Vec<Moment>,
+    tracks: Vec<Strip>,
+}
+
+impl Skier {
+    fn new(hill: &Hill, player: &Sim, style: Style, at: usize, spawn: Spawn, start: u64) -> Self {
+        let mut setup = player.setup;
+        setup.ski = style.skis;
+        let mut sim = Box::new(Sim::with_tuning(
+            &**hill,
+            spawn,
+            setup,
+            player.skier.tune.clone(),
+        ));
+        sim.snow = player.snow.clone();
+        Self {
+            sim,
+            guide: Guide::new(style, at),
+            cuts: Recorder::default(),
+            last: None,
+            knocks: Knocks::default(),
+            start,
+            poses: Vec::new(),
+            tracks: Vec::new(),
+        }
+    }
+
+    fn ski(&mut self, through: u64, piste: &Piste, hill: &Hill, others: &[Neighbour]) {
+        while self.start + self.sim.snapshot().tick < through {
+            let input = self.guide.drive(&self.sim, hill, piste, others);
+            self.sim.step(&**hill, &input);
+            let s = self.sim.snapshot();
+            self.knocks.note(&s.events);
+            if !s.tick.is_multiple_of(SEND) {
+                continue;
+            }
+            self.poses.push(Moment {
+                stretch: 0,
+                time: s.tick as u32,
+                knocks: std::mem::take(&mut self.knocks),
+                skier: s.clone(),
+            });
+            self.cuts.observe(&self.sim, &**hill, 0, 0, false);
+            for mut cut in self.cuts.cuts.drain(..) {
+                cut.hold(&**hill);
+                self.tracks
+                    .extend(cut.since(self.last, self.guide.style.skis));
+                self.last = Some(cut);
+            }
+        }
+        // Their own particles have already deposited in their simulation.
+        // The guest's spray and trail are reconstructed on this machine.
+        self.sim.spray.drain_new();
+        self.sim.marks.drain();
+    }
+}
+
+struct SkierSlot {
+    style: Style,
+    skier: Option<Box<Skier>>,
+    next: u64,
+    visits: usize,
+    partner: Partner,
+    spray: Spray,
+    tracks: Vec<Strip>,
+}
+
+impl SkierSlot {
+    fn new(style: Style) -> Self {
+        let mut partner = Partner::default();
+        partner.wear(presets()[style.look].look);
+        Self {
+            style,
+            skier: None,
+            next: style.delay,
+            visits: 0,
+            partner,
+            spray: Spray::default(),
+            tracks: Vec::new(),
+        }
+    }
+
+    fn arrive(&mut self, ride: &Ride, piste: &Piste, at: usize, tick: u64) {
+        if self.skier.is_some() || tick < self.next || self.partner.at().is_some() {
+            return;
+        }
+        self.next = tick + 1500;
+        let Some((k, spawn)) = piste.start(
+            &ride.hill,
+            at,
+            self.style,
+            self.visits == 0,
+            ride.snapshot().com.xz(),
+        ) else {
+            return;
+        };
+        let Some(player) = ride.sim() else {
+            return;
+        };
+        self.partner = Partner::default();
+        let looks = presets();
+        let look = looks[(self.style.look + 3 * self.visits) % looks.len()].look;
+        self.partner.wear(look);
+        self.visits += 1;
+        self.spray = Spray::default();
+        self.skier = Some(Box::new(Skier::new(
+            &ride.hill, player, self.style, k, spawn, tick,
+        )));
+    }
+
+    fn advance(&mut self, hill: &Hill, piste: &Piste, tick: u64, others: &[Neighbour]) {
+        if let Some(skier) = &mut self.skier {
+            skier.ski(tick, piste, hill, others);
+        }
+    }
+
+    fn receive(&mut self, piste: &Piste, tick: u64, player: &Snapshot) {
+        let Some(skier) = &mut self.skier else {
+            return;
+        };
+        std::mem::swap(&mut self.tracks, &mut skier.tracks);
+        for pose in skier.poses.drain(..) {
+            let when = (skier.start + u64::from(pose.time)) as f64 * 0.001;
+            self.partner.hear(pose, self.style.skis, when);
+        }
+        let s = skier.sim.snapshot();
+        let gap = s.com.distance(player.com);
+        // Finish the line, or make room for a new skier once this one
+        // has skied out of range. Never join the two sets of tracks.
+        if skier.guide.finished(s, piste) || gap > 155. {
+            self.partner.leave();
+            self.skier = None;
+            self.next = tick + if gap > 110. { 2300 } else { 8500 };
+        }
+    }
+}
+
+struct Group {
+    piste: Arc<Piste>,
+    workers: Vec<Worker>,
+    skiers: Vec<SkierSlot>,
+    at: usize,
+    clock: u64,
+    last: u64,
+}
+
+impl Group {
+    fn new(ride: &Ride, drop: usize, mode: LocalSkiers) -> Option<Self> {
+        let piste = Arc::new(Piste::for_run(&ride.hill, drop)?);
+        let at = piste.nearest(ride.snapshot().com.xz(), None);
+        Some(Self {
+            workers: Worker::for_group(styles(mode).len(), &piste),
+            piste,
+            at,
+            skiers: styles(mode).iter().copied().map(SkierSlot::new).collect(),
+            clock: 0,
+            last: ride.snapshot().tick,
+        })
+    }
+
+    fn step(&mut self, ride: &mut Ride, felt: bool) {
+        let player = ride.snapshot();
+        let elapsed = player.tick.saturating_sub(self.last);
+        if elapsed == 0 {
+            return;
+        }
+        self.last = player.tick;
+        let from = self.clock;
+        self.clock += elapsed;
+        self.at = self.piste.nearest(player.com.xz(), Some(self.at));
+        if self.piste.distance(player.com.xz(), self.at) > 28. {
+            self.at = self.piste.nearest(player.com.xz(), None);
+        }
+        if self.piste.distance(player.com.xz(), self.at) < 16. {
+            for slot in &mut self.skiers {
+                slot.arrive(ride, &self.piste, self.at, from);
+            }
+        }
+        // Every pilot sees the same instant. Nobody knows the input or
+        // next position of whoever happens to ski first in this frame.
+        let mut heads = [None; 3];
+        for (place, slot) in heads.iter_mut().zip(&self.skiers) {
+            *place = slot
+                .skier
+                .as_ref()
+                .map(|b| b.guide.signal(b.sim.snapshot()));
+        }
+        let hill = &ride.hill;
+        let piste = &self.piste;
+        let clock = self.clock;
+        let own = Neighbour::from(player);
+        for (i, slot) in self.skiers.iter_mut().enumerate() {
+            let mut traffic = [own; 3];
+            let mut count = 1;
+            for (j, head) in heads.iter().enumerate() {
+                if let Some(at) = head
+                    && i != j
+                {
+                    traffic[count] = *at;
+                    count += 1;
+                }
+            }
+            if let Some(worker) = self.workers.get_mut(i) {
+                worker.begin(slot, hill, clock, traffic, count);
+            }
+            // This also covers a worker that couldn't accept its skier.
+            slot.advance(hill, piste, clock, &traffic[..count]);
+        }
+        for (worker, slot) in self.workers.iter_mut().zip(&mut self.skiers) {
+            worker.finish(slot);
+        }
+        for slot in &mut self.skiers {
+            slot.receive(piste, clock, player);
+        }
+        for slot in &mut self.skiers {
+            ride.follow(slot.tracks.drain(..).map(|s| (s, felt)));
+        }
+    }
+}
+
+/// The start, snow and selected line identify this group. A reset never
+/// splices a guest pose from the last mountain into the new one.
+#[derive(Default)]
+pub struct Locals {
+    key: Option<(u64, u64, usize, LocalSkiers)>,
+    group: Option<Group>,
+}
+
+impl Locals {
+    pub fn frame(&mut self, game: &mut GameSession, fit: impl Fn(usize) -> Fitting) -> Vec<Shown> {
+        let mode = game.settings.local_skiers;
+        let live = game.screen == Screen::Skiing && !game.scout_from_overview;
+        let paused = matches!(
+            game.screen,
+            Screen::Pause
+                | Screen::MountainMap
+                | Screen::Settings {
+                    return_to: ReturnTo::Pause
+                }
+                | Screen::Controls {
+                    return_to: ReturnTo::Pause
+                }
+        );
+        let enabled = mode != LocalSkiers::Off
+            && (live || paused)
+            && game.ride.sim().is_some()
+            && !game.ride.is_playing_back()
+            && game.expedition.is_none()
+            && game.race.on().is_none();
+        let key = enabled.then(|| {
+            (
+                game.ride.start().0,
+                game.ride.snow_age(),
+                game.settings.drop_index,
+                mode,
+            )
+        });
+        // Hold-to-return and a pin jump travel in the input stream.
+        // They leave the recording and the public start id intact.
+        let jumped = self
+            .group
+            .as_ref()
+            .is_some_and(|g| g.last != game.ride.snapshot().tick)
+            && game.last_snapshot.events.contains(&SimEvent::Restart);
+        if self.key != key || jumped {
+            if self.group.is_some() {
+                game.ride.part();
+            }
+            self.key = key;
+            self.group = key.and_then(|(_, _, drop, m)| Group::new(&game.ride, drop, m));
+        }
+        let Some(group) = &mut self.group else {
+            return Vec::new();
+        };
+        let felt = game.settings.other_tracks == OtherTracks::Felt;
+        if !felt {
+            game.ride.only_show();
+        }
+        if live {
+            group.step(&mut game.ride, felt);
+        }
+        let eye = game.last_view.eye;
+        let own = if game.camera.mode == Mode::Scout {
+            eye
+        } else {
+            game.last_snapshot.com
+        };
+        let now = group.clock as f64 * 0.001;
+        group
+            .skiers
+            .iter_mut()
+            .enumerate()
+            .map(|(i, slot)| {
+                let p = &mut slot.partner;
+                p.animator.fitting = fit(i + 1);
+                p.wind(game.ride.air(), eye);
+                if live {
+                    p.step(now, &*game.ride.hill);
+                }
+                // Occupy a stable renderer slot even when fading behind
+                // the camera. The next skier never borrows this one's clothes.
+                p.shown(eye, own).unwrap_or_else(|| p.hidden())
+            })
+            .collect()
+    }
+
+    pub fn spray(&mut self, game: &GameSession, out: &mut Vec<(f64, Thrown)>) {
+        let Some(group) = &mut self.group else {
+            return;
+        };
+        if game.screen != Screen::Skiing {
+            return;
+        }
+        let Some(sim) = game.ride.sim() else {
+            return;
+        };
+        for slot in &mut group.skiers {
+            if let Some(s) = slot.partner.whole() {
+                out.extend(slot.spray.throw(
+                    s,
+                    slot.style.skis,
+                    (&*game.ride.hill, &sim.snow),
+                    game.last_view.eye,
+                    game.last_snapshot.time,
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

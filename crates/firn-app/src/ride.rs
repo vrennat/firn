@@ -18,6 +18,7 @@ use firn_sim::{
 use firn_world::Mountain;
 use firn_world::World;
 use glam::DVec3;
+use std::sync::Arc;
 
 mod guest;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,16 +26,19 @@ pub use guest::Change;
 
 use crate::{groundwork::Groundwork, settings::TEST_HILL};
 
+/// Local skiers share read access only while a frame is being simulated.
+/// Their threads return it before a weather change or mountain swap.
+#[derive(Clone)]
 pub enum Hill {
-    Fixture(TestHill),
-    Mountain(Box<World>),
+    Fixture(Arc<TestHill>),
+    Mountain(Arc<World>),
 }
 
 impl std::ops::Deref for Hill {
     type Target = dyn Terrain;
     fn deref(&self) -> &Self::Target {
         match self {
-            Self::Fixture(h) => h,
+            Self::Fixture(h) => &**h,
             Self::Mountain(w) => &**w,
         }
     }
@@ -224,7 +228,7 @@ impl Ride {
             speed: 2.5,
         };
         Self {
-            hill: Hill::Fixture(hill),
+            hill: Hill::Fixture(Arc::new(hill)),
             groundwork: None,
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
@@ -275,7 +279,7 @@ impl Ride {
             speed: 2.5,
         };
         Ok(Self {
-            hill: Hill::Mountain(Box::new(world)),
+            hill: Hill::Mountain(Arc::new(world)),
             groundwork: None,
             previous: sim.snapshot().clone(),
             sim: Driver::Demo(Box::new(sim)),
@@ -314,7 +318,7 @@ impl Ride {
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
         Self {
-            hill: Hill::Mountain(Box::new(world)),
+            hill: Hill::Mountain(Arc::new(world)),
             groundwork: None,
             previous,
             sim: Driver::Sim(Box::new(sim)),
@@ -360,7 +364,7 @@ impl Ride {
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
         Self {
-            hill: Hill::Fixture(hill),
+            hill: Hill::Fixture(Arc::new(hill)),
             groundwork: None,
             previous,
             sim: Driver::Sim(Box::new(sim)),
@@ -477,7 +481,7 @@ impl Ride {
         // Test Hill bakes its contact profiles from the tune at construction.
         // Record and playback must both start from that same profile.
         if let Hill::Fixture(hill) = &mut self.hill {
-            *hill = TestHill::new(&snow);
+            *hill = Arc::new(TestHill::new(&snow));
             self.ground = next_ground();
             self.groundwork = None;
         }
@@ -541,7 +545,7 @@ impl Ride {
             Hill::Mountain(w) => {
                 self.ground = next_ground();
                 self.groundwork = None;
-                Some(w)
+                Some(Arc::get_mut(w).expect("all skiers finished this frame"))
             }
             Hill::Fixture(_) => None,
         }
@@ -551,7 +555,7 @@ impl Ride {
     /// mountain never needs to be regenerated when switching drops or weather.
     pub fn into_world(self) -> Option<World> {
         match self.hill {
-            Hill::Mountain(w) => Some(*w),
+            Hill::Mountain(w) => Some(Arc::into_inner(w).expect("all skiers finished this frame")),
             Hill::Fixture(_) => None,
         }
     }

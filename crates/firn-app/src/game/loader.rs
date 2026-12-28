@@ -30,7 +30,7 @@ fn prepared(world: World, outlook: Outlook) -> Result<Box<Loaded>, String> {
     use crate::{camera::Camera, clip, render, ride};
     use firn_sim::terrain::Terrain;
     use glam::{DVec2, DVec3};
-    let hill = ride::Hill::Mountain(Box::new(world));
+    let hill = ride::Hill::Mountain(Arc::new(world));
     let world = hill.world().ok_or("no mountain")?;
     let starts = (0..world.drop_points().len()).map(|i| ride::drop_spawn(world, i));
     let starts: Vec<_> = starts
@@ -50,7 +50,7 @@ fn prepared(world: World, outlook: Outlook) -> Result<Box<Loaded>, String> {
         return Err("no mountain".into());
     };
     Ok(Box::new(Loaded {
-        world: *world,
+        world: Arc::into_inner(world).ok_or("mountain still in use")?,
         groundwork,
     }))
 }

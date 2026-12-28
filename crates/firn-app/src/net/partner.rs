@@ -331,6 +331,10 @@ impl Partner {
             self.animator.shown(pose, fade as f32, false)
         })
     }
+
+    pub(super) fn hidden(&self) -> Shown {
+        self.animator.shown(self.pose.clone(), 0., false)
+    }
 }
 
 /// How much is seen of something that goes from `a` to `b`: nothing at `near[0]`

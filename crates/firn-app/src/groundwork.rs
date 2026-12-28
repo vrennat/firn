@@ -157,7 +157,7 @@ mod tests {
     fn a_new_hour_in_slices_is_the_one_made_at_once() {
         // It has walls.
         let world = firn_world::World::build(firn_world::mountain("halfmoon").unwrap()).unwrap();
-        let hill = Hill::Mountain(Box::new(world));
+        let hill = Hill::Mountain(Arc::new(world));
         let [morning, evening] =
             [Vec3::new(0.7, 0.4, 0.6), Vec3::new(-0.92, 0.14, 0.36)].map(Vec3::normalize);
         let whole = Groundwork::new(&hill, evening, &[]);

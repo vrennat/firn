@@ -10,6 +10,7 @@
 //!
 //! See `docs/multiplayer.md`.
 
+pub mod local;
 mod partner;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pretend;
@@ -159,17 +160,7 @@ impl Voice {
             };
         }
         self.last = s.tick;
-        for event in &game.last_snapshot.events {
-            let k = &mut self.knocks;
-            match event {
-                SimEvent::Landing { speed } => k.landing = k.landing.max(*speed),
-                SimEvent::BodyImpact { speed, .. } => k.body = k.body.max(*speed),
-                SimEvent::Crash { .. } => k.crash = true,
-                SimEvent::BackUp => k.up = true,
-                SimEvent::Trick { trick, landed } => k.trick = Some((*trick, *landed)),
-                _ => {}
-            }
-        }
+        self.knocks.note(&game.last_snapshot.events);
         if now < self.next {
             return None;
         }
@@ -180,6 +171,21 @@ impl Voice {
             knocks: std::mem::take(&mut self.knocks),
             skier: s.clone(),
         })
+    }
+}
+
+impl Knocks {
+    fn note(&mut self, events: &[SimEvent]) {
+        for event in events {
+            match event {
+                SimEvent::Landing { speed } => self.landing = self.landing.max(*speed),
+                SimEvent::BodyImpact { speed, .. } => self.body = self.body.max(*speed),
+                SimEvent::Crash { .. } => self.crash = true,
+                SimEvent::BackUp => self.up = true,
+                SimEvent::Trick { trick, landed } => self.trick = Some((*trick, *landed)),
+                _ => {}
+            }
+        }
     }
 }
 

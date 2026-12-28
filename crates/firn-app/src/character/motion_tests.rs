@@ -383,7 +383,7 @@ fn trees_on_slope(
             }
         })
         .collect();
-    ride.hill = Hill::Fixture(TestHill::with_obstacles(trees.clone()));
+    ride.hill = Hill::Fixture(TestHill::with_obstacles(trees.clone()).into());
     ride.restart(Some(Spawn {
         x,
         z: start,

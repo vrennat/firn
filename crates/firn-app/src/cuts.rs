@@ -516,12 +516,24 @@ impl Recorder {
     /// somewhere else in it.
     pub fn look(&mut self, ride: &Ride, jumped: bool) {
         let Some(sim) = ride.sim() else { return };
-        let s = ride.snapshot();
-        let start = ride.start().0;
-        if self.snow != Some(ride.snow_age()) {
+        self.observe(sim, &*ride.hill, ride.start().0, ride.snow_age(), jumped);
+    }
+
+    /// Both an offline skier and a network peer leave the cut their
+    /// physics solver actually made, once the tail has cleared it.
+    pub(crate) fn observe(
+        &mut self,
+        sim: &Sim,
+        hill: &dyn Terrain,
+        start: u64,
+        snow: u64,
+        jumped: bool,
+    ) {
+        let s = sim.snapshot();
+        if self.snow != Some(snow) {
             *self = Self {
                 log: (RandomState::new().hash_one(self.log) as u32).max(1),
-                snow: Some(ride.snow_age()),
+                snow: Some(snow),
                 start,
                 fresh: true,
                 ..Self::default()
@@ -538,7 +550,7 @@ impl Recorder {
         if self.last.is_some_and(|(tick, _)| s.tick < tick + EVERY) {
             return;
         }
-        let (skis, own) = draw(sim, &*ride.hill);
+        let (skis, own) = draw(sim, hill);
         let mut cut = Cut {
             fresh: self.fresh,
             skis,

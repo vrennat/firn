@@ -7,6 +7,7 @@ mod jolts;
 mod limbs;
 mod lines;
 mod load;
+mod locals;
 mod logged;
 pub(crate) mod menus;
 mod models;
@@ -92,11 +93,14 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     if name == "models" {
         return models::run(out, &gpu, &texture, renderer);
     }
-    if name == "partner" {
+    if name == "partner" || name == "locals" {
         let drop = drop_scene
             .strip_prefix("drop-")
             .and_then(|n| n.parse().ok());
         let drop = drop.and_then(|n: usize| n.checked_sub(1)).unwrap_or(0);
+        if name == "locals" {
+            return locals::run(place, drop, out, frames, tier, &gpu, &texture, renderer);
+        }
         return partner::run(place, drop, out, &gpu, &texture, renderer);
     }
     if name.starts_with("robot-") {

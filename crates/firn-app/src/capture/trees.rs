@@ -80,7 +80,7 @@ pub(super) fn run(
             height: TALL,
             variant,
         };
-        ride.hill = Hill::Fixture(TestHill::with_only(tree));
+        ride.hill = Hill::Fixture(TestHill::with_only(tree).into());
         let middle = place + DVec3::Y * 0.5 * TALL;
         let turn = (0..377).map(|i| {
             let (sin, cos) = (0.5 * f64::from(i) / 120.).sin_cos();

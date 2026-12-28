@@ -1,0 +1,434 @@
+//! Each skier picks a line and decides how much speed to carry into
+//! the next turn. The same bindings, gravity and snow as the player
+//! decide where the skis actually go.
+
+use crate::{ride::Hill, settings::LocalSkiers};
+use firn_sim::{
+    input::{Buttons, InputFrame},
+    pilot::{Pilot, Plan},
+    sim::{Sim, Spawn},
+    ski::SkiPreset,
+    snapshot::Snapshot,
+    test_hill::{LENGTH, Lane},
+};
+use glam::{DVec2, DVec3, Vec3Swizzles};
+
+pub(super) struct Piste {
+    path: Vec<DVec2>,
+}
+
+impl Piste {
+    pub fn for_run(hill: &Hill, drop: usize) -> Option<Self> {
+        let path: Vec<_> = match hill.world() {
+            Some(w) => {
+                let m = w.mountain();
+                let start = m.drops.get(drop)?;
+                if !start.is_groomed() {
+                    return None;
+                }
+                std::iter::once(start.at)
+                    .chain(m.route(drop))
+                    .map(DVec2::from)
+                    .collect()
+            }
+            None => (0..LENGTH as usize)
+                .map(|z| DVec2::new(Lane::Groomed.centre(), z as f64))
+                .collect(),
+        };
+        (path.len() >= 60).then_some(Self { path })
+    }
+
+    pub fn nearest(&self, at: DVec2, last: Option<usize>) -> usize {
+        // Search near the last turn. Hairpins can come back within a
+        // few metres of the line the skier is still following.
+        let range = last.map_or(0..self.path.len(), |k| {
+            k.saturating_sub(6)..(k + 32).min(self.path.len())
+        });
+        let gap = |k: usize| self.path[k].distance_squared(at);
+        range
+            .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
+            .unwrap_or(0)
+    }
+
+    pub fn distance(&self, at: DVec2, k: usize) -> f64 {
+        self.path[k].distance(at)
+    }
+
+    pub fn left(&self, k: usize) -> usize {
+        self.path.len().saturating_sub(k + 1)
+    }
+
+    fn direction(&self, k: usize) -> DVec2 {
+        let chord = self.path[(k + 8).min(self.path.len() - 1)] - self.path[k.saturating_sub(8)];
+        chord.normalize_or(DVec2::Y)
+    }
+
+    fn offset(&self, k: usize, by: f64) -> DVec2 {
+        self.path[k] + self.direction(k).perp() * by
+    }
+
+    // Do not come into existence on a tree, a rail or an unmarked bank.
+    pub fn start(
+        &self,
+        hill: &Hill,
+        from: usize,
+        style: Style,
+        first: bool,
+        player: DVec2,
+    ) -> Option<(usize, Spawn)> {
+        // Fast skiers catch up from behind. A new, slower skier enters
+        // in the distance, never materialising beside the player.
+        let behind = if first {
+            style.delay > 0
+        } else {
+            style.speed > 17.
+        };
+        let place = if behind {
+            from.saturating_sub(if first { 13 } else { 32 })
+        } else {
+            from + style.ahead + if first { 0 } else { 54 }
+        };
+        for add in [0, 5, 12, 20] {
+            let k = if behind {
+                place.saturating_sub(add)
+            } else {
+                place + add
+            };
+            if self.left(k) < 24 {
+                break;
+            }
+            let f = self.direction(k);
+            for shift in [style.lane, -style.lane, 0.] {
+                let p = self.offset(k, shift);
+                if p.distance(player) < if first { 7. } else { 22. }
+                    || !hill.bounds().contains(p.x, p.y)
+                    || hill.world().is_some_and(|w| !w.groomed(p.x, p.y))
+                {
+                    continue;
+                }
+                let mut clear = true;
+                hill.obstacles(p.x, p.y, 3., &mut |_| clear = false);
+                let clear = clear
+                    && !hill.rails().iter().any(|rail| {
+                        let (centre, radius) = rail.ball();
+                        p.distance(centre.xz()) < radius + 3.
+                    });
+                if clear && hill.surface(p.x, p.y).normal().y > 0.72 {
+                    return Some((
+                        k,
+                        Spawn {
+                            x: p.x,
+                            z: p.y,
+                            heading: DVec3::new(f.x, 0., f.y),
+                            speed: style.launch,
+                        },
+                    ));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Reaction time and how far ahead to aim change the shape of a turn;
+/// the target speed alone cannot make a cautious skier.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Style {
+    pub look: usize,
+    pub skis: SkiPreset,
+    pub delay: u64,
+    ahead: usize,
+    lane: f64,
+    launch: f64,
+    speed: f64,
+    preview: usize,
+    reaction: u64,
+    caution: f64,
+    drive: f64,
+    weight: f64,
+}
+
+const LEARNER: Style = Style {
+    look: 2,
+    skis: SkiPreset::AllMountain,
+    delay: 0,
+    ahead: 25,
+    lane: 5.6,
+    launch: 5.,
+    speed: 9.0,
+    preview: 23,
+    reaction: 140,
+    caution: 1.,
+    drive: 0.,
+    weight: 0.,
+};
+const CRUISER: Style = Style {
+    look: 1,
+    skis: SkiPreset::AllMountain,
+    delay: 0,
+    ahead: 12,
+    lane: -5.3,
+    launch: 6.,
+    speed: 14.5,
+    preview: 36,
+    reaction: 80,
+    caution: 0.48,
+    drive: 0.36,
+    weight: 0.26,
+};
+const RACER: Style = Style {
+    look: 6,
+    skis: SkiPreset::Carver,
+    delay: 2500,
+    ahead: 5,
+    lane: 2.2,
+    launch: 12.5,
+    speed: 22.,
+    preview: 47,
+    reaction: 40,
+    caution: 0.17,
+    drive: 0.95,
+    weight: 0.56,
+};
+
+pub(super) fn styles(mode: LocalSkiers) -> &'static [Style] {
+    match mode {
+        LocalSkiers::Off => &[],
+        LocalSkiers::Learner => &[LEARNER],
+        LocalSkiers::Cruiser => &[CRUISER],
+        LocalSkiers::Racer => &[Style {
+            delay: 0,
+            ahead: 14,
+            ..RACER
+        }],
+        LocalSkiers::Mixed => &[LEARNER, CRUISER, RACER],
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Neighbour {
+    at: DVec2,
+    velocity: DVec2,
+    // Other local pilots can signal the line they intend to hold.
+    aim: Option<f64>,
+}
+
+impl From<&Snapshot> for Neighbour {
+    fn from(s: &Snapshot) -> Self {
+        Self {
+            at: s.com.xz(),
+            velocity: s.velocity.xz(),
+            aim: None,
+        }
+    }
+}
+
+pub(super) struct Guide {
+    pub style: Style,
+    pub position: usize,
+    pilot: Pilot,
+    next: u64,
+    held: InputFrame,
+    pass: Option<f64>,
+    clear_at: u64,
+    last_progress: u64,
+    farthest: usize,
+}
+
+impl Guide {
+    pub fn new(style: Style, at: usize) -> Self {
+        Self {
+            style,
+            position: at,
+            pilot: Pilot::new(Plan::Glide, style.look as u64),
+            next: 0,
+            held: InputFrame::default(),
+            pass: None,
+            clear_at: 0,
+            last_progress: 0,
+            farthest: at,
+        }
+    }
+
+    pub fn signal(&self, s: &Snapshot) -> Neighbour {
+        Neighbour {
+            aim: Some(self.pass.unwrap_or(self.style.lane)),
+            ..s.into()
+        }
+    }
+
+    /// Decide at the skier's reaction rate. They hold the same input
+    /// between decisions, even when drawing the scene at a different rate.
+    pub fn drive(
+        &mut self,
+        sim: &Sim,
+        hill: &Hill,
+        course: &Piste,
+        others: &[Neighbour],
+    ) -> InputFrame {
+        let s = sim.snapshot();
+        if s.tick < self.next {
+            return self.held;
+        }
+        let style = self.style;
+        self.next = s.tick + style.reaction;
+        let here = s.com.xz();
+        let k = course.nearest(here, Some(self.position));
+        self.position = k;
+        if k > self.farthest + 2 {
+            self.last_progress = s.tick;
+            self.farthest = k;
+        }
+        if sim.fall().is_some() {
+            self.held = InputFrame::from_axes(0., 0., 0., 0., Buttons::POLE_PUSH);
+            return self.held;
+        }
+
+        let along = course.direction(k);
+        let across = along.perp();
+        let aim = (k + style.preview).min(course.path.len() - 1);
+        let bend = 1. - along.dot(course.direction(aim));
+        let slope = hill.surface(here.x, here.y).normal().xz().length();
+        let speed = s.velocity.length();
+        let mut target = style.speed - (slope - 0.23).max(0.) * 7. * style.caution - 10. * bend;
+        let off = (here - course.path[k]).dot(across);
+        let (lane, slow) = self.pick_line(s, course, hill, others);
+        target = (target - 6. * slow).max(5.);
+        let to = course.offset(aim, lane);
+        self.pilot.plan = Plan::Reach {
+            x: to.x,
+            z: to.y,
+            speed: target,
+        };
+        let stick = self.pilot.drive(sim, &**hill);
+        let braking = stick.slow().max(slow * 0.67);
+        let go = if braking < 0.04 {
+            (style.drive * ((target - speed) / 6.).clamp(0., 1.)).max(if speed < 2.5 {
+                0.7
+            } else {
+                0.
+            })
+        } else {
+            0.
+        };
+        // Predict where the skis will be after this edge change. When
+        // close to another skier, ease out of the automatic linked turns
+        // early enough to hold the passing line.
+        let time = (0.8 + style.caution * 0.2).min(1.);
+        let far = (k + ((speed * time).round() as usize).max(5)).min(course.path.len() - 1);
+        let miss = (course.offset(far, lane) - here - s.velocity.xz() * time).dot(across);
+        let correction = (miss * 0.22).clamp(-0.92, 0.92);
+        let control = if self.pass.is_some() {
+            0.92
+        } else {
+            (0.27 + 0.11 * (off - lane).abs()).min(0.86)
+        };
+        let crowded = others
+            .iter()
+            .any(|n| here.distance_squared(n.at) < 11. * 11.);
+        let over = ((speed - target - 1.) / 4.).clamp(0., if crowded { 0.16 } else { 0.84 });
+        let control = control * (1. - over);
+        let steer = stick.steer() * (1. - control) + correction * control;
+        self.held = InputFrame::from_axes(steer, stick.stance(), go, braking, stick.buttons)
+            .with_feet(-steer * style.weight, 0., 0.);
+        self.held
+    }
+
+    /// Pick a space wide enough for a turn as well as a body. Think in
+    /// distance across the piste so a bend doesn't look like a pass.
+    fn pick_line(
+        &mut self,
+        s: &Snapshot,
+        course: &Piste,
+        hill: &Hill,
+        others: &[Neighbour],
+    ) -> (f64, f64) {
+        let k = self.position;
+        let forward = course.direction(k);
+        let right = forward.perp();
+        let own = (s.com.xz() - course.path[k]).dot(right);
+        let speed = s.velocity.xz().dot(forward);
+        let mut slow = 0_f64;
+        if s.tick > self.clear_at {
+            self.pass = None;
+        }
+        let mut positions = [0.; 3];
+        let mut count = 0;
+        for other in others {
+            let d = other.at - s.com.xz();
+            let lead = d.dot(forward);
+            let closing = speed - other.velocity.dot(forward);
+            // Pay attention to an approaching skier on either side of us.
+            // Keep our line during a pass even when the gap starts opening.
+            if d.length_squared() > 34. * 34.
+                || lead.abs() > 7. + closing.abs() * 2.5
+                || lead.abs() > 5. && lead * closing < 0.
+            {
+                continue;
+            }
+            let j = course.nearest(
+                other.at,
+                Some(
+                    k.saturating_add_signed(lead.round() as isize)
+                        .min(course.path.len() - 1),
+                ),
+            );
+            let across = course.direction(j).perp();
+            let side = (other.at - course.path[j]).dot(across);
+            let drift = (other.velocity.dot(across) * 0.3).clamp(-1.6, 1.6);
+            let predict = side + drift;
+            positions[count] = if let Some(wants) = other.aim {
+                let t = (lead.abs() / 12.).clamp(0., 0.72);
+                predict * (1. - t) + wants * t
+            } else {
+                predict
+            };
+            count += 1;
+            if lead > 0. && (side - own).abs() < 4.2 {
+                let caution = self.style.caution * (1. - lead / 26.);
+                // Check speed even for the racer if the passing gap
+                // closes during a turn.
+                let urgent = ((4. + closing.max(0.) * 0.7 - lead) / 5.).clamp(0., 1.);
+                slow = slow.max(caution.max(urgent));
+            }
+        }
+        let open = |lane: f64| {
+            let Some(w) = hill.world() else { return true };
+            [0, 9, 19].into_iter().all(|n| {
+                let at = course.offset(
+                    (k + n).min(course.path.len() - 1),
+                    lane + lane.signum() * 2.5,
+                );
+                w.groomed(at.x, at.y)
+            })
+        };
+        if count > 0 {
+            let base = self.pass.unwrap_or(self.style.lane);
+            let cost = |lane: f64| {
+                // A cautious skier stays on their shoulder and lets a
+                // faster one choose the open gap, avoiding double swerves.
+                let mut cost = 0.88 * (lane - base).abs()
+                    + 0.52 * (lane - own).abs()
+                    + (0.18 + 2.0 * self.style.caution) * (lane - self.style.lane).abs();
+                for &side in &positions[..count] {
+                    let margin = (5.5 - (side - lane).abs()).max(0.);
+                    cost += 1.4 * margin * margin;
+                }
+                cost
+            };
+            self.pass = [-7., -4., 0., 4., 7.]
+                .into_iter()
+                .filter(|&x| open(x))
+                .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+            self.clear_at = s.tick + 900;
+        }
+        let lane = self.pass.unwrap_or(self.style.lane);
+        (if open(lane) { lane } else { 0. }, slow)
+    }
+
+    pub fn finished(&self, s: &Snapshot, course: &Piste) -> bool {
+        course.left(self.position) < 6
+            || s.tick.saturating_sub(self.last_progress) > 6500
+            || course.distance(s.com.xz(), self.position) > 23.
+    }
+}

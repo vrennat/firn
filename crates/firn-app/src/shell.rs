@@ -53,6 +53,7 @@ struct Game {
     logbook: crate::logbook::Logbook,
     #[cfg(not(target_arch = "wasm32"))]
     net: Option<crate::net::Net>,
+    locals: crate::net::local::Locals,
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
@@ -176,6 +177,7 @@ impl Game {
             logbook,
             #[cfg(not(target_arch = "wasm32"))]
             net: None,
+            locals: Default::default(),
             audio: None,
             haptics,
             input: Controls::new(),
@@ -487,13 +489,23 @@ impl Game {
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let offline = self.net.is_none();
+        #[cfg(target_arch = "wasm32")]
+        let offline = true;
+        if offline {
+            self.renderer.others = self
+                .locals
+                .frame(&mut self.session, |i| self.renderer.skiers.fitting(i));
+        }
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
             net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
             self.renderer.others = net.shown(&self.session);
-            net.follow(&mut self.session.ride, true);
+            let felt = self.session.settings.other_tracks == crate::settings::OtherTracks::Felt;
+            net.follow(&mut self.session.ride, felt);
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
@@ -607,7 +619,8 @@ impl Game {
         } else {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
-            let (clear_spray, spray) = self.session.take_pending_spray();
+            let (clear_spray, mut spray) = self.session.take_pending_spray();
+            self.locals.spray(&self.session, &mut spray);
             #[cfg(not(target_arch = "wasm32"))]
             let spray = match &mut self.net {
                 Some(net) => [spray, net.spray(&self.session)].concat(),

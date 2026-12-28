@@ -1,0 +1,215 @@
+use super::*;
+use crate::settings::{TEST_HILL, UserSettings};
+use firn_sim::{
+    input::InputFrame,
+    pilot::{Pilot, Plan},
+};
+use glam::DVec2;
+
+fn game(mode: LocalSkiers, contact: OtherTracks) -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place(TEST_HILL);
+    settings.local_skiers = mode;
+    settings.other_tracks = contact;
+    let mut game = GameSession::new_sync(settings, false).unwrap();
+    game.drop_in_sync().unwrap();
+    game
+}
+
+fn frame(locals: &mut Locals, g: &mut GameSession) -> Vec<Shown> {
+    locals.frame(g, |_| Fitting::default())
+}
+
+#[test]
+fn unseen_simulation_does_not_move_paused_or_restart_on_the_old_slope() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Cruiser, OtherTracks::Felt);
+    assert_eq!(frame(&mut locals, &mut g).len(), 1);
+    for _ in 0..70 {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        frame(&mut locals, &mut g);
+    }
+    let pose = frame(&mut locals, &mut g)[0].pose.origin;
+    let clock = locals.group.as_ref().unwrap().clock;
+    assert!(clock > 1000);
+    for screen in [
+        Screen::Pause,
+        Screen::MountainMap,
+        Screen::Settings {
+            return_to: ReturnTo::Pause,
+        },
+    ] {
+        g.screen = screen;
+        assert_eq!(frame(&mut locals, &mut g)[0].pose.origin, pose);
+        assert_eq!(locals.group.as_ref().unwrap().clock, clock);
+    }
+    g.settings.local_skiers = LocalSkiers::Off;
+    assert!(frame(&mut locals, &mut g).is_empty());
+    assert!(locals.group.is_none());
+    g.settings.local_skiers = LocalSkiers::Mixed;
+    g.screen = Screen::Skiing;
+    g.ride.clear_tracks();
+    assert!(frame(&mut locals, &mut g).iter().all(|s| s.fade == 0.));
+    let fresh = locals.group.as_ref().unwrap();
+    assert_eq!(fresh.skiers.len(), 3);
+    assert_eq!(fresh.clock, 0);
+    g.screen = Screen::Replay;
+    assert!(frame(&mut locals, &mut g).is_empty());
+    assert!(locals.group.is_none());
+}
+
+#[test]
+fn holding_restart_brings_the_group_back_to_the_start() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Cruiser, OtherTracks::Felt);
+    let room = g.ride.room();
+    let held = InputFrame::from_axes(0., 0., 0., 0., firn_sim::input::Buttons::RESTART);
+    for i in 0..38 {
+        let input = if i < 24 { InputFrame::default() } else { held };
+        g.step_frame(0.05, input, DVec2::ZERO, Default::default());
+        frame(&mut locals, &mut g);
+        if g.last_snapshot.events.contains(&SimEvent::Restart) {
+            assert_eq!(locals.group.as_ref().unwrap().clock, 0);
+            assert_eq!(g.ride.room(), room);
+            return;
+        }
+    }
+    panic!("never got back to the drop");
+}
+
+#[test]
+fn serial_and_parallel_pilots_see_the_same_hill_and_press_the_same_snow() {
+    let mut serial = Locals::default();
+    let mut parallel = Locals::default();
+    let mut a = game(LocalSkiers::Mixed, OtherTracks::Felt);
+    let mut b = game(LocalSkiers::Mixed, OtherTracks::Felt);
+    frame(&mut serial, &mut a);
+    frame(&mut parallel, &mut b);
+    serial.group.as_mut().unwrap().workers.clear();
+    let mut samples = 0;
+    for _ in 0..65 {
+        for g in [&mut a, &mut b] {
+            g.step_frame(0.05, InputFrame::default(), DVec2::ZERO, Default::default());
+        }
+        let x = frame(&mut serial, &mut a);
+        let y = frame(&mut parallel, &mut b);
+        let Hill::Fixture(hill) = &mut b.ride.hill else {
+            unreachable!()
+        };
+        assert!(Arc::get_mut(hill).is_some(), "weather update would be lost");
+        assert_eq!(a.ride.pressed(), b.ride.pressed());
+        assert_eq!(a.ride.snapshot(), b.ride.snapshot());
+        if y.iter().all(|p| p.fade > 0.) {
+            samples += 1;
+        }
+        for (a, b) in x.iter().zip(y) {
+            assert_eq!(a.pose.origin, b.pose.origin);
+            assert_eq!(a.fade, b.fade);
+        }
+    }
+    assert!(samples > 0);
+    assert_eq!(a.ride.sim().unwrap().tiles, b.ride.sim().unwrap().tiles);
+}
+
+#[test]
+fn a_seen_guest_leaves_a_line_and_keeps_the_solo_run_exact() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Learner, OtherTracks::Seen);
+    let mut alone = game(LocalSkiers::Off, OtherTracks::Seen);
+    let mut visible = 0;
+    let mut bands = 0;
+    let mut solo = Locals::default();
+    for _ in 0..90 {
+        for game in [&mut g, &mut alone] {
+            game.step_frame(
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                Default::default(),
+            );
+        }
+        visible += usize::from(frame(&mut locals, &mut g)[0].fade > 0.99);
+        assert!(frame(&mut solo, &mut alone).is_empty());
+        bands += g.ride.take_bands().len();
+        assert!(g.ride.pressed().is_empty());
+        assert_eq!(g.ride.snapshot(), alone.ride.snapshot());
+    }
+    assert!(visible > 40 && bands > 20);
+    assert_eq!(g.ride.sim().unwrap().tiles, alone.ride.sim().unwrap().tiles);
+}
+
+#[test]
+fn a_felt_guests_snow_plays_back_without_another_guest() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Racer, OtherTracks::Felt);
+    g.ride.start_recording(None);
+    for _ in 0..90 {
+        g.ride.advance(1. / 60., InputFrame::default());
+        frame(&mut locals, &mut g);
+    }
+    let tape = g.ride.stop_recording().unwrap();
+    assert!(tape.strips.len() > 20);
+    assert!(tape.strips.iter().all(|(_, s)| s.sound()));
+    let last = g.ride.snapshot().clone();
+    let snow = g.ride.sim().unwrap().tiles.clone();
+    g.ride.start_playback(tape).unwrap();
+    while g.ride.is_playing_back() {
+        assert!(frame(&mut locals, &mut g).is_empty());
+        g.ride.advance(1. / 30., InputFrame::default());
+    }
+    assert_eq!(g.ride.snapshot(), &last);
+    assert_eq!(g.ride.sim().unwrap().tiles, snow);
+}
+
+#[test]
+fn three_skiers_take_different_lines_and_turn_at_different_speeds() {
+    let mut locals = Locals::default();
+    let mut g = game(LocalSkiers::Mixed, OtherTracks::Felt);
+    let mut pilot = Pilot::new(
+        Plan::Reach {
+            x: 20.,
+            z: 360.,
+            speed: 16.,
+        },
+        2,
+    );
+    let mut pace = [0.; 3];
+    let mut frames = 0;
+    let mut cuts = 0;
+    for _ in 0..60 * 15 {
+        let input = pilot.drive(g.ride.sim().unwrap(), &*g.ride.hill);
+        g.step_frame(1. / 60., input, DVec2::ZERO, Default::default());
+        let group = frame(&mut locals, &mut g);
+        cuts += g.ride.pressed().len();
+        if group.iter().all(|s| s.fade > 0.5) {
+            for i in 0..3 {
+                let slot = &locals.group.as_ref().unwrap().skiers[i];
+                let skier = slot.skier.as_ref().unwrap();
+                assert!(skier.sim.fall().is_none());
+                pace[i] += skier.sim.snapshot().velocity.length();
+                for j in 0..i {
+                    assert_ne!(group[i].look, group[j].look);
+                    let gap = group[i].pose.origin.distance(group[j].pose.origin);
+                    assert!(
+                        gap > 0.8,
+                        "slots {i} and {j} at {}s, {gap:.3} m",
+                        g.ride.snapshot().time
+                    );
+                }
+            }
+            frames += 1;
+        }
+    }
+    let speed = pace.map(|x| x / f64::from(frames));
+    assert!(frames > 180);
+    assert!(
+        speed[0] + 2. < speed[1] && speed[1] + 1. < speed[2],
+        "{speed:?}"
+    );
+    assert!(cuts > 200);
+}

@@ -208,6 +208,24 @@ pub enum SkiControls {
     TwoFeet,
 }
 
+/// Offline free skiing. Other players still use the selected track setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalSkiers {
+    #[default]
+    Off,
+    Learner,
+    Cruiser,
+    Racer,
+    Mixed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OtherTracks {
+    Seen,
+    #[default]
+    Felt,
+}
+
 /// In-run HUD display mode (SPEC 14).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HudMode {
@@ -533,6 +551,8 @@ pub struct UserSettings {
     /// Stick travel ignored around the centre, as a fraction of full travel.
     pub stick_deadzone: f32,
     pub ski_controls: SkiControls,
+    pub local_skiers: LocalSkiers,
+    pub other_tracks: OtherTracks,
     pub units: Units,
     pub button_hints: bool,
     /// Flips and whole spins landed so far, up to [`TRICKS_LEARNT`]. Until then the game
@@ -602,6 +622,8 @@ impl Default for UserSettings {
             look_sensitivity: 1.0,
             stick_deadzone: 0.10,
             ski_controls: SkiControls::Classic,
+            local_skiers: LocalSkiers::Off,
+            other_tracks: OtherTracks::Felt,
             units: Units::Metric,
             button_hints: true,
             flips_landed: 0,

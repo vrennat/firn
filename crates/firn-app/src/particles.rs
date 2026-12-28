@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn world_locked_drift_spans_all_three_scales() {
-        let hill = crate::ride::Hill::Fixture(TestHill::default());
+        let hill = crate::ride::Hill::Fixture(TestHill::default().into());
         let wind = DVec3::new(3., 0., 13.);
         let cfg = Settings::default();
         let eye_a = DVec3::new(Lane::Powder.centre(), 0., 300.);
@@ -942,7 +942,7 @@ mod tests {
     fn calm_blue_skies_clear_the_previous_streams() {
         let g = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut particles = Renderer::new(&g, TextureFormat::Rgba8UnormSrgb).particles;
-        let hill = crate::ride::Hill::Fixture(TestHill::default());
+        let hill = crate::ride::Hill::Fixture(TestHill::default().into());
         let p = DVec3::new(Lane::Powder.centre(), 0., 200.);
         let presets = firn_sim::weather::presets();
         for (preset, expected) in [(2, true), (0, false)] {
