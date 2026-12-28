@@ -4,6 +4,7 @@
 mod commands;
 mod company;
 pub mod expedition;
+pub(crate) mod hints;
 mod lifts;
 pub mod loader;
 pub mod lobby;
@@ -309,6 +310,10 @@ pub enum UiCommand {
     SaveSettings,
     SelectOptionsTab(OptionsTab),
     OptionChanged(OptionId),
+    ToggleSettingsPreview,
+    StepSetting {
+        down: bool,
+    },
     ResetOptions(OptionsTab),
     RetryLoad,
 }
@@ -339,11 +344,11 @@ pub struct GameSession {
     playback_from_pause: bool,
     pub drop_infos: Vec<DropInfo>,
     pub weather_presets: Vec<WeatherPreset>,
+    pub(crate) hints: hints::Hints,
     pub restart_hold_progress: f32,
     pub crash_timer: f64,
     /// A click on Get up sends the same pulse as the Confirm button.
     get_up_requested: bool,
-    pub pin_toast_timer: f32,
     pub transition_t: f32,
     pub status_banner: Option<(String, f32)>,
     /// The last trick and how long its line still shows, s.
@@ -366,6 +371,8 @@ pub struct GameSession {
     pub pause_focus: usize,
     pub options_tab: OptionsTab,
     pub options_focus: usize,
+    /// Only the active setting over the scene. A paused run stays frozen.
+    pub settings_preview: bool,
     /// Open confirmation dialog. It takes all input until answered.
     pub confirm: Option<Confirm>,
     /// Focused button index in the open confirmation dialog.
@@ -467,10 +474,10 @@ impl GameSession {
             playback_from_pause: false,
             drop_infos,
             weather_presets,
+            hints: Default::default(),
             restart_hold_progress: 0.0,
             crash_timer: 0.0,
             get_up_requested: false,
-            pin_toast_timer: 0.0,
             transition_t: 1.0,
             status_banner: None,
             trick_note: None,
@@ -486,6 +493,7 @@ impl GameSession {
             pause_focus: 0,
             options_tab: OptionsTab::default(),
             options_focus: 0,
+            settings_preview: false,
             confirm: None,
             confirm_choice: 0,
             controls_from_settings: false,
@@ -726,6 +734,7 @@ impl GameSession {
     pub fn sync_settings_to_subsystems(&mut self) {
         self.settings.time_of_day.apply(&mut self.render_cfg);
         self.settings.tier.apply(&mut self.render_cfg);
+        self.render_cfg.graphics = self.settings.graphics;
         self.settings.resolution.apply(&mut self.render_cfg);
         self.light_wardrobe();
 
@@ -736,7 +745,7 @@ impl GameSession {
         self.render_cfg.glass = if self.settings.reduced_motion {
             0.0
         } else {
-            1.0
+            self.settings.lens_snow
         };
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
@@ -783,6 +792,7 @@ impl GameSession {
                 self.map.ascent = None;
             }
             self.screen = next;
+            self.settings_preview = false;
             self.confirm = None;
             self.transition_t = if self.settings.reduced_motion {
                 1.0
@@ -857,15 +867,6 @@ impl GameSession {
         } else {
             self.transition_t = (self.transition_t + dt_clamped as f32 * 5.2).min(1.0);
         }
-        if self.pin_toast_timer > 0.0 {
-            self.pin_toast_timer = (self.pin_toast_timer - dt_clamped as f32).max(0.0);
-        }
-        if let Some((.., t)) = &mut self.trick_note {
-            *t -= dt_clamped as f32;
-            if *t <= 0.0 {
-                self.trick_note = None;
-            }
-        }
         if let Some((_, t)) = &mut self.status_banner {
             *t -= dt_clamped as f32;
             if *t <= 0.0 {
@@ -897,8 +898,10 @@ impl GameSession {
             Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause => self.step_pause(actions),
             Screen::Settings { return_to } => {
-                self.step_backdrop(return_to, dt_clamped);
+                // Apply the selected lens before drawing the title skier.
+                // Otherwise the camera cut lands on the previous view.
                 self.step_settings(actions);
+                self.step_backdrop(return_to, dt_clamped);
             }
             Screen::Controls { return_to } => {
                 self.step_backdrop(return_to, dt_clamped);

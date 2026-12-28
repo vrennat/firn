@@ -34,6 +34,7 @@ impl GameSession {
         self.stats.record(&self.last_snapshot);
         self.sync_settings_to_subsystems();
         self.crash_timer = 0.0;
+        self.hints.restart();
         self.restart_hold_progress = 0.0;
         self.camera.reset_cut();
         self.last_view = self.camera.update(
@@ -240,6 +241,9 @@ impl GameSession {
                         self.scroll_to_focus = true;
                     }
                 }
+                Screen::Settings { .. } if self.settings_preview => {
+                    self.apply_command(UiCommand::ToggleSettingsPreview);
+                }
                 Screen::Settings { return_to } | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
                     let target = match return_to {
@@ -435,9 +439,24 @@ impl GameSession {
             UiCommand::SelectOptionsTab(tab) => {
                 if self.options_tab != tab {
                     self.options_tab = tab;
+                    self.settings_preview = false;
+                    self.camera_cut_needed = true;
                     self.options_focus = 0;
                     self.scroll_to_focus = true;
                     self.play_ui(UiSound::Move);
+                }
+            }
+            UiCommand::StepSetting { down } => self.move_setting(down),
+            UiCommand::ToggleSettingsPreview => {
+                if matches!(self.screen, Screen::Settings { .. }) && self.options_tab.has_preview()
+                {
+                    self.settings_preview = !self.settings_preview;
+                    self.camera_cut_needed = true;
+                    self.play_ui(if self.settings_preview {
+                        UiSound::Select
+                    } else {
+                        UiSound::Back
+                    });
                 }
             }
             UiCommand::OptionChanged(id) => {
@@ -445,17 +464,23 @@ impl GameSession {
                 if id == OptionId::Camera {
                     self.camera
                         .set_mode(CamMode::from_preset(self.settings.camera));
+                    self.camera_cut_needed = true;
                 }
                 self.settings_dirty = true;
                 self.sync_settings_to_subsystems();
             }
             UiCommand::ResetOptions(tab) => {
                 self.play_ui(UiSound::Select);
+                let defaults = UserSettings::default();
                 for &id in tab.options() {
-                    id.reset(&mut self.settings);
-                    self.apply_command(UiCommand::OptionChanged(id));
+                    id.reset(&mut self.settings, &defaults);
                 }
-                self.show_banner("Defaults restored", 2.0);
+                self.apply_command(if tab == OptionsTab::Camera {
+                    UiCommand::OptionChanged(OptionId::Camera)
+                } else {
+                    UiCommand::SaveSettings
+                });
+                self.show_banner(format!("{} defaults restored", tab.label()), 1.5);
             }
             UiCommand::RetryLoad => {
                 self.play_ui(UiSound::Select);

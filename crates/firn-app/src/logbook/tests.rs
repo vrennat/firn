@@ -95,7 +95,14 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
                             clicks.set(clicks.get() + 1);
                         }
                     });
-                book.show(ctx, &theme, game, pad, None);
+                book.show(
+                    ctx,
+                    &theme,
+                    game,
+                    crate::controls::InputDevice::KeyboardMouse,
+                    pad,
+                    None,
+                );
             },
         );
         output.textures_delta.clear();
@@ -105,8 +112,8 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
             if let egui::Shape::Text(t) = shape.shape {
                 let area = egui::Rect::from_min_size(t.pos, t.galley.size());
                 match t.galley.text() {
-                    "Save  ·  Enter" => save.set(area),
-                    "Cancel  ·  Esc" => dismiss.set(area),
+                    "Save" => save.set(area),
+                    "Cancel" => dismiss.set(area),
                     _ => {}
                 }
             }

@@ -243,9 +243,8 @@ impl Mode {
             .unwrap_or_default()
     }
 
-    /// The next view to ski with, in the order of the settings.
-    fn next(self) -> Self {
-        let all = CameraPreset::ALL;
+    fn next(self, start: CameraPreset) -> Self {
+        let all = start.on_snow();
         let i = all.iter().position(|&p| Self::from_preset(p) == self);
         Self::from_preset(all[i.map_or(0, |i| (i + 1) % all.len())])
     }
@@ -352,10 +351,28 @@ impl Default for Camera {
 }
 
 impl Camera {
+    fn adjusted_fov(&self, fov: f64) -> f64 {
+        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
+        (fov + wider).clamp(25., 115.)
+    }
+
+    fn lens_range(&self, lens: lens::Lens) -> [f64; 2] {
+        [lens.fov, lens.fov + lens.widen].map(|angle| self.adjusted_fov(angle))
+    }
+
+    /// Vertical angles of this lens on snow, at rest and at full speed.
+    pub fn ski_fov(&self, mode: Mode) -> [f64; 2] {
+        let [slow, full] = self.lens_range(self.cfg.rig(mode).lens);
+        if self.reduced_motion {
+            [slow + STEADY * (full - slow); 2]
+        } else {
+            [slow, full]
+        }
+    }
+
     /// Goes on to the next view to ski with.
-    pub fn cycle_ski_mode(&mut self) {
-        self.mode = self.mode.next();
-        self.ready = false;
+    pub fn cycle_ski_mode(&mut self, start: CameraPreset) {
+        self.set_mode(self.mode.next(start));
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -482,9 +499,7 @@ impl Camera {
         // instead of stopping short, or he would grow as he goes faster. A third of it stays
         // with the widest lens too, which has nothing else to show speed with.
         let rig = self.rig();
-        let wider = self.user_fov.unwrap_or(PLAIN_FOV) - PLAIN_FOV;
-        let lens = |fov: f64| (fov + wider).clamp(25., 115.);
-        let (slow, full) = (lens(rig.lens.fov), lens(rig.lens.fov + rig.lens.widen));
+        let [slow, full] = self.lens_range(rig.lens);
         let part = (full - slow) / rig.lens.widen.max(1e-6);
         let rig = rig.at(fast * lerp(0.33, 1., part.clamp(0., 1.)));
         let mut eye;
@@ -569,7 +584,7 @@ impl Camera {
         }
         let aloft = self.cfg.air.wide * calm * self.flight.share(rig.aloft);
         let fov = lerp(slow, full, fast) + aloft;
-        let fov = lerp(fov, lens(self.cfg.fall.fov), share);
+        let fov = lerp(fov, self.adjusted_fov(self.cfg.fall.fov), share);
         // A fall moves the whole camera, and the lens goes with it, or he would look small
         // until it has closed. The player's own change of it shows at once.
         let asked = (self.user_fov, self.reduced_motion);
@@ -1427,19 +1442,27 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_button_visits_every_view_and_returns() {
-        let mut camera = Camera::default();
-        let mut seen = vec![camera.mode];
-        for _ in 1..CameraPreset::ALL.len() {
-            camera.cycle_ski_mode();
-            seen.push(camera.mode);
-        }
-        assert_eq!(seen[1], Mode::Chase, "the old view is one press away");
-        assert!(seen.iter().enumerate().all(|(i, m)| !seen[..i].contains(m)));
-        camera.cycle_ski_mode();
-        assert_eq!(camera.mode, Mode::Action);
-        for mode in seen {
+    fn the_camera_button_returns_to_every_saved_start_in_four_or_five_presses() {
+        for start in CameraPreset::ALL {
+            let mode = Mode::from_preset(start);
             assert_eq!(Mode::named(mode.label()), Some(mode));
+            let mut camera = Camera::default();
+            camera.set_mode(mode);
+            let mut seen = vec![];
+            loop {
+                assert!(!seen.contains(&camera.mode));
+                seen.push(camera.mode);
+                camera.cycle_ski_mode(start);
+                if camera.mode == mode {
+                    break;
+                }
+            }
+            let main = [Mode::Action, Mode::Helmet, Mode::Ski, Mode::Drone];
+            assert!(main.iter().all(|m| seen.contains(m)));
+            assert_eq!(seen.len(), if main.contains(&mode) { 4 } else { 5 });
+            if start == CameraPreset::default() {
+                assert_eq!(seen, main);
+            }
         }
     }
 

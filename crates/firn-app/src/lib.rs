@@ -129,7 +129,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain id, --drop number, --test-hill, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S] [--large] [--menus | --overview | --feedback-large]"
+            "expected --mountain id, --drop number, --test-hill, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
                 .into(),
         ),
     }

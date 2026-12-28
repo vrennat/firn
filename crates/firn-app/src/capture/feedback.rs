@@ -215,7 +215,14 @@ impl Scenario {
                 InputDevice::KeyboardMouse,
                 vec![event],
                 |ctx, g| {
-                    self.book.show(ctx, &theme, g, MenuActions::default(), None);
+                    self.book.show(
+                        ctx,
+                        &theme,
+                        g,
+                        InputDevice::KeyboardMouse,
+                        MenuActions::default(),
+                        None,
+                    );
                 },
             );
             if i == 2 {

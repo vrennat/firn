@@ -36,11 +36,7 @@ use crate::{
 };
 use egui::emath::GuiRounding;
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, pos2, vec2};
-use firn_sim::{
-    ski::SkiPreset,
-    skier::{Landed, Trick},
-    snapshot::SkierMode,
-};
+use firn_sim::{ski::SkiPreset, skier::Landed, snapshot::SkierMode};
 use glam::DVec3;
 use std::f32::consts::TAU;
 
@@ -73,11 +69,17 @@ pub fn draw_screen(
         Screen::Controls { .. } => help::draw_controls(ctx, theme, session, device, scale),
         Screen::Wardrobe { .. } => wardrobe::draw_wardrobe(ctx, theme, session, device, scale),
     };
-    if !matches!(session.screen, Screen::Loading { .. }) {
+    if !matches!(
+        session.screen,
+        Screen::Loading { .. } | Screen::Settings { .. }
+    ) || session.settings_preview
+    {
         paint_toast(ctx, theme, session, scale);
     }
     let mut top = paint_version(ctx, theme, scale);
-    if session.settings.show_fps {
+    if session.settings.show_fps
+        && (!matches!(session.screen, Screen::Settings { .. }) || session.settings_preview)
+    {
         top = paint_fps(ctx, theme, session, scale, top);
     }
     company::paint(ctx, theme, session, scale, top);
@@ -111,45 +113,56 @@ fn paint_version(ctx: &egui::Context, theme: &UiTheme, scale: f32) -> f32 {
 
 /// Brief notice at the top of whichever screen is showing.
 fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
-    let (msg, color) = if session.pin_toast_timer > 0.0 {
-        ("Pin set".to_owned(), theme.accent_warm())
-    } else if let Some((msg, _)) = &session.status_banner {
-        (msg.clone(), theme.text_primary())
-    } else {
+    let Some((msg, left)) = &session.status_banner else {
         return;
     };
-    let painter = ctx.layer_painter(egui::LayerId::new(
+    let color = theme.text_primary();
+    let mut painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::unique("toast"),
     ));
-    let galley = painter.layout_no_wrap(msg, FontId::proportional(13.5 * scale), color);
+    painter.set_opacity(crate::game::hints::ease(*left / 0.25));
+    let galley = painter.layout_no_wrap(msg.clone(), FontId::proportional(13.5 * scale), color);
     let screen = ctx.content_rect();
+    // Leave the camera choices and preview controls unobstructed.
+    let y = if session.settings_preview { 136. } else { 32. };
     let rect = Rect::from_center_size(
-        pos2(screen.center().x, screen.top() + 32.0 * scale),
+        pos2(screen.center().x, screen.top() + y * scale),
         vec2(galley.size().x + 42.0 * scale, 34.0 * scale),
     );
     painter.rect_filled(rect, 6., theme.panel_bg());
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
-#[cfg(target_arch = "wasm32")]
-fn limits(_: &GameSession) -> Option<String> {
-    None
-}
-/// What is aimed for, the size of the picture, and what is in the way of more.
-#[cfg(not(target_arch = "wasm32"))]
-fn limits(session: &GameSession) -> Option<String> {
-    let p = session.pacing.as_ref()?;
-    let mut text = format!(
-        "of {:.0}  picture {:.0}%",
-        p.goal.period().recip(),
-        p.size * 100.0
-    );
-    if let Some(who) = p.held_by {
-        text += "  limit: ";
-        text += who;
+/// Keep the overlay narrow enough to stay clear of the line ahead.
+fn fps_lines(session: &GameSession) -> (String, Option<String>) {
+    let fps = format!("{:.0} FPS", session.fps);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(p) = &session.pacing {
+        let unlimited = !p.goal.sync && p.goal.limit == crate::settings::FrameRate::Unlimited;
+        let target = p.goal.period().recip();
+        let first = if unlimited {
+            format!("{fps}  ·  Unlimited")
+        } else {
+            format!("{fps}  ·  Target {target:.0}")
+        };
+        let mut second = format!("Scale {:.0}%", p.size * 100.0);
+        // A player-chosen scale below 100% says nothing about GPU load
+        // when the target is being met.
+        if let Some(who) = p.held_by
+            && (session.render_cfg.dynamic
+                || unlimited
+                || f64::from(session.fps).round() < target.round())
+        {
+            second += match who {
+                "graphics chip" => "  ·  GPU limit",
+                "processor" => "  ·  CPU limit",
+                _ => "  ·  Display limit",
+            };
+        }
+        return (first, Some(second));
     }
-    Some(text)
+    (fps, None)
 }
 /// Frames a second and, small, what is aimed for and what is in the way of it.
 fn paint_fps(
@@ -166,12 +179,9 @@ fn paint_fps(
     let line = |text: String, size: f32, color| {
         painter.layout_no_wrap(text, FontId::monospace(size * scale), color)
     };
-    let mut lines = vec![line(
-        format!("{:.0} FPS", session.fps),
-        13.,
-        theme.text_primary(),
-    )];
-    lines.extend(limits(session).map(|text| line(text, 11., theme.text_muted())));
+    let (rate, details) = fps_lines(session);
+    let mut lines = vec![line(rate, 13., theme.text_primary())];
+    lines.extend(details.map(|text| line(text, 11., theme.text_muted())));
     let screen = ctx.content_rect();
     let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
         vec2(all.x.max(l.size().x), all.y + l.size().y)
@@ -179,7 +189,9 @@ fn paint_fps(
     let left = session.screen == Screen::Skiing
         && session.expedition.is_none()
         && session.camera.mode != CamMode::Scout;
-    let at = if left {
+    let at = if session.settings_preview {
+        screen.left_bottom() + vec2(24. * scale, -24. * scale - size.y)
+    } else if left {
         screen.min + vec2(24., 22.) * scale
     } else if session.screen == Screen::MountainMap {
         // Keep the compass and scale in the right key readable.
@@ -198,17 +210,22 @@ fn paint_fps(
         painter.galley(pos2(at.x, y), line, Color32::WHITE);
         y += height;
     }
-    if left { top } else { y + 12. * scale }
+    if left || session.settings_preview {
+        top
+    } else {
+        y + 12. * scale
+    }
 }
 
-/// Dims the scene and paints the large centred panel shared by Settings and
-/// Controls. Returns its area and a painter for its layer.
+/// Dims the scene and paints a centred panel. Reserve extra height at the
+/// bottom when the screen has a clickable action bar.
 fn paint_panel(
     ctx: &egui::Context,
     theme: &UiTheme,
     title: &str,
     transition_t: f32,
     scale: f32,
+    extra_footer: f32,
 ) -> (Rect, egui::Painter) {
     let screen = ctx.content_rect();
     let slide = theme.slide_offset(transition_t, scale);
@@ -219,12 +236,12 @@ fn paint_panel(
     bg.rect_filled(screen, 0.0, theme.scrim());
     let size = vec2(
         (880.0 * scale).min(screen.width() - 56.0 * scale),
-        (580.0 * scale).min(screen.height() - 84.0 * scale),
+        (580.0 * scale).min(screen.height() - (84. + extra_footer) * scale),
     );
     let panel = Rect::from_center_size(
         pos2(
             screen.center().x - slide * 0.5,
-            screen.center().y - 14.0 * scale,
+            screen.center().y - (14. + extra_footer * 0.5) * scale,
         ),
         size,
     );

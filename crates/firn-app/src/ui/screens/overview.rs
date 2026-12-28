@@ -252,7 +252,7 @@ pub(super) fn draw_overview(
                 OverviewTab::Conditions => {
                     conditions::draw(ui, theme, session, body_h, scroll, scale)
                 }
-                OverviewTab::GearAndLight => gear::draw(ui, theme, session, body_h, scale),
+                OverviewTab::GearAndLight => gear::draw(ui, theme, session, device, body_h, scale),
             };
             if picked != UiCommand::None {
                 cmd = picked;

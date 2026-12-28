@@ -47,6 +47,10 @@ pub struct Settings {
     /// Lighter still than `medium`, which it includes.
     #[serde(default)]
     pub low: bool,
+    /// Applied only to the copy used to draw a frame. Keep the adaptive
+    /// budget and the hot-reloaded art settings independent of these limits.
+    #[serde(skip)]
+    pub graphics: GraphicsOptions,
     /// Share of the shade in hollows and of the light shafts that is shown. At 0 they
     /// are not worked out at all.
     #[serde(skip, default = "whole")]
@@ -93,6 +97,30 @@ pub struct Hour {
 }
 
 impl Settings {
+    /// Physical pixels of the 3D target. The interface always uses `full`.
+    pub fn picture_size(&self, full: [u32; 2]) -> [u32; 2] {
+        let scale = self.scale.clamp(0.4, 1.);
+        full.map(|n| ((n as f32 * scale) as u32).max(1))
+    }
+
+    pub fn far_shadows(&self) -> bool {
+        !self.low && self.graphics.far_shadows
+    }
+
+    pub fn picture(mut self) -> Self {
+        if !self.graphics.shading {
+            self.effects = 0.;
+        }
+        if !self.graphics.bloom {
+            self.bloom = 0.;
+            self.streak = 0.;
+            self.flare = 0.;
+        }
+        self.sharpen *= self.graphics.sharpening;
+        self.particles = self.particles.min(self.graphics.particles);
+        self
+    }
+
     pub fn hour(&self) -> Hour {
         Hour {
             night: self.night,
@@ -226,6 +254,30 @@ pub enum OtherTracks {
     Felt,
 }
 
+/// Personal limits within a quality tier. Defaults leave the original
+/// picture and the automatic frame budget alone.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphicsOptions {
+    pub far_shadows: bool,
+    pub shading: bool,
+    pub particles: f32,
+    pub bloom: bool,
+    pub sharpening: f32,
+}
+
+impl Default for GraphicsOptions {
+    fn default() -> Self {
+        Self {
+            far_shadows: true,
+            shading: true,
+            particles: 1.,
+            bloom: true,
+            sharpening: 1.,
+        }
+    }
+}
+
 /// In-run HUD display mode (SPEC 14).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HudMode {
@@ -310,6 +362,7 @@ pub enum Resolution {
     Percent85,
     Percent75,
     Percent67,
+    Percent50,
 }
 
 impl Resolution {
@@ -321,6 +374,7 @@ impl Resolution {
             Self::Percent85 => Some(0.85),
             Self::Percent75 => Some(0.75),
             Self::Percent67 => Some(0.67),
+            Self::Percent50 => Some(0.5),
         }
     }
 
@@ -354,7 +408,7 @@ pub enum CameraPreset {
 }
 
 impl CameraPreset {
-    /// In the order of the camera button. The two views to ski by come first.
+    /// Settings and replay preserve every mount, including older preferences.
     pub const ALL: [Self; 6] = [
         Self::Action,
         Self::Chase,
@@ -363,6 +417,16 @@ impl CameraPreset {
         Self::Ski,
         Self::Drone,
     ];
+
+    /// The camera button always gets back to the player's starting view.
+    pub fn on_snow(self) -> &'static [Self] {
+        use CameraPreset::*;
+        match self {
+            Chase => &[Action, Chase, First, Ski, Drone],
+            Chest => &[Action, First, Chest, Ski, Drone],
+            _ => &[Action, First, Ski, Drone],
+        }
+    }
 
     /// [`Self::label`] of [`Self::ALL`].
     pub const LABELS: [&'static str; 6] = {
@@ -539,6 +603,7 @@ pub struct UserSettings {
     pub camera: CameraPreset,
     pub fov: f32,
     pub tier: GraphicsTier,
+    pub graphics: GraphicsOptions,
     pub volumes: Volumes,
     pub rumble: f32,
     /// Scales resistance and vibration at the triggers alone.
@@ -566,6 +631,7 @@ pub struct UserSettings {
     pub camera_shake: f32,
     /// How much a wide lens bends the picture near its edge, 0 to 1.
     pub lens_curve: f32,
+    pub lens_snow: f32,
     pub ui_size: UiSize,
     pub show_fps: bool,
     /// Native window options. The browser owns them.
@@ -612,6 +678,7 @@ impl Default for UserSettings {
             camera: CameraPreset::Action,
             fov: 57.0,
             tier: GraphicsTier::High,
+            graphics: GraphicsOptions::default(),
             volumes: Volumes::default(),
             rumble: 0.85,
             adaptive_triggers: 1.0,
@@ -636,6 +703,7 @@ impl Default for UserSettings {
             motion_blur: 1.0,
             camera_shake: 1.0,
             lens_curve: 1.0,
+            lens_snow: 1.0,
             ui_size: UiSize::Normal,
             show_fps: false,
             fullscreen: false,
@@ -720,9 +788,12 @@ impl UserSettings {
             &mut self.motion_blur,
             &mut self.camera_shake,
             &mut self.lens_curve,
+            &mut self.lens_snow,
+            &mut self.graphics.sharpening,
         ] {
             *share = finite(*share, 1.0, 0.0, 1.0);
         }
+        self.graphics.particles = finite(self.graphics.particles, 1., 0.25, 1.);
         self.look_sensitivity = finite(self.look_sensitivity, 1.0, 0.25, 2.0);
         self.stick_deadzone = finite(self.stick_deadzone, 0.10, 0.02, 0.40);
         self.volumes = self.volumes.sanitized();
@@ -1137,6 +1208,43 @@ mod tests {
         assert_eq!(s.weather_index, 1);
         assert_eq!(s.time_of_day, TimeOfDay::Morning);
         assert_eq!(s.pins["firn"].x, 1148.25);
+    }
+
+    #[test]
+    fn existing_profiles_keep_their_lenses_and_scale_when_graphics_options_are_added() {
+        for camera in CameraPreset::ALL {
+            for resolution in [
+                Resolution::Automatic,
+                Resolution::Full,
+                Resolution::Percent85,
+                Resolution::Percent75,
+                Resolution::Percent67,
+            ] {
+                let old = format!("(camera: {camera:?}, resolution: {resolution:?}, fov: 63.0)");
+                let read = UserSettings::from_ron_recover(&old);
+                assert_eq!(
+                    (read.camera, read.resolution, read.fov),
+                    (camera, resolution, 63.)
+                );
+                assert_eq!(read.graphics, GraphicsOptions::default());
+            }
+        }
+        let partial = UserSettings::from_ron_recover(
+            "(camera: Chest, graphics: (bloom: false, shading: broken, particles: 0.1, sharpening: 2.0))",
+        );
+        assert_eq!(partial.camera, CameraPreset::Chest);
+        assert_eq!(
+            partial.graphics,
+            GraphicsOptions {
+                bloom: false,
+                particles: 0.25,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            UserSettings::from_ron_recover(&partial.to_ron().unwrap()),
+            partial
+        );
     }
 
     #[test]

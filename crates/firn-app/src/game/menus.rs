@@ -141,7 +141,7 @@ impl Confirm {
             Self::Leave => "Leave this run?",
             Self::QuitToTitle => "End this expedition?",
             Self::ClearTracks => "Clear tracks?",
-            Self::ResetOptions(_) => "Reset settings?",
+            Self::ResetOptions(_) => "Reset this section?",
         }
     }
 
@@ -154,8 +154,8 @@ impl Confirm {
                 "Smooths every track on the mountain. This cannot be undone.".into()
             }
             Self::ResetOptions(tab) => format!(
-                "Puts every {} setting back to its default.",
-                tab.label().to_lowercase()
+                "Only {} settings will return to their defaults.",
+                tab.label()
             ),
         }
     }
@@ -283,6 +283,7 @@ impl GameSession {
             let mut items = vec![
                 MenuItem::new("Resume", UiCommand::Resume, Normal),
                 MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
+                MenuItem::new("Controls", UiCommand::OpenControls, Normal),
                 MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
                     "End expedition",
@@ -315,6 +316,7 @@ impl GameSession {
             MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
             MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
+            MenuItem::new("Controls", UiCommand::OpenControls, Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
             MenuItem::new("Leave run", UiCommand::Ask(Confirm::Leave), Danger),
         ]
@@ -368,7 +370,13 @@ impl GameSession {
             self.ride.restart(Some(spawn));
         }
         self.last_snapshot = snap;
-        self.camera.set_mode(CamMode::Chase);
+        self.camera.set_mode(
+            if self.settings_preview && self.options_tab == OptionsTab::Camera {
+                CamMode::from_preset(self.settings.camera)
+            } else {
+                CamMode::Chase
+            },
+        );
         self.last_view = self.camera.update(
             &self.last_snapshot,
             &*self.ride.hill,
@@ -593,13 +601,57 @@ impl GameSession {
         }
     }
 
+    pub(crate) fn display_refresh(&self) -> Option<f64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(report) = &self.pacing {
+            return Some(report.goal.refresh);
+        }
+        None
+    }
+
+    /// Disabled rows keep their place and explain why. Directional input
+    /// visits only the controls the player can actually change.
+    fn seek_setting(&mut self, down: bool) {
+        let options = self.options_tab.options();
+        let step = if down { 1 } else { options.len() - 1 };
+        for _ in 0..options.len() {
+            self.options_focus = (self.options_focus + step) % options.len();
+            let control =
+                options[self.options_focus].control(&self.settings, self.display_refresh());
+            if !matches!(control, crate::options::Control::Unavailable(_)) {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn move_setting(&mut self, down: bool) {
+        self.seek_setting(down);
+        self.play_ui(UiSound::Move);
+    }
+
     pub(super) fn step_settings(&mut self, actions: MenuActions) {
+        // Moving the window to a slower display can leave just one legal
+        // VSync rate. Focus its parent without applying a stray adjustment.
+        let focused = self.options_tab.options()[self.options_focus];
+        let refresh = self.display_refresh();
+        if matches!(
+            focused.control(&self.settings, refresh),
+            crate::options::Control::Unavailable(_)
+        ) && !actions.down
+            && !actions.up
+        {
+            self.seek_setting(false);
+        }
         if actions.back {
             self.apply_command(UiCommand::Back);
             return;
         }
-        if actions.action_x {
+        if actions.action_x && !self.settings_preview {
             self.apply_command(UiCommand::Ask(Confirm::ResetOptions(self.options_tab)));
+            return;
+        }
+        if actions.action_y && self.options_tab.has_preview() {
+            self.apply_command(UiCommand::ToggleSettingsPreview);
             return;
         }
         if actions.action_y && self.options_tab == OptionsTab::Controls {
@@ -611,18 +663,16 @@ impl GameSession {
             self.apply_command(UiCommand::SelectOptionsTab(tab));
             return;
         }
-        let options = self.options_tab.options();
         if actions.up || actions.down {
-            let step = if actions.down { 1 } else { options.len() - 1 };
-            self.options_focus = (self.options_focus + step) % options.len();
-            self.scroll_to_focus = true;
-            self.play_ui(UiSound::Move);
+            self.apply_command(UiCommand::StepSetting { down: actions.down });
+            return;
         }
         if actions.left || actions.right || actions.confirm {
-            let id = options[self.options_focus];
-            id.adjust(&mut self.settings, if actions.left { -1 } else { 1 });
-            self.apply_command(UiCommand::OptionChanged(id));
-            self.play_ui(UiSound::Move);
+            let dir = i32::from(actions.right) - i32::from(actions.left);
+            if focused.adjust(&mut self.settings, dir, refresh) {
+                self.apply_command(UiCommand::OptionChanged(focused));
+                self.play_ui(UiSound::Move);
+            }
         }
     }
 }

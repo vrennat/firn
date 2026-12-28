@@ -586,11 +586,6 @@ impl Renderer {
         self.trails.budgeted = true;
     }
 
-    fn picture_size(&self, full: [u32; 2]) -> [u32; 2] {
-        let scale = self.cfg.scale.clamp(0.4, 1.);
-        full.map(|n| ((n as f32 * scale) as u32).max(1))
-    }
-
     fn size_targets(&mut self, g: &Gpu, size: [u32; 2]) {
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             #[cfg(not(target_arch = "wasm32"))]
@@ -604,7 +599,7 @@ impl Renderer {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_place(&mut self, g: &Gpu, ride: &mut Ride, full: [u32; 2]) {
         let start = crate::shell::now();
-        self.size_targets(g, self.picture_size(full));
+        self.size_targets(g, self.cfg.picture_size(full));
         self.place(g, ride);
         crate::logbook::prepared((crate::shell::now() - start) * 1e3);
     }
@@ -758,7 +753,7 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t0 = std::time::Instant::now();
         let full = size;
-        let size = self.picture_size(full);
+        let size = self.cfg.picture_size(full);
         let [w, h] = size;
         let mut enc = g.device.create_command_encoder(&Default::default());
         let air = ride.air();
@@ -775,6 +770,7 @@ impl Renderer {
         let under = sea.map_or(0., |top| ((top + 45. - view.eye.y) / 90.).clamp(0., 1.));
         self.cfg.storm = weather.murk.max(0.92 * under * under * (3. - 2. * under)) as f32;
         self.cfg.snowfall = weather.snow as f32;
+        let picture = self.cfg.picture();
         // Another hill, or new snow on this one: nothing drawn so far is right.
         let moved = std::mem::replace(&mut self.ground, ride.ground()) != ride.ground();
         if moved {
@@ -921,11 +917,11 @@ impl Renderer {
         let [grooves, lines @ ..] = (self.grooves).stamp(g, &mut enc, ahead, marks, bands, timer);
         self.fill_ms = (crate::shell::now() - start) * 1000.;
         let mut lights = Light::matrices(sun, view.eye.as_vec3(), near_shadow);
-        if self.cfg.low {
+        if !picture.far_shadows() {
             // Beyond the second map only the baked shadows of the mountain are left.
             lights[2] = Mat4::ZERO;
         }
-        let drawn = !self.cfg.low && self.cfg.storm < SHADOWLESS;
+        let drawn = picture.far_shadows() && self.cfg.storm < SHADOWLESS;
         let near = |m: &FarMap| m.age + 1 < SHARE && m.eye.distance(view.eye) < 5.;
         let kept = self.far_map.filter(|m| drawn && near(m));
         if let Some(m) = kept {
@@ -1017,9 +1013,9 @@ impl Renderer {
             lines,
             baked: self.light.place,
             effects: Vec4::new(
-                self.cfg.ao * self.cfg.effects,
-                self.cfg.contact * self.cfg.effects,
-                self.cfg.shafts * self.cfg.effects * f32::from(!night),
+                picture.ao * picture.effects,
+                picture.contact * picture.effects,
+                picture.shafts * picture.effects * f32::from(!night),
                 f32::from(self.cfg.medium),
             ),
             direct: direct.extend(if night { 0. } else { self.cfg.sparkle * sunny }),
@@ -1059,7 +1055,7 @@ impl Renderer {
             &view,
             s.time,
             sun,
-            &self.cfg,
+            &picture,
             air,
             crate::particles::Subject::of(s),
             hill,
@@ -1068,8 +1064,8 @@ impl Renderer {
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
         for i in (0..3).filter(|_| storm < SHADOWLESS) {
-            // The far map stays blank on Low. Wiping it once is enough, and has no clock.
-            let blank = i == 2 && self.cfg.low;
+            // Wipe a disabled far map only once.
+            let blank = i == 2 && !picture.far_shadows();
             if i == 2 && kept.is_some() || blank && self.far_blank {
                 continue;
             }
@@ -1130,7 +1126,7 @@ impl Renderer {
             &self.groups[0],
             &self.light,
             self.timer.as_ref(),
-            self.cfg.shaded(),
+            picture.shaded(),
         );
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
@@ -1190,7 +1186,7 @@ impl Renderer {
             &mut enc,
             t,
             target,
-            self.cfg.at(hour),
+            picture.at(hour),
             full,
             Take {
                 previous,
