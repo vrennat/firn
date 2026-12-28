@@ -81,7 +81,7 @@ impl Lens {
             )
         };
         if self.orbit {
-            let angles = (look + motion.truncate()).clamp_length_max(1.) * step * 1.6;
+            let angles = (look + motion.truncate()) * step * 1.6;
             let radius = (self.distance() * (-motion.z * step).exp()).clamp(0.55, 150.);
             let offset = turned(-forward, angles) * radius;
             self.place(self.target + offset, hill);

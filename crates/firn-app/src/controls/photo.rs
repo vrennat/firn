@@ -19,6 +19,43 @@ pub(crate) struct PhotoInput {
 }
 
 impl Controls {
+    pub(crate) fn disarm_after_photo(
+        &mut self,
+        input: firn_sim::input::InputFrame,
+        look: glam::DVec2,
+    ) {
+        self.disarm_after_modal();
+        if self.active_pad.is_some() {
+            self.photo_held = [
+                input.steer() != 0. || input.stance() != 0.,
+                look != glam::DVec2::ZERO,
+                input.go() > 0.,
+                input.slow() > 0.,
+            ];
+        }
+    }
+
+    /// Closing while orbiting must not scrub the replay or move its camera.
+    /// Release each control separately so a drifting stick cannot block Back.
+    pub(super) fn release_camera_axes(&mut self, pad: &mut PadSnapshot) {
+        let [left, right, up, down] = &mut self.photo_held;
+        for (held, x, y) in [
+            (left, &mut pad.lx, &mut pad.ly),
+            (right, &mut pad.rx, &mut pad.ry),
+        ] {
+            if *held {
+                *held = x.hypot(*y) > 0.12;
+                (*x, *y) = (0., 0.);
+            }
+        }
+        for (held, trigger) in [(up, &mut pad.rt), (down, &mut pad.lt)] {
+            if *held {
+                *held = *trigger > 0.05;
+                *trigger = 0.;
+            }
+        }
+    }
+
     pub(super) fn photo_input(
         &self,
         pad: PadSnapshot,
@@ -46,6 +83,63 @@ impl Controls {
 mod tests {
     use super::super::{tests::test_controls, *};
     use crate::game::{GameSession, Screen, UiCommand};
+
+    #[test]
+    fn returning_from_orbit_does_not_scrub_or_move_the_replay() {
+        let mut controls = test_controls(HashSet::new());
+        let step = |c: &mut Controls, pad| {
+            let pad = c.select_pad(&[(0, pad)]);
+            c.frame_with_pad(pad, 1. / 60., InputOptions::default())
+        };
+        let held = PadSnapshot {
+            lx: 1.,
+            ry: 0.6,
+            rt: 0.7,
+            ..Default::default()
+        };
+        let (input, look, _) = step(&mut controls, PadSnapshot { east: true, ..held });
+        assert!(input.steer() > 0.8 && input.go() > 0.5 && look.y > 0.4);
+        controls.disarm_after_photo(input, look);
+        for _ in 0..60 {
+            let (input, look, actions) = step(&mut controls, held);
+            assert!(!actions.right);
+            assert_eq!((input.steer(), input.go(), look.y), (0., 0., 0.));
+        }
+        step(&mut controls, PadSnapshot { lx: 0., ..held });
+        let (input, look, actions) = step(&mut controls, held);
+        assert!(actions.right && input.steer() > 0.8);
+        assert_eq!((input.go(), look.y), (0., 0.));
+        step(&mut controls, Default::default());
+        let (input, look, _) = step(&mut controls, held);
+        assert!(input.go() > 0.5 && look.y > 0.4);
+    }
+
+    #[test]
+    fn frame_keys_repeat_like_the_pad_and_ignore_held_orbit_motion() {
+        let steps = |keyboard| {
+            let mut controls = test_controls(HashSet::new());
+            let mut ticks = vec![];
+            for i in 0..60 {
+                if keyboard && i == 5 {
+                    controls.key_event(KeyCode::Period, true);
+                }
+                let raw = PadSnapshot {
+                    lx: 0.9,
+                    dpad_right: !keyboard && i >= 5,
+                    ..Default::default()
+                };
+                let pad = controls.select_pad(&[(0, raw)]);
+                let (_, _, a) = controls.frame_with_pad(pad, 1. / 60., Default::default());
+                if a.frame_step == 1 {
+                    ticks.push(i);
+                }
+            }
+            ticks
+        };
+        let keys = steps(true);
+        assert_eq!(keys, steps(false));
+        assert!(keys.len() >= 5 && keys[0] == 5 && keys[1] > 20);
+    }
 
     #[test]
     fn keyboard_and_pad_use_the_camera_even_in_two_feet() {
@@ -198,6 +292,39 @@ mod tests {
             assert_eq!(game.screen, Screen::Replay);
             assert!(game.replay_player.as_ref().unwrap().is_paused());
             assert_eq!(game.last_snapshot.time, at);
+        }
+    }
+
+    #[test]
+    fn camera_handoff_right_drag_tracks_distance_at_30_and_120_hz() {
+        use crate::game::photo::Command;
+        let aim = |frames: usize, orbit: bool| {
+            let mut c = test_controls(HashSet::new());
+            let mut g = GameSession::new_sync(Default::default(), false).unwrap();
+            g.apply_command(UiCommand::DropTestHill);
+            g.apply_command(UiCommand::Pause);
+            g.apply_command(UiCommand::Photo(Command::Open));
+            if orbit {
+                g.apply_command(UiCommand::Photo(Command::Orbit));
+            }
+            let start = g.view().direction;
+            let dt = 0.2 / frames as f64;
+            for _ in 0..frames {
+                c.add_mouse_look(3.6 / frames as f64, 0.);
+                let opts = InputOptions {
+                    framing: true,
+                    ..Default::default()
+                };
+                let (input, look, a) = c.frame_with_pad(Default::default(), dt, opts);
+                g.step_frame(dt, input, look, a);
+            }
+            start.angle_between(g.view().direction)
+        };
+        for orbit in [false, true] {
+            let slow = aim(6, orbit);
+            let fast = aim(24, orbit);
+            assert!((slow - fast).abs() < 1e-5, "30 Hz {slow}, 120 Hz {fast}");
+            assert!((0.25..1.2).contains(&slow));
         }
     }
 }

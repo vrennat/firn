@@ -267,3 +267,98 @@ fn sample_steps_work_in_free_orbit_and_stop_at_both_ends() {
         clip.snapshots[clip.snapshots.len() - 2].record_time
     );
 }
+
+fn paused_replay() -> GameSession {
+    let mut g = carve();
+    g.enter_replay();
+    let end = g.replay_player.as_ref().unwrap().clip().end_time();
+    g.apply_command(UiCommand::ReplayScrub(end - 0.3));
+    g.take_pending_marks();
+    g.take_pending_spray();
+    g
+}
+
+#[test]
+fn camera_handoff_to_orbit_and_back_retains_the_held_director_shot() {
+    let mut g = carve();
+    g.enter_replay();
+    for _ in 0..90 {
+        idle(&mut g);
+    }
+    g.apply_command(UiCommand::ReplayTogglePause);
+    idle(&mut g);
+    let original = g.view();
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    g.step_frame(0.05, Default::default(), DVec2::X, Default::default());
+    assert_ne!(g.view().eye, original.eye);
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    idle(&mut g);
+    assert_eq!(view(g.view()), view(original));
+}
+
+#[test]
+fn camera_handoff_to_photo_uses_the_just_clicked_view_or_shot() {
+    let mut g = paused_replay();
+    for command in [
+        UiCommand::ReplayNextView,
+        UiCommand::ReplayToggleOrbit,
+        UiCommand::ReplayPrevShot,
+        UiCommand::ReplayNextShot,
+        UiCommand::ReplayToggleOrbit,
+    ] {
+        g.apply_command(command);
+        let at = g.replay_player.as_ref().unwrap().replay_time();
+        g.apply_command(UiCommand::Photo(Open));
+        let photo = g.view();
+        let pose = g.last_snapshot.clone();
+        g.apply_command(UiCommand::Back);
+        idle(&mut g);
+        assert_eq!(g.last_replay_frame.as_ref().unwrap().replay_time, at);
+        assert_eq!(pose, g.last_snapshot);
+        assert_eq!(photo.eye, g.view().eye);
+        assert_eq!(photo.direction, g.view().direction);
+        assert_eq!(photo.fov, g.view().fov);
+    }
+}
+
+#[test]
+fn camera_handoff_starts_orbit_at_the_displayed_chase_lens() {
+    let mut g = paused_replay();
+    for _ in 0..2 {
+        g.apply_command(UiCommand::ReplayNextView);
+        idle(&mut g);
+    }
+    assert_eq!(g.replay_camera.as_ref().unwrap().mode, CamMode::Chase);
+    let chase = g.view();
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    idle(&mut g);
+    let orbit = g.view();
+    assert!(
+        chase.eye.distance(orbit.eye) < 1e-4,
+        "{:?} -> {:?}",
+        chase.eye,
+        orbit.eye
+    );
+    assert!((chase.fov - orbit.fov).abs() < 1e-4);
+    let chest = skier_chest_world(&g.last_snapshot);
+    assert!(orbit.direction.dot((chest - orbit.eye).normalize()) > 0.99999);
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    idle(&mut g);
+    assert_eq!(view(g.view()), view(chase));
+}
+
+#[test]
+fn camera_handoff_never_reseeds_snow_on_a_still_frame() {
+    let mut g = paused_replay();
+    for _ in 0..2 {
+        g.apply_command(UiCommand::ReplayToggleOrbit);
+        idle(&mut g);
+        let (clear, spray) = g.take_pending_spray();
+        assert!(
+            !clear && spray.is_empty(),
+            "reloaded {} parcels",
+            spray.len()
+        );
+        assert!(g.take_pending_marks().is_empty());
+    }
+}

@@ -427,12 +427,14 @@ impl GameSession {
             UiCommand::ReplayNextShot => {
                 if let Some(p) = &mut self.replay_player {
                     next_shot(p);
+                    self.refresh_replay();
                     self.play_ui(UiSound::Move);
                 }
             }
             UiCommand::ReplayPrevShot => {
                 if let Some(p) = &mut self.replay_player {
                     prev_shot(p);
+                    self.refresh_replay();
                     self.play_ui(UiSound::Move);
                 }
             }
@@ -441,13 +443,16 @@ impl GameSession {
                     if p.is_free_orbit() {
                         exit_free_orbit(p);
                     } else {
-                        enter_free_orbit(p);
+                        p.orbit_from(self.last_view.eye, self.last_view.fov.to_radians());
                     }
+                    self.camera_cut_needed = true;
+                    self.refresh_replay();
                     self.play_ui(UiSound::Move);
                 }
             }
             UiCommand::ReplayNextView => {
                 self.next_replay_view();
+                self.refresh_replay();
                 self.play_ui(UiSound::Move);
             }
             UiCommand::ReplayScrub(t) => {
@@ -456,10 +461,7 @@ impl GameSession {
                         replay_toggle_pause(p);
                     }
                     scrub(p, t);
-                    // Pointer input follows drawing. The next input can be
-                    // Photo mode before another playback step has run.
-                    self.present_replay(0.);
-                    self.playback.wake();
+                    self.refresh_replay();
                 }
             }
             UiCommand::ExitReplay => self.apply_command(UiCommand::Back),

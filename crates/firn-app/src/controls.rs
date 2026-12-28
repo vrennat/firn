@@ -36,7 +36,8 @@ pub struct InputOptions {
     /// Someone is skiing: the right stick is the body, W goes and S slows down, and a
     /// stick held still may be meant. Otherwise these fly a camera.
     pub riding: bool,
-    /// A small, steady stick deflection can be intentional when framing.
+    /// A manual photo or replay camera. Do not learn a steady, deliberate
+    /// deflection as stick drift, and measure right-drags by distance.
     pub framing: bool,
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
@@ -102,14 +103,14 @@ pub struct MenuActions {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct NavRepeat {
-    held: [bool; 4],
-    timers: [f64; 4],
+    held: [bool; 6],
+    timers: [f64; 6],
 }
 
 impl NavRepeat {
-    fn update(&mut self, raw: [bool; 4], dt: f64) -> [bool; 4] {
-        let mut out = [false; 4];
-        for i in 0..4 {
+    fn update(&mut self, raw: [bool; 6], dt: f64) -> [bool; 6] {
+        let mut out = [false; 6];
+        for i in 0..raw.len() {
             if raw[i] {
                 if !self.held[i] {
                     out[i] = true;
@@ -252,6 +253,7 @@ pub struct Controls {
     swallowed: HashSet<KeyCode>,
     prev_pad: PadSnapshot,
     trigger_held: [bool; 2],
+    photo_held: [bool; 4],
     nav: NavRepeat,
     last_device: InputDevice,
     /// Keys that went down in the air.
@@ -299,6 +301,7 @@ impl Controls {
             swallowed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             trigger_held: [false; 2],
+            photo_held: [false; 4],
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),
@@ -390,6 +393,7 @@ impl Controls {
     pub fn clear_on_focus_loss(&mut self) {
         self.feet = feet::Footwork::default();
         self.wait_for_release = true;
+        self.photo_held = [false; 4];
         self.swallowed.clear();
         self.keys.clear();
         self.pressed.clear();
@@ -439,6 +443,7 @@ impl Controls {
         self.prev_pad = id.map(previous).unwrap_or_default();
         if self.active_pad != id {
             self.feet = feet::Footwork::default();
+            self.photo_held = [false; 4];
             self.nav = NavRepeat::default();
             self.rest = Default::default();
         }
@@ -452,7 +457,9 @@ impl Controls {
             // Buttons only: a stick that never quite centres must not lock the
             // player out.
             self.wait_for_release = pads.iter().any(|(_, s)| s.buttons().contains(&true));
-            return PadSnapshot::default();
+            if self.wait_for_release || !self.photo_held.contains(&true) {
+                return PadSnapshot::default();
+            }
         }
         if active.is_some() {
             self.last_device = InputDevice::Gamepad;
@@ -723,20 +730,19 @@ impl Controls {
         if options.riding && (pad.dpad_down || k(KeyV) > 0.5) {
             buttons = buttons.with(Buttons::SWITCH);
         }
-        let look_x = look.x + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
-        let look_y = look.y + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
-        let look = DVec2::new(
-            if options.invert_look_x {
-                -look_x
-            } else {
-                look_x
-            },
-            if options.invert_look_y {
-                -look_y
-            } else {
-                look_y
-            },
-        );
+        let look = look + DVec2::new(k(ArrowRight) - k(ArrowLeft), k(ArrowUp) - k(ArrowDown));
+        let sensitivity = DVec2::new(
+            if options.invert_look_x { -1. } else { 1. },
+            if options.invert_look_y { -1. } else { 1. },
+        ) * options.look_sensitivity;
+        let rate = |v: DVec2| (v * sensitivity).clamp(-DVec2::ONE, DVec2::ONE);
+        let look = if options.framing {
+            // The stick is a rate. A drag already covers the whole frame,
+            // so convert its displacement to a rate over the camera step.
+            rate(look) + self.mouse_look * sensitivity * (0.15 / dt.clamp(0.001, 0.05))
+        } else {
+            rate(look + self.mouse_look)
+        };
         let steer = axes.turn + k(KeyD) - k(KeyA);
         let (go, slow) = (axes.go, axes.brake + k(ShiftLeft) + k(ShiftRight));
         let frame = if options.riding {
@@ -754,10 +760,7 @@ impl Controls {
             let ahead = left.y + k(KeyW) - k(KeyS);
             InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
         };
-        (
-            frame,
-            (look * options.look_sensitivity).clamp(-DVec2::ONE, DVec2::ONE),
-        )
+        (frame, look)
     }
 
     /// Polls both live skiing controls and edge-triggered UI/menu actions once per frame.
@@ -777,7 +780,10 @@ impl Controls {
         dt: f64,
         options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
-        let pad = self.centred(pad, dt, options.riding || options.framing);
+        let mut pad = self.centred(pad, dt, options.riding || options.framing);
+        if !self.wait_for_release && self.photo_held.contains(&true) {
+            self.release_camera_axes(&mut pad);
+        }
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
         let feet = options.riding && options.layout == SkiControls::TwoFeet;
@@ -801,8 +807,10 @@ impl Controls {
                 || self.held_or_tapped(KeyD)
                 || pad.dpad_right
                 || pad.lx > 0.55,
+            self.held_or_tapped(Comma) || pad.dpad_left,
+            self.held_or_tapped(Period) || pad.dpad_right,
         ];
-        let [up, down, left, right] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
+        let [up, down, left, right, earlier, later] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
 
         let [older, newer] = self.trigger_edges(pad);
         let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
@@ -825,8 +833,7 @@ impl Controls {
                 },
             replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             photo: self.photo_input(pad, key_edge),
-            frame_step: i8::from(key_edge(Period) || right && pad.dpad_right)
-                - i8::from(key_edge(Comma) || left && pad.dpad_left),
+            frame_step: i8::from(later) - i8::from(earlier),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
             outfit_prev: key_edge(BracketLeft) || older,
@@ -892,6 +899,7 @@ mod tests {
             swallowed: HashSet::new(),
             prev_pad: PadSnapshot::default(),
             trigger_held: [false; 2],
+            photo_held: [false; 4],
             nav: NavRepeat::default(),
             last_device: InputDevice::KeyboardMouse,
             air_keys: HashSet::new(),

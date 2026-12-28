@@ -132,11 +132,11 @@ fn frozen_photographs() {
     game.apply_command(Photo(Open));
     preview("live", &mut game, &mut renderer, keyboard);
     game.apply_command(Photo(Orbit));
-    for _ in 0..41 {
+    for _ in 0..74 {
         game.step_frame(
             DT,
             InputFrame::default(),
-            DVec2::new(1., 0.05),
+            DVec2::new(1., -0.27),
             Default::default(),
         );
     }

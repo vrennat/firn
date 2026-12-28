@@ -42,10 +42,11 @@ pub struct ReplayFrame {
 
 #[derive(Clone, Copy, Debug)]
 struct FreeOrbitState {
-    enabled: bool,
+    entered_at: Option<f64>,
     yaw: f64,
     pitch: f64,
     distance: f64,
+    fov_y_rad: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,10 +99,11 @@ impl ReplayPlayer {
         let plan = director.plan(&clip, terrain);
         let start = clip.start_time();
         let orbit = FreeOrbitState {
-            enabled: false,
+            entered_at: None,
             yaw: 0.65,
             pitch: 0.25,
             distance: config.free_orbit.default_distance_m,
+            fov_y_rad: f64::from(config.free_orbit.fov_y_deg).to_radians(),
         };
         Self {
             config,
@@ -139,7 +141,7 @@ impl ReplayPlayer {
     }
 
     pub fn is_free_orbit(&self) -> bool {
-        self.orbit.enabled
+        self.orbit.entered_at.is_some()
     }
 
     pub fn set_reduced_motion(&mut self, enabled: bool) {
@@ -229,13 +231,13 @@ impl ReplayPlayer {
 
         let mut cut = self.pending_cut || self.last_segment != Some(sampled.segment_id);
         self.last_segment = Some(sampled.segment_id);
-        if !self.orbit.enabled && shot_index != self.last_shot_index {
+        if !self.is_free_orbit() && shot_index != self.last_shot_index {
             cut = true;
         }
         self.pending_cut = false;
         self.last_shot_index = shot_index;
 
-        let (cam_pos, cam_rot, fov_y_rad, focus_distance, aperture) = if self.orbit.enabled {
+        let (cam_pos, cam_rot, fov_y_rad, focus_distance, aperture) = if self.is_free_orbit() {
             self.evaluate_free_orbit(&sampled.snapshot, terrain)
         } else {
             let ideal = self.director.evaluate_ideal_camera(
@@ -259,7 +261,7 @@ impl ReplayPlayer {
         };
 
         // Add subtle organic handheld breathing (strictly off when reduced_motion is set or in free orbit).
-        let (final_pos, final_rot) = if self.orbit.enabled || self.reduced_motion {
+        let (final_pos, final_rot) = if self.is_free_orbit() || self.reduced_motion {
             (cam_pos, cam_rot)
         } else {
             let dc = &self.config.director;
@@ -284,7 +286,7 @@ impl ReplayPlayer {
         if !point_clear_of_obstacles(eye, margin, terrain) {
             let target = skier_chest_world(&sampled.snapshot);
             let arm = eye - target;
-            let floor = if self.orbit.enabled {
+            let floor = if self.is_free_orbit() {
                 self.config.director.min_ground_clearance_m
             } else {
                 self.director.clearance_for(shot_kind)
@@ -333,7 +335,7 @@ impl ReplayPlayer {
             aperture,
             cut,
             shot_kind,
-            free_orbit: self.orbit.enabled,
+            free_orbit: self.is_free_orbit(),
             snapshot: sampled.snapshot,
         })
     }
@@ -440,6 +442,36 @@ impl ReplayPlayer {
         )
     }
 
+    /// Take over the visible camera, which may be a skiing preset, a
+    /// corrected eye beside a tree, or a handheld director shot.
+    pub(crate) fn orbit_from(&mut self, eye: DVec3, fov_y_rad: f64) {
+        let Some(frame) = self.clip.sample_snapshot(self.replay_time) else {
+            return;
+        };
+        let offset = eye - skier_chest_world(&frame.snapshot);
+        let dist = offset.length();
+        let limits = &self.config.free_orbit;
+        self.orbit.entered_at = Some(self.replay_time);
+        if dist < 0.8 {
+            // A worn lens has no useful bearing. Pull back behind the skier.
+            self.orbit.distance = limits.default_distance_m;
+            self.orbit.pitch = 0.25;
+            self.orbit.yaw = std::f64::consts::PI;
+            self.orbit.fov_y_rad = f64::from(limits.fov_y_deg).to_radians();
+            return;
+        }
+        let travel = horizontal_travel(&frame.snapshot);
+        let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
+        self.orbit.distance = clamp(dist, limits.min_distance_m, limits.max_distance_m);
+        self.orbit.pitch = clamp(
+            (offset.y / dist).clamp(-1., 1.).asin(),
+            limits.min_pitch_rad,
+            limits.max_pitch_rad,
+        );
+        self.orbit.yaw = offset.dot(left).atan2(offset.dot(travel));
+        self.orbit.fov_y_rad = fov_y_rad;
+    }
+
     fn evaluate_free_orbit(
         &self,
         snap: &Snapshot,
@@ -474,8 +506,13 @@ impl ReplayPlayer {
         }
         let rot = safe_look_rotation(target - pos, DVec3::Y);
         let focus = (target - pos).length().clamp(0.4, 250.0) as f32;
-        let fov = f64::from(self.config.free_orbit.fov_y_deg).to_radians();
-        (pos, rot, fov, focus, self.config.free_orbit.aperture)
+        (
+            pos,
+            rot,
+            self.orbit.fov_y_rad,
+            focus,
+            self.config.free_orbit.aperture,
+        )
     }
 }
 
@@ -541,45 +578,28 @@ pub fn prev_shot(player: &mut ReplayPlayer) {
 
 /// Enters manual free-orbit camera mode centered on the skier.
 pub fn enter_free_orbit(player: &mut ReplayPlayer) {
-    if !player.orbit.enabled {
-        // Initialize orbit yaw/pitch/distance from current camera offset for a seamless handoff.
-        if let Some(frame) = player.clip.sample_snapshot(player.replay_time)
-            && player.kinematics.initialized
-        {
-            let target = skier_chest_world(&frame.snapshot);
-            let offset = player.kinematics.pos - target;
-            let dist = offset.length();
-            if dist > 0.5 {
-                let travel = horizontal_travel(&frame.snapshot);
-                let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
-                player.orbit.distance = clamp(
-                    dist,
-                    player.config.free_orbit.min_distance_m,
-                    player.config.free_orbit.max_distance_m,
-                );
-                player.orbit.pitch = clamp(
-                    (offset.y / dist).asin(),
-                    player.config.free_orbit.min_pitch_rad,
-                    player.config.free_orbit.max_pitch_rad,
-                );
-                player.orbit.yaw = offset.dot(left).atan2(offset.dot(travel));
-            }
-        }
-        player.orbit.enabled = true;
+    if player.is_free_orbit() {
+        return;
+    }
+    if player.kinematics.initialized {
+        player.orbit_from(player.kinematics.pos, player.kinematics.fov_y_rad);
+    } else {
+        player.orbit.entered_at = Some(player.replay_time);
     }
 }
 
 /// Exits manual free-orbit mode back to the director's planned cameras.
 pub fn exit_free_orbit(player: &mut ReplayPlayer) {
-    if player.orbit.enabled {
-        player.orbit.enabled = false;
-        player.pending_cut = true;
+    if let Some(from) = player.orbit.entered_at.take() {
+        // Looking around on a paused frame leaves the previous spring
+        // exactly where it was. Only a different pose needs a new cut.
+        player.pending_cut |= player.replay_time != from;
     }
 }
 
 /// Applies yaw (rad), pitch (rad), and distance zoom (m) deltas in free-orbit mode.
 pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64, zoom_delta: f64) {
-    if !player.orbit.enabled {
+    if !player.is_free_orbit() {
         enter_free_orbit(player);
     }
     let fc = &player.config.free_orbit;

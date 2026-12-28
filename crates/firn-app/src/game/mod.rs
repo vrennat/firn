@@ -31,9 +31,9 @@ use crate::{
     controls::MenuActions,
     options::{OptionId, OptionsTab},
     replay::{
-        ReplayBuffer, ReplayConfig, ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit,
-        next_shot, orbit_camera, prev_shot, scrub, scrub_delta,
-        toggle_pause as replay_toggle_pause, toggle_slow_motion,
+        ReplayBuffer, ReplayConfig, ReplayFrame, ReplayPlayer, exit_free_orbit, next_shot,
+        orbit_camera, prev_shot, scrub, scrub_delta, toggle_pause as replay_toggle_pause,
+        toggle_slow_motion,
     },
     ride::{Ride, drop_spawn},
     settings::{
