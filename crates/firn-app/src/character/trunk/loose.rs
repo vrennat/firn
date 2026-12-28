@@ -62,7 +62,9 @@ impl Trunk {
         let up = self.snow.up;
         let mut slip = DVec3::ZERO;
         let mut yaw = 0.;
-        let limit = 5. * dt;
+        // When opposite ends meet two trunks, sliding off one can
+        // bury the other. Allow the ski to swivel about its middle.
+        let limit = 8. * dt;
         // The open heel sticks out past the edge of a ski on its side.
         const ROOM: f64 = 0.113;
         hill.obstacles(at.x, at.z, shape.tip() + ROOM, &mut |tree| {

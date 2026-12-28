@@ -212,11 +212,13 @@ impl Trunk {
             foot.p += push;
             foot
         });
+        // The outside of a folded knee leads the joints around a trunk.
+        let knee = if self.gap.is_some() { 0.05 } else { 0. };
         let body = [
-            (ThighL, ShankL, 0.11),
-            (ThighR, ShankR, 0.11),
-            (ShankL, BootL, 0.12),
-            (ShankR, BootR, 0.12),
+            (ThighL, ShankL, 0.11 + knee),
+            (ThighR, ShankR, 0.11 + knee),
+            (ShankL, BootL, 0.12 + knee),
+            (ShankR, BootR, 0.12 + knee),
             (Pelvis, Spine3, 0.25),
             (Spine3, Head, 0.25),
         ]
@@ -256,9 +258,15 @@ impl Trunk {
                     let (delta, need) = fit.contact(tree, line, radius, speed(i + 2));
                     fit.shift += delta.normalize_or_zero() * need;
                 }
-                // Do not let one trunk displace the skier across the
-                // entire opening while the feet are still swinging.
-                fit.shift = fit.shift.clamp_length_max(0.56);
+                // When footing is lost, the first recoil can carry the
+                // shoulder or knee into the other tree. Allow a longer
+                // stop only to undo that push.
+                let brake = if bound != [true, true] && s.rise > 0. {
+                    (-push.dot(fit.shift.normalize_or_zero())).clamp(0., 0.14)
+                } else {
+                    0.
+                };
+                fit.shift = fit.shift.clamp_length_max(0.56 + brake);
             }
             if bound == [true, true] {
                 fit.separate(feet, shape);

@@ -703,14 +703,62 @@ fn both_ends_of_the_skis_follow_the_skier_through_a_narrow_gap() {
     }
 }
 
-#[test]
-fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
-    use super::{Look, draw::Rig, people};
+// Joint centres alone miss the helmet, knuckles, boot soles and pole baskets.
+fn dressed_clearance(
+    mut ride: Ride,
+    trees: &[Obstacle],
+    mesh: &crate::mesh::SkinMesh,
+    body: super::look::Body,
+    hz: i32,
+) -> (f64, f64, bool) {
+    use super::draw::Rig;
     use glam::Vec3;
 
-    // The shoulder and wrist joints can clear the surface while the
-    // helmet, knuckles or pole basket are still buried. Skin the actual
-    // near mesh in three falls where both skis stay on throughout.
+    let mut anim = Animator::new(&Default::default());
+    anim.fit(body);
+    let mut hit = None;
+    let mut snow = f64::INFINITY;
+    let mut bark = f64::INFINITY;
+    let mut released = false;
+    let dt = 1. / f64::from(hz);
+    for _ in 0..5 * hz {
+        let s = get_up(&mut ride, dt, &mut hit);
+        let pose = anim.on_hill(&s, &*ride.hill, dt);
+        if s.events.contains(&SimEvent::BackUp) {
+            assert!(bark.is_finite(), "missed the rise at {hz} Hz");
+            return (snow, bark, released);
+        }
+        if s.rise <= 0. {
+            continue;
+        }
+        released |= s.skis.iter().any(|ski| !ski.attached);
+        let rig = Rig::new(&pose);
+        for v in &mesh.vertices {
+            // Ignore the skipped part of the trip to collect a ski.
+            let ski = v.slot[3] as usize;
+            if ski != 0 && pose.retrieving[ski - 1] >= 0.5 {
+                continue;
+            }
+            let (p, _) = rig.moved(
+                v.joints,
+                v.weights,
+                Vec3::from_array(v.position),
+                Vec3::ZERO,
+            );
+            let p = pose.origin + p.as_dvec3();
+            snow = snow.min(p.y - ride.hill.height(p.x, p.z));
+            for tree in trees {
+                bark = bark.min((p - tree.position).with_y(0.).length() - tree.radius);
+            }
+        }
+    }
+    panic!("did not get up at {hz} Hz");
+}
+
+#[test]
+fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
+    use super::{Look, people};
+
     let mut closet = people::Closet::default();
     for (lane, ski, start, speed, dx, dz) in [
         (
@@ -724,7 +772,7 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
         (Lane::Ice, SkiPreset::Float, 60., 17., -1.3421, 0.9598),
         (Lane::Ice, SkiPreset::Carver, 210., 4.5, -1.6068, -0.3749),
     ] {
-        let (mut ride, trees) = trees_on_slope(
+        let (ride, trees) = trees_on_slope(
             lane,
             ski,
             start,
@@ -732,41 +780,106 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
             &[(0.095, 0., 0.275), (0.095 + dx, dz, 0.31)],
         );
         let mesh = people::build(&Look::default(), ski, people::Detail::Near, &mut closet);
-        let mut anim = Animator::new(&Default::default());
-        let mut hit = None;
-        let mut snow = f64::INFINITY;
-        let mut bark = f64::INFINITY;
-        let dt = 1. / 60.;
-        for _ in 0..300 {
-            let s = get_up(&mut ride, dt, &mut hit);
-            let pose = anim.on_hill(&s, &*ride.hill, dt);
-            if s.events.contains(&SimEvent::BackUp) {
-                break;
-            }
-            if s.rise <= 0. {
-                continue;
-            }
-            assert!(s.skis.iter().all(|ski| ski.attached));
-            let rig = Rig::new(&pose);
-            for v in &mesh.vertices {
-                let (p, _) = rig.moved(
-                    v.joints,
-                    v.weights,
-                    Vec3::from_array(v.position),
-                    Vec3::ZERO,
-                );
-                let p = pose.origin + p.as_dvec3();
-                snow = snow.min(p.y - ride.hill.height(p.x, p.z));
-                for tree in &trees {
-                    bark = bark.min((p - tree.position).with_y(0.).length() - tree.radius);
-                }
-            }
-        }
+        let (snow, bark, released) = dressed_clearance(ride, &trees, &mesh, Default::default(), 60);
+        assert!(!released);
         // A ski edge or the spike can dig in a little. Also catch a
         // correction that lifts the whole skier above the snow.
         assert!((-0.03..0.01).contains(&snow), "{ski:?} snow gap {snow} m");
         assert!(bark >= 0., "{ski:?} trunk gap {bark} m");
     }
+}
+
+#[test]
+fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
+    use super::{Look, people};
+
+    // The loose ski can wedge at both ends. With one ski planted, the
+    // turning hip can also swing the free knee and boot into the far tree.
+    let mut closet = people::Closet::default();
+    for (lane, ski, start, speed, [radius, dx, east, south], free) in [
+        (
+            Lane::Crust,
+            SkiPreset::Compact,
+            56.,
+            10.27987,
+            [0.31542, -0.11105, 1.43448, -0.56414],
+            true,
+        ),
+        // Both skis stay on here. The outside of the bent knee leads.
+        (
+            Lane::Ice,
+            SkiPreset::Powder,
+            56.,
+            12.20802,
+            [0.14692, 0.01845, -1.23597, -1.28824],
+            false,
+        ),
+        (
+            Lane::Crust,
+            SkiPreset::Carver,
+            100.,
+            18.17957,
+            [0.15687, -0.04753, 1.56035, 0.27526],
+            true,
+        ),
+        (
+            Lane::Crust,
+            SkiPreset::Powder,
+            56.,
+            13.68216,
+            [0.15935, 0.02339, -1.06241, -1.24979],
+            true,
+        ),
+        // The free leg is still swinging as the rise starts.
+        (
+            Lane::Ice,
+            SkiPreset::AllMountain,
+            198.,
+            15.02182,
+            [0.224, 0.08482, -1.38326, 0.61449],
+            true,
+        ),
+    ] {
+        let mesh = people::build(&Look::default(), ski, people::Detail::Near, &mut closet);
+        for hz in [30, 60, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                ski,
+                start,
+                speed,
+                &[(dx, 0., radius), (dx + east, south, 0.31)],
+            );
+            let (_, bark, released) =
+                dressed_clearance(ride, &trees, &mesh, Default::default(), hz);
+            assert_eq!(released, free, "{lane:?} {ski:?} at {hz} Hz");
+            assert!(
+                bark >= 0.,
+                "{lane:?} {ski:?} at {hz} Hz, trunk gap {bark} m"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tall_skiers_basket_can_reach_beyond_the_fallen_skier() {
+    use super::{Look, look::Body, people};
+
+    // The boots are still close to the first tree. The shifted torso
+    // carries a pole tip to a second tree outside their search radius.
+    let mut look = Look::default();
+    look.body.height = Body::STEPS - 1;
+    let ski = SkiPreset::Float;
+    let mesh = people::build(&look, ski, people::Detail::Near, &mut Default::default());
+    let (ride, trees) = trees_on_slope(
+        Lane::Crust,
+        ski,
+        116.,
+        9.25082,
+        &[(-0.03291, 0., 0.32893), (3.01354 - 0.03291, -2.15739, 0.31)],
+    );
+    let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, 60);
+    assert!(!released);
+    assert!(bark >= 0., "trunk gap {bark} m");
 }
 
 #[test]

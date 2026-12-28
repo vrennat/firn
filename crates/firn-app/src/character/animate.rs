@@ -1061,13 +1061,20 @@ impl Animator {
             let knee = (sol.bend_angle + loose * (folded - sol.bend_angle))
                 .clamp(lim.knee_flex.0, lim.knee_flex.1);
             let mut lower = upper * DQuat::from_rotation_x(knee);
-            if snapshot.mode == SkierMode::Crashed && snapshot.skis[side_idx].attached {
-                let pull = self.trunk.fold(side_idx, lower, snapshot.rise);
+            let mid = hip_p - upper * DVec3::Y * self.skeleton.thigh_len;
+            if snapshot.mode == SkierMode::Crashed {
+                let pull = if snapshot.skis[side_idx].attached {
+                    self.trunk.fold(side_idx, lower, snapshot.rise)
+                } else if loose > 0. && snapshot.skis[1 - side_idx].attached {
+                    let foot = mid - lower * DVec3::Y * self.skeleton.shank_len;
+                    self.trunk.draw_in(foot - pelvis_p, lower, snapshot.rise) * loose
+                } else {
+                    0.
+                };
                 if pull > 0. {
                     lower = upper * DQuat::from_rotation_x((knee + pull).min(lim.knee_flex.1));
                 }
             }
-            let mid = hip_p - upper * DVec3::Y * self.skeleton.thigh_len;
             let ankle = mid - lower * DVec3::Y * self.skeleton.shank_len;
             world[b_thigh.idx()] = RigidTransform::new(hip_p, upper);
             world[b_shank.idx()] = RigidTransform::new(mid, lower);

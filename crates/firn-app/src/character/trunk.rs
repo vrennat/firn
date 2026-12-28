@@ -255,7 +255,10 @@ impl Trunk {
         let mut second = f64::INFINITY;
         self.tree = None;
         self.neighbour = None;
-        hill.obstacles(at.x, at.z, REACH, &mut |tree| {
+        // The previous slide can carry a pole basket beyond the reach
+        // measured from the simulated boots. Look ahead of that swing.
+        let pole_reach = REACH + self.slide.with_y(0.).length().min(0.90);
+        hill.obstacles(at.x, at.z, pole_reach, &mut |tree| {
             if tree.kind != ObstacleKind::Tree
                 || !tree.is_whole()
                 || hip.y >= tree.position.y + tree.height

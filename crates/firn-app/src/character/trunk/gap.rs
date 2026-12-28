@@ -62,7 +62,12 @@ impl Trunk {
             half,
             weight,
         });
-        let centre = across * (middle - hip).dot(across) + recoil.reject_from(across) * 0.5;
+        // While the shoulders are turning, pushing straight through the
+        // opening can trap a trailing boot. Keep the lateral correction.
+        let turning =
+            smoothstep(0.64, 1.26, self.swivel.pos.abs()) * (1. - smoothstep(0.12, 0.36, s.rise));
+        let centre = across * (middle - hip).dot(across)
+            + recoil.reject_from(across) * (0.5 * (1. - turning));
         recoil.lerp(centre, weight * 0.5)
     }
 
@@ -82,6 +87,28 @@ impl Trunk {
                 boot.q = DQuat::from_axis_angle(self.snow.up, yaw) * boot.q;
             }
         }
+    }
+
+    /// A free boot swings wider than the ski supporting the other leg.
+    /// Project the ankle through the turn already underway. Fold only if
+    /// bending this knee draws the boot towards the middle of the gap.
+    pub fn draw_in(&self, leg: DVec3, lower: DQuat, rise: f64) -> f64 {
+        let Some(gap) = self.gap else {
+            return 0.;
+        };
+        let across = DQuat::from_axis_angle(self.snow.up, -self.swivel.pos) * gap.across;
+        let reach = leg.dot(across);
+        // Leave room for the sole and the shift of weight onto one hip.
+        let excess = (reach.abs() - gap.half + 0.34).max(0.);
+        let inward = (lower * DVec3::Z).dot(across) * reach.signum();
+        let fold = (3.5 * excess * inward).clamp(0., 1.44);
+        // A long swing can reach the trunk before the skier starts to
+        // get up. Begin to bend during the tumble, then release the knee
+        // before the toe has to find the binding.
+        let early =
+            0.66 * smoothstep(0.58, 1.12, self.swivel.pos.abs()) * smoothstep(0.20, 0.49, excess);
+        let weight = smoothstep(0., 0.11, rise).max(early) * (1. - smoothstep(0.20, 0.40, rise));
+        gap.weight * fold * weight
     }
 
     /// Lead with the shoulders. Turning about the slope normal keeps the
