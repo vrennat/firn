@@ -3,4 +3,10 @@ xtask = "run --quiet --release --package xtask --"
 
 # A new Windows does not have the library of Visual C++, so the programs bring it along.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    # The window callback builds the first hill and simulation on the main
+    # thread. The default 1 MiB stack overflows there, before the title.
+    # Reserve 8 MiB. Windows still commits only the pages used.
+    "-C", "link-arg=/STACK:8388608",
+]

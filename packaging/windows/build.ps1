@@ -58,6 +58,10 @@ Copy-Item "$target\release\firn-app.exe" dist\Firn.exe
 $seen = (Get-Item dist\Firn.exe).VersionInfo.ProductVersion
 if ($seen -ne $build) { throw "Firn.exe says it is '$seen', not '$build'" }
 
+# Check the finished PE32+ header. Overriding Cargo's target flags can put the
+# 1 MiB stack back, even though all the offscreen captures still pass.
+& "$PSScriptRoot\check-stack.ps1" "$PWD\dist\Firn.exe"
+
 Compress-Archive -Force dist\Firn.exe "dist\$name.zip"
 $sum = (Get-FileHash -Algorithm SHA256 "dist\$name.zip").Hash.ToLower()
 Set-Content -Path "dist\$name.zip.sha256" -Value "$sum  $name.zip`n" -Encoding Ascii -NoNewline

@@ -51,6 +51,12 @@ Each package is built on its own system, with one command, and lands in `dist` w
 Both need a graphics card with a driver for Vulkan. Debug symbols stay beside the package.
 The simulation gives the same numbers to the last bit on macOS, Windows and Linux.
 
+Before handing out a Windows build, run `powershell -File packaging\windows\smoke.ps1`
+on a machine with Vulkan. Pass `-Exe` with the path to an unpacked `Firn.exe` to test
+that copy. The test uses a fresh profile, opens a real window and checks that the title
+and a run on Nightjar both draw before the game exits. A hidden desktop can run this
+test. Check normal window visibility and input on the interactive desktop separately.
+
 `Firn.exe` opens no terminal, and so it writes nothing to one either. To see what `--host` and the
 like say, pass it on: `.\Firn.exe --host --drop 6 | Out-Host`.
 
