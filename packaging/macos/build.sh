@@ -21,7 +21,7 @@ archive="Firn-Mac-$arch.zip"
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/Firn"
-cp packaging/macos/Firn.icns "$bundle/Contents/Resources/"
+cp packaging/macos/Firn.icns LICENSE NOTICE.md assets/audio/SOURCES.md "$bundle/Contents/Resources/"
 cp packaging/macos/Info.plist "$bundle/Contents/"
 # Which build it is: the day and the commit.
 plutil -replace CFBundleVersion -string "$(date +%Y.%m.%d)" "$bundle/Contents/Info.plist"

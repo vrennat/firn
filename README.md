@@ -25,7 +25,7 @@ Program. [Source grids and transforms](docs/freestyle.md#elevation-data)
 describe how to edit or rebuild them. All runs and park layouts are fictional.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
-current status and known faults, [docs/web.md](docs/web.md) for the browser build,
+early milestones and known faults, [docs/web.md](docs/web.md) for the browser build,
 [docs/multiplayer.md](docs/multiplayer.md) for skiing together,
 [docs/audits/skier-motion](docs/audits/skier-motion/README.md) for faults in how the
 skier moves,
@@ -33,7 +33,16 @@ skier moves,
 and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
+## License
+
+Firn is available under the [MIT license](LICENSE). See [credits](NOTICE.md)
+for third-party material, including USGS elevation data, measurements from
+swissALTI3D (©swisstopo) and CC0 field recordings.
+
 ## Build and run
+
+To run from a checkout with the prerequisites below, use
+`cargo run --locked --release -p firn-app --bin firn-app`.
 
 On macOS, `bash packaging/macos/build.sh` builds the local ad-hoc signed
 **Firn.app** in `dist` along with a ZIP and checksum. Copy the app to
@@ -49,7 +58,7 @@ Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 Each package is built on its own system, with one command, and lands in `dist` with a checksum:
 
 - **Windows 10 or 11:** `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1`
-  makes a ZIP with nothing but `Firn.exe`. It needs the Visual Studio Build Tools with the
+  makes a ZIP with `Firn.exe` and the license and credits. It needs the Visual Studio Build Tools with the
   Windows SDK. Nobody has signed the program, so Windows asks before the first start: *More
   info*, then *Run anyway*.
 - **Linux:** `bash packaging/linux/build.sh` makes a tar.gz. Unpack it and start `firn/bin/firn`, or
@@ -145,10 +154,11 @@ of your friend and keep it just by repeating one greeting. What exactly is check
 
 ### Browser (WebGPU)
 
-Requires `wasm-bindgen-cli` matching `wasm-bindgen` in `Cargo.lock` installed in
-`.tools/bin` (`cargo install --root .tools --locked wasm-bindgen-cli`).
+Install the CLI version matching `wasm-bindgen` in `Cargo.lock` into the
+project's `.tools/bin` directory.
 
 ```bash
+cargo install --root .tools --locked wasm-bindgen-cli --version 0.2.130
 cargo xtask web
 cargo xtask serve 8080
 ```

@@ -23,6 +23,7 @@ binary=$bundle/bin/firn
 
 # The folders are those of ~/.local, so that it can also be unpacked there.
 install -D -m 755 "$target/release/firn-app" "$binary"
+install -Dm644 -t "$bundle/share/doc/firn" LICENSE NOTICE.md assets/audio/SOURCES.md
 install -D -m 644 packaging/linux/firn.desktop "$bundle/share/applications/firn.desktop"
 install -D -m 644 packaging/macos/Firn.svg "$bundle/share/icons/hicolor/scalable/apps/firn.svg"
 # The line numbers stay here. The names stay in, for the log of a crash.
