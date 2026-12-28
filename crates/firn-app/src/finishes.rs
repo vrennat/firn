@@ -758,7 +758,28 @@ pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> (PropMesh, PropMesh, Vec
         );
     }
 
-    // 6. Uphill approach wayfinder pennants funneling the player cleanly into the portal.
+    // 6. Terrain-conforming snow-dye threshold line across the opening so the
+    // exact finish plane reads clearly under the skis at high speed.
+    if goal.threshold.len() >= 2 {
+        let strip_half = 0.24;
+        let lift = 0.035;
+        let dye = [
+            pal.primary[0] * 0.72 + 0.14,
+            pal.primary[1] * 0.72 + 0.14,
+            pal.primary[2] * 0.72 + 0.14,
+            0.25,
+        ];
+        for seg in goal.threshold.windows(2) {
+            let [a, b] = [seg[0] + up * lift, seg[1] + up * lift];
+            let p0 = kit.local(a - fwd * strip_half);
+            let p1 = kit.local(b - fwd * strip_half);
+            let p2 = kit.local(b + fwd * strip_half);
+            let p3 = kit.local(a + fwd * strip_half);
+            kit.quad_mat([p0, p1, p2, p3], Vec3::Y, dye, [0.96; 4], PropMat::Plain);
+        }
+    }
+
+    // 7. Uphill approach wayfinder pennants funneling the player cleanly into the portal.
     for (pair_idx, &[l_foot, r_foot]) in goal.approach.iter().enumerate() {
         let tall = if pair_idx == 0 { 3.6 } else { 3.1 };
         let inward_len = if pair_idx == 0 { 1.45 } else { 1.2 };

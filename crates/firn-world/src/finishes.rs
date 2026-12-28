@@ -67,6 +67,9 @@ pub struct FinishGoal {
     pub through_drops: Vec<usize>,
     /// Flanking uphill approach pennant pairs `[left, right]` on the snow surface.
     pub approach: Vec<[DVec3; 2]>,
+    /// Ground-hugging samples across the opening (`-0.88*hw .. +0.88*hw`) for
+    /// rendering a terrain-conforming alpine snow-dye finish threshold line.
+    pub threshold: Vec<DVec3>,
 }
 
 impl FinishGoal {
@@ -620,6 +623,14 @@ fn assemble(
     let ry = height(r.x, r.y);
     let highest = cy.max(ly).max(ry);
     let beam_y = highest + CLEARANCE;
+    const THRESHOLD_SAMPLES: usize = 9;
+    let threshold = (0..THRESHOLD_SAMPLES)
+        .map(|i| {
+            let frac = -1.0 + 2.0 * (i as f64 / (THRESHOLD_SAMPLES - 1) as f64);
+            let p = pos + left * (frac * half_width * 0.88);
+            DVec3::new(p.x, height(p.x, p.y), p.y)
+        })
+        .collect();
     FinishGoal {
         id,
         label,
@@ -635,6 +646,7 @@ fn assemble(
         drops,
         through_drops: Vec::new(),
         approach,
+        threshold,
     }
 }
 

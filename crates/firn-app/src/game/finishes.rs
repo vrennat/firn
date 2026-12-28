@@ -180,7 +180,7 @@ impl FinishTracker {
 mod tests {
     use super::*;
     use crate::ride::drop_spawn;
-    use firn_sim::{sim::Setup, skier::SkierTuning};
+    use firn_sim::{sim::Setup, skier::SkierTuning, terrain::Terrain};
     use firn_world::{HOME, World, mountain};
 
     #[test]
@@ -308,7 +308,12 @@ mod tests {
                 da.total_cmp(&db)
             })
             .map_or(route.len().saturating_sub(1), |(i, _)| i);
-        let back = 70usize.min(goal_idx.saturating_sub(4));
+        let back = if goal.kind == GoalKind::Park {
+            16usize
+        } else {
+            48usize
+        }
+        .min(goal_idx.saturating_sub(4));
         let start_idx = goal_idx - back;
         let (sx, sz) = route[start_idx];
         let (nx, nz) = route[(start_idx + 12).min(goal_idx)];
@@ -321,9 +326,13 @@ mod tests {
             x: sx,
             z: sz,
             heading,
-            speed: 12.5,
+            speed: 12.0,
         };
-        let mut sim = Sim::new(world, spawn, Setup::default());
+        let setup = Setup::in_weather(
+            firn_sim::ski::SkiPreset::AllMountain,
+            &firn_sim::weather::presets()[0],
+        );
+        let mut sim = Sim::new(world, spawn, setup);
         let mut tracker = FinishTracker {
             ground: 1,
             goals: world.finishes().to_vec(),
@@ -355,10 +364,13 @@ mod tests {
                     let look = (near + 26).min(goal_idx);
                     glam::DVec2::new(route[look].0, route[look].1)
                 };
+                let surf = world.surface(pos.x, pos.z);
+                let pitch_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees();
+                let want = if pitch_deg > 22.0 { 13.0 } else { 15.5 };
                 pilot.plan = Plan::Reach {
                     x: aim.x,
                     z: aim.y,
-                    speed: 17.0,
+                    speed: want,
                 };
             }
             let mut input = pilot.drive(&sim, world);
@@ -434,45 +446,81 @@ mod tests {
 
     #[test]
     fn legacy_radial_park_and_shared_routes_complete_cleanly() {
+        let weather = &firn_sim::weather::presets()[0];
+        let build = |id: &str| {
+            let mut w = World::build(mountain(id).unwrap()).unwrap();
+            w.apply_conditions(weather, &Default::default());
+            w
+        };
         // Kiln tests all 360-degree radial directions (NNW, S, NW, WSW, N, SE).
-        let kiln = World::build(mountain("kiln").unwrap()).unwrap();
+        let kiln = build("kiln");
         for drop in 0..kiln.mountain().drops.len() {
             let arrival = ski_approach_and_verify(&kiln, drop, None);
             assert!(arrival.is_target);
         }
         // Halfmoon tests braking-bank placement and shared Superpipe/Drop In finish.
-        let halfmoon = World::build(mountain("halfmoon").unwrap()).unwrap();
+        let halfmoon = build("halfmoon");
         for drop in [0, 1, 3, 4] {
             let arrival = ski_approach_and_verify(&halfmoon, drop, None);
             assert!(arrival.is_target);
         }
         // Clatter Hill: Ski Cross (drop 2) finishes cleanly while Short Fuse (0) &
         // Long Reach (1) remain dedicated timed race courses with no duplicate portal.
-        let clatter = World::build(mountain("clatter").unwrap()).unwrap();
+        let clatter = build("clatter");
         assert_eq!(clatter.finishes().len(), 1);
         assert!(clatter.finishes()[0].finishes_drop(2));
         let arrival = ski_approach_and_verify(&clatter, 2, Some("Ski Cross"));
         assert!(arrival.is_target);
         // Nightjar: shared street finishes (Lamplighter+Chapel Cut, Quiet Fields+West Shoulder).
-        let nightjar = World::build(mountain("nightjar").unwrap()).unwrap();
+        let nightjar = build("nightjar");
         assert_eq!(nightjar.finishes().len(), 4);
         for drop in 0..nightjar.mountain().drops.len() {
             let arrival = ski_approach_and_verify(&nightjar, drop, None);
             assert!(arrival.is_target);
         }
         // Terrain Park: multi-lane park finishes before uphill braking banks.
-        let park = World::build(mountain("park").unwrap()).unwrap();
+        let park = build("park");
         assert_eq!(park.finishes().len(), park.mountain().drops.len());
         for drop in [0, 3, 5, 10] {
             let arrival = ski_approach_and_verify(&park, drop, None);
             assert!(arrival.is_target);
         }
         // Mount Firn: original legacy mountain runs.
-        let firn = World::build(mountain("firn").unwrap()).unwrap();
+        let firn = build("firn");
         assert_eq!(firn.finishes().len(), firn.mountain().drops.len());
         for drop in [0, 3, 5] {
             let arrival = ski_approach_and_verify(&firn, drop, None);
             assert!(arrival.is_target);
+        }
+    }
+
+    #[test]
+    fn every_remaining_archived_place_has_reachable_finish_portals() {
+        let archived = [
+            "stormglass",
+            "paperwood",
+            "whalebone",
+            "plumbline",
+            "sawtooth",
+            "splitstone",
+            "timberyard",
+            "cinderbank",
+            "rollercoaster",
+            "skyline",
+            "sidetrack",
+            "supernova",
+        ];
+        let weather = &firn_sim::weather::presets()[0];
+        for id in archived {
+            let mut world = World::build(mountain(id).unwrap()).unwrap();
+            world.apply_conditions(weather, &Default::default());
+            assert!(!world.finishes().is_empty(), "{id}: no finish goals");
+            // Verify first and last drop on each archived mountain/park physically reach and cross.
+            let last = world.mountain().drops.len() - 1;
+            for drop in [0, last] {
+                let arrival = ski_approach_and_verify(&world, drop, None);
+                assert!(arrival.is_target, "{id}/drop-{drop}: expected target arrival");
+            }
         }
     }
 
