@@ -887,7 +887,7 @@ impl Director {
     ) -> ShotEval {
         let dur = shot.duration();
         let samples = ((dur / 0.14).ceil() as usize).clamp(7, 28);
-        let min_clear_req = self.clearance_for(shot.kind);
+        let min_clear_req = self.clearance_for(shot);
         let mut terrain_clear = true;
         let mut obstacle_clear = true;
         let mut los_clear = true;
@@ -998,8 +998,13 @@ impl Director {
         }
     }
 
-    pub fn clearance_for(&self, kind: ShotKind) -> f64 {
-        match kind {
+    pub fn clearance_for(&self, shot: &PlannedShot) -> f64 {
+        match shot.kind {
+            // The moving eye can be over a different part of the ridge from
+            // the ideal shot. Keep the tracking lens at its planned height.
+            ShotKind::LongLensFollow => {
+                shot.params.height_m.max(self.config.min_ground_clearance_m)
+            }
             ShotKind::SkiTip => self.config.ski_tip_clearance_m,
             ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
                 self.config.low_shot_clearance_m
@@ -1023,7 +1028,7 @@ impl Director {
         let chest = skier_chest_world(snap);
         let travel = horizontal_travel(snap);
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
-        let min_clear = self.clearance_for(shot.kind);
+        let min_clear = self.clearance_for(shot);
 
         // Lead room: aim ahead horizontally along velocity while damping vertical drop
         // so steep downhill faces never shove the skier into the top edge of the frame.
@@ -1067,7 +1072,7 @@ impl Director {
                     + travel * p.ahead_m
                     + DVec3::Y * p.height_m;
                 let g = terrain.height(pos.x, pos.z);
-                pos.y = pos.y.max(g + p.height_m.max(min_clear));
+                pos.y = pos.y.max(g + min_clear);
                 // Keep vertical aim centered on skier chest on steep faces.
                 let target = chest + lead_vec * (lead_mag * 0.28);
                 (pos, target)
