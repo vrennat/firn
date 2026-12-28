@@ -5,10 +5,7 @@ use firn_sim::{
 };
 use glam::DVec3;
 
-use super::{
-    skeleton::RigidTransform,
-    springs::{DampedSpring1, DampedSpring3},
-};
+use super::{skeleton::RigidTransform, springs::DampedSpring1};
 
 /// A sleeping ragdoll can have an ankle resting away from the target
 /// of the first support solve. Carry that difference into the knee bend.
@@ -16,7 +13,6 @@ use super::{
 pub(super) struct Gather {
     resting: Option<[DVec3; 2]>,
     offset: [DVec3; 2],
-    hips: Option<DampedSpring3>,
 }
 
 impl Gather {
@@ -39,29 +35,6 @@ impl Gather {
                 }
             }
         }
-    }
-
-    /// A sliding hip can still be sinking when the legs start pushing up.
-    /// Carry its incoming velocity into the first bend, before fitting
-    /// the knees. Leave the support under the boots where it is.
-    pub fn hips(&mut self, s: &Snapshot, hip: &mut DVec3, dt: f64) {
-        if s.mode != SkierMode::Crashed || s.rise >= 0.17 {
-            self.hips = None;
-            return;
-        }
-        let spring = self.hips.get_or_insert_with(|| DampedSpring3::new(*hip));
-        if s.rise == 0. {
-            spring.vel = (*hip - spring.pos) / dt;
-            spring.pos = *hip;
-            return;
-        }
-        spring.step(*hip, 60., 1., dt);
-        // Absorb at most 18 mm. Ease into that limit so crossing it
-        // at speed doesn't put a second jolt into the slide.
-        let shift = spring.pos - *hip;
-        let give = 0.018;
-        let weight = 1. - smoothstep(0.05, 0.17, s.rise);
-        *hip += shift * (weight * give / (give * give + shift.length_squared()).sqrt());
     }
 }
 
