@@ -5,7 +5,10 @@
 use crate::settings::SkiControls;
 use crate::ui::theme::UiTheme;
 use crate::{controls::InputDevice, game::UiCommand};
-use egui::{Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, Color32, FontId, Rect, pos2, vec2};
+
+mod glyphs;
+pub use glyphs::paint_badge;
 
 /// Face-button and shoulder/trigger naming style for gamepad prompts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,25 +45,13 @@ impl PadStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PlayStationSymbol {
-    Cross,
-    Circle,
-    Square,
-    Triangle,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Badge {
-    RoundLetter(&'static str, Color32),
-    PlayStationFace(PlayStationSymbol, Color32),
-    Pill(&'static str),
-}
-
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PromptGlyph {
     /// A paired gesture with no single key equivalent.
-    Sticks(&'static str),
+    BothTurn,
+    BothPop,
+    BothStand,
+    SkiLead,
     Pressure,
     Confirm,
     Back,
@@ -72,6 +63,14 @@ pub enum PromptGlyph {
     Pause,
     Tabs,
     Navigate,
+    Horizontal,
+    Vertical,
+    SettingUp,
+    SettingDown,
+    Fullscreen,
+    Volume,
+    PrevOutfit,
+    NextOutfit,
     Camera,
     ReplayView,
     PrevShot,
@@ -108,266 +107,16 @@ impl PromptGlyph {
             return self;
         }
         match (layout, self) {
-            (_, Self::Turn) => Self::Sticks("LS + RS"),
+            (_, Self::Turn) => Self::BothTurn,
             (SkiControls::TwoFeet, Self::Camera) => Self::ReplayView,
             (SkiControls::TwoFeet, Self::Go) => Self::Confirm,
             (SkiControls::TwoFeet, Self::Slow) => Self::NextShot,
-            (SkiControls::TwoFeet, Self::Pop) => Self::Sticks("BOTH DOWN, UP"),
-            (SkiControls::TwoFeet, Self::Stand) => Self::Sticks("BOTH UP"),
+            (SkiControls::TwoFeet, Self::Pop) => Self::BothPop,
+            (SkiControls::TwoFeet, Self::Stand) => Self::BothStand,
             _ => self,
         }
     }
-
-    fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
-        if device == InputDevice::Gamepad
-            && let Some(shared) = match self {
-                Self::Sticks(label) => Some(label),
-                Self::Navigate => Some("D-PAD"),
-                Self::MapRuns => Some("D-PAD UP / DOWN"),
-                Self::Gondola => Some("D-PAD RIGHT"),
-                Self::ReplayView => Some("D-PAD UP"),
-                Self::Orbit => Some("RS"),
-                Self::Fly => Some("LS"),
-                Self::Scrub => Some("LS"),
-                Self::Switch => Some("D-PAD DOWN"),
-                Self::Turn | Self::Spin => Some("LS LEFT / RIGHT"),
-                Self::Flip => Some("LS DOWN / UP"),
-                Self::Grab => Some("RS ANY WAY"),
-                Self::Pop => Some("RS DOWN, UP"),
-                Self::Shift => Some("RS LEFT / RIGHT"),
-                Self::Stand => Some("RS UP"),
-                _ => None,
-            }
-        {
-            return Badge::Pill(shared);
-        }
-        match (device, style) {
-            (InputDevice::Gamepad, PadStyle::Xbox) => match self {
-                Self::Confirm => Badge::RoundLetter("A", Color32::from_rgb(56, 214, 142)),
-                Self::Back => Badge::RoundLetter("B", Color32::from_rgb(246, 92, 96)),
-                Self::ActionX | Self::HoldRestart | Self::TapRestart | Self::SlowMo => {
-                    Badge::RoundLetter("X", Color32::from_rgb(76, 168, 255))
-                }
-                Self::ActionY | Self::SetPin | Self::FreeOrbit => {
-                    Badge::RoundLetter("Y", Color32::from_rgb(255, 194, 52))
-                }
-                Self::Pause => Badge::Pill("START"),
-                Self::MountainMap => Badge::Pill("D-PAD LEFT"),
-                #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("VIEW"),
-                Self::Tabs => Badge::Pill("LB / RB"),
-                Self::PrevShot => Badge::Pill("LB"),
-                Self::NextShot => Badge::Pill("RB"),
-                Self::Camera => Badge::Pill("RB"),
-                Self::Zoom | Self::Pressure => Badge::Pill("LT / RT"),
-                Self::Go => Badge::Pill("RT"),
-                Self::Slow => Badge::Pill("LT"),
-                Self::Look => Badge::Pill("LB + RS"),
-                _ => unreachable!(),
-            },
-            (InputDevice::Gamepad, PadStyle::PlayStation) => match self {
-                Self::Confirm => Badge::PlayStationFace(
-                    PlayStationSymbol::Cross,
-                    Color32::from_rgb(122, 184, 255),
-                ),
-                Self::Back => Badge::PlayStationFace(
-                    PlayStationSymbol::Circle,
-                    Color32::from_rgb(255, 108, 118),
-                ),
-                Self::ActionX | Self::HoldRestart | Self::TapRestart | Self::SlowMo => {
-                    Badge::PlayStationFace(
-                        PlayStationSymbol::Square,
-                        Color32::from_rgb(236, 134, 218),
-                    )
-                }
-                Self::ActionY | Self::SetPin | Self::FreeOrbit => Badge::PlayStationFace(
-                    PlayStationSymbol::Triangle,
-                    Color32::from_rgb(66, 224, 174),
-                ),
-                Self::Pause => Badge::Pill("OPTIONS"),
-                Self::MountainMap => Badge::Pill("TOUCHPAD"),
-                #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("CREATE"),
-                Self::Tabs => Badge::Pill("L1 / R1"),
-                Self::PrevShot => Badge::Pill("L1"),
-                Self::NextShot => Badge::Pill("R1"),
-                Self::Camera => Badge::Pill("R1"),
-                Self::Zoom | Self::Pressure => Badge::Pill("L2 / R2"),
-                Self::Go => Badge::Pill("R2"),
-                Self::Slow => Badge::Pill("L2"),
-                Self::Look => Badge::Pill("L1 + RS"),
-                _ => unreachable!(),
-            },
-            (InputDevice::KeyboardMouse, _) => match self {
-                Self::Confirm => Badge::Pill("ENTER"),
-                Self::MountainMap => Badge::Pill("M"),
-                Self::Back | Self::Pause => Badge::Pill("ESC"),
-                Self::ActionX => Badge::Pill("X"),
-                Self::HoldRestart => Badge::Pill("HOLD R"),
-                Self::TapRestart => Badge::Pill("R"),
-                Self::ActionY => Badge::Pill("Y"),
-                Self::SetPin => Badge::Pill("P"),
-                Self::Tabs => Badge::Pill("Q / E"),
-                Self::PrevShot => Badge::Pill("Q"),
-                Self::NextShot => Badge::Pill("E"),
-                Self::Navigate => Badge::Pill("ARROWS"),
-                Self::MapRuns => Badge::Pill("UP / DOWN"),
-                Self::Gondola => Badge::Pill("L"),
-                Self::Camera | Self::ReplayView => Badge::Pill("C"),
-                Self::Orbit => Badge::Pill("ARROWS"),
-                Self::Fly => Badge::Pill("WASD"),
-                Self::Zoom => Badge::Pill("SPACE / SHIFT"),
-                Self::Scrub => Badge::Pill("LEFT / RIGHT"),
-                Self::SlowMo => Badge::Pill("T"),
-                Self::FreeOrbit => Badge::Pill("O"),
-                #[cfg(not(target_arch = "wasm32"))]
-                Self::Feedback => Badge::Pill("F"),
-                Self::Go => Badge::Pill("W"),
-                Self::Slow => Badge::Pill("S / SHIFT"),
-                Self::Switch => Badge::Pill("V"),
-                Self::Turn | Self::Spin => Badge::Pill("A / D"),
-                Self::Flip => Badge::Pill("S / W"),
-                Self::Grab => Badge::Pill("ARROWS"),
-                Self::Pop => Badge::Pill("SPACE, LET GO"),
-                Self::Shift | Self::Sticks(_) | Self::Pressure => Badge::Pill("PAD ONLY"),
-                Self::Stand => Badge::Pill("E"),
-                Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG"),
-            },
-        }
-    }
 }
-
-fn paint_ps_symbol(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-    symbol: PlayStationSymbol,
-    accent: Color32,
-    scale: f32,
-) {
-    painter.circle_filled(
-        center,
-        radius,
-        Color32::from_rgba_unmultiplied(18, 30, 56, 245),
-    );
-    painter.circle_stroke(center, radius, Stroke::new(1.3 * scale, accent));
-    let stroke = Stroke::new(1.9 * scale, accent);
-    match symbol {
-        PlayStationSymbol::Cross => {
-            let d = radius * 0.43;
-            painter.line_segment(
-                [
-                    pos2(center.x - d, center.y - d),
-                    pos2(center.x + d, center.y + d),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    pos2(center.x - d, center.y + d),
-                    pos2(center.x + d, center.y - d),
-                ],
-                stroke,
-            );
-        }
-        PlayStationSymbol::Circle => {
-            painter.circle_stroke(center, radius * 0.47, stroke);
-        }
-        PlayStationSymbol::Square => {
-            let side = radius * 0.86;
-            painter.rect_stroke(
-                Rect::from_center_size(center, vec2(side, side)),
-                0.0,
-                stroke,
-                StrokeKind::Middle,
-            );
-        }
-        PlayStationSymbol::Triangle => {
-            let top = pos2(center.x, center.y - radius * 0.52);
-            let br = pos2(center.x + radius * 0.50, center.y + radius * 0.36);
-            let bl = pos2(center.x - radius * 0.50, center.y + radius * 0.36);
-            painter.add(Shape::closed_line(vec![top, br, bl], stroke));
-        }
-    }
-}
-
-fn key_text(
-    painter: &egui::Painter,
-    theme: &UiTheme,
-    label: &str,
-    scale: f32,
-) -> std::sync::Arc<egui::Galley> {
-    painter.layout_no_wrap(
-        label.to_owned(),
-        FontId::proportional(11.5 * scale),
-        theme.text_primary(),
-    )
-}
-
-fn badge_width(
-    painter: &egui::Painter,
-    theme: &UiTheme,
-    glyph: PromptGlyph,
-    device: InputDevice,
-    style: PadStyle,
-    scale: f32,
-) -> f32 {
-    match glyph.badge(device, style) {
-        Badge::Pill(key) => key_text(painter, theme, key, scale).size().x + 14. * scale,
-        _ => 22. * scale,
-    }
-}
-
-/// Paints one keycap or controller button with its left edge at `left`, and
-/// returns its width.
-pub fn paint_badge(
-    painter: &egui::Painter,
-    theme: &UiTheme,
-    left: egui::Pos2,
-    glyph: PromptGlyph,
-    device: InputDevice,
-    pad_style: PadStyle,
-    scale: f32,
-) -> f32 {
-    let badge = glyph.badge(device, pad_style);
-    let key_h = 22.0 * scale;
-    let round = |center: egui::Pos2| Rect::from_center_size(center, vec2(key_h, key_h));
-    match badge {
-        Badge::RoundLetter(key_txt, accent) => {
-            let krect = round(pos2(left.x + key_h * 0.5, left.y));
-            painter.circle_filled(krect.center(), key_h * 0.5, accent);
-            painter.text(
-                krect.center(),
-                Align2::CENTER_CENTER,
-                key_txt,
-                FontId::proportional(11.5 * scale),
-                theme.text_dark(),
-            );
-            key_h
-        }
-        Badge::PlayStationFace(sym, accent) => {
-            let krect = round(pos2(left.x + key_h * 0.5, left.y));
-            paint_ps_symbol(painter, krect.center(), key_h * 0.5, sym, accent, scale);
-            key_h
-        }
-        Badge::Pill(key_txt) => {
-            let galley = key_text(painter, theme, key_txt, scale);
-            let key_w = galley.size().x + 14.0 * scale;
-            let krect = Rect::from_min_size(left - vec2(0., key_h * 0.5), vec2(key_w, key_h));
-            painter.rect(
-                krect,
-                4.,
-                theme.well(),
-                Stroke::new(1., theme.outline()),
-                StrokeKind::Inside,
-            );
-            let at = krect.center() - galley.size() * 0.5;
-            painter.galley(at, galley, Color32::WHITE);
-            key_w
-        }
-    }
-}
-
 fn bar_painter(ctx: &egui::Context) -> egui::Painter {
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
@@ -411,20 +160,7 @@ pub fn paint_prompt_bar(
     items: &[(PromptGlyph, &str)],
     scale: f32,
 ) {
-    paint_prompt_bar_with_opacity(ctx, theme, device, pad_style, items, scale, 1.);
-}
-
-pub(super) fn paint_prompt_bar_with_opacity(
-    ctx: &egui::Context,
-    theme: &UiTheme,
-    device: InputDevice,
-    pad_style: PadStyle,
-    items: &[(PromptGlyph, &str)],
-    scale: f32,
-    opacity: f32,
-) {
-    let mut painter = bar_painter(ctx);
-    painter.set_opacity(opacity);
+    let painter = bar_painter(ctx);
     let screen = ctx.content_rect();
     paint_strip(
         &painter,
@@ -470,7 +206,7 @@ fn paint_strip(
     let total: f32 = items
         .iter()
         .map(|&(glyph, label)| {
-            let badge = badge_width(painter, theme, glyph, device, pad_style, scale);
+            let badge = glyph.width(device, pad_style, scale);
             let text = painter.layout_no_wrap(
                 label.to_owned(),
                 FontId::proportional(14. * scale),
@@ -522,7 +258,7 @@ pub fn action_bar(
                 FontId::proportional(16. * scale),
                 theme.text_primary(),
             );
-            badge_width(&painter, theme, key, device, style, scale) + text.size().x + 40. * scale
+            key.width(device, style, scale) + text.size().x + 40. * scale
         })
         .collect();
     let desired = widths.iter().sum::<f32>() + 12. * scale;

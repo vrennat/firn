@@ -125,12 +125,7 @@ pub(super) fn draw(
         text(
             line + vec2(size + 8.0 * scale, 0.0),
             Align2::LEFT_CENTER,
-            if device == InputDevice::Gamepad {
-                "Hold to retry"
-            } else {
-                "Retry"
-            }
-            .into(),
+            "Hold to retry".into(),
             13.0,
             theme.text_primary(),
         );

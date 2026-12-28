@@ -123,7 +123,14 @@ impl UiOverlay {
         {
             let raw = state.egui_input_mut().take();
             let mut output = self.ctx.run_pass(raw, |ctx| {
-                book.show(ctx, &self.theme, game, Default::default(), None);
+                book.show(
+                    ctx,
+                    &self.theme,
+                    game,
+                    InputDevice::KeyboardMouse,
+                    Default::default(),
+                    None,
+                );
             });
             // Nothing is drawn any more, and egui asserts that textures are not lost.
             output.textures_delta.clear();

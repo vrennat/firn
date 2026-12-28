@@ -12,7 +12,7 @@ pub(super) fn draw(
     let e = session.expedition.as_ref().unwrap();
     let screen = ctx.content_rect();
     let scale = scale.min(screen.width() / 850.).min(screen.height() / 565.);
-    let (panel, bg) = paint_panel(ctx, theme, e.heading(), session.transition_t, scale);
+    let (panel, bg) = paint_panel(ctx, theme, e.heading(), session.transition_t, scale, 0.);
     let origin = panel.min + vec2(34., 84.) * scale;
     let text = |x: f32, y: f32, label: String, font: f32, color| {
         bg.text(

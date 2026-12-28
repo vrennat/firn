@@ -8,7 +8,10 @@ use crate::{
     controls::{Controls, InputDevice, MenuActions},
     game::{GameSession, Screen},
     render::Gpu,
-    ui::theme::{UiTheme, action_button},
+    ui::{
+        prompts::{PromptGlyph, paint_badge},
+        theme::UiTheme,
+    },
 };
 use egui::{Align2, Color32, FontId, Key, Rect, pos2, vec2};
 
@@ -131,7 +134,7 @@ impl Logbook {
                     note.first = true;
                     self.note = Some(note);
                     game.note_open = true;
-                    "Save failed. Enter to retry"
+                    "Save failed. Try again."
                 };
                 game.status_banner = Some((text.into(), 1.2));
             }
@@ -180,6 +183,7 @@ impl Logbook {
         ctx: &egui::Context,
         theme: &UiTheme,
         game: &mut GameSession,
+        device: InputDevice,
         pad: MenuActions,
         backdrop: Option<egui::TextureId>,
     ) -> bool {
@@ -290,24 +294,30 @@ impl Logbook {
             );
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(buttons));
             row.horizontal(|ui| {
-                save |= action_button(
-                    ui,
-                    theme,
-                    vec2(134., 36.) * scale,
-                    "Save  ·  Enter",
-                    true,
-                    scale,
-                )
-                .clicked();
-                cancel |= action_button(
-                    ui,
-                    theme,
-                    vec2(130., 36.) * scale,
-                    "Cancel  ·  Esc",
-                    false,
-                    scale,
-                )
-                .clicked();
+                let button = |ui: &mut egui::Ui, glyph: PromptGlyph, label: &str, primary: bool| {
+                    let (r, hit) =
+                        ui.allocate_exact_size(vec2(132., 36.) * scale, egui::Sense::click());
+                    let (fill, ink) = if hit.hovered() {
+                        (theme.panel_hi(), theme.text_primary())
+                    } else if primary {
+                        (theme.accent(), theme.text_dark())
+                    } else {
+                        (theme.well(), theme.text_primary())
+                    };
+                    let p = ui.painter();
+                    p.rect_filled(r, 5., fill);
+                    let style = game.pad_style();
+                    let w = glyph.width(device, style, scale);
+                    let text =
+                        p.layout_no_wrap(label.to_owned(), FontId::proportional(17. * scale), ink);
+                    let at = r.center() - vec2((w + 8. * scale + text.size().x) * 0.5, 0.);
+                    paint_badge(p, theme, at, glyph, device, style, scale);
+                    p.galley(at + vec2(w + 8. * scale, -0.5 * text.size().y), text, ink);
+                    hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                };
+                save |= button(ui, PromptGlyph::Confirm, "Save", true);
+                cancel |= button(ui, PromptGlyph::Back, "Cancel", false);
             });
         });
         let scrim = ctx.layer_painter(egui::LayerId::new(

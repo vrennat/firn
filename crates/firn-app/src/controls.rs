@@ -1135,6 +1135,139 @@ mod tests {
                 game.pause_items()[game.pause_focus].command,
                 UiCommand::GoOverview
             );
+            let tick = game.last_snapshot.tick;
+            for _ in 0..4 {
+                press(&mut game, ArrowDown);
+            }
+            assert_eq!(
+                game.pause_items()[game.pause_focus].command,
+                UiCommand::OpenControls
+            );
+            press(&mut game, Enter);
+            assert!(matches!(game.screen, Screen::Controls { .. }));
+            press(&mut game, KeyE);
+            assert_eq!(game.guide, Guide::Tricks);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Pause);
+            assert_eq!(
+                game.pause_items()[game.pause_focus].command,
+                UiCommand::OpenControls
+            );
+            assert_eq!(game.last_snapshot.tick, tick);
+            check_settings_path(&mut game, press, device);
+        }
+    }
+
+    fn check_settings_path(
+        game: &mut crate::game::GameSession,
+        mut press: impl FnMut(&mut crate::game::GameSession, KeyCode),
+        device: InputDevice,
+    ) {
+        use crate::{
+            camera::Mode,
+            game::{Screen, UiCommand},
+            options::{OptionId, OptionsTab},
+            settings::{CameraPreset, GraphicsTier, Resolution},
+        };
+        let tick = game.last_snapshot.tick;
+        let focused =
+            |game: &crate::game::GameSession| game.options_tab.options()[game.options_focus];
+        press(game, ArrowDown);
+        assert_eq!(
+            game.pause_items()[game.pause_focus].command,
+            UiCommand::OpenSettings
+        );
+        press(game, Enter);
+        assert_eq!(game.options_tab, OptionsTab::Interface);
+        press(game, KeyE);
+        press(game, KeyY);
+        assert!(matches!(game.screen, Screen::Controls { .. }));
+        press(game, Escape);
+        assert_eq!(game.options_tab, OptionsTab::Controls);
+        press(game, KeyE);
+        assert_eq!(focused(game), OptionId::Camera);
+        press(game, KeyY);
+        assert!(game.settings_preview);
+        let eye = game.view().eye;
+        press(game, ArrowRight);
+        press(game, ArrowRight);
+        assert_eq!(game.settings.camera, CameraPreset::First);
+        assert_ne!(game.view().eye, eye);
+        press(game, ArrowDown);
+        press(game, ArrowRight);
+        assert_eq!(game.settings.fov, 58.);
+        press(game, Escape);
+        assert!(!game.settings_preview);
+        assert_eq!(focused(game), OptionId::FieldOfView);
+        press(game, ArrowDown);
+        press(game, ArrowDown);
+        press(game, Enter);
+        assert!(game.settings.reduced_motion);
+        press(game, ArrowDown);
+        assert_eq!(focused(game), OptionId::Camera);
+        press(game, KeyE);
+        assert_eq!(game.options_tab, OptionsTab::Display);
+        press(game, ArrowUp);
+        press(game, ArrowUp);
+        assert_eq!(focused(game), OptionId::Resolution);
+        for scale in [1., 0.85, 0.75, 0.67, 0.5, 0.5] {
+            press(game, ArrowLeft);
+            assert_eq!(game.render_cfg.scale, scale);
+            assert!(!game.render_cfg.dynamic);
+        }
+        press(game, KeyX);
+        press(game, ArrowRight);
+        press(game, Enter);
+        assert_eq!(game.settings.resolution, Resolution::Automatic);
+        assert!(game.render_cfg.dynamic && game.settings.reduced_motion);
+        press(game, KeyE);
+        press(game, ArrowLeft);
+        press(game, ArrowLeft);
+        assert_eq!(game.settings.tier, GraphicsTier::Low);
+        press(game, ArrowDown);
+        assert_eq!(focused(game), OptionId::Particles);
+        press(game, ArrowLeft);
+        assert_eq!(game.render_cfg.graphics.particles, 0.95);
+        press(game, KeyE);
+        assert_eq!(game.options_tab, OptionsTab::Audio);
+        press(game, ArrowUp);
+        assert_eq!(focused(game), OptionId::UiVolume);
+        press(game, Escape);
+        assert_eq!(game.screen, Screen::Pause);
+        assert_eq!(game.last_snapshot.tick, tick);
+        press(game, Escape);
+        assert_eq!(game.screen, Screen::Skiing);
+        let cycle = if device == InputDevice::KeyboardMouse {
+            KeyC
+        } else {
+            KeyE
+        };
+        for mode in [Mode::Ski, Mode::Drone, Mode::Action, Mode::Helmet] {
+            press(game, cycle);
+            assert_eq!(game.camera.mode, mode);
+        }
+    }
+
+    #[test]
+    fn switch_uses_v_or_down_on_snow_only() {
+        for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+            let mut controls = test_controls(HashSet::new());
+            for (riding, held) in [(false, true), (true, false), (true, true), (true, false)] {
+                let mut pad = PadSnapshot::default();
+                if device == InputDevice::KeyboardMouse {
+                    controls.key_event(KeyV, held);
+                } else {
+                    pad.dpad_down = held;
+                }
+                let pad = controls.select_pad(&[(1, pad)]);
+                let options = InputOptions {
+                    riding,
+                    ..Default::default()
+                };
+                let (input, _, _) = controls.frame_with_pad(pad, 1. / 60., options);
+                assert_eq!(input.buttons.has(Buttons::SWITCH), riding && held);
+                assert_eq!(controls.last_device(), device);
+            }
         }
     }
 

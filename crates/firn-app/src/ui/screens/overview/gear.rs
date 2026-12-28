@@ -35,23 +35,6 @@ fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, theme: &UiTheme, s
     hit.clicked()
 }
 
-fn heading(p: &egui::Painter, row: Rect, title: &str, keys: &str, ink: Color32, scale: f32) {
-    p.text(
-        row.left_center(),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(13. * scale),
-        ink,
-    );
-    p.text(
-        row.right_center(),
-        Align2::RIGHT_CENTER,
-        keys,
-        FontId::proportional(13. * scale),
-        Color32::from_rgb(172, 198, 218),
-    );
-}
-
 // Use the actual planform, including the progressive sidecut and tapered tips.
 fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
     let px = (rect.width() / 1.90).min(rect.height() / 0.40);
@@ -188,6 +171,7 @@ pub(super) fn draw(
     ui: &mut Ui,
     theme: &UiTheme,
     session: &GameSession,
+    device: InputDevice,
     height: f32,
     scale: f32,
 ) -> UiCommand {
@@ -201,14 +185,27 @@ pub(super) fn draw(
     let use_height = height.min(480. * scale);
     let top = bounds.top() + 2. * scale;
     let row = |y, h| Rect::from_min_size(pos2(bounds.left(), y), vec2(width, h));
-    heading(
-        p,
-        row(top, title),
-        "Skis",
-        "Left / right",
-        theme.accent(),
-        scale,
-    );
+    let heading = |row: Rect, title: &str, glyph: PromptGlyph| {
+        p.text(
+            row.left_center(),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(13. * scale),
+            theme.accent(),
+        );
+        let s = scale * 0.84;
+        let width = glyph.width(device, session.pad_style(), s);
+        crate::ui::prompts::paint_badge(
+            p,
+            theme,
+            row.right_center() - vec2(width, 0.),
+            glyph,
+            device,
+            session.pad_style(),
+            s,
+        );
+    };
+    heading(row(top, title), "Skis", PromptGlyph::Horizontal);
     let mut cmd = UiCommand::None;
     // Three to a row. With the reward track on, what is locked is not here.
     let mut skis = SkiPreset::ALL.to_vec();
@@ -276,14 +273,7 @@ pub(super) fn draw(
         theme.text_muted(),
     );
     let label_top = base + h + gap;
-    heading(
-        p,
-        row(label_top, title),
-        "Time of day",
-        "Up / down",
-        theme.accent(),
-        scale,
-    );
+    heading(row(label_top, title), "Time of day", PromptGlyph::Vertical);
     let times_top = label_top + title + gap * 0.5;
     let times_h = (bounds.top() + use_height - 3. * scale - times_top - 2. * gap) / 3.;
     let times_w = (width - gap) * 0.5;
