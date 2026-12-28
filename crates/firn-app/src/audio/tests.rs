@@ -278,7 +278,8 @@ fn each_heel_clicks_on_its_own_side() {
         synth.render(&mut audio);
         assert!(synth.push_event(event));
         synth.render(&mut audio);
-        let power = |side: usize| audio.chunks_exact(2).map(|v| v[side].powi(2)).sum::<f32>();
+        let stereo = audio.as_chunks::<2>().0;
+        let power = |side: usize| stereo.iter().map(|v| v[side].powi(2)).sum::<f32>();
         assert!(power(ski) > power(1 - ski));
         assert!(
             rms_range(&audio, 0, 960) > 0.005,
