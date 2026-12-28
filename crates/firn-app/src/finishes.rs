@@ -10,10 +10,11 @@ use crate::{
     render::*,
     ride::Ride,
 };
+use firn_sim::air::Air;
 use firn_world::{FinishGoal, GoalKind};
 use glam::{DVec3, Vec3, Vec4};
 use std::f32::consts::TAU;
-use wgpu::*;
+use wgpu::{util::DeviceExt, *};
 
 /// Visibility distance for alpine finish portals, m.
 const FAR: f32 = 960.0;
@@ -320,8 +321,10 @@ impl PortalKit {
 }
 
 /// Builds the static alpine arrival portal mesh, the celebratory crossed-state
-/// accent mesh, and warm lantern world positions for `goal`.
-pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> (PropMesh, PropMesh, Vec<(DVec3, f32)>) {
+/// accent mesh, dynamic cloth pennant specs, and warm lantern world positions.
+pub(crate) fn build_portal_meshes(
+    goal: &FinishGoal,
+) -> (PropMesh, PropMesh, Vec<PennantSpec>, Vec<(DVec3, f32)>) {
     let pal = palette(goal.kind);
     let fwd = DVec3::new(goal.forward.x, 0.0, goal.forward.y);
     let left = DVec3::new(goal.left.x, 0.0, goal.left.y);
@@ -329,11 +332,20 @@ pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> (PropMesh, PropMesh, Vec
     let hw = goal.half_width;
     let beam_y = goal.beam_y;
     let upper_y = beam_y + 1.55;
-    let spire_y = upper_y + 1.95;
+    let spire_y = upper_y + 2.45;
 
     let mut kit = PortalKit::new(goal.center);
     let mut glow = PortalKit::new(goal.center);
+    let mut pennants = Vec::with_capacity(6);
     let mut lamps = Vec::with_capacity(3);
+    let truss_top_y = (upper_y + 0.34 - goal.center.y) as f32;
+    let truss_clearance = Some(TrussClearance {
+        left: left.as_vec3(),
+        fwd: fwd.as_vec3(),
+        half_w: hw as f32 + 0.90,
+        half_d: 0.42,
+        top_y: truss_top_y,
+    });
 
     let at_xz = |side: f64, along: f64, y: f64| {
         DVec3::new(
@@ -514,14 +526,22 @@ pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> (PropMesh, PropMesh, Vec
             PropMat::Plain,
         );
 
-        // Outward-flying alpine guild pennant near the top of the finial.
-        let p_in = at_xz(side + sign * 0.18, 0.0, upper_y + 0.55);
-        let p_top = at_xz(side + sign * 0.18, 0.0, upper_y + 1.55);
-        let p_tip = at_xz(side + sign * 2.15, 0.25, upper_y + 1.00);
-        let p_mid_hi = p_top.lerp(p_tip, 0.55);
-        let p_mid_lo = p_in.lerp(p_tip, 0.55);
-        kit.sheet([p_in, p_mid_lo, p_mid_hi, p_top], pal.primary);
-        kit.sheet([p_mid_lo, p_tip, p_tip, p_mid_hi], pal.stripe);
+        // Wind-driven alpine guild pennant mounted on the finial mast above the truss.
+        let hoist_bot = at_xz(side, 0.0, upper_y + 0.62);
+        let hoist_top = at_xz(side, 0.0, upper_y + 1.84);
+        let rest_dir = (left * sign).as_vec3().normalize_or(Vec3::X);
+        pennants.push(PennantSpec {
+            anchor: hoist_bot.midpoint(hoist_top),
+            hoist_bot: kit.local(hoist_bot),
+            hoist_top: kit.local(hoist_top),
+            pole_r: 0.21,
+            length: 2.35,
+            rest_dir,
+            primary: pal.primary,
+            stripe: pal.stripe,
+            seed: goal.id as u32 * 37 + if sign > 0.0 { 11 } else { 23 },
+            truss: truss_clearance,
+        });
 
         // Angled corner knee brace (high enough to leave full opening clear).
         let knee_foot = at_xz(side - sign * 0.12, 0.0, (beam_y - 2.0).max(plinth_top + 1.2));
@@ -816,18 +836,602 @@ pub(crate) fn build_portal_meshes(goal: &FinishGoal) -> (PropMesh, PropMesh, Vec
                 LAMP,
                 PropMat::Plain,
             );
-            // Inward-pointing alpine pennant in two crisp bands.
+            // Wind-driven alpine approach pennant mounted on the guide pole.
             let p_top = foot + up * (tall - 0.06);
-            let p_bot = foot + up * (tall - 1.02);
-            let p_tip = foot + up * (tall - 0.54) + inward * inward_len;
-            let p_m1 = p_top.lerp(p_tip, 0.52);
-            let p_m2 = p_bot.lerp(p_tip, 0.52);
-            kit.sheet([p_bot, p_m2, p_m1, p_top], pal.primary);
-            kit.sheet([p_m2, p_tip, p_tip, p_m1], pal.stripe);
+            let p_bot = foot + up * (tall - 1.06);
+            let side_bit = if foot == l_foot { 1u32 } else { 2u32 };
+            pennants.push(PennantSpec {
+                anchor: p_bot.midpoint(p_top),
+                hoist_bot: kit.local(p_bot),
+                hoist_top: kit.local(p_top),
+                pole_r: 0.068,
+                length: (inward_len + 0.12) as f32,
+                rest_dir: inward.as_vec3().normalize_or(Vec3::X),
+                primary: pal.primary,
+                stripe: pal.stripe,
+                seed: goal.id as u32 * 97 + pair_idx as u32 * 19 + side_bit * 7,
+                truss: None,
+            });
         }
     }
 
-    (kit.mesh, glow.mesh, lamps)
+    (kit.mesh, glow.mesh, pennants, lamps)
+}
+
+const CLOTH_COLS: usize = 8;
+const CLOTH_ROWS: usize = 4;
+const CLOTH_NODES: usize = CLOTH_COLS * CLOTH_ROWS;
+const STRIPE_COL: usize = 4;
+const VERTS_PER_PENNANT: usize = (CLOTH_COLS + 1) * CLOTH_ROWS * 2;
+const INDICES_PER_PENNANT: usize = (CLOTH_COLS - 1) * (CLOTH_ROWS - 1) * 12;
+
+/// Cloth areal density (kg/m², ripstop alpine nylon) and mountain air density (kg/m³).
+const RHO_CLOTH: f32 = 0.13;
+const RHO_AIR: f32 = 1.08;
+const C_NORMAL: f32 = 1.35;
+const C_TANGENT: f32 = 0.40;
+const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
+const SUBSTEP_HZ: f32 = 90.0;
+const WARMUP_STEPS: usize = 72;
+
+#[derive(Clone, Copy)]
+struct TrussClearance {
+    left: Vec3,
+    fwd: Vec3,
+    half_w: f32,
+    half_d: f32,
+    top_y: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PennantSpec {
+    /// World-space hoist midpoint used to sample Firn's live `Air` wind field.
+    anchor: DVec3,
+    /// Portal-local bottom and top of the hoist edge on the mast axis.
+    hoist_bot: Vec3,
+    hoist_top: Vec3,
+    /// Mast outer radius, m, around which hoist rings swivel cleanly.
+    pole_r: f32,
+    /// Pennant fly length from hoist to tapered tip, m.
+    length: f32,
+    /// Default horizontal fly direction before wind settles.
+    rest_dir: Vec3,
+    primary: Colour,
+    stripe: Colour,
+    seed: u32,
+    truss: Option<TrussClearance>,
+}
+
+/// Verlet + Position-Based Dynamics cloth simulation for a tapered alpine pennant.
+///
+/// Driven each frame by Firn's `Air` wind field (`air.at(anchor, time)`), with:
+/// - gravity drape in calm air (stretch-only diagonal shear lets fabric hang naturally),
+/// - per-quad normal pressure & tangential skin drag scaling with `v^2`,
+/// - Strouhal vortex-shedding lateral/vertical turbulence for organic billowing & tip whip,
+/// - 360-degree mast ring swiveling with cylindrical pole keep-out, and
+/// - smooth double-sided dynamic normals for PBR lighting & shadow casting.
+pub(crate) struct PennantCloth {
+    spec: PennantSpec,
+    pos: [Vec3; CLOTH_NODES],
+    prev: [Vec3; CLOTH_NODES],
+    inv_mass: [f32; CLOTH_NODES],
+    /// Horizontal structural rest lengths: `(c, r) -> (c + 1, r)`.
+    rest_h: [[f32; CLOTH_ROWS]; CLOTH_COLS - 1],
+    /// Vertical structural rest lengths per column: `(c, r) -> (c, r + 1)`.
+    rest_v: [f32; CLOTH_COLS],
+    /// Diagonal shear rest lengths: `(c, r) -> (c + 1, r + 1)` and `(c, r + 1) -> (c + 1, r)`.
+    rest_d1: [[f32; CLOTH_ROWS - 1]; CLOTH_COLS - 1],
+    rest_d2: [[f32; CLOTH_ROWS - 1]; CLOTH_COLS - 1],
+    /// Skip-2 horizontal bending rest lengths: `(c, r) -> (c + 2, r)`.
+    rest_bend_h: [[f32; CLOTH_ROWS]; CLOTH_COLS - 2],
+    /// Current horizontal unit vector from mast axis to hoist grommet rings.
+    swivel: Vec3,
+    phase: f32,
+    freq_scale: f32,
+}
+
+#[inline]
+fn node_idx(c: usize, r: usize) -> usize {
+    c * CLOTH_ROWS + r
+}
+
+#[inline]
+fn pennant_taper(c: usize) -> f32 {
+    let u = c as f32 / (CLOTH_COLS - 1) as f32;
+    1.0 - 0.84 * u
+}
+
+impl PennantCloth {
+    pub(crate) fn new(spec: PennantSpec) -> Self {
+        let hoist_h = (spec.hoist_top - spec.hoist_bot).length().max(0.2);
+        let dx = spec.length / (CLOTH_COLS - 1) as f32;
+        let rest_2d = |c: usize, r: usize| -> (f32, f32) {
+            let u = c as f32 / (CLOTH_COLS - 1) as f32;
+            let v = r as f32 / (CLOTH_ROWS - 1) as f32;
+            (u * spec.length, (v - 0.5) * hoist_h * pennant_taper(c))
+        };
+
+        let mut rest_h = [[0.0_f32; CLOTH_ROWS]; CLOTH_COLS - 1];
+        let mut rest_v = [0.0_f32; CLOTH_COLS];
+        let mut rest_d1 = [[0.0_f32; CLOTH_ROWS - 1]; CLOTH_COLS - 1];
+        let mut rest_d2 = [[0.0_f32; CLOTH_ROWS - 1]; CLOTH_COLS - 1];
+        let mut rest_bend_h = [[0.0_f32; CLOTH_ROWS]; CLOTH_COLS - 2];
+
+        for c in 0..CLOTH_COLS {
+            rest_v[c] = hoist_h * pennant_taper(c) / (CLOTH_ROWS - 1) as f32;
+        }
+        for c in 0..CLOTH_COLS - 1 {
+            for r in 0..CLOTH_ROWS {
+                let (x0, y0) = rest_2d(c, r);
+                let (x1, y1) = rest_2d(c + 1, r);
+                rest_h[c][r] = (x1 - x0).hypot(y1 - y0);
+            }
+            for r in 0..CLOTH_ROWS - 1 {
+                let (x00, y00) = rest_2d(c, r);
+                let (x11, y11) = rest_2d(c + 1, r + 1);
+                let (x01, y01) = rest_2d(c, r + 1);
+                let (x10, y10) = rest_2d(c + 1, r);
+                rest_d1[c][r] = (x11 - x00).hypot(y11 - y00);
+                rest_d2[c][r] = (x10 - x01).hypot(y10 - y01);
+            }
+        }
+        for c in 0..CLOTH_COLS - 2 {
+            for r in 0..CLOTH_ROWS {
+                let (x0, y0) = rest_2d(c, r);
+                let (x2, y2) = rest_2d(c + 2, r);
+                rest_bend_h[c][r] = (x2 - x0).hypot(y2 - y0);
+            }
+        }
+
+        // Physical nodal mass from incident rest quad area * RHO_CLOTH.
+        let mut mass = [0.0_f32; CLOTH_NODES];
+        for c in 0..CLOTH_COLS - 1 {
+            let h_avg = 0.5 * (rest_v[c] + rest_v[c + 1]);
+            let quad_mass = (dx * h_avg) * RHO_CLOTH;
+            for r in 0..CLOTH_ROWS - 1 {
+                for idx in [
+                    node_idx(c, r),
+                    node_idx(c + 1, r),
+                    node_idx(c + 1, r + 1),
+                    node_idx(c, r + 1),
+                ] {
+                    mass[idx] += 0.25 * quad_mass;
+                }
+            }
+        }
+        let mut inv_mass = [0.0_f32; CLOTH_NODES];
+        for c in 1..CLOTH_COLS {
+            for r in 0..CLOTH_ROWS {
+                let idx = node_idx(c, r);
+                inv_mass[idx] = 1.0 / mass[idx].max(0.0018);
+            }
+        }
+
+        // Deterministic per-pennant hash for independent flutter phase & slight pitch variation.
+        let h = spec
+            .seed
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add(0x85EB_CA6B);
+        let phase = (h & 0xFFFF) as f32 / 65536.0 * TAU;
+        let freq_scale = 0.90 + ((h >> 16) & 0xFF) as f32 / 255.0 * 0.22;
+
+        let mut cloth = Self {
+            spec,
+            pos: [Vec3::ZERO; CLOTH_NODES],
+            prev: [Vec3::ZERO; CLOTH_NODES],
+            inv_mass,
+            rest_h,
+            rest_v,
+            rest_d1,
+            rest_d2,
+            rest_bend_h,
+            swivel: spec.rest_dir.with_y(0.0).normalize_or(Vec3::X),
+            phase,
+            freq_scale,
+        };
+        cloth.seed_pose(cloth.swivel, 0.22);
+        cloth
+    }
+
+    fn pole_point(&self, r: usize) -> Vec3 {
+        let v = r as f32 / (CLOTH_ROWS - 1) as f32;
+        self.spec.hoist_bot.lerp(self.spec.hoist_top, v)
+    }
+
+    /// Initializes particle positions in a clean untangled pose pointing along `dir`.
+    fn seed_pose(&mut self, dir: Vec3, droop: f32) {
+        let dir = dir.with_y(0.0).normalize_or(Vec3::X);
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        self.swivel = dir;
+        let hoist_mid = self.spec.hoist_bot.lerp(self.spec.hoist_top, 0.5);
+        let hoist_h = (self.spec.hoist_top - self.spec.hoist_bot).length();
+        for c in 0..CLOTH_COLS {
+            let u = c as f32 / (CLOTH_COLS - 1) as f32;
+            let taper = pennant_taper(c);
+            let out = self.spec.pole_r + u * self.spec.length * (1.0 - 0.35 * droop);
+            let drop = u * self.spec.length * droop;
+            let ripple = (u * 4.5 + self.phase).sin() * 0.04 * u;
+            for r in 0..CLOTH_ROWS {
+                let v = r as f32 / (CLOTH_ROWS - 1) as f32;
+                let y_off = (v - 0.5) * hoist_h * taper;
+                let p = hoist_mid + dir * out + side * ripple + Vec3::Y * (y_off - drop);
+                let idx = node_idx(c, r);
+                self.pos[idx] = p;
+                self.prev[idx] = p;
+            }
+        }
+    }
+
+    /// Warms up the cloth from a wind-informed seed pose so the very first rendered
+    /// frame (and headless captures) shows settled drape or billowing waves with no pop.
+    pub(crate) fn warm_up(&mut self, air: &Air, time: f64) {
+        let wind = air.at(self.spec.anchor, time).as_vec3();
+        let wind_h = wind.with_y(0.0);
+        let speed = wind_h.length();
+        if speed > 0.75 {
+            let droop = (0.55 / (1.0 + 0.14 * speed * speed)).clamp(0.03, 0.45);
+            self.seed_pose(wind_h / speed, droop);
+        } else {
+            self.seed_pose(self.spec.rest_dir, 0.72);
+        }
+        let sub_dt = 1.0 / SUBSTEP_HZ;
+        let start_t = time - WARMUP_STEPS as f64 * f64::from(sub_dt);
+        for k in 0..WARMUP_STEPS {
+            self.substep(air, start_t + (k + 1) as f64 * f64::from(sub_dt), sub_dt);
+        }
+    }
+
+    /// Advances the cloth by `dt` seconds under Firn's live `Air` wind field.
+    pub(crate) fn step(&mut self, air: &Air, time: f64, dt: f32) {
+        if dt <= 0.0 || !dt.is_finite() {
+            return;
+        }
+        let clamped = dt.min(0.05);
+        let steps = ((clamped * SUBSTEP_HZ).ceil() as usize).clamp(1, 5);
+        let sub_dt = clamped / steps as f32;
+        let start_t = time - f64::from(clamped);
+        for k in 0..steps {
+            self.substep(air, start_t + (k + 1) as f64 * f64::from(sub_dt), sub_dt);
+        }
+    }
+
+    fn substep(&mut self, air: &Air, time: f64, dt: f32) {
+        let base_wind = air.at(self.spec.anchor, time).as_vec3();
+        let wind_h = base_wind.with_y(0.0);
+        let wind_speed = wind_h.length();
+        let (w_dir, w_side) = if wind_speed > 0.08 {
+            let d = wind_h / wind_speed;
+            (d, Vec3::new(-d.z, 0.0, d.x))
+        } else {
+            (self.swivel, Vec3::new(-self.swivel.z, 0.0, self.swivel.x))
+        };
+
+        // 1. Estimate particle velocities from Verlet history.
+        let inv_dt = 1.0 / dt;
+        let mut vel = [Vec3::ZERO; CLOTH_NODES];
+        for i in 0..CLOTH_NODES {
+            vel[i] = (self.pos[i] - self.prev[i]) * inv_dt;
+        }
+
+        // 2. Accumulate per-quad aerodynamic pressure & skin-friction forces.
+        let mut force = [Vec3::ZERO; CLOTH_NODES];
+        let omega = (3.4 + 1.35 * wind_speed.min(28.0)) * self.freq_scale;
+        let t = time as f32;
+        for c in 0..CLOTH_COLS - 1 {
+            let u_mid = (c as f32 + 0.5) / (CLOTH_COLS - 1) as f32;
+            for r in 0..CLOTH_ROWS - 1 {
+                let i00 = node_idx(c, r);
+                let i10 = node_idx(c + 1, r);
+                let i11 = node_idx(c + 1, r + 1);
+                let i01 = node_idx(c, r + 1);
+
+                // Vortex-shedding travelling waves scale smoothly to 0 in dead calm.
+                let wind_local = if wind_speed > 0.15 {
+                    let v_eff = wind_speed.min(30.0);
+                    let w1 = (omega * t - 5.6 * u_mid + self.phase).sin();
+                    let w2 = (omega * 1.71 * t - 9.4 * u_mid + self.phase * 1.9 + r as f32 * 0.45)
+                        .sin();
+                    let lift1 = (omega * 0.92 * t - 5.2 * u_mid + self.phase * 2.3).cos();
+                    let lift2 = (omega * 1.63 * t - 8.7 * u_mid + self.phase * 0.7).sin();
+                    let lat_amp = v_eff * (0.28 + 0.40 * u_mid);
+                    let up_amp = v_eff * (0.14 + 0.22 * u_mid);
+                    base_wind
+                        + w_side * (lat_amp * (w1 + 0.45 * w2))
+                        + Vec3::Y * (up_amp * (lift1 + 0.40 * lift2))
+                } else {
+                    base_wind
+                };
+
+                let v_quad = 0.25 * (vel[i00] + vel[i10] + vel[i11] + vel[i01]);
+                let v_rel = (wind_local - v_quad).clamp_length_max(42.0);
+                let p00 = self.pos[i00];
+                let p10 = self.pos[i10];
+                let p11 = self.pos[i11];
+                let p01 = self.pos[i01];
+                let a_vec = 0.5 * ((p10 - p00).cross(p11 - p00) + (p11 - p00).cross(p01 - p00));
+                let area = a_vec.length();
+                if area <= 1e-6 {
+                    continue;
+                }
+                let n = a_vec / area;
+                let vn = v_rel.dot(n);
+                let f_norm = n * (0.5 * RHO_AIR * C_NORMAL * area * vn * vn.abs());
+                let v_tan = v_rel - n * vn;
+                let f_tan = v_tan * (0.5 * RHO_AIR * C_TANGENT * area * v_tan.length());
+                let f_corner = 0.25 * (f_norm + f_tan);
+                force[i00] += f_corner;
+                force[i10] += f_corner;
+                force[i11] += f_corner;
+                force[i01] += f_corner;
+            }
+        }
+
+        // 3. Verlet integration for free nodes (c >= 1).
+        let dt2 = dt * dt;
+        let damp = 0.994;
+        for c in 1..CLOTH_COLS {
+            for r in 0..CLOTH_ROWS {
+                let i = node_idx(c, r);
+                let a_aero = (force[i] * self.inv_mass[i]).clamp_length_max(280.0);
+                let cur = self.pos[i];
+                let step_vel = ((cur - self.prev[i]) * damp).clamp_length_max(0.28);
+                let next = cur + step_vel + (GRAVITY + a_aero) * dt2;
+                self.prev[i] = cur;
+                self.pos[i] = next;
+            }
+        }
+
+        // Update hoist swivel direction smoothly to track column 1 around the mast.
+        let mut c1_dir = Vec3::ZERO;
+        for r in 0..CLOTH_ROWS {
+            let delta = (self.pos[node_idx(1, r)] - self.pole_point(r)).with_y(0.0);
+            c1_dir += delta;
+        }
+        if c1_dir.length_squared() > 1e-5 {
+            let target = c1_dir.normalize();
+            let blend = self.swivel.lerp(target, 0.22);
+            self.swivel = blend.with_y(0.0).normalize_or(target);
+        } else if wind_speed > 0.2 {
+            self.swivel = self.swivel.lerp(w_dir, 0.1).normalize_or(w_dir);
+        }
+
+        // 4. PBD constraint solver: structural edges, stretch-only diagonal shear, soft bending.
+        let pole_x = self.spec.hoist_bot.x;
+        let pole_z = self.spec.hoist_bot.z;
+        let min_r = self.spec.pole_r + 0.025;
+        let min_r2 = min_r * min_r;
+
+        for _ in 0..6 {
+            // Pin hoist column c == 0 onto the swivel ring surface of the mast.
+            for r in 0..CLOTH_ROWS {
+                let i = node_idx(0, r);
+                let pinned = self.pole_point(r) + self.swivel * self.spec.pole_r;
+                self.pos[i] = pinned;
+                self.prev[i] = pinned;
+            }
+
+            // Structural horizontal edges (inextensible fabric weft).
+            for c in 0..CLOTH_COLS - 1 {
+                for r in 0..CLOTH_ROWS {
+                    self.solve_dist(
+                        node_idx(c, r),
+                        node_idx(c + 1, r),
+                        self.rest_h[c][r],
+                        0.96,
+                        0.72,
+                    );
+                }
+            }
+
+            // Structural vertical edges (inextensible fabric warp).
+            for c in 1..CLOTH_COLS {
+                let rest = self.rest_v[c];
+                for r in 0..CLOTH_ROWS - 1 {
+                    self.solve_dist(node_idx(c, r), node_idx(c, r + 1), rest, 0.94, 0.72);
+                }
+            }
+
+            // Diagonal shear: strong against stretch, nearly free in compression so calm
+            // flags drape naturally downward along the mast instead of sticking out stiffly.
+            for c in 0..CLOTH_COLS - 1 {
+                for r in 0..CLOTH_ROWS - 1 {
+                    self.solve_dist(
+                        node_idx(c, r),
+                        node_idx(c + 1, r + 1),
+                        self.rest_d1[c][r],
+                        0.65,
+                        0.03,
+                    );
+                    self.solve_dist(
+                        node_idx(c, r + 1),
+                        node_idx(c + 1, r),
+                        self.rest_d2[c][r],
+                        0.65,
+                        0.03,
+                    );
+                }
+            }
+
+            // Gentle horizontal bending resistance (skip-2) for crisp ripstop body.
+            for c in 0..CLOTH_COLS - 2 {
+                for r in 0..CLOTH_ROWS {
+                    self.solve_dist(
+                        node_idx(c, r),
+                        node_idx(c + 2, r),
+                        self.rest_bend_h[c][r],
+                        0.18,
+                        0.08,
+                    );
+                }
+            }
+
+            // Cylindrical mast keep-out & optional overhead truss top clearance.
+            for c in 1..CLOTH_COLS {
+                for r in 0..CLOTH_ROWS {
+                    let i = node_idx(c, r);
+                    let mut p = self.pos[i];
+                    let rx = p.x - pole_x;
+                    let rz = p.z - pole_z;
+                    let r2 = rx * rx + rz * rz;
+                    if r2 < min_r2 {
+                        let (dx, dz) = if r2 > 1e-8 {
+                            let inv = 1.0 / r2.sqrt();
+                            (rx * inv, rz * inv)
+                        } else {
+                            (self.swivel.x, self.swivel.z)
+                        };
+                        p.x = pole_x + dx * min_r;
+                        p.z = pole_z + dz * min_r;
+                    }
+                    if let Some(truss) = self.spec.truss {
+                        let along_l = p.x * truss.left.x + p.z * truss.left.z;
+                        let along_f = p.x * truss.fwd.x + p.z * truss.fwd.z;
+                        if along_l.abs() < truss.half_w
+                            && along_f.abs() < truss.half_d
+                            && p.y < truss.top_y
+                        {
+                            p.y = truss.top_y;
+                        }
+                    }
+                    self.pos[i] = p;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn solve_dist(&mut self, a: usize, b: usize, rest: f32, stretch: f32, compress: f32) {
+        let wa = self.inv_mass[a];
+        let wb = self.inv_mass[b];
+        let w_sum = wa + wb;
+        if w_sum <= 0.0 {
+            return;
+        }
+        let delta = self.pos[b] - self.pos[a];
+        let dist = delta.length();
+        if dist <= 1e-6 {
+            return;
+        }
+        let stiff = if dist > rest { stretch } else { compress };
+        if stiff <= 0.0 {
+            return;
+        }
+        let corr = delta * (((dist - rest) / dist) * stiff);
+        self.pos[a] += corr * (wa / w_sum);
+        self.pos[b] -= corr * (wb / w_sum);
+    }
+
+    /// Writes constant topology indices for this pennant starting at vertex `base`.
+    fn write_indices(base: u32, out: &mut Vec<u32>) {
+        let stride = CLOTH_ROWS as u32;
+        let back_base = base + ((CLOTH_COLS + 1) * CLOTH_ROWS) as u32;
+        for c in 0..CLOTH_COLS - 1 {
+            // Columns 0..STRIPE_COL map to vertex columns c..c+1 (primary band);
+            // columns STRIPE_COL.. map to vertex columns c+1..c+2 (stripe band).
+            let vc = (if c < STRIPE_COL { c } else { c + 1 }) as u32;
+            for r in 0..(CLOTH_ROWS - 1) as u32 {
+                let f00 = base + vc * stride + r;
+                let f10 = base + (vc + 1) * stride + r;
+                let f11 = f10 + 1;
+                let f01 = f00 + 1;
+                out.extend_from_slice(&[f00, f10, f11, f00, f11, f01]);
+
+                let b00 = back_base + vc * stride + r;
+                let b10 = back_base + (vc + 1) * stride + r;
+                let b11 = b10 + 1;
+                let b01 = b00 + 1;
+                out.extend_from_slice(&[b00, b11, b10, b00, b01, b11]);
+            }
+        }
+    }
+
+    /// Emits double-sided smooth-shaded `PropVertex` entries for the current cloth state.
+    fn write_vertices(&self, out: &mut Vec<PropVertex>) {
+        let mut normals = [Vec3::ZERO; CLOTH_NODES];
+        for c in 0..CLOTH_COLS - 1 {
+            for r in 0..CLOTH_ROWS - 1 {
+                let i00 = node_idx(c, r);
+                let i10 = node_idx(c + 1, r);
+                let i11 = node_idx(c + 1, r + 1);
+                let i01 = node_idx(c, r + 1);
+                let n = (self.pos[i10] - self.pos[i00])
+                    .cross(self.pos[i11] - self.pos[i00])
+                    + (self.pos[i11] - self.pos[i00]).cross(self.pos[i01] - self.pos[i00]);
+                normals[i00] += n;
+                normals[i10] += n;
+                normals[i11] += n;
+                normals[i01] += n;
+            }
+        }
+        let fallback = Vec3::new(-self.swivel.z, 0.0, self.swivel.x).normalize_or(Vec3::Z);
+        for n in &mut normals {
+            *n = n.normalize_or(fallback);
+        }
+
+        // Front face (+n), then back face (-n), each with a duplicated colour-seam column
+        // at STRIPE_COL so normals stay smooth while the two-band alpine colour split stays crisp.
+        for (sign, offset) in [(1.0_f32, 0.004_f32), (-1.0_f32, -0.004_f32)] {
+            for vc in 0..=CLOTH_COLS {
+                let (c, color) = if vc <= STRIPE_COL {
+                    (vc, self.spec.primary)
+                } else {
+                    (vc - 1, self.spec.stripe)
+                };
+                let u = c as f32 / (CLOTH_COLS - 1) as f32;
+                let ao = 0.86 + 0.12 * u;
+                for r in 0..CLOTH_ROWS {
+                    let v = r as f32 / (CLOTH_ROWS - 1) as f32;
+                    let idx = node_idx(c, r);
+                    let n = normals[idx];
+                    let p = self.pos[idx] + n * offset;
+                    out.push(PropVertex::new(
+                        p.to_array(),
+                        (n * sign).to_array(),
+                        color,
+                        [u, v],
+                        ao,
+                        0.0,
+                        PropMat::Plain,
+                        0.0,
+                    ));
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn tip_mid(&self) -> Vec3 {
+        let mut sum = Vec3::ZERO;
+        for r in 0..CLOTH_ROWS {
+            sum += self.pos[node_idx(CLOTH_COLS - 1, r)];
+        }
+        sum / CLOTH_ROWS as f32
+    }
+
+    #[cfg(test)]
+    fn hoist_mid(&self) -> Vec3 {
+        self.spec.hoist_bot.lerp(self.spec.hoist_top, 0.5)
+    }
+
+    #[cfg(test)]
+    fn max_structural_strain(&self) -> f32 {
+        let mut max_err = 0.0_f32;
+        for c in 0..CLOTH_COLS - 1 {
+            for r in 0..CLOTH_ROWS {
+                let d = self.pos[node_idx(c, r)].distance(self.pos[node_idx(c + 1, r)]);
+                let rest = self.rest_h[c][r];
+                max_err = max_err.max((d - rest).abs() / rest);
+            }
+        }
+        for c in 1..CLOTH_COLS {
+            let rest = self.rest_v[c];
+            for r in 0..CLOTH_ROWS - 1 {
+                let d = self.pos[node_idx(c, r)].distance(self.pos[node_idx(c, r + 1)]);
+                max_err = max_err.max((d - rest).abs() / rest);
+            }
+        }
+        max_err
+    }
 }
 
 struct BuiltPortal {
@@ -836,20 +1440,100 @@ struct BuiltPortal {
     radius: f32,
     base: Mesh,
     glow: Mesh,
+    pennants: Vec<PennantCloth>,
+    cloth_vbuf: Buffer,
+    cloth_ibuf: Buffer,
+    cloth_indices: u32,
+    cloth_scratch: Vec<PropVertex>,
+    last_time: Option<f64>,
     lamps: Vec<(DVec3, f32)>,
 }
 
 impl BuiltPortal {
     fn from_goal(d: &Device, goal: &FinishGoal) -> Self {
-        let (base_mesh, glow_mesh, lamps) = build_portal_meshes(goal);
+        let (base_mesh, glow_mesh, specs, lamps) = build_portal_meshes(goal);
+        let pennants: Vec<PennantCloth> = specs.into_iter().map(PennantCloth::new).collect();
+        let mut cloth_verts = Vec::with_capacity(pennants.len() * VERTS_PER_PENNANT);
+        let mut cloth_indices = Vec::with_capacity(pennants.len() * INDICES_PER_PENNANT);
+        for (k, p) in pennants.iter().enumerate() {
+            PennantCloth::write_indices((k * VERTS_PER_PENNANT) as u32, &mut cloth_indices);
+            p.write_vertices(&mut cloth_verts);
+        }
+        let cloth_vbuf = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: if cloth_verts.is_empty() {
+                &[0u8; size_of::<PropVertex>()]
+            } else {
+                bytemuck::cast_slice(&cloth_verts)
+            },
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        });
+        let cloth_ibuf = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: None,
+            contents: if cloth_indices.is_empty() {
+                bytemuck::cast_slice(&[0u32, 0, 0])
+            } else {
+                bytemuck::cast_slice(&cloth_indices)
+            },
+            usage: BufferUsages::INDEX,
+        });
         Self {
             id: goal.id,
             home: goal.center,
             radius: (goal.half_width as f32 + 40.0).max(52.0),
             base: Mesh::new(d, &base_mesh.vertices, &base_mesh.indices),
             glow: Mesh::new(d, &glow_mesh.vertices, &glow_mesh.indices),
+            pennants,
+            cloth_vbuf,
+            cloth_ibuf,
+            cloth_indices: cloth_indices.len() as u32,
+            cloth_scratch: cloth_verts,
+            last_time: None,
             lamps,
         }
+    }
+
+    fn update_cloth(&mut self, q: &Queue, air: &Air, time: f64) {
+        if self.pennants.is_empty() {
+            return;
+        }
+        match self.last_time {
+            None => {
+                for p in &mut self.pennants {
+                    p.warm_up(air, time);
+                }
+            }
+            Some(prev) => {
+                let dt = time - prev;
+                if dt == 0.0 {
+                    return;
+                }
+                if !(0.0..=0.5).contains(&dt) {
+                    for p in &mut self.pennants {
+                        p.warm_up(air, time);
+                    }
+                } else {
+                    for p in &mut self.pennants {
+                        p.step(air, time, dt as f32);
+                    }
+                }
+            }
+        }
+        self.last_time = Some(time);
+        self.cloth_scratch.clear();
+        for p in &self.pennants {
+            p.write_vertices(&mut self.cloth_scratch);
+        }
+        q.write_buffer(&self.cloth_vbuf, 0, bytemuck::cast_slice(&self.cloth_scratch));
+    }
+
+    fn draw_cloth(&self, p: &mut RenderPass, instance_idx: u32) {
+        if self.cloth_indices == 0 {
+            return;
+        }
+        p.set_vertex_buffer(0, self.cloth_vbuf.slice(..));
+        p.set_index_buffer(self.cloth_ibuf.slice(..), IndexFormat::Uint32);
+        p.draw_indexed(0..self.cloth_indices, 0, instance_idx..instance_idx + 1);
     }
 }
 
@@ -919,7 +1603,7 @@ impl Finishes {
             .collect()
     }
 
-    pub fn update(&mut self, g: &Gpu, eye: DVec3, planes: &[Vec4; 5]) {
+    pub fn update(&mut self, g: &Gpu, eye: DVec3, planes: &[Vec4; 5], air: &Air, time: f64) {
         if let Some(goal) = &self.expedition_goal
             && self.expedition_portal.is_none()
         {
@@ -929,7 +1613,7 @@ impl Finishes {
             }
         }
 
-        if let Some(p) = &self.expedition_portal {
+        if let Some(p) = &mut self.expedition_portal {
             let rel = (p.home - eye).as_vec3();
             let dist = rel.length();
             let inside = |pl: &Vec4| pl.truncate().dot(rel) + pl.w >= -p.radius;
@@ -943,6 +1627,9 @@ impl Finishes {
             if let Some(buf) = &self.exp_instance {
                 g.queue.write_buffer(buf, 0, bytemuck::cast_slice(&data));
             }
+            if self.exp_seen {
+                p.update_cloth(&g.queue, air, time);
+            }
             return;
         }
 
@@ -951,18 +1638,21 @@ impl Finishes {
         }
         let mut data = Vec::with_capacity(self.static_portals.len());
         self.seen.clear();
-        for p in &self.static_portals {
+        for p in &mut self.static_portals {
             let rel = (p.home - eye).as_vec3();
             let dist = rel.length();
             let inside = |pl: &Vec4| pl.truncate().dot(rel) + pl.w >= -p.radius;
-            self.seen
-                .push(dist < 120.0 || (dist < FAR && planes.iter().all(inside)));
+            let visible = dist < 120.0 || (dist < FAR && planes.iter().all(inside));
+            self.seen.push(visible);
             let fade = ((FAR - dist) / 80.0).clamp(0.0, 1.0);
             data.push([
                 rel.extend(1.0),
                 Vec4::new(1.0, 0.0, 0.0, fade),
                 Vec4::new(-1.0, 0.0, 0.0, 0.0),
             ]);
+            if visible {
+                p.update_cloth(&g.queue, air, time);
+            }
         }
         if let Some(buf) = &self.instances {
             g.queue.write_buffer(buf, 0, bytemuck::cast_slice(&data));
@@ -974,6 +1664,7 @@ impl Finishes {
             if let (Some(buf), true) = (&self.exp_instance, self.exp_seen) {
                 p.set_vertex_buffer(1, buf.slice(..));
                 portal.base.draw(p, 0..1);
+                portal.draw_cloth(p, 0);
                 if self.expedition_crossed {
                     portal.glow.draw(p, 0..1);
                 }
@@ -987,6 +1678,7 @@ impl Finishes {
         for (i, portal) in self.static_portals.iter().enumerate() {
             if self.seen.get(i).copied().unwrap_or(false) {
                 portal.base.draw(p, i as u32..i as u32 + 1);
+                portal.draw_cloth(p, i as u32);
                 if self.crossed.contains(&portal.id) {
                     portal.glow.draw(p, i as u32..i as u32 + 1);
                 }
@@ -999,16 +1691,33 @@ impl Finishes {
 mod tests {
     use super::*;
 
+    fn sample_spec() -> PennantSpec {
+        PennantSpec {
+            anchor: DVec3::new(120.0, 1850.0, 340.0),
+            hoist_bot: Vec3::new(0.0, 2.0, 0.0),
+            hoist_top: Vec3::new(0.0, 3.2, 0.0),
+            pole_r: 0.12,
+            length: 2.2,
+            rest_dir: Vec3::X,
+            primary: OCHRE,
+            stripe: IVORY,
+            seed: 42,
+            truss: None,
+        }
+    }
+
     #[test]
     fn alpine_portal_meshes_are_valid_and_grounded_on_alderhorn() {
-        let world = firn_world::World::build(firn_world::mountain(firn_world::HOME).unwrap()).unwrap();
+        let world =
+            firn_world::World::build(firn_world::mountain(firn_world::HOME).unwrap()).unwrap();
         assert!(!world.finishes().is_empty());
         for goal in world.finishes() {
-            let (base, glow, lamps) = build_portal_meshes(goal);
+            let (base, glow, pennants, lamps) = build_portal_meshes(goal);
             assert!(!base.vertices.is_empty());
             assert_eq!(base.indices.len() % 3, 0);
             assert!(!glow.vertices.is_empty());
             assert_eq!(glow.indices.len() % 3, 0);
+            assert!(pennants.len() >= 2, "{} should have pylon pennants", goal.label);
             assert_eq!(lamps.len(), 3);
             assert!(
                 base.indices.len() / 3 < 6000,
@@ -1021,5 +1730,141 @@ mod tests {
                 assert!(v.normal.iter().all(|x| x.is_finite()));
             }
         }
+    }
+
+    #[test]
+    fn pennant_drapes_under_gravity_in_calm_air() {
+        let calm = Air::default();
+        let mut cloth = PennantCloth::new(sample_spec());
+        cloth.warm_up(&calm, 10.0);
+        for k in 1..=90 {
+            cloth.step(&calm, 10.0 + k as f64 / 60.0, 1.0 / 60.0);
+        }
+        let drop = cloth.hoist_mid().y - cloth.tip_mid().y;
+        assert!(
+            drop > 0.55 * cloth.spec.length,
+            "calm flag should hang down under gravity, got drop={drop:.3}m"
+        );
+        assert!(cloth.max_structural_strain() < 0.05);
+        let mut verts = Vec::new();
+        cloth.write_vertices(&mut verts);
+        assert_eq!(verts.len(), VERTS_PER_PENNANT);
+        assert!(verts.iter().all(|v| {
+            v.position.iter().all(|x| x.is_finite()) && v.normal.iter().all(|x| x.is_finite())
+        }));
+    }
+
+    #[test]
+    fn pennant_aligns_downwind_across_all_compass_directions_and_clears_pole() {
+        let dirs = [
+            DVec3::new(14.0, 0.0, 0.0),
+            DVec3::new(-14.0, 0.0, 0.0),
+            DVec3::new(0.0, 0.0, 14.0),
+            DVec3::new(0.0, 0.0, -14.0),
+            DVec3::new(-10.0, 0.0, 10.0),
+        ];
+        for mean in dirs {
+            let air = Air {
+                mean,
+                gusts: 0.25,
+                change: 0.0,
+                seed: 7,
+            };
+            let mut cloth = PennantCloth::new(sample_spec());
+            cloth.warm_up(&air, 5.0);
+            for k in 1..=60 {
+                cloth.step(&air, 5.0 + k as f64 / 60.0, 1.0 / 60.0);
+            }
+            let tip_xz = (cloth.tip_mid() - cloth.hoist_mid()).with_y(0.0);
+            let align = tip_xz.normalize().dot(mean.as_vec3().normalize());
+            assert!(
+                align > 0.85,
+                "flag should stream downwind for wind {mean:?}, got align={align:.3}"
+            );
+            assert!(
+                tip_xz.length() > 0.78 * cloth.spec.length,
+                "flag should extend cleanly in 14 m/s wind, got reach={:.3}m",
+                tip_xz.length()
+            );
+            // Every free particle must stay outside the mast cylinder.
+            for c in 1..CLOTH_COLS {
+                for r in 0..CLOTH_ROWS {
+                    let p = cloth.pos[node_idx(c, r)];
+                    let rad = (p.x - cloth.spec.hoist_bot.x).hypot(p.z - cloth.spec.hoist_bot.z);
+                    assert!(
+                        rad >= cloth.spec.pole_r + 0.02,
+                        "particle ({c},{r}) clipped mast: r={rad:.4}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pennant_swivels_around_pole_on_180_degree_wind_reversal_and_flutters() {
+        let east = Air {
+            mean: DVec3::new(12.0, 0.0, 0.0),
+            gusts: 0.3,
+            change: 0.0,
+            seed: 19,
+        };
+        let west = Air {
+            mean: DVec3::new(-12.0, 0.0, 0.0),
+            gusts: 0.3,
+            change: 0.0,
+            seed: 19,
+        };
+        let mut cloth = PennantCloth::new(sample_spec());
+        cloth.warm_up(&east, 2.0);
+        // Track dynamic lateral flutter in steady gale.
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        for k in 1..=120 {
+            cloth.step(&east, 2.0 + k as f64 / 60.0, 1.0 / 60.0);
+            let z = cloth.tip_mid().z;
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
+        }
+        assert!(
+            max_z - min_z > 0.12,
+            "flag should actively flutter in 12 m/s wind, lateral span={:.3}m",
+            max_z - min_z
+        );
+
+        // Reverse wind 180 degrees and verify clean swivel without tangling.
+        for k in 1..=180 {
+            cloth.step(&west, 4.0 + k as f64 / 60.0, 1.0 / 60.0);
+        }
+        let tip_xz = (cloth.tip_mid() - cloth.hoist_mid()).with_y(0.0);
+        assert!(
+            tip_xz.normalize().dot(Vec3::NEG_X) > 0.85,
+            "flag should swivel cleanly 180 deg when wind reverses, tip_xz={tip_xz:?}"
+        );
+        assert!(
+            cloth.max_structural_strain() < 0.06,
+            "structural strain exceeded 6%: {:.4}",
+            cloth.max_structural_strain()
+        );
+    }
+
+    #[test]
+    fn pennant_remains_stable_and_finite_in_extreme_45_ms_gale() {
+        let gale = Air {
+            mean: DVec3::new(45.0, 0.0, 12.0),
+            gusts: 0.7,
+            change: 0.5,
+            seed: 99,
+        };
+        let mut cloth = PennantCloth::new(sample_spec());
+        cloth.warm_up(&gale, 15.0);
+        for k in 1..=120 {
+            cloth.step(&gale, 15.0 + k as f64 / 60.0, 1.0 / 60.0);
+        }
+        assert!(cloth.pos.iter().all(|p| p.is_finite()));
+        assert!(
+            cloth.max_structural_strain() < 0.08,
+            "extreme gale strain too high: {:.4}",
+            cloth.max_structural_strain()
+        );
     }
 }
