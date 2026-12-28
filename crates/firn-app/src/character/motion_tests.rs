@@ -1457,8 +1457,8 @@ fn both_skis_off() -> (Ride, Vec<Obstacle>) {
         Lane::Groomed,
         SkiPreset::AllMountain,
         60.,
-        12.,
-        &[(0., 0., 0.20)],
+        18.,
+        &[(0., 0., 0.34)],
     )
 }
 
@@ -1467,6 +1467,7 @@ fn a_released_ski_leaves_and_returns_at_the_boot() {
     let (ride, trees) = both_skis_off();
     for r in [
         tree_recovery(18., 0.12, 0.16, 60),
+        tree_recovery(12., 0., 0.20, 60),
         measure_recovery(ride, &trees, 60),
     ] {
         assert!(r.limbs > 0.08, "{r:?}");
@@ -1567,10 +1568,17 @@ fn the_toe_finds_the_binding_before_each_heel_steps_down() {
             (0.07..0.2).contains(&(left - right).abs()),
             "{hz} Hz, {both:?}"
         );
-        for (offset, lost) in [(-0.24, [false, true]), (0.24, [true, false])] {
-            let single = tree_recovery(8., offset, 0.34, hz);
-            assert_eq!(single.toe_in, lost, "{hz} Hz, {single:?}");
-            assert_eq!(single.closed.map(|time| time.is_some()), lost);
+        // A centred blow can keep both boots or release just one. A
+        // retained binding must stay shut while the other boot steps in.
+        for (speed, offset, radius, lost) in [
+            (13., 0., 0.16, [false, false]),
+            (12., 0., 0.20, [true, false]),
+            (8., -0.24, 0.34, [false, true]),
+            (8., 0.24, 0.34, [true, false]),
+        ] {
+            let r = tree_recovery(speed, offset, radius, hz);
+            assert_eq!(r.toe_in, lost, "{speed} m/s, {hz} Hz, {r:?}");
+            assert_eq!(r.closed.map(|time| time.is_some()), lost, "{hz} Hz, {r:?}");
         }
     }
 }
