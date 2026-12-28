@@ -322,7 +322,7 @@ impl Trunk {
         });
         if let (Some(first), Some(other)) = (self.tree, self.neighbour) {
             recoil = self.between([first, other], at, recoil, s, shape, hill);
-            recoil = self.through(s, [first, other], at, recoil);
+            recoil = self.through(s, [first, other], at, recoil, shape);
         }
         (recoil, heels)
     }
@@ -343,7 +343,7 @@ impl Trunk {
         // With the ski inside a leg's reach the knees and the turn through
         // the gap can handle it. Looking farther ahead can reverse the
         // recoil when the skier is already passing the second tree.
-        let lead = smoothstep(0.45, 0.82, shape.tip());
+        let lead = gap::tip_lead(shape);
         let weight =
             lead * (1. - smoothstep(0.86, 1.5, other)) * (1. - smoothstep(0.30, 0.65, s.rise));
         if weight <= 0. {

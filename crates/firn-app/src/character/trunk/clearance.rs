@@ -345,12 +345,15 @@ impl Trunk {
         }
         // Keep both tips in the opening as the cuffs follow the turn.
         // A single supporting ski still needs its full range to pivot.
-        if bound == [true, true]
+        if bound != [false; 2]
             && let Some(gap) = self.gap
         {
-            let limit = gap.cuff_limit(shape.tip(), MAX_TURN);
-            fit.turn = fit.turn.map(|yaw| yaw.clamp(-limit, limit));
-            fit.shift = gap.slide(fit.shift, size.scale, s.rise);
+            let one = bound[0] != bound[1];
+            if !one {
+                let limit = gap.cuff_limit(shape.tip(), MAX_TURN);
+                fit.turn = fit.turn.map(|yaw| yaw.clamp(-limit, limit));
+            }
+            fit.shift = gap.slide(fit.shift, size.scale, s.rise, one);
         }
         let last = state.pressure.pos;
         let target = last + (fit.shift - last).clamp_length_max(0.12 + 0.10 * sweep);
