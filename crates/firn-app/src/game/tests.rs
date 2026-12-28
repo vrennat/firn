@@ -834,6 +834,38 @@ fn paused_run() -> GameSession {
 }
 
 #[test]
+fn replay_pause_holds_the_directors_lens_as_well_as_the_skier() {
+    let mut game = paused_run();
+    game.enter_replay();
+    press(&mut game, |_| {});
+    let before = game.view();
+    game.apply_command(UiCommand::ReplayTogglePause);
+    let at = game.last_snapshot.time;
+    for _ in 0..60 {
+        press(&mut game, |_| {});
+    }
+    assert_eq!(game.last_snapshot.time, at);
+    assert_eq!(game.view().eye, before.eye);
+    assert_eq!(game.view().direction, before.direction);
+    assert_eq!(game.view().roll, before.roll);
+}
+
+#[test]
+fn replay_pointer_seek_holds_the_selected_frame_immediately() {
+    let mut game = paused_run();
+    game.enter_replay();
+    let clip = game.replay_player.as_ref().unwrap().clip();
+    let at = 0.5 * (clip.start_time() + clip.end_time());
+    let selected = clip.sample_snapshot(at).unwrap().snapshot;
+    game.apply_command(UiCommand::ReplayScrub(at));
+    assert_eq!(game.last_snapshot.time, selected.time);
+    assert_eq!(game.last_snapshot.pelvis, selected.pelvis);
+    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    press(&mut game, |_| {});
+    assert_eq!(game.last_snapshot.time, selected.time);
+}
+
+#[test]
 fn camera_preview_uses_the_title_skier_and_preserves_a_live_camera_choice() {
     let mut title = on_the_test_hill();
     title.apply_command(UiCommand::OpenSettings);

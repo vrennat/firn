@@ -16,6 +16,7 @@ mod controls;
 mod game;
 mod gates;
 mod groundwork;
+mod photos;
 mod render;
 mod ride;
 mod shell;

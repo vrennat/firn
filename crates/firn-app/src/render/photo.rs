@@ -1,0 +1,77 @@
+//! Full-size stills use the displayed pose, snow tiles and GPU spray ring.
+//! Draw directly into a private texture. Neither egui nor the build badge
+//! ever sees this target.
+use super::*;
+
+fn photo_size([w, h]: [u32; 2], limit: u32) -> [u32; 2] {
+    // Preserve the framing on ultrawide and portrait displays too. Bound
+    // both the longest edge and the multisampled HDR working set.
+    let long = f64::from(w.max(h).max(1));
+    let pixels = f64::from(w) * f64::from(h);
+    let factor = (long.clamp(2560., 3840.).min(f64::from(limit)) / long)
+        .min((3840. * 2160. / pixels.max(1.)).sqrt());
+    [w, h].map(|n| ((f64::from(n) * factor).round() as u32).max(1))
+}
+
+impl Renderer {
+    pub(crate) fn photograph(
+        &mut self,
+        gpu: &Gpu,
+        format: TextureFormat,
+        window: [u32; 2],
+        ride: &mut Ride,
+        snapshot: &Snapshot,
+        view: View,
+        tiles: Option<&mut firn_sim::snow::SnowTiles>,
+    ) -> Texture {
+        let size = photo_size(window, gpu.device.limits().max_texture_dimension_2d);
+        let image = texture(
+            &gpu.device,
+            "Photo",
+            size[0],
+            size[1],
+            1,
+            format,
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        );
+        let saved = self.cfg;
+        let timing = self.timer.take();
+        let live = std::mem::replace(&mut self.clip.live, false);
+        let budgeted = std::mem::replace(&mut self.trails.budgeted, false);
+        self.cfg.scale = 1.;
+        self.cfg.glass = 0.;
+        self.cfg.effects = 1.;
+        // Restore shadows and shading even on Low. Retain the medium flag
+        // and particle fraction so snow and spray match the preview.
+        self.cfg.low = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.freeze(gpu);
+        self.draw_with_snow(
+            gpu,
+            &image.create_view(&Default::default()),
+            size,
+            ride,
+            snapshot,
+            view,
+            Some(Vec::new()),
+            tiles,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        self.thaw();
+        self.trails.budgeted = budgeted;
+        self.clip.live = live;
+        self.timer = timing;
+        self.cfg = saved;
+        image
+    }
+}
+
+#[test]
+fn still_resolution_follows_the_window_without_following_the_frame_budget() {
+    assert_eq!(photo_size([960, 540], 8192), [2560, 1440]);
+    assert_eq!(photo_size([600, 960], 8192), [1600, 2560]);
+    assert_eq!(photo_size([5120, 1440], 8192), [3840, 1080]);
+    assert_eq!(photo_size([3840, 2160], 2048), [2048, 1152]);
+    assert_eq!(photo_size([4096, 4096], 8192), [2880; 2]);
+}

@@ -1,4 +1,5 @@
 mod contact;
+mod photo;
 
 use crate::{camera::View, character::Bone, ride::Ride};
 use firn_sim::{

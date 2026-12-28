@@ -1,0 +1,269 @@
+use super::*;
+use crate::controls::PhotoInput;
+use crate::replay::director::skier_chest_world;
+use Command::*;
+
+fn carve() -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place(TEST_HILL);
+    settings.weather_index = 2;
+    let mut game = GameSession::new_sync(settings, false).unwrap();
+    game.drop_in_sync().unwrap();
+    game.start_recording();
+    for i in 0..260 {
+        let steer = if i < 220 { 0. } else { 0.72 };
+        let input = InputFrame::from_axes(steer, 0.1, 0.9, 0., Buttons::default());
+        game.step_frame(1. / 60., input, DVec2::ZERO, MenuActions::default());
+        let marks = game.ride.marks();
+        game.record_live_marks(&marks);
+        game.ride.take_replay_marks();
+        game.take_pending_spray();
+    }
+    game.apply_command(UiCommand::Pause);
+    assert!(game.replay_buffer.spray_count() > 0);
+    assert!(game.replay_buffer.mark_count() > 0);
+    assert!(game.ride.weather(game.last_snapshot.time).snow > 0.);
+    game
+}
+
+fn idle(game: &mut GameSession) {
+    game.step_frame(
+        1. / 60.,
+        Default::default(),
+        DVec2::ZERO,
+        Default::default(),
+    );
+}
+
+fn view(v: View) -> (DVec3, DVec3, f64, f64, crate::camera::Shot) {
+    (v.eye, v.direction, v.roll, v.fov, v.shot)
+}
+
+fn photograph(game: &mut GameSession) {
+    let underlying = game.screen;
+    let settings = game.settings.clone();
+    let displayed = game.last_snapshot.clone();
+    let live = game.ride.snapshot().clone();
+    let sim = game.ride.sim().unwrap();
+    let snow = sim.tiles.clone();
+    let spray = sim.spray.clone();
+    let replay_snow = game.replay_tiles.clone();
+    let replay_time = |g: &GameSession| g.replay_player.as_ref().map(|p| p.replay_time());
+    let at = replay_time(game);
+    let recorded = game.replay_buffer.record_time();
+    let source = game.view();
+    let focus = game.focus();
+    let camera = game.camera.mode;
+    let pause_focus = game.pause_focus;
+    let held = InputFrame::from_axes(1., -1., 0.9, 0., Buttons::default());
+    game.step_frame(
+        0.05,
+        held,
+        DVec2::X,
+        MenuActions {
+            photo: PhotoInput {
+                open: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert!(game.photo.is_some());
+    assert!(!game.wants_active_haptics() && game.wants_paused_audio());
+    // The same sticks that were scrubbing or navigating must not move the eye.
+    game.step_frame(0.05, held, DVec2::X, Default::default());
+    assert_eq!(game.view().eye, source.eye);
+    assert_eq!(game.view().direction, source.direction);
+    assert_eq!(game.view().fov, source.fov);
+    assert_eq!(game.view().shot.shutter, 0.);
+    idle(game);
+    // Try input that would otherwise restart, seek or change the replay.
+    for _ in 0..240 {
+        game.step_frame(
+            1. / 60.,
+            held,
+            DVec2::new(0.7, -0.45),
+            MenuActions {
+                tab_next: true,
+                left: true,
+                slow_mo: true,
+                replay_view: true,
+                photo: PhotoInput {
+                    lens: -1,
+                    roll: 1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+    assert_ne!(game.view().eye, source.eye);
+    assert_eq!(game.view().fov, FOV[0]);
+    assert_ne!(game.view().roll, source.roll);
+    assert!(game.view().direction.is_normalized());
+    game.apply_command(UiCommand::Photo(Grid));
+    game.apply_command(UiCommand::Photo(Hide));
+    game.apply_command(UiCommand::Photo(Save));
+    let p = game.photo.as_ref().unwrap();
+    assert!(p.hidden && p.grid && p.shutter);
+    for blocked in [
+        UiCommand::Resume,
+        UiCommand::RestartRun,
+        UiCommand::ExitReplay,
+        UiCommand::ReplayScrub(0.),
+    ] {
+        game.apply_command(blocked);
+    }
+    assert_eq!(game.ride.snapshot(), &live);
+    assert_eq!(game.last_snapshot, displayed);
+    assert_eq!(game.ride.sim().unwrap().tiles, snow);
+    assert_eq!(game.ride.sim().unwrap().spray, spray);
+    assert_eq!(game.replay_tiles, replay_snow);
+    assert_eq!(game.replay_buffer.record_time(), recorded);
+    assert_eq!(replay_time(game), at);
+    assert_eq!(game.take_pending_spray(), (false, vec![]));
+    assert!(game.take_pending_marks().is_empty());
+    game.apply_command(UiCommand::Photo(Reset));
+    assert_eq!(game.view().eye, source.eye);
+    assert_eq!(game.view().fov, source.fov);
+    game.apply_command(UiCommand::Back);
+    assert!(game.photo.is_none());
+    assert_eq!(game.screen, underlying);
+    assert_eq!(game.settings, settings);
+    assert_eq!(game.camera.mode, camera);
+    assert_eq!(game.pause_focus, pause_focus);
+    assert_eq!(view(game.view()), view(source));
+    assert_eq!(game.focus(), focus);
+}
+
+#[test]
+fn live_photo_preserves_the_run_spray_and_partial_tick() {
+    let mut game = carve();
+    let mut control = carve();
+    assert!(!game.ride.sim().unwrap().spray.parcels.is_empty());
+    assert!(!game.ride.sim().unwrap().tiles.is_empty());
+    game.pause_focus = 3;
+    photograph(&mut game);
+    assert!(game.ride.is_recording());
+    for g in [&mut game, &mut control] {
+        g.apply_command(UiCommand::Resume);
+        idle(g);
+    }
+    assert_eq!(game.ride.snapshot(), control.ride.snapshot());
+    assert_eq!(game.last_snapshot, control.last_snapshot);
+    assert_eq!(view(game.view()), view(control.view()));
+}
+
+#[test]
+fn photos_preserve_the_selected_replay_sample_view_speed_and_snow() {
+    let mut g = carve();
+    g.enter_replay();
+    g.apply_command(UiCommand::ReplayToggleSlowMo);
+    g.apply_command(UiCommand::ReplayNextView);
+    let end = g.replay_player.as_ref().unwrap().clip().end_time();
+    g.apply_command(UiCommand::ReplayScrub(end - 0.2));
+    assert!(!g.take_pending_spray().1.is_empty());
+    assert!(!g.take_pending_marks().is_empty());
+    assert!(!g.replay_tiles.as_ref().unwrap().is_empty());
+    photograph(&mut g);
+    assert!(g.replay_camera.is_some());
+    assert!(g.replay_player.as_ref().unwrap().manual_slow_motion());
+    assert!(g.replay_player.as_ref().unwrap().is_paused());
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    idle(&mut g);
+    photograph(&mut g);
+    assert!(g.replay_player.as_ref().unwrap().is_free_orbit());
+    g.apply_command(UiCommand::ReplayTogglePause);
+    idle(&mut g);
+    g.take_pending_marks();
+    g.take_pending_spray();
+    photograph(&mut g);
+    let before = g.last_snapshot.time;
+    idle(&mut g);
+    assert!(g.last_snapshot.time > before);
+    g.apply_command(UiCommand::ExitReplay);
+    assert_eq!(g.screen, Screen::Pause);
+}
+
+#[test]
+fn orbit_keeps_the_skier_centred_and_fine_slows_every_axis() {
+    let mut g = carve();
+    let chest = skier_chest_world(&g.last_snapshot);
+    g.apply_command(UiCommand::Photo(Open));
+    g.apply_command(UiCommand::Photo(Orbit));
+    let start = g.view();
+    let nudge = |g: &mut GameSession| {
+        let p = PhotoInput {
+            lens: 1,
+            roll: -1,
+            ..Default::default()
+        };
+        g.step_frame(
+            0.05,
+            Default::default(),
+            DVec2::X,
+            MenuActions {
+                photo: p,
+                ..Default::default()
+            },
+        );
+    };
+    nudge(&mut g);
+    let normal = g.view();
+    g.apply_command(UiCommand::Photo(Reset));
+    g.apply_command(UiCommand::Photo(Orbit));
+    g.apply_command(UiCommand::Photo(Fine));
+    nudge(&mut g);
+    let fine = g.view();
+    let shorter = |a: f64, b: f64| assert!(a > 0. && a < b * 0.2, "{a} vs {b}");
+    shorter(fine.eye.distance(start.eye), normal.eye.distance(start.eye));
+    shorter(fine.fov - start.fov, normal.fov - start.fov);
+    shorter(start.roll - fine.roll, start.roll - normal.roll);
+    g.apply_command(UiCommand::Photo(Fine));
+    for _ in 0..300 {
+        g.step_frame(
+            1. / 60.,
+            Default::default(),
+            DVec2::new(1., -0.25),
+            Default::default(),
+        );
+        let v = g.view();
+        let (u, w) = v.project_uv(chest, 1.6).unwrap();
+        assert!((u - 0.5).abs().max((w - 0.5).abs()) < 1e-5);
+        assert!(v.eye.y > g.ride.hill.height(v.eye.x, v.eye.z));
+    }
+    let turned = view(g.view());
+    g.apply_command(UiCommand::Photo(Orbit));
+    assert_eq!(view(g.view()), turned);
+}
+
+#[test]
+fn sample_steps_work_in_free_orbit_and_stop_at_both_ends() {
+    let mut g = carve();
+    g.enter_replay();
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    let step = |g: &mut GameSession, frame_step| {
+        g.step_frame(
+            0.05,
+            Default::default(),
+            DVec2::ZERO,
+            MenuActions {
+                frame_step,
+                ..Default::default()
+            },
+        );
+        let p = g.replay_player.as_ref().unwrap();
+        assert!(p.is_paused() && p.is_free_orbit());
+        p.replay_time()
+    };
+    let clip = g.replay_player.as_ref().unwrap().clip().clone();
+    assert_eq!(step(&mut g, -1), clip.start_time());
+    assert_eq!(step(&mut g, 1), clip.snapshots[1].record_time);
+    g.apply_command(UiCommand::ReplayScrub(clip.end_time() - 1e-6));
+    assert_eq!(step(&mut g, 1), clip.end_time());
+    assert_eq!(step(&mut g, 1), clip.end_time());
+    assert_eq!(
+        step(&mut g, -1),
+        clip.snapshots[clip.snapshots.len() - 2].record_time
+    );
+}

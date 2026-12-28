@@ -328,7 +328,9 @@ impl GameSession {
             } else {
                 self.playback.advance(dt_clamped as f32);
             }
-            if player.is_free_orbit() {
+            if actions.frame_step != 0 {
+                player.step_sample(actions.frame_step > 0);
+            } else if player.is_free_orbit() {
                 let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
                 let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
                 let zoom = (input.slow() - input.go()) * dt_clamped * 9.0;
@@ -344,7 +346,13 @@ impl GameSession {
                     scrub_delta(player, 0.75);
                 }
             }
-            let stepped = player.step(dt_clamped, &*self.ride.hill);
+            self.present_replay(dt_clamped);
+        }
+    }
+
+    pub(super) fn present_replay(&mut self, dt: f64) {
+        if let Some(player) = &mut self.replay_player {
+            let stepped = player.step(dt, &*self.ride.hill);
             if let Some(frame) = stepped {
                 if frame.cut {
                     self.camera_cut_needed = true;
@@ -397,6 +405,9 @@ impl GameSession {
 
     /// The view to draw, with the player's share of the motion blur.
     pub fn view(&self) -> View {
+        if let Some(photo) = &self.photo {
+            return photo.camera.view;
+        }
         let mut view = self.last_view;
         // The title pilot can demonstrate a camera in motion. In pause,
         // reframe the same snapshot without advancing the run or its camera.
@@ -439,6 +450,7 @@ impl GameSession {
         match &self.last_replay_frame {
             Some(f)
                 if self.screen == Screen::Replay
+                    && self.photo.is_none()
                     && !self.settings.reduced_motion
                     && (self.replay_camera.is_none() || f.free_orbit) =>
             {

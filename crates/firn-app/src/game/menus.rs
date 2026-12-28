@@ -283,6 +283,7 @@ impl GameSession {
             let mut items = vec![
                 MenuItem::new("Resume", UiCommand::Resume, Normal),
                 MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
+                MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
                 MenuItem::new("Controls", UiCommand::OpenControls, Normal),
                 MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
@@ -314,6 +315,7 @@ impl GameSession {
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
             MenuItem::new("Choose a run", UiCommand::GoOverview, Normal),
             MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
+            MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
             MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
             MenuItem::new("Controls", UiCommand::OpenControls, Normal),

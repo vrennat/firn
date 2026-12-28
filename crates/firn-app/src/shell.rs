@@ -44,6 +44,7 @@ struct Game {
     cfg: wgpu::SurfaceConfiguration,
     gpu: Gpu,
     renderer: Renderer,
+    photos: crate::photos::Photos,
     ui: UiOverlay,
     session: GameSession,
     storage: Box<dyn Storage>,
@@ -169,6 +170,7 @@ impl Game {
             cfg,
             gpu,
             renderer,
+            photos: Default::default(),
             ui,
             session,
             storage,
@@ -358,7 +360,8 @@ impl Game {
             _ => return,
         };
         let time = now();
-        if time >= self.check {
+        let was_framing = self.session.photo.is_some();
+        if time >= self.check && !was_framing {
             self.check = time + 1.;
             self.reload[0].update("render.ron", &mut self.session.render_cfg);
             self.reload[3].update("spray.ron", &mut self.renderer.particles.looks);
@@ -381,10 +384,15 @@ impl Game {
         let real = time - self.previous;
         let dt = real.clamp(0.0, 0.1);
         self.previous = time;
+        // Changing the frame budget changes flake and spray counts. Hold
+        // the selected picture steady, and keep stills out of the budget.
         #[cfg(target_arch = "wasm32")]
-        (self.budget).adapt_blind(dt, 0.0185, &mut self.session.render_cfg);
+        if !was_framing {
+            self.budget
+                .adapt_blind(dt, 0.0185, &mut self.session.render_cfg);
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        if !was_framing {
             let wanted = self.goal();
             let goal = self.pace.now(wanted);
             let room = self.pace.room(goal);
@@ -447,6 +455,7 @@ impl Game {
                 deadzone: f64::from(self.session.settings.stick_deadzone),
                 layout: self.session.settings.ski_controls,
                 riding: self.session.wants_active_haptics(),
+                framing: self.session.photo.is_some(),
                 aloft: self.session.aloft(),
                 soaring: self.session.soaring(),
             },
@@ -473,11 +482,14 @@ impl Game {
         );
         let note_frozen = self.session.note_open;
         #[cfg(not(target_arch = "wasm32"))]
-        if !note_frozen && actions.tuning_toggle {
+        if !note_frozen && !was_framing && actions.tuning_toggle {
             self.toggle_panel();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !note_frozen && actions.ab_swap && !matches!(self.session.screen, Screen::Loading { .. })
+        if !note_frozen
+            && !was_framing
+            && actions.ab_swap
+            && !matches!(self.session.screen, Screen::Loading { .. })
         {
             self.perform_ab_swap();
         }
@@ -490,6 +502,7 @@ impl Game {
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
+        let framing = self.session.photo.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let offline = {
             if self
@@ -505,7 +518,7 @@ impl Game {
         };
         #[cfg(target_arch = "wasm32")]
         let offline = true;
-        if offline {
+        if offline && !framing {
             self.renderer.others = self
                 .locals
                 .frame(&mut self.session, |i| self.renderer.skiers.fitting(i));
@@ -515,9 +528,13 @@ impl Game {
         if let Some(net) = &mut self.net {
             net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
-            self.renderer.others = net.shown(&self.session);
-            let felt = self.session.settings.other_tracks == crate::settings::OtherTracks::Felt;
-            net.follow(&mut self.session.ride, felt);
+            // Keep the connection alive, but hold the displayed partner and
+            // defer incoming tracks until this exposure has been put away.
+            if !framing {
+                self.renderer.others = net.shown(&self.session);
+                let felt = self.session.settings.other_tracks == crate::settings::OtherTracks::Felt;
+                net.follow(&mut self.session.ride, felt);
+            }
         }
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
@@ -635,15 +652,16 @@ impl Game {
             self.locals.spray(&self.session, &mut spray);
             #[cfg(not(target_arch = "wasm32"))]
             let spray = match &mut self.net {
-                Some(net) => [spray, net.spray(&self.session)].concat(),
-                None => spray,
+                Some(net) if !framing => [spray, net.spray(&self.session)].concat(),
+                _ => spray,
             };
             if clear_spray || !spray.is_empty() {
                 self.renderer
                     .emit_spray(&self.gpu, &*self.session.ride.hill, clear_spray, &spray);
             }
             let marks = self.session.take_pending_marks();
-            let override_marks = (self.session.screen == Screen::Replay).then_some(marks);
+            let override_marks =
+                (framing || self.session.screen == Screen::Replay).then_some(marks);
             let (distance, aperture) = self.session.focus();
             self.renderer.set_dof(distance, aperture);
             self.renderer.wear(&self.session.settings.look);
@@ -654,6 +672,10 @@ impl Game {
             let (flags, passed) = leg.map_or((&[][..], 0), |e| (&e.flags[..], e.next));
             self.renderer.route_flags(flags, passed);
             let replay_tiles = self.session.replay_tiles.as_mut();
+            let glass = self.renderer.cfg.glass;
+            if framing {
+                self.renderer.cfg.glass = 0.;
+            }
             self.renderer.draw_with_snow(
                 &self.gpu,
                 &target,
@@ -664,6 +686,7 @@ impl Game {
                 override_marks,
                 replay_tiles,
             );
+            self.renderer.cfg.glass = glass;
             if let Some(room) = &mut self.session.wardrobe {
                 room.worn = self.renderer.skiers.worn();
                 room.gave_up = self.renderer.skiers.gave_up();
@@ -687,7 +710,7 @@ impl Game {
         let device = self.input.last_device();
         let ui_cmd = {
             #[cfg(not(target_arch = "wasm32"))]
-            let tuning_open = self.tuning_open;
+            let tuning_open = self.tuning_open && !framing;
             #[cfg(not(target_arch = "wasm32"))]
             let tuning = &mut self.tuning;
             #[cfg(not(target_arch = "wasm32"))]
@@ -762,6 +785,16 @@ impl Game {
         if !note_frozen {
             self.session.apply_command(ui_cmd);
         }
+        if was_framing && self.session.photo.is_none() {
+            self.input.disarm_after_modal();
+        }
+        self.photos.update(
+            &self.gpu,
+            &mut self.renderer,
+            &mut self.session,
+            self.cfg.format,
+            [self.cfg.width, self.cfg.height],
+        );
         // Pointer actions arrive after the frame's audio and haptic update.
         // Silence the device here even if loading delays the next redraw.
         if haptics_active && !self.session.wants_active_haptics() {

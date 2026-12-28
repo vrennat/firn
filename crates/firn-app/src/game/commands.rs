@@ -50,6 +50,18 @@ impl GameSession {
 
     /// Executes a UI command produced by pointer clicks or keyboard/gamepad menus.
     pub fn apply_command(&mut self, cmd: UiCommand) {
+        if self.photo.is_some() && cmd != UiCommand::Quit {
+            match cmd {
+                UiCommand::Back => {
+                    self.photo = None;
+                    self.camera_cut_needed = true;
+                    self.play_ui(UiSound::Back);
+                }
+                UiCommand::Photo(action) => self.frame_photo(action),
+                _ => {}
+            }
+            return;
+        }
         if self.map.ascent.is_some() && cmd != UiCommand::Quit {
             match cmd {
                 UiCommand::Back => self.cancel_lift(),
@@ -367,6 +379,7 @@ impl GameSession {
             UiCommand::MapCentre => self.centre_map(),
             UiCommand::MapMark => self.mark_map(),
             UiCommand::EnterReplay => self.enter_replay(),
+            UiCommand::Photo(action) => self.frame_photo(action),
             UiCommand::ClearTracks => {
                 self.play_ui(UiSound::Select);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -431,7 +444,14 @@ impl GameSession {
             }
             UiCommand::ReplayScrub(t) => {
                 if let Some(p) = &mut self.replay_player {
+                    if !p.is_paused() {
+                        replay_toggle_pause(p);
+                    }
                     scrub(p, t);
+                    // Pointer input follows drawing. The next input can be
+                    // Photo mode before another playback step has run.
+                    self.present_replay(0.);
+                    self.playback.wake();
                 }
             }
             UiCommand::ExitReplay => self.apply_command(UiCommand::Back),

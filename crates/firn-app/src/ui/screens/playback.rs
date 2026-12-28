@@ -77,11 +77,19 @@ pub(super) fn draw_replay(
     } else {
         actions.push((PromptGlyph::Scrub, "Scrub", UiCommand::None));
     }
+    if paused {
+        actions.push((PromptGlyph::ReplayStep, "Frame", UiCommand::None));
+    }
+    actions.push((
+        PromptGlyph::PhotoMode,
+        "Photo",
+        UiCommand::Photo(crate::game::photo::Command::Open),
+    ));
     actions.push((PromptGlyph::Back, "Exit", UiCommand::ExitReplay));
     // Keep the strip still when the camera, input device or play state changes.
     let screen = ctx.content_rect();
     let s = scale.min(screen.width() / 810.);
-    let size = vec2((854. * s).min(screen.width() - 28. * s), 69. * s);
+    let size = vec2((1030. * s).min(screen.width() - 28. * s), 69. * s);
     let panel = Rect::from_center_size(
         screen.center_bottom() - vec2(0., 7. * s + size.y * 0.5),
         size,
@@ -114,7 +122,11 @@ pub(super) fn draw_replay(
             let time = p.text(
                 pos2(top.right() - 20. * s, y),
                 Align2::RIGHT_CENTER,
-                format!("{t:.1} / {duration:.1} s"),
+                if paused {
+                    format!("{t:.3} / {duration:.1} s")
+                } else {
+                    format!("{t:.1} / {duration:.1} s")
+                },
                 FontId::monospace(13. * s),
                 theme.text_muted(),
             );
@@ -125,7 +137,7 @@ pub(super) fn draw_replay(
                     top.top(),
                 ),
                 pos2(
-                    (top.right() - 142. * s).min(time.left() - 18. * s),
+                    (top.right() - 164. * s).min(time.left() - 18. * s),
                     top.bottom(),
                 ),
             );
