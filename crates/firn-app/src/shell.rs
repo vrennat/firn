@@ -1478,6 +1478,22 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                 60,
             ),
             (
+                "freight-yard",
+                7,
+                OverviewTab::DropPoint,
+                TimeOfDay::Midday,
+                InputDevice::KeyboardMouse,
+                90,
+            ),
+            (
+                "top-to-town",
+                11,
+                OverviewTab::DropPoint,
+                TimeOfDay::Midday,
+                InputDevice::Gamepad,
+                90,
+            ),
+            (
                 "late",
                 2,
                 OverviewTab::GearAndLight,

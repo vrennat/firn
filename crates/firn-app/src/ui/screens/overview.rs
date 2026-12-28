@@ -35,6 +35,9 @@ pub(super) fn draw_overview(
     {
         use firn_sim::terrain::Terrain;
         let aspect = screen.width() / screen.height().max(1.0);
+        session
+            .camera
+            .overview_layout(aspect, (panel_w + 24. * scale) / screen.width().max(1.));
         let route_painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Background,
             egui::Id::unique("overview_routes"),
@@ -75,15 +78,13 @@ pub(super) fn draw_overview(
                 } else {
                     Color32::from_rgba_unmultiplied(38, 69, 85, 90)
                 };
-                let mut pts = Vec::new();
-                let start = dp.position + DVec3::Y * 0.65;
-                pts.push((start, line_of_sight(start)));
-                for (x, z) in mountain.route(idx).step_by(14).take(90) {
-                    let p = DVec3::new(x, world.height(x, z) + 0.65, z);
-                    pts.push((p, line_of_sight(p)));
-                }
-                for pair in pts.windows(2) {
-                    let ((a, sa), (b, sb)) = (pair[0], pair[1]);
+                let points = session.camera.overview_route(idx);
+                let mut seen = points.first().is_some_and(|p| line_of_sight(*p));
+                for pair in points.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let sa = seen;
+                    let sb = line_of_sight(b);
+                    seen = sb;
                     let Some((ua, va)) = session.last_view.project_uv(a, aspect) else {
                         continue;
                     };
@@ -121,6 +122,18 @@ pub(super) fn draw_overview(
                     } else if vis {
                         route_painter.line_segment([pa, pb], Stroke::new(1.3 * scale, core));
                     }
+                }
+                if idx == selected
+                    && let Some(end) = points.last()
+                    && let Some((u, v)) = session.last_view.project_uv(*end, aspect)
+                {
+                    let px = screen.min + screen.size() * vec2(u, v);
+                    route_painter.circle(
+                        px,
+                        4.5 * scale,
+                        core,
+                        Stroke::new(1.8 * scale, Color32::from_rgb(6, 13, 30)),
+                    );
                 }
                 if idx != selected
                     && let Some((u, v)) = session

@@ -5,6 +5,7 @@ mod fall;
 mod flight;
 pub mod lens;
 mod mount;
+mod overview;
 mod response;
 pub mod rig;
 
@@ -18,7 +19,6 @@ use firn_sim::{
     snapshot::{SimEvent, SkierMode, Snapshot},
     terrain::{ObstacleKind, Terrain},
 };
-use firn_world::World;
 use glam::{DQuat, DVec2, DVec3, Mat4, Vec3, Vec4};
 pub use rig::Rig;
 use serde::{Deserialize, Serialize};
@@ -301,9 +301,7 @@ pub struct Camera {
     /// Eye of the view in use from the middle of the body, before a fall takes over.
     next: DVec3,
     flight: flight::Flight,
-    overview_eye: DVec3,
-    overview_target: DVec3,
-    overview_ready: bool,
+    overview: overview::Overview,
 }
 
 impl Default for Camera {
@@ -344,9 +342,7 @@ impl Default for Camera {
             witness: fall::Witness::default(),
             next: DVec3::ZERO,
             flight: flight::Flight::default(),
-            overview_eye: DVec3::ZERO,
-            overview_target: DVec3::ZERO,
-            overview_ready: false,
+            overview: Default::default(),
         }
     }
 }
@@ -383,70 +379,6 @@ impl Camera {
         self.angles = DVec2::new(flat.x.atan2(flat.z), -0.30);
         self.velocity = DVec2::ZERO;
         self.ready = true;
-    }
-
-    /// Has the next overview begin at its drop. The last one was of another mountain, and
-    /// from there it would be a flight.
-    pub fn leave_overview(&mut self) {
-        self.overview_ready = false;
-    }
-
-    /// Smoothly frames the 3D mountain overview around the selected drop point,
-    /// showing both the summit launch and the skiable face below.
-    pub fn overview_view(
-        &mut self,
-        world: &World,
-        drop_index: usize,
-        orbit_input: DVec2,
-        dt: f64,
-    ) -> View {
-        let dt = dt.clamp(0.0, 0.05);
-        let drops = world.drop_points();
-        let size = world.size();
-        let idx = drop_index.min(drops.len().saturating_sub(1));
-        let (target, desired_eye) = if let Some(dp) = drops.get(idx) {
-            let down = DVec3::new(dp.facing.x, 0.0, dp.facing.z).normalize_or(DVec3::Z);
-            let right = DVec3::Y.cross(down).normalize_or(DVec3::X);
-            // Sit out at an angled 3/4 alpine vantage so the summit crest,
-            // drop launch and the skiable bowl line below all read with depth.
-            let mid_x = (dp.position.x + down.x * 190.0).clamp(60.0, size - 60.0);
-            let mid_z = (dp.position.z + down.z * 190.0).clamp(60.0, size - 60.0);
-            let mid_y = world.height(mid_x, mid_z);
-            let focus = dp.position.lerp(DVec3::new(mid_x, mid_y, mid_z), 0.36) + DVec3::Y * 10.0;
-
-            let yaw = 0.22 + orbit_input.x * 0.62;
-            let pitch = orbit_input.y * 0.28;
-            let offset_dir = (down * yaw.cos() + right * yaw.sin()).normalize();
-            let dist = 385.0;
-            let mut eye = focus + offset_dir * dist + DVec3::Y * (102.0 + pitch * 120.0);
-            eye.x = eye.x.clamp(20.0, size - 20.0);
-            eye.z = eye.z.clamp(20.0, size - 20.0);
-            eye.y = eye.y.max(world.height(eye.x, eye.z) + 32.0);
-            (focus, eye)
-        } else {
-            let mid = size * 0.5;
-            let focus = DVec3::new(mid, world.height(mid, mid), mid);
-            let eye = focus + DVec3::new(0.0, 240.0, 0.3 * size);
-            (focus, eye)
-        };
-
-        if !self.overview_ready || self.reduced_motion {
-            self.overview_eye = desired_eye;
-            self.overview_target = target;
-            self.overview_ready = true;
-        } else {
-            let alpha = 1.0 - (-dt * 4.5).exp();
-            self.overview_eye = self.overview_eye.lerp(desired_eye, alpha);
-            self.overview_target = self.overview_target.lerp(target, alpha);
-        }
-
-        View {
-            eye: self.overview_eye,
-            direction: (self.overview_target - self.overview_eye).normalize_or(-DVec3::Z),
-            roll: 0.0,
-            fov: 54.0,
-            ..View::default()
-        }
     }
 
     /// The numbers of the view in use.
