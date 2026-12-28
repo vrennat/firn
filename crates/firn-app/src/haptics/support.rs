@@ -39,7 +39,7 @@ impl Support {
             || snap.mode != SkierMode::Skiing
             || !ski.attached
             || !load.is_finite()
-            || load < 25.
+            || load <= 0.
         {
             *self = Self::default();
             return TriggerFeel::Loose;
@@ -50,7 +50,14 @@ impl Support {
         let support = unit(load / 900.);
         let slip = ski.slip_speed.abs() as f32;
         let hard = unit(ski.hardness);
-        let (top, bottom) = if rail.on {
+        // Light contact during a roll can straddle the 25 N threshold
+        // for several frames. Relax through the normal pressure filter.
+        // A ski entirely off the ground still lets go immediately above.
+        let (top, bottom) = if load < 25. {
+            self.washing = false;
+            self.knock = 0.;
+            (0., 0.)
+        } else if rail.on {
             self.washing = false;
             self.knock = 0.;
             let rigidity = match rail.matter {

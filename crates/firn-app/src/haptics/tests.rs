@@ -8,6 +8,42 @@ use super::mix::{HapticFrame, HapticMix};
 use super::sink::{HapticsController, HapticsSink};
 use super::triggers::TriggerFeel;
 
+#[test]
+fn a_light_ski_rolls_through_the_transfer_without_switching_off() {
+    use TriggerFeel::*;
+    let cfg = HapticsConfig::default();
+    for hz in [30, 60, 120, 240] {
+        let mut mixer = HapticMix::new();
+        mixer.set_triggers(true, 1.);
+        let ice = base_ski(SurfaceKind::Ice, 0.98);
+        let mut s = snap_with_skis(ice, ice, 19.6);
+        let mut read = |newtons| {
+            s.skis[1].load = newtons;
+            mixer.step(&s, 1. / hz as f32, &cfg, Some(0.85)).triggers
+        };
+        // The inside boot is still resting on the snow. A brief dip
+        // below 25 N should not reset the filtered pull in that hand.
+        for _ in 0..hz / 2 {
+            read(300.);
+        }
+        let last = read(82.);
+        let next = read(16.);
+        assert_eq!(last[0], next[0]);
+        let (Firm(a), Firm(b)) = (last[1], next[1]) else {
+            panic!("{hz} Hz: {last:?} -> {next:?}");
+        };
+        assert!(
+            a[1] >= b[1] && a[1] - b[1] <= 0.101,
+            "{hz} Hz: {last:?} -> {next:?}"
+        );
+        // Lose contact entirely, and resistance must release immediately.
+        assert_eq!(read(0.)[1], Loose);
+        for _ in 0..hz {
+            assert_eq!(read(7.)[1], Loose);
+        }
+    }
+}
+
 fn base_ski(surface: SurfaceKind, hardness: f64) -> SkiSnap {
     SkiSnap {
         attached: true,
