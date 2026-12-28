@@ -688,7 +688,8 @@ impl Game {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if capture.is_none() && note_frozen {
-                        note_closed = logbook.show(ctx, &ui_theme, session, note_pad_actions, None);
+                        note_closed =
+                            logbook.show(ctx, &ui_theme, session, device, note_pad_actions, None);
                     }
                     #[cfg(target_arch = "wasm32")]
                     let _ = (ctx, session);
@@ -707,9 +708,9 @@ impl Game {
                 device,
                 true,
                 |ctx, game| {
-                    note_closed = self
-                        .logbook
-                        .show(ctx, &theme, game, note_pad_actions, Some(id))
+                    note_closed =
+                        self.logbook
+                            .show(ctx, &theme, game, device, note_pad_actions, Some(id))
                 },
             );
             self.ui.free_texture(id);
@@ -1229,6 +1230,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let mut out = std::path::PathBuf::from("evidence/11");
     let mut overview_only = false;
     let mut menus = false;
+    let mut hints = false;
+    let mut options = false;
     let mut large = false;
     let mut feedback_large = false;
     let mut size = [1280u32, 720u32];
@@ -1236,6 +1239,14 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--settings" => {
+                options = true;
+                i += 1;
+            }
+            "--hints" => {
+                hints = true;
+                i += 1;
+            }
             "--menus" => {
                 menus = true;
                 i += 1;
@@ -1370,6 +1381,21 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             .emit(&gpu.queue, &**hill, spray, session.last_snapshot.time);
     };
 
+    if options || hints {
+        let mut draw = |name: Option<&str>, game: &mut GameSession, device| {
+            if let Some(name) = name {
+                capture(name, game, &mut renderer, &mut ui, device)
+            } else {
+                emit(&mut renderer, game);
+                Ok(())
+            }
+        };
+        return if options {
+            crate::capture::options::run(&mut session, &mut draw)
+        } else {
+            crate::capture::hints::run(&mut session, &mut draw)
+        };
+    }
     if menus {
         return crate::capture::menus::run(&mut session, |name, game, device| {
             capture(name, game, &mut renderer, &mut ui, device)

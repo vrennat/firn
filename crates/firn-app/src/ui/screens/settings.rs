@@ -1,357 +1,343 @@
-//! Tabbed settings. Rows come from [`crate::options`]; this file only draws them.
+//! Settings and the single-row preview share controls, focus and input.
+mod row;
 
 use super::*;
-use crate::options::{Control, OptionId, OptionsTab, Value};
-
-const ROW_H: f32 = 54.0;
+use crate::{
+    options::{Control, OptionId, OptionsTab, Value},
+    settings::{CameraPreset, GraphicsTier, Resolution},
+    ui::prompts::paint_badge,
+};
 
 pub(super) fn draw_settings(
     ctx: &egui::Context,
     theme: &UiTheme,
-    session: &mut GameSession,
+    game: &mut GameSession,
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
-    let mut cmd = UiCommand::None;
-    let scale = scale
-        .min(ctx.content_rect().width() / 882.)
-        .min(ctx.content_rect().height() / 508.);
-    let (panel, bg) = paint_panel(ctx, theme, "Settings", session.transition_t, scale);
-    let tab = session.options_tab;
-    let left = panel.left() + 26.0 * scale;
-    let width = panel.width() - 52.0 * scale;
-    if tab == OptionsTab::Controls
-        && let Some(name) = session.controller_name()
-    {
-        bg.text(
-            panel.right_top() + vec2(-26., 33.) * scale,
-            Align2::RIGHT_CENTER,
-            format_controller_label(name),
-            FontId::proportional(14. * scale),
-            theme.text_muted(),
-        );
-    }
+    let screen = ctx.content_rect();
+    let s = scale.min(screen.width() / 896.).min(screen.height() / 525.);
+    let tab = game.options_tab;
+    let preview = game.settings_preview;
+    let active = game.confirm.is_none();
+    let mut command = UiCommand::None;
 
-    egui::Area::new(egui::Id::unique("settings_tabs"))
-        .fade_in(false)
-        .fixed_pos(pos2(left, panel.top() + 66.0 * scale))
-        .show(ctx, |ui| {
-            if session.confirm.is_some() {
-                ui.disable();
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
-                for t in OptionsTab::ALL {
-                    if tab_button(ui, theme, t.label(), t == tab, scale).clicked() {
-                        cmd = UiCommand::SelectOptionsTab(t);
-                    }
-                }
-            });
-        });
-
-    // Rows scroll if a small window cannot hold them all.
-    let rows_top = panel.top() + 112.0 * scale;
-    let footer_h = 68.0 * scale;
-    let rows_h = (panel.bottom() - footer_h - rows_top).max(ROW_H * scale);
-    // On short screens give the focused explanation a single stable place
-    // beside Done. Moving the pointer never changes the positions of the rows.
-    let gap = (3. * scale).round_ui();
-    let count = tab.options().len() as f32;
-    let available = ((rows_h + gap) / count - gap).floor();
-    let compact = available < ROW_H * scale;
-    let row_h = if compact {
-        available.max(32. * scale)
+    // Seven rows fit even with large text at 960 × 540. Explanations
+    // always occupy the same space, so changing focus cannot move a slider.
+    let width = 848. * s;
+    let panel = if preview {
+        Rect::from_center_size(
+            pos2(screen.center().x, screen.top() + 62. * s),
+            vec2(width, 94. * s),
+        )
     } else {
-        ROW_H * scale
+        let p = ctx.layer_painter(egui::LayerId::background());
+        p.rect_filled(screen, 0., theme.scrim());
+        let height = (514. * s).min(screen.height() - 106. * s);
+        let center =
+            screen.center() - vec2(0.5 * theme.slide_offset(game.transition_t, s), 36. * s);
+        Rect::from_center_size(center, vec2(width, height))
     };
-    let scroll = std::mem::take(&mut session.scroll_to_focus);
-    egui::Area::new(egui::Id::unique("settings_rows"))
-        .fade_in(false)
-        .fixed_pos(pos2(left, rows_top))
-        .default_size(vec2(width, rows_h))
-        .show(ctx, |ui| {
-            if session.confirm.is_some() {
-                ui.disable();
-            }
-            ui.set_width(width);
-            egui::ScrollArea::vertical()
-                .id_salt(tab)
-                .animated(false)
-                .min_scrolled_height(rows_h)
-                .max_height(rows_h)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = gap;
-                    let moved = pointer_moved(ui);
-                    for (i, &id) in tab.options().iter().enumerate() {
-                        let focused = session.confirm.is_none() && session.options_focus == i;
-                        let control = id.control(&session.settings);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let control = with_screen(control, id, session);
-                        let (row, value) = option_row(
-                            ui,
-                            theme,
-                            id,
-                            control,
-                            focused,
-                            vec2(width - 14.0 * scale, row_h),
-                            scale,
-                        );
-                        if focused && scroll {
-                            ui.scroll_to_rect(row, None);
-                        }
-                        if ui.is_enabled() && moved && ui.rect_contains_pointer(row) {
-                            session.options_focus = i;
-                        }
-                        if let Some(value) = value {
-                            id.set(&mut session.settings, value);
-                            session.options_focus = i;
-                            cmd = UiCommand::OptionChanged(id);
-                        }
-                    }
-                });
-        });
+    let inner = panel.shrink2(vec2(if preview { 8. } else { 20. }, 0.) * s);
+    let refresh = game.display_refresh();
 
-    bg.hline(
-        left..=left + width,
-        panel.bottom() - 61. * scale,
-        Stroke::new(1., theme.outline()),
-    );
-    egui::Area::new(egui::Id::unique("settings_actions"))
+    egui::Area::new(egui::Id::unique("options").with(preview))
         .fade_in(false)
-        .fixed_pos(pos2(left, panel.bottom() - 48.0 * scale))
+        .fixed_pos(panel.min)
+        .default_size(panel.size())
         .show(ctx, |ui| {
-            if session.confirm.is_some() {
+            if !active {
                 ui.disable();
             }
-            ui.horizontal(|ui| {
-                if action_button(ui, theme, vec2(94., 34.) * scale, "Done", true, scale).clicked() {
-                    cmd = UiCommand::Back;
-                }
-                if tab == OptionsTab::Controls
-                    && tab_button(ui, theme, "View controls", false, scale).clicked()
-                {
-                    cmd = UiCommand::OpenControls;
-                }
-                if tab_button(ui, theme, "Reset to defaults", false, scale).clicked() {
-                    cmd = UiCommand::Ask(Confirm::ResetOptions(tab));
-                }
-                if compact && let Some(id) = tab.options().get(session.options_focus) {
-                    let start = ui.next_widget_position().x + 14. * scale;
-                    let help = ui.painter().layout(
-                        id.help().to_owned(),
-                        FontId::proportional(14. * scale),
+            ui.set_min_size(panel.size());
+            ui.painter().rect_filled(
+                panel,
+                10.,
+                if preview {
+                    theme.panel_bg()
+                } else {
+                    theme.panel_solid()
+                },
+            );
+            if !preview {
+                let title = inner.min + vec2(10., 32.) * s;
+                ui.painter().text(
+                    title,
+                    Align2::LEFT_CENTER,
+                    "Settings",
+                    FontId::proportional(28. * s),
+                    theme.text_primary(),
+                );
+                if let Some(status) = summary(ctx, game) {
+                    ui.painter().text(
+                        pos2(inner.right() - 10. * s, title.y),
+                        Align2::RIGHT_CENTER,
+                        status,
+                        FontId::proportional(15. * s),
                         theme.text_muted(),
-                        (left + width - start).max(1.),
                     );
-                    let y = panel.bottom() - 31. * scale - help.size().y * 0.5;
-                    ui.painter()
-                        .galley(pos2(start, y), help, theme.text_muted());
                 }
-            });
+                let tabs = Rect::from_min_size(
+                    inner.min + vec2(0., 56.) * s,
+                    vec2(inner.width(), 34. * s),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(tabs), |ui| {
+                    ui.horizontal(|ui| {
+                        for t in OptionsTab::ALL {
+                            if tab_button(ui, theme, t.label(), t == tab, s).clicked() {
+                                command = UiCommand::SelectOptionsTab(t);
+                            }
+                        }
+                    });
+                });
+            }
+            let rows = tab.options();
+            let top = inner.top() + if preview { 4. } else { 101. } * s;
+            let bottom = inner.bottom() - if preview { 44. } else { 54. } * s;
+            let pitch = if preview {
+                bottom - top
+            } else {
+                ((bottom - top) / rows.len() as f32).min(66. * s)
+            };
+            let area = |i: usize| {
+                let y = if preview { top } else { top + i as f32 * pitch };
+                Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), pitch - 2. * s))
+            };
+
+            // A pointer travelling from a control to Preview crosses other
+            // settings. Only a press should change which one opens.
+            if !preview && active && ui.input(|i| i.pointer.primary_pressed()) {
+                for (i, &id) in rows.iter().enumerate() {
+                    if ui.rect_contains_pointer(area(i))
+                        && !matches!(id.control(&game.settings, refresh), Control::Unavailable(_))
+                    {
+                        game.options_focus = i;
+                        break;
+                    }
+                }
+            }
+            for (i, &id) in rows.iter().enumerate() {
+                let focused = i == game.options_focus;
+                if preview && !focused {
+                    continue;
+                }
+                if let Some(value) = row::draw(ui, theme, game, id, area(i), focused && active, s)
+                    && active
+                    && id.set(&mut game.settings, value, refresh)
+                {
+                    game.options_focus = i;
+                    command = UiCommand::OptionChanged(id);
+                }
+            }
+            let p = ui.painter();
+            if !preview {
+                p.hline(
+                    inner.x_range(),
+                    bottom + 3. * s,
+                    Stroke::new(1., theme.outline()),
+                );
+            }
+            let id = rows[game.options_focus];
+            let y = inner.bottom() - 26. * s;
+            let mut start = pos2(inner.left() + 16. * s, y);
+            let shortcut = match (device, id) {
+                (InputDevice::KeyboardMouse, OptionId::Fullscreen) => Some(PromptGlyph::Fullscreen),
+                (InputDevice::KeyboardMouse, OptionId::MasterVolume) => Some(PromptGlyph::Volume),
+                _ => None,
+            };
+            if let Some(glyph) = shortcut {
+                start.x +=
+                    paint_badge(p, theme, start, glyph, device, game.pad_style(), s) + 10. * s;
+            }
+            let end = inner.right() - if preview { 229. } else { 16. } * s;
+            let line = p.layout(
+                explanation(ctx, game, id),
+                FontId::proportional(15. * s),
+                theme.text_muted(),
+                end - start.x,
+            );
+            p.galley(
+                start - vec2(0., line.size().y / 2.),
+                line,
+                theme.text_muted(),
+            );
+            if preview
+                && active
+                && let Some(action) =
+                    preview_actions(ui, theme, game, device, pos2(end + 10. * s, y), s)
+            {
+                command = action;
+            }
         });
 
-    let mut prompts = vec![
-        (PromptGlyph::Tabs, "Section"),
-        (PromptGlyph::Navigate, "Choose & adjust"),
-        (PromptGlyph::ActionX, "Defaults"),
-    ];
-    if tab == OptionsTab::Controls {
-        prompts.push((PromptGlyph::ActionY, "View controls"));
+    if active && !preview {
+        let mut actions = vec![
+            (PromptGlyph::Tabs, "Section", UiCommand::None),
+            (PromptGlyph::Navigate, "Choose & adjust", UiCommand::None),
+        ];
+        if tab == OptionsTab::Controls {
+            actions.push((
+                PromptGlyph::ActionY,
+                "View controls",
+                UiCommand::OpenControls,
+            ));
+        } else if tab.has_preview() {
+            actions.push((
+                PromptGlyph::ActionY,
+                "Preview",
+                UiCommand::ToggleSettingsPreview,
+            ));
+        }
+        actions.push((
+            PromptGlyph::ActionX,
+            "Reset section",
+            UiCommand::Ask(Confirm::ResetOptions(tab)),
+        ));
+        actions.push((PromptGlyph::Back, "Done", UiCommand::Back));
+        let picked = action_bar(ctx, theme, device, game.pad_style(), &actions, s);
+        if picked != UiCommand::None {
+            command = picked;
+        }
     }
-    prompts.push((PromptGlyph::Back, "Back"));
-    if session.confirm.is_none() {
-        paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
-    }
-
-    cmd
+    command
 }
 
-/// Draws one option and returns its area and any value the pointer picked.
-fn option_row(
-    ui: &mut Ui,
+/// Keep the ski tips and the trail clear even on a short display. The
+/// direction glyphs double as mouse targets for changing the active row.
+fn preview_actions(
+    ui: &Ui,
     theme: &UiTheme,
-    id: OptionId,
-    control: Control,
-    focused: bool,
-    size: egui::Vec2,
-    scale: f32,
-) -> (Rect, Option<Value>) {
-    // Keep each explanation with its value. Wrapped descriptions make
-    // the row taller rather than shrinking the text or covering the control.
-    let width = size.x;
-    let pad = 16. * scale;
-    let track_w = (width * 0.31).min(246. * scale);
-    let controls_w = match control {
-        Control::Slider(_) => track_w + 72. * scale,
-        Control::Choice(..) => 252. * scale,
-    };
-    let room = (width - controls_w - pad * 3.).max(120. * scale);
-    let help = (size.y >= ROW_H * scale).then(|| {
-        ui.painter().layout(
-            id.help().to_owned(),
-            FontId::proportional(13.5 * scale),
-            theme.text_muted(),
-            room,
-        )
-    });
-    let h = help
-        .as_ref()
-        .map_or(size.y, |g| size.y.max(g.size().y + 37. * scale));
-    let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
-    if focused {
-        ui.painter().rect_filled(rect, 5., theme.panel_hi());
-        let mark = Rect::from_min_size(
-            rect.min + vec2(0., 8.) * scale,
-            vec2(3. * scale, h - 16. * scale),
+    game: &GameSession,
+    device: InputDevice,
+    mut at: Pos2,
+    s: f32,
+) -> Option<UiCommand> {
+    let mut picked = None;
+    for (key, width, action) in [
+        (
+            PromptGlyph::SettingUp,
+            40.,
+            UiCommand::StepSetting { down: false },
+        ),
+        (
+            PromptGlyph::SettingDown,
+            40.,
+            UiCommand::StepSetting { down: true },
+        ),
+        (PromptGlyph::Back, 117., UiCommand::Back),
+    ] {
+        let cell = Rect::from_center_size(at + vec2(width * 0.5, 0.) * s, vec2(width, 34.) * s);
+        let hit = ui
+            .interact(cell, ui.scope_id().with(key), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let p = ui.painter();
+        p.rect_filled(
+            cell,
+            5.,
+            if hit.hovered() {
+                theme.panel_hi()
+            } else {
+                theme.well()
+            },
         );
-        ui.painter().rect_filled(mark, 2., theme.accent());
-    }
-    let cy = rect.center().y;
-    let at = rect.min + vec2(pad, 7. * scale);
-    let (pos, align) = if help.is_some() {
-        (at, Align2::LEFT_TOP)
-    } else {
-        (pos2(at.x, cy), Align2::LEFT_CENTER)
-    };
-    ui.painter().text(
-        pos,
-        align,
-        id.label(),
-        FontId::proportional(17. * scale),
-        theme.text_primary(),
-    );
-    if let Some(help) = help {
-        ui.painter()
-            .galley(at + vec2(0., 23. * scale), help, theme.text_muted());
-    }
-    let right = rect.right() - 18.0 * scale;
-    let picked = match control {
-        Control::Choice(labels, selected) => {
-            choice(ui, theme, id, labels, selected, pos2(right, cy), scale).map(Value::Index)
-        }
-        Control::Slider(slider) => {
-            let value_w = 56.0 * scale;
-            ui.painter().text(
-                pos2(right, cy),
+        let w = key.width(device, game.pad_style(), s);
+        let left = if key == PromptGlyph::Back {
+            p.text(
+                cell.right_center() - vec2(10. * s, 0.),
                 Align2::RIGHT_CENTER,
-                slider.text(),
-                FontId::monospace(14.0 * scale),
+                "Settings",
+                FontId::proportional(15. * s),
                 theme.text_primary(),
             );
-            let track = Rect::from_center_size(
-                pos2(right - value_w - track_w * 0.5, cy),
-                vec2(track_w, 8.0 * scale),
-            );
-            let id = ui.scope_id().with(id);
-            slider_track(ui, theme, id, track, slider.fraction(), focused, scale)
-                .map(|f| slider.at_fraction(f))
-                .filter(|v| *v != slider.value)
-                .map(Value::Number)
-        }
-    };
-    (rect, picked)
-}
-
-/// A joined strip of choices ending at `right`, or a compact `< label >` stepper
-/// when there are more than three choices so wide option sets never crowd the row.
-fn choice(
-    ui: &mut Ui,
-    theme: &UiTheme,
-    id: OptionId,
-    labels: &[&str],
-    selected: usize,
-    right: Pos2,
-    scale: f32,
-) -> Option<usize> {
-    if labels.len() > 3 {
-        let (step_w, box_w, gap, h) = (31.0 * scale, 156.0 * scale, 4.0 * scale, 31.0 * scale);
-        let next_r = Rect::from_center_size(pos2(right.x - step_w * 0.5, right.y), vec2(step_w, h));
-        let val_r = Rect::from_center_size(
-            pos2(next_r.left() - gap - box_w * 0.5, right.y),
-            vec2(box_w, h),
-        );
-        let prev_r = Rect::from_center_size(
-            pos2(val_r.left() - gap - step_w * 0.5, right.y),
-            vec2(step_w, h),
-        );
-        let mut clicked = None;
-        for (rect, tag, glyph, delta) in [
-            (prev_r, "prev", "‹", labels.len() - 1),
-            (next_r, "next", "›", 1),
-        ] {
-            let resp = ui.interact(rect, ui.scope_id().with((id, tag)), egui::Sense::click());
-            let (fill, ink) = if resp.hovered() {
-                (theme.accent(), theme.text_dark())
-            } else {
-                (theme.well(), theme.text_primary())
-            };
-            ui.painter().rect_filled(rect, 4., fill);
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                glyph,
-                FontId::proportional(16.0 * scale),
-                ink,
-            );
-            if resp.clicked() {
-                clicked = Some((selected + delta) % labels.len());
-            }
-        }
-        ui.painter().rect_filled(val_r, 4., theme.well());
-        let label = labels.get(selected).copied().unwrap_or("");
-        ui.painter().text(
-            val_r.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.5 * scale),
-            theme.text_primary(),
-        );
-        return clicked;
-    }
-    let mut picked = None;
-    let mut x = right.x;
-    for (i, label) in labels.iter().enumerate().rev() {
-        let on = i == selected;
-        let color = if on {
-            theme.text_dark()
+            cell.left_center() + vec2(9. * s, 0.)
         } else {
-            theme.text_primary()
+            cell.center() - vec2(w * 0.5, 0.)
         };
-        let galley = ui.painter().layout_no_wrap(
-            (*label).to_owned(),
-            FontId::proportional(14. * scale),
-            color,
-        );
-        let w = (galley.size().x + 24.0 * scale).max(52.0 * scale);
-        let rect = Rect::from_center_size(pos2(x - w * 0.5, right.y), vec2(w, 31.0 * scale));
-        let resp = ui.interact(rect, ui.scope_id().with((id, i)), egui::Sense::click());
-        let fill = if on {
-            theme.accent()
-        } else if resp.hovered() {
-            theme.panel_hi()
-        } else {
-            theme.well()
-        };
-        ui.painter().rect_filled(rect, 4., fill);
-        let at = rect.center() - galley.size() * 0.5;
-        ui.painter().galley(at, galley, color);
-        if resp.clicked() && !on {
-            picked = Some(i);
+        paint_badge(p, theme, left, key, device, game.pad_style(), s);
+        if hit.clicked() {
+            picked = Some(action);
         }
-        x = rect.left() - 4.0 * scale;
+        at.x = cell.right() + 4. * s;
     }
     picked
 }
 
-/// Puts the refresh rate of the screen, which only the window knows, into the choices.
-#[cfg(not(target_arch = "wasm32"))]
-fn with_screen(control: Control, id: OptionId, session: &GameSession) -> Control {
-    match (id, control, &session.pacing) {
-        (OptionId::FrameRate, Control::Choice(_, index), Some(pacing)) => {
-            let vsync = session.settings.vsync != Some(false);
-            let hz = pacing.goal.refresh.recip();
-            Control::Choice(crate::options::frame_rates(vsync, Some(hz)), index)
+fn dimensions(ctx: &egui::Context, game: &GameSession) -> String {
+    let full = ctx.viewport_rect().size() * ctx.pixels_per_point();
+    let native = [full.x.round() as u32, full.y.round() as u32];
+    let [w, h] = game.render_cfg.picture_size(native);
+    let sizes = format!("Scene  {w} × {h}    ·    UI  {} × {}", native[0], native[1]);
+    if game.render_cfg.dynamic {
+        format!("Auto  {:.0}%    ·    {sizes}", game.render_cfg.scale * 100.)
+    } else {
+        sizes
+    }
+}
+
+fn summary(ctx: &egui::Context, game: &GameSession) -> Option<String> {
+    if let Some((message, _)) = &game.status_banner {
+        return Some(message.clone());
+    }
+    let summary = match game.options_tab {
+        OptionsTab::Controls => game.controller_name().map(format_controller_label),
+        OptionsTab::Display => Some(dimensions(ctx, game)),
+        OptionsTab::Camera => {
+            let names = game
+                .settings
+                .camera
+                .on_snow()
+                .iter()
+                .copied()
+                .map(CameraPreset::label)
+                .collect::<Vec<_>>();
+            Some(format!("On snow    {}", names.join("   ·   ")))
         }
-        (_, control, _) => control,
+        OptionsTab::Audio if game.settings.volumes.master == 0. => Some("All sound muted".into()),
+        _ => None,
+    };
+    if game.settings.show_fps && game.fps > 0. {
+        let fps = format!("{:.0} fps", game.fps);
+        Some(match summary {
+            Some(context) => format!("{context}    ·    {fps}"),
+            None => fps,
+        })
+    } else {
+        summary
+    }
+}
+
+fn explanation(ctx: &egui::Context, game: &GameSession, id: OptionId) -> String {
+    let settings = &game.settings;
+    let camera = settings.camera;
+    match id {
+        OptionId::Camera => match camera {
+            CameraPreset::Action => "Close behind you with a wide lens and a clear view of your line.",
+            CameraPreset::Chase => "Further back with straighter edges and less roll through turns.",
+            CameraPreset::First => "Look down the line from your helmet, with the ski tips in view.",
+            CameraPreset::Chest => "A lower first-person view with more of your arms, skis and lean in each turn.",
+            CameraPreset::Ski => "Ride low beside the ski tails for a close look at the snow.",
+            CameraPreset::Drone => "Follow from above to see more of the terrain ahead.",
+        }.into(),
+        OptionId::FieldOfView => {
+            let [from, to] = game.camera.ski_fov(CamMode::from_preset(camera));
+            if settings.reduced_motion || (from - to).abs() < 0.5 {
+                format!("{} stays near {from:.0}°. The offset applies to all views.", camera.label())
+            } else {
+                format!("{} widens from {from:.0}° to {to:.0}° with speed. The offset applies to all views.", camera.label())
+            }
+        }
+        OptionId::Resolution if game.settings_preview => dimensions(ctx, game),
+        OptionId::Resolution if settings.resolution != Resolution::Automatic => {
+            "This percentage scales both width and height. The interface stays at full size.".into()
+        }
+        OptionId::Graphics => match settings.tier {
+            GraphicsTier::High => "The finest terrain and the highest limit for snow and lighting detail.",
+            GraphicsTier::Medium => "Lighter terrain, snow and lighting. Distant shadows are still available.",
+            GraphicsTier::Low => "Lightest terrain and snow. Distant shadows, soft shading and light shafts stay off.",
+        }.into(),
+        OptionId::FrameRate if settings.vsync != Some(false) => {
+            "VSync holds each frame for a whole number of refreshes. The targets vary by display.".into()
+        }
+        _ => id.help().into(),
     }
 }

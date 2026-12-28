@@ -144,6 +144,7 @@ pub(super) fn run(
             }
             if let Some((game, _)) = &mut hud {
                 game.last_snapshot = s.clone();
+                game.step_hints(DT as f32);
                 told += usize::from(game.lets_go_now());
             }
             // The hint in the middle of the trick, and the name after it.
@@ -175,6 +176,7 @@ pub(super) fn run(
         let name = text.replace([',', '.', '/'], "_").replace('-', "m");
         if let Some((game, _)) = &mut hud {
             game.trick_note = None;
+            game.hints = Default::default();
         }
         sheet.save(&out.join(format!("trick-{name}.png")))?;
     }

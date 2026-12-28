@@ -603,7 +603,7 @@ body comes up over the skis first, then they swing.
 
 Keyboard: A/D turn or spin, W go, W and S pressed in the air flip, S or Shift slow
 down, Space crouch and, let go, pop (a key cannot flick, so the game does it), E stand
-tall, V switch, arrows look around or grab in the air, Enter go. The screen shows how to turn, go and stop while skiing.
+tall, V switch, arrows look around or grab in the air, Enter go. At the start of a run the screen briefly shows how to turn, go and stop.
 
 **Switch.** A tap above 1.5 m/s on open snow releases the edges and turns
 both skis flat under the skier. The pivot adds no takeoff impulse and earns
@@ -1303,7 +1303,12 @@ and replays look like the run.
 | --- | --- | --- |
 | High | Mac native | Everything above |
 | Medium | Browser | 10 cm finest clipmap with 5 cm normals, 40% of the particles, cheaper occlusion and shafts |
-| Low | Reserved for phones | Not built in this run |
+| Low | Optional | Medium terrain and particles, nearby shadows only, no soft shading or light shafts |
+
+The Graphics section can limit distant shadows, soft shading and light shafts,
+snow particles, bloom and flare, and sharpening independently of the base tier.
+Automatic scaling can still reduce lighting and particles to meet the frame
+budget. Neither a tier change nor a temporary reduction overwrites a preference.
 
 The browser build uses WebGPU only, with core features.
 
@@ -1316,13 +1321,17 @@ where it is held, how fast it gives way, how much it sways, how wide and how
 bent its picture is, and its shutter.
 
 - **Action cam (default):** a small wide camera on a pole behind and above.
-- **Chase:** further back with a plain lens. **Close:** at the shoulder.
+- **Chase** sits further back with a plain lens.
 - **Helmet** and **Chest** look along the path. Small rotations and vertical
   movement follow pressure, chatter and landing compression. The chest mount
   has more give than the helmet. Both step back on a fall.
 - **Ski height:** low beside the tails. **Drone:** high behind, comes round late.
-- Also: scout (free flight at a drop point), look-back (frames the face and your
-  line), replay, where the camera button goes through all of the above.
+- Scout gives free flight at a drop point. Look back frames the face and the line.
+
+On snow, the camera button cycles through Action cam, Helmet, Ski height and
+Drone. vrennat chose these four to keep the most distinct views close at hand.
+Starting a run in Chase or Chest adds that view after Action cam or Helmet
+respectively. Replay cycles through all six mounts and the director.
 
 In a fall every view steps back within half a second to one place: 5 m behind and
 to one side, the whole body in the picture, clear of snow, trees and rocks. It
@@ -1405,7 +1414,7 @@ to zero. The numbers are in `data/haptics.ron`.
   and a text code to copy and paste. Changes are worn and saved at once.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
-- **Automatic pause:** a live run pauses when the window loses focus (optional)
+- **Automatic pause:** a live run pauses when the window loses focus
   or the controller in use disconnects.
 - **Pin:** Y sets it where you stand. Holding X returns to it. An option clears
   all tracks for fresh snow.
@@ -1423,18 +1432,28 @@ to zero. The numbers are in `data/haptics.ron`.
 | Boilerplate | Rain, then a hard freeze: ice on the piste, breakable crust off it |
 | Custom | Seed and sliders |
 
-- **Settings:** five tabs, each with a reset to defaults.
-  - Gameplay: units, HUD (off, or speed, weather and an uphill warning), button
-    hints, pause in background.
-  - Controls: look sensitivity, look inversion, stick dead zone, rumble.
-  - Camera: default camera, field of view, camera
-    shake, motion blur, lens curve, snow on the lens, reduced motion.
-  - Display: fullscreen and V-Sync (native), graphics tier, menu size, frame
-    rate.
-  - Audio: master and group volumes.
-- **Controls** pairs keyboard and controller bindings on three pages covering
-  skiing, tricks and rails, and cameras and menus. With button hints enabled,
-  routine hints fade at speed and return at a stop or for a trick.
+- **Settings** has six sections. Each can be reset separately. Preview in Camera,
+  Display and Graphics keeps one adjustable row over the scene. It uses the
+  moving skier from the title or the same frozen moment from pause.
+  - **Interface** groups menu and HUD size, units, the on-snow HUD and button hints.
+  - **Controls** groups look sensitivity, vertical and horizontal inversion,
+    stick dead zone and vibration. The controls guide returns to the same row.
+  - **Camera** offers all six starting views, field of view offset, lens
+    curvature and reduced motion. Reduced motion suspends shake, blur and snow
+    on the lens while retaining their individual strengths.
+  - **Display** shows the scene and UI dimensions, render scale and a performance
+    overlay. Native builds also offer fullscreen, VSync and frame limits based on
+    the display refresh rate. A fixed scale sets both dimensions of the scene to
+    50%, 67%, 75%, 85% or 100%. Auto adjusts between 50% and 100%. The UI
+    stays at the full output resolution.
+  - **Graphics** sets the base tier and individual limits in section 12.8.
+  - **Audio** sets master volume, skis and snow, wind, ambience and menu sounds.
+- **Controls** opens from the title or pause menu and pairs keyboard and
+  controller glyphs on three pages covering skiing, tricks and rails, and
+  cameras and menus. On snow, a deliberate switch adds a stance mark beside
+  speed. With button hints enabled, a backwards landing briefly shows how to
+  face forward. Starts, stops, jumps, rails and pipe walls each have their
+  own cues. The full controls stay in the guide.
 - **Run log** (native builds): one file per run with every drawn frame's body
   and ski positions, forces and exact input. It names the place. The newest 40
   are kept.

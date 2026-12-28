@@ -25,7 +25,7 @@ pub(super) fn draw_controls(
     let scale = scale
         .min(ctx.content_rect().width() / 876.)
         .min(ctx.content_rect().height() / 570.);
-    let (panel, bg) = paint_panel(ctx, theme, "Controls", session.transition_t, scale);
+    let (panel, bg) = paint_panel(ctx, theme, "Controls", session.transition_t, scale, 32.);
     let left = panel.left() + 26. * scale;
     let width = panel.width() - 52. * scale;
 
@@ -50,7 +50,7 @@ pub(super) fn draw_controls(
         ),
         Guide::Tricks => (
             &[
-                (Pop, "Crouch, then pop off the snow or a rail"),
+                (Pop, "Crouch, then flick up or release the key to pop"),
                 (Spin, "Hold at takeoff to spin"),
                 (Flip, "Pull back or push forward in the air to flip"),
                 (Grab, "Grab in the air and release before landing"),
@@ -62,7 +62,8 @@ pub(super) fn draw_controls(
         Guide::Camera => (
             &[
                 (Look, "Look around"),
-                (Camera, "Change camera"),
+                (Camera, "Change camera on snow"),
+                (ReplayView, "Change camera in replay"),
                 (FreeOrbit, "Free camera in replay"),
                 (Scrub, "Move through a replay"),
                 (Navigate, "Move through menus"),
@@ -71,7 +72,7 @@ pub(super) fn draw_controls(
                 (Feedback, "Write a feedback note"),
                 (Pause, "Pause"),
             ],
-            "Open Settings from pause to adjust the camera, stick sensitivity and button hints.",
+            "Preview your starting view in Camera settings. Replay includes all six views.",
         ),
     };
 
@@ -91,11 +92,11 @@ pub(super) fn draw_controls(
         });
 
     let top = panel.top() + 126. * scale;
-    let row_h = ((panel.bottom() - top - 114. * scale) / rows.len() as f32).min(50. * scale);
+    let row_h = ((panel.bottom() - top - 74. * scale) / rows.len() as f32).min(50. * scale);
     let cols = [left + width * 0.51, left + width * 0.76];
     let style = session.pad_style();
     let pad = match style {
-        PadStyle::Xbox => "Controller",
+        PadStyle::Xbox => "Xbox",
         PadStyle::PlayStation => "PlayStation",
     };
     for (x, label, active) in [
@@ -135,27 +136,26 @@ pub(super) fn draw_controls(
     }
 
     bg.text(
-        pos2(left, panel.bottom() - 74. * scale),
+        pos2(left, panel.bottom() - 28. * scale),
         Align2::LEFT_CENTER,
         tip,
         FontId::proportional(14. * scale),
         theme.text_muted(),
     );
-    egui::Area::new(egui::Id::unique("controls_actions"))
-        .fade_in(false)
-        .fixed_pos(pos2(left, panel.bottom() - 50. * scale))
-        .show(ctx, |ui| {
-            if action_button(ui, theme, vec2(94., 34.) * scale, "Done", true, scale).clicked() {
-                cmd = UiCommand::Back;
-            }
-        });
-    paint_prompt_bar(
+    let action = action_bar(
         ctx,
         theme,
         device,
         style,
-        &[(Tabs, "Section"), (Back, "Back")],
+        &[
+            (Tabs, "Section", UiCommand::None),
+            (Back, "Done", UiCommand::Back),
+        ],
         scale,
     );
-    cmd
+    if action == UiCommand::None {
+        cmd
+    } else {
+        action
+    }
 }

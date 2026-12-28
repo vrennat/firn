@@ -8,6 +8,163 @@ fn on_the_test_hill() -> GameSession {
     GameSession::new_sync(settings, false).unwrap()
 }
 
+fn advance_hints(game: &mut GameSession, frames: usize) -> Option<hints::Cue> {
+    for _ in 0..frames {
+        game.step_hints(1. / 60.);
+    }
+    game.hints.cue
+}
+
+#[test]
+fn on_snow_cues_respond_to_sustained_actions_without_replaying_the_intro() {
+    use hints::Cue::*;
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    game.last_snapshot.velocity = DVec3::Z * 12.;
+    assert_eq!(advance_hints(&mut game, 18), Some(Start));
+    game.last_snapshot.control.draw = 0.7;
+    assert_eq!(advance_hints(&mut game, 3), Some(Start));
+    assert_eq!(advance_hints(&mut game, 17), Some(Pop));
+    assert_eq!(game.hints.opacity, 1.);
+    game.last_snapshot.control.draw = 0.;
+    assert_eq!(advance_hints(&mut game, 24), None);
+    game.last_snapshot.velocity = DVec3::ZERO;
+    assert_eq!(advance_hints(&mut game, 12), None);
+    assert_eq!(advance_hints(&mut game, 24), Some(Push));
+    game.last_snapshot.velocity = DVec3::Z * 2.;
+    assert_eq!(advance_hints(&mut game, 24), Some(Push));
+    game.last_snapshot.velocity = DVec3::Z * 12.;
+    assert_eq!(advance_hints(&mut game, 24), None);
+    game.slide = Some(Default::default());
+    assert_eq!(advance_hints(&mut game, 16), Some(Rail));
+    game.settings.button_hints = false;
+    assert_eq!(advance_hints(&mut game, 12), None);
+    game.settings.button_hints = true;
+    game.apply_command(UiCommand::RestartRun);
+    assert!(game.slide.is_none());
+    assert_eq!(game.hints.feature, 0.);
+    assert_eq!(advance_hints(&mut game, 12), None);
+}
+
+#[test]
+fn only_the_stance_at_touchdown_can_trigger_face_forward() {
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    let ski = |game: &mut GameSession, frames| {
+        for _ in 0..frames {
+            game.step_frame(
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                Default::default(),
+            );
+        }
+    };
+    ski(&mut game, 317);
+    let landing = |game: &mut GameSession| {
+        let trick = Trick {
+            spins: 1,
+            ..Default::default()
+        };
+        let landed = Landed::Clean;
+        game.trick_note = Some((trick, landed, 1.8));
+        game.last_snapshot
+            .events
+            .push(SimEvent::Trick { trick, landed });
+        game.step_hints(1. / 60.);
+    };
+    // A 180 out of switch ends facing forward. Pivoting back while the
+    // score is still visible must not offer the exit control.
+    landing(&mut game);
+    assert!(game.hints.cue.is_none());
+    game.step_frame(
+        1. / 60.,
+        InputFrame {
+            buttons: Buttons::SWITCH,
+            ..Default::default()
+        },
+        DVec2::ZERO,
+        Default::default(),
+    );
+    ski(&mut game, 90);
+    assert!(game.trick_note.is_some());
+    assert_eq!(game.hints.switch, 1.);
+    assert!(game.hints.cue.is_none(), "{:?}", game.hints);
+    // The same result judged while riding backwards does offer it.
+    landing(&mut game);
+    ski(&mut game, 18);
+    assert_eq!(game.hints.cue, Some(hints::Cue::Forward));
+    assert_eq!(game.hints.opacity, 1.);
+}
+
+#[test]
+fn a_grab_or_release_retires_the_air_controls_until_the_next_jump() {
+    use hints::Cue::*;
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    game.last_snapshot.mode = SkierMode::Airborne;
+    game.last_snapshot.trick.on = true;
+    assert_eq!(advance_hints(&mut game, 10), None);
+    assert_eq!(advance_hints(&mut game, 16), Some(Air));
+    game.last_snapshot.trick.turned[0] = 1.5;
+    assert_eq!(advance_hints(&mut game, 16), Some(Grab));
+    game.last_snapshot.trick.grab = Some(firn_sim::skier::Grab::Mute);
+    assert_eq!(advance_hints(&mut game, 10), None);
+    game.last_snapshot.trick.tuck = 0.9;
+    game.last_snapshot.trick.due = true;
+    assert_eq!(advance_hints(&mut game, 6), None);
+    assert_eq!(game.hints.release, 1.);
+    game.last_snapshot.trick.grab = None;
+    game.last_snapshot.trick.due = false;
+    assert_eq!(advance_hints(&mut game, 12), None);
+    assert_eq!(game.hints.release, 0.);
+    game.last_snapshot.trick = Default::default();
+    game.last_snapshot.mode = SkierMode::Skiing;
+    assert_eq!(advance_hints(&mut game, 2), None);
+    game.last_snapshot.mode = SkierMode::Airborne;
+    game.last_snapshot.trick.on = true;
+    assert_eq!(advance_hints(&mut game, 24), Some(Air));
+    assert_eq!(advance_hints(&mut game, 42), None);
+}
+
+#[test]
+fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    game.last_snapshot.velocity = DVec3::Z * 17.;
+    assert_eq!(advance_hints(&mut game, 18), None);
+    for scored in [false, true] {
+        game.last_snapshot.mode = SkierMode::Airborne;
+        game.last_snapshot.trick.on = true;
+        game.last_snapshot.trick.turned = [2.9, 0.];
+        advance_hints(&mut game, 45);
+        game.last_snapshot.mode = SkierMode::Skiing;
+        game.last_snapshot.trick = Default::default();
+        advance_hints(&mut game, 14);
+        assert_eq!(game.hints.flight.turned, [2.9, 0.]);
+        assert_eq!(game.hints.feature, 1.);
+        assert!(game.trick_note.is_none());
+        if scored {
+            game.trick_note = Some((
+                Trick {
+                    spins: 1,
+                    ..Default::default()
+                },
+                Landed::Clean,
+                1.8,
+            ));
+            advance_hints(&mut game, 1);
+            assert_eq!(game.hints.feature, 1.);
+        } else {
+            advance_hints(&mut game, 8);
+            assert!(game.hints.feature > 0. && game.hints.feature < 1.);
+            advance_hints(&mut game, 12);
+            assert_eq!(game.hints.feature, 0.);
+        }
+        assert!(!game.hints.flight.on);
+    }
+}
+
 #[test]
 fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
@@ -283,6 +440,92 @@ fn paused_run() -> GameSession {
     press(&mut game, |a| a.pause = true);
     assert_eq!(game.screen, Screen::Pause);
     game
+}
+
+#[test]
+fn camera_preview_uses_the_title_skier_and_preserves_a_live_camera_choice() {
+    let mut title = on_the_test_hill();
+    title.apply_command(UiCommand::OpenSettings);
+    title.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Camera));
+    let tick = title.last_snapshot.tick;
+    press(&mut title, |a| a.action_y = true);
+    assert!(title.last_snapshot.tick > tick);
+    assert_eq!(title.camera.mode, CamMode::Action);
+    let action = title.view();
+    assert!(title.take_camera_cut());
+    press(&mut title, |a| a.right = true);
+    assert_eq!(title.camera.mode, CamMode::Chase);
+    assert!(title.take_camera_cut());
+    // The mounts are less than a metre apart. The actual lens is what
+    // distinguishes the frame from the previous view.
+    assert_eq!(title.view().shot.bend, title.camera.rig().lens.bend);
+    assert!(title.view().fov < action.fov);
+    press(&mut title, |a| a.right = true);
+    assert!(title.view().shot.worn > 0.9);
+    press(&mut title, |a| a.back = true);
+    assert_eq!(title.camera.mode, CamMode::Chase);
+    assert_eq!(title.view().shot.worn, 0.);
+    assert!(title.take_camera_cut());
+    assert!(matches!(title.screen, Screen::Settings { .. }));
+
+    let mut game = paused_run();
+    game.apply_command(UiCommand::Resume);
+    press(&mut game, |a| a.camera_cycle = true);
+    assert_eq!(game.camera.mode, CamMode::Helmet);
+    press(&mut game, |a| a.pause = true);
+    let tick = game.ride.snapshot().tick;
+    let actual = game.view();
+    game.apply_command(UiCommand::OpenSettings);
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Camera));
+    game.apply_command(UiCommand::ToggleSettingsPreview);
+    assert_ne!(game.view().eye, actual.eye);
+    press(&mut game, |a| a.down = true);
+    let old = game.view().fov;
+    press(&mut game, |a| a.right = true);
+    assert!(game.view().fov > old);
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.view().eye, actual.eye);
+    press(&mut game, |a| a.back = true);
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.ride.snapshot().tick, tick);
+    assert_eq!(game.camera.mode, CamMode::Helmet);
+    assert_eq!(game.settings.camera, CameraPreset::Action);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn frame_limit_focus_recovers_when_the_display_changes_during_preview() {
+    use crate::pace::{Goal, Report};
+    use crate::settings::FrameRate;
+    let mut game = paused_run();
+    game.pacing = Some(Report {
+        goal: Goal {
+            refresh: 1. / 144.,
+            sync: true,
+            limit: FrameRate::Display,
+        },
+        frame: 1. / 144.,
+        work: [0.; 2],
+        waited: 0.,
+        room: 1. / 144.,
+        size: 1.,
+        held_by: None,
+    });
+    game.apply_command(UiCommand::OpenSettings);
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Display));
+    press(&mut game, |a| a.down = true);
+    press(&mut game, |a| a.down = true);
+    press(&mut game, |a| a.action_y = true);
+    let focused = |g: &GameSession| g.options_tab.options()[g.options_focus];
+    assert_eq!(focused(&game), OptionId::FrameRate);
+    let original = game.settings.clone();
+    game.pacing.as_mut().unwrap().goal.refresh = 1. / 60.;
+    press(&mut game, |_| {});
+    assert!(game.settings_preview);
+    assert_eq!(focused(&game), OptionId::VSync);
+    assert_eq!(game.settings, original);
+    press(&mut game, |a| a.down = true);
+    assert_eq!(focused(&game), OptionId::Resolution);
 }
 
 #[test]
@@ -704,4 +947,58 @@ fn gear_access_follows_the_next_drop() {
     let sim = game.ride.sim().unwrap();
     assert_eq!(sim.setup.ski, SkiPreset::Float);
     assert!((sim.skier.mass() - 87.).abs() < 1e-9);
+}
+
+#[test]
+fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
+    use crate::settings::{GraphicsTier, Resolution};
+    let mut game = paused_run();
+    let original = game.render_cfg;
+    game.settings.camera = CameraPreset::Chest;
+    game.settings.motion_blur = 0.4;
+    game.settings.camera_shake = 0.85;
+    game.settings.lens_snow = 0.6;
+    game.settings.graphics.bloom = false;
+    game.settings.graphics.sharpening = 0.25;
+    game.settings.graphics.particles = 0.5;
+    game.settings.graphics.shading = false;
+    game.settings.resolution = Resolution::Percent50;
+    game.apply_command(UiCommand::OptionChanged(OptionId::Camera));
+    for _ in 0..8 {
+        game.sync_settings_to_subsystems();
+        let cfg = game.render_cfg.picture();
+        assert_eq!(cfg.picture_size([3840, 2160]), [1920, 1080]);
+        assert_eq!(cfg.sharpen, original.sharpen * 0.25);
+        assert_eq!([cfg.bloom, cfg.flare, cfg.streak], [0.; 3]);
+        assert!(!cfg.shaded());
+        assert_eq!(cfg.particles, 0.5);
+        assert_eq!(cfg.glass, 0.6);
+        assert!(cfg.far_shadows());
+    }
+    game.settings.tier = GraphicsTier::Low;
+    game.settings.reduced_motion = true;
+    game.apply_command(UiCommand::SaveSettings);
+    assert!(!game.render_cfg.far_shadows());
+    assert_eq!(game.view().shot.shutter, 0.);
+    assert_eq!(game.render_cfg.glass, 0.);
+    let store = MemoryStorage::default();
+    game.flush_settings(&store);
+    assert_eq!(UserSettings::load(&store), game.settings);
+    game.settings.tier = GraphicsTier::High;
+    game.settings.reduced_motion = false;
+    game.settings.resolution = Resolution::Automatic;
+    game.render_cfg.particles = 0.3;
+    game.render_cfg.effects = 0.45;
+    game.sync_settings_to_subsystems();
+    let frame = game.render_cfg.picture();
+    assert!(frame.far_shadows());
+    assert_eq!(frame.particles, 0.3);
+    assert_eq!(frame.glass, 0.6);
+    assert_eq!(game.settings.blur(), f64::from(0.4_f32));
+    game.apply_command(UiCommand::ResetOptions(OptionsTab::Graphics));
+    let restored = game.render_cfg.picture();
+    assert_eq!((restored.effects, restored.particles), (0.45, 0.3));
+    assert_eq!(restored.bloom, original.bloom);
+    assert_eq!(restored.sharpen, original.sharpen);
+    assert_eq!(game.camera.mode, CamMode::Chest);
 }

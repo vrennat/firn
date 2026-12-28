@@ -224,6 +224,16 @@ fn slope_warning_only_appears_while_skiing_uphill() {
             .1
     };
     assert!(label("Uphill +15°").left() > label("km/h").right());
+    // Three-digit speed, an uphill warning and a partially faded stance.
+    for amount in [0.1, 1.] {
+        game.hints.switch = amount;
+        let stacked = draw(&mut game, up, SkierMode::Skiing);
+        let at = |name: &str| stacked.iter().find(|(s, _)| s == name).unwrap().1;
+        assert!(at("Uphill +15°").bottom() < at("115").top());
+        assert!(at("km/h").right() < at("Switch").left());
+        assert_eq!(at("km/h"), label("km/h"));
+    }
+    game.hints.switch = 0.;
     let clear = |game: &mut GameSession, velocity, mode| {
         let texts = draw(game, velocity, mode);
         assert!(
@@ -253,27 +263,158 @@ fn slope_warning_only_appears_while_skiing_uphill() {
 }
 
 #[test]
-fn hints_clear_at_speed_and_return_for_stops_and_tricks() {
+fn skiing_switch_only_changes_the_stance_after_the_start_hints_fade() {
+    use firn_sim::input::{Buttons, InputFrame};
     let mut game = session();
     let ctx = egui::Context::default();
     game.begin_drop_in();
-    let shows = |game: &mut GameSession, label| {
-        painted(&ctx, game, vec2(1280., 720.), vec![])
-            .0
-            .iter()
-            .any(|(s, _)| s == label)
-    };
-    game.last_snapshot.velocity = DVec3::Z * 12.;
-    assert!(shows(&mut game, "Brake"));
-    game.stats.time = 6.;
-    assert!(!shows(&mut game, "Brake"));
-    game.last_snapshot.trick.on = true;
-    assert!(shows(&mut game, "Grab"));
-    game.last_snapshot.trick.on = false;
-    game.last_snapshot.velocity = DVec3::ZERO;
-    assert!(shows(&mut game, "Go"));
+    let frame = |game: &mut GameSession| painted(&ctx, game, vec2(1280., 720.), vec![]).0;
+    let has = |labels: &[(String, Rect)], target: &str| labels.iter().any(|(s, _)| s == target);
+    ski(&mut game, 24);
+    let start = frame(&mut game);
+    for label in ["Turn", "Go", "Brake"] {
+        assert!(has(&start, label), "{start:?}");
+    }
+    ski(&mut game, 293);
+    let before = frame(&mut game);
+    let speed_y =
+        |labels: &[(String, Rect)]| labels.iter().find(|(s, _)| s == "km/h").unwrap().1.bottom();
+    assert!(!has(&before, "Brake"));
+    assert!(!has(&before, "Switch"));
+    for expected in [true, false] {
+        let tap = InputFrame {
+            buttons: Buttons::SWITCH,
+            ..Default::default()
+        };
+        game.step_frame(1. / 60., tap, glam::DVec2::ZERO, Default::default());
+        let mut faded = false;
+        for _ in 0..100 {
+            ski(&mut game, 1);
+            if game.hints.switch > 0. && game.hints.switch < 1. {
+                faded = true;
+            }
+            assert!(game.hints.cue.is_none(), "{:?}", game.hints);
+        }
+        let labels = frame(&mut game);
+        assert!(faded, "no intermediate opacity on switch={expected}");
+        assert_eq!(has(&labels, "Switch"), expected, "{labels:?}");
+        assert_eq!(speed_y(&before), speed_y(&labels));
+        for label in [
+            "Face forward",
+            "Turn",
+            "Brake",
+            "Go",
+            "Camera",
+            "Pause",
+            "Restart",
+            "Pop",
+        ] {
+            assert!(!has(&labels, label), "{labels:?}");
+        }
+    }
+}
+
+#[test]
+fn a_pin_confirmed_in_the_corner_replaces_the_drop_in_controls() {
+    use firn_sim::input::{Buttons, InputFrame};
+    let mut game = session();
+    let ctx = egui::Context::default();
+    game.settings.ui_size = UiSize::Large;
+    game.begin_drop_in();
+    ski(&mut game, 20);
+    game.step_frame(
+        1. / 60.,
+        InputFrame {
+            buttons: Buttons::SET_PIN,
+            ..Default::default()
+        },
+        glam::DVec2::ZERO,
+        Default::default(),
+    );
+    ski(&mut game, 24);
+    assert!(game.ride.pin().is_some());
+    let frame = |game: &mut GameSession| painted(&ctx, game, vec2(960., 540.), vec![]).0;
+    let rect = |t: &[(String, Rect)], label: &str| t.iter().find(|(s, _)| s == label).map(|e| e.1);
+    let pin = frame(&mut game);
+    let flag = rect(&pin, "Pin set").unwrap();
+    let hold = rect(&pin, "Hold to return").unwrap();
+    assert!(flag.top() > 460. && flag.right() < hold.left() && hold.right() < 960.);
+    assert!(rect(&pin, "Brake").is_none());
+    assert!(rect(&pin, "R").is_some());
     game.settings.button_hints = false;
-    assert!(!shows(&mut game, "Go"));
+    let quiet = frame(&mut game);
+    assert!(rect(&quiet, "Pin set").is_some());
+    assert!(rect(&quiet, "Hold to return").is_none());
+    game.settings.button_hints = true;
+    game.apply_command(UiCommand::RestartRun);
+    ski(&mut game, 24);
+    let again = frame(&mut game);
+    for label in ["Pin set", "Hold to return", "Turn", "Brake"] {
+        assert!(rect(&again, label).is_none(), "{again:?}");
+    }
+}
+
+#[test]
+fn pause_controls_returns_to_same_row_and_preserves_the_run() {
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.begin_drop_in();
+    ski(&mut game, 8);
+    game.focus_lost();
+    let tick = game.last_snapshot.tick;
+    let alpha = game.hints.opacity;
+    click_label(&ctx, &mut game, size, "Controls");
+    click_label(&ctx, &mut game, size, "Camera & menus");
+    ski(&mut game, 100);
+    click_label(&ctx, &mut game, size, "Done");
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(
+        game.pause_items()[game.pause_focus].command,
+        UiCommand::OpenControls
+    );
+    assert_eq!(game.last_snapshot.tick, tick);
+    assert_eq!(game.hints.opacity, alpha);
+}
+
+#[test]
+fn replay_becoming_available_preserves_the_get_up_target() {
+    use crate::ui::prompts::PadStyle;
+    let mut game = session();
+    game.begin_drop_in();
+    game.last_snapshot.mode = SkierMode::Crashed;
+    game.settings.ui_size = UiSize::Large;
+    game.settings.button_hints = false;
+    for (device, pad) in [
+        (InputDevice::Gamepad, PadStyle::Xbox),
+        (InputDevice::Gamepad, PadStyle::PlayStation),
+        (InputDevice::KeyboardMouse, PadStyle::Xbox),
+    ] {
+        game.set_controller(Some("Pad"), pad);
+        let ctx = egui::Context::default();
+        let size = vec2(960., 540.);
+        let frame = |game: &mut GameSession, age| {
+            game.crash_timer = age;
+            painted_by(&ctx, game, size, vec![], |ctx, theme, game, scale| {
+                draw_screen(ctx, theme, game, device, scale)
+            })
+            .0
+        };
+        let rect =
+            |t: &[(String, Rect)], label: &str| t.iter().find(|(s, _)| s == label).map(|e| e.1);
+        assert!(rect(&frame(&mut game, 0.34), "Get up").is_none());
+        frame(&mut game, 0.4);
+        let early = frame(&mut game, 0.5);
+        let ready = frame(&mut game, 0.8);
+        assert!(rect(&early, "Watch replay").is_none());
+        let first = rect(&early, "Get up").unwrap();
+        let added = rect(&ready, "Watch replay").unwrap();
+        assert_eq!(first, rect(&ready, "Get up").unwrap());
+        assert!(first.right() < added.left() && added.right() < size.x);
+        assert!(rect(&ready, "Restart").unwrap().top() > first.bottom());
+        assert!(rect(&ready, "Pause").unwrap().top() > added.bottom());
+    }
 }
 
 #[test]
@@ -292,7 +433,7 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
     ] {
         let ctx = egui::Context::default();
         game.settings.ui_size = ui_size;
-        for (up, label) in [(true, "Show Frame Rate"), (false, "Fullscreen")] {
+        for (up, label) in [(true, "Performance overlay"), (false, "Fullscreen")] {
             game.step_frame(
                 1. / 60.,
                 Default::default(),
@@ -326,7 +467,7 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
                 help.bottom() < size.y && help.right() <= size.x,
                 "{help:?} at {size:?}"
             );
-            click_label(&ctx, &mut game, size, "Reset to defaults");
+            click_label(&ctx, &mut game, size, "Reset section");
             assert_eq!(
                 game.confirm,
                 Some(Confirm::ResetOptions(OptionsTab::Display))
@@ -337,4 +478,233 @@ fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
             assert_eq!(game.settings.ui_size, ui_size);
         }
     }
+}
+
+#[test]
+fn settings_labels_and_preview_controls_fit_at_playing_sizes() {
+    use crate::ui::prompts::PadStyle;
+    let mut game = session();
+    game.settings.reduced_motion = false;
+    game.settings.show_fps = true;
+    game.fps = 144.;
+    game.apply_command(UiCommand::OpenSettings);
+    game.transition_t = 1.;
+    for (size, ui_size) in [
+        (vec2(960., 540.), UiSize::Large),
+        (vec2(1024., 768.), UiSize::Large),
+        (vec2(1280., 720.), UiSize::Normal),
+        (vec2(1920., 1080.), UiSize::Small),
+        (vec2(3440., 1440.), UiSize::Large),
+        (vec2(3840., 2160.), UiSize::Normal),
+    ] {
+        game.settings.ui_size = ui_size;
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for (device, pad) in [
+            (InputDevice::KeyboardMouse, PadStyle::Xbox),
+            (InputDevice::Gamepad, PadStyle::Xbox),
+            (InputDevice::Gamepad, PadStyle::PlayStation),
+        ] {
+            game.set_controller(Some("DualSense Wireless Controller"), pad);
+            let ctx = egui::Context::default();
+            let frame = |game: &mut GameSession| {
+                painted_by(&ctx, game, size, vec![], |ctx, theme, game, s| {
+                    draw_screen(ctx, theme, game, device, s)
+                })
+                .0
+            };
+            for tab in OptionsTab::ALL {
+                game.apply_command(UiCommand::SelectOptionsTab(tab));
+                for preview in [false, true] {
+                    if preview && !tab.has_preview() {
+                        continue;
+                    }
+                    game.settings_preview = preview;
+                    frame(&mut game);
+                    for (i, id) in tab.options().iter().enumerate() {
+                        game.options_focus = i;
+                        let painted = frame(&mut game);
+                        assert!(painted.iter().any(|(text, _)| text == id.label()), "{id:?}");
+                        for (j, (text, bounds)) in painted.iter().enumerate() {
+                            assert!(
+                                screen.contains_rect(*bounds),
+                                "{size:?} {id:?} {text} {bounds:?}"
+                            );
+                            // Ignore the letters and arrow shapes inside the keycaps.
+                            if text.chars().count() < 3 {
+                                continue;
+                            }
+                            for (other, area) in &painted[..j] {
+                                assert!(
+                                    other.chars().count() < 3
+                                        || !bounds.shrink(1.).intersects(*area),
+                                    "{size:?} {pad:?} {id:?} {text} {bounds:?} overlaps {other} {area:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn performance_overlay_distinguishes_fixed_scale_from_a_graphics_limit() {
+    use crate::{
+        pace::{Goal, Report},
+        settings::FrameRate,
+    };
+    let mut game = session();
+    game.fps = 120.;
+    game.pacing = Some(Report {
+        goal: Goal {
+            refresh: 1. / 120.,
+            sync: true,
+            limit: FrameRate::Display,
+        },
+        frame: 1. / 120.,
+        work: [0.; 2],
+        waited: 0.,
+        room: 1. / 120.,
+        size: 0.75,
+        held_by: Some("graphics chip"),
+    });
+    let (rate, detail) = fps_lines(&game);
+    assert!(rate.contains("Target 120"));
+    assert!(detail.unwrap().contains("GPU limit"));
+    game.render_cfg.dynamic = false;
+    assert_eq!(fps_lines(&game).1.as_deref(), Some("Scale 75%"));
+    let goal = &mut game.pacing.as_mut().unwrap().goal;
+    goal.limit = FrameRate::Unlimited;
+    goal.sync = false;
+    assert_eq!(fps_lines(&game).0, "120 FPS  ·  Unlimited");
+}
+
+#[test]
+fn settings_notifications_leave_the_preview_controls_clear() {
+    let size = vec2(960., 540.);
+    let ctx = egui::Context::default();
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    game.apply_command(UiCommand::OpenSettings);
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Camera));
+    game.apply_command(UiCommand::ResetOptions(OptionsTab::Camera));
+    game.apply_command(UiCommand::ToggleSettingsPreview);
+    for msg in ["Camera defaults restored", "Volume 85%"] {
+        if msg.starts_with("Volume") {
+            game.nudge_master_volume(-0.05);
+        }
+        painted(&ctx, &mut game, size, vec![]);
+        let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+        let area = |label| texts.iter().find(|(t, _)| t == label).unwrap().1;
+        let notice = area(msg);
+        assert!(
+            notice.top() > area("Settings").bottom(),
+            "{msg} at {notice:?}"
+        );
+        assert!(notice.bottom() < size.y);
+    }
+}
+
+#[test]
+fn preview_keeps_the_chosen_row_on_the_way_to_the_button() {
+    use crate::options::OptionId;
+    let size = vec2(1280., 720.);
+    let mut game = session();
+    game.apply_command(UiCommand::OpenSettings);
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Camera));
+    let ctx = egui::Context::default();
+    click_label(&ctx, &mut game, size, "Ski height");
+    let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+    let center = |label| texts.iter().find(|(t, _)| t == label).unwrap().1.center();
+    for step in 1..20 {
+        let at = center("Ski height").lerp(center("Preview"), step as f32 / 20.);
+        painted(&ctx, &mut game, size, vec![egui::Event::PointerMoved(at)]);
+    }
+    click_label(&ctx, &mut game, size, "Preview");
+    let focused = |game: &GameSession| game.options_tab.options()[game.options_focus];
+    assert_eq!(focused(&game), OptionId::Camera);
+    painted(&ctx, &mut game, size, vec![]);
+    let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+    let back = texts.iter().find(|(t, _)| t == "Settings").unwrap().1;
+    for (offset, expected) in [(130., OptionId::FieldOfView), (174., OptionId::Camera)] {
+        let cmd = click_at(
+            &ctx,
+            &mut game,
+            size,
+            back.right_center() - vec2(offset, 0.),
+        );
+        assert!(matches!(cmd, UiCommand::StepSetting { .. }));
+        game.apply_command(cmd);
+        assert_eq!(focused(&game), expected);
+    }
+    click_label(&ctx, &mut game, size, "Settings");
+    assert!(!game.settings_preview);
+    assert_eq!(focused(&game), OptionId::Camera);
+}
+
+#[test]
+fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
+    use crate::settings::{CameraPreset, Resolution};
+    let size = vec2(960., 540.);
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    game.apply_command(UiCommand::DropTestHill);
+    ski(&mut game, 60);
+    game.apply_command(UiCommand::Pause);
+    let tick = game.last_snapshot.tick;
+    let ctx = egui::Context::default();
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Settings");
+    click(&mut game, "Camera");
+    click(&mut game, "Preview");
+    assert!(game.settings_preview);
+    let eye = game.view().eye;
+    click(&mut game, "Helmet");
+    assert_eq!(game.settings.camera, CameraPreset::First);
+    assert_ne!(game.view().eye, eye);
+    click(&mut game, "Drone");
+    assert_eq!(game.camera.mode, CamMode::Drone);
+    click(&mut game, "Settings");
+    assert!(!game.settings_preview);
+    assert_eq!(game.options_focus, 0);
+    let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+    let at = texts
+        .iter()
+        .find(|(t, _)| t == "Off with reduced motion")
+        .unwrap()
+        .1
+        .center();
+    assert_eq!(click_at(&ctx, &mut game, size, at), UiCommand::None);
+    assert_eq!(game.options_focus, 0);
+    click(&mut game, "Reduced motion");
+    assert!(!game.settings.reduced_motion);
+    click(&mut game, "Display");
+    click(&mut game, "75%");
+    assert_eq!(game.settings.resolution, Resolution::Percent75);
+    let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t.contains("720 × 405") && t.contains("960 × 540"))
+    );
+    click(&mut game, "Preview");
+    click(&mut game, "100%");
+    assert_eq!(game.settings.resolution, Resolution::Full);
+    click(&mut game, "Auto");
+    assert!(game.render_cfg.dynamic);
+    click(&mut game, "Settings");
+    click(&mut game, "Graphics");
+    click(&mut game, "Distant shadows");
+    assert!(!game.render_cfg.far_shadows());
+    click(&mut game, "Low");
+    assert!(!game.render_cfg.shaded());
+    click(&mut game, "Reset section");
+    click(&mut game, "Reset");
+    assert!(game.render_cfg.shaded() && game.render_cfg.far_shadows());
+    assert_eq!(game.settings.camera, CameraPreset::Drone);
+    assert_eq!(game.settings.ui_size, UiSize::Large);
+    click(&mut game, "Done");
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.last_snapshot.tick, tick);
 }

@@ -91,9 +91,10 @@ impl GameSession {
             .as_ref()
             .is_some_and(|e| e.outcome.is_some());
         if actions.camera_cycle {
-            self.camera.cycle_ski_mode();
+            self.camera.cycle_ski_mode(self.settings.camera);
+            self.camera_cut_needed = true;
             self.play_ui(UiSound::Move);
-            self.show_banner(format!("Camera: {}", self.camera.mode.label()), 1.4);
+            self.show_banner(self.camera.mode.label(), 1.);
         }
 
         // After a crash has settled, Y/North launches instant Replay!
@@ -173,7 +174,7 @@ impl GameSession {
         {
             self.settings.pins.insert(self.ride.place().into(), pin);
             self.settings_dirty = true;
-            self.pin_toast_timer = 1.6;
+            self.hints.pin_set();
             self.play_ui(UiSound::Select);
         }
         self.restart_hold_progress = self.ride.restart_progress();
@@ -193,6 +194,13 @@ impl GameSession {
             self.crash_timer = 0.0;
         }
 
+        // Keep the landing and its matching control on the same run clock.
+        if let Some((.., t)) = &mut self.trick_note {
+            *t -= dt_clamped as f32;
+            if *t <= 0.0 {
+                self.trick_note = None;
+            }
+        }
         for e in &snap.events {
             if let SimEvent::Trick { trick, landed } = *e {
                 self.trick_note = Some((trick, landed, TRICK_SECS));
@@ -219,6 +227,7 @@ impl GameSession {
             }
         }
         if restarted {
+            self.hints.restart();
             self.trick_note = None;
         }
 
@@ -226,6 +235,7 @@ impl GameSession {
         self.stats.record(&snap);
         self.last_snapshot = snap;
         self.check_expedition();
+        self.step_hints(dt_clamped as f32);
 
         self.last_view = self.camera.update(
             &self.last_snapshot,
@@ -403,6 +413,27 @@ impl GameSession {
     /// The view to draw, with the player's share of the motion blur.
     pub fn view(&self) -> View {
         let mut view = self.last_view;
+        // The title pilot can demonstrate a camera in motion. In pause,
+        // reframe the same snapshot without advancing the run or its camera.
+        if self.settings_preview
+            && self.options_tab == OptionsTab::Camera
+            && !matches!(
+                self.screen,
+                Screen::Settings {
+                    return_to: ReturnTo::Title
+                }
+            )
+        {
+            let mut preview = self.camera.clone();
+            preview.set_mode(CamMode::from_preset(self.settings.camera));
+            view = preview.update(
+                &self.last_snapshot,
+                &*self.ride.hill,
+                0.,
+                InputFrame::default(),
+                DVec2::ZERO,
+            );
+        }
         // The drop selector can pan hundreds of metres between two lines.
         // Keep the relief sharp even on the first frame after an active run.
         if self.screen == Screen::Overview {

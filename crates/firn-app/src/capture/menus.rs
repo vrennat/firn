@@ -148,6 +148,8 @@ pub(crate) fn run(
         Landed::Clean,
         1.,
     ));
+    // Settle the staged landing, without moving the skier or the camera.
+    game.step_hints(0.25);
     capture("05b-trick-and-friend", game, KeyboardMouse)?;
     game.company = Option::None;
     game.trick_note = Option::None;

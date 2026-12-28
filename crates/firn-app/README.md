@@ -24,16 +24,32 @@ The timed window opens with the tuning panel visible. Drop numbers follow the fi
 
 | Keyboard | Controller | Input |
 | --- | --- | --- |
-| A / D | Left stick X | Turn |
-| W / S | Left stick Y | Fore / aft |
-| Space / Shift | RT / LT | Right / left trigger |
-| Enter / X / Y | A / X / Y | Pole push / hold to restart / set pin |
-| Arrows | Right stick | Look |
-| C | | Chase, close, first person, scout, look back |
-| P | | Pause or resume rider and audio |
-| Minus / Equals | | Lower or raise master volume |
-| F1 | | Native tuning panel |
-| Escape | | Quit |
+| A / D | Left stick left / right | Turn or spin |
+| W | RT | Push off and tuck for speed |
+| S or Shift | LT | Brake |
+| Enter | A | Push off or get up after a fall |
+| V | D-pad down | Ski switch or face forward |
+| Hold Space, then release | Right stick down, then flick up | Crouch and pop |
+| E | Right stick up | Stand tall |
+| — | Right stick left / right | Shift weight |
+| W / S pressed in the air | Left stick up / down | Flip |
+| Arrows pressed in the air | Right stick | Grab |
+| Arrows or right mouse drag | LB + right stick | Look around |
+| C | RB | Cycle Action cam, Helmet, Ski height and Drone |
+| C in replay | D-pad up in replay | Cycle all six views and the director |
+| P or Y | Y | Set a pin or watch the replay after a fall |
+| R or X | X | Hold to restart from the pin or the top. Tap after a fall |
+| Esc | Menu | Pause |
+| F | View | Write a feedback note on desktop |
+| F1 | — | Native tuning panel |
+
+Controller names in this table use Xbox conventions. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Controls** from the title or pause menu to compare the keyboard and controller side by side.
+
+Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
+
+In Settings, Q / E or the bumpers switch sections. Use up and down to choose a row and left and right to adjust it. In Camera, Display or Graphics, Y opens a one-row preview. The title skier keeps moving there. A paused run stays frozen. Changes take effect as you edit. Esc or B returns to the same setting. X resets just the current section after confirmation.
+
+**Display → Render scale** shows the dimensions of the scene and interface. Auto adjusts scene width and height between 50% and 100% to keep up with the frame rate. One step left from Auto selects native size. Menu and HUD text stay at full resolution. **Graphics** sets the base quality and individual effects. Low keeps the player's distant shadow and soft shading preferences for when they raise quality again.
 
 Scout uses WASD to fly and Space / Shift for altitude. Sound starts on first input. DemoSim follows prescribed turns along +Z and ignores rider controls. It can cross obstacles and steep terrain. Camera, sound and tuning controls work independently.
 
@@ -98,11 +114,19 @@ Run the release binary from the repository root with a disposable profile and a 
 firn-app --scenario shell --size 1280x720 --out DIR/main
 firn-app --scenario shell --size 1280x720 --overview --out DIR/overview
 firn-app --scenario shell --size 1280x720 --menus --out DIR/menus
+firn-app --scenario shell --size 1280x720 --settings --out DIR/settings
+firn-app --scenario shell --size 1280x720 --hints --out DIR/hints
+FIRN_HINT_FRAMES=switch firn-app --scenario shell --size 1280x720 --hints --out DIR/switch
+FIRN_HINT_FRAMES=tricks firn-app --scenario shell --size 1280x720 --hints --out DIR/tricks
 firn-app --scenario shell --size 960x540 --large --out DIR/small
 firn-app --scenario shell --size 2560x1440 --scale 2 --out DIR/hidpi
 ```
 
 The main sequence covers the trip from title to snow, playback and settings. `--overview` shows other drops, weather, skis and light. `--menus` fills in the guide, wardrobe, dialogs, expedition and contextual overlays. Some states, including the companion and later expedition outcomes, are staged for visual review. `--large` selects the player's large interface size. `--scale` sets pixels per logical point independently of that setting. Inspect the PNGs at playing size and at native resolution.
+
+`--settings` compares six cameras at the same two moments on Blue Amphitheatre, then pauses to inspect every settings section, previews and pairs of render options. It supplies sample 144 Hz and 60 Hz display reports, an 81.2% Auto step, a sample frame rate and a known amount of snow on the lens. The render scale comparison uses real 75% and 100% scene targets. Compare sharpening at each scale in the `18-upscale` and `18-sharpness` pairs. The flare comparison faces the sun. These captures check layout and visible effects. They do not measure performance or display timing.
+
+`--hints` uses scripted ski inputs on the mountain, in the park and in the pipe. Compare a deliberate pivot with the landing of a 180, then check the grab, release, rail and wall cues. `FIRN_HINT_FRAMES` records either the switch sequence or the two jumps. Play each set of numbered PNGs (`switch-`, `grab-`, `landing-`) in order at 30 fps. The filenames use the original 60 Hz frame numbers and advance by two.
 
 ## Integration
 

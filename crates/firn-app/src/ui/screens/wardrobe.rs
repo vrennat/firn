@@ -7,6 +7,7 @@ use crate::{
     character::look::{Body, DYES, FACES, Look, Part, SKIN_TONES, presets},
     game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe},
     settings::Units,
+    ui::prompts::{PadStyle, paint_badge},
 };
 
 const TAB_W: f32 = 124.0;
@@ -64,12 +65,14 @@ pub(super) fn draw_wardrobe(
             pos2(title.x + inner - w, title.y - 2. * scale),
             vec2(w, 30. * scale),
         );
-        let keys = match (device, session.pad_style()) {
-            (InputDevice::KeyboardMouse, _) => ["[", "]"],
-            (_, crate::ui::prompts::PadStyle::PlayStation) => ["L2", "R2"],
-            _ => ["LT", "RT"],
-        };
-        picked = history(ctx, theme, area, keys, (at, count), scale);
+        picked = history(
+            ctx,
+            theme,
+            area,
+            (device, session.pad_style()),
+            (at, count),
+            scale,
+        );
     }
     turn_by_hand(ctx, &mut room, stage);
     if let Some(worn) = room.named(&look) {
@@ -226,7 +229,7 @@ fn history(
     ctx: &egui::Context,
     theme: &UiTheme,
     area: Rect,
-    keys: [&str; 2],
+    (device, style): (InputDevice, PadStyle),
     (at, count): (usize, usize),
     scale: f32,
 ) -> Option<Dress> {
@@ -251,16 +254,18 @@ fn history(
                 FontId::monospace(13. * scale),
                 theme.text_primary(),
             );
-            for (x, label, enabled, dress) in [
+            for (x, glyph, label, enabled, dress) in [
                 (
                     strip.left(),
-                    format!("{}  Prev", keys[0]),
+                    PromptGlyph::PrevOutfit,
+                    "Prev",
                     at > 0,
                     Dress::Previous,
                 ),
                 (
                     strip.right() - step,
-                    format!("Next  {}", keys[1]),
+                    PromptGlyph::NextOutfit,
+                    "Next",
                     at + 1 < count,
                     Dress::Next,
                 ),
@@ -271,13 +276,29 @@ fn history(
                 let (fill, ink) = if !enabled {
                     (theme.well(), theme.text_muted().gamma_multiply(0.55))
                 } else if resp.hovered() {
-                    (theme.accent(), theme.text_dark())
+                    (theme.panel_hi(), theme.text_primary())
                 } else {
-                    (theme.panel_hi(), theme.accent())
+                    (theme.well(), theme.accent())
                 };
                 ui.painter().rect_filled(rect, 4., fill);
+                let s = scale * 0.86;
+                let direction = if glyph == PromptGlyph::PrevOutfit {
+                    1.
+                } else {
+                    -1.
+                };
+                let mut key = ui.painter().clone();
+                if !enabled {
+                    key.set_opacity(0.55);
+                }
+                let slot = rect.center()
+                    - vec2(
+                        18. * scale * direction + glyph.width(device, style, s) * 0.5,
+                        0.,
+                    );
+                paint_badge(&key, theme, slot, glyph, device, style, s);
                 ui.painter().text(
-                    rect.center(),
+                    rect.center() + vec2(13. * scale * direction, 0.),
                     Align2::CENTER_CENTER,
                     label,
                     FontId::proportional(13. * scale),

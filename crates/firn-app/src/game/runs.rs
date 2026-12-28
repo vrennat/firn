@@ -257,6 +257,7 @@ impl GameSession {
     }
 
     pub(super) fn finish_enter_skiing(&mut self) {
+        self.hints = Default::default();
         self.slide = None;
         self.trick_note = None;
         if !self.ride.is_playing_back() {
@@ -264,7 +265,6 @@ impl GameSession {
         }
         self.scout_from_overview = false;
         self.camera_cut_needed = true;
-        self.pin_toast_timer = 0.0;
         self.sync_settings_to_subsystems();
         self.replay_buffer.clear();
         self.replay_player = None;
