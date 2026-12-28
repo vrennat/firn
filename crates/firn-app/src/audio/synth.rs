@@ -339,8 +339,8 @@ impl Synth {
             let (rl, rr) = self.skis[1].next(&self.config);
             let (il, ir) = self.impacts.next();
             let slide = self.ambience.slide();
-            // Loose snow nearby continues past a stopped or airborne skier.
-            let (sl, sr) = self.ambience.sluff();
+            // Other skiers and loose snow can pass a stopped or airborne skier.
+            let (sl, sr) = self.ambience.nearby_snow();
             // Let the last strike ring out over a jump. Make space for
             // the transient without pumping the menu or the distant air.
             let close = self.close.step(self.state.listener.worn);

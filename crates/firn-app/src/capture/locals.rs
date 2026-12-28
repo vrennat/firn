@@ -1,16 +1,17 @@
 //! A repeatable pass through offline traffic, from the player's camera.
 //! --capture locals --mountain nightjar --out DIR for stills at 60 Hz,
-//! or add --frames N for all of the first N frames at 30 Hz.
+//! or add --frames N for the first N frames at 30 Hz and stereo at 48 kHz.
 
 use super::{Gpu, Renderer, read_pixels, save};
 use crate::{
+    audio::{SoundState, Synth},
     game::GameSession,
     net::local::Locals,
     settings::{GraphicsTier, LocalSkiers, UserSettings},
 };
 use firn_sim::pilot::{Pilot, Plan};
 use glam::{DVec2, Vec3Swizzles};
-use std::{path::Path, sync::Arc};
+use std::{io::Write, path::Path, sync::Arc};
 
 pub(super) fn run(
     place: &Arc<firn_world::Mountain>,
@@ -50,6 +51,12 @@ pub(super) fn run(
     } else {
         (frames, 30.)
     };
+    let mut audio = if frames > 0 {
+        let file = std::fs::File::create(out.join("sound.f32le")).map_err(|e| e.to_string())?;
+        Some((file, Synth::new(48000., Default::default())))
+    } else {
+        None
+    };
     let mut seen = 0;
     for frame in 1..=last {
         let here = game.last_snapshot.com.xz();
@@ -77,6 +84,20 @@ pub(super) fn run(
         renderer.wear(&game.settings.look);
         renderer.model = game.model(renderer.skiers.fitting(0));
         let (s, view) = (game.last_snapshot.clone(), game.view());
+        if let Some((file, synth)) = &mut audio {
+            let mut state = SoundState::on_hill(
+                &s,
+                &game.ride,
+                game.audible_sluff(),
+                view,
+                renderer.cfg.storm,
+            );
+            state.hear_skiers(&s, locals.nearby());
+            let mut samples = [0_f32; 3200];
+            super::film::mix(synth, &s, state, &mut samples);
+            file.write_all(bytemuck::cast_slice(&samples))
+                .map_err(|e| e.to_string())?;
+        }
         renderer.draw(
             gpu,
             &target,

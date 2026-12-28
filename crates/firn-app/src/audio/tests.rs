@@ -151,6 +151,8 @@ fn random_parameters_no_nan_denormal_or_clip() {
             head_yaw: rng.range(-PI as f64, PI as f64) as f32,
             listener: super::Listener {
                 sluff: [rng.unit() as f32, rng.unit() as f32],
+                glide: [rng.unit() as f32, rng.unit() as f32],
+                scrape: [rng.unit() as f32, rng.unit() as f32],
                 clearance: rng.range(0., 8.) as f32,
                 ..Default::default()
             },
@@ -522,6 +524,68 @@ fn pause_keeps_menu_audible_and_mutes_the_world() {
     m.render(&mut buf);
     assert!(m.ski_distance_m()[0] > at_pause[0]);
     assert!(rms_range(&buf, 40000, 48000) > 0.001);
+}
+
+#[test]
+fn an_overtake_can_be_heard_behind_the_lens_and_across_a_jump() {
+    use firn_sim::{
+        glam::DVec3,
+        snapshot::{SkierMode, Snapshot},
+    };
+    let own = Snapshot {
+        mode: SkierMode::Airborne,
+        velocity: DVec3::Z * 9.,
+        ..Default::default()
+    };
+    let mut other = Snapshot {
+        mode: SkierMode::Skiing,
+        com: DVec3::new(4., 0., -2.),
+        velocity: DVec3::new(4., 0., 19.),
+        ..Default::default()
+    };
+    for k in &mut other.skis {
+        k.attached = true;
+        k.load = 420.;
+        k.hardness = 0.82;
+    }
+    let hear = |other: &Snapshot, yaw| {
+        let mut state = SoundState::from_snapshot(&own, Default::default(), yaw);
+        state.hear_skiers(&own, [(1., other)]);
+        state
+    };
+    let mut s = hear(&other, 0.);
+    let [l, r] = s.listener.glide;
+    assert!(l > 2. * r && s.listener.scrape[0] > 0.2);
+    let back = hear(&other, PI);
+    assert!((back.listener.glide[1] - l).abs() < 1e-5);
+    let bus = StateTripleBuffer::new(s);
+    assert_eq!(bus.fetch(&mut 1).unwrap().listener, s.listener);
+    let mut synth = Synth::new(SR, AudioConfig::default());
+    s.volumes.wind = 0.;
+    s.volumes.ambience = 0.;
+    let mut pcm = vec![0.; 48000];
+    let mut power = |state| {
+        synth.set_state(state);
+        synth.render(&mut pcm);
+        [0, 1].map(|ear| {
+            pcm[24000 + ear..]
+                .iter()
+                .step_by(2)
+                .map(|x| x * x)
+                .sum::<f32>()
+        })
+    };
+    let [a, b] = power(s);
+    assert!(a > 2. * b && a > 0.01, "{a},{b}");
+    s.volumes.snow = 0.;
+    assert!(power(s).iter().all(|x| *x < 1e-6));
+    other.velocity = DVec3::Z * 20.;
+    assert_eq!(hear(&other, 0.).listener.scrape, [0.; 2]);
+    other.com *= 7.;
+    assert_eq!(hear(&other, 0.).listener.glide, [0.; 2]);
+    other.com = DVec3::ZERO;
+    other.mode = SkierMode::Airborne;
+    assert_eq!(hear(&other, 0.).listener.glide, [0.; 2]);
 }
 
 #[test]

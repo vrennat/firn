@@ -339,6 +339,12 @@ impl Locals {
             .collect()
     }
 
+    pub fn nearby(&self) -> impl Iterator<Item = (f64, &Snapshot)> {
+        self.group
+            .iter()
+            .flat_map(|g| g.skiers.iter().map(|s| s.partner.snapshot()))
+    }
+
     pub fn spray(&mut self, game: &GameSession, out: &mut Vec<(f64, Thrown)>) {
         let Some(group) = &mut self.group else {
             return;

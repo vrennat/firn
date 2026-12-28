@@ -150,6 +150,10 @@ pub struct Listener {
     pub rustle: [f32; 2],
     /// Level of moving loose snow in each ear, separate from the skis.
     pub sluff: [f32; 2],
+    /// Other skiers, summed as energy per ear. The hiss of travelling
+    /// and a ski scraping across the hill have different envelopes.
+    pub glide: [f32; 2],
+    pub scrape: [f32; 2],
     /// Predicted clearance above the slope in flight, m.
     pub clearance: f32,
     /// The sliding contact is passing over a support beneath the rail.
@@ -165,6 +169,8 @@ impl Listener {
             passing: self.passing.map(unit),
             rustle: self.rustle.map(unit),
             sluff: self.sluff.map(unit),
+            glide: self.glide.map(unit),
+            scrape: self.scrape.map(unit),
             clearance: clamp_finite(self.clearance, 0., 100.),
             support: self.support,
         }

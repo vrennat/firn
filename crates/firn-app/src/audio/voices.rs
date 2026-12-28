@@ -14,6 +14,8 @@ pub(super) struct Mountain {
     slide: Bed,
     scuff: Bed,
     sluff: [RollingSnow; 2],
+    glide: [Bed; 2],
+    scrape: [Bed; 2],
     spread: (f32, f32),
 }
 
@@ -27,6 +29,8 @@ impl Mountain {
             slide: bed(clip!("push"), 205),
             scuff: bed(clip!("skid"), 206),
             sluff: [211, 213].map(|seed| RollingSnow::new(sr, c, seed)),
+            glide: [215, 216].map(|seed| bed(clip!("groomed"), seed)),
+            scrape: [217, 218].map(|seed| bed(clip!("skid"), seed)),
             spread: (0., 0.),
         }
     }
@@ -51,6 +55,10 @@ impl Mountain {
         for (bank, level) in self.sluff.iter_mut().zip(s.listener.sluff) {
             bank.set(level, c.powder.sluff_gain);
         }
+        for i in 0..2 {
+            self.glide[i].set(s.listener.glide[i] * c.glide.base_gain * 0.82);
+            self.scrape[i].set(s.listener.scrape[i] * c.edge.scrape_gain * 0.62);
+        }
         let slide = if s.crashed {
             (s.speed / c.glide.full_speed).min(1.).sqrt()
         } else {
@@ -68,8 +76,10 @@ impl Mountain {
         (l * near + r * far, r * near + l * far)
     }
 
-    pub fn sluff(&mut self) -> (f32, f32) {
-        (self.sluff[0].next(), self.sluff[1].next())
+    pub fn nearby_snow(&mut self) -> (f32, f32) {
+        let [l, r] =
+            [0, 1].map(|i| self.sluff[i].next() + self.glide[i].next() + self.scrape[i].next());
+        (l, r)
     }
 
     pub fn slide(&mut self) -> f32 {

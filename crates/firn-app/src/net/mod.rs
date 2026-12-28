@@ -304,6 +304,10 @@ impl Net {
         }
     }
 
+    pub fn nearby(&self) -> Option<(f64, &firn_sim::snapshot::Snapshot)> {
+        (self.seen && self.same_world()).then(|| self.partner.snapshot())
+    }
+
     /// Snow that the other skier has thrown since the last picture.
     pub fn spray(&mut self, game: &GameSession) -> Vec<(f64, Thrown)> {
         let Some((peer, s)) = self.peer.as_ref().zip(self.partner.whole()) else {

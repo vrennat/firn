@@ -185,7 +185,8 @@ impl Partner {
         self.shown.velocity
     }
 
-    #[cfg(test)]
+    /// Presence and the current interpolated pose, before the
+    /// close-camera fade. Sound can also come from behind the lens.
     pub fn snapshot(&self) -> (f64, &Snapshot) {
         (self.presence, &self.shown)
     }

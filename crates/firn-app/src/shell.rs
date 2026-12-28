@@ -568,13 +568,17 @@ impl Game {
                 }
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
-                let state = SoundState::on_hill(
+                let mut state = SoundState::on_hill(
                     s,
                     &self.session.ride,
                     self.session.audible_sluff(),
                     view,
                     self.renderer.cfg.storm,
                 );
+                let others = self.locals.nearby();
+                #[cfg(not(target_arch = "wasm32"))]
+                let others = others.chain(self.net.as_ref().and_then(|net| net.nearby()));
+                state.hear_skiers(s, others);
                 engine.update(s, state);
             }
         }

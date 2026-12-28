@@ -12,6 +12,56 @@ use firn_sim::{
 const EARSHOT: f64 = 32.;
 
 impl SoundState {
+    /// A skier can be heard approaching from behind before entering the
+    /// picture. Use the delayed pose on screen even when the camera hides
+    /// a close body. The listener skis with the player and turns with the lens.
+    pub(crate) fn hear_skiers<'a>(
+        &mut self,
+        own: &Snapshot,
+        others: impl IntoIterator<Item = (f64, &'a Snapshot)>,
+    ) {
+        let mut glide = [0_f64; 2];
+        let mut scrape = [0_f64; 2];
+        let (sin, cos) = f64::from(self.head_yaw).sin_cos();
+        let right = DVec3::new(-cos, 0., sin);
+        for (presence, s) in others {
+            if presence <= 0. || s.mode != firn_sim::snapshot::SkierMode::Skiing || s.grind.on {
+                continue;
+            }
+            let off = s.com - own.com;
+            let d = off.length();
+            if d >= 19. {
+                continue;
+            }
+            let pan = off.dot(right) / d.max(1.2);
+            let approaching = off.dot(own.velocity - s.velocity) / d.max(1.);
+            let speed = (s.velocity.length() / 22.).min(1.25);
+            // Distance rolls off gradually at arm's length. A closing
+            // skier cuts through more clearly than one pulling away.
+            let reach = presence * (1. - d / 19.) / (1. + d * d / 30.).sqrt();
+            let gain = reach * (1. + (approaching / 34.).clamp(-0.22, 0.28));
+            for k in &s.skis {
+                if !k.attached || k.load <= 0. {
+                    continue;
+                }
+                let load = (k.load / 820.).min(1.);
+                // The network also carries these quantities. No assumption
+                // that a peer sends the uncompressed slip measurement.
+                let skid = (s.velocity.dot(k.pose.left()).abs() / 4.).min(1.);
+                let rough = skid * k.hardness + 0.16 * k.edge_angle.abs().min(1.);
+                let energy = gain * gain * speed * load;
+                for (i, side) in [-1., 1.].into_iter().enumerate() {
+                    let at = energy * (1. + 0.93 * side * pan);
+                    glide[i] += at;
+                    scrape[i] += at * rough * rough;
+                }
+            }
+        }
+        let level = |power: f64| power.max(0.).sqrt().min(1.) as f32;
+        self.listener.glide = glide.map(level);
+        self.listener.scrape = scrape.map(level);
+    }
+
     pub(crate) fn on_hill(
         s: &Snapshot,
         ride: &Ride,
