@@ -132,12 +132,22 @@ impl Trunk {
                 downhill
             };
             let aim = upper.cross(goal).y.atan2(upper.dot(goal));
-            let side_on = smoothstep(0.12, 0.58, upper.dot(gap.across).abs());
+            let width = upper.dot(gap.across).abs();
+            let side_on = smoothstep(0.12, 0.58, width);
             // A single free leg swings wider as it comes back under the hip.
             let one = s.skis[0].attached != s.skis[1].attached;
             let narrow = 1. - smoothstep(0.57, if one { 0.93 } else { 0.81 }, gap.half);
+            // With both boots fastened the upper body can lie across
+            // the entire opening. Start turning a shoulder's width
+            // before the helmet reaches the far trunk.
+            let broad = if s.skis.iter().all(|ski| ski.attached) {
+                smoothstep(-0.12, 0., width - gap.half)
+            } else {
+                0.
+            };
+            let limit = 1.34 + 0.52 * broad;
             let ease = 1. - smoothstep(0.26, 0.45, s.rise);
-            aim.clamp(-1.34, 1.34) * narrow * side_on * ease * gap.weight
+            aim.clamp(-limit, limit) * narrow.max(broad) * side_on * ease * gap.weight
         });
         let last = self.swivel.pos;
         self.swivel

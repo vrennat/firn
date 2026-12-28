@@ -790,6 +790,34 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
 }
 
 #[test]
+fn a_sideways_slide_turns_the_helmet_clear_of_the_second_tree() {
+    use super::{Look, people};
+
+    // On ice the skier lies across the gap with both skis still on.
+    // The helmet led the slide into the second trunk. With shorter
+    // legs it was the binding that caught the first one instead.
+    let mut closet = people::Closet::default();
+    let ski = SkiPreset::Compact;
+    for height in [8, 0, 15] {
+        let mut look = Look::default();
+        look.body.height = height;
+        let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
+        for hz in [60, 30, 120] {
+            let (ride, trees) = trees_on_slope(
+                Lane::Ice,
+                ski,
+                124.,
+                15.24651,
+                &[(0.10014, 0., 0.24895), (0.10014 - 1.26693, 1.3886, 0.31)],
+            );
+            let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+            assert!(!released);
+            assert!(bark >= 0., "height {height} at {hz} Hz, trunk gap {bark} m");
+        }
+    }
+}
+
+#[test]
 fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
     use super::{Look, people};
 
