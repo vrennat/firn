@@ -51,6 +51,19 @@ impl Lobby {
         self.error = None;
     }
 
+    /// A host shares one address. Pasting it replaces any partial typing
+    /// without queueing a connection or putting the address in settings.
+    pub(crate) fn paste_address(&mut self, text: &str) {
+        let text = text.trim();
+        if text.parse::<std::net::Ipv4Addr>().is_err() {
+            self.error = Some("Couldn’t paste. The address is unchanged.".into());
+            return;
+        }
+        self.address = text.to_owned();
+        self.error = None;
+        self.focus = JOIN;
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn update(
         &mut self,
@@ -112,13 +125,16 @@ impl GameSession {
         let item = |name, action, tone| MenuItem::new(name, UiCommand::Together(action), tone);
         if self.company.is_some() {
             [
-                item("Meet at Bell House", Action::Meet, Tone::Normal),
+                item("Meet at Bell House", Action::Meet, Tone::Normal)
+                    .detail("Alderhorn   /   Bluebird powder"),
                 item("Disconnect", Action::Disconnect, Tone::Danger),
             ]
         } else {
             [
-                item("Host a run", Action::Host, Tone::Normal),
-                item("Join a friend", Action::Address, Tone::Normal),
+                item("Host a run", Action::Host, Tone::Normal)
+                    .detail("Show your local address to share with a friend"),
+                item("Join a friend", Action::Address, Tone::Normal)
+                    .detail("Enter the address from their screen"),
             ]
         }
     }
@@ -182,7 +198,15 @@ impl GameSession {
             }
             Action::Join if entering => {
                 if self.lobby.address.parse::<std::net::Ipv4Addr>().is_err() {
-                    self.lobby.error = Some("Enter all four numbers, separated by dots.".into());
+                    let mut parts = self.lobby.address.split('.');
+                    let help = if parts.clone().count() != 4 || parts.clone().any(str::is_empty) {
+                        "Enter four numbers separated by dots."
+                    } else if parts.any(|p| p.len() > 1 && p.starts_with('0')) {
+                        "Remove the leading zeros."
+                    } else {
+                        "Each number must be between 0 and 255."
+                    };
+                    self.lobby.error = Some(help.into());
                     return;
                 }
                 self.lobby.pending = Some(Way::Join(self.lobby.address.clone()));

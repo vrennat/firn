@@ -54,6 +54,8 @@ In **Skier**, start with a complete look. Q / E or the bumpers switch between Lo
 
 On the **Mountain map**, Up and Down preview a run. The same number highlights its trail and marks the row above its profile. Use Y or the top face button beside the track key to cycle overlays. When a lift is in reach, **Board lift** shows where it goes. A change at Bell House takes a second press. Your chosen run stays highlighted on both rides. Hiding button hints removes the boarding prompt on snow and keeps the map controls available.
 
+On desktop, **Ski together** lets one friend join on a trusted local network. Anyone on that network can take the open spot. Type the host’s address, paste a complete one or use the keypad. Pasting replaces partial typing. You still have to choose Join.
+
 Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
 
 In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.

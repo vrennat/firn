@@ -1129,6 +1129,7 @@ mod tests {
             assert_eq!(game.guide, Guide::Tricks);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
+            check_together(&mut game, &mut press);
             game.apply_command(UiCommand::OpenWardrobe);
             let original = game.settings.look;
             check_wardrobe(&mut game, &mut press);
@@ -1181,6 +1182,32 @@ mod tests {
             assert_eq!(game.last_snapshot.tick, tick);
             check_settings_path(&mut game, press, device);
         }
+    }
+
+    fn check_together(
+        game: &mut crate::game::GameSession,
+        press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
+    ) {
+        use crate::game::{Screen, UiCommand, lobby::JOIN};
+        game.apply_command(UiCommand::OpenTogether);
+        press(game, ArrowDown);
+        press(game, Enter);
+        assert!(game.lobby.entering && game.lobby.address.is_empty());
+        press(game, ArrowRight);
+        press(game, Enter);
+        assert_eq!(game.lobby.address, "2");
+        press(game, KeyX);
+        assert!(game.lobby.address.is_empty());
+        press(game, ArrowUp);
+        assert_eq!(game.lobby.focus, JOIN);
+        press(game, Enter);
+        assert!(game.lobby.error.is_some());
+        assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+        press(game, Escape);
+        assert_eq!(game.lobby.focus, 1);
+        assert!(!game.lobby.entering);
+        press(game, Escape);
+        assert_eq!(game.screen, Screen::Title);
     }
 
     fn check_wardrobe(

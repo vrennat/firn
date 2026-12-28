@@ -10,10 +10,10 @@ pub(super) fn draw(
     scale: f32,
 ) -> UiCommand {
     let room = ctx.content_rect();
-    let s = scale.min(room.height() / 638.).min(room.width() / 620.);
-    let (panel, bg) = paint_left_scrim(ctx, "together_scrim", 515. * s);
-    let origin = panel.min + vec2(50. - t.slide_offset(g.transition_t, 1.), 42.) * s;
-    let width = 353. * s;
+    let s = scale.min(room.height() / 605.).min(room.width() / 930.);
+    let (panel, bg) = paint_left_scrim(ctx, "together_scrim", 448. * s);
+    let origin = panel.min + vec2(42. - t.slide_offset(g.transition_t, 1.), 38.) * s;
+    let width = 365. * s;
     let text = |y, value: &str, size, ink| {
         let galley = bg.layout(value.to_owned(), FontId::proportional(size * s), ink, width);
         bg.galley(origin + vec2(0., y) * s, galley, ink);
@@ -25,8 +25,7 @@ pub(super) fn draw(
     } else {
         "Ski together"
     };
-    text(0., "Alderhorn   /   Local network", 16., t.accent());
-    text(32., title, 37., t.text_primary());
+    text(0., title, 31., t.text_primary());
     let mut command = UiCommand::None;
     let mut actions = vec![
         (PromptGlyph::Navigate, "Choose", UiCommand::None),
@@ -35,38 +34,56 @@ pub(super) fn draw(
     if entry {
         ctx.input(|i| {
             for e in &i.events {
-                if let egui::Event::Text(value) | egui::Event::Paste(value) = e
-                    && value.chars().any(|ch| ch.is_ascii_digit() || ch == '.')
-                {
-                    g.lobby.type_address(value);
-                    g.lobby.focus = JOIN;
+                match e {
+                    egui::Event::Paste(value) => g.lobby.paste_address(value),
+                    egui::Event::Text(value)
+                        if value.chars().any(|ch| ch.is_ascii_digit() || ch == '.') =>
+                    {
+                        g.lobby.type_address(value);
+                        g.lobby.focus = JOIN;
+                    }
+                    _ => {}
                 }
             }
         });
-        text(
-            94.,
-            "Enter the address on your friend’s screen.",
-            17.,
-            t.text_muted(),
-        );
-        let display = Rect::from_min_size(origin + vec2(0., 136.) * s, vec2(width, 56. * s));
-        bg.rect_filled(display, 4., t.well());
-        let (address, ink) = if g.lobby.address.is_empty() {
-            ("Host address", t.text_muted())
+        let help = if device == InputDevice::KeyboardMouse {
+            "Type or paste your friend’s address."
         } else {
-            (g.lobby.address.as_str(), t.text_primary())
+            "Enter the address on your friend’s screen."
         };
-        bg.text(
-            display.center(),
-            Align2::CENTER_CENTER,
-            address,
-            FontId::proportional(25. * s),
-            ink,
-        );
+        text(48., help, 17., t.text_muted());
+        let display = Rect::from_min_size(origin + vec2(0., 87.) * s, vec2(width, 52. * s));
+        bg.rect_filled(display, 4., t.well());
+        let (address, font, ink) = if g.lobby.address.is_empty() {
+            (
+                "Host address",
+                FontId::proportional(18. * s),
+                t.text_muted(),
+            )
+        } else {
+            (
+                g.lobby.address.as_str(),
+                FontId::monospace(23. * s),
+                t.text_primary(),
+            )
+        };
+        bg.text(display.center(), Align2::CENTER_CENTER, address, font, ink);
+        // Keep validation next to the entry, with room for wrapped network
+        // errors. The keys don't move when correcting an invalid address.
+        if let Some(error) = &g.lobby.error {
+            bg.rect_stroke(
+                display,
+                4.,
+                Stroke::new(1.4 * s, t.accent_alert()),
+                egui::StrokeKind::Inside,
+            );
+            text(146., error, 15., t.accent_alert());
+        }
         let mut focus = g.lobby.focus;
         egui::Area::new(egui::Id::unique("join_keys"))
             .fade_in(false)
-            .fixed_pos(origin + vec2(0., 202.) * s)
+            .fixed_pos(origin + vec2(0., 190.) * s)
+            .default_size(vec2(width, 254. * s))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = vec2(5., 5.) * s;
                 let moved = pointer_moved(ui);
@@ -88,7 +105,7 @@ pub(super) fn draw(
                                 i == focus,
                                 s,
                             );
-                            if moved && response.hovered() {
+                            if moved && response.hovered() || response.clicked() {
                                 focus = i;
                             }
                             if response.clicked() {
@@ -99,7 +116,7 @@ pub(super) fn draw(
                 }
                 ui.add_space(5. * s);
                 let join = action_button(ui, t, vec2(width, 47. * s), "Join", focus == JOIN, s);
-                if moved && join.hovered() {
+                if moved && join.hovered() || join.clicked() {
                     focus = JOIN;
                 }
                 if join.clicked() {
@@ -121,11 +138,11 @@ pub(super) fn draw(
         let status = g
             .company
             .as_ref()
-            .map_or("One friend on the same home network.", |c| c.line.as_str());
+            .map_or("One friend on the same local network.", |c| c.line.as_str());
         text(
-            101.,
+            49.,
             status,
-            18.,
+            if connected { 20. } else { 17. },
             if connected {
                 t.accent()
             } else {
@@ -136,39 +153,39 @@ pub(super) fn draw(
         let mut focus = g.lobby.focus;
         egui::Area::new(egui::Id::unique("together_choices"))
             .fade_in(false)
-            .fixed_pos(origin + vec2(-13., 188.) * s)
+            .fixed_pos(origin + vec2(-14., 112.) * s)
+            .default_size(vec2(width + 24. * s, 138. * s))
             .show(ctx, |ui| {
                 command = menu_list(
                     ui,
                     t,
                     &menu,
                     &mut focus,
-                    vec2(width + 26. * s, 124. * s),
-                    54. * s,
+                    vec2(width + 24. * s, 138. * s),
+                    62. * s,
                     s,
                 );
             });
         g.lobby.focus = focus;
         if connected {
-            text(339., "Bell House   /   Bluebird powder", 19., t.accent());
             text(
-                376.,
-                "Meet on the same snow at the bell, or go back and choose a run. You’ll stay connected until you disconnect or quit.",
-                17.,
+                281.,
+                "Back lets you choose another run. Your session stays open until you disconnect or quit.",
+                16.,
                 t.text_muted(),
             );
         } else {
-            text(337., "Use a trusted network", 19., t.accent());
+            text(281., "Use a trusted network", 16., t.accent());
             text(
-                374.,
-                "Hosting shows your local address. Anyone on this network can take the open spot. Share the address with your friend.",
-                17.,
+                308.,
+                "When you host, anyone on this network can take the open spot.",
+                16.,
                 t.text_muted(),
             );
         }
-    }
-    if let Some(error) = &g.lobby.error {
-        text(468., error, 16., t.accent_alert());
+        if let Some(error) = &g.lobby.error {
+            text(394., error, 16., t.accent_alert());
+        }
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
     let bar = action_bar(ctx, t, device, g.pad_style(), &actions, s);
@@ -198,4 +215,47 @@ fn the_address_pad_takes_clicks_and_text_on_a_small_screen() {
     click_label(&ctx, &mut game, size, "Back");
     assert!(!game.lobby.entering);
     assert_eq!(game.screen, Screen::Together);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn pasting_a_hosts_address_replaces_partial_typing_and_waits_for_join() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.reduced_motion = true;
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    let click = |g: &mut GameSession, text| click_label(&ctx, g, size, text);
+    click(&mut game, "Ski together");
+    click(&mut game, "Join a friend");
+    click(&mut game, "1");
+    click(&mut game, "9");
+    let paste = |g: &mut GameSession, text: &str| {
+        painted(&ctx, g, size, vec![egui::Event::Paste(text.into())]);
+    };
+    paste(&mut game, "192.0.2.14\n");
+    assert_eq!(game.lobby.address, "192.0.2.14");
+    assert_eq!(game.lobby.focus, JOIN);
+    assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+    click(&mut game, "Erase");
+    paste(&mut game, "not an address");
+    assert_eq!(game.lobby.address, "192.0.2.1");
+    assert!(game.lobby.error.is_some());
+    assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+    paste(&mut game, " 192.0.2.29 ");
+    assert!(game.lobby.error.is_none());
+    assert_eq!(game.lobby.address, "192.0.2.29");
+    assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+    click(&mut game, "Join");
+    let mut asked = false;
+    game.lobby.update(&mut None, |way| {
+        asked = true;
+        assert_eq!(*way, crate::net::Way::Join("192.0.2.29".into()));
+        Err("Host unavailable".into())
+    });
+    assert!(asked);
+    assert_eq!(game.lobby.address, "192.0.2.29");
+    assert_eq!(game.lobby.error.as_deref(), Some("Host unavailable"));
+    click(&mut game, "Back");
+    assert_eq!(game.lobby.focus, 1);
+    assert!(!game.lobby.entering);
 }
