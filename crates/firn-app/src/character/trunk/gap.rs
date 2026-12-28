@@ -195,13 +195,17 @@ impl Trunk {
             // Across a wider opening the ankles can already be through
             // while the knees are still folded across the skier's path.
             let knees = (at(Bone::ShankL) + at(Bone::ShankR)) * 0.5;
+            let room = smoothstep(0.55, 0.72, gap.half);
             let flex = if both {
-                smoothstep(0.14, 0.34, (knees - feet).dot(gap.across).abs())
-                    * smoothstep(0.55, 0.72, gap.half)
+                smoothstep(0.14, 0.34, (knees - feet).dot(gap.across).abs()) * room
             } else {
                 0.
             };
-            let upper = at(Head) - hip.lerp(feet.lerp(knees, flex), 0.55);
+            // As one boot swings back under the body, line up the
+            // helmet with the boots before the hips close the gap.
+            let one = s.skis[0].attached != s.skis[1].attached;
+            let reach = if one { 0.55 + 0.20 * (1. - room) } else { 0.55 };
+            let upper = at(Head) - hip.lerp(feet.lerp(knees, flex), reach);
             // Prefer the fall line, unless we are already well on the way
             // through head first uphill. Remember part of the last turn
             // so a small change in lean can't reverse it.
@@ -215,7 +219,6 @@ impl Trunk {
             let width = upper.dot(gap.across).abs();
             let side_on = smoothstep(0.12, 0.58, width);
             // A single free leg swings wider as it comes back under the hip.
-            let one = s.skis[0].attached != s.skis[1].attached;
             let narrow =
                 1. - smoothstep(0.57, if one { 0.93 } else { 0.81 + tall * 0.28 }, gap.half);
             // With both boots fastened the upper body can lie across
