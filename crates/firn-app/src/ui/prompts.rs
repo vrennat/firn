@@ -2,6 +2,7 @@
 //! between gamepad glyphs (Xbox or PlayStation) and keyboard keycaps based on
 //! the last-used device.
 
+use crate::settings::SkiControls;
 use crate::ui::theme::UiTheme;
 use crate::{controls::InputDevice, game::UiCommand};
 use egui::{Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
@@ -58,6 +59,9 @@ enum Badge {
 
 #[derive(Clone, Copy, Debug)]
 pub enum PromptGlyph {
+    /// A paired gesture with no single key equivalent.
+    Sticks(&'static str),
+    Pressure,
     Confirm,
     Back,
     ActionX,
@@ -97,9 +101,27 @@ pub enum PromptGlyph {
 }
 
 impl PromptGlyph {
+    /// Only remap live skiing. Replay, the map and the wardrobe own the
+    /// same buttons while open, and keyboard prompts never move.
+    pub fn skiing(self, layout: SkiControls, device: InputDevice) -> Self {
+        if layout == SkiControls::Classic || device != InputDevice::Gamepad {
+            return self;
+        }
+        match (layout, self) {
+            (_, Self::Turn) => Self::Sticks("LS + RS"),
+            (SkiControls::TwoFeet, Self::Camera) => Self::ReplayView,
+            (SkiControls::TwoFeet, Self::Go) => Self::Confirm,
+            (SkiControls::TwoFeet, Self::Slow) => Self::NextShot,
+            (SkiControls::TwoFeet, Self::Pop) => Self::Sticks("BOTH DOWN, UP"),
+            (SkiControls::TwoFeet, Self::Stand) => Self::Sticks("BOTH UP"),
+            _ => self,
+        }
+    }
+
     fn badge(self, device: InputDevice, style: PadStyle) -> Badge {
         if device == InputDevice::Gamepad
             && let Some(shared) = match self {
+                Self::Sticks(label) => Some(label),
                 Self::Navigate => Some("D-PAD"),
                 Self::MapRuns => Some("D-PAD UP / DOWN"),
                 Self::Gondola => Some("D-PAD RIGHT"),
@@ -137,7 +159,7 @@ impl PromptGlyph {
                 Self::PrevShot => Badge::Pill("LB"),
                 Self::NextShot => Badge::Pill("RB"),
                 Self::Camera => Badge::Pill("RB"),
-                Self::Zoom => Badge::Pill("LT / RT"),
+                Self::Zoom | Self::Pressure => Badge::Pill("LT / RT"),
                 Self::Go => Badge::Pill("RT"),
                 Self::Slow => Badge::Pill("LT"),
                 Self::Look => Badge::Pill("LB + RS"),
@@ -170,7 +192,7 @@ impl PromptGlyph {
                 Self::PrevShot => Badge::Pill("L1"),
                 Self::NextShot => Badge::Pill("R1"),
                 Self::Camera => Badge::Pill("R1"),
-                Self::Zoom => Badge::Pill("L2 / R2"),
+                Self::Zoom | Self::Pressure => Badge::Pill("L2 / R2"),
                 Self::Go => Badge::Pill("R2"),
                 Self::Slow => Badge::Pill("L2"),
                 Self::Look => Badge::Pill("L1 + RS"),
@@ -207,7 +229,7 @@ impl PromptGlyph {
                 Self::Flip => Badge::Pill("S / W"),
                 Self::Grab => Badge::Pill("ARROWS"),
                 Self::Pop => Badge::Pill("SPACE, LET GO"),
-                Self::Shift => Badge::Pill("PAD ONLY"),
+                Self::Shift | Self::Sticks(_) | Self::Pressure => Badge::Pill("PAD ONLY"),
                 Self::Stand => Badge::Pill("E"),
                 Self::Look => Badge::Pill("ARROWS / RIGHT-DRAG"),
             },

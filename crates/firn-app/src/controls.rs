@@ -1,6 +1,11 @@
 //! Gamepad and keyboard input polling, hot-plug handling, last-used device
 //! tracking, and discrete menu navigation actions (SPEC 8.3, 14).
 
+mod feet;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod feet_tests;
+
+use crate::settings::SkiControls;
 use firn_sim::input::{Buttons, InputFrame};
 use glam::DVec2;
 use std::collections::HashSet;
@@ -20,6 +25,7 @@ pub enum InputDevice {
 /// Player preferences applied to raw sticks and look input.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputOptions {
+    pub layout: SkiControls,
     pub invert_look_x: bool,
     pub invert_look_y: bool,
     pub look_sensitivity: f64,
@@ -39,6 +45,7 @@ pub struct InputOptions {
 impl Default for InputOptions {
     fn default() -> Self {
         Self {
+            layout: SkiControls::Classic,
             invert_look_x: false,
             invert_look_y: false,
             look_sensitivity: 1.0,
@@ -229,6 +236,7 @@ impl Rest {
 }
 
 pub struct Controls {
+    feet: feet::Footwork,
     keys: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>,
     prev_keys: HashSet<KeyCode>,
@@ -276,6 +284,7 @@ impl Controls {
         #[cfg(not(target_arch = "wasm32"))]
         let pad = gilrs::Gilrs::new().ok();
         Self {
+            feet: feet::Footwork::default(),
             keys: HashSet::new(),
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
@@ -371,6 +380,7 @@ impl Controls {
 
     /// Clears held keyboard state on window focus loss so no keys stick.
     pub fn clear_on_focus_loss(&mut self) {
+        self.feet = feet::Footwork::default();
         self.wait_for_release = true;
         self.swallowed.clear();
         self.keys.clear();
@@ -388,6 +398,7 @@ impl Controls {
     /// typed letters, Enter, Space, or Esc cannot leak into the resumed game.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn disarm_after_modal(&mut self) {
+        self.feet = feet::Footwork::default();
         self.swallowed.extend(self.keys.drain());
         self.pressed.clear();
         self.prev_keys.clear();
@@ -420,6 +431,7 @@ impl Controls {
         let id = selected.map(|(id, _)| *id);
         self.prev_pad = id.map(previous).unwrap_or_default();
         if self.active_pad != id {
+            self.feet = feet::Footwork::default();
             self.nav = NavRepeat::default();
             self.rest = Default::default();
         }
@@ -653,16 +665,43 @@ impl Controls {
         }
     }
 
-    fn axes_from(&self, pad: PadSnapshot, options: InputOptions) -> (InputFrame, DVec2) {
+    fn axes_from(
+        &mut self,
+        pad: PadSnapshot,
+        options: InputOptions,
+        dt: f64,
+    ) -> (InputFrame, DVec2) {
+        let dead = options.deadzone;
+        let stick = |x: f64| x.signum() * (x.abs() - dead).max(0.) / (1. - dead);
+        let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
+        let left = DVec2::new(stick(pad.lx), stick(pad.ly));
+        let right = DVec2::new(stick(pad.rx), stick(pad.ry));
+        let looking = !options.riding || pad.lb;
+        let [look, body] = if looking {
+            [right, DVec2::ZERO]
+        } else {
+            [DVec2::ZERO, right]
+        };
+        let layout = if options.riding {
+            options.layout
+        } else {
+            SkiControls::Classic
+        };
+        let axes = self.feet.map(
+            layout,
+            options.aloft,
+            left,
+            body,
+            [trigger(pad.lt), trigger(pad.rt)],
+            pad.rb,
+            looking,
+            dt,
+        );
         let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };
         let k = |key| {
             let held = self.held_or_tapped(key) && !self.air_keys.contains(&key);
             if held { 1. } else { 0. }
         };
-        let dead = options.deadzone;
-        let stick = |x: f64| x.signum() * (x.abs() - dead).max(0.) / (1. - dead);
-        // Some controllers report a small positive value at rest.
-        let trigger = |x: f64| ((x - 0.05) / 0.95).clamp(0.0, 1.0);
         let mut buttons = Buttons::default();
         if pad.south || k(Enter) > 0.5 {
             buttons = buttons.with(Buttons::POLE_PUSH);
@@ -677,16 +716,6 @@ impl Controls {
         if options.riding && (pad.dpad_down || k(KeyV) > 0.5) {
             buttons = buttons.with(Buttons::SWITCH);
         }
-        // On skis the right stick is the body, and looks around with LB held.
-        let (right, looking) = (
-            DVec2::new(stick(pad.rx), stick(pad.ry)),
-            !options.riding || pad.lb,
-        );
-        let [look, body] = if looking {
-            [right, DVec2::ZERO]
-        } else {
-            [DVec2::ZERO, right]
-        };
         let look_x = look.x + k(ArrowRight) - k(ArrowLeft) + self.mouse_look.x;
         let look_y = look.y + k(ArrowUp) - k(ArrowDown) + self.mouse_look.y;
         let look = DVec2::new(
@@ -701,22 +730,21 @@ impl Controls {
                 look_y
             },
         );
-        let steer = stick(pad.lx) + k(KeyD) - k(KeyA);
-        let (go, slow) = (
-            trigger(pad.rt),
-            trigger(pad.lt) + k(ShiftLeft) + k(ShiftRight),
-        );
+        let steer = axes.turn + k(KeyD) - k(KeyA);
+        let (go, slow) = (axes.go, axes.brake + k(ShiftLeft) + k(ShiftRight));
         let frame = if options.riding {
             let (go, slow) = (go + k(KeyW), slow + k(KeyS));
-            let ahead = stick(pad.ly) + air(KeyW) - air(KeyS);
+            let ahead = axes.stance + air(KeyW) - air(KeyS);
             let up = air(ArrowUp) - air(ArrowDown);
             let aside = air(ArrowRight) - air(ArrowLeft);
-            InputFrame::from_axes(steer, ahead, go, slow, buttons).with_body(
-                body.y + k(KeyE) - k(Space) + up + f64::from(self.flick > 0.),
-                body.x + aside,
-            )
+            InputFrame::from_axes(steer, ahead, go, slow, buttons)
+                .with_body(
+                    axes.body.y + k(KeyE) - k(Space) + up + f64::from(self.flick > 0.),
+                    axes.body.x + aside,
+                )
+                .with_feet(axes.pressure, axes.split, axes.lead)
         } else {
-            let ahead = stick(pad.ly) + k(KeyW) - k(KeyS);
+            let ahead = left.y + k(KeyW) - k(KeyS);
             InputFrame::from_axes(steer, ahead, go + k(Space), slow, buttons)
         };
         (
@@ -745,7 +773,7 @@ impl Controls {
         let pad = self.centred(pad, dt, options.riding);
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
-        let (frame, look) = self.axes_from(pad, options);
+        let feet = options.riding && options.layout == SkiControls::TwoFeet;
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
 
@@ -781,7 +809,12 @@ impl Controls {
             pause: key_edge(Escape) || pad_edge(pad.start, self.prev_pad.start),
             tab_prev: key_edge(KeyQ) || pad_edge(pad.lb, self.prev_pad.lb),
             tab_next: key_edge(KeyE) || pad_edge(pad.rb, self.prev_pad.rb),
-            camera_cycle: key_edge(KeyC) || pad_edge(pad.rb, self.prev_pad.rb),
+            camera_cycle: key_edge(KeyC)
+                || if feet {
+                    pad_edge(pad.dpad_up, self.prev_pad.dpad_up)
+                } else {
+                    pad_edge(pad.rb, self.prev_pad.rb)
+                },
             replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
@@ -805,6 +838,17 @@ impl Controls {
             ab_swap: key_edge(F2),
         };
 
+        // The opening click uses the map's own axes so held triggers and
+        // sticks are disarmed until release even in the two-foot layout.
+        let options = if actions.mountain_map {
+            InputOptions {
+                layout: SkiControls::Classic,
+                ..options
+            }
+        } else {
+            options
+        };
+        let (frame, look) = self.axes_from(pad, options, dt);
         self.pressed.clear();
         self.prev_keys.clone_from(&self.keys);
         self.mouse_look = DVec2::ZERO;
@@ -828,8 +872,9 @@ impl Controls {
 mod tests {
     use super::*;
 
-    fn test_controls(keys: HashSet<KeyCode>) -> Controls {
+    pub(super) fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
+            feet: feet::Footwork::default(),
             keys,
             prev_keys: HashSet::new(),
             pressed: HashSet::new(),
@@ -1105,7 +1150,9 @@ mod tests {
             };
             controls.note_air_keys(riding, 0.1);
             controls.note_crouch(riding, 0.1);
-            controls.axes_from(PadSnapshot::default(), riding).0
+            controls
+                .axes_from(PadSnapshot::default(), riding, 1. / 60.)
+                .0
         };
         let mut frame = |keys: &[KeyCode], aloft| fly(keys, aloft, false);
         let sticks = |f: InputFrame| (f.go(), f.slow(), f.stance());
@@ -1179,7 +1226,7 @@ mod tests {
                 };
                 let pad = c.select_pad(&[(0, pad)]);
                 let pad = c.centred(pad, 1.0 / 60.0, riding);
-                out = c.axes_from(pad, InputOptions::default()).0;
+                out = c.axes_from(pad, InputOptions::default(), 1. / 60.).0;
             }
             out
         };

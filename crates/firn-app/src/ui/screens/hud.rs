@@ -509,6 +509,9 @@ pub(super) fn draw_skiing(
             (PromptGlyph::Camera, "Camera"),
             (PromptGlyph::Pause, "Pause"),
         ]);
+        for (glyph, _) in &mut items {
+            *glyph = glyph.skiing(session.settings.ski_controls, device);
+        }
         crate::ui::prompts::paint_prompt_bar_with_opacity(
             ctx,
             theme,

@@ -442,6 +442,7 @@ impl Game {
                 invert_look_y: self.session.settings.invert_look_y,
                 look_sensitivity: f64::from(self.session.settings.look_sensitivity),
                 deadzone: f64::from(self.session.settings.stick_deadzone),
+                layout: self.session.settings.ski_controls,
                 riding: self.session.wants_active_haptics(),
                 aloft: self.session.aloft(),
                 soaring: self.session.soaring(),

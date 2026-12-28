@@ -125,6 +125,14 @@ pub struct Controller {
     /// The same on the snow, where the body's weight has moved by now.
     #[serde(default)]
     shift: f64,
+    /// Extra share of support on the right foot, and opposed ankle roll in radians.
+    #[serde(default)]
+    foot_pressure: f64,
+    #[serde(default)]
+    ankle_roll: f64,
+    /// Extra distance the left foot leads the right, metres.
+    #[serde(default)]
+    ski_lead: f64,
     #[serde(default)]
     pub(crate) pop: Pop,
     /// 0 while the poles push, back to 1 soon after.
@@ -566,6 +574,17 @@ impl Controller {
         // skid and the stick belong to the direction of travel.
         let direction = s.tricks.direction();
         let stick = ride.stick.unwrap_or_else(|| input.steer() * direction);
+        // Pressure transfers through the hips more slowly than the ankles
+        // roll. Do both at the solver clock so replays need only the inputs.
+        let footing = if ride.stick.is_none() && !s.grind.touching() && !s.tricks.pivoting() {
+            ground * (1.0 - s.skate.share)
+        } else {
+            0.0
+        };
+        self.foot_pressure += (0.18 * input.pressure() - self.foot_pressure) * (dt / 0.075).min(1.);
+        self.ankle_roll +=
+            (0.18 * input.split() * direction - self.ankle_roll) * (dt / 0.050).min(1.);
+        self.ski_lead += (0.10 * input.lead() - self.ski_lead) * (dt / 0.090).min(1.);
         // Letting go of one side to go to the other takes no thought.
         // Small corrections stay gentle.
         let keen = |stick: f64| smoothstep(t.keen[0], t.keen[1], fabs(stick));
@@ -1515,7 +1534,7 @@ impl Controller {
             let foot = &s.feet[i];
             // The boot follows the leg to within the knee's sideways play.
             let line = atan2(legs[i].dot(right), legs[i].dot(n));
-            let inside = inside + s.skate.steps[i].roll;
+            let inside = inside + s.skate.steps[i].roll + self.ankle_roll * footing;
             let to = clamp(
                 self.edge + if i == 0 { inside } else { -inside },
                 line - t.knee_angulation,
@@ -1585,8 +1604,9 @@ impl Controller {
         let gap = gap - h * (other.at.y - step.at.y);
         let apart = ks * (width - gap.dot(left)) - cs * (gap_rate.dot(left));
         // The inside ski leads a little.
-        let lead = ks * (-0.12 * sin(lean) - gap.dot(h))
-            - cs * (gap_rate.dot(h) + f.yaw_rate * gap.dot(right));
+        let wanted = -0.12 * sin(lean) + self.ski_lead * footing;
+        let lead =
+            ks * (wanted - gap.dot(h)) - cs * (gap_rate.dot(h) + f.yaw_rate * gap.dot(right));
         let most = lerp(200.0, t.wedge[3], fmax(wedge, s.skate.share));
         let brace = left * clamp(apart, -most, most) + h * clamp(lead, -200.0, 200.0);
         // On the body: opposite to the push on each foot.
@@ -1603,6 +1623,9 @@ impl Controller {
         if fabs(spread) > 1.0 {
             right_share = (turn_body.dot(h) - fixed.dot(h) - moment(arm[0], force).dot(h)) / spread;
         }
+        // Redistribute the same total push before applying the usual
+        // contact, deep-snow and leg limits. A free ski cannot carry weight.
+        right_share += self.foot_pressure * footing;
         let least = 0.22 * deep;
         let lo = fmax(least, 1.0 - f.contact[0]);
         let hi = fmin(1.0 - least, f.contact[1]);

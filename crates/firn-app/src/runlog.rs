@@ -344,6 +344,9 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
             input.body,
             input.side
         );
+        if input.pressure != 0 || input.split != 0 || input.lead != 0 {
+            let _ = write!(out, "/{}/{}/{}", input.pressure, input.split, input.lead);
+        }
     }
     let last = inputs[inputs.len() - 1].0;
     let _ = write!(
@@ -907,6 +910,11 @@ mod tests {
                 _ => (0., 0.),
             };
             let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, buttons).with_body(body, side);
+            let input = if (255..300).contains(&i) {
+                input.with_feet(-0.54, 0.61, -0.35)
+            } else {
+                input
+            };
             game.step_frame(dt, input, DVec2::ZERO, MenuActions::default());
             let com = game.last_snapshot.com;
             log.frame(&game, |_| com);

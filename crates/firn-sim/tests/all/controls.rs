@@ -30,6 +30,41 @@ fn glide(hill: &Plane, ski: SkiPreset) -> Sim {
 }
 
 #[test]
+fn pressure_roll_and_lead_move_the_loaded_skis() {
+    // Measure the two simulated boards. Inspecting the requested load
+    // would miss a controller that cancels the transfer to stay upright.
+    let hill = Plane::preset(18., SnowPreset::FirmGroomed);
+    let start = glide(&hill, SkiPreset::Carver);
+    let sample = |feet: [f64; 3]| {
+        let mut sim = start.clone();
+        let mut load = [0.; 2];
+        let mut roll = 0.;
+        let mut lead = 0.;
+        for tick in 0..900 {
+            let v = feet.map(|a| a * (tick as f64 / 200.).min(1.));
+            sim.step(&hill, &InputFrame::default().with_feet(v[0], v[1], v[2]));
+            let [l, r] = &sim.snapshot().skis;
+            if tick >= 400 {
+                load[0] += l.load;
+                load[1] += r.load;
+                roll += l.edge_angle - r.edge_angle;
+                lead += (l.pose.p - r.pose.p).dot(l.pose.forward());
+            }
+        }
+        assert_eq!(sim.snapshot().mode, SkierMode::Skiing);
+        [load[1] / (load[0] + load[1]), roll / 500., lead / 500.]
+    };
+    for axis in 0..3 {
+        let mut one = [0.; 3];
+        one[axis] = 0.7;
+        let hi = sample(one);
+        let lo = sample(one.map(|d| -d));
+        eprintln!("foot axis {axis} {lo:?} to {hi:?}");
+        assert!(hi[axis] - lo[axis] > [0.04, 0.04, 0.035][axis]);
+    }
+}
+
+#[test]
 fn the_shovels_cannot_pass_through_each_other_on_compression() {
     let hill = TestHill::default();
     for (ski, splaying) in SkiPreset::ALL

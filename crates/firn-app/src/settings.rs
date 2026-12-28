@@ -198,6 +198,16 @@ impl GraphicsTier {
     }
 }
 
+/// Gamepad layout while skiing. Menus, the map, replay and the keyboard keep
+/// their bindings in all three layouts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkiControls {
+    #[default]
+    Classic,
+    TwinEdges,
+    TwoFeet,
+}
+
 /// In-run HUD display mode (SPEC 14).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HudMode {
@@ -520,6 +530,7 @@ pub struct UserSettings {
     pub look_sensitivity: f32,
     /// Stick travel ignored around the centre, as a fraction of full travel.
     pub stick_deadzone: f32,
+    pub ski_controls: SkiControls,
     pub units: Units,
     pub button_hints: bool,
     /// Flips and whole spins landed so far, up to [`TRICKS_LEARNT`]. Until then the game
@@ -587,6 +598,7 @@ impl Default for UserSettings {
             invert_look_y: false,
             look_sensitivity: 1.0,
             stick_deadzone: 0.10,
+            ski_controls: SkiControls::Classic,
             units: Units::Metric,
             button_hints: true,
             flips_landed: 0,

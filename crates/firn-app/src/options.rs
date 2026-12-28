@@ -3,7 +3,8 @@
 //! pad navigation edits through it, so the two cannot disagree.
 
 use crate::settings::{
-    CameraPreset, FrameRate, GraphicsTier, HudMode, Resolution, UiSize, Units, UserSettings,
+    CameraPreset, FrameRate, GraphicsTier, HudMode, Resolution, SkiControls, UiSize, Units,
+    UserSettings,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -46,6 +47,7 @@ impl OptionsTab {
         match self {
             Self::Gameplay => &[Units, Hud, ButtonHints],
             Self::Controls => &[
+                SkiLayout,
                 LookSensitivity,
                 InvertLookY,
                 InvertLookX,
@@ -81,6 +83,7 @@ pub enum OptionId {
     Units,
     Hud,
     ButtonHints,
+    SkiLayout,
     LookSensitivity,
     InvertLookY,
     InvertLookX,
@@ -171,6 +174,11 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
+const LAYOUTS: [SkiControls; 3] = [
+    SkiControls::Classic,
+    SkiControls::TwinEdges,
+    SkiControls::TwoFeet,
+];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 3] = [GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High];
 /// Unlimited comes last: with VSync there is no such choice.
@@ -211,6 +219,7 @@ impl OptionId {
             Self::Units => "Units",
             Self::Hud => "In-Run HUD",
             Self::ButtonHints => "Button Hints",
+            Self::SkiLayout => "Ski Controls",
             Self::LookSensitivity => "Look Sensitivity",
             Self::InvertLookY => "Invert Look Y",
             Self::InvertLookX => "Invert Look X",
@@ -243,6 +252,9 @@ impl OptionId {
             Self::Units => "Used for speed, height and distance everywhere in the game.",
             Self::Hud => "Speed, wind and a warning when you ski uphill.",
             Self::ButtonHints => "Hints fade at speed and return for stops and tricks.",
+            Self::SkiLayout => {
+                "Twin Edges splits turns across both sticks. Two Feet adds trigger pressure."
+            }
             Self::LookSensitivity => "How far the camera swings for the same stick or mouse move.",
             Self::InvertLookY => "Push up to look down.",
             Self::InvertLookX => "Push right to look left.",
@@ -327,6 +339,10 @@ impl OptionId {
         }
         match self {
             Self::Units => Control::Choice(&["Metric", "Imperial"], index_of(&UNITS, s.units)),
+            Self::SkiLayout => Control::Choice(
+                &["Classic", "Twin Edges", "Two Feet"],
+                index_of(&LAYOUTS, s.ski_controls),
+            ),
             Self::Hud => Control::Choice(OFF_ON, index_of(&HUDS, s.hud)),
             Self::Camera => Control::Choice(
                 const { &CameraPreset::LABELS },
@@ -372,6 +388,7 @@ impl OptionId {
                 }
                 match self {
                     Self::Units => pick(&UNITS, i, &mut s.units),
+                    Self::SkiLayout => pick(&LAYOUTS, i, &mut s.ski_controls),
                     Self::Hud => pick(&HUDS, i, &mut s.hud),
                     Self::Camera => pick(&CameraPreset::ALL, i, &mut s.camera),
                     Self::FrameRate => pick(&FRAME_RATES, i, &mut s.frame_rate),

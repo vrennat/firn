@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     game::Guide,
+    settings::SkiControls,
     ui::prompts::{PadStyle, paint_badge},
 };
 
@@ -34,7 +35,37 @@ pub(super) fn draw_controls(
     } else {
         "Hold to restart the run"
     };
+    let layout = session.settings.ski_controls;
     let (rows, tip): (&[(PromptGlyph, &str)], &str) = match session.guide {
+        Guide::Skiing if layout == SkiControls::TwoFeet => (
+            &[
+                (Turn, "Roll each ski with its stick"),
+                (Pressure, "Press harder on the ski you want to load"),
+                (
+                    Sticks("OPPOSITE UP / DOWN"),
+                    "Slide one ski ahead of the other",
+                ),
+                (Go, "Push off or tuck. You can also hold both triggers"),
+                (Slow, "Brake, or tip both sticks inward for a wedge"),
+                (Switch, "Ski backwards or face forward again"),
+                (SetPin, "Set a restart pin"),
+                (HoldRestart, restart),
+            ],
+            "Two Feet   •   Turn right with both sticks, then press the left trigger to load the outside ski.",
+        ),
+        Guide::Skiing if layout == SkiControls::TwinEdges => (
+            &[
+                (Turn, "One thumb to steer, both for a deeper turn"),
+                (Sticks("LS + RS"), "Tip one stick further to roll that ski"),
+                (Go, "Push off, then tuck for speed"),
+                (Slow, "Wedge to slow down"),
+                (Switch, "Ski backwards or face forward again"),
+                (Stand, "Stand tall"),
+                (SetPin, "Set a restart pin"),
+                (HoldRestart, restart),
+            ],
+            "Twin Edges   •   Keep the triggers for speed and braking. Flick the right stick up to pop.",
+        ),
         Guide::Skiing => (
             &[
                 (Turn, "Steer and carve"),
@@ -57,7 +88,11 @@ pub(super) fn draw_controls(
                 (Turn, "On a rail, tap to turn or hold to spin off"),
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
-            "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip.",
+            if layout == SkiControls::Classic {
+                "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip."
+            } else {
+                "Carry a turn off the lip. Centre the sticks, then use the left to rotate and the right to grab."
+            },
         ),
         Guide::Camera => (
             &[
@@ -131,6 +166,7 @@ pub(super) fn draw_controls(
             (cols[0], InputDevice::Gamepad),
             (cols[1], InputDevice::KeyboardMouse),
         ] {
+            let glyph = glyph.skiing(layout, d);
             paint_badge(&bg, theme, pos2(x, cy), glyph, d, style, scale);
         }
     }

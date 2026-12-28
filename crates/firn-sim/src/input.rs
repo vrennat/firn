@@ -23,6 +23,15 @@ pub struct InputFrame {
     /// Right stick sideways. Positive is right. Picks a move in the air.
     #[serde(default)]
     pub side: i16,
+    /// Requested shift in support, positive towards the right boot.
+    #[serde(default)]
+    pub pressure: i16,
+    /// Opposed ankle roll. Positive adds rightward roll to the left ski.
+    #[serde(default)]
+    pub split: i16,
+    /// Difference in ski lead, positive puts the left ski forward.
+    #[serde(default)]
+    pub lead: i16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +81,28 @@ impl InputFrame {
         }
     }
 
+    /// Separate feet. The solver limits both requests at the point of contact.
+    pub fn with_feet(self, pressure: f64, split: f64, lead: f64) -> Self {
+        Self {
+            pressure: axis(pressure),
+            split: axis(split),
+            lead: axis(lead),
+            ..self
+        }
+    }
+
+    pub fn pressure(&self) -> f64 {
+        f64::from(self.pressure) / 32_767.0
+    }
+
+    pub fn lead(&self) -> f64 {
+        f64::from(self.lead) / 32_767.0
+    }
+
+    pub fn split(&self) -> f64 {
+        f64::from(self.split) / 32_767.0
+    }
+
     /// Input logged before 2026-12-24, when the right trigger stretched the legs and
     /// the left one with the stick forward was the tuck.
     pub fn from_old(steer: i16, stance: i16, right: u16, left: u16, buttons: Buttons) -> Self {
@@ -92,8 +123,8 @@ impl InputFrame {
         }
     }
 
-    /// The numbers of a log: stick, forward, go, slow, buttons, body and side. Logs
-    /// from before the last two mean something else by the triggers.
+    /// Five entries predate the body stick. Seven include it. Ten add foot
+    /// pressure, ankle roll and ski lead in that order.
     pub fn from_log(numbers: &[i64]) -> Option<Self> {
         let axis = |v: i64| i16::try_from(v).ok();
         let bits = |v: i64| u16::try_from(v).ok();
@@ -101,19 +132,24 @@ impl InputFrame {
         let (steer, stance) = (axis(steer)?, axis(stance)?);
         let (right, left) = (bits(right)?, bits(left)?);
         let buttons = Buttons(bits(buttons)?);
-        match *rest {
-            [] => Some(Self::from_old(steer, stance, right, left, buttons)),
-            [body, side] => Some(Self {
-                steer,
-                stance,
-                go: right,
-                slow: left,
-                buttons,
-                body: axis(body)?,
-                side: axis(side)?,
-            }),
-            _ => None,
-        }
+        let (body, side, pressure, split, lead) = match *rest {
+            [] => return Some(Self::from_old(steer, stance, right, left, buttons)),
+            [body, side] => (body, side, 0, 0, 0),
+            [body, side, pressure, split, lead] => (body, side, pressure, split, lead),
+            _ => return None,
+        };
+        Some(Self {
+            steer,
+            stance,
+            go: right,
+            slow: left,
+            buttons,
+            body: axis(body)?,
+            side: axis(side)?,
+            pressure: axis(pressure)?,
+            split: axis(split)?,
+            lead: axis(lead)?,
+        })
     }
 
     pub fn steer(&self) -> f64 {
@@ -143,8 +179,11 @@ impl InputFrame {
     /// The same input reflected left to right.
     pub fn mirrored(&self) -> Self {
         Self {
-            steer: -self.steer,
-            side: -self.side,
+            steer: self.steer.saturating_neg(),
+            side: self.side.saturating_neg(),
+            pressure: self.pressure.saturating_neg(),
+            lead: self.lead.saturating_neg(),
+            // Mirroring swaps feet AND roll direction. Split keeps its sign.
             ..*self
         }
     }
@@ -153,6 +192,22 @@ impl InputFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_and_mirrors_keep_both_feet() {
+        let old = [123, 12, 111, 211, 1, -42, 19];
+        let read = |feet: &[i64]| InputFrame::from_log(&[&old[..], feet].concat());
+        assert_eq!(read(&[]).unwrap().pressure(), 0.);
+        let f = read(&[-32767, 32767, 16384]).unwrap();
+        assert_eq!(f, read(&[]).unwrap().with_feet(-2., 1.5, 0.5));
+        assert_eq!((f.mirrored().pressure(), f.mirrored().split()), (1., 1.));
+        assert_eq!(f.mirrored().mirrored(), f);
+        assert!(read(&[123]).is_none());
+        assert_eq!(f.mirrored().lead, -16384);
+        assert!(read(&[32768, 0, 0]).is_none());
+        assert!(read(&[0, 0]).is_none());
+        assert!(read(&[0, 0, 0, 0]).is_none());
+    }
 
     #[test]
     fn old_logs_keep_their_meaning() {
