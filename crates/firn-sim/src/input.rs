@@ -46,6 +46,9 @@ impl Buttons {
     pub const SWITCH: Self = Self(8);
     /// The independent spin control is engaged, distinct from steering over a lip.
     pub const AIR_SPIN: Self = Self(16);
+    /// The skier left the poles behind. Kept on tape so pushes and hard
+    /// stops do not depend on the wardrobe when the run is played back.
+    pub const NO_POLES: Self = Self(32);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0

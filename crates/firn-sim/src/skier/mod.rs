@@ -102,10 +102,10 @@ pub struct Skier {
     /// What the controller asked of the muscles this tick.
     pub drive: Drive,
     pub outside: Outside,
-    /// Push of the snow on the poles, N. The caller sets the skating push each
-    /// tick and the skier adds the drag of a pole it steers with.
+    /// Thrust from the legs and any poles, N. The caller sets the skating
+    /// push each tick and the skier adds any drag from a pole on a hard stop.
     pub poles: DVec3,
-    /// In a stroke of the poles, swinging them back or standing up for the next one.
+    /// In the push or recovery of a stride, with or without poles.
     pub poling: bool,
     /// What the legs do meanwhile. The caller sets this as well.
     pub skate: Skate,

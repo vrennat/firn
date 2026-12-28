@@ -130,8 +130,7 @@ pub struct FallTuning {
     pub push: PushTuning,
 }
 
-/// Pushing off with both poles, one stroke after the other while the button
-/// is held.
+/// Pushing off in alternating strides, with a double pole plant when equipped.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PushTuning {
@@ -151,6 +150,8 @@ pub struct PushTuning {
     pub again: f64,
     /// The same three with the legs pushing as well, where one can skate.
     pub skating: [f64; 3],
+    /// Additional thrust from a loaded leg early in the acceleration, N.
+    pub kick: f64,
     /// The most a skier has to give on the way up a hill, W.
     pub power: f64,
     pub skate: SkateTuning,
@@ -170,6 +171,7 @@ impl Default for PushTuning {
             last: 8.5,
             again: 7.0,
             skating: [12.5, 11.5, 10.0],
+            kick: 240.,
             power: 700.0,
             skate: SkateTuning::default(),
             turning: 7.0,
@@ -622,12 +624,17 @@ impl Sim {
         let speed = s.velocity().length();
         // Speed drops on the way up a wall, long before the airborne
         // timer notices takeoff. Go is still held for the run-in.
+        // A deliberate pivot or a switch landing sets the direction. A
+        // momentary slide back on an uphill start must not reverse Go.
+        let backwards = s.tricks.in_switch();
+        let direction = if backwards { -1. } else { 1. };
+        let poles = !backwards && !input.buttons.has(Buttons::NO_POLES);
         let occupied = s.tricks.pivoting()
             || s.ride.up.is_some()
             || s.ride.on() && s.control.sense.normal.y < 0.75
             || s.grind.touching()
-            || s.control.sense.speed < -1.25;
-        if self.air > 0.1 || occupied {
+            || s.control.sense.speed * direction < -1.25;
+        if self.air > 0.1 || occupied || input.slow() >= 0.5 {
             // Nothing to push against. The arms are for the flight.
             self.poling = None;
         }
@@ -638,7 +645,8 @@ impl Sim {
         // neither so steep that it does the work nor too steep to climb like that.
         let k = &t.skate;
         let past = |[from, to]: [f64; 2], x: f64| 1.0 - smoothstep(from, to, x);
-        let slope = c.sense.heading.y;
+        let line = c.sense.heading * direction;
+        let slope = line.y;
         let skates = past(k.deep, sink)
             * past(k.down, -slope)
             * past(k.up, slope)
@@ -654,7 +662,7 @@ impl Sim {
         let turning = fmax(edge / k.edge[1], fabs(c.turn) / 0.5) > 1.0 && speed > t.turning;
         let able = !occupied && !self.outrun && !turning && self.air < 0.05 && input.slow() < 0.5;
         // Out of a tuck one stands up before the poles go in.
-        let starts = wanted && able;
+        let starts = wanted && able && (!backwards || skates > 0.15);
         let upright = s.tuck < 0.05;
         let mut skate = s.skate;
         if self.poling.is_none() {
@@ -662,11 +670,20 @@ impl Sim {
             if starts && upright {
                 self.push_again = false;
                 self.poling = Some(0.0);
-                self.snapshot.events.push(SimEvent::PolePush);
+                if poles {
+                    self.snapshot.events.push(SimEvent::PolePush);
+                }
                 skate.begin();
             }
         }
-        skate.step(k, self.poling, skates, [t.stroke, t.every], speed, TICK);
+        skate.step(
+            k,
+            self.poling,
+            skates,
+            [t.stroke, t.every],
+            speed * direction,
+            TICK,
+        );
         self.skier.skate = skate;
         self.skier.poling = self.poling.is_some() || starts;
         self.skier.poles = match self.poling {
@@ -675,12 +692,25 @@ impl Sim {
                 let deep = clamp(sink / t.deep, 0.0, 1.0);
                 let force = t.force[0] + (t.force[1] - t.force[0]) * deep;
                 let shape = sin(PI * at / t.stroke);
-                let push = force * shape * sqrt(fade);
+                // The extra kick comes from pushing against a loaded edge.
+                // Lose it in a turn, in soft snow and as the skis run away
+                // from the feet. Keep the old speed and climbing limits.
+                let lever = skates * (1. - smoothstep(3., 9., speed));
+                let effort = if backwards {
+                    0.70 * skates
+                } else if poles {
+                    1.
+                } else {
+                    // With no poles a short shuffling step still gets a
+                    // skier out of soft snow on a flat runout.
+                    lerp(0.52, 0.86, skates)
+                };
+                let push = (force + t.kick * lever) * effort * shape * sqrt(fade);
                 // Averaged over a whole stroke that is this share of the most.
                 let even = 2.0 / PI * t.stroke / t.every;
                 let climbs = fmin(push, t.power / (fmax(speed, 1.0) * even) * shape);
                 let push = lerp(push, climbs, smoothstep(0.0, 0.07, slope));
-                self.skier.control.sense.heading * push
+                line * push
             }
             _ => DVec3::ZERO,
         };
@@ -997,6 +1027,7 @@ impl Sim {
             tuck: s.tuck,
             pole: c.pole,
             stroke: match self.poling {
+                _ if s.tricks.in_switch() || self.last_buttons.has(Buttons::NO_POLES) => 0.,
                 Some(at) if at < push.stroke => at / push.stroke,
                 Some(at) => 1.0 + (at - push.stroke) / fmax(push.every - push.stroke, TICK),
                 None => 0.0,

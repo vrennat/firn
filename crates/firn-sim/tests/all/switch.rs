@@ -268,3 +268,58 @@ fn the_body_stays_over_skis_that_turn_round_in_deep_snow() {
         }
     }
 }
+
+#[test]
+fn skating_after_a_pivot_drives_the_tails_and_keeps_the_brake_free() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for side in [-1., 1.] {
+        let mut sim = on(&hill, 6.);
+        for _ in 0..450 {
+            sim.step(&hill, &InputFrame::default());
+        }
+        press(&mut sim, &hill, side);
+        assert!(sim.skier.tricks.in_switch() && travel(&sim) < -0.9);
+        let start = sim.snapshot().velocity.length();
+        let line = sim.snapshot().velocity.normalize();
+        let mut coast = sim.clone();
+        let mut seen = [false; 2];
+        let mut poles = 0;
+        let mut along = [0.; 4];
+        let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
+        for i in 0..4000 {
+            sim.step(&hill, &go);
+            coast.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            if s.control.stroke > 0. || s.events.contains(&SimEvent::PolePush) {
+                poles += 1;
+            }
+            for (flag, step) in seen.iter_mut().zip(sim.skier.skate.steps) {
+                *flag |= step.at.x > 0.09 && step.toe < -0.01 && step.at.y < -0.02;
+            }
+            assert!(
+                sim.fall().is_none() && sim.skier.tricks.in_switch(),
+                "lost switch at {i}"
+            );
+            if i % 1000 == 999 {
+                along[i / 1000] = s.velocity.dot(line);
+            }
+        }
+        println!(
+            "switch {side} start {start:.2}, along {along:.2?}, coast {:.2}, feet {seen:?}",
+            coast.snapshot().velocity.length()
+        );
+        assert_eq!(poles, 0);
+        assert!(
+            seen == [true, true]
+                && along[3] > start + 1.
+                && along[3] > coast.snapshot().velocity.length() + 2.
+        );
+        assert!(travel(&sim) < -0.95);
+        let both = InputFrame::from_axes(0., 0., 1., 1., Buttons::default());
+        for _ in 0..1200 {
+            sim.step(&hill, &both);
+        }
+        assert!(sim.snapshot().velocity.length() < along[3] - 1.);
+        assert!(sim.fall().is_none());
+    }
+}

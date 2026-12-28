@@ -24,7 +24,7 @@ use super::pop::Pop;
 use super::steady::{Guide, Plan};
 use super::tricks::Air;
 use super::{ANKLE, Skier, SkierTuning};
-use crate::input::InputFrame;
+use crate::input::{Buttons, InputFrame};
 use crate::math::{
     G, acos, asin, atan, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp, look_rotation, sin,
     smoothstep, sqrt, tan,
@@ -1305,7 +1305,11 @@ impl Controller {
         let wish = t.pole[2] * (rate - f.yaw_rate) * drift * (1.0 - winding);
         let most = t.pole[0] * glides * smoothstep(0.2, 0.5, reach);
         let drag = clamp(wish / fmax(reach, 0.2), -most, most);
-        self.pole += (drag - self.pole) * ease(dt, 0.05);
+        if input.buttons.has(Buttons::NO_POLES) {
+            self.pole = 0.;
+        } else {
+            self.pole += (drag - self.pole) * ease(dt, 0.05);
+        }
         let feet = (s.ankle(0) + s.ankle(1)) * 0.5 - n * ANKLE.y;
         let tip = feet
             + right * f.offset.x

@@ -229,3 +229,49 @@ fn no_push_at_speed_or_against_the_brakes() {
     assert_eq!(strokes(12.0, 0.0), 0);
     assert_eq!(strokes(2.0, 1.0), 0);
 }
+
+#[test]
+fn the_legs_can_start_without_a_pole_plant() {
+    for snow in [SnowPreset::FirmGroomed, SnowPreset::ColdPowder] {
+        let hill = Plane::preset(0., snow);
+        let mut sim = stand(&hill, 0., SkiPreset::AllMountain);
+        let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::NO_POLES);
+        let mut speeds = [0.; 4];
+        let mut pushing = [false; 2];
+        for ms in 0..4000 {
+            sim.step(&hill, &go);
+            let s = sim.snapshot();
+            assert!(!s.events.contains(&SimEvent::PolePush));
+            assert_eq!(s.control.stroke, 0.);
+            assert_eq!(s.control.pole, 0.);
+            for (active, step) in pushing.iter_mut().zip(sim.skier.skate.steps) {
+                *active |= step.roll > 0.04 && step.at.x > 0.1 && step.at.y > 0.02;
+            }
+            if ms % 1000 == 999 {
+                speeds[ms / 1000] = s.velocity.z;
+            }
+            assert!(sim.fall().is_none());
+        }
+        println!("unassisted {snow:?} {speeds:.2?}");
+        if snow == SnowPreset::FirmGroomed {
+            assert!(pushing == [true, true] && speeds[0] > 2.7 && speeds[3] > 7.5);
+        } else {
+            assert!(speeds[3] > 1.5);
+        }
+    }
+}
+
+#[test]
+fn a_stride_reaches_the_inside_edge_early_and_yields_to_the_brake() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    let mut sim = stand(&hill, 0., SkiPreset::AllMountain);
+    let (v, n) = pushing(&mut sim, &hill, 3, |_| true);
+    assert!(v[0] > 3.25 && v[2] > 8.0 && n == 4, "{v:.2?}, strokes {n}");
+    let both = InputFrame::from_axes(0., 0., 1., 1., Buttons::default());
+    for _ in 0..800 {
+        sim.step(&hill, &both);
+        assert_eq!(sim.snapshot().control.stroke, 0.);
+        assert!(!sim.snapshot().events.contains(&SimEvent::PolePush));
+    }
+    assert!(sim.snapshot().velocity.length() < v[2] - 0.5);
+}

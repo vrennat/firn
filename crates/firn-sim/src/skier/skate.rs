@@ -1,5 +1,5 @@
-//! Skating: with each stroke of the poles one leg pushes off to its side, the left and
-//! the right one in turn. The ski points outward and stands on its inside edge, the
+//! Skating: one leg pushes off to its side, the left and the right in turn.
+//! The leading end points out and the ski stands on its inside edge. The
 //! body goes over the other one, and at the end of the push the foot is lifted and
 //! brought back under the body.
 
@@ -87,8 +87,9 @@ impl Skate {
         self.goal = 1.0;
     }
 
-    /// `stroke` is the time since the poles went in and `fits` how well the snow and
-    /// what the skier does otherwise go with it. The poles push for `[push, every]`.
+    /// `stroke` is the time since the foot started to push. A negative
+    /// speed means skating tails first. The inside edge stays loaded,
+    /// but it is the tip that trails and the heel that opens out.
     pub fn step(
         &mut self,
         t: &SkateTuning,
@@ -112,6 +113,7 @@ impl Skate {
         let share = self.share;
         let old = *self;
         // Out while the ski runs along the way it points, then back through the air.
+        let direction = if speed.is_sign_negative() { -1. } else { 1. };
         let away = smoothstep(0.06, push, at);
         let home = smoothstep(push, every - 0.03, at);
         let lifted = clamp((at - push) / (every - push - 0.03), 0.0, 1.0);
@@ -120,7 +122,7 @@ impl Skate {
             Step {
                 at: DVec3::new(
                     lerp(lerp(0.04, t.out, away), 0.0, home),
-                    0.10 * away * (1.0 - home),
+                    direction * 0.10 * away * (1.0 - home),
                     t.lift * sin(PI * lifted),
                 ),
                 roll: t.roll * away * (1.0 - smoothstep(0.0, 0.4, lifted)),
@@ -143,9 +145,9 @@ impl Skate {
             step.speed = (step.at - was.at) / dt;
             // A ski that points where it goes does not scrape. The tail must not get
             // over the other one.
-            let along = atan2(fmax(step.speed.x, 0.0), fmax(speed, 0.5));
+            let along = atan2(fmax(step.speed.x, 0.0), fmax(crate::math::fabs(speed), 0.5));
             let most = fmin(t.toe, 0.10 + 1.1 * fmax(step.at.x, 0.0));
-            let toe = fmin(along, most);
+            let toe = direction * fmin(along, most);
             step.toe = was.toe + (toe - was.toe) * (1.0 - exp(-dt / 0.04));
             step.toe_rate = (step.toe - was.toe) / dt;
         }
