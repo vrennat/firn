@@ -229,6 +229,16 @@ impl Fit {
 }
 
 impl Trunk {
+    /// A skier standing on one ski can carry the other knee into the
+    /// next trunk. When lying on the snow the whole leg rolls instead.
+    fn high_step(&self, bound: [bool; 2], hip: DVec3) -> f64 {
+        if self.gap.is_some() && bound[0] != bound[1] {
+            smoothstep(0.38, 0.62, self.snow.height(hip))
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn correct(
         &mut self,
         s: &Snapshot,
@@ -240,6 +250,8 @@ impl Trunk {
     ) -> DVec3 {
         use Bone::{BootL, BootR, Head, Pelvis, ShankL, ShankR, Spine3, ThighL, ThighR};
         let trees = self.nearby();
+        let bound = [0, 1].map(|i| s.skis[i].attached);
+        let high_step = self.high_step(bound, s.pelvis.p);
         let state = &mut self.clearance;
         let feet = BOOTS.map(|b| {
             let mut foot = world[b.idx()];
@@ -257,7 +269,6 @@ impl Trunk {
             (Spine3, Head, 0.25),
         ]
         .map(|(a, b, r)| ([world[a.idx()].p + push, world[b.idx()].p + push], r));
-        let bound = [0, 1].map(|i| s.skis[i].attached);
         let now = std::array::from_fn(|i| {
             if i < 2 {
                 bound[i].then(|| span(feet[i], shape))
@@ -406,8 +417,15 @@ impl Trunk {
         let rolling = down && s.rise <= 0. && bound != [false, false];
         let mut recoil = DVec3::ZERO;
         if down {
-            let knees = (s.rise > 0. && self.gap.is_some() && bound == [true, true])
-                .then(|| [2, 3].map(|i| speed(i)[1] + state.pressure.vel));
+            // A free shank can turn back sooner than a loaded one.
+            // Look a little less far ahead to leave the far shoulder room.
+            let lead = if bound == [true; 2] {
+                1.
+            } else {
+                0.8 * high_step
+            };
+            let knees = (s.rise > 0. && self.gap.is_some() && lead > 0.)
+                .then(|| [2, 3].map(|i| (speed(i)[1] + state.pressure.vel) * lead));
             let dressed = contacts.body(push + state.pressure.pos, stop, size, knees);
             if rolling {
                 recoil = (dressed - stop).clamp_length_max(0.24);
@@ -460,11 +478,21 @@ impl Trunk {
         let mut lag = ((previous - push) * weight).clamp_length_max(0.065);
         // Changing which side has the least space can reverse the
         // target in a single frame. Carry the slide through that change.
-        let step = push + lag - previous;
-        let change = step - self.clearance.velocity * dt;
-        let excess = change - change.clamp_length_max(145. * dt * dt);
-        lag -= excess.clamp_length_max(0.070) * (1. - smoothstep(0.52, 0.76, s.rise));
         let bound = [0, 1].map(|i| s.skis[i].attached);
+        // With less support from the skis the hips can follow a wider
+        // arc. Bleed off the carried velocity as the legs clear the bark
+        // so the slide doesn't overshoot and snap back into the gap.
+        let carry = if self.gap.is_some() && bound == [false; 2] {
+            0.5
+        } else {
+            self.high_step(bound, s.pelvis.p)
+        };
+        let step = push + lag - previous;
+        let change = step - self.clearance.velocity * (dt * (-6. * carry * dt).exp());
+        let limit = (145. - 80. * carry) * dt * dt;
+        let excess = change - change.clamp_length_max(limit);
+        lag -=
+            excess.clamp_length_max(0.070 + 0.11 * carry) * (1. - smoothstep(0.52, 0.76, s.rise));
         let contacts = Contacts {
             world,
             trees,

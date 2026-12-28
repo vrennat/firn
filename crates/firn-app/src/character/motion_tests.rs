@@ -599,7 +599,7 @@ fn clearing_one_fir_leaves_room_for_the_next() {
             -1.2116,
         ),
     ] {
-        for hz in [30, 60, 120] {
+        for hz in [30, 60, 120, 240] {
             let (ride, trees) = trees_on_slope(
                 lane,
                 ski,
