@@ -439,6 +439,11 @@ impl Game {
         }
 
         let dt = self.clock.step(dt);
+        #[cfg(not(target_arch = "wasm32"))]
+        let preparing_drop = matches!(
+            self.session.screen,
+            Screen::Overview | Screen::Loading { .. }
+        );
 
         // The other systems tell when it changes, see `window_event`.
         #[cfg(target_os = "macos")]
@@ -812,6 +817,11 @@ impl Game {
         self.session.render_cfg = self.renderer.cfg;
         if !note_frozen {
             self.session.apply_command(ui_cmd);
+        }
+        // Controller and pointer commands can each start a run this frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        if preparing_drop && self.session.screen == Screen::Skiing {
+            self.pace.begin_run();
         }
         if was_framing && self.session.photo.is_none() {
             self.input.disarm_after_photo(sim_input, look);

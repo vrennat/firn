@@ -201,6 +201,15 @@ impl Pace {
         goal.period() + f64::from(self.behind) * goal.refresh
     }
 
+    /// The overview and loading screen have very different costs from a run.
+    /// Retry the requested rate at drop-in, keeping the learned picture size
+    /// and the display's timing (including a Mac waiting to rejoin VSync).
+    pub fn begin_run(&mut self) {
+        self.step(0);
+        self.patience = TRY_AGAIN[0];
+        self.held = 0;
+    }
+
     /// Takes the frame before the one that begins `now`, and what `budget` knows of it.
     pub fn observe(&mut self, now: f64, frame: Frame, goal: Goal, budget: &Budget) {
         if self.goal != Some(goal) {
@@ -1191,6 +1200,25 @@ mod tests {
             assert_eq!(first(hz, tv, true), 1., "{hz} Hz");
         }
         assert!(first(75., tv, true) < 0.9);
+    }
+
+    // The mountain overview draws the whole place and can take multiple
+    // refreshes on the CPU even when a downhill frame fits in one.
+    #[test]
+    fn a_drop_does_not_inherit_the_frame_rate_of_the_overview() {
+        let mut pc = Machine::new(240., true, FrameRate::Display);
+        pc.cpu = 0.009;
+        let overview = pc.play(4.65, 1.4);
+        assert!(pc.pace.room(pc.goal) > pc.goal.refresh, "{overview:?}");
+        pc.cpu = 0.0015;
+        pc.pace.begin_run();
+        let first = pc.play(0.5, 1.9);
+        eprintln!("overview {overview:?}, first half second of skiing {first:?}");
+        assert!(first.rate > 225., "{first:?}");
+        // A genuinely busy descent can still settle to a lower rate.
+        pc.cpu = 0.007;
+        let _ = pc.play(3., 1.9);
+        assert!(pc.pace.room(pc.goal) > pc.goal.refresh);
     }
 
     /// The usual 12.4 ms of the player's logs on a 120 Hz screen. The first pacing stood at
