@@ -73,12 +73,12 @@ const EASE: f64 = 0.8;
 
 /// The axis of a part, a little shorter than the part. From left to right for
 /// a mirrored fall, so that it comes out the same.
-fn axis(b: &Body, i: usize, mirrored: bool) -> [DVec3; 2] {
+fn axis(b: &Body, i: usize, mirrored: bool, ski: &rigid::Ski) -> [DVec3; 2] {
     if i >= SKI {
         let at = |z| b.pose.point(DVec3::new(0., 0.03, z));
-        return [at(-0.84), at(0.80)];
+        return ski.inside.map(at);
     }
-    let (a, z) = snow::segment(i);
+    let (a, z) = snow::segment(i, ski);
     let (a, z) = if mirrored && a.x != 0. {
         (z, a)
     } else {
@@ -108,14 +108,18 @@ impl Ragdoll {
                 continue;
             }
             let (one, two) = (&self.bodies[a], &self.bodies[b]);
-            let size = |i: usize| if i >= SKI { 0.88 } else { 0.30 };
+            let reach = self.ski.ends[1].max(-self.ski.ends[0]);
+            let size = |i: usize| if i >= SKI { reach } else { 0.30 };
             let r = self.tune.width(a) + self.tune.width(b);
             let gap = one.pose.p.distance_squared(two.pose.p);
             let reach = size(a) + size(b) + 0.1;
             if gap > reach * reach {
                 continue;
             }
-            let (x, y) = (axis(one, a, mirrored), axis(two, b, mirrored));
+            let (x, y) = (
+                axis(one, a, mirrored, &self.ski),
+                axis(two, b, mirrored, &self.ski),
+            );
             let (s, t) = closest(x, y);
             let d = y[0].lerp(y[1], t) - x[0].lerp(x[1], s);
             let gap = d.length();
@@ -137,7 +141,10 @@ impl Ragdoll {
     pub(super) fn part(&mut self, near: &Near) {
         let mirrored = self.order[4] != 4;
         let [one, two] = self.bodies.get_disjoint_mut([near.a, near.b]).unwrap();
-        let (x, y) = (axis(one, near.a, mirrored), axis(two, near.b, mirrored));
+        let (x, y) = (
+            axis(one, near.a, mirrored, &self.ski),
+            axis(two, near.b, mirrored, &self.ski),
+        );
         let (s, t) = closest(x, y);
         let (p, q) = (x[0].lerp(x[1], s), y[0].lerp(y[1], t));
         let d = q - p;

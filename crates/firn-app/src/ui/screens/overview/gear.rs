@@ -53,6 +53,7 @@ fn tile(
 // Use the actual planform, including the progressive sidecut and tapered tips.
 fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
     let px = (rect.height() / 1.95).min(rect.width() / 0.40);
+    let twin = shape.rise_tip == shape.rise_tail;
     for side in [-1., 1.] {
         let x = rect.center().x + side * px * 0.112;
         let start = rect.center().y + px * shape.length as f32 * 0.5;
@@ -66,7 +67,7 @@ fn ski(p: &egui::Painter, rect: Rect, shape: &SkiShape, ink: Color32) {
         let mut mesh = Mesh::default();
         let fringe = vec2(0.78, 0.);
         for i in 0..36 {
-            let dye = if (28..31).contains(&i) {
+            let dye = if (28..31).contains(&i) || (twin && (5..8).contains(&i)) {
                 Color32::from_rgb(38, 82, 107)
             } else {
                 ink
@@ -191,6 +192,9 @@ fn feel(ski: SkiPreset) -> (&'static str, &'static str) {
         SkiPreset::Compact => ("Short and easy to turn in tight spaces", "Tip rocker"),
         SkiPreset::Powder => ("Wide turns in deep snow", "Dual rocker"),
         SkiPreset::Float => ("Long, stiff skis for open snowfields", "Tip rocker"),
+        SkiPreset::UltraCompact => ("Quick turns on gentle slopes", "Short twin"),
+        SkiPreset::TwinTip => ("Raised tails float in switch", "Twin tip"),
+        SkiPreset::FlatTail => ("Low tails cut deeper in switch", "Flat tail"),
     }
 }
 
@@ -287,7 +291,7 @@ pub(super) fn draw(
             cmd = UiCommand::SelectSki(preset);
         }
         let inset = rect.shrink2(vec2(5., 7.) * s);
-        let drawing = Rect::from_min_max(inset.min, inset.max - vec2(0., 22. * s));
+        let drawing = Rect::from_min_max(inset.min, inset.max - vec2(0., 29. * s));
         ski(
             p,
             drawing,
@@ -298,7 +302,30 @@ pub(super) fn draw(
                 theme.text_muted()
             },
         );
-        label(rect, preset.name(), rect.bottom() - 15. * s);
+        // Keep all the pairs in the same horizontal row. Let compound
+        // names wrap at a space or hyphen before shrinking the type.
+        let name = preset.name();
+        let max_width = rect.width() - 6. * s;
+        let size = 13. * s;
+        let widest = name
+            .split_inclusive(['-', ' '])
+            .map(|word| {
+                p.layout_no_wrap(
+                    word.trim().into(),
+                    FontId::proportional(size),
+                    theme.text_primary(),
+                )
+                .size()
+                .x
+            })
+            .fold(0., f32::max);
+        let font = FontId::proportional(size * (max_width / (widest + 1.)).min(1.));
+        let mut job =
+            egui::text::LayoutJob::simple(name.into(), font, theme.text_primary(), max_width);
+        job.halign = egui::Align::Center;
+        let name = p.layout_job(job);
+        let y = rect.bottom() - 18. * s - 0.5 * name.size().y;
+        p.galley(pos2(rect.center().x, y), name, theme.text_primary());
     }
 
     let shape = SkiShape::preset(session.settings.ski);
@@ -311,11 +338,11 @@ pub(super) fn draw(
         FontId::proportional(16. * s),
         theme.text_primary(),
     );
+    let radius = (shape.radius * 10.).round() / 10.;
     let specs = format!(
-        "{:.0} cm   /   {:.0} mm waist   /   {:.0} m radius   /   {profile}",
+        "{:.0} cm   /   {:.0} mm waist   /   {radius} m radius   /   {profile}",
         shape.length * 100.,
-        shape.waist * 1000.,
-        shape.radius
+        shape.waist * 1000.
     );
     p.text(
         detail + vec2(0., 41. * s),

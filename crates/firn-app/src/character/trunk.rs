@@ -258,7 +258,10 @@ impl Trunk {
         } else {
             hip
         };
-        let reach = shape.tip() + 0.36;
+        // On a skiboard the body can reach past both ends. Keep a
+        // shoulder's worth of room even if the tips already pass.
+        let span = shape.tip().max(0.66);
+        let reach = span + 0.36;
         let back = 0.77 + 0.09 * smoothstep(0., 0.14, s.rise);
         let mut recoil = DVec3::ZERO;
         let mut heels = [DVec3::ZERO; 2];
@@ -304,7 +307,7 @@ impl Trunk {
                 // With the knee already folded, the rest of a long shovel
                 // has to come clear with the hips. Distances are in metres.
                 let folded = 1. - smoothstep(0.39, 0.60, boot.p.distance(hip));
-                let extra = folded * (shape.tip() - 0.64);
+                let extra = folded * (span - 0.64);
                 room = room.max((depth + 0.27).min(back + extra));
                 let forward = (hip - boot.p).dot(out);
                 let tuck = (depth - 0.45).min(forward + 0.04).min(0.33);
@@ -336,7 +339,13 @@ impl Trunk {
         hill: &dyn Terrain,
     ) -> DVec3 {
         let other = (at + recoil - trees[1].position).with_y(0.).length() - trees[1].radius;
-        let weight = (1. - smoothstep(0.86, 1.5, other)) * (1. - smoothstep(0.30, 0.65, s.rise));
+        // The extra lead is for long ends sweeping across the opening.
+        // With the ski inside a leg's reach the knees and the turn through
+        // the gap can handle it. Looking farther ahead can reverse the
+        // recoil when the skier is already passing the second tree.
+        let lead = smoothstep(0.45, 0.82, shape.tip());
+        let weight =
+            lead * (1. - smoothstep(0.86, 1.5, other)) * (1. - smoothstep(0.30, 0.65, s.rise));
         if weight <= 0. {
             return recoil;
         }

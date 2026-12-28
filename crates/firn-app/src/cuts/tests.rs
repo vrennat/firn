@@ -187,11 +187,13 @@ fn a_cut_is_the_same_after_every_way_it_takes() {
     let mut rest = &bytes[..];
     let read: Vec<_> = std::iter::from_fn(|| Cut::take(&mut rest)).collect();
     assert!(rest.is_empty() && read == cuts && cuts.len() > 40);
-    for strip in strips(&cuts, SkiPreset::Powder) {
-        let code = strip.code();
-        assert_eq!(Strip::from_code(&code), Some(strip));
-        assert_eq!(Strip::from_code(&code[2..]), None);
-        assert_eq!(Strip::from_code(&format!("g{}", &code[1..])), None);
+    for ski in SkiPreset::ALL {
+        for strip in strips(&cuts, ski) {
+            let code = strip.code();
+            assert_eq!(Strip::from_code(&code), Some(strip));
+            assert_eq!(Strip::from_code(&code[2..]), None);
+            assert_eq!(Strip::from_code(&format!("g{}", &code[1..])), None);
+        }
     }
     // What a skier here makes is within what is let in.
     let hill = ride(Lane::Groomed, SkiPreset::AllMountain).hill;

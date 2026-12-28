@@ -396,7 +396,7 @@ impl Ragdoll {
 
     /// Starts to get up into the stance `to`, standing at `spawn`.
     pub fn begin_rise(&mut self, terrain: &dyn Terrain, mut spawn: Spawn, to: &CrashStart) {
-        let end = Self::with_tuning(to, self.tune.clone());
+        let end = Self::build(to, self.tune.clone(), self.ski.preset);
         let w = self.whole();
         let joints = |bodies: &[Body; N]| {
             let mut q = [DQuat::IDENTITY; N];
@@ -641,7 +641,11 @@ impl Ragdoll {
                 let lateral = (foot.point(ANKLE) - pelvis.p).dot(out);
                 foot.p += out * fmax(width - lateral, 0.);
                 let mut under: f64 = 0.;
-                for z in if r.lost[i] { [-0.1, 0.1] } else { [-0.8, 0.72] } {
+                for z in if r.lost[i] {
+                    [-0.1, 0.1]
+                } else {
+                    self.ski.support
+                } {
                     under = fmax(under, over(foot.point(DVec3::Z * z), 0.));
                 }
                 foot.p += n * under;
@@ -746,7 +750,8 @@ impl Ragdoll {
         }
         for i in 0..2 {
             if !r.lost[i] {
-                for z in [-0.68, 0., 0.68] {
+                let [back, front] = self.ski.running;
+                for z in [back, 0., front] {
                     let at = self.bodies[SKI + i].pose.point(DVec3::Z * z);
                     gap = fmin(gap, clearance(at, 0.));
                 }

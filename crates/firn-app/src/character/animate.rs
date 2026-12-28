@@ -1532,7 +1532,15 @@ impl Animator {
             let mut on_ski = None;
             if let Some((_, left, spot)) = grab {
                 let boot = if left { Bone::BootL } else { Bone::BootR };
-                let spot = world[boot.idx()].point(spot * self.skeleton.scale);
+                // The reach scales with the skier. The ski doesn't.
+                // Leave a palm's width at the end of a short ski.
+                let mut grip = spot * self.skeleton.scale;
+                let ski = SkiShape::preset(self.skis);
+                let ankle = firn_sim::skier::ANKLE.z;
+                grip.z = grip
+                    .z
+                    .clamp(ski.tail() + 0.05 - ankle, ski.tip() - 0.05 - ankle);
+                let spot = world[boot.idx()].point(grip);
                 local_target = local_target.lerp(spine3_tf.inverse().point(spot), holds);
                 on_ski = Some((usize::from(!left), spot));
             }

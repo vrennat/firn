@@ -336,7 +336,7 @@ impl Sim {
         let s = &mut self.skier;
         (s.upper, s.pelvis, s.feet) = (start.upper, start.pelvis, start.feet);
         self.start = Some(*start);
-        self.fall = Some(Ragdoll::from_skier(start));
+        self.fall = Some(Ragdoll::on_skis(start, self.setup.ski));
     }
 
     /// Where the skier is now, as a place to come back to.
@@ -453,7 +453,7 @@ impl Sim {
             seed: self.setup.seed ^ self.snapshot.tick,
         };
         self.start = Some(start);
-        Ragdoll::from_skier(&start)
+        Ragdoll::on_skis(&start, self.setup.ski)
     }
 
     /// Fresh snow everywhere.
@@ -960,6 +960,7 @@ impl Sim {
             out.boots[i] = Pose::new(s.ankle(i), foot.pose.q);
             let r = &ski.report;
             let k = &mut out.skis[i];
+            k.preset = Some(self.setup.ski);
             k.pose = foot.pose;
             k.attached = true;
             for (j, node) in k.nodes.iter_mut().enumerate() {

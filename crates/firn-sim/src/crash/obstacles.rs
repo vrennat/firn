@@ -49,7 +49,7 @@ impl Ragdoll {
         let mut torque = [DVec3::ZERO; 2];
         let mut hardest: f64 = 0.;
         for i in self.order {
-            let (a, z) = snow::segment(i);
+            let (a, z) = snow::segment(i, &self.ski);
             let r = self.tune.radii.get(i).copied().unwrap_or(0.055);
             let prev = old[i].pose;
             let b = &mut self.bodies[i];

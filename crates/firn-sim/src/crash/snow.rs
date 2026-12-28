@@ -52,7 +52,7 @@ pub(super) fn impulse(b: &mut Body, r: DVec3, axis: DVec3, speed: f64, bound: f6
     j
 }
 
-pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
+pub(super) fn segment(i: usize, ski: &rigid::Ski) -> (DVec3, DVec3) {
     let y = DVec3::Y;
     match i {
         4 | 7 => (-y * 0.11, y * 0.11),
@@ -60,7 +60,7 @@ pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
         10 | 12 => (-y * 0.145, y * 0.145),
         11 | 13 => (-y * 0.215, y * 0.14),
         0 | 2 => (-DVec3::X * 0.063, DVec3::X * 0.063),
-        15 | 16 => (-DVec3::Z * 0.88, DVec3::Z * 0.88),
+        SKI.. => (DVec3::Z * ski.ends[0], DVec3::Z * ski.ends[1]),
         _ => (DVec3::ZERO, DVec3::ZERO),
     }
 }
@@ -69,9 +69,10 @@ pub(super) fn segment(i: usize) -> (DVec3, DVec3) {
 pub(super) fn pads(
     i: usize,
     tune: &CrashTuning,
+    ski: &rigid::Ski,
     mirror: bool,
 ) -> impl Iterator<Item = (usize, DVec3, f64)> {
-    let (a, z) = segment(i);
+    let (a, z) = segment(i, ski);
     let (r, count) = if i < SKI {
         (tune.radii[i], if a == z { 1 } else { 2 })
     } else {
@@ -85,16 +86,13 @@ pub(super) fn pads(
                 z
             }
         } else {
-            let s = (k / 2) as f64 * 0.44 - 0.88;
-            DVec3::new(
-                if (k + i).is_multiple_of(2) {
-                    0.05
-                } else {
-                    -0.05
-                },
-                r + rocker(s),
-                s,
-            )
+            let edge = ski.edge[k / 2];
+            let side = if (k + i).is_multiple_of(2) {
+                edge.x
+            } else {
+                -edge.x
+            };
+            DVec3::new(side, r + edge.y, edge.z)
         };
         (k, local, r)
     })
@@ -111,7 +109,7 @@ impl Ragdoll {
         for i in self.order {
             let free = !self.linked(i);
             let b = &mut self.bodies[i];
-            for (k, local, r) in pads(i, &self.tune, self.order[4] != 4) {
+            for (k, local, r) in pads(i, &self.tune, &self.ski, self.order[4] != 4) {
                 c.sample(
                     terrain,
                     tiles,

@@ -1,6 +1,7 @@
 mod contact_lab;
 mod controls;
 mod crash;
+mod equipment;
 mod grind;
 mod pipe;
 mod pushing;

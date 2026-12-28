@@ -36,12 +36,18 @@ impl Heel {
     }
 }
 
-/// Snapshots give us the length. Each preset has one of its own.
+/// Two skis can have the same length and different tails. Only infer a
+/// missing identity for older snapshots when the length is unambiguous.
 pub fn preset(ski: &SkiSnap) -> Option<SkiPreset> {
+    if let Some(preset) = ski.preset {
+        return Some(preset);
+    }
     let length = ski.nodes[SKI_NODES - 1].s - ski.nodes[0].s;
-    SkiPreset::ALL
+    let mut matches = SkiPreset::ALL
         .into_iter()
-        .find(|p| (SkiShape::preset(*p).length - length).abs() < 0.01)
+        .filter(|p| (SkiShape::preset(*p).length - length).abs() < 0.01);
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 /// Base height and twist about the ski at a distance from the binding.

@@ -71,12 +71,22 @@ fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
 
 impl Ragdoll {
     pub fn with_tuning(s: &CrashStart, tune: CrashTuning) -> Self {
+        Self::build(s, tune, SkiPreset::default())
+    }
+
+    pub(crate) fn on_skis(s: &CrashStart, skis: SkiPreset) -> Self {
+        Self::build(s, CrashTuning::default(), skis)
+    }
+
+    pub(super) fn build(s: &CrashStart, tune: CrashTuning, skis: SkiPreset) -> Self {
+        let ski = rigid::Ski::new(skis);
+        let reach = (ski.ends[1] - ski.ends[0]) * 0.5;
         let joints = skeleton(&tune);
         // Isotropic moments use the transverse radius of gyration. This keeps
         // internal impulse pairs angular-momentum neutral even at large spins.
         let half = [
             0.16, 0.12, 0.18, 0.12, 0.155, 0.135, 0.07, 0.155, 0.135, 0.07, 0.215, 0.215, 0.215,
-            0.215, 0.17, 0.88, 0.88,
+            0.215, 0.17, reach, reach,
         ];
         let mut bodies: [Body; N] = core::array::from_fn(|i| {
             let m = tune.masses[i];
@@ -127,6 +137,7 @@ impl Ragdoll {
         }
         let mut rag = Self {
             bodies,
+            ski,
             joints,
             order,
             attached: s.attached,

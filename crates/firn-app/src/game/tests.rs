@@ -1318,25 +1318,40 @@ fn gear_access_follows_the_next_drop() {
     game.apply_command(UiCommand::SelectSki(SkiPreset::Compact));
     game.apply_command(UiCommand::SelectSki(SkiPreset::Float));
     assert_eq!(game.settings.ski, SkiPreset::Compact);
-    game.step_overview(
-        0.016,
-        DVec2::ZERO,
-        MenuActions {
-            right: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(game.settings.ski, SkiPreset::Carver);
+    // Skip the locked pair in both directions and wrap at the last tile.
+    for next in [
+        SkiPreset::UltraCompact,
+        SkiPreset::TwinTip,
+        SkiPreset::FlatTail,
+        SkiPreset::Carver,
+    ] {
+        game.step_overview(
+            0.016,
+            DVec2::ZERO,
+            MenuActions {
+                right: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(game.settings.ski, next);
+    }
+    game.apply_command(UiCommand::SelectSki(SkiPreset::UltraCompact));
+    let left = |game: &mut GameSession| {
+        game.step_overview(
+            0.016,
+            DVec2::ZERO,
+            MenuActions {
+                left: true,
+                ..Default::default()
+            },
+        );
+    };
+    left(&mut game);
+    assert_eq!(game.settings.ski, SkiPreset::Compact);
     game.settings.progress.clean_landing();
     game.settings.progress.clean_landing();
-    game.step_overview(
-        0.016,
-        DVec2::ZERO,
-        MenuActions {
-            left: true,
-            ..Default::default()
-        },
-    );
+    game.apply_command(UiCommand::SelectSki(SkiPreset::UltraCompact));
+    left(&mut game);
     assert_eq!(game.settings.ski, SkiPreset::Float);
     game.begin_drop_in();
     let sim = game.ride.sim().unwrap();

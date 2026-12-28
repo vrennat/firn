@@ -1,7 +1,7 @@
 //! Active ragdoll. The caller owns snow and spray across falls and restarts.
 //! Body indices 0..15 match RagdollBone, followed by the left and right ski.
 use crate::math::{G, Pcg32, Pose};
-use crate::ski::Body;
+use crate::ski::{Body, SkiPreset};
 use crate::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
 use crate::snow::ContactProfile;
 use glam::{DQuat, DVec3};
@@ -13,6 +13,7 @@ mod marks;
 mod muscles;
 mod obstacles;
 mod rig;
+mod rigid;
 mod rise;
 mod snow;
 pub mod trial;
@@ -286,6 +287,7 @@ impl Blows {
 #[derive(Clone, Debug)]
 pub struct Ragdoll {
     bodies: [Body; N],
+    ski: rigid::Ski,
     attached: [bool; 2],
     joints: [Joint; N - 1],
     order: [usize; N],
@@ -392,16 +394,10 @@ impl Ragdoll {
             let ski = &mut out.skis[side];
             (ski.pose, out.boots[side]) = self.stance(side);
             ski.attached = self.attached[side];
-            for (k, node) in ski.nodes.iter_mut().enumerate() {
-                node.s = (k as f64 - 8.) * 0.11;
-                node.height = rocker(node.s);
-                node.twist = 0.;
-            }
+            ski.preset = Some(self.ski.preset);
+            ski.nodes = self.ski.nodes;
         }
     }
-}
-fn rocker(s: f64) -> f64 {
-    (s.abs() - 0.68).max(0.) * if s > 0. { 0.42 } else { 0.14 }
 }
 
 impl Ragdoll {
