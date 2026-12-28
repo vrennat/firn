@@ -15,31 +15,21 @@ fn quad(mesh: &mut Mesh, vertices: [Pos2; 4], inks: [Color32; 4]) {
     mesh.add_triangle(first, first + 2, first + 3);
 }
 
-fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, accent: Color32, scale: f32) -> bool {
+fn tile(ui: &Ui, rect: Rect, id: (&str, usize), active: bool, theme: &UiTheme, scale: f32) -> bool {
     let hit = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
     let p = ui.painter();
-    let (fill, line) = if active {
-        (
-            Color32::from_rgb(22, 48, 78),
-            Stroke::new(1.65 * scale, accent),
-        )
-    } else if hit.hovered() {
-        (
-            Color32::from_rgb(24, 48, 78),
-            Stroke::new(scale, accent.gamma_multiply(0.74)),
-        )
+    let fill = if active || hit.hovered() {
+        theme.panel_hi()
     } else {
-        (
-            Color32::from_rgba_unmultiplied(5, 15, 33, 180),
-            Stroke::new(scale, Color32::from_rgb(48, 73, 103)),
-        )
+        theme.well()
     };
-    paint_slant_rect(p, rect, 0., fill, line);
+    p.rect_filled(rect, 5., fill);
     if active {
-        p.rect_filled(
-            Rect::from_min_size(rect.min, vec2(3. * scale, rect.height())),
-            0.,
-            accent,
+        p.rect_stroke(
+            rect,
+            5.,
+            Stroke::new(1.6 * scale, theme.accent()),
+            egui::StrokeKind::Inside,
         );
     }
     hit.clicked()
@@ -57,7 +47,7 @@ fn heading(p: &egui::Painter, row: Rect, title: &str, keys: &str, ink: Color32, 
         row.right_center(),
         Align2::RIGHT_CENTER,
         keys,
-        FontId::monospace(10.5 * scale),
+        FontId::proportional(13. * scale),
         Color32::from_rgb(172, 198, 218),
     );
 }
@@ -214,8 +204,8 @@ pub(super) fn draw(
     heading(
         p,
         row(top, title),
-        "SKIS",
-        "LEFT / RIGHT",
+        "Skis",
+        "Left / right",
         theme.accent(),
         scale,
     );
@@ -235,7 +225,7 @@ pub(super) fn draw(
             skis_top + (i / 3) as f32 * (tile_h + gap),
         );
         let rect = Rect::from_min_size(at, vec2(tile_w, tile_h));
-        if tile(ui, rect, ("ski", i), active, theme.accent(), scale) {
+        if tile(ui, rect, ("ski", i), active, theme, scale) {
             cmd = UiCommand::SelectSki(preset);
         }
         let ink = if active {
@@ -289,9 +279,9 @@ pub(super) fn draw(
     heading(
         p,
         row(label_top, title),
-        "TIME OF DAY",
-        "UP / DOWN",
-        theme.accent_warm(),
+        "Time of day",
+        "Up / down",
+        theme.accent(),
         scale,
     );
     let times_top = label_top + title + gap * 0.5;
@@ -304,7 +294,7 @@ pub(super) fn draw(
             times_top + (i % 3) as f32 * (times_h + gap),
         );
         let rect = Rect::from_min_size(at, vec2(times_w, times_h));
-        if tile(ui, rect, ("light", i), active, theme.accent_warm(), scale) {
+        if tile(ui, rect, ("light", i), active, theme, scale) {
             cmd = UiCommand::SelectTimeOfDay(time);
         }
         let size = vec2((times_w * 0.39).min(83. * scale), times_h - 8. * scale);
@@ -325,7 +315,7 @@ pub(super) fn draw(
             theme.text_primary(),
         );
         let hour = if active {
-            theme.accent_warm()
+            theme.accent()
         } else {
             theme.text_muted()
         };

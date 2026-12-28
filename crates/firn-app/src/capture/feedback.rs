@@ -170,6 +170,8 @@ impl Scenario {
         for (i, event) in [
             egui::Event::Text("f".into()),
             egui::Event::Text("Snow lip felt catchy — élan".into()),
+            // Capture the settled field after input, including the new caret position.
+            egui::Event::PointerGone,
             egui::Event::Key {
                 key: egui::Key::Enter,
                 physical_key: None,
@@ -216,7 +218,7 @@ impl Scenario {
                     self.book.show(ctx, &theme, g, MenuActions::default(), None);
                 },
             );
-            if i == 1 {
+            if i == 2 {
                 let rgba = crate::capture::read_pixels(gpu, texture, texture.size());
                 crate::capture::save(&out.join("05a-feedback-box.png"), texture.size(), &rgba)?;
             }

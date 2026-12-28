@@ -177,7 +177,7 @@ impl Place {
             line_kinds,
             lifts,
             landmarks,
-            lines_are: "DROPS",
+            lines_are: "Runs",
         }
     }
 
@@ -234,7 +234,7 @@ impl Place {
             line_kinds,
             lifts: Vec::new(),
             landmarks: Vec::new(),
-            lines_are: "LANES",
+            lines_are: "Lanes",
         }
     }
 }

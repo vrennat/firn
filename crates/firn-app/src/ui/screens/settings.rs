@@ -3,7 +3,7 @@
 use super::*;
 use crate::options::{Control, OptionId, OptionsTab, Value};
 
-const ROW_H: f32 = 44.0;
+const ROW_H: f32 = 54.0;
 
 pub(super) fn draw_settings(
     ctx: &egui::Context,
@@ -13,19 +13,36 @@ pub(super) fn draw_settings(
     scale: f32,
 ) -> UiCommand {
     let mut cmd = UiCommand::None;
-    let (panel, bg) = paint_panel(ctx, theme, "SETTINGS", session.transition_t, scale);
+    let scale = scale
+        .min(ctx.content_rect().width() / 882.)
+        .min(ctx.content_rect().height() / 508.);
+    let (panel, bg) = paint_panel(ctx, theme, "Settings", session.transition_t, scale);
     let tab = session.options_tab;
     let left = panel.left() + 26.0 * scale;
     let width = panel.width() - 52.0 * scale;
+    if tab == OptionsTab::Controls
+        && let Some(name) = session.controller_name()
+    {
+        bg.text(
+            panel.right_top() + vec2(-26., 33.) * scale,
+            Align2::RIGHT_CENTER,
+            format_controller_label(name),
+            FontId::proportional(14. * scale),
+            theme.text_muted(),
+        );
+    }
 
     egui::Area::new(egui::Id::unique("settings_tabs"))
         .fade_in(false)
         .fixed_pos(pos2(left, panel.top() + 66.0 * scale))
         .show(ctx, |ui| {
+            if session.confirm.is_some() {
+                ui.disable();
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
                 for t in OptionsTab::ALL {
-                    if slant_tab(ui, theme, t.label(), t == tab, scale).clicked() {
+                    if tab_button(ui, theme, t.label(), t == tab, scale).clicked() {
                         cmd = UiCommand::SelectOptionsTab(t);
                     }
                 }
@@ -34,24 +51,39 @@ pub(super) fn draw_settings(
 
     // Rows scroll if a small window cannot hold them all.
     let rows_top = panel.top() + 112.0 * scale;
-    let footer_h = 92.0 * scale;
+    let footer_h = 68.0 * scale;
     let rows_h = (panel.bottom() - footer_h - rows_top).max(ROW_H * scale);
+    // On short screens give the focused explanation a single stable place
+    // beside Done. Moving the pointer never changes the positions of the rows.
+    let gap = (3. * scale).round_ui();
+    let count = tab.options().len() as f32;
+    let available = ((rows_h + gap) / count - gap).floor();
+    let compact = available < ROW_H * scale;
+    let row_h = if compact {
+        available.max(32. * scale)
+    } else {
+        ROW_H * scale
+    };
     let scroll = std::mem::take(&mut session.scroll_to_focus);
     egui::Area::new(egui::Id::unique("settings_rows"))
         .fade_in(false)
         .fixed_pos(pos2(left, rows_top))
         .default_size(vec2(width, rows_h))
         .show(ctx, |ui| {
+            if session.confirm.is_some() {
+                ui.disable();
+            }
             ui.set_width(width);
             egui::ScrollArea::vertical()
                 .id_salt(tab)
+                .animated(false)
                 .min_scrolled_height(rows_h)
                 .max_height(rows_h)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = (3.0 * scale).round_ui();
+                    ui.spacing_mut().item_spacing.y = gap;
                     let moved = pointer_moved(ui);
                     for (i, &id) in tab.options().iter().enumerate() {
-                        let focused = session.options_focus == i;
+                        let focused = session.confirm.is_none() && session.options_focus == i;
                         let control = id.control(&session.settings);
                         #[cfg(not(target_arch = "wasm32"))]
                         let control = with_screen(control, id, session);
@@ -61,13 +93,13 @@ pub(super) fn draw_settings(
                             id,
                             control,
                             focused,
-                            width - 14.0 * scale,
+                            vec2(width - 14.0 * scale, row_h),
                             scale,
                         );
                         if focused && scroll {
                             ui.scroll_to_rect(row, None);
                         }
-                        if moved && ui.rect_contains_pointer(row) {
+                        if ui.is_enabled() && moved && ui.rect_contains_pointer(row) {
                             session.options_focus = i;
                         }
                         if let Some(value) = value {
@@ -79,52 +111,57 @@ pub(super) fn draw_settings(
                 });
         });
 
-    // Help for the focused row, then the actions.
-    let focus = tab.options()[session.options_focus.min(tab.options().len() - 1)];
-    let help_y = panel.bottom() - footer_h + 12.0 * scale;
-    bg.line_segment(
-        [
-            pos2(left, help_y - 8.0 * scale),
-            pos2(left + width, help_y - 8.0 * scale),
-        ],
-        Stroke::new(1.0, theme.outline()),
+    bg.hline(
+        left..=left + width,
+        panel.bottom() - 61. * scale,
+        Stroke::new(1., theme.outline()),
     );
-    let help = bg.layout(
-        focus.help().to_owned(),
-        FontId::proportional(13.0 * scale),
-        theme.text_muted(),
-        width,
-    );
-    bg.galley(pos2(left, help_y), help, theme.text_muted());
     egui::Area::new(egui::Id::unique("settings_actions"))
         .fade_in(false)
-        .fixed_pos(pos2(left, panel.bottom() - 46.0 * scale))
+        .fixed_pos(pos2(left, panel.bottom() - 48.0 * scale))
         .show(ctx, |ui| {
+            if session.confirm.is_some() {
+                ui.disable();
+            }
             ui.horizontal(|ui| {
-                if slant_tab(ui, theme, "DONE", true, scale).clicked() {
+                if action_button(ui, theme, vec2(94., 34.) * scale, "Done", true, scale).clicked() {
                     cmd = UiCommand::Back;
                 }
                 if tab == OptionsTab::Controls
-                    && slant_tab(ui, theme, "VIEW CONTROLS", false, scale).clicked()
+                    && tab_button(ui, theme, "View controls", false, scale).clicked()
                 {
                     cmd = UiCommand::OpenControls;
                 }
-                if slant_tab(ui, theme, "RESET TO DEFAULTS", false, scale).clicked() {
+                if tab_button(ui, theme, "Reset to defaults", false, scale).clicked() {
                     cmd = UiCommand::Ask(Confirm::ResetOptions(tab));
+                }
+                if compact && let Some(id) = tab.options().get(session.options_focus) {
+                    let start = ui.next_widget_position().x + 14. * scale;
+                    let help = ui.painter().layout(
+                        id.help().to_owned(),
+                        FontId::proportional(14. * scale),
+                        theme.text_muted(),
+                        (left + width - start).max(1.),
+                    );
+                    let y = panel.bottom() - 31. * scale - help.size().y * 0.5;
+                    ui.painter()
+                        .galley(pos2(start, y), help, theme.text_muted());
                 }
             });
         });
 
     let mut prompts = vec![
         (PromptGlyph::Tabs, "Section"),
-        (PromptGlyph::Navigate, "Choose & Adjust"),
+        (PromptGlyph::Navigate, "Choose & adjust"),
         (PromptGlyph::ActionX, "Defaults"),
     ];
     if tab == OptionsTab::Controls {
-        prompts.push((PromptGlyph::ActionY, "View Controls"));
+        prompts.push((PromptGlyph::ActionY, "View controls"));
     }
     prompts.push((PromptGlyph::Back, "Back"));
-    paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
+    if session.confirm.is_none() {
+        paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
+    }
 
     cmd
 }
@@ -136,29 +173,57 @@ fn option_row(
     id: OptionId,
     control: Control,
     focused: bool,
-    width: f32,
+    size: egui::Vec2,
     scale: f32,
 ) -> (Rect, Option<Value>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H * scale), egui::Sense::hover());
+    // Keep each explanation with its value. Wrapped descriptions make
+    // the row taller rather than shrinking the text or covering the control.
+    let width = size.x;
+    let pad = 16. * scale;
+    let track_w = (width * 0.31).min(246. * scale);
+    let controls_w = match control {
+        Control::Slider(_) => track_w + 72. * scale,
+        Control::Choice(..) => 252. * scale,
+    };
+    let room = (width - controls_w - pad * 3.).max(120. * scale);
+    let help = (size.y >= ROW_H * scale).then(|| {
+        ui.painter().layout(
+            id.help().to_owned(),
+            FontId::proportional(13.5 * scale),
+            theme.text_muted(),
+            room,
+        )
+    });
+    let h = help
+        .as_ref()
+        .map_or(size.y, |g| size.y.max(g.size().y + 37. * scale));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
     if focused {
-        let slant = theme.slant * 0.5 * scale;
-        let body = Rect::from_min_max(rect.min, pos2(rect.right() - slant, rect.bottom()));
-        paint_slant_rect(ui.painter(), body, slant, theme.panel_hi(), Stroke::NONE);
-        let stripe = Rect::from_min_size(body.min, vec2(5.0 * scale, body.height()));
-        paint_slant_rect(ui.painter(), stripe, slant, theme.accent(), Stroke::NONE);
+        ui.painter().rect_filled(rect, 5., theme.panel_hi());
+        let mark = Rect::from_min_size(
+            rect.min + vec2(0., 8.) * scale,
+            vec2(3. * scale, h - 16. * scale),
+        );
+        ui.painter().rect_filled(mark, 2., theme.accent());
     }
     let cy = rect.center().y;
+    let at = rect.min + vec2(pad, 7. * scale);
+    let (pos, align) = if help.is_some() {
+        (at, Align2::LEFT_TOP)
+    } else {
+        (pos2(at.x, cy), Align2::LEFT_CENTER)
+    };
     ui.painter().text(
-        pos2(rect.left() + 20.0 * scale, cy),
-        Align2::LEFT_CENTER,
+        pos,
+        align,
         id.label(),
-        FontId::proportional(15.0 * scale),
-        if focused {
-            theme.text_primary()
-        } else {
-            theme.text_muted()
-        },
+        FontId::proportional(17. * scale),
+        theme.text_primary(),
     );
+    if let Some(help) = help {
+        ui.painter()
+            .galley(at + vec2(0., 23. * scale), help, theme.text_muted());
+    }
     let right = rect.right() - 18.0 * scale;
     let picked = match control {
         Control::Choice(labels, selected) => {
@@ -173,13 +238,12 @@ fn option_row(
                 FontId::monospace(14.0 * scale),
                 theme.text_primary(),
             );
-            let track_w = (width * 0.36).min(280.0 * scale);
             let track = Rect::from_center_size(
                 pos2(right - value_w - track_w * 0.5, cy),
                 vec2(track_w, 8.0 * scale),
             );
             let id = ui.scope_id().with(id);
-            slant_slider(ui, theme, id, track, slider.fraction(), focused, scale)
+            slider_track(ui, theme, id, track, slider.fraction(), focused, scale)
                 .map(|f| slider.at_fraction(f))
                 .filter(|v| *v != slider.value)
                 .map(Value::Number)
@@ -199,9 +263,8 @@ fn choice(
     right: Pos2,
     scale: f32,
 ) -> Option<usize> {
-    let slant = 4.0 * scale;
     if labels.len() > 3 {
-        let (step_w, box_w, gap, h) = (28.0 * scale, 156.0 * scale, 4.0 * scale, 28.0 * scale);
+        let (step_w, box_w, gap, h) = (31.0 * scale, 156.0 * scale, 4.0 * scale, 31.0 * scale);
         let next_r = Rect::from_center_size(pos2(right.x - step_w * 0.5, right.y), vec2(step_w, h));
         let val_r = Rect::from_center_size(
             pos2(next_r.left() - gap - box_w * 0.5, right.y),
@@ -222,15 +285,9 @@ fn choice(
             } else {
                 (theme.well(), theme.text_primary())
             };
-            paint_slant_rect(
-                ui.painter(),
-                rect,
-                slant,
-                fill,
-                Stroke::new(1.0, theme.outline()),
-            );
+            ui.painter().rect_filled(rect, 4., fill);
             ui.painter().text(
-                rect.center() + vec2(slant * 0.35, -0.5 * scale),
+                rect.center(),
                 Align2::CENTER_CENTER,
                 glyph,
                 FontId::proportional(16.0 * scale),
@@ -240,16 +297,10 @@ fn choice(
                 clicked = Some((selected + delta) % labels.len());
             }
         }
-        paint_slant_rect(
-            ui.painter(),
-            val_r,
-            slant,
-            theme.panel_hi(),
-            Stroke::new(1.2, theme.accent()),
-        );
+        ui.painter().rect_filled(val_r, 4., theme.well());
         let label = labels.get(selected).copied().unwrap_or("");
         ui.painter().text(
-            val_r.center() + vec2(slant * 0.4, 0.0),
+            val_r.center(),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(13.5 * scale),
@@ -268,11 +319,11 @@ fn choice(
         };
         let galley = ui.painter().layout_no_wrap(
             (*label).to_owned(),
-            FontId::proportional(13.0 * scale),
+            FontId::proportional(14. * scale),
             color,
         );
         let w = (galley.size().x + 24.0 * scale).max(52.0 * scale);
-        let rect = Rect::from_center_size(pos2(x - w * 0.5, right.y), vec2(w, 28.0 * scale));
+        let rect = Rect::from_center_size(pos2(x - w * 0.5, right.y), vec2(w, 31.0 * scale));
         let resp = ui.interact(rect, ui.scope_id().with((id, i)), egui::Sense::click());
         let fill = if on {
             theme.accent()
@@ -281,14 +332,8 @@ fn choice(
         } else {
             theme.well()
         };
-        paint_slant_rect(
-            ui.painter(),
-            rect,
-            slant,
-            fill,
-            Stroke::new(1.0, theme.outline()),
-        );
-        let at = rect.center() - galley.size() * 0.5 + vec2(slant * 0.5, 0.0);
+        ui.painter().rect_filled(rect, 4., fill);
+        let at = rect.center() - galley.size() * 0.5;
         ui.painter().galley(at, galley, color);
         if resp.clicked() && !on {
             picked = Some(i);

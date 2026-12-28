@@ -25,18 +25,18 @@ pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession,
     };
     // Small letters, and snow behind them more often than not.
     let text = |at: Pos2, align: Align2, text: String| {
-        let font = FontId::proportional(11.0 * scale);
+        let font = FontId::proportional(13.5 * scale);
         let galley = painter.layout_no_wrap(text, font, theme.text_primary());
         let rect = align.anchor_size(at, galley.size());
-        let plate = rect.expand2(vec2(5.0, 2.5) * scale);
+        let plate = rect.expand2(vec2(9., 5.) * scale);
         painter.rect_filled(plate, 3.0 * scale, theme.panel_bg());
         painter.galley(rect.min, galley, Color32::WHITE);
         rect
     };
-    let corner = pos2(screen.right() - 14.0 * scale, screen.top() + 14.0 * scale);
-    let line = company.line.to_uppercase();
+    let corner = pos2(screen.right() - 28. * scale, screen.top() + 30. * scale);
+    let line = company.line.clone();
     let line = text(corner, Align2::RIGHT_CENTER, line);
-    let dot = pos2(line.left() - 12.0 * scale, corner.y);
+    let dot = pos2(line.left() - 17. * scale, corner.y);
     painter.circle(
         dot,
         3.2 * scale,

@@ -23,7 +23,6 @@ impl GameSession {
             UiCommand::NewExpedition => self.new_expedition(),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoPlaces => {
-                self.overview_from_pause = false;
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
                 self.places_focus = places().iter().position(chosen).unwrap_or(0);
@@ -67,12 +66,20 @@ impl GameSession {
                 self.apply_command(UiCommand::GoOverview);
             }
             UiCommand::GoOverview => {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.end_input_session();
-                self.overview_from_pause = self.screen == Screen::Pause;
-                if self.overview_from_pause {
+                self.overview_return = if self.screen == Screen::Pause {
                     self.live_view = self.last_view;
-                }
+                    OverviewOrigin::Pause(menus::PausedRun::capture(self))
+                } else {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.end_input_session();
+                    if self.screen == Screen::Title {
+                        OverviewOrigin::Title
+                    } else {
+                        OverviewOrigin::Places
+                    }
+                };
+                self.overview_tab = OverviewTab::DropPoint;
+                self.scroll_to_focus = true;
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Overview);
             }
@@ -86,6 +93,7 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 let return_to = self.return_to();
                 self.options_focus = 0;
+                self.scroll_to_focus = true;
                 self.set_screen(Screen::Settings { return_to });
             }
             UiCommand::OpenControls => {
@@ -95,7 +103,14 @@ impl GameSession {
                     _ => (self.return_to(), false),
                 };
                 self.controls_from_settings = from_settings;
+                self.guide = Guide::default();
                 self.set_screen(Screen::Controls { return_to });
+            }
+            UiCommand::SelectGuide(page) => {
+                if self.guide != page {
+                    self.guide = page;
+                    self.play_ui(UiSound::Move);
+                }
             }
             UiCommand::OpenWardrobe => {
                 self.play_ui(UiSound::Select);
@@ -103,6 +118,10 @@ impl GameSession {
                 self.open_wardrobe(return_to);
             }
             UiCommand::Dress(dress) => self.dress(dress),
+            UiCommand::ConfirmWardrobe => self.wardrobe_input(MenuActions {
+                confirm: true,
+                ..Default::default()
+            }),
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
@@ -122,15 +141,26 @@ impl GameSession {
                 }
             }
             UiCommand::Back => match self.screen {
-                Screen::Overview => {
-                    if std::mem::take(&mut self.overview_from_pause) {
-                        self.play_ui(UiSound::Back);
-                        self.last_view = self.live_view;
-                        self.set_screen(Screen::Pause);
-                    } else {
-                        self.apply_command(UiCommand::GoPlaces);
-                    }
+                Screen::Skiing if self.scout_from_overview => {
+                    self.scout_from_overview = false;
+                    self.camera
+                        .set_mode(CamMode::from_preset(self.settings.camera));
+                    self.restore_world_if_needed();
+                    self.play_ui(UiSound::Back);
+                    self.set_screen(Screen::Overview);
                 }
+                Screen::Overview => match std::mem::take(&mut self.overview_return) {
+                    OverviewOrigin::Places => self.apply_command(UiCommand::GoPlaces),
+                    OverviewOrigin::Title => {
+                        self.play_ui(UiSound::Back);
+                        self.set_screen(Screen::Title);
+                    }
+                    OverviewOrigin::Pause(run) => {
+                        run.resume(self);
+                        self.play_ui(UiSound::Back);
+                        self.set_screen(Screen::Pause);
+                    }
+                },
                 Screen::Places => {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
@@ -147,6 +177,12 @@ impl GameSession {
                         }
                     };
                     self.set_screen(target);
+                }
+                Screen::Wardrobe { .. } if self.wardrobe.as_ref().is_some_and(|w| w.in_palette) => {
+                    if let Some(room) = self.wardrobe.as_mut() {
+                        room.in_palette = false;
+                        self.scroll_to_focus = true;
+                    }
                 }
                 Screen::Settings { return_to } | Screen::Wardrobe { return_to } => {
                     self.play_ui(UiSound::Back);
@@ -165,8 +201,8 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.last_view = self.live_view;
                     self.last_snapshot = self.ride.advance(0.0, InputFrame::default());
-                    // Looking back starts from the pause menu, and ends there.
-                    self.set_screen(if from == Screen::LookBack {
+                    // Replays opened on snow (including a fall) return to live play.
+                    self.set_screen(if from == Screen::LookBack || self.playback_from_pause {
                         Screen::Pause
                     } else {
                         Screen::Skiing
@@ -199,11 +235,11 @@ impl GameSession {
                 self.set_screen(Screen::Title);
             }
             UiCommand::DropIn => {
-                self.overview_from_pause = false;
                 self.begin_drop_in();
             }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
+                self.scroll_to_focus = true;
                 self.settings.drop_index = i.min(self.drop_infos.len() - 1);
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
@@ -211,10 +247,12 @@ impl GameSession {
             UiCommand::SelectOverviewTab(tab) => {
                 if self.overview_tab != tab {
                     self.overview_tab = tab;
+                    self.scroll_to_focus = true;
                     self.play_ui(UiSound::Move);
                 }
             }
             UiCommand::SelectWeather(i) => {
+                self.scroll_to_focus = true;
                 self.custom_focus = 0;
                 self.settings.weather_index = i.min(self.custom_weather_index());
                 self.settings_dirty = true;
@@ -235,9 +273,16 @@ impl GameSession {
                 self.sync_settings_to_subsystems();
                 self.play_ui(UiSound::Move);
             }
+            UiCommand::Pause => {
+                self.pause();
+            }
             UiCommand::Resume => {
                 self.play_ui(UiSound::Select);
                 self.set_screen(Screen::Skiing);
+            }
+            UiCommand::GetUp => {
+                self.get_up_requested =
+                    self.screen == Screen::Skiing && self.last_snapshot.mode == SkierMode::Crashed;
             }
             UiCommand::RestartRun => {
                 if self.expedition.is_some() {

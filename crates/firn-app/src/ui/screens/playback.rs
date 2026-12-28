@@ -9,7 +9,6 @@ pub(super) fn draw_look_back(
 ) -> UiCommand {
     let screen = ctx.content_rect();
     let aspect = screen.width() / screen.height().max(1.0);
-    let mut cmd = UiCommand::None;
 
     // 1. Project and paint the recorded skied line over the mountain face!
     let line_painter = ctx.layer_painter(egui::LayerId::new(
@@ -71,17 +70,19 @@ pub(super) fn draw_look_back(
             (Some(a), Some(b)) => a.distance(b) > 54.0 * scale,
             _ => true,
         };
+        let visible = |point: Pos2| screen.shrink2(vec2(8., 78.) * scale).contains(point);
         if let Some(a) = s_px
+            && visible(a)
             && distinct
         {
-            paint_world_beacon(ctx, theme, a, "START", "", theme.accent(), scale * 0.85);
+            paint_world_beacon(ctx, theme, a, "Start", "", theme.accent(), scale * 0.85);
         }
-        if let Some(b) = e_px {
+        if let Some(b) = e_px.filter(|p| visible(*p)) {
             paint_world_beacon(
                 ctx,
                 theme,
                 b,
-                "FINISH",
+                "Finish",
                 "",
                 theme.accent_warm(),
                 scale * 0.85,
@@ -89,119 +90,92 @@ pub(super) fn draw_look_back(
         }
     }
 
-    // 2. Top-left header + overlay legend card.
-    let card_w = 340.0 * scale;
-    let card_h = 152.0 * scale;
+    let plain = session.overlay == crate::game::trail::LineOverlay::Plain;
+    let card_w = 315. * scale;
     let card = Rect::from_min_size(
-        pos2(screen.left() + 24.0 * scale, screen.top() + 20.0 * scale),
-        vec2(card_w, card_h),
+        screen.min + vec2(22., 20.) * scale,
+        vec2(card_w, if plain { 44. } else { 94. } * scale),
     );
-    let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("lookback_card_bg"),
-    ));
-    paint_slant_rect(
-        &bg,
-        card,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.5, theme.accent()),
-    );
-    paint_italic_wordmark(
-        &bg,
-        pos2(card.left() + 18.0 * scale, card.top() + 14.0 * scale),
-        "LOOK BACK",
-        22.0 * scale,
+    let bg = line_painter;
+    bg.rect_filled(card, 7., theme.panel_bg());
+    bg.text(
+        card.min + vec2(17., 22.) * scale,
+        Align2::LEFT_CENTER,
+        "Look back",
+        FontId::proportional(20. * scale),
         theme.text_primary(),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 160),
     );
     bg.text(
-        pos2(card.left() + 18.0 * scale, card.top() + 48.0 * scale),
-        Align2::LEFT_CENTER,
-        format!(
-            "OVERLAY: {}",
-            session.overlay.label(session.settings.units).to_uppercase()
-        ),
-        FontId::proportional(12.5 * scale),
-        theme.accent_warm(),
+        card.right_top() + vec2(-17., 22.) * scale,
+        Align2::RIGHT_CENTER,
+        session.overlay.label(session.settings.units),
+        FontId::proportional(14. * scale),
+        theme.text_muted(),
     );
 
-    // Gradient scale bar matching the active LineOverlay.
-    let grad_rect = Rect::from_min_size(
-        pos2(card.left() + 18.0 * scale, card.top() + 62.0 * scale),
-        vec2(card_w - 36.0 * scale, 12.0 * scale),
-    );
-    let segs = 24;
-    for i in 0..segs {
-        let t = i as f32 / (segs - 1) as f32;
-        let sample = crate::game::trail::TrailPoint {
-            pos: DVec3::ZERO,
-            speed: t * 25.0,
-            load: t * 1800.0,
-            slip: t * 8.0,
-            segment: 0,
-        };
-        let rgba = Trail::color_for(&sample, session.overlay);
-        let x0 = grad_rect.left() + (i as f32 / segs as f32) * grad_rect.width();
-        let x1 = grad_rect.left() + ((i + 1) as f32 / segs as f32) * grad_rect.width();
-        bg.rect_filled(
-            Rect::from_min_max(pos2(x0, grad_rect.top()), pos2(x1, grad_rect.bottom())),
-            0.0,
-            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], 245),
+    if !plain {
+        // Gradient scale bar matching the active LineOverlay.
+        let grad_rect = Rect::from_min_size(
+            pos2(card.left() + 18.0 * scale, card.top() + 46.0 * scale),
+            vec2(card_w - 36.0 * scale, 7.0 * scale),
+        );
+        let segs = 24;
+        for i in 0..segs {
+            let t = i as f32 / (segs - 1) as f32;
+            let sample = crate::game::trail::TrailPoint {
+                pos: DVec3::ZERO,
+                speed: t * 25.0,
+                load: t * 1800.0,
+                slip: t * 8.0,
+                segment: 0,
+            };
+            let rgba = Trail::color_for(&sample, session.overlay);
+            let x0 = grad_rect.left() + (i as f32 / segs as f32) * grad_rect.width();
+            let x1 = grad_rect.left() + ((i + 1) as f32 / segs as f32) * grad_rect.width();
+            bg.rect_filled(
+                Rect::from_min_max(pos2(x0, grad_rect.top()), pos2(x1, grad_rect.bottom())),
+                0.0,
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], 245),
+            );
+        }
+        let (lo_lbl, hi_lbl) = session.overlay.range_labels(session.settings.units);
+        bg.text(
+            pos2(grad_rect.left(), grad_rect.bottom() + 18.0 * scale),
+            Align2::LEFT_CENTER,
+            lo_lbl,
+            FontId::proportional(13.5 * scale),
+            theme.text_muted(),
+        );
+        bg.text(
+            pos2(grad_rect.right(), grad_rect.bottom() + 18.0 * scale),
+            Align2::RIGHT_CENTER,
+            hi_lbl,
+            FontId::proportional(13.5 * scale),
+            theme.text_muted(),
         );
     }
-    let (lo_lbl, hi_lbl) = session.overlay.range_labels(session.settings.units);
-    bg.text(
-        pos2(grad_rect.left(), grad_rect.bottom() + 10.0 * scale),
-        Align2::LEFT_CENTER,
-        lo_lbl,
-        FontId::monospace(10.5 * scale),
-        theme.text_muted(),
-    );
-    bg.text(
-        pos2(grad_rect.right(), grad_rect.bottom() + 10.0 * scale),
-        Align2::RIGHT_CENTER,
-        hi_lbl,
-        FontId::monospace(10.5 * scale),
-        theme.text_muted(),
-    );
-
-    egui::Area::new(egui::Id::unique("lookback_actions"))
-        .fade_in(false)
-        .fixed_pos(pos2(card.left() + 16.0 * scale, card.top() + 106.0 * scale))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if slant_tab(ui, theme, "OVERLAY", true, scale).clicked() {
-                    cmd = UiCommand::CycleOverlay;
-                }
-                if slant_tab(ui, theme, "REPLAY", false, scale).clicked() {
-                    cmd = UiCommand::EnterReplay;
-                }
-                if slant_tab(ui, theme, "CLEAR", false, scale).clicked() {
-                    cmd = UiCommand::Ask(Confirm::ClearTracks);
-                }
-                if slant_tab(ui, theme, "BACK", false, scale).clicked() {
-                    cmd = UiCommand::Back;
-                }
-            });
-        });
-
-    paint_prompt_bar(
+    if session.confirm.is_some() {
+        return UiCommand::None;
+    }
+    action_bar(
         ctx,
         theme,
         device,
         session.pad_style(),
         &[
-            (PromptGlyph::Orbit, "Orbit Face"),
-            (PromptGlyph::Zoom, "Zoom"),
-            (PromptGlyph::ActionY, "Overlay"),
-            (PromptGlyph::ActionX, "Replay"),
-            (PromptGlyph::Back, "Return"),
+            (PromptGlyph::Orbit, "Orbit", UiCommand::None),
+            (PromptGlyph::Zoom, "Zoom", UiCommand::None),
+            (PromptGlyph::ActionY, "Overlay", UiCommand::CycleOverlay),
+            (PromptGlyph::ActionX, "Replay", UiCommand::EnterReplay),
+            (
+                PromptGlyph::Camera,
+                "Clear tracks",
+                UiCommand::Ask(Confirm::ClearTracks),
+            ),
+            (PromptGlyph::Back, "Back", UiCommand::Back),
         ],
         scale,
-    );
-
-    cmd
+    )
 }
 
 pub(super) fn draw_replay(
@@ -212,182 +186,148 @@ pub(super) fn draw_replay(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
-    let mut cmd = UiCommand::None;
 
     let bg = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::unique("replay_hud_bg"),
     ));
 
-    // Top-left REPLAY badge + active shot label.
-    let shot_label = session
-        .last_replay_frame
-        .as_ref()
-        .map(|f| {
-            if f.free_orbit {
-                "FREE ORBIT".into()
-            } else if let Some(camera) = &session.replay_camera {
-                camera.mode.label().to_uppercase()
-            } else {
-                shot_kind_name(f.shot_kind).into()
-            }
-        })
-        .unwrap_or_else(|| "DIRECTOR".into());
+    let Some(player) = &session.replay_player else {
+        return UiCommand::None;
+    };
+    let orbit = player.is_free_orbit();
+    let shot = if orbit {
+        "Free orbit"
+    } else if let Some(camera) = &session.replay_camera {
+        camera.mode.label()
+    } else {
+        session
+            .last_replay_frame
+            .as_ref()
+            .map_or("Director", |f| shot_kind_name(f.shot_kind))
+    };
     let speed = session
         .last_replay_frame
         .as_ref()
-        .map_or(1.0, |f| f.playback_speed);
-    let paused = session
-        .replay_player
-        .as_ref()
-        .is_some_and(|p| p.is_paused());
-    let speed_str = if paused {
-        "PAUSED".to_string()
+        .map_or(1., |f| f.playback_speed);
+    let paused = player.is_paused();
+    let rate = if paused {
+        "Paused".to_owned()
     } else if speed < 0.85 {
-        format!("{speed:.2}x SLOW-MO")
+        format!("{speed:.2}×")
     } else {
-        format!("{speed:.1}x")
+        format!("{speed:.1}×")
     };
-
-    let hdr = Rect::from_min_size(
-        pos2(screen.left() + 24.0 * scale, screen.top() + 20.0 * scale),
-        vec2(280.0 * scale, 64.0 * scale),
-    );
-    paint_slant_rect(
-        &bg,
-        hdr,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.5, theme.accent_warm()),
-    );
-    paint_italic_wordmark(
-        &bg,
-        pos2(hdr.left() + 18.0 * scale, hdr.top() + 10.0 * scale),
-        "REPLAY",
-        20.0 * scale,
+    let title = bg.layout_no_wrap(
+        format!("Replay   /   {shot}   /   {rate}"),
+        FontId::proportional(16. * scale),
         theme.text_primary(),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 160),
     );
-    bg.text(
-        pos2(hdr.left() + 18.0 * scale, hdr.top() + 46.0 * scale),
-        Align2::LEFT_CENTER,
-        format!("{shot_label}   •   {speed_str}"),
-        FontId::monospace(11.0 * scale),
-        theme.accent(),
+    let hdr = Rect::from_min_size(
+        screen.min + vec2(22., 20.) * scale,
+        title.size() + vec2(32., 22.) * scale,
+    );
+    bg.rect_filled(hdr, 7., theme.panel_bg());
+    bg.galley(
+        hdr.center() - title.size() * 0.5,
+        title,
+        theme.text_primary(),
     );
 
-    // Bottom transport & scrub bar.
-    if let Some(player) = &session.replay_player {
-        let clip = player.clip();
-        let start = clip.start_time();
-        let end = clip.end_time().max(start + 0.01);
-        let mut t = player.replay_time();
+    let clip = player.clip();
+    let start = clip.start_time();
+    let duration = (clip.end_time() - start).max(0.01);
+    let t = player.replay_time() - start;
+    let w = (screen.width() - 48. * scale).min(810. * scale);
+    let bar = Rect::from_center_size(
+        pos2(screen.center().x, screen.bottom() - 96. * scale),
+        vec2(w, 40. * scale),
+    );
+    bg.rect_filled(bar, 7., theme.bar_bg());
+    let time = |x, align, sec: f64| {
+        bg.text(
+            pos2(x, bar.center().y),
+            align,
+            format!("{sec:.1}s"),
+            FontId::monospace(13. * scale),
+            theme.text_primary(),
+        )
+    };
+    let left = time(bar.left() + 14. * scale, Align2::LEFT_CENTER, t);
+    let right = time(bar.right() - 14. * scale, Align2::RIGHT_CENTER, duration);
+    let track = Rect::from_min_max(
+        pos2(left.right() + 18. * scale, bar.top()),
+        pos2(right.left() - 18. * scale, bar.bottom()),
+    );
+    let mut cmd = UiCommand::None;
+    egui::Area::new(egui::Id::unique("replay_transport"))
+        .fade_in(false)
+        .fixed_pos(bar.min)
+        .default_size(bar.size())
+        .show(ctx, |ui| {
+            ui.set_min_size(bar.size());
+            if let Some(f) = slider_track(
+                ui,
+                theme,
+                ui.scope_id().with("time"),
+                track,
+                (t / duration).clamp(0., 1.) as f32,
+                false,
+                scale,
+            ) {
+                cmd = UiCommand::ReplayScrub(start + f64::from(f) * duration);
+            }
+        });
 
-        let bar_w = (screen.width() - 64.0 * scale).min(860.0 * scale);
-        let bar_h = 74.0 * scale;
-        let bar_rect = Rect::from_center_size(
-            pos2(
-                screen.center().x,
-                screen.bottom() - bar_h * 0.5 - 46.0 * scale,
-            ),
-            vec2(bar_w, bar_h),
-        );
-        paint_slant_rect(
-            &bg,
-            bar_rect,
-            theme.slant * 0.6 * scale,
-            theme.panel_bg(),
-            Stroke::new(1.5, Color32::from_rgba_unmultiplied(80, 160, 230, 140)),
-        );
-
-        egui::Area::new(egui::Id::unique("replay_transport"))
-            .fade_in(false)
-            .fixed_pos(pos2(
-                bar_rect.left() + 20.0 * scale,
-                bar_rect.top() + 10.0 * scale,
-            ))
-            .show(ctx, |ui| {
-                let inner_w = bar_w - 40.0 * scale;
-                ui.set_min_width(inner_w);
-                ui.set_max_width(inner_w);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{:.1}s", t - start))
-                            .monospace()
-                            .size(12.0 * scale)
-                            .color(theme.accent()),
-                    );
-                    let slider = egui::Slider::new(&mut t, start..=end)
-                        .show_value(false)
-                        .trailing_fill(true);
-                    ui.spacing_mut().slider_width = (inner_w - 115.0 * scale).max(160.0);
-                    if ui.add(slider).changed() {
-                        cmd = UiCommand::ReplayScrub(t);
-                    }
-                    ui.label(
-                        RichText::new(format!("{:.1}s", end - start))
-                            .monospace()
-                            .size(12.0 * scale)
-                            .color(theme.text_muted()),
-                    );
-                });
-                ui.add_space(4.0 * scale);
-                ui.horizontal(|ui| {
-                    let pp = if paused { "PLAY" } else { "PAUSE" };
-                    if slant_tab(ui, theme, pp, true, scale).clicked() {
-                        cmd = UiCommand::ReplayTogglePause;
-                    }
-                    if slant_tab(ui, theme, "SLOW-MO", speed < 0.85 && !paused, scale).clicked() {
-                        cmd = UiCommand::ReplayToggleSlowMo;
-                    }
-                    if slant_tab(ui, theme, "PREV SHOT", false, scale).clicked() {
-                        cmd = UiCommand::ReplayPrevShot;
-                    }
-                    if slant_tab(ui, theme, "NEXT SHOT", false, scale).clicked() {
-                        cmd = UiCommand::ReplayNextShot;
-                    }
-                    let own = session.replay_camera.is_some();
-                    if slant_tab(ui, theme, "VIEW", own, scale).clicked() {
-                        cmd = UiCommand::ReplayNextView;
-                    }
-                    if slant_tab(ui, theme, "FREE ORBIT", player.is_free_orbit(), scale).clicked() {
-                        cmd = UiCommand::ReplayToggleOrbit;
-                    }
-                    if slant_tab(ui, theme, "EXIT", false, scale).clicked() {
-                        cmd = UiCommand::ExitReplay;
-                    }
-                });
-            });
+    let mut actions = vec![
+        (
+            PromptGlyph::Confirm,
+            if paused { "Play" } else { "Pause" },
+            UiCommand::ReplayTogglePause,
+        ),
+        (
+            PromptGlyph::SlowMo,
+            if player.manual_slow_motion() {
+                "Auto speed"
+            } else {
+                "Slow"
+            },
+            UiCommand::ReplayToggleSlowMo,
+        ),
+        (PromptGlyph::PrevShot, "Previous", UiCommand::ReplayPrevShot),
+        (PromptGlyph::NextShot, "Next", UiCommand::ReplayNextShot),
+        (PromptGlyph::ReplayView, "View", UiCommand::ReplayNextView),
+        (
+            PromptGlyph::FreeOrbit,
+            if orbit { "Follow" } else { "Free orbit" },
+            UiCommand::ReplayToggleOrbit,
+        ),
+    ];
+    if orbit {
+        actions.extend([
+            (PromptGlyph::Orbit, "Orbit", UiCommand::None),
+            (PromptGlyph::Zoom, "Zoom", UiCommand::None),
+        ]);
+    } else {
+        actions.push((PromptGlyph::Scrub, "Scrub", UiCommand::None));
     }
-
-    paint_prompt_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Confirm, "Play/Pause"),
-            (PromptGlyph::Scrub, "Scrub"),
-            (PromptGlyph::SlowMo, "Slow-Mo"),
-            (PromptGlyph::Tabs, "Shot"),
-            (PromptGlyph::ReplayView, "View"),
-            (PromptGlyph::FreeOrbit, "Free Orbit"),
-            (PromptGlyph::Back, "Exit"),
-        ],
-        scale,
-    );
-
-    cmd
+    actions.push((PromptGlyph::Back, "Exit", UiCommand::ExitReplay));
+    let action = action_bar(ctx, theme, device, session.pad_style(), &actions, scale);
+    if action == UiCommand::None {
+        cmd
+    } else {
+        action
+    }
 }
 
 fn shot_kind_name(kind: ShotKind) -> &'static str {
     match kind {
-        ShotKind::LongLensFollow => "LONG LENS FOLLOW",
-        ShotKind::LowTracksidePan => "LOW TRACKSIDE PAN",
-        ShotKind::HelicopterOrbit => "HELICOPTER ORBIT",
-        ShotKind::SprayInLens => "SPRAY IN LENS",
-        ShotKind::LandingFromBelow => "LANDING FROM BELOW",
-        ShotKind::SkiTip => "SKI TIP",
-        ShotKind::Helmet => "HELMET CAM",
+        ShotKind::LongLensFollow => "Long lens follow",
+        ShotKind::LowTracksidePan => "Low trackside pan",
+        ShotKind::HelicopterOrbit => "Helicopter orbit",
+        ShotKind::SprayInLens => "Spray in lens",
+        ShotKind::LandingFromBelow => "Landing from below",
+        ShotKind::SkiTip => "Ski tip",
+        ShotKind::Helmet => "Helmet cam",
     }
 }

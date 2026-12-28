@@ -2,7 +2,7 @@
 
 ## First run
 
-Choose **Sidetrack**, then **Sidecar**. Under **Ski & Light**, pick
+Choose **Mountains & parks → Sidetrack → Sidecar**. Under **Skis & light**, pick
 **All-mountain** and **Night**. Drop in and let the skier run straight.
 The five boxes are in line. Change to **Third Rail** to try the same
 approach on narrow steel. Use **Rewind** for the three wide takeoffs.

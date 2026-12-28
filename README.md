@@ -5,8 +5,12 @@ simulation, with a WebGPU renderer (Metal on macOS, Vulkan on Windows and Linux,
 IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
 and a mix of CC0 field recordings and original ski sound effects.
 
-Try **Sidetrack → Third Rail → Ski & Light → Night** for a lit run
-through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
+**Drop in** starts the selected run with one press. **Choose a run** previews
+other lines on this mountain. From Pause, Back returns to your run with
+your original setup.
+
+Try **Mountains & parks → Sidetrack → Third Rail → Skis & light → Night** for
+a lit run through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
 the two new mountain grids, and a short test route.
 
 Splitstone and Cinderbank use elevation data from the USGS 3D Elevation
@@ -208,7 +212,9 @@ to the device last used. There is one control setup:
 | Change camera, also in a replay | `RB` (replay: D-pad up) | `R1` (replay: D-pad up) | `C` |
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
-| Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `F` |
+| Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `O` |
+| Clear tracks dialog in Look back | `RB` | `R1` | `C` |
+| Feedback note (native) | View | Create | `F` |
 
 Native hotkeys:
 
@@ -241,23 +247,23 @@ The camera stays with the skier through a fall or a glide past the finish.
 Start with your selected skier, skis and weather. After descents two and four,
 keep your skis or take another unlocked pair at the hut. You have three
 recoveries. Retrying after a crash or two missed gates costs one, as does
-choosing **Retry Line** from pause. If you fail with none left, the trip ends.
+choosing **Retry line** from pause. If you fail with none left, the trip ends.
 Pins and free restarts stay in Free Ride.
 
-Choose **New Expedition** on the results screen for a new seed. Native builds
+Choose **New expedition** on the results screen for a new seed. Native builds
 regenerate terrain on Mount Firn’s ridge layout. The browser varies the route
 and hut offers on its prebuilt mountain. The trip and borrowed skis last only
-for this session. Your usual mountain, skis and pins stay available in **Drop In**.
+for this session. Your usual mountain, skis and pins stay available in **Drop in**.
 
 ## Your skier
 
-**SKIER** in the title and pause menus opens the wardrobe. `Q` / `E` or the
+**Skier** in the title and pause menus opens the wardrobe. `Q` / `E` or the
 bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
 `[` / `]` or the triggers go through the outfits you had before.
 Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
 text code and `V` puts on the one you have copied.
 
-In **SKI & LIGHT**, **Night** is by the moon and your headlamp. The Terrain Park,
+In **Skis & light**, **Night** is by the moon and your headlamp. The Terrain Park,
 Halfmoon and Sidetrack have floodlights.
 
 In the same tab, try the 165 cm Compact and the 195 cm Float on the same

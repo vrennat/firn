@@ -6,8 +6,8 @@ mod company;
 pub mod expedition;
 pub mod loader;
 mod menus;
-pub(crate) use menus::weather_sliders;
-pub use menus::{Confirm, MenuItem, Tone};
+pub use menus::{Confirm, Guide, MenuItem, Tone};
+pub(crate) use menus::{OverviewOrigin, weather_sliders};
 pub mod places;
 pub mod race;
 mod runs;
@@ -111,9 +111,9 @@ impl PlacesTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "ALL",
-            Self::Mountains => "MOUNTAINS",
-            Self::Parks => "PARKS",
+            Self::All => "All",
+            Self::Mountains => "Mountains",
+            Self::Parks => "Parks",
         }
     }
 
@@ -156,9 +156,9 @@ impl OverviewTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::DropPoint => "DROP POINT",
-            Self::Conditions => "CONDITIONS",
-            Self::GearAndLight => "SKI & LIGHT",
+            Self::DropPoint => "Runs",
+            Self::Conditions => "Conditions",
+            Self::GearAndLight => "Skis & light",
         }
     }
 
@@ -203,6 +203,8 @@ pub struct DropInfo {
 #[derive(Clone, Debug)]
 pub struct RunProfile {
     pub length_m: f64,
+    /// Authored difficulty is available for terrain park lanes.
+    pub level: Option<firn_world::park::parts::Level>,
     /// Equally spaced samples, in metres above sea level.
     pub heights: [f32; 65],
 }
@@ -254,8 +256,10 @@ pub enum UiCommand {
     DropTestHill,
     OpenSettings,
     OpenControls,
+    SelectGuide(Guide),
     OpenWardrobe,
     Dress(wardrobe::Dress),
+    ConfirmWardrobe,
     Back,
     /// Opens a confirmation dialog.
     Ask(Confirm),
@@ -270,7 +274,9 @@ pub enum UiCommand {
     SelectWeather(usize),
     SelectSki(SkiPreset),
     SelectTimeOfDay(TimeOfDay),
+    Pause,
     Resume,
+    GetUp,
     RestartRun,
     EnterLookBack,
     EnterReplay,
@@ -314,10 +320,14 @@ pub struct GameSession {
     /// In a replay, the skier's own camera. None shows the director's shots.
     pub replay_camera: Option<Camera>,
     live_view: View,
+    /// A replay entered from the pause menu must not silently resume skiing.
+    playback_from_pause: bool,
     pub drop_infos: Vec<DropInfo>,
     pub weather_presets: Vec<WeatherPreset>,
     pub restart_hold_progress: f32,
     pub crash_timer: f64,
+    /// A click on Get up sends the same pulse as the Confirm button.
+    get_up_requested: bool,
     pub pin_toast_timer: f32,
     pub transition_t: f32,
     pub status_banner: Option<(String, f32)>,
@@ -347,8 +357,9 @@ pub struct GameSession {
     pub confirm_choice: usize,
     /// True when `Screen::Controls` was opened from `Screen::Settings`.
     pub(crate) controls_from_settings: bool,
-    /// True when `Screen::Overview` was opened via Pause's `CHANGE DROP`.
-    pub(crate) overview_from_pause: bool,
+    pub(crate) guide: Guide,
+    /// Back from a run returns to the menu that opened the mountain.
+    pub(crate) overview_return: OverviewOrigin,
     pub stats: RunStats,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
@@ -436,10 +447,12 @@ impl GameSession {
             last_view: View::default(),
             replay_camera: None,
             live_view: View::default(),
+            playback_from_pause: false,
             drop_infos,
             weather_presets,
             restart_hold_progress: 0.0,
             crash_timer: 0.0,
+            get_up_requested: false,
             pin_toast_timer: 0.0,
             transition_t: 1.0,
             status_banner: None,
@@ -459,7 +472,8 @@ impl GameSession {
             confirm: None,
             confirm_choice: 0,
             controls_from_settings: false,
-            overview_from_pause: false,
+            guide: Guide::default(),
+            overview_return: OverviewOrigin::Places,
             race: race::RaceDay::default(),
             stats: RunStats::default(),
             wardrobe: None,
@@ -659,7 +673,17 @@ impl GameSession {
     pub fn flush_settings(&mut self, storage: &dyn Storage) {
         if self.settings_dirty {
             self.settings = self.settings.clone().sanitized();
-            if let Err(e) = self.settings.save(storage) {
+            // Previewing a different line must not replace the active setup
+            // on disk. Changes made in Settings still save immediately.
+            let mut original;
+            let saved = if let OverviewOrigin::Pause(run) = &self.overview_return {
+                original = self.settings.clone();
+                run.keep_run(&mut original);
+                &original
+            } else {
+                &self.settings
+            };
+            if let Err(e) = saved.save(storage) {
                 log::warn!("failed to save settings: {e}");
                 // A newer schema cannot become writable by retrying this build.
                 if self.settings.schema_version <= 1 {
@@ -690,7 +714,7 @@ impl GameSession {
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
-        if self.ride.is_playing_back() {
+        if self.ride.is_playing_back() || matches!(self.overview_return, OverviewOrigin::Pause(_)) {
             return;
         }
         let preset = self.active_weather();
@@ -727,6 +751,7 @@ impl GameSession {
                 self.leave_wardrobe();
                 self.sync_settings_to_subsystems();
             }
+            self.get_up_requested = false;
             self.screen = next;
             self.confirm = None;
             self.transition_t = if self.settings.reduced_motion {
@@ -796,10 +821,6 @@ impl GameSession {
             self.menu_space &= input.body != 0;
         }
         self.menu_buttons.0 &= input.buttons.0;
-        // Space doubles as menu confirm but controls elevation or zoom in camera views.
-        // Enter and pad A also set POLE_PUSH, even with a trigger held.
-        let camera_confirm =
-            actions.confirm && (input.go != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
         let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
@@ -823,12 +844,16 @@ impl GameSession {
         }
 
         // The scene behind a dialog keeps moving, but only the dialog hears input.
-        let actions = if self.confirm.is_some() {
+        let (actions, input, look) = if self.confirm.is_some() {
             self.step_confirm(actions);
-            MenuActions::default()
+            (MenuActions::default(), InputFrame::default(), DVec2::ZERO)
         } else {
-            actions
+            (actions, input, look)
         };
+        // Space doubles as menu confirm but controls elevation or zoom in camera views.
+        // Enter and pad A also set POLE_PUSH, even with a trigger held.
+        let camera_confirm =
+            actions.confirm && (input.go != u16::MAX || input.buttons.has(Buttons::POLE_PUSH));
 
         match self.screen {
             Screen::Loading { next } => self.step_loading(next),
@@ -850,6 +875,10 @@ impl GameSession {
                 self.step_backdrop(return_to, dt_clamped);
                 if actions.back || actions.confirm {
                     self.apply_command(UiCommand::Back);
+                } else if actions.tab_next || actions.right || actions.down {
+                    self.apply_command(UiCommand::SelectGuide(self.guide.adjacent(true)));
+                } else if actions.tab_prev || actions.left || actions.up {
+                    self.apply_command(UiCommand::SelectGuide(self.guide.adjacent(false)));
                 }
             }
             Screen::Wardrobe { .. } => self.step_wardrobe(dt_clamped, look, actions),

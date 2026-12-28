@@ -20,6 +20,7 @@ pub(super) fn draw_places(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
+    let scale = scale.min(screen.height() / 575.).min(screen.width() / 880.);
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
@@ -27,25 +28,19 @@ pub(super) fn draw_places(
         egui::Order::Background,
         egui::Id::unique("places_bg"),
     ));
-    bg.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(6, 13, 30, 246));
+    bg.rect_filled(screen, 0.0, theme.bar_bg().to_opaque());
     let panel = Rect::from_min_size(
         pos2(
             screen.left() + 24.0 * scale - slide,
             screen.top() + 20.0 * scale,
         ),
         vec2(
-            (420.0 * scale).min(screen.width() * 0.39).max(280.0),
-            screen.height() - 78.0 * scale,
+            (420.0 * scale).min(screen.width() * 0.41),
+            screen.height() - 104. * scale,
         ),
     );
-    paint_slant_rect(
-        &bg,
-        panel,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.5, Color32::from_rgba_unmultiplied(72, 152, 224, 130)),
-    );
-    let title = pos2(panel.left() + 18.0 * scale, panel.top() + 14.0 * scale);
+    bg.rect_filled(panel, 9., theme.panel_solid());
+    let title = pos2(panel.left() + 16.0 * scale, panel.top() + 14.0 * scale);
     let inner = panel.width() - 32.0 * scale;
     let visible: Vec<(usize, &Place)> = places
         .iter()
@@ -63,38 +58,28 @@ pub(super) fn draw_places(
         FontId::monospace(12.0 * scale),
         theme.text_muted(),
     );
-    let hdr_h = wordmark_height(
-        "MOUNTAINS",
-        26.0 * scale,
-        (inner - count_g.size().x - 14.0 * scale).max(120.0 * scale),
-    );
-    paint_italic_wordmark(
-        &bg,
-        title,
-        "MOUNTAINS",
-        hdr_h,
+    bg.text(
+        title + vec2(4., 18.) * scale,
+        Align2::LEFT_CENTER,
+        "Mountains & parks",
+        FontId::proportional(25. * scale),
         theme.text_primary(),
-        Color32::from_black_alpha(160),
     );
     bg.galley(
         pos2(
             title.x + inner - count_g.size().x,
-            title.y + (hdr_h - count_g.size().y) * 0.5,
+            title.y + (36. * scale - count_g.size().y) * 0.5,
         ),
         count_g,
         theme.text_muted(),
     );
-    paint_accent_bar(
-        &bg,
-        Rect::from_min_size(title + vec2(0.0, 34.0 * scale), vec2(inner, 4.0 * scale)),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
-    );
 
-    let footer = 44.0 * scale;
-    let tabs_h = 38.0 * scale;
-    let list_h = (panel.height() - 122.0 * scale - tabs_h - footer * 0.5).max(120.0);
+    // Start and end a page on full rows, including with a fractional UI scale.
+    let gap = (5. * scale).round_ui();
+    let budget = panel.height() - 128. * scale;
+    let count = (budget / (62. * scale)).round().max(1.);
+    let pitch = (budget / count).floor();
+    let list_h = pitch * count - gap;
     egui::Area::new(egui::Id::unique("places_list"))
         .fade_in(false)
         .fixed_pos(title + vec2(0.0, 46.0 * scale))
@@ -103,7 +88,8 @@ pub(super) fn draw_places(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
                 for tab in PlacesTab::ALL {
-                    if slant_tab(ui, theme, tab.label(), session.places_tab == tab, scale).clicked()
+                    if tab_button(ui, theme, tab.label(), session.places_tab == tab, scale)
+                        .clicked()
                     {
                         cmd = UiCommand::SelectPlacesTab(tab);
                     }
@@ -114,52 +100,45 @@ pub(super) fn draw_places(
             egui::ScrollArea::vertical()
                 // Keep the buttons below in one place however long the list is.
                 .auto_shrink(false)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .animated(false)
                 .min_scrolled_height(list_h)
                 .max_height(list_h)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = (5.0 * scale).round_ui();
+                    ui.spacing_mut().item_spacing.y = gap;
                     let width = inner - 16.0 * scale;
                     for &(i, place) in &visible {
                         let focused = session.places_focus == i;
-                        let row = place_row(ui, theme, place, width, focused, session, scale);
+                        let row = place_row(
+                            ui,
+                            theme,
+                            place,
+                            vec2(width, pitch - gap),
+                            focused,
+                            session,
+                            scale,
+                        );
                         if scroll && focused {
                             row.scroll_to_me(None);
                         }
                         if row.clicked() {
                             cmd = UiCommand::SelectPlace(i);
                         }
-                        if row.double_clicked() {
+                        if focused && row.double_clicked() {
                             cmd = UiCommand::ChoosePlace;
                         }
                     }
                 });
-            ui.add_space(10.0 * scale);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = (8.0 * scale).round_ui();
-                let wide = inner * 0.62;
-                let mut button = |label, width, warm: bool| {
-                    let accent = if warm {
-                        theme.accent_warm()
-                    } else {
-                        theme.accent()
-                    };
-                    slant_menu_button(ui, theme, width, footer, label, None, warm, accent, scale)
-                        .clicked()
-                };
-                if button("GO THERE", wide, true) {
-                    cmd = UiCommand::ChoosePlace;
-                }
-                if button("BACK", inner - wide - 12.0 * scale, false) {
-                    cmd = UiCommand::Back;
-                }
-            });
         });
 
     if let Some(place) = places.get(session.places_focus) {
         let left = panel.right() + 34.0 * scale;
         let right = screen.right() - 30.0 * scale;
-        let stage = Rect::from_min_max(pos2(left, panel.top()), pos2(right, panel.bottom()));
+        // Keep the key close to the model on ultrawides. Its hit targets use
+        // the same bounds as the numbers and the draggable terrain.
+        let stage = Rect::from_center_size(
+            pos2((left + right) * 0.5, panel.center().y),
+            vec2((right - left).min(820. * scale), panel.height()),
+        );
         let now = ctx.input(|i| i.time);
         let auto_turn = if session.settings.reduced_motion {
             0.48
@@ -219,20 +198,24 @@ pub(super) fn draw_places(
         }
     }
 
-    paint_prompt_bar(
+    let action = action_bar(
         ctx,
         theme,
         device,
         session.pad_style(),
         &[
-            (PromptGlyph::Tabs, "Filter"),
-            (PromptGlyph::Navigate, "Choose"),
-            (PromptGlyph::Confirm, "Go There"),
-            (PromptGlyph::Back, "Title"),
+            (PromptGlyph::Confirm, "View runs", UiCommand::ChoosePlace),
+            (PromptGlyph::Tabs, "Filter", UiCommand::None),
+            (PromptGlyph::Navigate, "Choose", UiCommand::None),
+            (PromptGlyph::Back, "Back", UiCommand::Back),
         ],
         scale,
     );
-    cmd
+    if action == UiCommand::None {
+        cmd
+    } else {
+        action
+    }
 }
 
 /// A row of the list with a crisp miniature preview.
@@ -240,20 +223,15 @@ fn place_row(
     ui: &mut Ui,
     theme: &UiTheme,
     place: &Place,
-    width: f32,
+    size: egui::Vec2,
     focused: bool,
     session: &GameSession,
     scale: f32,
 ) -> egui::Response {
-    let height = 52.0 * scale;
+    let (width, height) = (size.x, size.y);
     let here = place.id == session.settings.place;
-    let accent = if here {
-        theme.accent_warm()
-    } else {
-        theme.accent()
-    };
-    let top = ui.next_widget_position();
-    let response = slant_menu_button(ui, theme, width, height, "", None, focused, accent, scale);
+    let response = choice_row(ui, theme, vec2(width, height), focused, scale);
+    let top = response.rect.min;
     if !ui.is_rect_visible(response.rect) {
         return response;
     }
@@ -266,7 +244,7 @@ fn place_row(
         relief.paint(painter, &relief.view(picture, 0.82), 4);
     }
     let left = picture.right() + 12.0 * scale;
-    let right_pad = if focused { 28.0 } else { 12.0 } * scale;
+    let right_pad = 12. * scale;
     let text_clip = Rect::from_min_max(
         pos2(left, top.y),
         pos2((top.x + width - right_pad).max(left), top.y + height),
@@ -275,8 +253,8 @@ fn place_row(
     text_painter.text(
         pos2(left, top.y + height * 0.33),
         Align2::LEFT_CENTER,
-        place.name.to_uppercase(),
-        FontId::proportional(14.5 * scale),
+        &place.name,
+        FontId::proportional(17.0 * scale),
         theme.text_primary(),
     );
     let units = session.settings.units;
@@ -285,15 +263,17 @@ fn place_row(
     text_painter.text(
         pos2(left, top.y + height * 0.70),
         Align2::LEFT_CENTER,
-        if here {
-            format!("YOU ARE HERE  •  {vertical} vert")
+        if !session.settings.progress.place(&place.id) {
+            "Locked  •  Land three clean tricks".to_owned()
+        } else if here {
+            format!("Current  •  {vertical} vertical")
         } else {
             let (count, are) = (place.lines.len(), place.lines_are.to_lowercase());
-            format!("{vertical} vert  •  {count} {are}")
+            format!("{vertical} vertical  •  {count} {are}")
         },
-        FontId::proportional(11.0 * scale),
+        FontId::proportional(13.0 * scale),
         if here {
-            theme.accent_warm()
+            theme.accent()
         } else {
             theme.text_muted()
         },
@@ -311,7 +291,7 @@ fn line_color(theme: &UiTheme, kind: LineKind) -> Color32 {
 }
 
 /// The model with its lifts, landmarks and lines, over the name, numbers and drops.
-/// Returns the drop index if the player clicks a line in the legend.
+/// The numbers on the mountain and in its key lead to the same run preview.
 #[allow(clippy::too_many_arguments)]
 fn paint_place(
     painter: &egui::Painter,
@@ -330,25 +310,28 @@ fn paint_place(
         2
     };
     let rows = place.lines.len().div_ceil(columns).max(1);
-    let row_h = 20.0 * scale;
+    let row_h = if stage.height() < 555. * scale {
+        21.
+    } else {
+        25.
+    } * scale;
     let units = session.settings.units;
     let (low, high) = place.heights;
     let stats = painter.layout(
         format!(
-            "{}   •   TOP {}   •   {} VERT   •   {} LONG",
+            "{}   •   Summit {}   •   {} vertical   •   {} long",
             place.kind,
             units.height_text(high),
             units.height_text(high - low),
             units.distance_text(place.size.y),
-        )
-        .to_uppercase(),
-        FontId::monospace(11.5 * scale),
-        theme.accent_warm(),
+        ),
+        FontId::proportional(14. * scale),
+        theme.accent(),
         stage.width(),
     );
     let about = painter.layout(
         place.about.clone(),
-        FontId::proportional(13.5 * scale),
+        FontId::proportional(15. * scale),
         theme.text_primary(),
         stage.width(),
     );
@@ -361,7 +344,13 @@ fn paint_place(
         )
     });
     let credit_h = credit.as_ref().map_or(0.0, |g| g.size().y + 6.0 * scale);
-    let title_h = wordmark_height(&place.name, 30.0 * scale, stage.width());
+    let title = painter.layout(
+        place.name.clone(),
+        FontId::proportional(29. * scale),
+        theme.text_primary(),
+        stage.width(),
+    );
+    let title_h = title.size().y;
     let text_h = title_h
         + 10.0 * scale
         + stats.size().y
@@ -397,14 +386,6 @@ fn paint_place(
     let model = Rect::from_min_max(stage.min, pos2(stage.right(), y - 8.0 * scale));
     if let Some(relief) = &place.relief {
         let view = relief.view(model, turn);
-        // Subtle alpine atmosphere halo behind the model summit.
-        let glow_c = pos2(model.center().x, model.center().y - model.height() * 0.06);
-        painter.circle_filled(
-            glow_c,
-            model.width().min(model.height()) * 0.36,
-            Color32::from_rgba_unmultiplied(36, 92, 168, 22),
-        );
-
         relief.paint(painter, &view, 1);
 
         // 1. Lift cables and towers suspended above the snow.
@@ -447,6 +428,26 @@ fn paint_place(
                 Color32::from_rgba_unmultiplied(160, 234, 255, 200)
             };
             painter.circle_filled(pt, 2.2 * scale, col);
+        }
+
+        // Separate the starts at shared summits. Hit-test the displayed numbers
+        // before painting the routes so the map and its key highlight together.
+        let starts: Vec<_> = place
+            .lines
+            .iter()
+            .map(|(_, line)| view.at(relief.ground(&view, line[0].x, line[0].y).0 + DVec3::Y * 2.0))
+            .collect();
+        let mut dots = starts.clone();
+        spread(&mut dots, 25. * scale, model);
+        if let Some(ptr) = pointer_pos
+            && let Some(i) = dots.iter().position(|pt| pt.distance(ptr) <= 12. * scale)
+        {
+            hovered_line = Some(i);
+        }
+        if hovered_line.is_some() {
+            painter
+                .ctx()
+                .set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
         // 3. Ski routes with dark casing, occlusion dimming and hover emphasis.
@@ -501,10 +502,11 @@ fn paint_place(
             }
         }
 
-        let mut dots: Vec<Pos2> = (place.lines.iter())
-            .map(|(_, line)| view.at(relief.ground(&view, line[0].x, line[0].y).0 + DVec3::Y * 2.0))
-            .collect();
-        spread(&mut dots, 18.0 * scale);
+        for (&start, &at) in starts.iter().zip(&dots) {
+            if start.distance(at) > 9. * scale {
+                painter.line_segment([start, at], Stroke::new(1.4 * scale, theme.text_dark()));
+            }
+        }
         for (i, &at) in dots.iter().enumerate() {
             let kind = place
                 .line_kinds
@@ -531,17 +533,10 @@ fn paint_place(
         );
     }
 
-    paint_italic_wordmark(
-        painter,
-        pos2(left, y),
-        &place.name,
-        title_h,
-        theme.text_primary(),
-        Color32::from_black_alpha(160),
-    );
+    painter.galley(pos2(left, y), title, theme.text_primary());
     y += title_h + 10.0 * scale;
     let stats_h = stats.size().y;
-    painter.galley(pos2(left, y), stats, theme.accent_warm());
+    painter.galley(pos2(left, y), stats, theme.accent());
     y += stats_h + 8.0 * scale;
     let about_h = about.size().y;
     painter.galley(pos2(left, y), about, theme.text_primary());
@@ -571,11 +566,7 @@ fn paint_place(
                 pos2(col_left, at.y - 0.5 * row_h),
                 vec2(column - 10.0 * scale, row_h),
             );
-            painter.rect_filled(
-                hi,
-                3.0 * scale,
-                Color32::from_rgba_unmultiplied(42, 92, 160, 75),
-            );
+            painter.rect_filled(hi, 3.0 * scale, theme.panel_hi());
         }
         number_styled(
             painter,
@@ -594,7 +585,7 @@ fn paint_place(
             at + vec2(15.0 * scale, 0.0),
             Align2::LEFT_CENTER,
             name,
-            FontId::proportional(12.5 * scale),
+            FontId::proportional(14. * scale),
             if active {
                 line_color(theme, kind)
             } else {
@@ -615,7 +606,12 @@ fn paint_place(
 
 /// Pushes dots that cover each other apart until they are `room` away from each
 /// other. Lines often start close together.
-fn spread(dots: &mut [Pos2], room: f32) {
+fn spread(dots: &mut [Pos2], room: f32, bounds: Rect) {
+    let inset = (room * 0.5).min(bounds.width().min(bounds.height()).max(0.) * 0.5);
+    let safe = bounds.shrink(inset);
+    if safe.is_negative() {
+        return;
+    }
     for _ in 0..24 {
         for i in 0..dots.len() {
             for j in i + 1..dots.len() {
@@ -631,6 +627,9 @@ fn spread(dots: &mut [Pos2], room: f32) {
                     dots[j] += way * near * 0.5;
                 }
             }
+        }
+        for p in dots.iter_mut() {
+            *p = safe.clamp(*p);
         }
     }
 }
@@ -680,18 +679,33 @@ mod tests {
     fn click(game: &mut GameSession, label: &str) {
         let ctx = egui::Context::default();
         let size = vec2(1280., 720.);
-        painted(&ctx, game, size, vec![]);
-        let (texts, _) = painted(&ctx, game, size, vec![]);
-        let (_, rect) = texts.iter().find(|(t, _)| t == label).expect(label);
-        let cmd = click_at(&ctx, game, size, rect.center());
-        game.apply_command(cmd);
+        click_label(&ctx, game, size, label);
+    }
+
+    #[test]
+    fn clicking_a_number_on_the_map_opens_its_run() {
+        let mut game = looking_at_halfmoon();
+        game.settings.reduced_motion = true;
+        let ctx = egui::Context::default();
+        let size = vec2(1280., 720.);
+        painted(&ctx, &mut game, size, vec![]);
+        let (texts, _) = painted(&ctx, &mut game, size, vec![]);
+        let mark = texts
+            .iter()
+            .find(|(t, r)| t == "2" && r.center().y < size.y * 0.55)
+            .expect("second run on the model")
+            .1;
+        assert_eq!(
+            click_at(&ctx, &mut game, size, mark.center()),
+            UiCommand::ChoosePlaceDrop(1)
+        );
     }
 
     #[test]
     fn back_returns_to_the_title_without_choosing_a_place() {
         let mut game = looking_at_halfmoon();
         let saved = game.settings.place.clone();
-        click(&mut game, "BACK");
+        click(&mut game, "Back");
         assert_eq!(game.screen, Screen::Title);
         assert_eq!(game.settings.place, saved);
     }
@@ -702,7 +716,7 @@ mod tests {
         game.settings.progress.mode = crate::progression::Mode::Earn;
         let line = &places()[game.places_focus].lines[1].0;
         let saved = game.settings.clone();
-        for label in ["GO THERE", line] {
+        for label in ["View runs", line] {
             game.status_banner = None;
             click(&mut game, label);
             assert_eq!(game.screen, Screen::Places);

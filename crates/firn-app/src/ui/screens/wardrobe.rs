@@ -23,8 +23,9 @@ pub(super) fn draw_wardrobe(
         return UiCommand::None;
     };
     let mut picked = None;
-    let mut done = false;
     let screen = ctx.content_rect();
+    // Leave room for the whole colour grid and the skier, even at large UI.
+    let scale = scale.min(screen.height() / 590.).min(screen.width() / 985.);
     let slide = theme.slide_offset(session.transition_t, scale);
     let bg = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
@@ -33,37 +34,23 @@ pub(super) fn draw_wardrobe(
     let width = (610.0 * scale).min(screen.width() * 0.60);
     let panel = Rect::from_min_size(
         screen.min + vec2(24.0 * scale - slide, 20.0 * scale),
-        vec2(width, screen.height() - 78.0 * scale),
+        vec2(width, screen.height() - 103.0 * scale),
     );
-    paint_slant_rect(
-        &bg,
-        panel,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.5, theme.outline()),
-    );
-    let title = panel.min + vec2(18.0, 14.0) * scale;
-    let inner = panel.width() - 34.0 * scale;
-    paint_italic_wordmark(
-        &bg,
+    bg.rect_filled(panel, 10., theme.panel_solid());
+    let title = panel.min + vec2(18., 14.) * scale;
+    let inner = panel.width() - 36. * scale;
+    bg.text(
         title,
-        "SKIER",
-        26.0 * scale,
+        Align2::LEFT_TOP,
+        "Skier",
+        FontId::proportional(27. * scale),
         theme.text_primary(),
-        Color32::from_black_alpha(160),
-    );
-    paint_accent_bar(
-        &bg,
-        Rect::from_min_size(title + vec2(0.0, 36.0 * scale), vec2(inner, 4.0 * scale)),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
     );
 
     // The free part of the window belongs to the skier.
     let stage = Rect::from_min_max(
-        pos2(panel.right() + theme.slant * scale, screen.top()),
-        pos2(screen.right(), screen.bottom() - 48.0 * scale),
+        pos2(panel.right(), screen.top()),
+        pos2(screen.right(), screen.bottom() - 76.0 * scale),
     );
     room.stage = [
         (stage.center().x + slide - screen.center().x) / (screen.width() * 0.5),
@@ -72,7 +59,7 @@ pub(super) fn draw_wardrobe(
     let look = session.settings.look;
     let (at, count) = session.settings.outfits.position(look);
     if count > 0 {
-        let w = (inner - 132. * scale).min(280. * scale);
+        let w = (inner - 284. * scale).min(258. * scale);
         let area = Rect::from_min_size(
             pos2(title.x + inner - w, title.y - 2. * scale),
             vec2(w, 30. * scale),
@@ -91,11 +78,31 @@ pub(super) fn draw_wardrobe(
         } else {
             height_text(worn.body, session.settings.units)
         };
-        paint_name(&bg, theme, &worn, small, stage, scale);
+        let name = presets()
+            .iter()
+            .find(|p| p.look == worn)
+            .map_or("Custom", |p| p.name.as_str());
+        let note = if room.gave_up {
+            small
+        } else {
+            format!("{name}   /   {small}")
+        };
+        let ink = if room.gave_up {
+            theme.accent_alert()
+        } else {
+            theme.text_muted()
+        };
+        bg.text(
+            title + vec2(88., 18.) * scale,
+            Align2::LEFT_CENTER,
+            note,
+            FontId::proportional(14. * scale),
+            ink,
+        );
     }
 
     let top = title.y + 52.0 * scale;
-    let footer = panel.bottom() - 44.0 * scale;
+    let footer = panel.bottom() - 10.0 * scale;
     let tabs = Rect::from_min_max(
         pos2(title.x, top),
         pos2(title.x + TAB_W * scale, footer - 8.0 * scale),
@@ -119,6 +126,7 @@ pub(super) fn draw_wardrobe(
             egui::ScrollArea::vertical()
                 .id_salt(room.tab.label())
                 .auto_shrink(false)
+                .animated(false)
                 .min_scrolled_height(rows.height())
                 .max_height(rows.height())
                 .show(ui, |ui| {
@@ -139,54 +147,45 @@ pub(super) fn draw_wardrobe(
                 });
         });
 
-    egui::Area::new(egui::Id::unique("wardrobe_actions"))
-        .fade_in(false)
-        .fixed_pos(pos2(title.x, footer))
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
-                if slant_tab(ui, theme, "DONE", true, scale).clicked() {
-                    done = true;
-                }
-                for (label, dress) in [("RANDOM", Dress::Random), ("UNDO", Dress::Undo)] {
-                    if slant_tab(ui, theme, label, false, scale).clicked() {
-                        picked = Some(dress);
-                    }
-                }
-            });
-        });
-
-    let confirm = match room.tab.rows().get(room.row) {
-        Some(Row::Dye(_)) if room.in_palette => "Done",
-        Some(Row::Dye(_)) => "All Colours",
-        Some(Row::Preset(_)) => "Put On",
-        Some(Row::Copy | Row::Paste) => "Select",
-        _ => "Next",
+    let mut actions = vec![
+        (PromptGlyph::Tabs, "Part", UiCommand::None),
+        (PromptGlyph::Navigate, "Choose", UiCommand::None),
+    ];
+    let row = room.tab.rows()[room.row];
+    let confirm = match (row, room.tab) {
+        (Row::Dye(_), _) if room.in_palette => Some("Done"),
+        (Row::Dye(_), _) => Some("Colours"),
+        (Row::Preset(_), _) => Some("Wear"),
+        (Row::Copy | Row::Paste, _) => Some("Select"),
+        (Row::Style, Tab::Part(part)) => (0..row.count(room.tab))
+            .any(|i| {
+                row.offered(part, i, session.settings.progress) && i != row.value(room.tab, &look)
+            })
+            .then_some("Next"),
+        _ if row.is_slider() => {
+            (row.value(room.tab, &look) + 1 < row.count(room.tab)).then_some("Increase")
+        }
+        _ => Some("Next"),
     };
-    paint_prompt_bar(
-        ctx,
-        theme,
-        device,
-        session.pad_style(),
-        &[
-            (PromptGlyph::Tabs, "Part"),
-            (PromptGlyph::Navigate, "Choose"),
-            (PromptGlyph::Confirm, confirm),
-            (PromptGlyph::ActionX, "Random"),
-            (PromptGlyph::ActionY, "Undo"),
-            (
-                PromptGlyph::Back,
-                if room.in_palette { "Rows" } else { "Done" },
-            ),
-        ],
-        scale,
-    );
-    session.wardrobe = Some(room);
-    match picked {
-        _ if done => UiCommand::Back,
-        Some(dress) => UiCommand::Dress(dress),
-        None => UiCommand::None,
+    if let Some(label) = confirm {
+        actions.push((PromptGlyph::Confirm, label, UiCommand::ConfirmWardrobe));
     }
+    actions.extend([
+        (
+            PromptGlyph::ActionX,
+            "Random",
+            UiCommand::Dress(Dress::Random),
+        ),
+        (PromptGlyph::ActionY, "Undo", UiCommand::Dress(Dress::Undo)),
+        (
+            PromptGlyph::Back,
+            if room.in_palette { "Rows" } else { "Done" },
+            UiCommand::Back,
+        ),
+    ]);
+    let action = action_bar(ctx, theme, device, session.pad_style(), &actions, scale);
+    session.wardrobe = Some(room);
+    picked.map_or(action, UiCommand::Dress)
 }
 
 /// Dragging turns the skier, the wheel brings the camera closer.
@@ -210,46 +209,6 @@ fn turn_by_hand(ctx: &egui::Context, room: &mut Wardrobe, stage: Rect) {
                 room.zoom_by((-f64::from(wheel) * 0.002).exp());
             }
         });
-}
-
-/// Name of the look and a line about it, under the block of snow.
-fn paint_name(
-    painter: &egui::Painter,
-    theme: &UiTheme,
-    look: &Look,
-    small: String,
-    stage: Rect,
-    scale: f32,
-) {
-    let name = presets().iter().find(|p| p.look == *look);
-    let name = name.map_or("YOUR OWN", |p| &p.name).to_uppercase();
-    let title = painter.layout_no_wrap(
-        name,
-        FontId::proportional(17.0 * scale),
-        theme.text_primary(),
-    );
-    let small = painter.layout_no_wrap(
-        small,
-        FontId::proportional(12.0 * scale),
-        theme.text_muted(),
-    );
-    let size = vec2(
-        title.size().x.max(small.size().x) + 44.0 * scale,
-        50.0 * scale,
-    );
-    let card = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 40.0 * scale), size);
-    paint_slant_rect(
-        painter,
-        card,
-        theme.slant * 0.6 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.2, theme.outline()),
-    );
-    let at = |galley: &egui::Galley, y: f32| {
-        pos2(card.center().x + 3.0 * scale - galley.size().x * 0.5, y)
-    };
-    painter.galley(at(&title, card.top() + 6.0 * scale), title, Color32::WHITE);
-    painter.galley(at(&small, card.top() + 28.0 * scale), small, Color32::WHITE);
 }
 
 fn height_text(body: Body, units: Units) -> String {
@@ -280,7 +239,7 @@ fn history(
             let scale = scale.min(area.width() / 248.);
             let step = 77. * scale;
             let text = if at == count {
-                format!("EDIT / {count}")
+                format!("Edit / {count}")
             } else {
                 format!("{:02} / {count:02}", at + 1)
             };
@@ -295,13 +254,13 @@ fn history(
             for (x, label, enabled, dress) in [
                 (
                     strip.left(),
-                    format!("{}  PREV", keys[0]),
+                    format!("{}  Prev", keys[0]),
                     at > 0,
                     Dress::Previous,
                 ),
                 (
                     strip.right() - step,
-                    format!("NEXT  {}", keys[1]),
+                    format!("Next  {}", keys[1]),
                     at + 1 < count,
                     Dress::Next,
                 ),
@@ -316,7 +275,7 @@ fn history(
                 } else {
                     (theme.panel_hi(), theme.accent())
                 };
-                paint_slant_rect(ui.painter(), rect, 5. * scale, fill, Stroke::NONE);
+                ui.painter().rect_filled(rect, 4., fill);
                 ui.painter().text(
                     rect.center(),
                     Align2::CENTER_CENTER,
@@ -349,17 +308,14 @@ fn draw_tabs(
             let height = (area.height() / Tab::COUNT as f32 - gap).min(34.0 * scale);
             for tab in Tab::all() {
                 let size = vec2(area.width(), height);
-                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                 let on = tab == chosen;
-                let (fill, text) = if on {
-                    (theme.accent(), theme.text_dark())
-                } else if response.hovered() {
-                    (theme.panel_hi(), theme.text_primary())
+                let response = choice_row(ui, theme, size, on, scale);
+                let rect = response.rect;
+                let text = if on {
+                    theme.text_primary()
                 } else {
-                    (theme.well(), theme.text_primary())
+                    theme.text_muted()
                 };
-                let slant = 5.0 * scale;
-                paint_slant_rect(ui.painter(), rect, slant, fill, Stroke::NONE);
                 ui.painter().text(
                     pos2(rect.left() + 14.0 * scale, rect.center().y),
                     Align2::LEFT_CENTER,
@@ -417,7 +373,7 @@ impl Page<'_> {
             if chosen.is_some() {
                 picked = chosen;
             }
-            if focused && self.scroll {
+            if focused && self.scroll && !self.room.in_palette {
                 let area = Rect::from_min_max(
                     pos2(ui.min_rect().left(), top),
                     pos2(ui.min_rect().right(), ui.cursor().top()),
@@ -437,20 +393,22 @@ impl Page<'_> {
                 .iter()
                 .map(|d| [d.1 >> 16, d.1 >> 8, d.1].map(|v| v as u8));
             if self.room.in_palette {
-                self.note(ui, "Arrows move through the colours");
+                self.note(ui, "Choose a colour");
             }
             if let Some(dress) = self.swatches(ui, row, dyes, PALETTE_COLUMNS, 26.0) {
                 picked = Some(dress);
             }
             if part == Part::Skis {
-                self.note(ui, "Looks only. How they ski is chosen under MOUNTAINS.");
+                self.note(ui, "Change ski performance under Skis & light.");
+            } else if part == Part::Hair {
+                self.note(ui, "Headwear is hidden in this preview.");
             }
         }
         picked
     }
 
     fn note(&self, ui: &mut Ui, text: &str) {
-        let size = 12.0 * self.scale;
+        let size = 13.5 * self.scale;
         ui.label(
             RichText::new(text)
                 .size(size)
@@ -462,14 +420,8 @@ impl Page<'_> {
     fn heading(&self, ui: &mut Ui, row: Row, focused: bool, value: Option<&str>) -> egui::Response {
         let (theme, scale) = (self.theme, self.scale);
         let size = vec2(self.width, 28.0 * scale);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        if focused {
-            let slant = 6.0 * scale;
-            let body = Rect::from_min_max(rect.min, pos2(rect.right() - slant, rect.bottom()));
-            paint_slant_rect(ui.painter(), body, slant, theme.panel_hi(), Stroke::NONE);
-            let stripe = Rect::from_min_size(rect.min, vec2(5.0 * scale, rect.height()));
-            paint_slant_rect(ui.painter(), stripe, slant, theme.accent(), Stroke::NONE);
-        }
+        let response = choice_row(ui, theme, size, focused, scale);
+        let rect = response.rect;
         let color = if focused {
             theme.text_primary()
         } else {
@@ -532,10 +484,8 @@ impl Page<'_> {
                 } else {
                     theme.well()
                 };
-                let slant = 4.0 * scale;
-                let edge = Stroke::new(1.0, theme.outline());
-                paint_slant_rect(ui.painter(), rect, slant, fill, edge);
-                let at = rect.center() - text.size() * 0.5 + vec2(slant * 0.5, 0.0);
+                ui.painter().rect_filled(rect, 4., fill);
+                let at = rect.center() - text.size() * 0.5;
                 ui.painter().galley(at, text, color);
                 if response.clicked() {
                     picked = Some(Dress::Set(row, i));
@@ -555,7 +505,8 @@ impl Page<'_> {
         );
         let color = paint([dye.1 >> 16, dye.1 >> 8, dye.1].map(|v| v as u8));
         let edge = Stroke::new(1.2 * scale, self.theme.text_primary());
-        paint_slant_rect(ui.painter(), chip, 4.0 * scale, color, edge);
+        ui.painter()
+            .rect(chip, 3., color, edge, egui::StrokeKind::Inside);
         response.clicked().then_some(Dress::Focus(at))
     }
 
@@ -586,18 +537,16 @@ impl Page<'_> {
             Rect::from_min_size(min, vec2(side, side))
         };
         for (i, colour) in colours.iter().enumerate() {
-            paint_slant_rect(
-                ui.painter(),
-                place(i),
-                2.0 * scale,
-                paint(*colour),
-                Stroke::NONE,
-            );
+            ui.painter().rect_filled(place(i), 3., paint(*colour));
+        }
+        if self.room.in_palette && self.scroll {
+            response.scroll_to_me(None);
         }
         let frame = |i: usize, colour: Color32, wide: f32| {
             let rect = place(i).expand(1.5 * scale);
             let edge = Stroke::new(wide * scale, colour);
-            paint_slant_rect(ui.painter(), rect, 2.0 * scale, Color32::TRANSPARENT, edge);
+            ui.painter()
+                .rect_stroke(rect, 4., edge, egui::StrokeKind::Middle);
         };
         let under = |p: Pos2| (0..colours.len()).find(|&i| place(i).expand(gap * 0.5).contains(p));
         if let Some(i) = response.hover_pos().and_then(under) {
@@ -629,7 +578,7 @@ impl Page<'_> {
             Rect::from_center_size(rect.center(), vec2(self.width - 48.0 * scale, 8.0 * scale));
         let id = ui.scope_id().with(row.label(tab));
         let at = now as f32 / last;
-        let to = slant_slider(ui, self.theme, id, track, at, focused, scale)?;
+        let to = slider_track(ui, self.theme, id, track, at, focused, scale)?;
         let to = (to * last).round() as usize;
         (to != now).then_some(Dress::Set(row, to))
     }
@@ -654,21 +603,31 @@ impl Page<'_> {
                     let size = vec2(width, height * scale);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                     let worn = preset.is_some_and(|p| p.look == *self.look);
-                    let edge = if worn {
-                        Stroke::new(2.0 * scale, theme.accent_warm())
-                    } else if focused {
-                        Stroke::new(2.0 * scale, theme.accent())
-                    } else {
-                        Stroke::new(1.0, theme.outline())
-                    };
                     let fill = if focused || response.hovered() {
                         theme.panel_hi()
                     } else {
                         theme.well()
                     };
-                    let slant = 6.0 * scale;
-                    let body = Rect::from_min_max(rect.min, rect.max - vec2(slant, 0.0));
-                    paint_slant_rect(ui.painter(), body, slant, fill, edge);
+                    ui.painter().rect_filled(rect, 5., fill);
+                    if focused {
+                        ui.painter().rect_stroke(
+                            rect,
+                            5.,
+                            Stroke::new(1.6 * scale, theme.accent()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if worn {
+                        let at = rect.right_top() + vec2(-18., 15.) * scale;
+                        ui.painter().add(Shape::line(
+                            vec![
+                                at + vec2(-5., 0.) * scale,
+                                at + vec2(-1., 4.) * scale,
+                                at + vec2(6., -4.) * scale,
+                            ],
+                            Stroke::new(1.7 * scale, theme.text_primary()),
+                        ));
+                    }
                     let middle = preset.map_or(0.5, |_| 0.32);
                     ui.painter().text(
                         rect.min + vec2(14.0 * scale, rect.height() * middle),
@@ -680,7 +639,7 @@ impl Page<'_> {
                     if let Some(preset) = preset {
                         self.colours_of(ui, &preset.look, rect);
                     }
-                    if focused && self.scroll {
+                    if focused && self.scroll && !self.room.in_palette {
                         response.scroll_to_me(None);
                     }
                     if response.clicked() {
@@ -694,7 +653,7 @@ impl Page<'_> {
             });
         }
         ui.add_space(2.0 * scale);
-        self.note(ui, "Send this code to a friend, or paste one to wear it:");
+        self.note(ui, "Share your outfit with a code.");
         let code = RichText::new(self.look.code());
         let font = (self.width / 57.0 / 0.62).min(12.0 * scale);
         ui.label(code.monospace().size(font).color(theme.accent()));
@@ -719,7 +678,7 @@ impl Page<'_> {
             );
             let chip = Rect::from_min_size(min, vec2(21.0, 11.0) * scale);
             let colour = paint(look.part(part).dyes[dye].srgb());
-            paint_slant_rect(ui.painter(), chip, 3.0 * scale, colour, Stroke::NONE);
+            ui.painter().rect_filled(chip, 2., colour);
         }
     }
 }

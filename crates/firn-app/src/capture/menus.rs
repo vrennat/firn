@@ -1,0 +1,330 @@
+//! Supplemental screen checks for `--scenario shell --menus`. Use the live
+//! shell and the same painter as the skiing scenario, without a window or a save.
+use crate::{
+    controls::{
+        InputDevice::{self, Gamepad, KeyboardMouse},
+        MenuActions,
+    },
+    game::{
+        Confirm, GameSession, Guide, OverviewTab, PlacesTab, Screen, UiCommand,
+        expedition::{Outcome, Phase},
+        places::places,
+        wardrobe::{Dress as Outfit, Row, Tab},
+    },
+    ui::prompts::PadStyle,
+};
+use firn_sim::{
+    input::InputFrame,
+    skier::{Landed, Trick},
+};
+use glam::{DVec2, DVec3};
+use std::time::{Duration, Instant};
+
+fn step(game: &mut GameSession, actions: MenuActions) {
+    game.step_frame(1. / 60., Default::default(), DVec2::ZERO, actions);
+}
+
+fn settle(game: &mut GameSession) {
+    for _ in 0..72 {
+        step(game, MenuActions::default());
+    }
+}
+
+pub(crate) fn wait_for_place(game: &mut GameSession) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while matches!(game.screen, Screen::Loading { .. }) {
+        if Instant::now() > deadline {
+            return Err("timed out waiting for the mountain".into());
+        }
+        step(game, MenuActions::default());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    game.load_error().map_or(Ok(()), |err| Err(err.into()))
+}
+
+pub(crate) fn run(
+    game: &mut GameSession,
+    mut capture: impl FnMut(&str, &mut GameSession, InputDevice) -> Result<(), String>,
+) -> Result<(), String> {
+    use UiCommand::*;
+    settle(game);
+    capture("01a-keyboard", game, KeyboardMouse)?;
+    let choose = MenuActions {
+        down: true,
+        ..Default::default()
+    };
+    let enter = MenuActions {
+        confirm: true,
+        ..Default::default()
+    };
+    step(game, choose);
+    assert_eq!(game.title_items()[game.title_focus].command, GoOverview);
+    step(game, enter);
+    wait_for_place(game)?;
+    settle(game);
+    assert_eq!(game.screen, Screen::Overview);
+    capture("02a-direct", game, KeyboardMouse)?;
+    game.apply_command(Back);
+    assert_eq!(game.screen, Screen::Title);
+    game.apply_command(OpenControls);
+    game.transition_t = 1.;
+    for (name, page) in [("13a-tricks", Guide::Tricks), ("13a-camera", Guide::Camera)] {
+        game.apply_command(SelectGuide(page));
+        capture(name, game, KeyboardMouse)?;
+    }
+    game.apply_command(Back);
+    game.transition_t = 1.;
+    game.apply_command(Ask(Confirm::Quit));
+    capture("14a-cancel", game, KeyboardMouse)?;
+    game.apply_command(ChooseConfirm(0));
+    game.apply_command(GoPlaces);
+    settle(game);
+    game.apply_command(SelectPlacesTab(PlacesTab::Mountains));
+    capture("02c-mountains", game, KeyboardMouse)?;
+    game.apply_command(SelectPlacesTab(PlacesTab::Parks));
+    capture("02d-parks", game, Gamepad)?;
+    let index = |id| places().iter().position(|p| p.id == id).unwrap();
+    game.apply_command(SelectPlace(index("halfmoon")));
+    let progress = game.settings.progress;
+    game.settings.progress.mode = crate::progression::Mode::Earn;
+    game.apply_command(ChoosePlace);
+    assert_eq!(game.screen, Screen::Places);
+    capture("02g-locked", game, KeyboardMouse)?;
+    game.settings.progress = progress;
+    game.status_banner = Option::None;
+    game.apply_command(SelectPlacesTab(PlacesTab::All));
+    game.apply_command(SelectPlace(0));
+    game.apply_command(ChoosePlace);
+    settle(game);
+    game.apply_command(SelectDrop(1));
+    settle(game);
+    capture("02e-needle-gate", game, KeyboardMouse)?;
+    game.apply_command(ScoutDrop);
+    settle(game);
+    capture("03d-scout", game, Gamepad)?;
+    step(
+        game,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Overview);
+    game.apply_command(SelectOverviewTab(OverviewTab::Conditions));
+    game.apply_command(SelectWeather(game.custom_weather_index()));
+    settle(game);
+    step(
+        game,
+        MenuActions {
+            down: true,
+            ..Default::default()
+        },
+    );
+    capture("03e-weather-editor", game, KeyboardMouse)?;
+    game.apply_command(SelectWeather(0));
+    game.apply_command(SelectOverviewTab(OverviewTab::DropPoint));
+    game.apply_command(OpenSettings);
+    settle(game);
+    game.apply_command(Ask(Confirm::ResetOptions(game.options_tab)));
+    capture("14b-reset", game, Gamepad)?;
+    game.apply_command(ChooseConfirm(0));
+    game.apply_command(Back);
+    game.apply_command(DropIn);
+    wait_for_place(game)?;
+    assert_eq!(game.screen, Screen::Skiing);
+    for _ in 0..12 {
+        step(game, MenuActions::default());
+    }
+    // UI fixtures only. No multiplayer connections or trick scores.
+    game.company = Some(crate::net::Company {
+        line: "Together".into(),
+        at: Some(game.last_snapshot.com + DVec3::new(70., -20., 30.)),
+    });
+    game.trick_note = Some((
+        Trick {
+            spins: 2,
+            ..Default::default()
+        },
+        Landed::Clean,
+        1.,
+    ));
+    capture("05b-trick-and-friend", game, KeyboardMouse)?;
+    game.company = Option::None;
+    game.trick_note = Option::None;
+    for _ in 0..315 {
+        step(game, MenuActions::default());
+    }
+    capture("05d-downhill", game, Gamepad)?;
+    let hud = game.settings.hud;
+    game.settings.hud = crate::settings::HudMode::Off;
+    game.settings.button_hints = false;
+    capture("05e-clear", game, Gamepad)?;
+    game.settings.hud = hud;
+    game.settings.button_hints = true;
+    game.apply_command(EnterReplay);
+    game.apply_command(ReplayTogglePause);
+    step(game, MenuActions::default());
+    capture("10a-paused", game, KeyboardMouse)?;
+    game.apply_command(ReplayToggleOrbit);
+    step(game, MenuActions::default());
+    capture("10b-orbit", game, Gamepad)?;
+    game.apply_command(ExitReplay);
+    game.controller_lost();
+    game.transition_t = 1.;
+    capture("12a-disconnect", game, KeyboardMouse)?;
+    game.status_banner = Option::None;
+    let at = game.last_snapshot.time;
+    step(game, choose);
+    step(game, choose);
+    assert_eq!(game.pause_items()[game.pause_focus].command, GoOverview);
+    step(game, enter);
+    step(game, choose);
+    settle(game);
+    capture("12b-preview", game, Gamepad)?;
+    game.apply_command(Back);
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.last_snapshot.time, at);
+    game.apply_command(EnterLookBack);
+    settle(game);
+    for name in ["11a-load", "11b-slip", "11c-plain"] {
+        game.apply_command(CycleOverlay);
+        capture(name, game, KeyboardMouse)?;
+    }
+    game.apply_command(CycleOverlay);
+    game.apply_command(Ask(Confirm::ClearTracks));
+    capture("14c-clear-tracks", game, Gamepad)?;
+    game.apply_command(ChooseConfirm(0));
+    game.apply_command(Back);
+    game.apply_command(OpenWardrobe);
+    for tab in Tab::all() {
+        if matches!(
+            tab.label(),
+            "Looks" | "Body" | "Skis" | "Jacket" | "Headwear"
+        ) {
+            continue;
+        }
+        game.apply_command(Dress(Outfit::Tab(tab)));
+        settle(game);
+        let label = tab.label().to_lowercase().replace(' ', "-");
+        let name = format!("13b-skier-{label}");
+        // The first pass supplies the usable part of the viewport to the camera.
+        capture(&name, game, KeyboardMouse)?;
+        step(game, MenuActions::default());
+        capture(&name, game, KeyboardMouse)?;
+    }
+    let jacket = Tab::Part(crate::character::look::Part::Jacket);
+    let main = jacket
+        .rows()
+        .iter()
+        .position(|&r| r == Row::Dye(0))
+        .unwrap();
+    game.apply_command(Dress(Outfit::Tab(jacket)));
+    game.apply_command(Dress(Outfit::Focus(main)));
+    game.apply_command(ConfirmWardrobe);
+    settle(game);
+    capture("13d-palette", game, Gamepad)?;
+    game.apply_command(Back);
+    game.apply_command(Back);
+    game.apply_command(QuitToTitle);
+
+    // One continuous left turn on Blue Amphitheatre. The uphill warning
+    // belongs only in the middle frame, even as the skier slows and pivots.
+    game.apply_command(GoOverview);
+    game.apply_command(SelectDrop(3));
+    game.drop_in_sync()?;
+    let left = InputFrame::from_axes(-1., 0., 0., 0., Default::default());
+    for frame in 1..=710 {
+        let input = if frame <= 180 {
+            InputFrame::default()
+        } else {
+            left
+        };
+        game.step_frame(1. / 60., input, DVec2::ZERO, MenuActions::default());
+        let name = match frame {
+            476 => "05f-traverse",
+            575 => "05g-uphill",
+            710 => "05h-turned",
+            _ => continue,
+        };
+        capture(name, game, Gamepad)?;
+    }
+    game.apply_command(QuitToTitle);
+
+    // Longest notes and longest list. Check the final line after scrolling.
+    for (name, id, drop) in [
+        ("02h-high-pressure", "stormglass", 3),
+        ("02i-park", "park", 10),
+    ] {
+        game.apply_command(GoPlaces);
+        game.apply_command(SelectPlace(index(id)));
+        game.apply_command(ChoosePlaceDrop(drop));
+        wait_for_place(game)?;
+        assert_eq!(game.screen, Screen::Overview);
+        settle(game);
+        capture(name, game, Gamepad)?;
+        game.apply_command(Back);
+        assert_eq!(game.screen, Screen::Places);
+    }
+    game.apply_command(SelectPlace(index("clatter")));
+    game.apply_command(ChoosePlaceDrop(1));
+    capture("00-loading", game, KeyboardMouse)?;
+    wait_for_place(game)?;
+    settle(game);
+    capture("02f-race-course", game, KeyboardMouse)?;
+    game.apply_command(DropIn);
+    wait_for_place(game)?;
+    for _ in 0..30 {
+        step(game, MenuActions::default());
+    }
+    assert!(game.race.on().is_some());
+    capture("05c-race", game, Gamepad)?;
+
+    game.apply_command(QuitToTitle);
+    game.apply_command(NewExpedition);
+    game.expedition.as_mut().unwrap().seed = 42;
+    wait_for_place(game)?;
+    game.set_controller(Some("Xbox Controller"), PadStyle::Xbox);
+    settle(game);
+    capture("15-expedition", game, Gamepad)?;
+    game.apply_command(Ask(Confirm::QuitToTitle));
+    capture("14d-end-expedition", game, Gamepad)?;
+    game.apply_command(ChooseConfirm(0));
+    game.apply_command(game.expedition_items()[0].command.clone());
+    for _ in 0..15 {
+        step(game, MenuActions::default());
+    }
+    capture("15a-gates", game, Gamepad)?;
+    game.focus_lost();
+    game.transition_t = 1.;
+    capture("15b-expedition-pause", game, Gamepad)?;
+    // Stage each stop explicitly. The expedition pilot tests the actual journey.
+    game.screen = Screen::Expedition;
+    for (name, phase, leg) in [
+        ("15c-hut", Phase::Hut, 2),
+        ("15d-retry", Phase::Recover, 2),
+        ("15e-lost", Phase::Lost, 2),
+        ("15f-final", Phase::Fork, 5),
+        ("15g-won", Phase::Won, 6),
+    ] {
+        let e = game.expedition.as_mut().unwrap();
+        e.phase = phase;
+        e.cleared = leg;
+        e.outcome = matches!(phase, Phase::Lost | Phase::Recover).then_some(Outcome::Missed);
+        e.recoveries = match phase {
+            Phase::Lost => 0,
+            Phase::Recover => 1,
+            _ => 2,
+        };
+        // Rounded sample totals from the seed 42 pilot, so the result rows
+        // exercise real time, vertical and speed widths.
+        (e.seconds, e.vertical) = match leg {
+            6 => (601., 2444.),
+            5 => (493., 2059.),
+            _ => (167., 888.),
+        };
+        e.top_speed = 15.56;
+        e.crashes = u8::from(matches!(phase, Phase::Lost | Phase::Recover));
+        capture(name, game, Gamepad)?;
+    }
+    Ok(())
+}

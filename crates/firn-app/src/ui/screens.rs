@@ -6,6 +6,8 @@ mod confirm;
 mod expedition;
 mod help;
 mod hud;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod navigation;
 mod overview;
 mod places;
 mod playback;
@@ -23,10 +25,10 @@ use crate::{
     replay::ShotKind,
     settings::{HudMode, TimeOfDay},
     ui::{
-        prompts::{PromptGlyph, paint_prompt_bar},
+        prompts::{PromptGlyph, action_bar, paint_prompt_bar},
         theme::{
-            UiTheme, menu_button, paint_accent_bar, paint_italic_wordmark, paint_slant_rect,
-            pointer_moved, slant_menu_button, slant_tab, wordmark_height,
+            UiTheme, action_button, choice_row, menu_button, paint_italic_wordmark, pointer_moved,
+            tab_button,
         },
     },
 };
@@ -84,9 +86,9 @@ pub fn draw_screen(
 /// Brief notice at the top of whichever screen is showing.
 fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
     let (msg, color) = if session.pin_toast_timer > 0.0 {
-        ("PIN SET".to_owned(), theme.accent_warm())
+        ("Pin set".to_owned(), theme.accent_warm())
     } else if let Some((msg, _)) = &session.status_banner {
-        (msg.to_uppercase(), theme.accent())
+        (msg.clone(), theme.text_primary())
     } else {
         return;
     };
@@ -100,13 +102,7 @@ fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scal
         pos2(screen.center().x, screen.top() + 32.0 * scale),
         vec2(galley.size().x + 42.0 * scale, 34.0 * scale),
     );
-    paint_slant_rect(
-        &painter,
-        rect,
-        theme.slant * 0.6 * scale,
-        theme.panel_solid(),
-        Stroke::new(1.8 * scale, color),
-    );
+    painter.rect_filled(rect, 6., theme.panel_bg());
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
 }
 
@@ -140,17 +136,25 @@ fn paint_fps(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale:
     };
     let mut lines = vec![line(
         format!("{:.0} FPS", session.fps),
-        11.0,
+        13.,
         theme.text_primary(),
     )];
-    lines.extend(limits(session).map(|text| line(text, 8.5, theme.text_muted())));
-    let at = ctx.content_rect().min + vec2(6.0, 4.0) * scale;
+    lines.extend(limits(session).map(|text| line(text, 11., theme.text_muted())));
+    let screen = ctx.content_rect();
     let size = lines.iter().fold(vec2(0.0, 0.0), |all, l| {
         vec2(all.x.max(l.size().x), all.y + l.size().y)
     });
+    let at = if session.screen == Screen::Skiing
+        && session.expedition.is_none()
+        && session.camera.mode != CamMode::Scout
+    {
+        screen.min + vec2(24., 22.) * scale
+    } else {
+        screen.right_top() + vec2(-24., 22.) * scale - vec2(size.x, 0.)
+    };
     painter.rect_filled(
-        Rect::from_min_size(at, size).expand(3.0 * scale),
-        2.0 * scale,
+        Rect::from_min_size(at, size).expand(7. * scale),
+        5.,
         theme.panel_bg(),
     );
     let mut y = at.y;
@@ -188,37 +192,19 @@ fn paint_panel(
         ),
         size,
     );
-    paint_slant_rect(
-        &bg,
-        panel,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.5, theme.accent()),
-    );
-    let left = panel.left() + 26.0 * scale;
-    paint_italic_wordmark(
-        &bg,
-        pos2(left, panel.top() + 18.0 * scale),
+    bg.rect_filled(panel, 10., theme.panel_solid());
+    bg.text(
+        panel.min + vec2(26., 14.) * scale,
+        Align2::LEFT_TOP,
         title,
-        26.0 * scale,
+        FontId::proportional(30. * scale),
         theme.text_primary(),
-        Color32::from_black_alpha(160),
-    );
-    paint_accent_bar(
-        &bg,
-        Rect::from_min_size(
-            pos2(left, panel.top() + 54.0 * scale),
-            vec2(size.x - 52.0 * scale, 4.0 * scale),
-        ),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
     );
     (panel, bg)
 }
 
 /// Draws a slider along `track`. Returns the fraction under a pressed pointer.
-fn slant_slider(
+fn slider_track(
     ui: &mut Ui,
     theme: &UiTheme,
     id: egui::Id,
@@ -227,29 +213,25 @@ fn slant_slider(
     lit: bool,
     scale: f32,
 ) -> Option<f32> {
-    let slant = 3.0 * scale;
-    paint_slant_rect(
-        ui.painter(),
-        track,
-        slant,
-        theme.well(),
-        Stroke::new(1.0, theme.outline()),
-    );
+    let p = ui.painter();
+    let track = Rect::from_center_size(track.center(), vec2(track.width(), 5. * scale));
     let x = track.left() + track.width() * fraction;
-    if fraction > 0.0 {
-        let filled = Rect::from_min_max(track.min, pos2(x, track.bottom()));
-        paint_slant_rect(ui.painter(), filled, slant, theme.accent(), Stroke::NONE);
-    }
-    // Wider than it looks, so the ends are easy to reach.
-    let grab = track.expand2(vec2(10.0, 9.0) * scale);
+    let center = pos2(x, track.center().y);
+    let grab = track.expand2(vec2(10., 12.) * scale);
     let resp = ui.interact(grab, id, egui::Sense::click_and_drag());
-    let knob_h = if lit || resp.hovered() { 24.0 } else { 20.0 };
-    paint_slant_rect(
-        ui.painter(),
-        Rect::from_center_size(pos2(x, track.center().y), vec2(8.0, knob_h) * scale),
-        5.0 * scale,
+    let active = lit || resp.hovered() || resp.dragged();
+    p.rect_filled(track, 3., theme.outline());
+    if fraction > 0. {
+        p.rect_filled(
+            Rect::from_min_max(track.min, pos2(x, track.bottom())),
+            3.,
+            theme.accent(),
+        );
+    }
+    p.circle_filled(
+        center,
+        (if active { 8. } else { 6. }) * scale,
         theme.text_primary(),
-        Stroke::new(1.0, theme.text_dark()),
     );
     resp.interact_pointer_pos()
         .map(|p| ((p.x - track.left()) / track.width()).clamp(0.0, 1.0))
@@ -280,11 +262,18 @@ fn menu_list_with_side(
     scale: f32,
 ) -> UiCommand {
     let mut cmd = UiCommand::None;
-    let gap = (row_h * 0.17).round_ui();
-    let row_h = row_h.min(size.y / items.len() as f32 - gap).max(22.0);
+    let gap = (row_h * 0.07).round_ui();
+    let divider = items.iter().any(|i| i.command == UiCommand::OpenWardrobe);
+    let break_h = if divider { 24. * scale } else { 0. };
+    let row_h = row_h
+        .min((size.y - break_h) / items.len() as f32 - gap)
+        .max(22.0);
     ui.spacing_mut().item_spacing.y = gap;
     let moved = pointer_moved(ui);
     for (i, item) in items.iter().enumerate() {
+        if item.command == UiCommand::OpenWardrobe {
+            ui.add_space(break_h);
+        }
         let accent = match item.tone {
             Tone::Normal => theme.accent(),
             Tone::Warm => theme.accent_warm(),
@@ -315,17 +304,7 @@ fn menu_list_with_side(
                     *focus = i;
                     cmd = item.command.clone();
                 }
-                if menu_button(
-                    ui,
-                    theme,
-                    vec2(side_w, row_h),
-                    side_label,
-                    None,
-                    false,
-                    theme.accent_alert(),
-                    scale,
-                )
-                .clicked()
+                if action_button(ui, theme, vec2(side_w, row_h), side_label, false, scale).clicked()
                 {
                     cmd = side_cmd.clone();
                 }
@@ -364,133 +343,100 @@ fn draw_loading(
         egui::Order::Background,
         egui::Id::unique("loading_bg"),
     ));
-    painter.rect_filled(screen, 0.0, Color32::from_rgb(8, 17, 36));
-    // Subtle diagonal alpine sheen stripes.
-    let stripe_rect = Rect::from_min_max(
-        pos2(screen.left() + screen.width() * 0.56, screen.top()),
-        pos2(screen.left() + screen.width() * 0.72, screen.bottom()),
-    );
-    paint_slant_rect(
-        &painter,
-        stripe_rect,
-        screen.height() * 0.18,
-        Color32::from_rgba_unmultiplied(28, 72, 134, 48),
-        Stroke::NONE,
-    );
-
+    painter.rect_filled(screen, 0., theme.panel_solid());
     let progress = session.load_progress();
-    let cx = screen.center().x;
-    let cy = screen.center().y;
-    let bar_w = (460.0 * scale).min(screen.width() * 0.72);
-    let title_h = 54.0 * scale;
-
+    let width = (480. * scale).min(screen.width() * 0.72);
+    let start = screen.center() - vec2(width / 2., 78. * scale);
     paint_italic_wordmark(
         &painter,
-        pos2(cx - bar_w * 0.5, cy - 108.0 * scale),
+        start,
         "FIRN",
-        title_h,
+        46. * scale,
         theme.text_primary(),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 140),
-    );
-    paint_accent_bar(
-        &painter,
-        Rect::from_min_size(
-            pos2(cx - bar_w * 0.5, cy - 42.0 * scale),
-            vec2(bar_w, theme.bar_thickness * scale),
-        ),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
+        Color32::TRANSPARENT,
     );
 
-    let bar_rect = Rect::from_min_size(
-        pos2(cx - bar_w * 0.5, cy - 8.0 * scale),
-        vec2(bar_w, 20.0 * scale),
-    );
-    paint_slant_rect(
-        &painter,
-        bar_rect,
-        theme.slant * 0.7 * scale,
-        Color32::from_rgba_unmultiplied(16, 32, 64, 240),
-        Stroke::new(
-            1.5 * scale,
-            Color32::from_rgba_unmultiplied(90, 150, 215, 160),
-        ),
-    );
-    let fill_w = (bar_w - 6.0 * scale) * progress.fraction.clamp(0.05, 1.0);
-    let fill_rect = Rect::from_min_size(
-        pos2(bar_rect.left() + 3.0 * scale, bar_rect.top() + 3.0 * scale),
-        vec2(fill_w, bar_rect.height() - 6.0 * scale),
-    );
-    paint_slant_rect(
-        &painter,
-        fill_rect,
-        theme.slant * 0.6 * scale,
+    let bar = Rect::from_min_size(start + vec2(0., 86.) * scale, vec2(width, 4. * scale));
+    let fraction = progress.fraction.clamp(0., 1.);
+    painter.rect_filled(bar, 3., theme.panel_hi());
+    painter.rect_filled(
+        Rect::from_min_size(bar.min, vec2(width * fraction, bar.height())),
+        3.,
         theme.accent(),
-        Stroke::NONE,
     );
-
     painter.text(
-        pos2(bar_rect.left(), bar_rect.bottom() + 18.0 * scale),
-        Align2::LEFT_CENTER,
+        bar.left_bottom() + vec2(0., 16.) * scale,
+        Align2::LEFT_TOP,
         &progress.stage,
-        FontId::proportional(14.5 * scale),
+        FontId::proportional(16. * scale),
         theme.text_primary(),
     );
     painter.text(
-        pos2(bar_rect.right(), bar_rect.bottom() + 18.0 * scale),
-        Align2::RIGHT_CENTER,
-        format!("{:3.0}%", progress.fraction * 100.0),
-        FontId::monospace(14.5 * scale),
+        bar.right_bottom() + vec2(0., 16.) * scale,
+        Align2::RIGHT_TOP,
+        format!("{:.0}%", fraction * 100.),
+        FontId::monospace(15. * scale),
         theme.accent(),
     );
-
+    let cx = screen.center().x;
     const TIPS: [&str; 6] = [
         "Set a pin above a line you like. Holding restart brings you straight back.",
         "Right stick down before a lip, flick it up on top. The longer, the higher.",
         "Lean on the outside ski on firm snow. Spread your weight in powder.",
         "Shaded slopes stay cold. After a storm, look there for the best powder.",
         "Pause and look back to see your line coloured by speed, load or slip.",
-        "Scout a drop first: fly down the face before you commit to it.",
+        "Scout a run to fly down the face before you commit to it.",
     ];
     let tip = ctx.input(|i| i.time / 6.0) as usize % TIPS.len();
     painter.text(
         pos2(cx, screen.bottom() - 56.0 * scale),
         Align2::CENTER_CENTER,
         TIPS[tip],
-        FontId::proportional(13.5 * scale),
+        FontId::proportional(15. * scale),
         theme.text_muted(),
     );
 
     UiCommand::None
 }
 
-/// Dark slanted left panel shared by Title and Pause so menus always read cleanly
-/// over bright snow. Returns the panel rectangle.
-fn paint_left_scrim(ctx: &egui::Context, id: &'static str, scale: f32) -> (Rect, egui::Painter) {
+/// The left edge must carry small text even on a sunlit slope. Fade to
+/// the untouched scene before the skier, including in a short window.
+fn paint_left_scrim(ctx: &egui::Context, id: &'static str, width: f32) -> (Rect, egui::Painter) {
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::unique(id),
     ));
-    let scrim = Rect::from_min_max(
-        screen.min,
-        pos2(
-            screen.left() + (430.0 * scale).min(screen.width() * 0.48),
-            screen.bottom(),
-        ),
-    );
-    paint_slant_rect(
-        &painter,
-        scrim,
-        46.0 * scale,
-        Color32::from_rgba_unmultiplied(7, 16, 38, 218),
-        Stroke::new(
-            2.0 * scale,
-            Color32::from_rgba_unmultiplied(38, 218, 255, 130),
-        ),
-    );
-    (scrim, painter)
+    let mut shade = egui::Mesh::default();
+    for (i, (t, a)) in [
+        (0., 247),
+        // Hold the shade through the right-aligned distances and park grades.
+        (0.53, 240),
+        (0.86, 236),
+        (0.95, 233),
+        (1.02, 212),
+        (1.16, 112),
+        (1.32, 24),
+        (1.4, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = screen.left() + width * t;
+        let c = Color32::from_rgba_unmultiplied(9, 19, 26, a);
+        shade.colored_vertex(pos2(x, screen.top()), c);
+        shade.colored_vertex(pos2(x, screen.bottom()), c);
+        if i != 0 {
+            let n = i as u32 * 2;
+            shade.add_triangle(n - 2, n - 1, n);
+            shade.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    painter.add(Shape::mesh(shade));
+    (
+        Rect::from_min_size(screen.min, vec2(width, screen.height())),
+        painter,
+    )
 }
 
 fn draw_title(
@@ -501,158 +447,118 @@ fn draw_title(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
-    let slide = theme.slide_offset(session.transition_t, scale);
-    let mut cmd = UiCommand::None;
-
-    let (_, bg_painter) = paint_left_scrim(ctx, "title_scrim", scale);
-
-    // Top-right active conditions badge.
-    let weather = session.active_weather();
-    let badge_w = 248.0 * scale;
-    let badge_rect = Rect::from_min_size(
-        pos2(
-            screen.right() - badge_w - 28.0 * scale,
-            screen.top() + 22.0 * scale,
-        ),
-        vec2(badge_w, 48.0 * scale),
-    );
-    paint_slant_rect(
-        &bg_painter,
-        badge_rect,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.2, Color32::from_rgba_unmultiplied(80, 160, 230, 120)),
-    );
-    bg_painter.text(
-        pos2(
-            badge_rect.left() + 16.0 * scale,
-            badge_rect.top() + 16.0 * scale,
-        ),
-        Align2::LEFT_CENTER,
-        weather.name.to_uppercase(),
-        FontId::proportional(12.5 * scale),
-        theme.accent(),
-    );
-    bg_painter.text(
-        pos2(
-            badge_rect.left() + 16.0 * scale,
-            badge_rect.top() + 34.0 * scale,
-        ),
-        Align2::LEFT_CENTER,
-        format!(
-            "{}  •  {}",
-            session.settings.time_of_day.label(),
-            session.settings.ski.name()
-        ),
-        FontId::proportional(11.5 * scale),
-        theme.text_muted(),
-    );
-
-    paint_controller_status(
+    let (panel, bg) = paint_left_scrim(
         ctx,
-        theme,
-        session,
-        badge_rect.bottom() + 8.0 * scale,
-        scale,
+        "title_scrim",
+        (407. * scale).min(screen.width() * 0.45),
     );
-
-    let left_x = screen.left() + 44.0 * scale - slide;
-    let top_y = screen.top() + 52.0 * scale;
-
-    // Hero bold-italic vector wordmark + thick cyan/gold slanted bar.
-    let fg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::unique("title_wordmark"),
-    ));
-    let word_h = 74.0 * scale;
+    let left = panel.left() + 40. * scale - theme.slide_offset(session.transition_t, scale);
+    let width = panel.width() - 86. * scale;
+    let x = left + 15. * scale;
+    let s = scale.min(screen.height() / 720.);
+    let logo_h = 52. * s;
+    let top = screen.top() + 65. * s;
     paint_italic_wordmark(
-        &fg,
-        pos2(left_x, top_y),
+        &bg,
+        pos2(x, top),
         "FIRN",
-        word_h,
+        logo_h,
         theme.text_primary(),
-        Color32::from_rgba_unmultiplied(6, 12, 28, 210),
-    );
-    paint_accent_bar(
-        &fg,
-        Rect::from_min_size(
-            pos2(left_x, top_y + word_h + 14.0 * scale),
-            vec2(310.0 * scale, 7.0 * scale),
-        ),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
-    );
-    fg.text(
-        pos2(left_x + 4.0 * scale, top_y + word_h + 34.0 * scale),
-        Align2::LEFT_CENTER,
-        "BIG-MOUNTAIN FREERIDE",
-        FontId::proportional(13.5 * scale),
-        theme.text_muted(),
+        Color32::TRANSPARENT,
     );
 
-    let mut menu_top = top_y + word_h + 76.0 * scale;
+    let mut cmd = UiCommand::None;
+    let mut menu_top = top + logo_h + 40. * s;
     if let Some(err) = session.load_error() {
-        fg.text(
-            pos2(left_x, top_y + word_h + 56.0 * scale),
-            Align2::LEFT_CENTER,
-            format!("Notice: {err}"),
-            FontId::proportional(12.0 * scale),
+        let note = bg.layout(
+            err.to_owned(),
+            FontId::proportional(14. * scale),
+            theme.accent_alert(),
+            width,
+        );
+        menu_top += note.size().y + 8. * s;
+        bg.galley(
+            pos2(x, menu_top - note.size().y - 8. * s),
+            note,
             theme.accent_alert(),
         );
         egui::Area::new(egui::Id::unique("title_retry_area"))
             .fade_in(false)
-            .fixed_pos(pos2(left_x, top_y + word_h + 68.0 * scale))
+            .fixed_pos(pos2(x, menu_top))
             .show(ctx, |ui| {
-                if slant_tab(ui, theme, "RETRY MOUNTAIN", true, scale).clicked() {
+                if tab_button(ui, theme, "Retry mountain", true, scale).clicked() {
                     cmd = UiCommand::RetryLoad;
                 }
             });
-        menu_top = top_y + word_h + 108.0 * scale;
+        menu_top += 48. * scale;
+    } else {
+        let place = session
+            .settings
+            .mountain()
+            .map_or("Test Hill", |m| m.name.as_str());
+        let run = &session.drop_infos[session
+            .settings
+            .drop_index
+            .min(session.drop_infos.len() - 1)];
+        let location = if run.is_test_hill {
+            "Practice".to_owned()
+        } else {
+            format!("{place}   /   {}", run.name)
+        };
+        let text = bg.layout(
+            location,
+            FontId::proportional(15.5 * scale),
+            theme.text_muted(),
+            width,
+        );
+        let height = text.size().y;
+        bg.galley(pos2(x, menu_top), text, theme.text_muted());
+        menu_top += height + 23. * s;
     }
-
+    let room = screen.bottom() - 60. * scale - menu_top;
     let items = session.title_items();
     let mut focus = session.title_focus;
-    let room = screen.bottom() - 48.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("title_menu_area"))
         .fade_in(false)
-        .fixed_pos(pos2(left_x, menu_top))
+        .fixed_pos(pos2(left, menu_top))
         .show(ctx, |ui| {
-            let size = vec2(320.0 * scale, room);
-            let picked = menu_list(ui, theme, &items, &mut focus, size, 54.0 * scale, scale);
+            if session.confirm.is_some() {
+                ui.disable();
+            }
+            let picked = menu_list(
+                ui,
+                theme,
+                &items,
+                &mut focus,
+                vec2(width, room),
+                46. * scale,
+                scale,
+            );
             if picked != UiCommand::None {
                 cmd = picked;
             }
         });
-    session.title_focus = focus;
-
+    if session.confirm.is_none() {
+        session.title_focus = focus;
+    }
+    let mut prompts = vec![
+        (PromptGlyph::Navigate, "Choose"),
+        (PromptGlyph::Confirm, "Select"),
+    ];
     if session.load_error().is_some() {
-        paint_prompt_bar(
+        prompts.push((PromptGlyph::ActionY, "Retry load"));
+    }
+    if session.confirm.is_none() {
+        crate::ui::prompts::paint_title_prompts(
             ctx,
             theme,
             device,
             session.pad_style(),
-            &[
-                (PromptGlyph::Navigate, "Choose"),
-                (PromptGlyph::Confirm, "Select"),
-                (PromptGlyph::ActionY, "Retry Load"),
-            ],
-            scale,
-        );
-    } else {
-        paint_prompt_bar(
-            ctx,
-            theme,
-            device,
-            session.pad_style(),
-            &[
-                (PromptGlyph::Navigate, "Choose"),
-                (PromptGlyph::Confirm, "Select"),
-            ],
+            &prompts,
+            x,
             scale,
         );
     }
-
     cmd
 }
 
@@ -667,42 +573,37 @@ fn draw_pause(
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 
-    let (panel, bg) = paint_left_scrim(ctx, "pause_scrim", scale);
+    let (panel, bg) = paint_left_scrim(
+        ctx,
+        "pause_scrim",
+        (407. * scale).min(screen.width() * 0.45),
+    );
 
     let card_w = (340.0 * scale).min(panel.width() - 72.0 * scale);
-    let left_x = screen.left() + 44.0 * scale - slide;
-    let top_y = screen.top() + 52.0 * scale;
-
-    paint_italic_wordmark(
-        &bg,
-        pos2(left_x, top_y),
-        "PAUSED",
-        42.0 * scale,
+    let left_x = screen.left() + 40.0 * scale - slide;
+    let top_y = screen.top() + 54.0 * scale;
+    bg.text(
+        pos2(left_x + 15. * scale, top_y),
+        Align2::LEFT_TOP,
+        "Paused",
+        FontId::proportional(38. * scale),
         theme.text_primary(),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-    );
-    paint_accent_bar(
-        &bg,
-        Rect::from_min_size(
-            pos2(left_x, top_y + 52.0 * scale),
-            vec2(card_w, 6.0 * scale),
-        ),
-        theme.slant * scale,
-        theme.accent(),
-        theme.accent_warm(),
     );
 
     let items = session.pause_items();
     let pinned = session.ride.pin().is_some() && session.expedition.is_none();
     let mut focus = session.pause_focus;
     let menu_top = top_y + 74.0 * scale;
-    let room = screen.bottom() - 48.0 * scale - menu_top;
+    let room = screen.bottom() - 60.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
         .show(ctx, |ui| {
+            if session.confirm.is_some() {
+                ui.disable();
+            }
             let size = vec2(card_w, room);
-            let side = pinned.then_some((UiCommand::RestartRun, "CLEAR", UiCommand::ClearPin));
+            let side = pinned.then_some((UiCommand::RestartRun, "Clear pin", UiCommand::ClearPin));
             cmd = menu_list_with_side(
                 ui,
                 theme,
@@ -714,23 +615,25 @@ fn draw_pause(
                 scale,
             );
         });
-    session.pause_focus = focus;
+    if session.confirm.is_none() {
+        session.pause_focus = focus;
+    }
 
     paint_run_card(&bg, theme, session, screen, scale);
-    paint_controller_status(ctx, theme, session, screen.top() + 22.0 * scale, scale);
 
     let mut prompts = vec![
         (PromptGlyph::Navigate, "Choose"),
         (PromptGlyph::Confirm, "Select"),
     ];
     if pinned {
-        prompts.push((PromptGlyph::ActionY, "Clear Pin"));
+        prompts.push((PromptGlyph::ActionY, "Clear pin"));
     }
     #[cfg(not(target_arch = "wasm32"))]
     prompts.push((PromptGlyph::Feedback, "Feedback"));
     prompts.push((PromptGlyph::Back, "Resume"));
-    paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
-
+    if session.confirm.is_none() {
+        paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
+    }
     cmd
 }
 
@@ -750,13 +653,7 @@ fn paint_run_card(
         ),
         size,
     );
-    paint_slant_rect(
-        painter,
-        card,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.2, theme.outline()),
-    );
+    painter.rect_filled(card, 7., theme.panel_bg());
     let left = card.left() + 22.0 * scale;
     let place = session.expedition.as_ref().map_or_else(
         || {
@@ -770,25 +667,25 @@ fn paint_run_card(
     painter.text(
         pos2(left, card.top() + 22.0 * scale),
         Align2::LEFT_CENTER,
-        place.to_uppercase(),
-        FontId::proportional(16.0 * scale),
+        place,
+        FontId::proportional(18.0 * scale),
         theme.text_primary(),
     );
     painter.text(
         pos2(left, card.top() + 42.0 * scale),
         Align2::LEFT_CENTER,
         session.setup_summary(),
-        FontId::proportional(11.5 * scale),
+        FontId::proportional(13.5 * scale),
         theme.accent(),
     );
     let stats = session.stats;
     let units = session.settings.units;
     let seconds = stats.time as u64;
     for (i, (label, value)) in [
-        ("TIME", format!("{}:{:02}", seconds / 60, seconds % 60)),
-        ("TOP SPEED", units.speed_text(stats.top_speed)),
-        ("VERTICAL", units.height_text(stats.vertical)),
-        ("DISTANCE", units.distance_text(stats.distance)),
+        ("Time", format!("{}:{:02}", seconds / 60, seconds % 60)),
+        ("Top speed", units.speed_text(stats.top_speed)),
+        ("Vertical", units.height_text(stats.vertical)),
+        ("Distance", units.distance_text(stats.distance)),
     ]
     .into_iter()
     .enumerate()
@@ -799,14 +696,14 @@ fn paint_run_card(
             pos2(x, y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(10.5 * scale),
+            FontId::proportional(13. * scale),
             theme.text_muted(),
         );
         painter.text(
             pos2(x, y + 18.0 * scale),
             Align2::LEFT_CENTER,
             value,
-            FontId::monospace(18.0 * scale),
+            FontId::proportional(18. * scale),
             theme.text_primary(),
         );
     }
@@ -831,60 +728,6 @@ fn format_controller_label(raw: &str) -> String {
         out.push('…');
         out
     }
-}
-
-/// Paints a compact top-right badge showing the connected controller's name,
-/// or "No controller" in muted text when none is connected.
-fn paint_controller_status(
-    ctx: &egui::Context,
-    theme: &UiTheme,
-    session: &GameSession,
-    top_y: f32,
-    scale: f32,
-) {
-    let screen = ctx.content_rect();
-    let badge_w = 248.0 * scale;
-    let badge_h = 34.0 * scale;
-    let rect = Rect::from_min_size(
-        pos2(screen.right() - badge_w - 28.0 * scale, top_y),
-        vec2(badge_w, badge_h),
-    );
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::unique("controller_status_badge"),
-    ));
-    let connected = session.controller_name().is_some();
-    let border = if connected {
-        Stroke::new(1.2, Color32::from_rgba_unmultiplied(80, 160, 230, 130))
-    } else {
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 120, 160, 85))
-    };
-    paint_slant_rect(
-        &painter,
-        rect,
-        theme.slant * 0.65 * scale,
-        theme.panel_bg(),
-        border,
-    );
-    let cy = rect.center().y;
-    let dot_pos = pos2(rect.left() + 18.0 * scale, cy);
-    let dot_col = if connected {
-        theme.accent()
-    } else {
-        Color32::from_rgba_unmultiplied(120, 145, 175, 130)
-    };
-    painter.circle_filled(dot_pos, 4.0 * scale, dot_col);
-    let (label, text_col) = match session.controller_name() {
-        Some(name) => (format_controller_label(name), theme.text_primary()),
-        None => ("No controller".to_owned(), theme.text_muted()),
-    };
-    painter.text(
-        pos2(rect.left() + 30.0 * scale, cy),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(11.5 * scale),
-        text_col,
-    );
 }
 
 /// Paints a crisp 3D-projected pin / drop-point diamond beacon and label.
@@ -921,31 +764,29 @@ fn paint_world_beacon(
         Stroke::new(1.5 * scale, theme.text_dark()),
     ));
 
+    if label.is_empty() && detail.is_empty() {
+        return;
+    }
     let tag = if detail.is_empty() {
-        label.to_string()
+        label.to_owned()
     } else {
         format!("{label}  {detail}")
     };
-    let galley = painter.layout_no_wrap(
+    let screen = ctx.content_rect().shrink(6. * scale);
+    let galley = painter.layout(
         tag,
-        FontId::proportional(11.0 * scale),
+        FontId::proportional(13. * scale),
         theme.text_primary(),
+        (screen.width() - 21. * scale).max(1.),
     );
-    let w = galley.size().x + 24.0 * scale;
-    let box_rect =
-        Rect::from_center_size(pos2(pos.x, pos.y - r - 15.0 * scale), vec2(w, 22.0 * scale));
-    paint_slant_rect(
-        &painter,
-        box_rect,
-        4.0 * scale,
-        theme.panel_bg(),
-        Stroke::new(1.2, color),
+    let size = galley.size() + vec2(21., 10.) * scale;
+    let half = size.x * 0.5;
+    let center = pos2(
+        pos.x.max(screen.left() + half).min(screen.right() - half),
+        (pos.y - r - 19. * scale).max(screen.top() + size.y * 0.5),
     );
-    painter.galley(
-        box_rect.center() - galley.size() * 0.5,
-        galley,
-        Color32::WHITE,
-    );
+    painter.rect_filled(Rect::from_center_size(center, size), 5., theme.panel_bg());
+    painter.galley(center - galley.size() * 0.5, galley, Color32::WHITE);
 }
 
 /// Runs one frame and returns every text painted, with its area.
@@ -1014,6 +855,22 @@ fn click_at(
     painted(ctx, session, size, vec![egui::Event::PointerMoved(at)]);
     painted(ctx, session, size, vec![button(true)]);
     painted(ctx, session, size, vec![button(false)]).1
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn click_label(ctx: &egui::Context, game: &mut GameSession, size: egui::Vec2, label: &str) {
+    // The first pass measures a newly opened area.
+    painted(ctx, game, size, vec![]);
+    let (texts, _) = painted(ctx, game, size, vec![]);
+    let pos = texts
+        .iter()
+        .find(|(t, _)| t == label)
+        .expect(label)
+        .1
+        .center();
+    let command = click_at(ctx, game, size, pos);
+    assert_ne!(command, UiCommand::None, "{label}");
+    game.apply_command(command);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -22,37 +22,33 @@ pub(super) fn draw_confirm(
         .show(ctx, |ui| {
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
             let painter = ui.painter().clone();
-            painter.rect_filled(screen, 0.0, theme.scrim());
+            painter.rect_filled(screen, 0.0, Color32::from_black_alpha(176));
             let size = vec2((500.0 * scale).min(screen.width() * 0.9), 196.0 * scale);
             let card = Rect::from_center_size(screen.center(), size);
-            let slant = theme.slant * scale;
-            paint_slant_rect(
-                &painter,
-                card,
-                slant,
-                theme.panel_solid(),
-                Stroke::new(1.5 * scale, theme.accent()),
-            );
-            let left = card.left() + 30.0 * scale;
-            paint_italic_wordmark(
-                &painter,
-                pos2(left, card.top() + 26.0 * scale),
-                confirm.title(),
-                26.0 * scale,
-                theme.text_primary(),
-                Color32::from_black_alpha(160),
-            );
+            painter.rect_filled(card, 10., theme.panel_solid());
+            let left = card.left() + 26. * scale;
             painter.text(
-                pos2(left, card.top() + 84.0 * scale),
-                Align2::LEFT_CENTER,
+                pos2(left, card.top() + 22. * scale),
+                Align2::LEFT_TOP,
+                confirm.title(),
+                FontId::proportional(26. * scale),
+                theme.text_primary(),
+            );
+            let body = painter.layout(
                 confirm.body(),
-                FontId::proportional(14.0 * scale),
+                FontId::proportional(16. * scale),
+                theme.text_muted(),
+                card.width() - 52. * scale,
+            );
+            painter.galley(
+                pos2(left, card.top() + 66. * scale),
+                body,
                 theme.text_muted(),
             );
             let choices = confirm.choices();
             let gap = 10.0 * scale;
             let n = choices.len() as f32;
-            let w = (card.right() - 30.0 * scale - left - gap * (n - 1.0)) / n;
+            let w = (card.right() - 26.0 * scale - left - gap * (n - 1.0)) / n;
             let moved = pointer_moved(ui);
             for (i, (label, tone, _)) in choices.into_iter().enumerate() {
                 let accent = match tone {
@@ -65,15 +61,20 @@ pub(super) fn draw_confirm(
                     vec2(w, 44.0 * scale),
                 );
                 let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                let resp = menu_button(
-                    &mut slot,
-                    theme,
-                    rect.size(),
+                let (button, resp) = slot.allocate_exact_size(rect.size(), egui::Sense::click());
+                let focused = session.confirm_choice == i;
+                let (fill, ink) = if focused {
+                    (accent, theme.text_dark())
+                } else {
+                    (theme.well(), theme.text_primary())
+                };
+                painter.rect_filled(button, 5., fill);
+                painter.text(
+                    button.center(),
+                    Align2::CENTER_CENTER,
                     label,
-                    None,
-                    session.confirm_choice == i,
-                    accent,
-                    scale,
+                    FontId::proportional(17. * scale),
+                    ink,
                 );
                 if moved && resp.hovered() {
                     session.confirm_choice = i;

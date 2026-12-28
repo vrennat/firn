@@ -19,6 +19,78 @@ pub(crate) fn weather_sliders(
 /// Browsers close the game by closing the tab.
 const CAN_QUIT: bool = !cfg!(target_arch = "wasm32");
 
+/// Pages of the controls reference. The active page never changes bindings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guide {
+    #[default]
+    Skiing,
+    Tricks,
+    Camera,
+}
+
+impl Guide {
+    pub const ALL: [Self; 3] = [Self::Skiing, Self::Tricks, Self::Camera];
+
+    pub(super) fn adjacent(self, forward: bool) -> Self {
+        let i = Self::ALL.iter().position(|page| *page == self).unwrap();
+        Self::ALL[(i + if forward { 1 } else { Self::ALL.len() - 1 }) % Self::ALL.len()]
+    }
+}
+
+/// Run choices are provisional when the player can still resume a run.
+/// Keep camera state across Scout, but leave unrelated settings editable.
+pub(crate) struct PausedRun {
+    camera: Camera,
+    camera_preset: CameraPreset,
+    drop: usize,
+    weather: usize,
+    custom: CustomWeather,
+    light: TimeOfDay,
+    ski: SkiPreset,
+}
+
+impl PausedRun {
+    pub(super) fn capture(game: &GameSession) -> Box<Self> {
+        Box::new(Self {
+            camera: game.camera.clone(),
+            camera_preset: game.settings.camera,
+            drop: game.settings.drop_index,
+            weather: game.settings.weather_index,
+            custom: game.settings.custom_weather,
+            light: game.settings.time_of_day,
+            ski: game.settings.ski,
+        })
+    }
+
+    pub(super) fn keep_run(&self, settings: &mut UserSettings) {
+        settings.drop_index = self.drop;
+        settings.weather_index = self.weather;
+        settings.custom_weather = self.custom;
+        settings.time_of_day = self.light;
+        settings.ski = self.ski;
+    }
+
+    pub(super) fn resume(self, game: &mut GameSession) {
+        self.keep_run(&mut game.settings);
+        game.camera = self.camera;
+        if game.settings.camera != self.camera_preset {
+            game.camera
+                .set_mode(CamMode::from_preset(game.settings.camera));
+        }
+        game.last_view = game.live_view;
+        game.custom_focus = 0;
+        game.sync_settings_to_subsystems();
+    }
+}
+
+#[derive(Default)]
+pub(crate) enum OverviewOrigin {
+    Title,
+    #[default]
+    Places,
+    Pause(Box<PausedRun>),
+}
+
 /// Colour family of a menu entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -65,11 +137,11 @@ pub enum Confirm {
 impl Confirm {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Quit => "QUIT FIRN",
-            Self::Leave => "LEAVE RUN",
-            Self::QuitToTitle => "END RUN",
-            Self::ClearTracks => "CLEAR TRACKS",
-            Self::ResetOptions(_) => "RESET",
+            Self::Quit => "Quit Firn?",
+            Self::Leave => "Leave this run?",
+            Self::QuitToTitle => "End this expedition?",
+            Self::ClearTracks => "Clear tracks?",
+            Self::ResetOptions(_) => "Reset settings?",
         }
     }
 
@@ -77,7 +149,7 @@ impl Confirm {
         match self {
             Self::Quit => "Settings and pins are saved. The current run is not.".into(),
             Self::Leave => "This run and its replay will not be saved.".into(),
-            Self::QuitToTitle => "This run and its replay will be gone.".into(),
+            Self::QuitToTitle => "You’ll lose your progress and return to the title screen.".into(),
             Self::ClearTracks => {
                 "Smooths every track on the mountain. This cannot be undone.".into()
             }
@@ -93,30 +165,38 @@ impl Confirm {
         use Tone::*;
         match self {
             Self::Quit => vec![
-                ("CANCEL", Normal, UiCommand::None),
-                ("QUIT", Danger, UiCommand::Quit),
+                ("Cancel", Normal, UiCommand::None),
+                ("Quit", Danger, UiCommand::Quit),
             ],
             Self::Leave if CAN_QUIT => vec![
-                ("TO TITLE", Warm, UiCommand::QuitToTitle),
-                ("CANCEL", Normal, UiCommand::None),
-                ("QUIT", Danger, UiCommand::Quit),
+                ("To title", Warm, UiCommand::QuitToTitle),
+                ("Cancel", Normal, UiCommand::None),
+                ("Quit", Danger, UiCommand::Quit),
             ],
             Self::Leave | Self::QuitToTitle => vec![
-                ("CANCEL", Normal, UiCommand::None),
-                ("END RUN", Danger, UiCommand::QuitToTitle),
+                ("Cancel", Normal, UiCommand::None),
+                (
+                    if self == Self::QuitToTitle {
+                        "End expedition"
+                    } else {
+                        "End run"
+                    },
+                    Danger,
+                    UiCommand::QuitToTitle,
+                ),
             ],
             Self::ClearTracks => vec![
-                ("CANCEL", Normal, UiCommand::None),
-                ("CLEAR", Danger, UiCommand::ClearTracks),
+                ("Cancel", Normal, UiCommand::None),
+                ("Clear", Danger, UiCommand::ClearTracks),
             ],
             Self::ResetOptions(tab) => vec![
-                ("CANCEL", Normal, UiCommand::None),
-                ("RESET", Danger, UiCommand::ResetOptions(tab)),
+                ("Cancel", Normal, UiCommand::None),
+                ("Reset", Danger, UiCommand::ResetOptions(tab)),
             ],
         }
     }
 
-    /// Index of the safe default (`CANCEL`) button when the dialog opens.
+    /// Index of the safe default (`Cancel`) button when the dialog opens.
     pub fn cancel_index(self) -> usize {
         if matches!(self, Self::Leave) && CAN_QUIT {
             1
@@ -161,34 +241,26 @@ impl GameSession {
     }
 
     pub fn title_items(&self) -> Vec<MenuItem> {
-        let drop = &self.drop_infos[self.settings.drop_index.min(self.drop_infos.len() - 1)];
-        let place = self.settings.mountain().map_or_else(
-            || drop.name.clone(),
-            |m| format!("{} • {}", m.name, drop.name),
-        );
         let mut items = vec![
-            MenuItem::new("DROP IN", UiCommand::DropIn, Tone::Warm).detail(place),
-            MenuItem::new("MOUNTAINS", UiCommand::GoPlaces, Tone::Normal)
-                .detail("Places, drops, snow, skis and Test Hill"),
-            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Tone::Normal)
-                .detail("Your body, clothes, gear and colours"),
-            MenuItem::new("CONTROLS", UiCommand::OpenControls, Tone::Normal)
-                .detail("Keyboard and controller reference"),
-            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Tone::Normal)
-                .detail("Camera, controls, display and audio"),
+            MenuItem::new("Drop in", UiCommand::DropIn, Tone::Normal),
+            MenuItem::new("Choose a run", UiCommand::GoOverview, Tone::Normal),
+            MenuItem::new("Mountains & parks", UiCommand::GoPlaces, Tone::Normal),
+            MenuItem::new("Skier", UiCommand::OpenWardrobe, Tone::Normal),
+            MenuItem::new("Controls", UiCommand::OpenControls, Tone::Normal),
+            MenuItem::new("Settings", UiCommand::OpenSettings, Tone::Normal),
         ];
         if self.company.is_none() {
             items.insert(
-                2,
-                MenuItem::new("EXPEDITION", UiCommand::NewExpedition, Tone::Warm)
-                    .detail("Six descents, two huts, three recoveries"),
+                3,
+                MenuItem::new("Expedition", UiCommand::NewExpedition, Tone::Normal),
             );
         }
         if CAN_QUIT {
-            items.push(
-                MenuItem::new("QUIT", UiCommand::Ask(Confirm::Quit), Tone::Danger)
-                    .detail("Exit to desktop"),
-            );
+            items.push(MenuItem::new(
+                "Quit",
+                UiCommand::Ask(Confirm::Quit),
+                Tone::Danger,
+            ));
         }
         items
     }
@@ -197,10 +269,10 @@ impl GameSession {
         use Tone::*;
         if let Some(e) = &self.expedition {
             let mut items = vec![
-                MenuItem::new("RESUME", UiCommand::Resume, Normal),
-                MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
+                MenuItem::new("Resume", UiCommand::Resume, Normal),
+                MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
-                    "END EXPEDITION",
+                    "End expedition",
                     UiCommand::Ask(Confirm::QuitToTitle),
                     Danger,
                 ),
@@ -209,7 +281,7 @@ impl GameSession {
                 items.insert(
                     1,
                     MenuItem::new(
-                        "RETRY LINE",
+                        "Retry line",
                         UiCommand::ExpeditionChoice(expedition::Choice::Retry),
                         Warm,
                     )
@@ -219,19 +291,19 @@ impl GameSession {
             return items;
         }
         let restart = if self.ride.pin().is_some() {
-            "RESTART FROM PIN"
+            "Restart from pin"
         } else {
-            "RESTART RUN"
+            "Restart run"
         };
         vec![
-            MenuItem::new("RESUME", UiCommand::Resume, Normal),
+            MenuItem::new("Resume", UiCommand::Resume, Normal),
             MenuItem::new(restart, UiCommand::RestartRun, Warm),
-            MenuItem::new("CHANGE DROP", UiCommand::GoOverview, Normal),
-            MenuItem::new("WATCH REPLAY", UiCommand::EnterReplay, Normal),
-            MenuItem::new("LOOK BACK", UiCommand::EnterLookBack, Normal),
-            MenuItem::new("SKIER", UiCommand::OpenWardrobe, Normal),
-            MenuItem::new("SETTINGS", UiCommand::OpenSettings, Normal),
-            MenuItem::new("QUIT", UiCommand::Ask(Confirm::Leave), Danger),
+            MenuItem::new("Choose a run", UiCommand::GoOverview, Normal),
+            MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
+            MenuItem::new("Look back", UiCommand::EnterLookBack, Normal),
+            MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
+            MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
+            MenuItem::new("Leave run", UiCommand::Ask(Confirm::Leave), Danger),
         ]
     }
 
