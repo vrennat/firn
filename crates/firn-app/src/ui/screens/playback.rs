@@ -69,12 +69,7 @@ pub(super) fn draw_replay(
             UiCommand::ReplayToggleOrbit,
         ),
     ];
-    if orbit {
-        actions.extend([
-            (PromptGlyph::Orbit, "Orbit", UiCommand::None),
-            (PromptGlyph::Zoom, "Zoom", UiCommand::None),
-        ]);
-    } else {
+    if !orbit {
         actions.push((PromptGlyph::Scrub, "Scrub", UiCommand::None));
     }
     if paused {
@@ -94,6 +89,38 @@ pub(super) fn draw_replay(
         screen.center_bottom() - vec2(0., 7. * s + size.y * 0.5),
         size,
     );
+    // Keep the skier's boots and the transport clear at close range.
+    // Manual hints fade with the rest of the replay tools.
+    let mut orbit_action = UiCommand::None;
+    if orbit {
+        let controls = [
+            (PromptGlyph::Fly, "Pan", UiCommand::None),
+            (PromptGlyph::Orbit, "Orbit", UiCommand::None),
+            (PromptGlyph::Zoom, "Zoom", UiCommand::None),
+            (PromptGlyph::PhotoReset, "Center", UiCommand::ReplayRecenter),
+        ];
+        let tools = Rect::from_min_size(screen.min + vec2(10., 10.) * s, vec2(510., 38.) * s);
+        let row = crate::ui::prompts::ActionRow::new(
+            ctx,
+            theme,
+            device,
+            session.pad_style(),
+            &controls,
+            s,
+        );
+        orbit_action = egui::Area::new(egui::Id::unique("replay_orbit"))
+            .order(egui::Order::Foreground)
+            .fade_in(false)
+            .fixed_pos(tools.min)
+            .default_size(tools.size())
+            .show(ctx, |ui| {
+                ui.set_min_size(tools.size());
+                ui.set_opacity(opacity);
+                ui.painter().rect_filled(tools, 8., theme.bar_bg());
+                row.draw(ui, tools)
+            })
+            .inner;
+    }
     let row =
         crate::ui::prompts::ActionRow::new(ctx, theme, device, session.pad_style(), &actions, s);
     egui::Area::new(egui::Id::unique("replay_transport"))
@@ -149,11 +176,13 @@ pub(super) fn draw_replay(
                 (start, duration, t),
                 s,
             );
-            let command = row.draw(ui, Rect::from_min_max(top.left_bottom(), panel.max));
-            if command == UiCommand::None {
-                seek
+            let action = row.draw(ui, Rect::from_min_max(top.left_bottom(), panel.max));
+            if orbit_action != UiCommand::None {
+                orbit_action
+            } else if action != UiCommand::None {
+                action
             } else {
-                command
+                seek
             }
         })
         .inner

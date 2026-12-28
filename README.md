@@ -317,6 +317,12 @@ with D-pad left / right or `,` / `.`. Choose **Photo**, press D-pad down or
 press `V` to take the current camera with you. Back returns to the same
 pause menu or replay, including whether it was playing.
 
+In a replay, press `O` or Y / Triangle to take over the current view. Free
+orbit follows the skier without turning when they turn. Pan with WASD or the
+left stick, orbit with the arrows, right-drag or the right stick, and zoom
+with Space / Shift or the triggers. Press `R` or Start / Options to center
+behind the skier. Press `O` or Y / Triangle again to return to Follow.
+
 | Photo control | Controller | Keyboard and mouse |
 | --- | --- | --- |
 | Move, look | Left stick, right stick | WASD, arrows or right-drag |

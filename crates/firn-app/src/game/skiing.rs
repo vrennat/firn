@@ -341,6 +341,9 @@ impl GameSession {
         if actions.replay_view {
             self.apply_command(UiCommand::ReplayNextView);
         }
+        if actions.photo.reset {
+            self.apply_command(UiCommand::ReplayRecenter);
+        }
         if let Some(player) = &mut self.replay_player {
             if player.is_paused() || actions != MenuActions::default() {
                 self.playback.wake();
@@ -350,12 +353,12 @@ impl GameSession {
             if actions.frame_step != 0 {
                 player.step_sample(actions.frame_step > 0);
             } else if player.is_free_orbit() {
-                let yaw = (look.x + input.steer()) * dt_clamped * 1.8;
-                let pitch = (look.y + input.stance()) * dt_clamped * 1.2;
-                let zoom = (input.slow() - input.go()) * dt_clamped * 9.0;
-                if yaw.abs() > 1e-5 || pitch.abs() > 1e-5 || zoom.abs() > 1e-5 {
+                let pan = DVec2::new(input.steer(), input.stance());
+                let zoom = input.slow() - input.go();
+                if !actions.photo.reset && (look != DVec2::ZERO || pan != DVec2::ZERO || zoom != 0.)
+                {
                     self.playback.wake();
-                    orbit_camera(player, yaw, pitch, zoom);
+                    orbit_camera(player, look, pan, zoom, dt_clamped);
                 }
             } else {
                 if actions.left {

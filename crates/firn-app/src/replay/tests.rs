@@ -6,7 +6,7 @@ use firn_sim::snapshot::{RAGDOLL_BODIES, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::{ContactProfile, SurfaceDesc};
 use firn_sim::terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain};
 use firn_sim::test_hill::{Lane, TestHill};
-use glam::{DQuat, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 
 use super::buffer::ReplayBuffer;
 use super::config::ReplayConfig;
@@ -282,8 +282,8 @@ fn free_orbit_stays_in_radius_above_uphill_snow() {
     let clip = buffer.freeze_clip();
     let mut p = ReplayPlayer::new(clip, &hill, cfg.clone());
     enter_free_orbit(&mut p);
-    for _ in 0..24 {
-        orbit_camera(&mut p, std::f64::consts::PI / 12.0, -2., 100.);
+    for _ in 0..48 {
+        orbit_camera(&mut p, DVec2::new(1., -1.), DVec2::ZERO, 1., 0.1);
         let frame = p.step(0.0, &hill).unwrap();
         let target = super::director::skier_chest_world(&frame.snapshot);
         let eye = frame.camera_position;
@@ -407,4 +407,56 @@ fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
             }
         }
     }
+}
+
+#[test]
+fn free_orbit_preserves_the_bearing_across_a_turn_and_a_seek() {
+    use super::director::{horizontal_travel, skier_chest_world};
+    let hill = TestHill::default();
+    let mut p = ReplayPlayer::new(fast_line(&hill), &hill, ReplayConfig::default());
+    let start = p.clip().start_time();
+    let first = p.step(0., &hill).unwrap().snapshot;
+    let arm = DVec3::new(2., 6., 3.);
+    p.orbit_from(skier_chest_world(&first) + arm, 0.9);
+    toggle_pause(&mut p);
+    super::player::scrub(&mut p, start + 2.2);
+    let f = p.step(0., &hill).unwrap();
+    assert!(horizontal_travel(&first).dot(horizontal_travel(&f.snapshot)) < 0.9);
+    assert!((f.camera_position - skier_chest_world(&f.snapshot)).distance(arm) < 1e-6);
+    toggle_pause(&mut p);
+    for _ in 0..75 {
+        let f = p.step(1. / 60., &hill).unwrap();
+        assert!((f.camera_position - skier_chest_world(&f.snapshot)).distance(arm) < 1e-6);
+    }
+}
+
+#[test]
+fn orbit_lifts_on_the_first_reverse_input_and_stays_level_overhead() {
+    let hill = TestHill::default();
+    let mut p = ReplayPlayer::new(fast_line(&hill), &hill, ReplayConfig::default());
+    toggle_pause(&mut p);
+    enter_free_orbit(&mut p);
+    let mut tilt = |y: f64| {
+        orbit_camera(&mut p, DVec2::Y * y, DVec2::ZERO, 0., 1. / 60.);
+        p.step(0., &hill).unwrap()
+    };
+    for _ in 0..150 {
+        tilt(-1.);
+    }
+    let eye = tilt(-1.).camera_position;
+    assert!(
+        (eye.y
+            - hill.height(eye.x, eye.z)
+            - ReplayConfig::default().director.min_ground_clearance_m)
+            .abs()
+            < 0.003
+    );
+    let raised = tilt(1.).camera_position;
+    assert!(raised.y > eye.y + 0.05);
+    for _ in 0..150 {
+        let q = tilt(1.).camera_orientation;
+        let right = (q * DVec3::Z).cross(DVec3::Y).normalize();
+        assert!(right.dot(q * DVec3::Y).abs() < 1e-7);
+    }
+    assert!((tilt(1.).camera_orientation * DVec3::Z).y < -0.995);
 }

@@ -333,6 +333,7 @@ pub enum UiCommand {
     ReplayNextShot,
     ReplayPrevShot,
     ReplayToggleOrbit,
+    ReplayRecenter,
     /// From the director's shots to the views to ski with, and back.
     ReplayNextView,
     ReplayScrub(f64),

@@ -154,10 +154,10 @@ impl Default for FreeOrbitConfig {
     fn default() -> Self {
         Self {
             default_distance_m: 6.5,
-            min_distance_m: 2.0,
-            max_distance_m: 45.0,
-            min_pitch_rad: -0.15,
-            max_pitch_rad: 1.25,
+            min_distance_m: 0.55,
+            max_distance_m: 150.0,
+            min_pitch_rad: -1.53,
+            max_pitch_rad: 1.53,
             fov_y_deg: 46.0,
             aperture: 4.0,
         }
