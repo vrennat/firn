@@ -12,7 +12,7 @@
 //! | `NOW` | Set: with the gains of this build in place of those of the day |
 //! | `LOOK` | Who skis, as for `--capture skier` |
 //! | `TIMES` | A file for what every drawn frame cost, in place of pictures |
-//! | `HZ` | With `TIMES`: frames follow each other as in play, this many a second, in place of waiting for each |
+//! | `HZ` | `recorded` uses the actual ticks per frame in the log for pictures or timings. With `TIMES`, a number paces frames at that rate instead |
 //! | `SCALE` | Size of the picture before it is enlarged, 0.4 to 1. Several take turns every half second, to see what a change costs |
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{runlog::Run, settings::TimeOfDay};
@@ -167,14 +167,28 @@ pub(super) fn run(
     let scales = set("SCALE").unwrap_or(renderer.cfg.scale.to_string());
     let scales = (scales.split(',').map(str::parse::<f32>)).collect::<Result<Vec<_>, _>>();
     let scales = scales.map_err(|_| "SCALE is a number, or several")?;
-    let hz = set("HZ").map(|hz| hz.parse::<f64>()).transpose();
-    let hz = hz.map_err(|_| "HZ is a number")?;
+    let cadence = set("HZ");
+    let recorded = cadence.as_deref() == Some("recorded");
+    let hz = match cadence.as_deref() {
+        None | Some("recorded") => None,
+        Some(rate) => Some(
+            rate.parse::<f64>()
+                .ok()
+                .filter(|hz| (1. ..=1. / TICK).contains(hz))
+                .ok_or("HZ must be recorded or a rate between 1 and the simulation frequency")?,
+        ),
+    };
     let ticks = hz.map_or(TICKS, |hz| (1. / hz / TICK).round() as usize);
-    let turn = (0.5 / TICK) as usize / ticks;
+    let turn = ((0.5 / TICK) as usize / ticks).max(1);
     let strip = set("STRIP").map_or(Ok(1), |n| n.parse::<usize>());
     let strip = strip.map_err(|_| "STRIP is a count")?.max(1);
     let times = set("TIMES");
-    let mut run = Run::parse(&text)?;
+    let mut frames = Vec::new();
+    let mut run = if recorded {
+        Run::parse_with_frames(&text, |end| frames.push(end))?
+    } else {
+        Run::parse(&text)?
+    };
     if let Some(number) = set("WEATHER") {
         let number = number.parse::<usize>().ok();
         let weather = number.and_then(|n| firn_sim::weather::presets().into_iter().nth(n));
@@ -199,10 +213,18 @@ pub(super) fn run(
     let target = texture.create_view(&Default::default());
     let extent = texture.size();
     let size = [extent.width, extent.height];
-    let last = *moments.last().ok_or("AT is empty")? + strip * ticks;
-    let last = last.min(tape.inputs.len());
-    let first = moments[0].saturating_sub((LEAD / TICK) as usize);
-    if first >= last {
+    let at = *moments.last().ok_or("AT is empty")?;
+    let mut first = moments[0].saturating_sub((LEAD / TICK) as usize);
+    let limit = tape.inputs.len();
+    let last = if recorded {
+        let range = recorded_window(&frames, first, at, strip);
+        first = range.start;
+        range.end
+    } else {
+        at.saturating_add(strip.saturating_mul(ticks))
+    }
+    .min(limit);
+    if first >= last || moments[0] > limit {
         return Err("AT is after the end of the run".into());
     }
     for tick in 0..first {
@@ -220,8 +242,13 @@ pub(super) fn run(
     let mut tick = first;
     let (mut due, mut shown) = (Instant::now(), Instant::now());
     let mut sent = [None, None];
-    for n in 0..(last - first).div_ceil(ticks) {
-        let frame = tick..(tick + ticks).min(last);
+    let mut ends = frames.iter().copied().skip_while(|&end| end <= first);
+    for n in 0.. {
+        if tick >= last {
+            break;
+        }
+        let next = ends.next().unwrap_or(tick + ticks);
+        let frame = tick..next.min(last);
         let timed = times.is_some() && n >= SETTLE;
         if timed && (hz.is_none() || renderer.timer.is_none()) {
             renderer.timer = crate::timing::Timer::new(&gpu.device);
@@ -238,7 +265,13 @@ pub(super) fn run(
             events.extend(ride.snapshot().events.iter().cloned());
         }
         tick = frame.end;
-        renderer.cfg.scale = scales[(n / turn) % scales.len()];
+        let phase = if recorded {
+            (frame.start - first) / ((0.5 / TICK) as usize)
+        } else {
+            n / turn
+        };
+        let scale = scales[phase % scales.len()];
+        renderer.cfg.scale = scale;
         // The game hands over all that happened since the last frame as well.
         let mut s = ride.snapshot().clone();
         s.events = events;
@@ -253,11 +286,7 @@ pub(super) fn run(
                 .chain(passes.iter().map(|&v| f64::from(v)));
             let all: String = all.map(|v| format!(",{v:.4}")).collect();
             let (time, speed) = (s.time, s.velocity.length());
-            _ = writeln!(
-                table,
-                "{time:.3},{speed:.2}{all},{}",
-                scales[(n / turn) % scales.len()]
-            );
+            _ = writeln!(table, "{time:.3},{speed:.2}{all},{}", scale);
         };
         if hz.is_some() {
             // Two frames on their way, as with a screen.
@@ -303,17 +332,23 @@ pub(super) fn run(
         let Some(&at) = moments.iter().rfind(|&&at| at <= tick) else {
             continue;
         };
-        let k = (tick - at) / ticks;
+        let k = if recorded {
+            frames.partition_point(|&end| end < tick) - frames.partition_point(|&end| end < at)
+        } else {
+            (tick - at) / ticks
+        };
         if times.is_some() || k >= strip {
             continue;
         }
+        let digits = if recorded { 3 } else { 2 };
+        let seconds = at as f64 * TICK;
         let name = match (moments.len(), strip) {
             (1, 1) => "run.png".into(),
-            (_, 1) => format!("run-{:.2}.png", at as f64 * TICK),
-            _ => format!("run-{:.2}-{k:02}.png", at as f64 * TICK),
+            (_, 1) => format!("run-{seconds:.digits$}.png"),
+            _ => format!("run-{seconds:.digits$}-{k:02}.png"),
         };
         eprintln!(
-            "{name}: {:.2} s {:?} at {:.1} {:.1}, {:.2} m/s",
+            "{name}: {:.3} s {:?} at {:.1} {:.1}, {:.2} m/s",
             s.time,
             s.mode,
             s.com.x,
@@ -327,6 +362,26 @@ pub(super) fn run(
         Some(name) => std::fs::write(out.join(name), table).map_err(|e| e.to_string()),
         None => Ok(()),
     }
+}
+
+/// Start on a complete frame, then include the frame containing the last
+/// request and exactly the requested number of pictures, even at uneven rates.
+fn recorded_window(ends: &[usize], lead: usize, at: usize, strip: usize) -> std::ops::Range<usize> {
+    let before = ends.partition_point(|&end| end <= lead);
+    let target = ends.partition_point(|&end| end < at);
+    let first = ends[..before].last().copied().unwrap_or(0);
+    let count = target.saturating_add(strip).min(ends.len());
+    first..ends[..count].last().copied().unwrap_or(0)
+}
+
+#[test]
+fn recorded_captures_keep_the_real_frames_around_a_mark() {
+    let frames = [7, 16, 22, 30, 43, 48];
+    assert_eq!(recorded_window(&frames, 10, 22, 1), 7..22);
+    assert_eq!(recorded_window(&frames, 7, 21, 3), 7..43);
+    assert_eq!(recorded_window(&frames, 0, 0, 2), 0..16);
+    assert_eq!(recorded_window(&frames, 19, 47, 20), 16..48);
+    assert_eq!(recorded_window(&[], 0, 4, 1), 0..0);
 }
 
 /// Tells how far the snow around the skier is pressed in, and how deep it is

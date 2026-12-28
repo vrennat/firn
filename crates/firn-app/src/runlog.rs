@@ -486,6 +486,12 @@ pub struct Run {
 
 impl Run {
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_with_frames(text, |_| {})
+    }
+
+    /// The input counts are what actually advance the simulation. Retain their
+    /// frame boundaries on request, even if a restart reset the clock column.
+    pub fn parse_with_frames(text: &str, mut end: impl FnMut(usize)) -> Result<Self, String> {
         let mut header = None;
         let mut legs: Vec<(Start, Vec<InputFrame>)> = Vec::new();
         let mut changes: Vec<Vec<(usize, Change)>> = Vec::new();
@@ -563,6 +569,9 @@ impl Run {
             }
             if let Some(changes) = changes.last_mut() {
                 changes.extend(coming.into_iter().map(|(at, c)| (before + at, c)));
+            }
+            if ticks.len() > before {
+                end(length);
             }
         }
         Ok(Self {
@@ -948,8 +957,15 @@ mod tests {
             .collect();
         assert_eq!(widths.len(), 1, "every row fits the columns: {widths:?}");
 
-        let run = Run::parse(&text).unwrap();
+        let mut frames = Vec::new();
+        let run = Run::parse_with_frames(&text, |end| frames.push(end)).unwrap();
         assert_eq!(run.legs.len(), 2);
+        assert!(frames.windows(2).all(|f| f[1] > f[0]));
+        assert!(frames.contains(&run.legs[0].1.len()));
+        assert_eq!(
+            frames.last().copied(),
+            Some(run.legs.iter().map(|l| l.1.len()).sum())
+        );
         let h = &run.header;
         assert_eq!(h.place, TEST_HILL);
         assert!(h.mountain().unwrap().is_none());

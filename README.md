@@ -103,9 +103,11 @@ Useful flags:
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
 - `--scenario shell --map ID --out DIR` — ski for nine seconds, open the map, mark a point and check the return to the skier
 - `--capture <scene> --out DIR` — render an offscreen capture scene. `--capture run`
-  draws moments of a logged run, from any view and in any light: the variables
-  (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `STRIP`, `TIMES`) are explained in
-  `crates/firn-app/src/capture/logged.rs`
+  draws moments of a logged run, from any view and in any light. Add `HZ=recorded`
+  to follow the original frame timing. For example, `AT=12.5 STRIP=4` saves the
+  frame at or just after 12.5 seconds and the next three. Physics and appearance
+  still follow the current build. See `crates/firn-app/src/capture/logged.rs`
+  for `RUN`, `AT`, `EYE`, `SUN`, `WEATHER`, `STRIP` and `TIMES`.
 
 To compare the same six seconds of powder from two cameras, choose empty
 output folders and run both commands. Allow about 1.3 GiB per camera.
