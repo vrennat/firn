@@ -492,6 +492,9 @@ impl Far {
 pub struct Range {
     pipe: RenderPipeline,
     depth: RenderPipeline,
+    crowns: RenderPipeline,
+    /// One triangle per tree on High, shared by every view of this hill.
+    forest: Option<(Buffer, u32)>,
     /// The vertices with `horizon` behind them, the indices and how many there are.
     pub mesh: Option<(Buffer, Buffer, u32)>,
     /// See [`baked`].
@@ -516,6 +519,17 @@ impl Range {
             })
         };
         let attrs = [layout_of(24, &ground), layout_of(4, &horizon)];
+        let tree = vertex_attr_array![0=>Float32x4];
+        let crowns = pipeline(
+            d,
+            &module,
+            Some(layout),
+            "crown",
+            Some(("foliage", HDR.into())),
+            &[layout_of(16, &tree)],
+            Some((CompareFunction::Greater, true)),
+            4,
+        );
         let pipe = pipeline_culled(
             d,
             &module,
@@ -541,6 +555,8 @@ impl Range {
         Self {
             pipe,
             depth,
+            crowns,
+            forest: None,
             mesh: None,
             map: None,
             tiles: vec![],
@@ -571,6 +587,7 @@ impl Range {
             far.indices.len() as u32,
         ));
         self.map = None;
+        self.forest = None;
         if let (Hill::Mountain(w), Some((n, _))) = (hill, &far.map) {
             // How high trees grow, for the forest painted far away, in steps of
             // 10 m. 50 is the first mountain's own line, 255 no tree at all.
@@ -600,6 +617,34 @@ impl Range {
         } else {
             light.open_sky(&g.device);
         }
+    }
+
+    /// Beyond the last tree models the runs still pass between the same trees.
+    /// Upload once, including when switching to High on an already loaded hill.
+    pub fn prepare_forest(&mut self, d: &Device, hill: &Hill, high: bool) {
+        if !high {
+            self.forest = None;
+            return;
+        }
+        if self.forest.is_some() || self.map.is_none() {
+            return;
+        }
+        let Some(world) = hill.world().filter(|w| !w.trees().is_empty()) else {
+            return;
+        };
+        // A contiguous triangle list is cheaper on Metal than thousands of
+        // three-vertex instances. Each corner needs only the root and height.
+        let trees: Vec<_> = world
+            .trees()
+            .iter()
+            .map(|t| [t.position.as_vec3().extend(t.height as f32); 3])
+            .collect();
+        let buffer = d.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("distant forest"),
+            contents: bytemuck::cast_slice(&trees),
+            usage: BufferUsages::VERTEX,
+        });
+        self.forest = Some((buffer, 3 * trees.len() as u32));
     }
 
     /// Takes over the light on the hill it has.
@@ -645,6 +690,13 @@ impl Range {
     }
     pub fn draw(&self, p: &mut RenderPass) {
         self.draw_with(p, &self.pipe);
+    }
+    pub fn draw_forest(&self, p: &mut RenderPass) {
+        if let Some((trees, count)) = &self.forest {
+            p.set_pipeline(&self.crowns);
+            p.set_vertex_buffer(0, trees.slice(..));
+            p.draw(0..*count, 0..1);
+        }
     }
     fn draw_with(&self, p: &mut RenderPass, pipe: &RenderPipeline) {
         let (v, i, _) = self.mesh.as_ref().unwrap();

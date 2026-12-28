@@ -642,6 +642,8 @@ impl Renderer {
                 self.clip.expect(work.rings.clone());
             }
         }
+        self.ranges
+            .prepare_forest(&g.device, &ride.hill, !self.cfg.medium);
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
         self.objects.gates.place(&g.device, ride);
@@ -1159,6 +1161,7 @@ impl Renderer {
             if let Some(still) = &self.still {
                 still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
             }
+            self.ranges.draw_forest(&mut pass);
             // Prepass already populated depth for terrain, ranges, skiers and props,
             // so sky skips every occluded pixel while still lying behind alpha wisps.
             pass.set_pipeline(&self.sky);

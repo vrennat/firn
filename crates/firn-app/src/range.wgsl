@@ -39,3 +39,55 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let c=alpineFace(w,n,sun,snow,1.,.045,dpdx(s.p),dpdy(s.p));
     return vec4f(rangeAir(s.p,c,n),1.);
 }
+
+// The last model fades from 750 to 850 m. Keep its position and height
+// beyond that, then lose the crown in the forest painted on the ground.
+struct Crown {
+    @builtin(position) pos:vec4f,
+    @location(0) shade:vec3f,
+    @location(1) branch:vec3f,
+    @location(2) fades:vec3f,
+}
+@vertex fn crown(@location(0) tree:vec4f,@builtin(vertex_index) vertex:u32)->Crown {
+    let i=vertex%3u;
+    let p=tree.xyz-frame.eye.xyz;
+    let d=length(p);
+    let h=tree.w;
+    let scale=length(vec3f(frame.vp[0].y,frame.vp[1].y,frame.vp[2].y));
+    let pixels=h*scale*.5*frame.viewport.y/max(d,1.);
+    let near=saturate((850.-d)/100.);
+    let far=(1.-smoothstep(2650.,3650.,d))*smoothstep(1.4,5.,pixels);
+    if near>=.999 || far<=0. {return Crown(vec4f(2.,2.,2.,1.),vec3f(0.),vec3f(0.),vec3f(0.));}
+
+    // Upright even on a steep slope. Sink the foot into the coarse ground
+    // and follow the 4 m drop to rangeVertex at the outer clip ring.
+    let across=vec3f(p.z,0.,-p.x)/max(length(p.xz),1.);
+    let seed=fract(h*3.71);
+    let side=f32(i)-1.;
+    let y=select(-.26,1.,i==1u);
+    let wide=.213+.087*seed;
+    let r=max(abs(p.x),abs(p.z));
+    let pt=p+h*(across*side*wide+vec3f(0.,y,0.))-vec3f(0.,4.*smoothstep(1270.,1660.,r),0.);
+    let sun=side*dot(across,frame.sun.xyz)*sunshine();
+    let col=mix(vec3f(.012,.034,.039),vec3f(.102,.154,.165),saturate(.03+.35*seed+.55*y+.62*sun));
+    let fill=select(vec3f(1.),vec3f(.058,.089,.16),frame.head.w>0.);
+    return Crown(onScreen(pt),farAir(p,col*fill),vec3f(side,y,seed),vec3f(near,far,smoothstep(7.,24.,pixels)));
+}
+struct Needles {
+    @location(0) colour:vec4f,
+    @builtin(sample_mask) samples:u32,
+}
+@fragment fn foliage(v:Crown)->Needles {
+    // Keep the gaps on the branches and soften them as the tree gets smaller.
+    let detail=v.fades.z;
+    let branch=v.branch.xy;
+    let tuft=field(branch*vec2f(3.,13.)+v.branch.z*142.).x-.5;
+    let limbs=1.-smoothstep(.31,.93,abs(branch.x)/max(.05,1.-branch.y)+tuft*.68*detail);
+    let foot=smoothstep(-.15,.17,branch.y+tuft*.27);
+    let opacity=limbs*(.11+.89*foot);
+    // Use the samples the nearer tree gives up in objects.wgsl's coverage.
+    let prefix=array<u32,5>(0u,4u,5u,13u,15u);
+    let ends=vec2u(floor(4.*vec2f(v.fades.x,mix(v.fades.x,1.,opacity*v.fades.y))+ign(floor(v.pos.xy))));
+    let mask=prefix[min(ends.x,4u)]^prefix[min(ends.y,4u)];
+    return Needles(vec4f(v.shade*(1.+.24*tuft*detail),1.),mask);
+}
