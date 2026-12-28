@@ -121,7 +121,9 @@ impl Hair {
         anchor += over(anchor);
         if let Some((rim, centre)) = rim {
             let q = chest.q.conjugate() * (anchor - centre);
-            let rise = (rim.room * skel.scale.min(1.) - q.y).max(0.);
+            // The curved hair between the links dips below their
+            // centre line as the chest folds. Leave 2 mm at the rim.
+            let rise = (rim.room * skel.scale.min(1.) + 0.002 - q.y).max(0.);
             anchor += chest.q * DVec3::Y * rise;
         }
         let down = chest.q * DVec3::NEG_Y;

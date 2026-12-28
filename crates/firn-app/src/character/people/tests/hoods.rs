@@ -6,6 +6,22 @@ use super::*;
 /// of the hood.
 #[test]
 fn hair_goes_over_a_hood_that_is_down() {
+    check_hood(&[Plan::Schuss, Plan::Glide], 130);
+}
+
+// The rim can overtake the hair on the way into the tuck, before
+// the ends have started streaming back over the shoulders.
+#[test]
+fn hair_clears_the_rim_as_the_chest_folds() {
+    check_hood(&[Plan::Schuss], 25);
+}
+
+#[test]
+fn the_ponytail_rests_on_the_hood_from_the_first_frame() {
+    check_hood(&[Plan::Schuss, Plan::Glide], 1);
+}
+
+fn check_hood(plans: &[Plan], frames: usize) {
     let hill = TestHill::default();
     let view = AnimView {
         dt: 0.016,
@@ -24,7 +40,7 @@ fn hair_goes_over_a_hood_that_is_down() {
         }
     }
     let (mut closet, mut bad) = (Closet::default(), vec![]);
-    for plan in [Plan::Schuss, Plan::Glide] {
+    for &plan in plans {
         let mut pilot = Pilot::new(plan, 42);
         let start = Spawn {
             x: Lane::Groomed.centre(),
@@ -41,7 +57,7 @@ fn hair_goes_over_a_hood_that_is_down() {
                 (anim, SkinPose::default())
             })
             .collect();
-        for _ in 0..130 {
+        for _ in 0..frames {
             for _ in 0..16 {
                 let input = pilot.drive(&sim, &hill);
                 sim.step(&hill, &input);
