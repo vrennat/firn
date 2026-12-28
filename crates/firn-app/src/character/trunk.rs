@@ -2,22 +2,48 @@
 //! the drawn skier for the long ends of the skis, the sleeves and poles.
 use firn_sim::{
     crash::Ragdoll,
-    math::{Pose, smoothstep},
+    math::smoothstep,
     ski::{SkiPreset, SkiShape},
     skier::ANKLE,
-    snapshot::{SimEvent, SkierMode, Snapshot},
+    snapshot::{RagdollBone, SimEvent, SkierMode, Snapshot},
     terrain::{Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DQuat, DVec3};
 
+mod arms;
+mod clearance;
+mod gap;
+mod loose;
+mod snow;
+
+pub(super) use arms::Pole;
+
 use super::{
-    plant,
-    skeleton::{RigidTransform, Skeleton},
-    springs::DampedSpring3,
+    clear::Thick,
+    skeleton::{BONE_COUNT, Bone, RigidTransform},
+    springs::{DampedSpring1, DampedSpring3},
 };
 
 /// A hand and a pole can reach past the tips of the skis, m.
 const REACH: f64 = 2.4;
+
+const BOOTS: [Bone; 2] = [Bone::BootL, Bone::BootR];
+/// The fitted skeleton before the arms, cloth, hair and skis follow it.
+const CORE: [Bone; 13] = [
+    Bone::Pelvis,
+    Bone::ThighL,
+    Bone::ThighR,
+    Bone::ShankL,
+    Bone::ShankR,
+    Bone::BootL,
+    Bone::BootR,
+    Bone::Spine1,
+    Bone::Spine2,
+    Bone::Spine3,
+    Bone::Neck,
+    Bone::Head,
+    Bone::Pack,
+];
 
 /// Horizontal offset to the closest point, including both ends of the ski.
 fn closest(shape: &SkiShape, base: DVec3, forward: DVec3) -> DVec3 {
@@ -29,33 +55,46 @@ fn closest(shape: &SkiShape, base: DVec3, forward: DVec3) -> DVec3 {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Trunk {
     tree: Option<Obstacle>,
+    neighbour: Option<Obstacle>,
     recoil: DampedSpring3,
     heels: [DampedSpring3; 2],
     planted: DampedSpring3,
-    shoulders: [DQuat; 2],
-    loose: [DampedSpring3; 2],
+    arms: [arms::Arm; 2],
+    pub snow: snow::Snow,
+    gap: Option<gap::Gap>,
+    swivel: DampedSpring1,
+    clearance: clearance::Clearance,
+    pub bases: [Option<Thick>; 2],
+    loose: [loose::Released; 2],
     guiding: bool,
     pub slide: DVec3,
 }
 
 impl Trunk {
-    pub fn nearby(&self) -> Option<Obstacle> {
-        self.tree
+    pub fn nearby(&self) -> [Option<Obstacle>; 2] {
+        [self.tree, self.neighbour]
     }
 
     pub fn prepare(&mut self, s: &Snapshot, hill: &dyn Terrain, skis: SkiPreset, dt: f64) {
+        self.gap = None;
         let down = s.mode == SkierMode::Crashed;
         if !down {
+            self.snow.firm = 0.;
             // A tail can still be behind the tree as steering resumes.
-            // Follow that tree out of the turn, never pick up a new one.
+            // Keep only the trunks from this fall until both are clear.
             let Some(tree) = self.tree else {
                 if self.guiding {
                     *self = Self::default();
                 }
                 return;
             };
-            let away = (s.pelvis.p - tree.position).with_y(0.);
-            if s.mode != SkierMode::Skiing || away.length() > REACH + tree.radius {
+            let near =
+                |o: &Obstacle| (s.pelvis.p - o.position).with_y(0.).length() <= REACH + o.radius;
+            self.neighbour = self.neighbour.filter(near);
+            if !near(&tree) {
+                self.tree = self.neighbour.take();
+            }
+            if s.mode != SkierMode::Skiing || self.tree.is_none() {
                 *self = Self::default();
                 return;
             }
@@ -64,6 +103,7 @@ impl Trunk {
             // A second fall can start in the very frame of the handoff.
             // Carry only the pressure still visible at the planted skis.
             self.guiding = false;
+            self.swivel = DampedSpring1::default();
             self.recoil = DampedSpring3::default();
             self.heels = [DampedSpring3::default(); 2];
             if !down {
@@ -71,10 +111,20 @@ impl Trunk {
             }
         }
         let shape = SkiShape::preset(skis);
+        self.snow.sample(s.pelvis.p, hill);
         let (back, heels) = self.sweep(s, hill, &shape);
         // As the tips turn past the trunk the space they need can
         // disappear in one frame. Carry the hips through that turn.
         let rate = 24. - 16. * smoothstep(0.20, 0.42, s.rise);
+        // Don't let a change of support between two trunks reverse
+        // the entire recoil in one frame.
+        let back = if self.gap.is_none() && s.rise > 0. && s.rise < 0.36 {
+            self.recoil.pos + (back - self.recoil.pos).clamp_length_max(0.25)
+        } else if self.neighbour.is_some() {
+            self.recoil.pos + (back - self.recoil.pos).clamp_length_max(0.55)
+        } else {
+            back
+        };
         self.recoil.step(back, rate, 1., dt);
         for (heel, want) in self.heels.iter_mut().zip(heels) {
             heel.step(want, rate, 1., dt);
@@ -90,23 +140,79 @@ impl Trunk {
     pub fn settle(
         &mut self,
         s: &Snapshot,
-        boots: [RigidTransform; 2],
+        world: &mut [RigidTransform; BONE_COUNT],
         skis: SkiPreset,
         ground: &dyn Fn(f64, f64) -> f64,
         dt: f64,
     ) {
-        self.slide = DVec3::ZERO;
-        if self.tree.is_none() && !self.guiding {
+        let previous = std::mem::take(&mut self.slide).with_y(0.);
+        self.bases = [None; 2];
+        let down = s.mode == SkierMode::Crashed;
+        if !down && self.tree.is_none() {
             return;
         }
+        let shape = SkiShape::preset(skis);
+        if down {
+            self.tuck(s, world, dt);
+            for (foot, ski) in BOOTS.into_iter().zip(&s.skis) {
+                if ski.attached {
+                    self.snow.edge(&mut world[foot.idx()], &shape, s.rise);
+                }
+            }
+            self.snow.helmet(world);
+        }
+        if self.tree.is_some() || self.guiding {
+            let boots = BOOTS.map(|b| world[b.idx()]);
+            let push = self.plant(s, boots, &shape, dt);
+            let push = self.correct(s, world, &shape, push, dt);
+            let push = self.coast(s, world, &shape, push, previous, dt);
+            if push.length_squared() >= 1e-8 {
+                let hip = s.pelvis.p;
+                let to = hip + push;
+                let climb = ground(to.x, to.z) - ground(hip.x, hip.z);
+                let span = push.length();
+                self.slide = push.with_y(climb.clamp(-span, span));
+                // Move the fitted skeleton as one piece. Moving just the
+                // ankle can flip the knee at full extension.
+                for bone in CORE {
+                    world[bone.idx()].p += self.slide;
+                }
+            }
+        }
+        if down {
+            self.bases = std::array::from_fn(|i| {
+                s.skis[i].attached.then(|| {
+                    let [from, to] = clearance::span(world[BOOTS[i].idx()], &shape);
+                    Thick {
+                        from,
+                        to,
+                        thick: 0.096,
+                    }
+                })
+            });
+        }
+    }
+
+    fn plant(
+        &mut self,
+        s: &Snapshot,
+        boots: [RigidTransform; 2],
+        shape: &SkiShape,
+        dt: f64,
+    ) -> DVec3 {
         let down = s.mode == SkierMode::Crashed;
         let rise = if down { s.rise } else { 1. };
         let recoil = self.recoil.pos * (1. - smoothstep(0.46, 1., rise));
         let edge = if let Some(tree) = self.tree {
-            let shape = SkiShape::preset(skis);
             let up = smoothstep(0.42, 0.69, rise);
             let seated = smoothstep(0.48, 0.73, recoil.length());
-            let push = self.edge(s, boots, &shape, tree, recoil, up);
+            let mut push = self.edge(s, boots, shape, tree, recoil, up);
+            if let Some(other) = self.neighbour {
+                let second = self.edge(s, boots, shape, other, recoil, up);
+                if second.length_squared() > push.length_squared() {
+                    push = second;
+                }
+            }
             // Catch the edge on impact, before the hips finish recoiling.
             let catch = (0.10 + 0.24 * smoothstep(0.12, 0.46, recoil.length()))
                 * (1. - smoothstep(0., 0.16, rise));
@@ -121,19 +227,16 @@ impl Trunk {
         let rate = if !down && approach < 0. {
             21.
         } else {
-            42. + 44. * smoothstep(0.015, 0.10, approach)
+            let catch = 42. + 44. * smoothstep(0.015, 0.10, approach);
+            if down && self.gap.is_none() {
+                catch * 0.65
+            } else {
+                catch
+            }
         };
         let target = self.planted.pos + (edge - self.planted.pos).clamp_length_max(0.13);
         self.planted.step(target, rate, 1., dt);
-        let push = recoil + self.planted.pos;
-        if push.length_squared() < 1e-8 {
-            return;
-        }
-        let hip = s.pelvis.p;
-        let to = hip + push;
-        let climb = ground(to.x, to.z) - ground(hip.x, hip.z);
-        let span = push.length();
-        self.slide = push.with_y(climb.clamp(-span, span));
+        recoil + self.planted.pos
     }
 
     /// During the tumble, reserve the arc the skis will sweep on the
@@ -150,8 +253,13 @@ impl Trunk {
         let mut recoil = DVec3::ZERO;
         let mut heels = [DVec3::ZERO; 2];
         let mut nearest = f64::INFINITY;
+        let mut second = f64::INFINITY;
         self.tree = None;
-        hill.obstacles(at.x, at.z, REACH, &mut |tree| {
+        self.neighbour = None;
+        // The previous slide can carry a pole basket beyond the reach
+        // measured from the simulated boots. Look ahead of that swing.
+        let pole_reach = REACH + self.slide.with_y(0.).length().min(0.90);
+        hill.obstacles(at.x, at.z, pole_reach, &mut |tree| {
             if tree.kind != ObstacleKind::Tree
                 || !tree.is_whole()
                 || hip.y >= tree.position.y + tree.height
@@ -161,8 +269,13 @@ impl Trunk {
             let away = (at - tree.position).with_y(0.);
             let distance = away.length() - tree.radius;
             if distance < nearest {
+                self.neighbour = self.tree;
+                second = nearest;
                 self.tree = Some(*tree);
                 nearest = distance;
+            } else if distance < second {
+                self.neighbour = Some(*tree);
+                second = distance;
             }
             if distance >= reach {
                 return;
@@ -194,7 +307,67 @@ impl Trunk {
                 recoil = out * room;
             }
         });
+        if let (Some(first), Some(other)) = (self.tree, self.neighbour) {
+            recoil = self.between([first, other], at, recoil, s, shape, hill);
+            recoil = self.through(s, [first, other], at, recoil);
+        }
         (recoil, heels)
+    }
+
+    /// A recoil that clears one trunk can put the skier through another.
+    /// Reserve the room for the head, shoulders and knees on both sides.
+    fn between(
+        &self,
+        trees: [Obstacle; 2],
+        at: DVec3,
+        recoil: DVec3,
+        s: &Snapshot,
+        shape: &SkiShape,
+        hill: &dyn Terrain,
+    ) -> DVec3 {
+        let other = (at + recoil - trees[1].position).with_y(0.).length() - trees[1].radius;
+        let weight = (1. - smoothstep(0.86, 1.5, other)) * (1. - smoothstep(0.30, 0.65, s.rise));
+        if weight <= 0. {
+            return recoil;
+        }
+        // Aim the turn where the skier will be in a fifth of a second,
+        // allowing for a short slip downhill while still on the snow.
+        let down = hill
+            .surface(at.x, at.z)
+            .normal()
+            .with_y(0.)
+            .normalize_or_zero();
+        let slide = (s.velocity.with_y(0.) * 0.2 + down * 0.34).clamp_length_max(0.55);
+        let support = at + self.recoil.pos * 0.25 + slide;
+        let head = s.ragdoll[RagdollBone::Head as usize].p;
+        let sides = trees.map(|tree| {
+            let out = (support - tree.position).with_y(0.).normalize_or_zero();
+            let room = |p: DVec3| (p - tree.position).dot(out) - tree.radius;
+            let mut need = (0.42 - room(s.pelvis.p))
+                .max(0.40 - room(s.upper.p))
+                .max(0.33 - room(head));
+            for (boot, ski) in s.boots.iter().zip(&s.skis) {
+                // Leave some of the swing to the knee and the final edge
+                // check. A free boot only needs room for the boot itself.
+                let along = boot.forward().dot(out);
+                let reach = if ski.attached {
+                    -0.60 * (shape.tail() * along).min(shape.tip() * along)
+                } else {
+                    0.
+                };
+                need = need.max(0.23 + reach - room(boot.p));
+            }
+            (out, need)
+        });
+        // Project onto the two tangent planes in turn. A correction for
+        // the second can consume some clearance on the first.
+        let mut safe = recoil;
+        for _ in 0..3 {
+            for (out, need) in sides {
+                safe += out * (need - safe.dot(out)).max(0.);
+            }
+        }
+        recoil.lerp(safe.clamp_length_max(1.18), weight)
     }
 
     /// Once the feet are coming down, clear the actual span of the ski.
@@ -270,7 +443,18 @@ impl Trunk {
     /// The cuff can still be catching up when the hips stop moving.
     /// Keep its turn bounded until the skier is back on both feet.
     pub fn turn_rate(&self, rise: f64) -> Option<f64> {
-        (self.guiding && rise > 0.).then(|| 6. + 9. * smoothstep(0.4, 0.7, rise))
+        if self.gap.is_some() {
+            return Some(7.5 + 5. * smoothstep(0.4, 0.7, rise));
+        }
+        // Leaving the opening can happen mid-tumble. Dropping the limit
+        // there flips the ski straight back to the simulated heading.
+        self.guiding.then(|| {
+            if rise > 0. {
+                6. + 9. * smoothstep(0.4, 0.7, rise)
+            } else {
+                10.
+            }
+        })
     }
 
     /// Project the pull on the heel onto the knee hinge. A radian of
@@ -278,149 +462,5 @@ impl Trunk {
     pub fn fold(&self, side: usize, lower: DQuat, rise: f64) -> f64 {
         let pull = self.heels[side].pos * (1. - smoothstep(0.30, 0.53, rise));
         (2.5 * pull.dot(lower * DVec3::NEG_Z)).max(0.)
-    }
-
-    /// Start a released ski at the binding, then let its own path take over.
-    pub fn bound(&mut self, side: usize, offset: DVec3) {
-        self.loose[side] = DampedSpring3::new(if self.tree.is_some() {
-            offset
-        } else {
-            DVec3::ZERO
-        });
-    }
-
-    /// A dropped ski can stop against the bark while the skier slides on.
-    /// Keep its height over the snow as it slips around the trunk.
-    pub fn loose(&self, side: usize, rise: f64) -> DVec3 {
-        let [away, here] = Ragdoll::SKI_RETURN;
-        self.loose[side].pos + self.slide * smoothstep(away, here, rise)
-    }
-
-    fn dropped(
-        &mut self,
-        side: usize,
-        ski: Pose,
-        rise: f64,
-        shape: &SkiShape,
-        hill: &dyn Terrain,
-        dt: f64,
-    ) {
-        let shift = &mut self.loose[side];
-        if rise >= Ragdoll::SKI_RETURN[0] {
-            // The ski is out of sight. The return starts at the boot.
-            *shift = DampedSpring3::default();
-            return;
-        }
-        shift.step(DVec3::ZERO, 22., 1., dt);
-        let at = ski.p + shift.pos;
-        let mut slip = DVec3::ZERO;
-        hill.obstacles(at.x, at.z, shape.tip() + 0.08, &mut |tree| {
-            if tree.kind != ObstacleKind::Tree
-                || !tree.is_whole()
-                || at.y >= tree.position.y + tree.height
-            {
-                return;
-            }
-            let near = closest(shape, at - tree.position, ski.forward());
-            let depth = tree.radius + 0.072 - near.length();
-            if depth > slip.length() {
-                let out = near.normalize_or((at - tree.position).with_y(0.).normalize_or_zero());
-                slip = out * depth;
-            }
-        });
-        if let Some(out) = slip.try_normalize() {
-            let depth = slip.length();
-            let slip = if rise > 0. {
-                slip
-            } else {
-                slip.clamp_length_max(7. * dt)
-            };
-            let climb = hill.height(at.x + slip.x, at.z + slip.z) - hill.height(at.x, at.z);
-            shift.pos += slip.with_y(climb.clamp(-depth, depth));
-            shift.vel -= out * shift.vel.dot(out).min(0.);
-        }
-    }
-
-    /// Swing the whole arm about the shoulder, keeping the bend in
-    /// the elbow. Carry the previous turn through a head-on contact.
-    pub fn sleeve(
-        &mut self,
-        side: usize,
-        shoulder: DVec3,
-        upper: DQuat,
-        hinge: DQuat,
-        skeleton: &Skeleton,
-        dt: f64,
-    ) -> Option<DQuat> {
-        let tree = self.tree?;
-        let delta = (shoulder - tree.position).with_y(0.);
-        let out = delta.try_normalize()?;
-        let elbow = upper * DVec3::NEG_Y * skeleton.upper_arm_len;
-        let wrist = elbow + upper * hinge * DVec3::NEG_Y * skeleton.forearm_len;
-        let last = self.shoulders[side];
-        let mut turn = DQuat::IDENTITY.slerp(last, (-20. * dt).exp());
-        // Each point must lie outside the plane tangent to the bark,
-        // with extra space for the glove and handle.
-        for (to, thick) in [(elbow, 0.115), (wrist, 0.19)] {
-            let line = turn * to;
-            let need = (tree.radius + thick - delta.length()) / line.length().max(1e-6);
-            if need <= -1. {
-                continue;
-            }
-            let swing = line.angle_between(out) - need.min(1.).acos();
-            if swing > 0. {
-                turn = DQuat::from_scaled_axis(line.cross(out).normalize_or_zero() * swing) * turn;
-            }
-        }
-        let turn = DQuat::from_scaled_axis(turn.to_scaled_axis().clamp_length_max(0.78));
-        let change = (turn * last.conjugate())
-            .to_scaled_axis()
-            .clamp_length_max(8. * dt);
-        self.shoulders[side] = (DQuat::from_scaled_axis(change) * last).normalize();
-        (self.shoulders[side] != DQuat::IDENTITY).then_some(self.shoulders[side])
-    }
-
-    /// Sweep the basket around the trunk on the side it came from.
-    pub fn pole(
-        &self,
-        grip: DVec3,
-        last: Option<DVec3>,
-        dir: DVec3,
-        length: f64,
-        ground: &dyn Fn(f64, f64) -> f64,
-        dt: f64,
-    ) -> DVec3 {
-        let Some(tree) = self.tree else { return dir };
-        let delta = (tree.position - grip).with_y(0.);
-        let distance = delta.length();
-        let r = tree.radius + 0.10;
-        let way = dir.with_y(0.);
-        let reach = way.length() * length;
-        if distance >= reach + r || delta.dot(way) <= 0. {
-            return dir;
-        }
-        // In plan view either the shaft reaches the tangent point on
-        // the trunk, or only the basket needs to swing around the rim.
-        let half = if reach * reach >= distance * distance - r * r {
-            (r / distance).min(1.).asin()
-        } else {
-            ((distance * distance + reach * reach - r * r) / (2. * distance * reach))
-                .clamp(-1., 1.)
-                .acos()
-        };
-        let angle = |v: DVec3| delta.cross(v).y.atan2(delta.dot(v));
-        let yaw = angle(way);
-        if yaw.abs() >= half {
-            return dir;
-        }
-        let old = last.unwrap_or(dir);
-        let target = DQuat::from_rotation_y(angle(old).signum() * half - yaw) * dir;
-        // Turning uphill shouldn't bury the basket any deeper.
-        let tip = grip + length * dir;
-        let gap = tip.y - ground(tip.x, tip.z);
-        let target = plant::clear_snow(grip, target, DVec3::Y, length, &|x, z| {
-            ground(x, z) + gap.min(0.)
-        });
-        plant::sweep(old, target, 14. * dt)
     }
 }

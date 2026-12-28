@@ -9,7 +9,7 @@ use firn_sim::{
 use glam::DVec3;
 
 /// Tip to basket, m. A pole goes in this far where the snow is bottomless.
-const BASKET: f64 = 0.085;
+pub(crate) const BASKET: f64 = 0.085;
 /// [`SkiMark::ski`] of the left pole. The skis are 0 and 1.
 pub const FIRST: u8 = 2;
 

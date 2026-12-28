@@ -474,7 +474,7 @@ impl Ragdoll {
         }
         if self.rise.is_some() {
             self.elapsed += dt;
-            self.climb(terrain, dt);
+            self.climb(terrain, dt, event);
             self.press_rise(terrain, tiles, dt);
             return;
         }

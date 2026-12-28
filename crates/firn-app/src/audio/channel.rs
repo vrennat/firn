@@ -245,6 +245,7 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
         SoundEvent::PolePush => [3, 0, 0, 0],
         SoundEvent::EdgeChange { right, load } => [4, u32::from(right), load.to_bits(), 0],
         SoundEvent::BindingRelease { ski } => [5, u32::from(ski), 0, 0],
+        SoundEvent::BindingLatch { ski } => [13, u32::from(ski), 0, 0],
         SoundEvent::Crash { energy } => [6, energy.to_bits(), 0, 0],
         SoundEvent::ObstacleHit { speed, rock, pan } => {
             [7, speed.to_bits(), u32::from(rock), pan.to_bits()]
@@ -304,6 +305,9 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
         12 => Some(SoundEvent::BranchBrush {
             intensity: f32::from_bits(w[1]),
             pan: f32::from_bits(w[2]),
+        }),
+        13 => Some(SoundEvent::BindingLatch {
+            ski: w[1].min(1) as u8,
         }),
         _ => None,
     }

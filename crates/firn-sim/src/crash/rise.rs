@@ -462,7 +462,7 @@ impl Ragdoll {
     }
 
     /// Moves every part along the way up for `h` seconds.
-    pub(super) fn climb(&mut self, terrain: &dyn Terrain, h: f64) {
+    pub(super) fn climb(&mut self, terrain: &dyn Terrain, h: f64, mut event: impl FnMut(SimEvent)) {
         let Some(mut r) = self.rise.take() else {
             return;
         };
@@ -481,9 +481,11 @@ impl Ragdoll {
             let turn = if turn.w < 0. { -turn } else { turn };
             b.spin = turn.xyz() * (2. / h);
         }
-        for i in 0..2 {
-            // Steps in once the ski has come.
-            self.attached[i] |= part > r.latch(i);
+        for (ski, attached) in self.attached.iter_mut().enumerate() {
+            if !*attached && part > r.latch(ski) {
+                *attached = true;
+                event(SimEvent::BindingLatch { ski });
+            }
         }
         self.rise = Some(r);
     }

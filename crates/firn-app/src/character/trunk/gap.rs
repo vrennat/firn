@@ -1,0 +1,190 @@
+//! Turn through a narrow opening before the head and ski tails reach it.
+use firn_sim::{math::smoothstep, snapshot::Snapshot, terrain::Obstacle};
+use glam::{DQuat, DVec3};
+
+use super::{CORE, Trunk};
+use crate::character::skeleton::{BONE_COUNT, Bone, RigidTransform};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Gap {
+    across: DVec3,
+    half: f64,
+    weight: f64,
+}
+
+impl Gap {
+    /// The feet already point along the gap. Reserve 10 cm on each
+    /// side for the stance and ski edge, then allow only as much extra
+    /// yaw as the tip can sweep. Keep a little play in a dead end.
+    pub(super) fn cuff_limit(self, tip: f64, free: f64) -> f64 {
+        let reach = ((self.half - 0.10) / tip).clamp(0.14, free.sin());
+        free - (free - reach.asin()) * self.weight
+    }
+}
+
+impl Trunk {
+    /// Share the turn between the ski tips and the skier. Only centre
+    /// the hips when their path actually takes them between both trunks.
+    pub(super) fn through(
+        &mut self,
+        s: &Snapshot,
+        trees: [Obstacle; 2],
+        at: DVec3,
+        recoil: DVec3,
+    ) -> DVec3 {
+        let [left, right] = trees;
+        let line = (right.position - left.position).with_y(0.);
+        let Some(across) = line.try_normalize() else {
+            return recoil;
+        };
+        let half = (line.length() - left.radius - right.radius) * 0.5;
+        let middle = left.position + across * (left.radius + half);
+        let offset = (at - middle).with_y(0.);
+        let width = offset.dot(across).abs();
+        let depth = offset.cross(across).y.abs();
+        // The first trunk is the nearer one. Once the hips are a half
+        // body width past its centre, pulling back towards the opening
+        // can swing the boots through the far side of a thin trunk.
+        let leave = (left.radius + 0.22).min(0.50);
+        let weight = (1. - smoothstep(0.92, 1.24, half))
+            * (1. - smoothstep(0.02, leave, width - half))
+            * (1. - smoothstep(0.84, 1.26, depth))
+            * (1. - smoothstep(0.47, 0.69, s.rise));
+        if weight <= 0. {
+            return recoil;
+        }
+
+        // The hips can be spilling back uphill or slipping downhill.
+        // Allow a little more lead on the approach from uphill.
+        let hip = s.pelvis.p;
+        let distance = |p: DVec3| (p - middle).cross(across).y;
+        let from = distance(hip + self.recoil.pos);
+        let to = distance(hip + recoil + s.velocity.with_y(0.) * 0.085);
+        let near = if from * to < 0. {
+            0.
+        } else {
+            from.abs().min(to.abs())
+        };
+        let downhill = across.cross(DVec3::Y).dot(self.snow.up).signum();
+        let lead = if from * downhill < 0. { 0.19 } else { 0. };
+        let weight = weight * (1. - smoothstep(0.77 + lead, 1.25 + lead, near));
+        if weight <= 0. {
+            return recoil;
+        }
+        self.gap = Some(Gap {
+            across,
+            half,
+            weight,
+        });
+        // While the shoulders are turning, pushing straight through the
+        // opening can trap a trailing boot. Keep the lateral correction.
+        let turning =
+            smoothstep(0.64, 1.26, self.swivel.pos.abs()) * (1. - smoothstep(0.12, 0.36, s.rise));
+        let centre = across * (middle - hip).dot(across)
+            + recoil.reject_from(across) * (0.5 * (1. - turning));
+        recoil.lerp(centre, weight * 0.5)
+    }
+
+    /// Start the cuff turn before fitting the knee. Keep the end already
+    /// leading through the gap in front, even if the foot is sliding tail first.
+    pub fn steer(&self, s: &Snapshot, boots: &mut [RigidTransform; 2], last: [Option<DQuat>; 2]) {
+        let Some(gap) = self.gap else { return };
+        let along = gap.across.cross(DVec3::Y);
+        let facing = |q: DQuat| (q * DVec3::Z).with_y(0.).normalize_or_zero();
+        for (i, boot) in boots.iter_mut().enumerate() {
+            if s.skis[i].attached {
+                let old = facing(last[i].unwrap_or(boot.q));
+                let goal = along * old.dot(along).signum();
+                let way = facing(boot.q);
+                let angle = way.cross(goal).y.atan2(way.dot(goal));
+                let yaw = angle.clamp(-1.3, 1.3) * gap.weight;
+                boot.q = DQuat::from_axis_angle(self.snow.up, yaw) * boot.q;
+            }
+        }
+    }
+
+    /// A free boot swings wider than the ski supporting the other leg.
+    /// Project the ankle through the turn already underway. Fold only if
+    /// bending this knee draws the boot towards the middle of the gap.
+    pub fn draw_in(&self, leg: DVec3, lower: DQuat, rise: f64) -> f64 {
+        let Some(gap) = self.gap else {
+            return 0.;
+        };
+        let across = DQuat::from_axis_angle(self.snow.up, -self.swivel.pos) * gap.across;
+        let reach = leg.dot(across);
+        // Leave room for the sole and the shift of weight onto one hip.
+        let excess = (reach.abs() - gap.half + 0.34).max(0.);
+        let inward = (lower * DVec3::Z).dot(across) * reach.signum();
+        let fold = (3.5 * excess * inward).clamp(0., 1.44);
+        // A long swing can reach the trunk before the skier starts to
+        // get up. Begin to bend during the tumble, then release the knee
+        // before the toe has to find the binding.
+        let early =
+            0.66 * smoothstep(0.58, 1.12, self.swivel.pos.abs()) * smoothstep(0.20, 0.49, excess);
+        let weight = smoothstep(0., 0.11, rise).max(early) * (1. - smoothstep(0.20, 0.40, rise));
+        gap.weight * fold * weight
+    }
+
+    /// Lead with the shoulders. Turning about the slope normal keeps the
+    /// hips and both boots at the same height above the local snow plane.
+    pub(super) fn tuck(&mut self, s: &Snapshot, world: &mut [RigidTransform; BONE_COUNT], dt: f64) {
+        use Bone::{BootL, BootR, Head, Pelvis};
+        let at = |b: Bone| world[b.idx()].p;
+        let hip = at(Pelvis);
+        let turn = self.gap.map_or(0., |gap| {
+            let along = gap.across.cross(DVec3::Y);
+            let downhill = along * along.dot(self.snow.up).signum();
+            let feet = (at(BootL) + at(BootR)) * 0.5;
+            let upper = at(Head) - hip.lerp(feet, 0.55);
+            // Prefer the fall line, unless we are already well on the way
+            // through head first uphill. Remember part of the last turn
+            // so a small change in lean can't reverse it.
+            let facing = DQuat::from_axis_angle(self.snow.up, self.swivel.pos * 0.5) * upper;
+            let goal = if facing.dot(downhill) < -0.32 {
+                -downhill
+            } else {
+                downhill
+            };
+            let aim = upper.cross(goal).y.atan2(upper.dot(goal));
+            let width = upper.dot(gap.across).abs();
+            let side_on = smoothstep(0.12, 0.58, width);
+            // A single free leg swings wider as it comes back under the hip.
+            let one = s.skis[0].attached != s.skis[1].attached;
+            let narrow = 1. - smoothstep(0.57, if one { 0.93 } else { 0.81 }, gap.half);
+            // With both boots fastened the upper body can lie across
+            // the entire opening. Start turning a shoulder's width
+            // before the helmet reaches the far trunk. Let the shoulders
+            // straighten again where there is space to pass facing forward.
+            let broad = if s.skis.iter().all(|ski| ski.attached) {
+                smoothstep(-0.12, 0., width - gap.half) * smoothstep(0., 0.25, narrow)
+            } else {
+                0.
+            };
+            let limit = 1.34 + 0.52 * broad;
+            let ease = 1. - smoothstep(0.26, 0.45, s.rise);
+            aim.clamp(-limit, limit) * narrow.max(broad) * side_on * ease * gap.weight
+        });
+        let last = self.swivel.pos;
+        self.swivel
+            .step(last + (turn - last).clamp(-0.48, 0.48), 22., 1., dt);
+        if self.swivel.pos.abs() < 0.001 {
+            return;
+        }
+
+        // Finish the turn before a loose boot starts lining up with a ski.
+        let scale = if s.skis.iter().all(|ski| ski.attached) {
+            1.
+        } else {
+            1. - smoothstep(0.25, 0.42, s.rise)
+        };
+        let yaw = DQuat::from_axis_angle(self.snow.up, self.swivel.pos * scale);
+        for bone in CORE {
+            let joint = &mut world[bone.idx()];
+            joint.p = hip + yaw * (joint.p - hip);
+            // Attached boots have already picked their own heading in steer.
+            if !(bone == BootL && s.skis[0].attached || bone == BootR && s.skis[1].attached) {
+                joint.q = yaw * joint.q;
+            }
+        }
+    }
+}

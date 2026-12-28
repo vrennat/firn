@@ -170,6 +170,10 @@ pub enum SimEvent {
     Restart,
     /// On the skis again after a fall, without a restart.
     BackUp,
+    /// A released ski locks onto its boot as the heel steps down.
+    BindingLatch {
+        ski: usize,
+    },
 }
 
 /// State at the end of a tick.

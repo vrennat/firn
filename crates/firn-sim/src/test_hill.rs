@@ -239,8 +239,13 @@ impl TestHill {
 
     /// The hill with nothing on it but one tree, to look at that alone.
     pub fn with_only(tree: Obstacle) -> Self {
+        Self::with_obstacles(Vec::from([tree]))
+    }
+
+    /// A small stand of trees or rocks in place of the usual test course.
+    pub fn with_obstacles(trees: Vec<Obstacle>) -> Self {
         Self {
-            trees: Vec::from([tree]),
+            trees,
             west: Vec::new(),
             ..Self::default()
         }

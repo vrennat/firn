@@ -44,12 +44,18 @@ pub struct Bent {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Uniform {
+struct Lift {
     /// Foot of the tree above the fallen skier, at shoulder height,
     /// relative to the eye. Pressure on the branches in w.
     trunk: Vec4,
     /// Horizontal direction from the trunk to the skier.
     toward: Vec4,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Uniform {
+    lifts: [Lift; 2],
     bent: [Bent; MOST],
 }
 
@@ -67,18 +73,26 @@ struct Brushed {
     lean: DampedSpring3,
 }
 
+/// The two trunks the skier can be between, each with the shoulder position.
+pub(crate) type ShoulderContacts = [Option<(Obstacle, DVec3)>; 2];
+
+#[derive(Default)]
+struct Boughs {
+    trunk: DVec3,
+    pressure: DampedSpring3,
+}
+
 #[derive(Default)]
 pub struct Branches {
     list: Vec<Brushed>,
     time: f64,
-    trunk: DVec3,
-    pressure: DampedSpring3,
+    boughs: [Boughs; 2],
 }
 
 impl Branches {
     pub fn clear(&mut self) {
         self.list.clear();
-        self.pressure = DampedSpring3::default();
+        self.boughs = Default::default();
     }
 
     /// The skier touches the plant that stands at `foot`, a little (0) or in full (1).
@@ -110,20 +124,23 @@ impl Branches {
     }
 
     /// Moves them all on to `time`, for a skier with the hips at `hip`.
-    pub fn step(
-        &mut self,
-        hip: DVec3,
-        velocity: DVec3,
-        under: Option<(Obstacle, DVec3)>,
-        time: f64,
-    ) {
+    pub fn step(&mut self, hip: DVec3, velocity: DVec3, mut under: ShoulderContacts, time: f64) {
         // Back to the start, or to an earlier moment of a replay.
         self.list.retain(|b| time >= b.last && time - b.last < 2.);
         let dt = (time - self.time).clamp(0., 0.1);
         if time < self.time {
-            self.pressure = DampedSpring3::default();
+            self.boughs = Default::default();
         }
-        self.lift(under, dt);
+        // The nearer trunk can change every frame in a narrow gap. Keep
+        // each spring on its tree, including while the other one lets go.
+        if under[0].is_some_and(|(tree, _)| self.boughs[1].on(tree))
+            || under[1].is_some_and(|(tree, _)| self.boughs[0].on(tree))
+        {
+            under.swap(0, 1);
+        }
+        for (boughs, contact) in self.boughs.iter_mut().zip(under) {
+            boughs.lift(contact, dt);
+        }
         self.time = time;
         for b in &mut self.list {
             if time - b.last >= HOLD {
@@ -150,6 +167,12 @@ impl Branches {
                 .step(b.way.extend(0.) * (LEAN * much), PUSHED, 1., dt);
         }
     }
+}
+
+impl Boughs {
+    fn on(&self, tree: Obstacle) -> bool {
+        self.pressure.pos != DVec3::ZERO && self.trunk.xz() == tree.position.xz()
+    }
 
     // A brush ends long before the skier stands up. Follow the shoulders
     // under the low branches, easing both the pressure and its direction.
@@ -160,31 +183,48 @@ impl Branches {
             let reach = crate::models::branches(&tree, height + 0.27);
             let out = (shoulders - tree.position).with_y(0.);
             if reach > 0. && out.length() < reach + 0.26 {
-                let at = tree.position.with_y(shoulders.y);
-                if self.trunk.xz() != at.xz() {
+                if self.trunk.xz() != tree.position.xz() {
                     self.pressure = DampedSpring3::default();
                 }
-                self.trunk = if self.pressure.pos.length_squared() < 1e-6 {
-                    at
+                // Only the shoulder height moves. Interpolating x and z can
+                // round the trunk off its own position and reset the spring.
+                let height = if self.pressure.pos.length_squared() < 1e-6 {
+                    shoulders.y
                 } else {
-                    self.trunk.lerp(at, 1. - (-21. * dt).exp())
+                    self.trunk.y + (shoulders.y - self.trunk.y) * (1. - (-21. * dt).exp())
                 };
+                self.trunk = tree.position.with_y(height);
                 let load = 1. - smoothstep(reach - 0.56, reach + 0.26, out.length());
                 push = out.normalize_or_zero() * load;
             }
         }
         if push == DVec3::ZERO {
+            // At rest both springs can stay asleep for most of the run.
+            if self.pressure.pos.length_squared() < 1e-10
+                && self.pressure.vel.length_squared() < 1e-8
+            {
+                self.pressure = DampedSpring3::default();
+                return;
+            }
             self.pressure.step(push, SWINGS[0], 1., dt);
         } else {
             self.pressure.step(push, 23., 1., dt);
         }
     }
 
-    pub fn uniform(&self, eye: DVec3) -> Uniform {
+    fn uniform(&self, eye: DVec3) -> Lift {
         let pressure = self.pressure.pos.as_vec3();
-        let mut all = Uniform {
+        Lift {
             trunk: (self.trunk - eye).as_vec3().extend(pressure.length()),
             toward: pressure.normalize_or_zero().extend(0.),
+        }
+    }
+}
+
+impl Branches {
+    pub fn uniform(&self, eye: DVec3) -> Uniform {
+        let mut all = Uniform {
+            lifts: self.boughs.each_ref().map(|b| b.uniform(eye)),
             ..Uniform::default()
         };
         for (to, b) in all.bent.iter_mut().zip(&self.list) {
@@ -231,7 +271,7 @@ mod tests {
                     all.brush(DVec3::ZERO, 0.8, time);
                     told = time;
                 }
-                all.step(hip, DVec3::Z * speed, None, time);
+                all.step(hip, DVec3::Z * speed, [None; 2], time);
                 all.uniform(DVec3::ZERO).bent[0]
             })
             .collect()
@@ -271,8 +311,8 @@ mod tests {
                 let time = f64::from(i) / f64::from(hz);
                 let hip = tree.position + DVec3::X * (0.8 + 3. * (time - 2.).max(0.));
                 let shoulder = hip + DVec3::Y * time.min(1.2);
-                all.step(hip, DVec3::ZERO, Some((tree, shoulder)), time);
-                let b = all.uniform(eye);
+                all.step(hip, DVec3::ZERO, [Some((tree, shoulder)), None], time);
+                let b = all.uniform(eye).lifts[0];
                 let lift = b.trunk.w;
                 assert!((lift - last).abs() < 0.31, "{hz} Hz, {last} to {lift}");
                 last = lift;
@@ -285,8 +325,61 @@ mod tests {
                     assert!(lift < 0.01);
                 }
             }
-            all.step(DVec3::ZERO, DVec3::ZERO, None, 0.);
-            assert_eq!(all.uniform(eye).trunk.w, 0.);
+            all.step(DVec3::ZERO, DVec3::ZERO, [None; 2], 0.);
+            assert_eq!(all.uniform(eye).lifts[0].trunk.w, 0.);
+        }
+    }
+
+    #[test]
+    fn moving_closer_to_the_other_trunk_does_not_drop_the_first_bough() {
+        let left = Obstacle {
+            kind: firn_sim::terrain::ObstacleKind::Tree,
+            position: DVec3::NEG_X * 0.83,
+            height: 9.5,
+            radius: 0.25,
+            variant: 1,
+        };
+        let right = Obstacle {
+            position: -left.position,
+            ..left
+        };
+        let mut all = Branches::default();
+        for i in 1..=60 {
+            let shoulder = DVec3::new((f64::from(i) - 30.5) * 0.001, 1.2, 0.);
+            let trees = if shoulder.x < 0. {
+                [left, right]
+            } else {
+                [right, left]
+            };
+            let contacts = trees.map(|tree| Some((tree, shoulder)));
+            all.step(shoulder, DVec3::ZERO, contacts, f64::from(i) * DT);
+            if i >= 30 {
+                let [a, b] = all.uniform(DVec3::ZERO).lifts;
+                assert!(
+                    a.trunk.w > 0.95 && b.trunk.w > 0.95,
+                    "frame {i}, {a:?} {b:?}"
+                );
+                assert!(a.trunk.x < 0. && a.toward.x > 0.99);
+                assert!(b.trunk.x > 0. && b.toward.x < -0.99);
+            }
+        }
+        // Leaving the first tree releases only its branches.
+        for i in 61..=90 {
+            let shoulder = DVec3::new(0.1, 1.2, 0.);
+            all.step(
+                shoulder,
+                DVec3::ZERO,
+                [Some((right, shoulder)), None],
+                f64::from(i) * DT,
+            );
+            let [a, b] = all.uniform(DVec3::ZERO).lifts;
+            assert!(b.trunk.w > 0.95);
+            if i == 61 {
+                assert!(a.trunk.w > 0.9);
+            }
+            if i == 90 {
+                assert!(a.trunk.w < 0.05);
+            }
         }
     }
 
@@ -295,7 +388,7 @@ mod tests {
         let mut all = Branches::default();
         all.brush(DVec3::ZERO, 0.005, 0.);
         for i in 1..20 {
-            all.step(DVec3::X, DVec3::Z, None, f64::from(i) * DT);
+            all.step(DVec3::X, DVec3::Z, [None; 2], f64::from(i) * DT);
             let b = all.uniform(DVec3::ZERO).bent[0];
             assert!(b.lean.z < 0.1 && b.turn.z.abs() < 0.05, "{b:?}");
         }
@@ -307,7 +400,7 @@ mod tests {
         let mut bend = |k: i32, way: DVec3| {
             let time = f64::from(k) * DT;
             all.brush(DVec3::ZERO, 1., time);
-            all.step(DVec3::X, way, None, time);
+            all.step(DVec3::X, way, [None; 2], time);
             let b = all.uniform(DVec3::ZERO).bent[0];
             (b.lean.y * b.lean.z, b.turn.z, b.turn.w)
         };
@@ -334,7 +427,7 @@ mod tests {
             if k % 5 == 0 {
                 all.brush(DVec3::ZERO, 0.8, time);
             }
-            all.step(DVec3::X, DVec3::Z, None, time);
+            all.step(DVec3::X, DVec3::Z, [None; 2], time);
             turn.push(all.list[0].turn.pos);
         }
         assert!(turn.windows(2).all(|w| w[1] >= w[0] - 1e-9), "{turn:?}");
@@ -344,8 +437,8 @@ mod tests {
     fn a_restart_leaves_nothing_bent() {
         let mut all = Branches::default();
         all.brush(DVec3::ZERO, 1., 50.);
-        all.step(DVec3::X, DVec3::Z, None, 50.);
-        all.step(DVec3::X, DVec3::Z, None, 0.);
+        all.step(DVec3::X, DVec3::Z, [None; 2], 50.);
+        all.step(DVec3::X, DVec3::Z, [None; 2], 0.);
         assert_eq!(all.uniform(DVec3::ZERO).bent[0].at.w, 0.);
     }
 }

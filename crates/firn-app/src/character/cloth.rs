@@ -149,7 +149,7 @@ pub(super) struct Cloth {
     /// Top and lower edge of it on the 1.80 m skier.
     span: [f32; 2],
     has_scarf: bool,
-    pack: bool,
+    pub(super) pack: bool,
     /// So far off that nobody sees the skirt swing or a sleeve ripple.
     far: bool,
     last: Option<Last>,

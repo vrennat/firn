@@ -49,7 +49,7 @@ use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, lim
 use super::ski::{self, Flex};
 use super::slide;
 use super::springs::{DampedSpring1, DampedSpring3, substep_spring};
-use super::trunk::Trunk;
+use super::trunk::{Pole, Trunk};
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -245,8 +245,8 @@ impl Animator {
         &self.skeleton
     }
 
-    /// The tree the skier is working free of, through the turn away.
-    pub(crate) fn nearby_tree(&self) -> Option<firn_sim::terrain::Obstacle> {
+    /// The trees the skier is working free of, through the turn away.
+    pub(crate) fn nearby_trees(&self) -> [Option<firn_sim::terrain::Obstacle>; 2] {
         self.trunk.nearby()
     }
 
@@ -896,6 +896,7 @@ impl Animator {
             RigidTransform::new(snapshot.boots[1].p, snapshot.boots[1].q),
         ];
         self.gather.ankles(snapshot, &mut boot_poses);
+        self.trunk.steer(snapshot, &mut boot_poses, self.binding);
 
         // A tail-first landing can roll the skis onto the opposite edges
         // while the crash solver is fitting the ankles. Limit that turn
@@ -920,6 +921,8 @@ impl Animator {
                 }
             }
         }
+
+        self.trunk.snow.feet(snapshot, &mut boot_poses, self.skis);
 
         // Minimum pelvis drop with C2 soft extension so knees never pop and boots
         // lock exactly to snapshot.boots.
@@ -988,6 +991,11 @@ impl Animator {
                     self.tuning.leg_soft_ratio,
                 );
         }
+        self.trunk.snow.back(
+            &mut pelvis_tf,
+            rag[RagdollBone::Chest as usize].q,
+            self.cloth.pack,
+        );
         let pelvis_q = pelvis_tf.q;
         world[Bone::Pelvis.idx()] = pelvis_tf;
 
@@ -1053,13 +1061,20 @@ impl Animator {
             let knee = (sol.bend_angle + loose * (folded - sol.bend_angle))
                 .clamp(lim.knee_flex.0, lim.knee_flex.1);
             let mut lower = upper * DQuat::from_rotation_x(knee);
-            if snapshot.mode == SkierMode::Crashed && snapshot.skis[side_idx].attached {
-                let pull = self.trunk.fold(side_idx, lower, snapshot.rise);
+            let mid = hip_p - upper * DVec3::Y * self.skeleton.thigh_len;
+            if snapshot.mode == SkierMode::Crashed {
+                let pull = if snapshot.skis[side_idx].attached {
+                    self.trunk.fold(side_idx, lower, snapshot.rise)
+                } else if loose > 0. && snapshot.skis[1 - side_idx].attached {
+                    let foot = mid - lower * DVec3::Y * self.skeleton.shank_len;
+                    self.trunk.draw_in(foot - pelvis_p, lower, snapshot.rise) * loose
+                } else {
+                    0.
+                };
                 if pull > 0. {
                     lower = upper * DQuat::from_rotation_x((knee + pull).min(lim.knee_flex.1));
                 }
             }
-            let mid = hip_p - upper * DVec3::Y * self.skeleton.thigh_len;
             let ankle = mid - lower * DVec3::Y * self.skeleton.shank_len;
             world[b_thigh.idx()] = RigidTransform::new(hip_p, upper);
             world[b_shank.idx()] = RigidTransform::new(mid, lower);
@@ -1073,6 +1088,7 @@ impl Animator {
             let flex = (pitch - pitch.clamp(-limit, limit)) * flight.hanging();
             let boot_q = boot_tf.q * DQuat::from_rotation_x(flex);
             world[b_boot.idx()] = RigidTransform::new(ankle, boot_q.slerp(lower, loose));
+            self.trunk.snow.free_foot(world, side_idx, loose, lim, dt);
             self.binding[side_idx] = snapshot.skis[side_idx].attached.then_some(boot_tf.q);
         }
         if snapshot.mode == SkierMode::Skiing && snapshot.skis.iter().all(|s| s.attached) {
@@ -1090,25 +1106,6 @@ impl Animator {
             }
         }
         clear::knees(world, lim);
-        let boots = [Bone::BootL, Bone::BootR].map(|b| world[b.idx()]);
-        self.trunk
-            .settle(snapshot, boots, self.skis, view.ground, dt);
-        if self.trunk.slide != DVec3::ZERO {
-            // Move the fitted legs in one piece. Translating an ankle
-            // farther than the hip can flip a knee at full extension.
-            pelvis_tf.p += self.trunk.slide;
-            world[Bone::Pelvis.idx()] = pelvis_tf;
-            for bone in [
-                Bone::ThighL,
-                Bone::ShankL,
-                Bone::BootL,
-                Bone::ThighR,
-                Bone::ShankR,
-                Bone::BootR,
-            ] {
-                world[bone.idx()].p += self.trunk.slide;
-            }
-        }
 
         // Blend in joint space before projecting limits. World-space blends
         // between two folded poses can shorten bones or reverse hinges.
@@ -1315,6 +1312,12 @@ impl Animator {
         world[Bone::Neck.idx()] = neck_tf;
         world[Bone::Head.idx()] = head_tf;
 
+        // With the head and feet fitted, turn through the gap and then
+        // let the hands reach from the new shoulder positions.
+        self.trunk
+            .settle(snapshot, world, self.skis, view.ground, dt);
+        let spine3_tf = world[Bone::Spine3.idx()];
+
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
@@ -1359,6 +1362,19 @@ impl Animator {
         // the wrist can follow. Leave a little lead at the knee and cuff.
         for part in &mut shaft[2..] {
             part.thick += 0.036 * room * flight.aloft;
+        }
+
+        // Only visible, attached skis reach into the path of a swinging
+        // pole. A released ski has its own path back to the binding.
+        let mut obstacles = [shaft[0]; 8];
+        let mut count = 0;
+        if snapshot.mode == SkierMode::Crashed {
+            count = shaft.len();
+            obstacles[..count].copy_from_slice(&shaft);
+            for ski in self.trunk.bases.iter().flatten() {
+                obstacles[count] = *ski;
+                count += 1;
+            }
         }
 
         let cuffs = [shaft[4], shaft[5]].map(|part| Thick {
@@ -1637,14 +1653,14 @@ impl Animator {
             let elbow = (arm_sol.bend_angle + fall * (folded - arm_sol.bend_angle))
                 .clamp(lim.elbow_flex.0, lim.elbow_flex.1);
             let hinge = DQuat::from_rotation_x(-elbow);
-            let upper = if let Some(turn) =
-                self.trunk
-                    .sleeve(side_idx, shoulder_p, upper, hinge, &self.skeleton, dt)
-            {
-                clav_tf.q * socket(clav_tf.q.conjugate() * turn * upper, false, lim)
-            } else {
-                upper
-            };
+            let upper = self.trunk.sleeve(
+                side_idx,
+                RigidTransform::new(shoulder_p, clav_tf.q),
+                upper,
+                hinge,
+                &self.skeleton,
+                dt,
+            );
             let lower = upper * hinge;
             let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
             let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
@@ -1748,6 +1764,9 @@ impl Animator {
                 let floor = |x, z| (view.ground)(x, z) + skim * (1. - release) - sink * release;
                 let load = smoothstep(0.09, 0.29, snapshot.rise) * (1. - unload);
                 let (pin, slide) = strap.brace(grip_p, length, &floor, load);
+                // Load the grip only as the pole points down. On an
+                // upturned pole the same slide buries the cap by the glove.
+                let slide = slide * (1. - smoothstep(-0.35, 0.05, last.dot(snow_up)));
                 let aim = away.normalize_or(last).lerp(pin, load);
                 let mut dir = super::plant::brace(
                     grip_p,
@@ -1818,11 +1837,17 @@ impl Animator {
                 (grip_p, pole_dir, true)
             };
             // The next plant starts at the visible basket, even after a fall.
-            let pole_dir = self.trunk.pole(
-                grip_p,
-                self.pole_axes[side_idx],
-                pole_dir,
+            let pole = Pole {
+                grip: grip_p,
+                dir: pole_dir,
+                previous: self.pole_axes[side_idx],
                 length,
+            };
+            let pole_dir = self.trunk.pole(
+                side_idx,
+                pole,
+                &obstacles[..count],
+                trail_out,
                 view.ground,
                 dt,
             );
@@ -1914,10 +1939,10 @@ impl Animator {
                 // a grab. Loose skis have their own independent trajectory.
                 ski_tf = RigidTransform::new(boot.point(-firn_sim::skier::ANKLE), boot.q);
                 if snapshot.mode == SkierMode::Crashed {
-                    self.trunk.bound(side_idx, ski_tf.p - ski.pose.p);
+                    self.trunk.bound(side_idx, ski.pose, ski_tf);
                 }
             } else if snapshot.mode == SkierMode::Crashed {
-                ski_tf.p += self.trunk.loose(side_idx, snapshot.rise);
+                self.trunk.loose(side_idx, snapshot.rise, &mut ski_tf);
             }
             let heel = [Bone::HeelL, Bone::HeelR][side_idx];
             let pivot = self
