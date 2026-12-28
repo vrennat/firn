@@ -255,6 +255,12 @@ impl GameSession {
                 MenuItem::new("Expedition", UiCommand::NewExpedition, Tone::Normal),
             );
         }
+        if !cfg!(target_arch = "wasm32") {
+            items.insert(
+                2,
+                MenuItem::new("Ski together", UiCommand::OpenTogether, Tone::Normal),
+            );
+        }
         if self.settings.place != firn_world::HOME {
             items.insert(
                 2,

@@ -14,6 +14,7 @@ mod places;
 mod playback;
 mod race;
 mod settings;
+mod together;
 mod wardrobe;
 
 use crate::{
@@ -54,6 +55,7 @@ pub fn draw_screen(
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
         Screen::Expedition => expedition::draw(ctx, theme, session, device, scale),
         Screen::Title => draw_title(ctx, theme, session, device, scale),
+        Screen::Together => together::draw(ctx, theme, session, device, scale),
         Screen::Places => places::draw_places(
             ctx,
             theme,

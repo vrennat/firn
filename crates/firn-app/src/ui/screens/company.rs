@@ -10,7 +10,7 @@ const ABOVE: f64 = 1.4;
 
 pub(super) fn paint(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scale: f32) {
     // The sheet marks the actual position instead of projecting through the ski camera.
-    if session.screen == Screen::MountainMap {
+    if matches!(session.screen, Screen::MountainMap | Screen::Together) {
         return;
     }
     let Some(company) = &session.company else {

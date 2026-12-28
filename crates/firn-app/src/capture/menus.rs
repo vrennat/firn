@@ -182,6 +182,24 @@ pub(crate) fn run(
     use UiCommand::*;
     settle(game);
     capture("01a-keyboard", game, KeyboardMouse)?;
+    // Show the invitation flow without opening a port. The displayed
+    // address is a documentation example, never a local interface.
+    game.apply_command(OpenTogether);
+    settle(game);
+    capture("01b-together", game, Gamepad)?;
+    game.apply_command(Together(crate::game::lobby::Action::Address));
+    game.lobby.type_address("192.0.2.14");
+    settle(game);
+    capture("01c-join", game, Gamepad)?;
+    game.apply_command(Back);
+    game.company = Some(crate::net::Company {
+        line: "Waiting for a friend at 192.0.2.14".into(),
+        at: Option::None,
+    });
+    game.lobby.focus = 0;
+    capture("01d-host", game, KeyboardMouse)?;
+    game.company = Option::None;
+    game.apply_command(Back);
     let choose = MenuActions {
         down: true,
         ..Default::default()

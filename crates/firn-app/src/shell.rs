@@ -136,7 +136,8 @@ impl Game {
         }
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
-        let session = GameSession::new_async(user_settings);
+        let mut session = GameSession::new_async(user_settings);
+        session.lobby.guest = matches!(choice.way, Some(crate::net::Way::Join(_)));
 
         let haptics_cfg =
             HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();
@@ -490,7 +491,18 @@ impl Game {
             self.session.step_frame(dt, sim_input, look, actions);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let offline = self.net.is_none();
+        let offline = {
+            if self
+                .session
+                .lobby
+                .update(&mut self.net, crate::net::Net::open)
+            {
+                self.session.ride.part();
+                self.session.company = None;
+                self.locals = Default::default();
+            }
+            self.net.is_none()
+        };
         #[cfg(target_arch = "wasm32")]
         let offline = true;
         if offline {
@@ -780,6 +792,7 @@ impl Game {
             let screen_name = match self.session.screen {
                 Screen::Loading { .. } => "Loading",
                 Screen::Title => "Title",
+                Screen::Together => "Ski together",
                 Screen::Expedition => "Expedition",
                 Screen::Places => "Places",
                 Screen::Overview => "Overview",

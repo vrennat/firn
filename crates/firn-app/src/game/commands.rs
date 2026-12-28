@@ -64,6 +64,8 @@ impl GameSession {
         match cmd {
             UiCommand::None => {}
             UiCommand::NewExpedition => self.new_expedition(),
+            UiCommand::OpenTogether => self.open_together(),
+            UiCommand::Together(action) => self.together(action),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
             UiCommand::GoHome => {
                 self.settings.choose_place(firn_world::HOME);
@@ -194,6 +196,7 @@ impl GameSession {
                 }
             }
             UiCommand::Back => match self.screen {
+                Screen::Together => self.leave_lobby(),
                 Screen::Skiing if self.scout_from_overview => {
                     self.scout_from_overview = false;
                     self.camera

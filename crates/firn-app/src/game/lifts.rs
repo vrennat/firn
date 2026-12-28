@@ -188,7 +188,7 @@ impl GameSession {
             .ride
             .hill
             .world()
-            .and_then(|w| drop_spawn(w, lift.drop).ok())
+            .and_then(|w| self.departure(w, lift.drop).ok())
         else {
             return;
         };

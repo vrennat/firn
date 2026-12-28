@@ -6,6 +6,7 @@ mod company;
 pub mod expedition;
 mod lifts;
 pub mod loader;
+pub mod lobby;
 pub(crate) mod map;
 mod menus;
 pub use menus::{Confirm, Guide, MenuItem, Tone};
@@ -78,7 +79,8 @@ pub enum Screen {
         next: PostLoadTarget,
     },
     Title,
-    /// Where to ski: every mountain and park.
+    Together,
+    /// Legacy mountains, parks and practice.
     Places,
     Expedition,
     Overview,
@@ -249,6 +251,8 @@ pub enum UiCommand {
     NewExpedition,
     ExpeditionChoice(expedition::Choice),
     GoHome,
+    OpenTogether,
+    Together(lobby::Action),
     GoPlaces,
     SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
@@ -384,6 +388,7 @@ pub struct GameSession {
     pub pacing: Option<crate::pace::Report>,
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
+    pub lobby: lobby::Lobby,
     // Internals
     /// One final loading frame to upload the hill before the first view.
     pub(crate) preparing: bool,
@@ -494,6 +499,7 @@ impl GameSession {
             #[cfg(not(target_arch = "wasm32"))]
             pacing: None,
             company: None,
+            lobby: Default::default(),
             custom_focus: 0,
             scroll_to_focus: false,
             preparing: false,
@@ -883,6 +889,7 @@ impl GameSession {
             Screen::Loading { next } => self.step_loading(next),
             Screen::Expedition => self.step_expedition(actions),
             Screen::Title => self.step_title(dt_clamped, actions),
+            Screen::Together => self.step_together(actions),
             Screen::Places => self.step_places(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),

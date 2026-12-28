@@ -100,6 +100,7 @@ pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
     choice.apply(&mut settings);
     let mountain = settings.mountain().is_some();
     let mut game = GameSession::new_sync(settings, mountain)?;
+    game.lobby.guest = matches!(way, Some(super::Way::Join(_)));
     game.drop_in_sync()?;
     let plan = Plan::Links {
         stick: 0.5,

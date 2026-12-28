@@ -1,12 +1,12 @@
-//! Skiing with one other person. Each machine simulates its own skier and
-//! nobody else's; the other one arrives as poses and is only drawn.
+//! Skiing with one other person. Each machine simulates its own skier.
+//! The other skier arrives as poses and a separate stream of snow cuts.
 //!
 //! - [`wire`]: what is said, as bytes. Nothing in it knows how they travel.
 //! - [`Link`]: what carries them. [`tcp`] is the one for a local network, and
 //!   another for browsers and a server is to come.
 //! - [`partner`]: the other skier as drawn here.
-//! - [`Net`]: puts them together, once a frame. It reads the game and changes
-//!   nothing in it, so a run is the same with and without company.
+//! - [`Net`]: puts them together once a frame. Seen keeps the solo run
+//!   exact. Felt lets the other skier's tracks change the snow.
 //!
 //! See `docs/multiplayer.md`.
 
@@ -75,7 +75,7 @@ pub trait Link {
     fn sent(&self) -> u64;
 }
 
-/// How to find the other game, from the command line.
+/// How to find the other game from the title screen or command line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Way {
     Host,

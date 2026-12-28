@@ -140,21 +140,63 @@ fn friends_can_ride_from_bell_house_and_meet_again_at_the_bowl() {
 }
 
 pub(super) fn ride_together(connect: impl FnOnce() -> Option<[Box<dyn Link>; 2]>) {
-    use crate::game::UiCommand;
-    let mut pair = Pair::new(Plan::Glide, false, uneven());
-    for side in &mut pair.sides {
+    use crate::game::{UiCommand, lobby::Action};
+    let clock = Rc::new(Cell::new(0.));
+    // Build both mountains before connecting, even with an empty cache.
+    let games = [0, 1].map(|i| {
         let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
-        assert_eq!(g.settings.place, firn_world::HOME);
-        g.drop_in_sync().unwrap();
-        side.game = g;
-    }
+        g.apply_command(UiCommand::OpenTogether);
+        if i == 0 {
+            g.apply_command(UiCommand::Together(Action::Host));
+        } else {
+            g.apply_command(UiCommand::Together(Action::Address));
+            g.lobby.type_address("127.0.0.1");
+            g.apply_command(UiCommand::Together(Action::Join));
+        }
+        g
+    });
     let connections = connect();
     let real = connections.is_some();
-    if let Some(links) = connections {
-        for (side, link) in pair.sides.iter_mut().zip(links) {
-            side.net = Net::new(link, "waiting".into());
+    let links = connections.unwrap_or_else(|| {
+        let [a, b] = pretend::pair(&clock, &uneven());
+        [Box::new(a), Box::new(b)]
+    });
+    let mut links = links.into_iter();
+    let sides = games.map(|mut game| {
+        let mut entry = None;
+        assert!(game.lobby.update(&mut entry, |way| {
+            let expected = if links.len() == 2 {
+                Way::Host
+            } else {
+                Way::Join("127.0.0.1".into())
+            };
+            assert_eq!(*way, expected);
+            Ok(Net::new(links.next().unwrap(), "waiting".into()))
+        }));
+        let mut net = entry.unwrap();
+        game.company = Some(net.frame(&game, clock.get()));
+        game.apply_command(UiCommand::Together(Action::Meet));
+        assert_eq!(game.screen, Screen::Skiing);
+        assert_eq!(game.ride.place(), firn_world::HOME);
+        Side {
+            game,
+            net,
+            robot: Robot::new(Plan::Glide, 1),
+            felt: true,
         }
-    }
+    });
+    let mut pair = Pair {
+        clock,
+        sides,
+        falls: false,
+    };
+    let [one, two] = &pair.sides;
+    let gap = one
+        .game
+        .last_snapshot
+        .com
+        .distance(two.game.last_snapshot.com);
+    assert!((3.0..4.0).contains(&gap), "arrived {gap} m apart");
     let frames = |pair: &mut Pair, n| {
         for _ in 0..n {
             let start = std::time::Instant::now();

@@ -54,6 +54,7 @@ pub fn screen_name(screen: Screen) -> &'static str {
             next: PostLoadTarget::DropIn,
         } => "Loading(DropIn)",
         Screen::Title => "Title",
+        Screen::Together => "Ski together",
         Screen::Places => "Places",
         Screen::Expedition => "Expedition",
         Screen::Overview => "Overview",

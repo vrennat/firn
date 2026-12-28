@@ -8,6 +8,21 @@ use super::{
 use crate::ride::place_of;
 
 impl GameSession {
+    /// Keep the two sets of skis distinct when both players arrive at
+    /// the bell together. The regular starting gate stays on the centreline.
+    pub(super) fn departure(
+        &self,
+        world: &World,
+        drop: usize,
+    ) -> Result<firn_sim::sim::Spawn, String> {
+        let mut spawn = drop_spawn(world, drop)?;
+        if self.lobby.guest && world.mountain().id == firn_world::HOME && drop == 0 {
+            spawn.x += 3.5 * spawn.heading.z;
+            spawn.z -= 3.5 * spawn.heading.x;
+        }
+        Ok(spawn)
+    }
+
     fn prepare_test_hill(&mut self, setup: Setup) {
         let mut old = std::mem::replace(
             &mut self.ride,
@@ -127,7 +142,7 @@ impl GameSession {
 
         // Same weather: simply reset skier to the chosen drop point.
         if let Some(world) = self.ride.hill.world()
-            && let Ok(spawn) = drop_spawn(world, self.settings.drop_index)
+            && let Ok(spawn) = self.departure(world, self.settings.drop_index)
         {
             self.ride.reset_sim(
                 spawn,
@@ -167,7 +182,7 @@ impl GameSession {
             self.weather_key = Some(desired_key);
         }
         if let Some(world) = self.ride.hill.world() {
-            let spawn = drop_spawn(world, self.settings.drop_index)?;
+            let spawn = self.departure(world, self.settings.drop_index)?;
             self.ride.reset_sim(
                 spawn,
                 setup,
@@ -330,7 +345,7 @@ impl GameSession {
         let drop = self.settings.drop_index;
         let drop = drop.min(world.drop_points().len() - 1);
         // There is a drop by that number, so this cannot fail.
-        let Ok(spawn) = drop_spawn(&world, drop) else {
+        let Ok(spawn) = self.departure(&world, drop) else {
             return;
         };
         self.drop_infos = build_drop_infos(&world);
