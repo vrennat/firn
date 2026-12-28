@@ -53,16 +53,12 @@ enum FlagKind {
     LaterGate,
 }
 
-/// Shapes and detail levels of trees and rocks. The flags come after them.
+/// Shapes and detail levels of trees and rocks. Flag poles come after them (cloth
+/// pennants are simulated and drawn by `flags::WorldFlags`).
 const PROPS: usize = 24;
-/// The meshes in the order of [`FlagKind`].
-fn flags() -> [PropMesh; 4] {
-    [
-        models::flag([1., 0.13, 0.005]),
-        models::flag([0.8, 0.005, 0.24]),
-        models::gate(true),
-        models::gate(false),
-    ]
+/// Bamboo lip pole and timber Expedition gate pole.
+fn flag_poles() -> [PropMesh; 2] {
+    [models::flag_pole(), models::gate_pole()]
 }
 
 fn flag(m: &Marker) -> Flag {
@@ -95,6 +91,7 @@ pub struct Objects {
     pub rails: crate::rails::Rails,
     pub gates: crate::gates::Gates,
     pub finishes: crate::finishes::Finishes,
+    world_flags: crate::flags::WorldFlags,
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
     brush_buf: Buffer,
@@ -103,7 +100,7 @@ pub struct Objects {
     props: Vec<Mesh>,
     instances: Buffer,
     batches: Vec<Batch>,
-    batches_scratch: [Copies; PROPS + 4],
+    batches_scratch: [Copies; PROPS + 2],
     data_scratch: Vec<Instance>,
     pipes: [[RenderPipeline; 3]; 2],
     /// For scenery so far off that it is drawn only once.
@@ -281,7 +278,7 @@ impl Objects {
                 let mesh = models::prop(i / 4, i % 4);
                 Self::upload_prop(d, &mesh)
             })
-            .chain(flags().map(|mesh| Self::upload_prop(d, &mesh)))
+            .chain(flag_poles().map(|mesh| Self::upload_prop(d, &mesh)))
             .collect();
         Self {
             fringe: Vec::new(),
@@ -291,6 +288,7 @@ impl Objects {
             rails: Default::default(),
             gates: Default::default(),
             finishes: Default::default(),
+            world_flags: crate::flags::WorldFlags::new(d),
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
             brush_buf,
@@ -323,6 +321,24 @@ impl Objects {
         for flag in &mut self.flags.1 {
             flag.foot.y = ride.hill.height(flag.foot.x, flag.foot.z);
         }
+        let ground = self.flags.0;
+        self.world_flags.set_markers(
+            ground,
+            self.flags.1.iter().enumerate().map(|(idx, f)| {
+                let kind = match f.kind {
+                    FlagKind::Kicker => crate::flags::WorldFlagKind::Kicker,
+                    FlagKind::Cliff => crate::flags::WorldFlagKind::Cliff,
+                    FlagKind::Gate => crate::flags::WorldFlagKind::Gate,
+                    FlagKind::LaterGate => crate::flags::WorldFlagKind::LaterGate,
+                };
+                crate::flags::WorldFlagDesc {
+                    foot: f.foot,
+                    out: f.out,
+                    kind,
+                    seed: idx as u32 * 53 + 11,
+                }
+            }),
+        );
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update(
@@ -427,6 +443,9 @@ impl Objects {
             .write_buffer(&self.brush_buf, 0, bytemuck::bytes_of(&bent));
         self.scenery.update(g, eye, &planes, sun, rider, air, time);
         let (gates, passed) = &self.route;
+        self.world_flags.sync_route(gates, *passed);
+        self.world_flags
+            .update(g, eye, &planes, &self.branches, air, time);
         let route = gates.iter().enumerate().flat_map(|(i, &[a, b])| {
             // The gate just passed keeps its look while the camera goes by.
             let kind = if i <= *passed {
@@ -440,18 +459,15 @@ impl Objects {
             let p = (flag.foot - eye).as_vec3();
             let fade = ((500. - p.length()) / 80.).clamp(0., 1.);
             if fade > 0. {
-                let phase = (flag.foot.x * 0.73 + flag.foot.z * 1.19) as f32;
-                let scale = match flag.kind {
-                    FlagKind::Kicker | FlagKind::Cliff => 1.,
-                    FlagKind::Gate | FlagKind::LaterGate => 3.,
+                let (mesh_idx, scale, flex_x) = match flag.kind {
+                    FlagKind::Kicker | FlagKind::Cliff => (PROPS, 1., springy(2.3)),
+                    FlagKind::Gate | FlagKind::LaterGate => (PROPS + 1, 3., -1.),
                 };
-                self.batches_scratch[PROPS + flag.kind as usize]
-                    .of(true, 0)
-                    .push([
-                        p.extend(scale),
-                        Vec4::new(flag.out.x, flag.out.y, 0., fade),
-                        Vec4::new(springy(2.3), 0.35, -0.35, phase),
-                    ]);
+                self.batches_scratch[mesh_idx].of(true, 0).push([
+                    p.extend(scale),
+                    Vec4::new(flag.out.x, flag.out.y, 0., fade),
+                    Vec4::new(flex_x, 0., -0.35, 0.),
+                ]);
             }
         }
         self.data_scratch.clear();
@@ -505,6 +521,7 @@ impl Objects {
         self.rails.draw(p);
         self.gates.draw(p);
         self.finishes.draw(p);
+        self.world_flags.draw(p);
         self.scenery.draw(p, stage, map);
         if stage == 2 {
             p.set_pipeline(&self.once);

@@ -168,13 +168,6 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     let windVec = frame.look.yz;
     let windSpeed = length(windVec);
     let blows = gust(origin.xz);
-    // Pennant cloth flutter on bamboo lip/cliff markers (`0 < atlas.y < 0.6`).
-    if atlas.y > 0. && atlas.y < .6 && pos.x > .05 {
-        let rate = 7.5 + windSpeed * .65;
-        let wave = sin(frame.eye.w * rate - pos.x * 8.2 + atlas.w)
-            + .45 * sin(frame.eye.w * (rate * 1.63) - pos.x * 14.5 + atlas.w * 1.7);
-        localPos.z += wave * pos.x * (.022 + .0045 * min(windSpeed * blows, 24.));
-    }
     var bareAmount = max(atlas.z, 0.);
     var xz = rot * localPos.xz;
     let bend = .75 + .14 * min(windSpeed * blows, 24.);

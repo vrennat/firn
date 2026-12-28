@@ -222,6 +222,21 @@ impl Boughs {
 }
 
 impl Branches {
+    /// Returns the active skier-brush lean `(dir_xz, radians)` for a pole standing at `foot`.
+    pub fn lean_at(&self, foot: DVec3) -> Option<(glam::Vec2, f32)> {
+        let mut best = None;
+        for b in &self.list {
+            if b.foot.xz().distance(foot.xz()) <= 0.85 {
+                let lean = b.lean.pos.xy();
+                let rad = lean.length() as f32;
+                if rad > 1e-4 {
+                    best = Some((lean.normalize_or_zero().as_vec2(), rad));
+                }
+            }
+        }
+        best
+    }
+
     pub fn uniform(&self, eye: DVec3) -> Uniform {
         let mut all = Uniform {
             lifts: self.boughs.each_ref().map(|b| b.uniform(eye)),
