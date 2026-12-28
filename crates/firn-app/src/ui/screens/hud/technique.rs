@@ -1,9 +1,38 @@
-//! Read the current move in one corner. The start of a run, a pipe lip,
+//! Read the current move in one corner. The start of a run, a crouch,
 //! a rail and a grab each have their own cue. Only a time-critical release
 //! belongs near the skier's sightline.
 use super::*;
 use crate::game::hints::{Cue, ease};
 use crate::ui::prompts::paint_badge;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+/// A mouse look can momentarily own the camera while the pad still
+/// controls the skis. A key press or a disconnect takes effect at once.
+fn prompt_device(ctx: &egui::Context, game: &GameSession, device: InputDevice) -> InputDevice {
+    let id = egui::Id::unique("ski_technique_device");
+    if device == InputDevice::KeyboardMouse
+        && game.controller_name().is_some()
+        && ctx.input(|i| {
+            (i.pointer.any_down()
+                || i.events.iter().any(|e| {
+                    matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))
+                }))
+                && !i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key { pressed: true, .. } | egui::Event::Text(_)
+                    )
+                })
+        })
+        && ctx.data(|data| data.get_temp::<InputDevice>(id)) == Some(InputDevice::Gamepad)
+    {
+        return InputDevice::Gamepad;
+    }
+    ctx.data_mut(|data| data.insert_temp(id, device));
+    device
+}
 
 fn controls(cue: Cue, device: InputDevice) -> &'static [(PromptGlyph, &'static str)] {
     use PromptGlyph::*;
@@ -18,8 +47,6 @@ fn controls(cue: Cue, device: InputDevice) -> &'static [(PromptGlyph, &'static s
             &[(Turn, "Tap to turn"), (Pop, "Hold, release to pop off")]
         }
         Cue::Rail => &[(Turn, "Tap to turn"), (Pop, "Pop off")],
-        Cue::Wall if device == InputDevice::KeyboardMouse => &[(Pop, "Hold, release at the lip")],
-        Cue::Wall => &[(Pop, "Pop at the lip")],
         Cue::Lift(_) => &[], // The clickable boarding cue owns the corner.
         Cue::Pop if device == InputDevice::KeyboardMouse => &[(Pop, "Release to pop")],
         Cue::Pop => &[(Stand, "Flick up to pop")],
@@ -118,6 +145,7 @@ pub(super) fn draw(
     device: InputDevice,
     scale: f32,
 ) {
+    let device = prompt_device(p.ctx(), game, device);
     let screen = p.clip_rect();
     if game.settings.button_hints && game.hints.release > 0. {
         let mut p = p.clone();
