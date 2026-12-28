@@ -76,6 +76,77 @@ fn the_heel_clamps_fade_with_their_own_ski() {
 }
 
 #[test]
+fn soles_and_jaws_stay_on_the_plate_through_linked_turns() {
+    use crate::ride::Ride;
+    use firn_sim::{input::InputFrame, sim::Setup, snapshot::SimEvent};
+
+    // Follow the vertices that actually reach the screen. A closed binding
+    // in the simulation would not catch a jaw skinned to the wrong joint.
+    let mesh = made(&Look::default(), Detail::Near);
+    let hardware: Vec<_> = mesh
+        .vertices
+        .iter()
+        .filter(|v| {
+            let sole = v.slot[0] == Slot::BootShell as u8 && v.position[1] <= 0.061;
+            sole || v.slot[0] == Slot::Binding as u8
+        })
+        .collect();
+    for joint in [
+        Bone::BootL,
+        Bone::BootR,
+        Bone::HeelL,
+        Bone::HeelR,
+        Bone::SkiL3,
+        Bone::SkiR3,
+    ] {
+        assert!(
+            hardware.iter().any(|v| v.joints[0] == joint as u8),
+            "{joint:?}"
+        );
+    }
+    let mut ride = Ride::real_test_hill(
+        Lane::Groomed,
+        Setup {
+            ski: SkiPreset::AllMountain,
+            ..Default::default()
+        },
+        Default::default(),
+        Default::default(),
+    );
+    ride.restart(Some(Spawn {
+        x: Lane::Groomed.centre(),
+        z: 60.,
+        heading: DVec3::Z,
+        speed: 22.,
+    }));
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut changes = 0;
+    let dt = 1. / 120.;
+    for frame in 0..360 {
+        let steer = 0.38 * (f64::from(frame) * dt * 4.).sin();
+        let input = InputFrame::from_axes(steer, 0., 0., 0., Default::default());
+        let s = ride.advance(dt, input);
+        changes += s
+            .events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::EdgeChange { .. }))
+            .count();
+        assert!(s.skis.iter().all(|ski| ski.attached));
+        let pose = anim.on_hill(&s, &*ride.hill, dt);
+        assert_eq!(pose.retrieving, [0.; 2]);
+        let rig = Rig::new(&pose);
+        for v in &hardware {
+            let p = Vec3::from_array(v.position);
+            let mid = if p.x > 0. { Bone::SkiL3 } else { Bone::SkiR3 };
+            let on_plate = pose.bones[mid.idx()].transform_point3(p);
+            let shown = rig.moved(v.joints, v.weights, p, Vec3::Y).0;
+            assert!(shown.distance(on_plate) < 0.00001, "{frame} {mid:?} {p:?}");
+        }
+    }
+    assert!(changes >= 2, "only {changes} edge changes");
+}
+
+#[test]
 fn tour_pack_keeps_the_axe_when_the_camera_pulls_back() {
     let mut closet = Closet::default();
     let look = with(Part::Pack, 3);
