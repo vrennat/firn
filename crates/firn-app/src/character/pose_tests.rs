@@ -990,6 +990,79 @@ fn ponytail_drapes_in_switch_and_streams_in_a_tuck() {
     assert!(tip.z < -0.16, "tuck: {tip}");
 }
 
+// On level snow the alternating edges of a skating stride can look
+// like turns to the pole-plant predictor. Start with a real pivot so
+// the animator has to pick up the change of direction itself.
+#[test]
+fn switch_skating_carries_both_poles_through_the_stride() {
+    use firn_sim::{
+        input::{Buttons, InputFrame},
+        sim::{Sim, Spawn},
+        snow::SnowPreset,
+        test_hill::Plane,
+    };
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for turn in [-1., 1.] {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                speed: 6.,
+                heading: DVec3::Z,
+                ..Default::default()
+            },
+            Default::default(),
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut stepped = [false; 2];
+        for frame in 0..375 {
+            let pivot = (27..117).contains(&frame);
+            let side = if (27..33).contains(&frame) { turn } else { 0. };
+            let button = if pivot {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            let skate = frame >= 135;
+            let go = if skate { 1. } else { 0. };
+            let input = InputFrame::from_axes(side, 0., go, 0., button);
+            let steps = (frame + 1) * 1000 / 60 - frame * 1000 / 60;
+            for _ in 0..steps {
+                sim.step(&hill, &input);
+            }
+            let s = sim.snapshot();
+            let view = AnimView {
+                dt: f64::from(steps) * 0.001,
+                ..flat()
+            };
+            let pose = anim.update(s, &view);
+            if !skate {
+                continue;
+            }
+            assert_eq!(s.mode, SkierMode::Skiing);
+            let forward = s.pelvis.forward();
+            assert!(s.velocity.dot(forward) < -2.);
+            assert_eq!(s.control.stroke, 0.);
+            let split = (s.boots[0].p - s.boots[1].p).dot(forward);
+            if split.abs() > 0.04 {
+                stepped[usize::from(split < 0.)] = true;
+            }
+            assert_eq!(
+                anim.diagnostics().pole_planted,
+                [false; 2],
+                "pivot {turn}, frame {frame}"
+            );
+            let sk = anim.skeleton();
+            for [_, _, _, _, pole] in ARMS {
+                let grip = sk.world_bone_position(pole, pose.origin, &pose.bones);
+                let axis = sk.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
+                let tip = grip + axis * sk.pole_len;
+                assert!(tip.y > 0.04, "{pole:?} tip {tip:?} at frame {frame}");
+            }
+        }
+        assert_eq!(stepped, [true; 2]);
+    }
+}
+
 #[test]
 fn a_small_drift_each_way_in_switch_keeps_the_same_shoulder() {
     let mut s = on_snow(0.);

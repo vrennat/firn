@@ -2058,8 +2058,10 @@ impl Animator {
             return;
         }
 
-        // Whoever goes for speed carries the poles along the body from turn to turn.
-        if tuck > 0.02 {
+        // Carry the poles through a tuck or a tails-first stride. The
+        // alternating skate edges would otherwise call for a plant.
+        // Let any tip already planted finish its contact.
+        if tuck > 0.02 || snapshot.velocity.dot(snapshot.pelvis.forward()) < -0.18 * speed {
             return;
         }
 
