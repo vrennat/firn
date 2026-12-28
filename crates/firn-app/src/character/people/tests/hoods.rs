@@ -16,6 +16,11 @@ fn hair_clears_the_rim_as_the_chest_folds() {
     check_hood(&[Plan::Schuss], 25);
 }
 
+#[test]
+fn the_ponytail_rests_on_the_hood_from_the_first_frame() {
+    check_hood(&[Plan::Schuss, Plan::Glide], 1);
+}
+
 fn check_hood(plans: &[Plan], frames: usize) {
     let hill = TestHill::default();
     let view = AnimView {

@@ -135,7 +135,7 @@ pub struct Animator {
     // Carry the shoulder chosen as the skier turned, through that seam.
     shoulder: f64,
     shoulder_turn: f64,
-    head_local_q: DQuat,
+    head_local_q: Option<DQuat>,
     elbow_flare: DampedSpring1,
     hand_springs: [DampedSpring3; 2],
     pole_springs: [DampedSpring3; 2],
@@ -215,7 +215,7 @@ impl Animator {
             shakeoff_amp: 0.0,
             shoulder: 0.,
             shoulder_turn: 0.,
-            head_local_q: DQuat::IDENTITY,
+            head_local_q: None,
             elbow_flare: DampedSpring1::default(),
             hand_springs: [
                 DampedSpring3::new(default_hand_l),
@@ -483,7 +483,7 @@ impl Animator {
             self.hair = Hair::default();
             self.shoulder = 0.;
             self.shoulder_turn = 0.;
-            self.head_local_q = DQuat::IDENTITY;
+            self.head_local_q = None;
             self.elbow_flare = DampedSpring1::default();
         }
 
@@ -1157,7 +1157,7 @@ impl Animator {
         if speed < 1.2 || path.z > -0.18 || snapshot.trick.on {
             self.shoulder = 0.;
         } else if self.shoulder == 0. && path.z < -0.52 {
-            let looking = (self.head_local_q * DVec3::Z).x;
+            let looking = self.head_local_q.map_or(0., |q| (q * DVec3::Z).x);
             self.shoulder = if looking.abs() > 0.2 { looking } else { path.x }.signum();
         }
         self.shoulder = slide::over(&snapshot.grind, self.shoulder, path);
@@ -1339,28 +1339,21 @@ impl Animator {
             hr.clamp(-lim.head_roll, lim.head_roll),
         );
 
+        // Start with the eyes on the path. Easing out of the bind pose
+        // would nod the head and pull the hair off the hood at spawn.
+        let gaze = self.head_local_q.get_or_insert(clamped_head_local);
         let head_alpha = 1.0 - (-dt / self.tuning.head_smooth_tau.max(0.01)).exp();
-        if self.head_local_q.dot(clamped_head_local) < 0.0 {
-            self.head_local_q = -self.head_local_q;
+        if gaze.dot(clamped_head_local) < 0.0 {
+            *gaze = -*gaze;
         }
         // A change of gaze across the landing or the edge of a spin
         // takes time even when the target itself has jumped.
-        let arc = 2.
-            * self
-                .head_local_q
-                .dot(clamped_head_local)
-                .clamp(0., 1.)
-                .acos();
+        let arc = 2. * gaze.dot(clamped_head_local).clamp(0., 1.).acos();
         let quick = 6.0 + 6.0 * slide::share(&snapshot.grind);
         let head_alpha = head_alpha.min(quick * dt / arc.max(1e-6));
-        self.head_local_q = self
-            .head_local_q
-            .slerp(clamped_head_local, head_alpha)
-            .normalize();
+        *gaze = gaze.slerp(clamped_head_local, head_alpha).normalize();
 
-        let blended = self
-            .head_local_q
-            .slerp(relative(RagdollBone::Chest, RagdollBone::Head), fall);
+        let blended = gaze.slerp(relative(RagdollBone::Chest, RagdollBone::Head), fall);
         let (pitch, yaw, roll) = quat_to_yxz_pitch_yaw_roll(blended);
         let head = yxz_to_quat(
             pitch.clamp(lim.head_pitch.0, lim.head_pitch.1),
