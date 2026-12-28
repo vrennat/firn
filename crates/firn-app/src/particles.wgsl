@@ -493,13 +493,13 @@ fn crystal(uv: vec2f, seed: f32, pixels: f32) -> f32 {
 struct Drift {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
-    @location(1) tile: vec2f,
+    @location(1) tile: vec3f, // xy for the snow texture, xz for wind eddies
     @location(2) tint: vec4f,
     @location(3) @interpolate(flat) fade: f32,
 }
 
 fn noDrift() -> Drift {
-    return Drift(hidden(), vec2f(0.), vec2f(0.), vec4f(0.), 1.);
+    return Drift(hidden(), vec2f(0.), vec3f(0.), vec4f(0.), 1.);
 }
 
 // Clip rings are centred ahead of the eye, so check each ring's own bounds
@@ -621,7 +621,9 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let span = min(reach * .86, spanBase);
     let distance = age * reach + (u - .5) * span;
     let meanderScale = select(select(1., 2.1, tier > .5), 3.8, tier > 1.5);
-    let halfW = select(select(1.25 + .65 * seed, 3.6 + 1.8 * seed, tier > .5), 10.0 + 5.5 * seed, tier > 1.5);
+    // Snow starts in a narrow tongue and spreads as it travels.
+    let width = select(select(.87 + .76 * seed, 2.8 + 1.7 * seed, tier > .5), 9.5 + 5.0 * seed, tier > 1.5);
+    let halfW = width * (.58 + .65 * u);
 
     // Use the prevailing direction for the phase of the whole field. A
     // small change in local grade must not shift it by hundreds of metres.
@@ -753,7 +755,7 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
 
     // Clip the quad to the visible part of the squared radial falloff.
     // Most distant wisps vanish well before the rim.
-    let opacity = min(.32, .45 * density);
+    let opacity = min(.59, .86 * density);
     if opacity <= .0025 {
         return noDrift();
     }
@@ -766,13 +768,14 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let nSlope = normalize(mix(mix(rawNormal, nLaunch, onWall * rockFace), airNormal, freeAir));
     let slopeAcross = normalize(vec3f(flowAcross.x, dot(hereBed.yz, flowAcross) * (1. - freeAir), flowAcross.y));
 
-    // Billow upward along the flow and in turbulent world eddies so a side view sees
-    // connected low rolling veils anchored to the snow rather than single strokes.
+    // Keep most grains just above the bed. A lip, a rock wake or
+    // separation from the slope can throw the sheet higher.
     let eddy = field(baseWorld * .085 + 63.1).z;
     let billow = (.56 + .62 * u) * (.68 + .66 * eddy) * (1. + .30 * freeAir);
-    let baseH = select(select(.74 + .38 * seed, 1.38 + .68 * seed, tier > .5), 2.25 + 1.05 * seed, tier > 1.5);
-    let halfH = (baseH + .18 * pulse) * billow + .42 * lee;
-    let clearance = select(select(.12, .22, tier > .5), .38, tier > 1.5);
+    let baseH = select(select(.23 + .24 * seed, .72 + .51 * seed, tier > .5), 1.62 + .89 * seed, tier > 1.5);
+    let lift = saturate(lip + .52 * rockWake + .24 * crest + freeAir);
+    let halfH = baseH * (1. + 1.45 * lift) * billow + .42 * lee;
+    let clearance = select(select(.03, .072, tier > .5), .16, tier > 1.5);
 
     let p = vec3f(xz.x, y, xz.y) + nSlope * (clearance + .13 * halfH + lee);
     let view = normalize(-p);
@@ -810,14 +813,19 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let sunCatch = mix(grainSun, max(grainSun, .86 + .22 * lowSun), sideView * upShare);
     let warmWhite = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .20);
     let key = warmWhite * lit * sunCatch;
-    let color = (sky + key) * vec3f(.90, .976, 1.)
-        + through(p, lit) * (.72 + .46 * sideView * upShare) + warmLamps(p, nSlope, .08) * .75;
+    // Backlight catches the lifted rim first. Keep the foot of the
+    // sheet dimmer so a line of sunlit gusts retains its shape.
+    let light = smoothstep(.23, .79, upShare + .14 * lift);
+    let color = (sky + key) * vec3f(.90, .976, 1.) * mix(.81, 1.12, light)
+        + through(p, lit) * (.27 + .66 * light) + warmLamps(p, nSlope, .08) * .75;
 
     // The texture moves with the snow. Neighbours sample the same filaments
     // in gust coordinates even as their projected disks change shape.
     let phase = u + disk.x * radii.x / span;
-    let roll = .065 * sin(phase * 13. + seed * 46. + age * 3.);
-    let tile = vec2f(phase, .48 * disk.y + .41 * disk.z + roll) + seed * vec2f(37., 19.);
+    // Sample the filaments and their bends across different axes of
+    // the same section. Looking along one still reveals the other.
+    let tile = vec3f(phase * 2.8, .56 * disk.y + .41 * disk.z, .62 * disk.z - .34 * disk.y)
+        + seed * vec3f(37., 19., 7.);
     let fade = mix(.22, 1.1, sideView) * halfH;
     return Drift(onScreen(corner), q, tile, vec4f(air(p, color), opacity), fade);
 }
@@ -835,14 +843,16 @@ fn clearance(t: Drift) -> f32 {
     if t.tint.a * envelope * envelope < .0025 {
         discard;
     }
-    let tex = textureSample(crumbs, wrap, t.tile);
-    let wisp = .64 * tex.x + .20 * tex.z + .16 * tex.y;
-    let veil = .19 + .89 * smoothstep(.13, .85, wisp);
+    // Bend the threads in gust space so the gaps move with the grains.
+    let eddy = field(t.tile.xz * vec2f(5.25, 5.5));
+    let tex = textureSample(crumbs, wrap, t.tile.xy + vec2f(.076 * eddy.z, .10 * eddy.x));
+    let wisp = .66 * tex.x + .28 * eddy.y + .06 * tex.y;
+    let veil = .035 + 1.49 * smoothstep(.42, .84, wisp);
     let raw = t.tint.a * envelope * envelope * veil;
     if raw < .0015 {
         discard;
     }
-    let alpha = min(.25, raw * clearance(t));
+    let alpha = min(.51, raw * clearance(t));
     return vec4f(t.tint.rgb, 1.) * alpha;
 }
 
@@ -1062,16 +1072,17 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let color = snowLight(bed,lit,0.,.92,.8)+through(p,lit)*.45;
     let opacity = smoothstep(0.,1.8,head.w)*smoothstep(1.,2.5,length(p));
     let veil = .29*smoothstep(0.,.10,age)*(1.-smoothstep(.32,1.,age));
-    return Drift(onScreen(corner),q,seed.xy*13.+q*.42,vec4f(air(p,color*1.13),opacity*veil),.14);
+    let tile = vec3f(seed.xy * 13. + q * .42, 0.);
+    return Drift(onScreen(corner), q, tile, vec4f(air(p, color * 1.13), opacity * veil), .14);
 }
 
 @fragment fn tumble_paint(t:Drift) -> @location(0) vec4f {
-    let tex = textureSample(crumbs,wrap,t.tile);
+    let tex = textureSample(crumbs,wrap,t.tile.xy);
     return powder(t, .15+1.35*tex.x);
 }
 
 @fragment fn shaken_paint(t:Drift) -> @location(0) vec4f {
-    let tex = textureSample(crumbs,wrap,t.tile);
+    let tex = textureSample(crumbs,wrap,t.tile.xy);
     return powder(t, .61+.22*tex.x+.21*tex.y);
 }
 
@@ -1161,5 +1172,5 @@ fn powder(t: Drift, density: f32) -> vec4f {
     let roll = seed.z*6.28 + .8*age;
     let axis = vec2f(cos(roll), sin(roll));
     let tile = seed.xy*13. + 1.24*(axis*q.x + vec2f(-axis.y,axis.x)*q.y);
-    return Drift(onScreen(corner),q,tile,vec4f(air(p,color*1.02),opacity),.14);
+    return Drift(onScreen(corner), q, vec3f(tile, 0.), vec4f(air(p, color * 1.02), opacity), .14);
 }
