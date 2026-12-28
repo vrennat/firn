@@ -448,8 +448,8 @@ Rules, all **must**:
 
 - **Mass.** Compaction lowers the surface and keeps the mass in place.
   Displacement moves mass to neighbouring cells as a berm, or into spray
-  parcels. The total over tiles, airborne parcels and an "out of range" tally
-  stays constant.
+  parcels. Include all moving sluff, partly collected cuts, airborne parcels,
+  tiles and the out-of-range tally when checking mass.
 - **Berms are material.** Deposited snow is a soft debris layer, so crossing a
   berm is felt.
 - **Second pass.** Snow that was compressed to `d_max` is firm below that
@@ -463,12 +463,29 @@ Rules, all **must**:
 Displaced share starts at 15% when running straight and rises to 60% when the
 ski ploughs sideways.
 
+A hard cut or an impact can also free a shallow layer of cold, loose snow
+on steep ground. For the game the agent chose a 35–51° starting band, three
+moving lobes and one active release at a time. Each follows the local fall
+line, turns around obstacles, shares a sideways push with its neighbours
+and loses speed as it picks up snow. Surface variation stays in place on
+the hill. The moving snow sheds some of its load along the way. Resistance
+over distance breaks up the rest into a broad fan. Pickup stops after
+4.5 seconds at the latest. The skier feels a small pull on loaded feet.
+Replay uses the recorded cuts and deposits, including the moving part
+between them. A release cannot start another release.
+
 ### 6.7 Spray parcels
 
 The simulation carries up to 512 parcels of thrown snow. Each has mass and
 flies with gravity and drag. On landing it adds mass to a tile. The many
 particles drawn on screen (section 12.6) are spawned from these and carry no
 mass.
+
+When a fast ski drives into fresh powder, up to 22% of the spray from its
+leading half rides over the upturned end. The size of that share depends
+on density, speed along the ski and kilograms lifted per metre. The
+remaining spray receives the opposite change in momentum. In switch the
+leading end is the tail. Firm snow and slow turns keep the ordinary fan.
 
 ## 7. Ski
 
@@ -1061,6 +1078,14 @@ skier gets 2.7 m across in a turn of 1.2 s. Somebody with full stick, a quarter 
 second late and go held 60% of the time skis it at about 50 km/h and misses one of its
 28 gates. `docs/courses.md` has the measurements.
 
+**Nightjar** is the agent's first connected mountain following vrennat's
+request to revisit the maps. Lamplighter and Bell Tower start together.
+A rock tooth and a bell mark the fork. The left side is groomed with lamps
+for night skiing. The right side takes the steeper line. Quiet Fields and
+Back Alley have their own lifts. Five paths join the four lines and two
+more cross above the village. The mountain stays loaded across the ride up,
+so a skier can cross a previous track on another lap.
+
 A separate **Test Hill** is built from simple shapes: 15° and 25° planes, a
 rollover to 38°, a compression, a banked gully, moguls, a powder field over a
 firm base, an ice strip, a crust field, a seam between groomed and powder,
@@ -1243,6 +1268,13 @@ and replays look like the run.
   deep snow a third of it rolls over the ski instead, falls behind and parts
   round the shins (`roll` in the table). Then it keeps to its own path in the
   world, so the skier leaves it behind.
+- **Over the tips.** The leading curl travels with the ski briefly and
+  breaks into grains over the tips. The renderer estimates its speed from
+  the recorded sweep. Near the eye, only this part can come close enough
+  to see individual grains beside a glove.
+- **Sluff.** Broad moving lobes follow the released surface layer. They
+  cast shadows and leave broken deposits behind. Gusts can take fine snow
+  off the top as the heavier part runs downhill.
 - **Fingers.** Snow that leaves one spot flies in one direction, some of it fast
   and some slow, and so draws itself out into a finger of four puffs with fine
   threads along it. The fastest leans out and falls back, so a sheet curls. Snow
@@ -1696,7 +1728,7 @@ same starting state.
 
 ## 18. Out of scope
 
-Avalanches and sluff (the layer data leaves room), scoring, tricks, music, Steam
+Slab avalanches and cascading releases, scoring, tricks, music, Steam
 packaging, phone builds, touch controls, a modelled character, commissioned
 audio, weather that changes during a run, photo mode.
 

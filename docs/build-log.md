@@ -277,6 +277,20 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **0.4.12 on Mac and Windows** (2026-12-27). The player asked for a mountain
+  map, connected terrain, spray, wind and deeper moving snow. The agent
+  kept the earlier mountains and made Nightjar the first full circuit.
+  - In Places → Mountains → Nightjar, take Lamplighter left of the bell.
+    Open the map with the touchpad, D-pad left or M. Check the track,
+    preview Bell Tower and press D-pad right or L by the middle gondola.
+    Ride back up and take the other side. Look for the previous track.
+  - On a steep face in Bluebird powder, turn hard and stop. Watch the
+    loose snow continue past the skis, listen for its direction and
+    cross the fan. Replay the same cut from farther away.
+  - In Helmet, check when powder rises over a tip and when the tip
+    reappears. Compare a firm run. Listen for the wind before touchdown
+    and the difference between a landing and loose snow going by.
+
 - **0.4.11 on Mac and Windows** (2026-12-27). The player asked for the latest
   UI and animation work together. Check these on the mountain.
   - Choose **Drop in** or preview a run from Pause. Back should return to

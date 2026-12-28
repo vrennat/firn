@@ -79,6 +79,19 @@ Useful flags:
   (`RUN`, `AT`, `EYE`, `SUN`, `MURK`, `STRIP`, `TIMES`) are explained in
   `crates/firn-app/src/capture/logged.rs`
 
+To compare the same six seconds of powder from two cameras, choose empty
+output folders and run both commands. Allow about 1.3 GiB per camera.
+
+```bash
+FILM=1 RIG=helmet cargo run --release -p firn-app -- --capture spray-turns-powder --size 1280x720 --out helmet
+FILM=1 RIG=chase cargo run --release -p firn-app -- --capture spray-turns-powder --size 1280x720 --out chase
+```
+
+Each take has 360 frames of RGBA in `frames.rgba`, stereo game sound at
+48 kHz in `sound.f32le` and measurements in `frames.csv`. To watch loose
+snow run past the skier, use `--capture spray-sluff` with
+`FILM=1 EDGE_RELEASE=1.67 STEER=-0.62` and omit `RIG`. See `crates/firn-app/src/capture/spray.rs`.
+
 ### Two computers, one mountain
 
 Both need the same version of the game and the same network at home. On the
