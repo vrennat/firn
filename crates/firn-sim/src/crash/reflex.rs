@@ -23,6 +23,9 @@ pub(super) struct Reflex {
     caught: [f64; 2],
     /// Forearm or palm taking the weight, even briefly.
     arm: [f64; 2],
+    /// Which shoulder took the weight first. Unlike the instantaneous
+    /// hand loads this persists while that elbow folds and lets go.
+    shoulder: f64,
     /// Direction and strength of a recent blow to the upper body.
     blow: DVec3,
     /// How much of the original attempt to stay on the skis is left.
@@ -35,6 +38,7 @@ impl Default for Reflex {
             base: [0.; 2],
             caught: [0.; 2],
             arm: [0.; 2],
+            shoulder: 0.,
             blow: DVec3::ZERO,
             control: 1.,
         }
@@ -75,6 +79,9 @@ impl Ragdoll {
         }
         let chest = loads[1] + loads[2] + loads[3] + loads[14] + (loads[4] + loads[7]) * 0.5;
         r.blow = (r.blow * (1. - h / 0.18) + chest / 85.).clamp_length_max(1.);
+        let low = -self.bodies[2].pose.left().dot(n);
+        let carried = (r.arm[0] - r.arm[1] + 1.5 * low).clamp(-1., 1.);
+        r.shoulder += (carried - r.shoulder) * h / 0.19;
     }
 
     /// A skier can bring the chest back over two bases. Once they are
@@ -164,6 +171,16 @@ impl Ragdoll {
         let hurt = r.blow.length();
         let diving = smoothstep(0.4, 4., -torso.velocity.dot(n));
         let guard = hurt.max(diving * front).max(self.mind.tumble);
+        // The impact and the subsequent slide ask different things of
+        // the arms. A glove thrown down into the snow gets dragged back.
+        // After the roll, lay the forearms along it with the elbows out.
+        let prone = smoothstep(0.035, 0.29, self.rested)
+            * smoothstep(0.68, 0.29, clearance)
+            * front
+            * (1. - self.mind.tumble)
+            * (1. - diving);
+        let running = smoothstep(0.7, 8., w.velocity.length());
+        let head_first = smoothstep(-0.2, 0.8, up.dot(self.mind.way)) * running;
         let chin = DQuat::from_rotation_x(0.49 - 0.75 * front * (1. - diving))
             * DQuat::from_rotation_y(-side * 0.63);
         joints[3] = joints[3].slerp(chin, guard.max(front * 0.7));
@@ -188,6 +205,18 @@ impl Ragdoll {
             joints[arm] = joints[arm].slerp(q.slerp(cover, fold), strength);
             let elbow = 0.67 - 0.29 * catch + 1.04 * fold;
             joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-elbow), strength);
+            if prone > 0. {
+                // Tuck the loaded elbow back under the ribs. The high
+                // arm stays farther forward, especially going head first.
+                let bearing = 0.5 + 0.5 * sign * r.shoulder;
+                let reach = (1. - bearing) * 0.44 + 0.52 * head_first;
+                let shoulder = DQuat::from_rotation_x(-0.52 - reach)
+                    * DQuat::from_rotation_z(sign * (0.54 + 0.30 * running + 0.35 * bearing))
+                    * DQuat::from_rotation_y(sign * (0.67 + 0.23 * bearing));
+                let elbow = DQuat::from_rotation_x(-1.59 - 0.24 * bearing + 0.32 * reach);
+                joints[arm] = joints[arm].slerp(shoulder, prone);
+                joints[arm + 1] = joints[arm + 1].slerp(elbow, prone);
+            }
         }
     }
 }
@@ -240,6 +269,39 @@ mod tests {
         assert_eq!(before[8], after[8]);
         assert!(shock(6, 12.) < rag.tune.limp_speed);
         assert!(shock(3, 12.) > rag.tune.limp_speed);
+    }
+
+    #[test]
+    fn a_slide_loads_the_forearm_instead_of_digging_both_hands_in() {
+        let mut rag = skier();
+        let chest = &mut rag.bodies[2];
+        chest.pose.q = DQuat::from_rotation_x(crate::math::PI * 0.5);
+        chest.velocity = -DVec3::Z * 10.;
+        chest.spin = DVec3::ZERO;
+        let mut w = rag.whole();
+        w.velocity = -DVec3::Z * 10.;
+        w.spin = DVec3::ZERO;
+        rag.mind.way = -DVec3::Z;
+        let aim = |rag: &Ragdoll| {
+            let mut q = [DQuat::IDENTITY; N];
+            rag.protect(&mut q, &w, DVec3::Z, 0.2, 0.);
+            q
+        };
+        let reaching = aim(&rag);
+        let mut loads = [DVec3::ZERO; N];
+        loads[5] = DVec3::Y * 0.2;
+        for _ in 0..350 {
+            rag.feel(&loads, 0.001);
+            rag.rested += 0.001;
+        }
+        let sliding = aim(&rag);
+        let hinge = |q: DQuat| q.angle_between(DQuat::IDENTITY);
+        assert!(hinge(sliding[5]) > hinge(reaching[5]) + 0.6);
+        assert!(hinge(sliding[5]) > hinge(sliding[8]) + 0.16);
+        let upper = sliding[4] * DVec3::NEG_Y;
+        let lower = sliding[4] * sliding[5] * DVec3::NEG_Y;
+        assert!(upper.x > 0.8 && lower.y > 0.8);
+        assert!(lower.z.abs() < 0.2, "{lower:?}");
     }
 
     #[test]

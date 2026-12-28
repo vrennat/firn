@@ -3,7 +3,7 @@ use super::*;
 use crate::math::{closest, fmin};
 
 /// Parts that can meet. Neighbours along a limb are kept apart by their joint.
-const PAIRS: [(usize, usize); 58] = [
+const PAIRS: [(usize, usize); 69] = [
     // Legs.
     (10, 12),
     (11, 13),
@@ -47,6 +47,8 @@ const PAIRS: [(usize, usize); 58] = [
     (8, 12),
     (4, 0),
     (7, 0),
+    (4, 1),
+    (7, 1),
     // Skis against each other and everything but their own leg.
     (15, 16),
     (15, 13),
@@ -66,6 +68,15 @@ const PAIRS: [(usize, usize); 58] = [
     (15, 5),
     (16, 8),
     (15, 1),
+    (16, 1),
+    (15, 4),
+    (16, 7),
+    (15, 8),
+    (16, 5),
+    (15, 6),
+    (16, 9),
+    (15, 9),
+    (16, 6),
 ];
 
 /// Overlaps from before open this fast, m/s.
