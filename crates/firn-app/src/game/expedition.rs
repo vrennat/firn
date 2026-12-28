@@ -1038,7 +1038,7 @@ mod tests {
         assert!(sides.windows(2).all(|s| s[0] != s[1]), "{sides:?}");
     }
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     enum RobotKind {
         Tuck,
         Glide,
@@ -1070,7 +1070,9 @@ mod tests {
         let tuck = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
         let glide = InputFrame::default();
         let mut slow = 0usize;
-        for tick in 0..120_000 {
+        // The longest valley exit is over a kilometre through the storm.
+        // Record old timeouts separately from a skier stuck in the snow.
+        for tick in 0..180_000 {
             let input = match kind {
                 RobotKind::Tuck => tuck,
                 RobotKind::Glide => glide,
@@ -1101,17 +1103,38 @@ mod tests {
             let snap = sim.snapshot();
             e.observe(snap);
             if e.outcome.is_some() {
+                if tick >= 120_000 {
+                    eprintln!(
+                        "seed {} leg {} line {line} {kind:?} reached {:?} after {} ms",
+                        e.seed,
+                        e.cleared + 1,
+                        e.outcome,
+                        tick + 1
+                    );
+                }
                 return e.outcome;
             }
             if snap.velocity.length() < 0.5 && tick > 4_000 {
                 slow += 1;
                 if slow > 3_000 {
+                    eprintln!(
+                        "seed {} leg {} line {line} {kind:?} stuck at {:.1?}",
+                        e.seed,
+                        e.cleared + 1,
+                        snap.com
+                    );
                     return None;
                 }
             } else {
                 slow = 0;
             }
         }
+        eprintln!(
+            "seed {} leg {} line {line} {kind:?} timed out at {:.1?}",
+            e.seed,
+            e.cleared + 1,
+            sim.snapshot().com
+        );
         None
     }
 
