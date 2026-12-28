@@ -309,8 +309,10 @@ it again for the upper gondola. The map remembers your selection through the
 transfer. Back cancels a ride. Confirm skips to the top. With reduced motion
 you arrive immediately.
 
-You keep your tracks, snow and restart pin. Boarding also works on other
-mountains with a gondola near a marked start. The prompt appears near
+You keep your tracks and snow. Each run remembers its own restart pin.
+Choosing a new start or finishing a lift ride switches to that run's pin.
+Cancelling the ride or previewing a line on the map leaves it alone.
+Boarding also works on other mountains with a gondola near a marked start. The prompt appears near
 the lower station with your skis on the snow. Lifts are disabled on
 dedicated race hills, in Expedition and during input recording and playback.
 

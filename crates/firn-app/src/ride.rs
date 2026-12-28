@@ -439,8 +439,8 @@ impl Ride {
         self.sim().and_then(Sim::pin)
     }
 
-    /// Unloading changes where an unpinned restart goes. The snow, skier
-    /// settings and any saved restart pin stay on this mountain.
+    /// Unloading changes the start without clearing the snow. The session
+    /// then selects the destination run's pin.
     pub(crate) fn restart_at_drop(&mut self, drop: Spawn) {
         self.spawn = drop;
         self.restart(None);

@@ -1,6 +1,8 @@
 //! Render configuration (`Settings`), hot-reload helper, and persistent user
 //! preferences (`UserSettings`) behind the [`Storage`] trait (SPEC 5.1, 14).
 
+mod pins;
+
 use firn_sim::{
     sim::Spawn,
     ski::SkiPreset,
@@ -589,7 +591,7 @@ pub struct UserSettings {
     pub weather_index: usize,
     pub custom_weather: CustomWeather,
     pub time_of_day: TimeOfDay,
-    /// A pin for each place. It stays when the weather changes.
+    /// A pin per run. Older saves used the place alone as the key.
     pub pins: BTreeMap<String, Spawn>,
     /// The best run down every race course.
     pub bests: crate::game::race::Bests,

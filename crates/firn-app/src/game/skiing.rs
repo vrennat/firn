@@ -181,7 +181,7 @@ impl GameSession {
             && let Some(pin) = self.ride.pin()
             && Some(pin) != old_pin
         {
-            self.settings.pins.insert(self.ride.place().into(), pin);
+            self.settings.set_run_pin(self.ride.place(), Some(pin));
             self.settings_dirty = true;
             self.pin_toast_timer = 1.6;
             self.play_ui(UiSound::Select);

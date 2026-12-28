@@ -375,7 +375,7 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
-                self.settings.pins.remove(self.ride.place());
+                self.settings.set_run_pin(self.ride.place(), None);
                 self.settings_dirty = true;
                 self.restore_pin();
                 self.show_banner("Pin removed", 2.2);

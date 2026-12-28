@@ -231,6 +231,7 @@ impl GameSession {
         self.settings.drop_index = lift.drop;
         self.settings_dirty = true;
         self.ride.restart_at_drop(spawn);
+        self.restore_pin();
         self.finish_restart();
         if let Some(change) = lift.change {
             // We have physically arrived. The next ride still needs a

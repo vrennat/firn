@@ -198,7 +198,7 @@ impl GameSession {
         if self.expedition.is_some() {
             return;
         }
-        let pin = self.settings.pins.get(self.ride.place()).copied();
+        let pin = self.settings.run_pin(self.ride.place());
         let valid = pin.filter(|p| {
             self.ride.hill.bounds().contains(p.x, p.z)
                 && p.speed == 0.0
@@ -374,7 +374,7 @@ impl GameSession {
         Outlook {
             sun: self.render_cfg.sun,
             drop: self.settings.drop_index,
-            pin: self.settings.pins.get(place).map(|p| (p.x, p.z)),
+            pin: self.settings.run_pin(place).map(|p| (p.x, p.z)),
         }
     }
 

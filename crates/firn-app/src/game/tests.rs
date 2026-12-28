@@ -374,6 +374,51 @@ fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
     assert_eq!(game.ride.pin(), Some(pin));
 }
 
+#[test]
+fn a_spillway_restart_never_goes_back_to_pendulum() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    // A pin saved by a build which only knew the mountain, not the start.
+    let pin = firn_sim::sim::Spawn {
+        x: 1405.53,
+        z: 2049.66,
+        speed: 0.,
+        heading: DVec3::Z,
+    };
+    game.settings.pins.insert(firn_world::HOME.to_owned(), pin);
+    let drop = |game: &mut GameSession, index| {
+        game.settings.drop_index = index;
+        game.drop_in_sync().unwrap();
+    };
+    drop(&mut game, 10);
+    assert_eq!(game.ride.pin(), Some(pin));
+    drop(&mut game, 8);
+    assert_eq!(game.ride.pin(), None);
+    game.apply_command(UiCommand::RestartRun);
+    assert!((game.ride.snapshot().com.x - 1982.).abs() < 1.);
+    game.step_frame(
+        0.01,
+        InputFrame {
+            buttons: Buttons::SET_PIN,
+            ..Default::default()
+        },
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let pipe = game.ride.pin().unwrap();
+    assert!((pipe.x - 1982.).abs() < 1.);
+    let store = MemoryStorage::default();
+    game.flush_settings(&store);
+    game.settings = UserSettings::load(&store);
+    drop(&mut game, 10);
+    assert_eq!(game.ride.pin(), Some(pin));
+    game.apply_command(UiCommand::ClearPin);
+    assert_eq!(game.ride.pin(), None);
+    drop(&mut game, 8);
+    assert_eq!(game.ride.pin(), Some(pipe));
+    drop(&mut game, 10);
+    assert_eq!(game.ride.pin(), None);
+}
+
 /// One frame with a single menu action.
 fn press(game: &mut GameSession, set: impl Fn(&mut MenuActions)) {
     let mut actions = MenuActions::default();
@@ -535,11 +580,12 @@ fn lift_stations_are_reachable_from_all_nightjar_finishes() {
 }
 
 #[test]
-fn lift_preserves_tracks_and_pin_and_starts_a_new_segment() {
+fn lift_preserves_tracks_and_switches_pins_only_on_arrival() {
     let mut g = nightjar();
     arrive(&mut g, 0);
     g.settings.reduced_motion = false;
-    let pin = g.ride.spawn();
+    let pin = g.ride.sim().unwrap().here();
+    g.settings.set_run_pin(g.ride.place(), Some(pin));
     let sim = g.ride.sim_mut().unwrap();
     sim.set_pin(Some(pin));
     sim.tiles.deposit(630., 700., 3., 0.4, 117.);
@@ -564,6 +610,7 @@ fn lift_preserves_tracks_and_pin_and_starts_a_new_segment() {
     press(&mut g, |a| a.back = true);
     assert_eq!(g.screen, Screen::MountainMap);
     assert_eq!(g.map.selected, 1);
+    assert_eq!(g.ride.pin(), Some(pin));
     assert!(g.map.cursor.y < 200.);
     press(&mut g, |a| a.lift = true);
     press(&mut g, |a| a.confirm = true);
@@ -573,11 +620,17 @@ fn lift_preserves_tracks_and_pin_and_starts_a_new_segment() {
         g.ride.spawn(),
         drop_spawn(g.ride.hill.world().unwrap(), 1).unwrap()
     );
-    assert_eq!(g.ride.pin(), Some(pin));
+    assert_eq!(g.ride.pin(), None);
     assert_eq!(g.ride.sim().unwrap().tiles.height_change(630., 700.), depth);
     assert_eq!(g.trail.points().last().unwrap().segment, segment + 1);
     assert!(g.last_snapshot.com.z < 200.);
     assert!(g.nearby_lift().is_none());
+    arrive(&mut g, 1);
+    press(&mut g, |a| a.mountain_map = true);
+    g.apply_command(UiCommand::MapRun(0));
+    press(&mut g, |a| a.lift = true);
+    g.finish_lift();
+    assert_eq!(g.ride.pin(), Some(pin));
 }
 
 #[test]
