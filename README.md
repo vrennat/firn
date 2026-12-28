@@ -355,11 +355,15 @@ for this session. Your usual mountain, skis and pins stay available in **Drop in
 
 ## Your skier
 
-**Skier** in the title and pause menus opens the wardrobe. `Q` / `E` or the
-bumpers change the part, the arrows choose, and `X` and `Y` are random and undo.
-`[` / `]` or the triggers go through the outfits you had before.
-Drag to turn the skier; the wheel moves closer. `C` copies your look as a short
-text code and `V` puts on the one you have copied.
+Open **Skier** from the title or pause menu to try a complete outfit in
+**Looks**. Use `Q` / `E` or the bumpers to switch to **Body**, **Clothing**
+or **Gear**. On the top row, choose a piece with Left and Right, then
+press Down to edit it. Select a colour to open the palette.
+
+Drag to turn the skier and use the wheel to move closer. `X` rolls a random
+outfit and `Y` undoes a change. Use `[` / `]` or the triggers to browse past
+outfits. Open **Share outfit** under **Looks** to copy or paste a code.
+The shortcuts `C` and `V` also work while editing a piece.
 
 In **Skis & light**, **Night** is by the moon and your headlamp. The Terrain Park,
 Halfmoon and Sidetrack have floodlights.

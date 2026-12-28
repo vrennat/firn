@@ -1,6 +1,6 @@
 # Firn shell and renderer
 
-Run `cargo run --release -p firn-app` to start at the place and drop skied last, or Blue Amphitheatre on Mount Firn the first time. On desktop, the app reads the mountain from `cache/<id>.bin`, or builds and saves it if the file is missing or out of date. The browser downloads it ready built.
+Run `cargo run --release -p firn-app` and choose **Drop in** to ski your last run, or Bell Run on Alderhorn the first time. On desktop, the app reads the mountain from `cache/<id>.bin`, or builds and saves it if the file is missing or out of date. The browser downloads it ready built.
 
 ```sh
 cargo run --release -p firn-app -- --drop 6
