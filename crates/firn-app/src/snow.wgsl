@@ -478,7 +478,10 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     face = max(face / (face.x + face.y + face.z) - .28, vec3f(0.));
     face /= face.x + face.y + face.z;
     var rise = vec3f(0.);
-    for (var i = 0; i < 3; i++) {
+    // Most slopes need only the view from above (Y). Keep the X, Y, Z
+    // order wherever a side contributes to the blend.
+    let sides = i32(face.x + face.z > 0.);
+    for (var i = 1 - sides; i <= 1 + sides; i++) {
         let k = face[i];
         if k <= 0. {continue;}
         var at = q;
