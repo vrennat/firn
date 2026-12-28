@@ -2,10 +2,13 @@
 //! stands on a block of snow in front of the mountain meanwhile. The look
 //! itself is `settings.look`, so the next choice can be made while the last is being sewn.
 
+mod sections;
+pub(crate) use sections::Section;
+
 use super::*;
 use crate::character::{
     draw::{Fitting, Shown},
-    look::{Body, DYES, Dye, FACES, Look, PARTS, Part, Pattern, SKIN_TONES, presets},
+    look::{Body, DYES, Dye, FACES, Look, Part, Pattern, SKIN_TONES, presets},
     model::Model,
     people::bare_face,
 };
@@ -45,32 +48,35 @@ impl Default for Tuning {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
-    /// Ready-made skiers and the text code.
+    /// Ready-made skiers. Only show the code when asked.
     #[default]
     Looks,
+    Share,
     Body,
     Part(Part),
 }
 
-const BODY: [Row; 5] = [Row::Height, Row::Build, Row::Shape, Row::Face, Row::Skin];
+const BODY: [Row; 6] = [
+    Row::Piece,
+    Row::Height,
+    Row::Build,
+    Row::Shape,
+    Row::Face,
+    Row::Skin,
+];
 
 impl Tab {
-    pub const COUNT: usize = PARTS + 2;
-
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn all() -> impl Iterator<Item = Self> {
         [Self::Looks, Self::Body]
             .into_iter()
             .chain(Part::ALL.map(Self::Part))
     }
 
-    fn step(self, by: usize) -> Self {
-        let at = Self::all().position(|t| t == self).unwrap_or(0);
-        Self::all().nth((at + by) % Self::COUNT).unwrap_or_default()
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Looks => "Looks",
+            Self::Share => "Share outfit",
             Self::Body => "Body",
             // Its rows are beards and buffs. The face itself is chosen with the body.
             Self::Part(Part::Face) => "Face cover",
@@ -82,12 +88,14 @@ impl Tab {
         match self {
             Self::Looks => (0..presets().len())
                 .map(Row::Preset)
-                .chain([Row::Copy, Row::Paste])
+                .chain([Row::Share])
                 .collect(),
+            Self::Share => vec![Row::Copy, Row::Paste],
             Self::Body => BODY.to_vec(),
             Self::Part(part) => {
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
-                std::iter::once(Row::Style)
+                [Row::Piece, Row::Style]
+                    .into_iter()
                     .chain(pattern)
                     .chain((0..part.dyes().len()).map(Row::Dye))
                     .collect()
@@ -97,7 +105,11 @@ impl Tab {
 
     /// Cells side by side when the rows are laid out as a grid.
     pub fn columns(self) -> usize {
-        if self == Self::Looks { 2 } else { 1 }
+        if matches!(self, Self::Looks | Self::Share) {
+            2
+        } else {
+            1
+        }
     }
 }
 
@@ -105,6 +117,8 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Preset(usize),
+    Share,
+    Piece,
     Copy,
     Paste,
     Height,
@@ -124,6 +138,8 @@ impl Row {
     pub fn label(self, tab: Tab) -> &'static str {
         match (self, tab) {
             (Self::Preset(i), _) => &presets()[i].name,
+            (Self::Share, _) => Tab::Share.label(),
+            (Self::Piece, _) => tab.label(),
             (Self::Copy, _) => "Copy code",
             (Self::Paste, _) => "Paste code",
             (Self::Height, _) => "Height",
@@ -211,7 +227,9 @@ impl Row {
 /// What a click, a key or a button does in the wardrobe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dress {
+    /// A direct click goes to editing. Traversing sections stays on the part selector.
     Tab(Tab),
+    Browse(Tab),
     /// Moves the focus to a row.
     Focus(usize),
     Set(Row, usize),
@@ -291,6 +309,9 @@ impl From<Outfits> for Vec<String> {
 
 pub struct Wardrobe {
     pub tab: Tab,
+    last_tab: [Tab; Section::ALL.len()],
+    /// Preserve the column when crossing the full-width Share outfit button.
+    look_column: usize,
     pub worn: Option<Look>,
     /// The chosen look cannot be made, so that one stays on.
     pub gave_up: bool,
@@ -352,12 +373,18 @@ impl Wardrobe {
         let (low, high) = across.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
         let place = middle - ahead * (half.length() + 60.);
         let shot = cfg.whole;
+        let row = presets()
+            .iter()
+            .position(|p| p.look == settings.look)
+            .unwrap_or(0);
         Self {
             tab: Tab::default(),
+            last_tab: Section::ALL.map(|section| section.tabs()[0]),
+            look_column: row % 2,
             worn: None,
             gave_up: false,
             ordered: 0.,
-            row: 0,
+            row,
             in_palette: false,
             stage: [0.45, 1.6],
             model: Model::new(settings.ski),
@@ -400,7 +427,7 @@ impl Wardrobe {
         let c = &self.cfg;
         match self.tab {
             Tab::Body if self.on_face() => c.head,
-            Tab::Looks | Tab::Body => c.whole,
+            Tab::Looks | Tab::Share | Tab::Body => c.whole,
             Tab::Part(part) => match part {
                 Part::Hair | Part::Headwear | Part::Eyewear | Part::Face | Part::Scarf => c.head,
                 Part::Jacket | Part::Gloves => c.upper,
@@ -448,14 +475,30 @@ impl Wardrobe {
     fn focus(&mut self, row: usize) {
         let before = self.on_face();
         self.row = row;
+        if self.tab == Tab::Looks && row < presets().len() {
+            self.look_column = row % 2;
+        }
         if self.on_face() != before {
             self.goal = Some(self.wanted().turn);
         }
     }
 
-    fn open(&mut self, tab: Tab) {
+    fn open(&mut self, tab: Tab, browse: bool, look: &Look) {
+        let previous = self.tab;
         self.tab = tab;
-        self.row = 0;
+        if tab != Tab::Share {
+            self.last_tab[tab.section() as usize] = tab;
+        }
+        self.row = match tab {
+            Tab::Looks if previous == Tab::Share => presets().len(),
+            Tab::Looks => {
+                let row = presets().iter().position(|p| p.look == *look).unwrap_or(0);
+                self.look_column = row % 2;
+                row
+            }
+            Tab::Share => 0,
+            Tab::Body | Tab::Part(_) => usize::from(!browse),
+        };
         self.in_palette = false;
         self.zoom = 1.;
         self.changed = None;
@@ -618,10 +661,9 @@ impl GameSession {
         let command = if actions.back {
             self.apply_command(UiCommand::Back);
             return;
-        } else if actions.tab_prev {
-            Some(Dress::Tab(tab.step(Tab::COUNT - 1)))
-        } else if actions.tab_next {
-            Some(Dress::Tab(tab.step(1)))
+        } else if actions.tab_prev != actions.tab_next {
+            let section = tab.section().step(actions.tab_next);
+            Some(Dress::Browse(room.last_in(section)))
         } else if actions.action_x {
             Some(Dress::Random)
         } else if actions.action_y {
@@ -650,11 +692,17 @@ impl GameSession {
                     self.scroll_to_focus = true;
                     None
                 }
+                Row::Piece => Some(Dress::Focus(1)),
+                Row::Share => Some(Dress::Tab(Tab::Share)),
                 Row::Preset(_) => Some(Dress::Set(row, 0)),
                 Row::Copy => Some(Dress::Copy),
                 Row::Paste => Some(Dress::Paste),
                 _ => Some(to(1)),
             }
+        } else if tab == Tab::Looks && (across != 0 || down != 0) {
+            Some(Dress::Focus(room.next_look(down, &rows)))
+        } else if row == Row::Piece && across != 0 {
+            Some(Dress::Browse(tab.next_part(across)))
         } else if across != 0 && tab.columns() == 1 {
             Some(to(across))
         } else if across != 0 || down != 0 {
@@ -678,9 +726,11 @@ impl GameSession {
         };
         let before = self.settings.look;
         match command {
-            Dress::Tab(tab) => {
-                if tab != room.tab {
-                    room.open(tab);
+            Dress::Tab(tab) | Dress::Browse(tab) => {
+                let browse = matches!(command, Dress::Browse(_));
+                if tab != room.tab || (tab.section() != Section::Looks && browse != (room.row == 0))
+                {
+                    room.open(tab, browse, &before);
                     self.scroll_to_focus = true;
                     self.play_ui(UiSound::Move);
                 }

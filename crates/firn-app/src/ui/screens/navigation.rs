@@ -180,11 +180,101 @@ fn guide_returns_to_controls_settings_then_title() {
 }
 
 #[test]
+fn sharing_is_optional_and_closes_back_on_the_same_outfit() {
+    let mut game = session();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.settings.ui_size = UiSize::Large;
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Skier");
+    let code = game.settings.look.code();
+    let shows_code = |game: &mut GameSession| {
+        painted(&ctx, game, size, vec![])
+            .0
+            .iter()
+            .any(|(s, _)| s.contains(&code))
+    };
+    shows_code(&mut game);
+    assert!(!shows_code(&mut game));
+    click(&mut game, "Share outfit");
+    shows_code(&mut game);
+    assert!(shows_code(&mut game));
+    click(&mut game, "Back");
+    assert!(matches!(game.screen, Screen::Wardrobe { .. }));
+    assert!(!shows_code(&mut game));
+    assert_eq!(game.settings.look.code(), code);
+    click(&mut game, "Done");
+    assert_eq!(game.screen, Screen::Title);
+}
+
+#[test]
+fn skier_keeps_the_grid_column_and_worn_look_on_reentry() {
+    let mut game = session();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.settings.ui_size = UiSize::Large;
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Skier");
+    click(&mut game, "Arcade");
+    let row = game.wardrobe.as_ref().unwrap().row;
+    assert_eq!(row % 2, 1);
+    let worn = game.settings.look;
+    click(&mut game, "Share outfit");
+    click(&mut game, "Back");
+    game.step_frame(
+        1. / 60.,
+        Default::default(),
+        glam::DVec2::ZERO,
+        MenuActions {
+            up: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.wardrobe.as_ref().unwrap().row, row);
+    click(&mut game, "Done");
+    click(&mut game, "Skier");
+    assert_eq!(game.wardrobe.as_ref().unwrap().row, row);
+    assert_eq!(game.settings.look, worn);
+}
+
+#[test]
+fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
+    use crate::game::wardrobe::Row;
+    let mut game = session();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.settings.ui_size = UiSize::Large;
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Skier");
+    click(&mut game, "Body");
+    click(&mut game, "Build & face");
+    click(&mut game, "Skin");
+    let room = game.wardrobe.as_ref().unwrap();
+    assert_eq!(room.tab.rows()[room.row], Row::Skin);
+    let top = painted(&ctx, &mut game, size, vec![]).0;
+    let skin = top.iter().find(|(t, _)| t == "Skin").unwrap().1;
+    let bar = top.iter().find(|(t, _)| t == "Done").unwrap().1;
+    assert!(skin.bottom() + 36. < bar.top() - 14., "{skin:?} {bar:?}");
+    click(&mut game, "Gear");
+    click(&mut game, "Poles");
+    click(&mut game, "Clothing");
+    click(&mut game, "Jacket");
+    click(&mut game, "Main");
+    click(&mut game, "Colours");
+    assert!(game.wardrobe.as_ref().unwrap().in_palette);
+    click(&mut game, "Puffer");
+    let room = game.wardrobe.as_ref().unwrap();
+    assert_eq!(room.tab.rows()[room.row], Row::Style);
+    assert!(!room.in_palette);
+}
+
+#[test]
 fn wardrobe_colour_selection_keeps_focus_when_returning_to_rows() {
     let mut game = session();
     let ctx = egui::Context::default();
     let click = |game: &mut GameSession, text| click_label(&ctx, game, vec2(1280., 720.), text);
     click(&mut game, "Skier");
+    click(&mut game, "Clothing");
     click(&mut game, "Jacket");
     click(&mut game, "Main");
     let focused = game.wardrobe.as_ref().unwrap().row;

@@ -242,6 +242,14 @@ impl GameSession {
                         self.scroll_to_focus = true;
                     }
                 }
+                Screen::Wardrobe { .. }
+                    if self
+                        .wardrobe
+                        .as_ref()
+                        .is_some_and(|w| w.tab == wardrobe::Tab::Share) =>
+                {
+                    self.dress(wardrobe::Dress::Tab(wardrobe::Tab::Looks));
+                }
                 Screen::Settings { .. } if self.settings_preview => {
                     self.apply_command(UiCommand::ToggleSettingsPreview);
                 }

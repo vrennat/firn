@@ -1,0 +1,126 @@
+//! The two rows of navigation share one ordering for pointer, keys and pad.
+//! Visual grouping never changes the order of parts in an outfit code.
+use super::{Part, Row, Tab, Wardrobe};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Looks,
+    Body,
+    Clothing,
+    Gear,
+}
+
+impl Section {
+    pub const ALL: [Self; 4] = [Self::Looks, Self::Body, Self::Clothing, Self::Gear];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Looks => "Looks",
+            Self::Body => "Body",
+            Self::Clothing => "Clothing",
+            Self::Gear => "Gear",
+        }
+    }
+
+    pub fn tabs(self) -> &'static [Tab] {
+        use Part::*;
+        match self {
+            Self::Looks => &[Tab::Looks],
+            Self::Body => &[Tab::Body, Tab::Part(Hair), Tab::Part(Face)],
+            Self::Clothing => &[
+                Tab::Part(Jacket),
+                Tab::Part(Trousers),
+                Tab::Part(Gloves),
+                Tab::Part(Scarf),
+                Tab::Part(Boots),
+            ],
+            Self::Gear => &[
+                Tab::Part(Skis),
+                Tab::Part(Poles),
+                Tab::Part(Headwear),
+                Tab::Part(Eyewear),
+                Tab::Part(Pack),
+            ],
+        }
+    }
+
+    pub(super) fn step(self, forward: bool) -> Self {
+        let n = Self::ALL.len();
+        Self::ALL[(self as usize + if forward { 1 } else { n - 1 }) % n]
+    }
+}
+
+impl Tab {
+    pub(crate) fn section(self) -> Section {
+        if self == Self::Share {
+            return Section::Looks;
+        }
+        Section::ALL
+            .into_iter()
+            .find(|s| s.tabs().contains(&self))
+            .expect("wardrobe section")
+    }
+
+    pub(super) fn next_part(self, by: i32) -> Self {
+        let tabs = self.section().tabs();
+        let at = tabs.iter().position(|&t| t == self).expect("wardrobe part");
+        tabs[(at as i32 + by).rem_euclid(tabs.len() as i32) as usize]
+    }
+}
+
+impl Wardrobe {
+    pub(crate) fn last_in(&self, section: Section) -> Tab {
+        self.last_tab[section as usize]
+    }
+
+    /// One full-width sharing button below the two-column grid. Moving
+    /// sideways stays in the pair. Vertical movement preserves the column.
+    pub(super) fn next_look(&self, down: i32, rows: &[Row]) -> usize {
+        let share = rows.len() - 1;
+        let i = self.row;
+        if down == 0 {
+            let paired = i ^ 1;
+            return if i < share && paired < share {
+                paired
+            } else {
+                i
+            };
+        }
+        if i == share {
+            let last = share.saturating_sub(1);
+            return if down < 0 {
+                if last % 2 == self.look_column {
+                    last
+                } else {
+                    last.saturating_sub(1)
+                }
+            } else {
+                self.look_column.min(last)
+            };
+        }
+        if down > 0 {
+            (i + 2).min(share)
+        } else {
+            i.checked_sub(2).unwrap_or(share)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_piece_has_one_home_outside_sharing() {
+        let all: Vec<_> = Section::ALL
+            .into_iter()
+            .flat_map(|s| s.tabs().iter().copied())
+            .collect();
+        assert_eq!(all.len(), Part::ALL.len() + 2);
+        for tab in Tab::all() {
+            assert_eq!(all.iter().filter(|&&t| t == tab).count(), 1, "{tab:?}");
+            assert!(tab.section().tabs().contains(&tab));
+        }
+        assert!(!all.contains(&Tab::Share));
+    }
+}

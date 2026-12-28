@@ -1128,9 +1128,11 @@ mod tests {
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
             game.apply_command(UiCommand::OpenWardrobe);
+            let original = game.settings.look;
+            check_wardrobe(&mut game, &mut press);
+            assert_eq!(game.settings.look, original);
             press(&mut game, KeyE);
             assert_eq!(game.wardrobe.as_ref().unwrap().tab, Tab::Body);
-            let original = game.settings.look;
             press(&mut game, KeyX);
             assert_ne!(game.settings.look, original);
             press(&mut game, KeyY);
@@ -1176,6 +1178,43 @@ mod tests {
             assert_eq!(game.last_snapshot.tick, tick);
             check_settings_path(&mut game, press, device);
         }
+    }
+
+    fn check_wardrobe(
+        game: &mut crate::game::GameSession,
+        press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
+    ) {
+        use crate::{
+            character::look::Part,
+            game::wardrobe::{Row, Tab},
+        };
+        let focus = |g: &crate::game::GameSession| {
+            let room = g.wardrobe.as_ref().unwrap();
+            (room.tab, room.tab.rows()[room.row])
+        };
+        press(game, ArrowUp);
+        assert_eq!(focus(game), (Tab::Looks, Row::Share));
+        press(game, Enter);
+        assert_eq!(focus(game), (Tab::Share, Row::Copy));
+        press(game, ArrowRight);
+        assert_eq!(focus(game), (Tab::Share, Row::Paste));
+        press(game, Escape);
+        assert_eq!(focus(game), (Tab::Looks, Row::Share));
+        press(game, KeyE);
+        assert_eq!(focus(game), (Tab::Body, Row::Piece));
+        press(game, KeyE);
+        assert_eq!(focus(game), (Tab::Part(Part::Jacket), Row::Piece));
+        press(game, ArrowRight);
+        assert_eq!(focus(game), (Tab::Part(Part::Trousers), Row::Piece));
+        press(game, Enter);
+        assert_eq!(focus(game), (Tab::Part(Part::Trousers), Row::Style));
+        press(game, KeyE);
+        assert_eq!(focus(game), (Tab::Part(Part::Skis), Row::Piece));
+        press(game, KeyQ);
+        assert_eq!(focus(game), (Tab::Part(Part::Trousers), Row::Piece));
+        press(game, KeyQ);
+        press(game, KeyQ);
+        assert_eq!(focus(game).0, Tab::Looks);
     }
 
     fn check_playback(

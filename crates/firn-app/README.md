@@ -50,6 +50,8 @@ The table shows Classic controls with Xbox names. Under **Settings → Controls*
 
 In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and Right change only that row. Clicking a tile selects it and focuses its row. Enter or the bottom face button starts the run.
 
+In **Skier**, start with a complete look. Q / E or the bumpers switch between Looks, Body, Clothing and Gear. On the top row, Left and Right choose a piece and Down starts editing it. Select a colour row to open its palette. Back returns to that row. **Share outfit** under Looks opens the code for copying or pasting.
+
 Choose any of six starting views under **Settings → Camera**. Choosing Chase or Chest also adds it to the on-snow cycle. Replay always offers all six and the director.
 
 In replay, the controls fade after 2½ seconds of uninterrupted viewing. Move the mouse or use a control to bring them back. The first press works immediately. Pausing keeps the controls visible. Drag the timeline or use Left and Right to seek. A bracket marks airtime and a triangle marks a fall. Changing the view leaves free orbit.

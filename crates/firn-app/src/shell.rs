@@ -2118,6 +2118,12 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
                 let none = MenuActions::default();
                 session.step_frame(0., InputFrame::default(), DVec2::ZERO, none);
             }
+            if tab == Tab::Looks {
+                session.apply_command(dress(Dress::Tab(Tab::Share)));
+                capture("13j-share", &mut session, &mut renderer, &mut ui, device)?;
+                session.apply_command(UiCommand::Back);
+                assert_eq!(session.wardrobe.as_ref().unwrap().tab, Tab::Looks);
+            }
         }
         let current = session.settings.look;
         session.apply_command(dress(Dress::Random));

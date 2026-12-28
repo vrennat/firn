@@ -1,6 +1,6 @@
-//! The wardrobe: parts on the left, their styles and colours beside them, and
-//! the skier turning on a block of snow in the rest of the window. What the
-//! rows mean is in [`crate::game::wardrobe`]; this file only draws them.
+//! Let the skier fill the stage. A short section bar opens the parts in that
+//! group. Only the page of edits can scroll, leaving navigation in reach.
+mod navigation;
 
 use super::*;
 use crate::{
@@ -10,7 +10,6 @@ use crate::{
     ui::prompts::{PadStyle, paint_badge},
 };
 
-const TAB_W: f32 = 124.0;
 const CHIP_H: f32 = 29.0;
 
 pub(super) fn draw_wardrobe(
@@ -28,16 +27,12 @@ pub(super) fn draw_wardrobe(
     // Leave room for the whole colour grid and the skier, even at large UI.
     let scale = scale.min(screen.height() / 590.).min(screen.width() / 985.);
     let slide = theme.slide_offset(session.transition_t, scale);
-    let bg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::unique("wardrobe_bg"),
-    ));
-    let width = (610.0 * scale).min(screen.width() * 0.60);
+    let width = (470. * scale).min(screen.width() * 0.49);
     let panel = Rect::from_min_size(
-        screen.min + vec2(24.0 * scale - slide, 20.0 * scale),
-        vec2(width, screen.height() - 103.0 * scale),
+        screen.min + vec2(24. * scale - slide, 20. * scale),
+        vec2(width, screen.height() - 103. * scale),
     );
-    bg.rect_filled(panel, 10., theme.panel_solid());
+    let (_, bg) = paint_left_scrim(ctx, "wardrobe_bg", width + 24. * scale);
     let title = panel.min + vec2(18., 14.) * scale;
     let inner = panel.width() - 36. * scale;
     bg.text(
@@ -60,7 +55,7 @@ pub(super) fn draw_wardrobe(
     let look = session.settings.look;
     let (at, count) = session.settings.outfits.position(look);
     if count > 0 {
-        let w = (inner - 284. * scale).min(258. * scale);
+        let w = (inner - 102. * scale).min(255. * scale);
         let area = Rect::from_min_size(
             pos2(title.x + inner - w, title.y - 2. * scale),
             vec2(w, 30. * scale),
@@ -96,7 +91,7 @@ pub(super) fn draw_wardrobe(
             theme.text_muted()
         };
         bg.text(
-            title + vec2(88., 18.) * scale,
+            title + vec2(1., 46.) * scale,
             Align2::LEFT_CENTER,
             note,
             FontId::proportional(14. * scale),
@@ -104,19 +99,12 @@ pub(super) fn draw_wardrobe(
         );
     }
 
-    let top = title.y + 52.0 * scale;
-    let footer = panel.bottom() - 10.0 * scale;
-    let tabs = Rect::from_min_max(
-        pos2(title.x, top),
-        pos2(title.x + TAB_W * scale, footer - 8.0 * scale),
-    );
-    if let Some(tab) = draw_tabs(ctx, theme, room.tab, tabs, scale) {
-        picked = Some(Dress::Tab(tab));
-    }
-
+    let bar = Rect::from_min_size(title + vec2(0., 66.) * scale, vec2(inner, 32. * scale));
+    let (nav, top) = navigation::draw(ctx, theme, &room, bar, scale);
+    picked = nav.or(picked);
     let rows = Rect::from_min_max(
-        pos2(tabs.right() + 16.0 * scale, top),
-        pos2(title.x + inner, footer - 8.0 * scale),
+        pos2(title.x, top),
+        pos2(title.x + inner, panel.bottom() - 6. * scale),
     );
     let scroll = std::mem::take(&mut session.scroll_to_focus);
     let units = session.settings.units;
@@ -133,8 +121,12 @@ pub(super) fn draw_wardrobe(
                 .min_scrolled_height(rows.height())
                 .max_height(rows.height())
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = (vec2(6.0, 6.0) * scale).round_ui();
+                    let compact = rows.height() < 387. * scale
+                        && !matches!(room.tab, Tab::Looks | Tab::Share);
+                    let gap = if compact { 3. } else { 6. };
+                    ui.spacing_mut().item_spacing = (vec2(6.0, gap) * scale).round_ui();
                     let page = Page {
+                        compact,
                         theme,
                         progress: session.settings.progress,
                         look: &look,
@@ -151,13 +143,15 @@ pub(super) fn draw_wardrobe(
         });
 
     let mut actions = vec![
-        (PromptGlyph::Tabs, "Part", UiCommand::None),
+        (PromptGlyph::Tabs, "Section", UiCommand::None),
         (PromptGlyph::Navigate, "Choose", UiCommand::None),
     ];
     let row = room.tab.rows()[room.row];
     let confirm = match (row, room.tab) {
         (Row::Dye(_), _) if room.in_palette => Some("Done"),
         (Row::Dye(_), _) => Some("Colours"),
+        (Row::Piece, _) => Some("Edit"),
+        (Row::Share, _) => Some("Open"),
         (Row::Preset(_), _) => Some("Wear"),
         (Row::Copy | Row::Paste, _) => Some("Select"),
         (Row::Style, Tab::Part(part)) => (0..row.count(room.tab))
@@ -182,7 +176,13 @@ pub(super) fn draw_wardrobe(
         (PromptGlyph::ActionY, "Undo", UiCommand::Dress(Dress::Undo)),
         (
             PromptGlyph::Back,
-            if room.in_palette { "Rows" } else { "Done" },
+            if room.in_palette {
+                "Rows"
+            } else if room.tab == Tab::Share {
+                "Back"
+            } else {
+                "Done"
+            },
             UiCommand::Back,
         ),
     ]);
@@ -312,48 +312,9 @@ fn history(
     picked
 }
 
-fn draw_tabs(
-    ctx: &egui::Context,
-    theme: &UiTheme,
-    chosen: Tab,
-    area: Rect,
-    scale: f32,
-) -> Option<Tab> {
-    let mut picked = None;
-    egui::Area::new(egui::Id::unique("wardrobe_tabs"))
-        .fade_in(false)
-        .fixed_pos(area.min)
-        .show(ctx, |ui| {
-            let gap = 3.0 * scale;
-            ui.spacing_mut().item_spacing.y = gap;
-            let height = (area.height() / Tab::COUNT as f32 - gap).min(34.0 * scale);
-            for tab in Tab::all() {
-                let size = vec2(area.width(), height);
-                let on = tab == chosen;
-                let response = choice_row(ui, theme, size, on, scale);
-                let rect = response.rect;
-                let text = if on {
-                    theme.text_primary()
-                } else {
-                    theme.text_muted()
-                };
-                ui.painter().text(
-                    pos2(rect.left() + 14.0 * scale, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    tab.label(),
-                    FontId::proportional(14.0 * scale),
-                    text,
-                );
-                if response.clicked() {
-                    picked = Some(tab);
-                }
-            }
-        });
-    picked
-}
-
 /// The rows of the open tab.
 struct Page<'a> {
+    compact: bool,
     progress: crate::progression::Progress,
     theme: &'a UiTheme,
     look: &'a Look,
@@ -373,23 +334,28 @@ impl Page<'_> {
     fn draw(&self, ui: &mut Ui) -> Option<Dress> {
         let rows = self.room.tab.rows();
         let mut picked = None;
-        if self.room.tab == Tab::Looks {
+        if matches!(self.room.tab, Tab::Looks | Tab::Share) {
             return self.presets(ui, &rows);
+        }
+        if self.room.row == 0 && self.scroll {
+            ui.scroll_to_cursor(Some(egui::Align::Min));
         }
         for (i, &row) in rows.iter().enumerate() {
             let focused = self.room.row == i;
             let top = ui.cursor().top();
             let chosen = match row {
-                Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, focused),
+                Row::Piece => continue,
+                Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, i, focused),
                 Row::Skin => {
-                    self.heading(ui, row, focused, None);
+                    let heading = self.heading(ui, row, focused, None);
                     let tones = SKIN_TONES
                         .iter()
                         .map(|t| [t >> 16, t >> 8, *t].map(|v| v as u8));
-                    self.swatches(ui, row, tones, 6, 34.0)
+                    self.swatches(ui, row, tones, SKIN_TONES.len(), 34.0)
+                        .or_else(|| heading.clicked().then_some(Dress::Focus(i)))
                 }
                 Row::Dye(_) => self.dye(ui, row, i, focused),
-                _ => self.slider(ui, row, focused),
+                _ => self.slider(ui, row, i, focused),
             };
             if chosen.is_some() {
                 picked = chosen;
@@ -403,21 +369,21 @@ impl Page<'_> {
             }
         }
         if let Tab::Part(part) = self.room.tab {
-            // The palette belongs to the colour in focus, or to the first.
-            let slot = match rows.get(self.room.row) {
-                Some(&Row::Dye(i)) => i,
-                _ => 0,
-            };
-            ui.add_space(4.0 * self.scale);
-            let row = Row::Dye(slot);
-            let dyes = DYES
-                .iter()
-                .map(|d| [d.1 >> 16, d.1 >> 8, d.1].map(|v| v as u8));
-            if self.room.in_palette {
-                self.note(ui, "Choose a colour");
-            }
-            if let Some(dress) = self.swatches(ui, row, dyes, PALETTE_COLUMNS, 26.0) {
-                picked = Some(dress);
+            // The selected colour belongs to this exact row. Don't show
+            // an unrelated grid of dyes while choosing a cut or a pattern.
+            if let Some(&row @ Row::Dye(_)) = rows.get(self.room.row) {
+                if !self.compact {
+                    ui.add_space(4.0 * self.scale);
+                }
+                let dyes = DYES
+                    .iter()
+                    .map(|d| [d.1 >> 16, d.1 >> 8, d.1].map(|v| v as u8));
+                if self.room.in_palette && !self.compact {
+                    self.note(ui, "Choose a colour");
+                }
+                if let Some(dress) = self.swatches(ui, row, dyes, PALETTE_COLUMNS, 26.0) {
+                    picked = Some(dress);
+                }
             }
             if part == Part::Skis {
                 self.note(ui, "Change ski performance under Skis & light.");
@@ -440,7 +406,8 @@ impl Page<'_> {
     /// Name of a row and what is chosen, lit while it has the focus.
     fn heading(&self, ui: &mut Ui, row: Row, focused: bool, value: Option<&str>) -> egui::Response {
         let (theme, scale) = (self.theme, self.scale);
-        let size = vec2(self.width, 28.0 * scale);
+        let height = if self.compact { 24. } else { 28. };
+        let size = vec2(self.width, height * scale);
         let response = choice_row(ui, theme, size, focused, scale);
         let rect = response.rect;
         let color = if focused {
@@ -469,16 +436,16 @@ impl Page<'_> {
     }
 
     /// All values of a row as buttons, on as many lines as they need.
-    fn chips(&self, ui: &mut Ui, row: Row, focused: bool) -> Option<Dress> {
+    fn chips(&self, ui: &mut Ui, row: Row, i: usize, focused: bool) -> Option<Dress> {
         let (theme, scale) = (self.theme, self.scale);
-        self.heading(ui, row, focused, None);
+        let heading = self.heading(ui, row, focused, None);
         let names: Vec<&str> = match (row, self.room.tab) {
             (Row::Style, Tab::Part(part)) => part.styles().iter().map(|s| s.name).collect(),
             (Row::Pattern, Tab::Part(part)) => part.patterns().iter().map(|p| p.label()).collect(),
             _ => FACES.to_vec(),
         };
         let chosen = row.value(self.room.tab, self.look);
-        let mut picked = None;
+        let mut picked = heading.clicked().then_some(Dress::Focus(i));
         let line_w = self.width - 10.0 * scale;
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
@@ -586,31 +553,51 @@ impl Page<'_> {
         (i != chosen).then_some(Dress::Set(row, i))
     }
 
-    fn slider(&self, ui: &mut Ui, row: Row, focused: bool) -> Option<Dress> {
+    fn slider(&self, ui: &mut Ui, row: Row, i: usize, focused: bool) -> Option<Dress> {
         let scale = self.scale;
         let tab = self.room.tab;
         let last = (row.count(tab) - 1) as f32;
         let now = row.value(tab, self.look);
         let text = (row == Row::Height).then(|| height_text(self.look.body, self.units));
-        self.heading(ui, row, focused, text.as_deref());
-        let size = vec2(self.width, 30.0 * scale);
+        let heading = self.heading(ui, row, focused, text.as_deref());
+        let height = if self.compact { 21. } else { 30. };
+        let size = vec2(self.width, height * scale);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let track =
             Rect::from_center_size(rect.center(), vec2(self.width - 48.0 * scale, 8.0 * scale));
         let id = ui.scope_id().with(row.label(tab));
         let at = now as f32 / last;
-        let to = slider_track(ui, self.theme, id, track, at, focused, scale)?;
-        let to = (to * last).round() as usize;
-        (to != now).then_some(Dress::Set(row, to))
+        if let Some(to) = slider_track(ui, self.theme, id, track, at, focused, scale) {
+            let to = (to * last).round() as usize;
+            return (to != now).then_some(Dress::Set(row, to));
+        }
+        heading.clicked().then_some(Dress::Focus(i))
     }
 
-    /// Ready-made skiers in two columns, then the text code.
+    /// The same two-column layout serves the looks and the code actions.
     fn presets(&self, ui: &mut Ui, rows: &[Row]) -> Option<Dress> {
         let (theme, scale) = (self.theme, self.scale);
         let columns = self.room.tab.columns();
         let mut picked = None;
         let gap = 8.0 * scale;
-        let width = (self.width - gap * columns as f32) / columns as f32;
+        let width = (self.width - gap * (columns - 1) as f32) / columns as f32;
+        if self.room.tab == Tab::Share {
+            ui.add_space(8. * scale);
+            ui.label(
+                RichText::new("Share outfit")
+                    .size(21. * scale)
+                    .color(theme.text_primary()),
+            );
+            self.note(
+                ui,
+                "Send this code to a friend, or paste theirs to try it on.",
+            );
+            ui.add_space(6. * scale);
+            let code = RichText::new(self.look.code());
+            let font = (self.width / 57.0 / 0.62).min(12.0 * scale);
+            ui.label(code.monospace().size(font).color(theme.accent()));
+            ui.add_space(9. * scale);
+        }
         for (line, cells) in rows.chunks(columns).enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -621,8 +608,10 @@ impl Page<'_> {
                         Row::Preset(i) => (Some(&presets()[i]), 48.0),
                         _ => (None, 34.0),
                     };
-                    let size = vec2(width, height * scale);
+                    let w = if row == Row::Share { self.width } else { width };
+                    let size = vec2(w, height * scale);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     let worn = preset.is_some_and(|p| p.look == *self.look);
                     let fill = if focused || response.hovered() {
                         theme.panel_hi()
@@ -665,6 +654,7 @@ impl Page<'_> {
                     }
                     if response.clicked() {
                         picked = Some(match row {
+                            Row::Share => Dress::Tab(Tab::Share),
                             Row::Copy => Dress::Copy,
                             Row::Paste => Dress::Paste,
                             _ => Dress::Set(row, 0),
@@ -673,11 +663,6 @@ impl Page<'_> {
                 }
             });
         }
-        ui.add_space(2.0 * scale);
-        self.note(ui, "Share your outfit with a code.");
-        let code = RichText::new(self.look.code());
-        let font = (self.width / 57.0 / 0.62).min(12.0 * scale);
-        ui.label(code.monospace().size(font).color(theme.accent()));
         picked
     }
 
