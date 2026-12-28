@@ -115,7 +115,7 @@ impl SkierSlot {
         }
     }
 
-    fn arrive(&mut self, ride: &Ride, piste: &Piste, at: usize, tick: u64) {
+    fn arrive(&mut self, ride: &Ride, piste: &Piste, at: usize, tick: u64, from_start: bool) {
         if self.skier.is_some() || tick < self.next || self.partner.at().is_some() {
             return;
         }
@@ -124,7 +124,7 @@ impl SkierSlot {
             &ride.hill,
             at,
             self.style,
-            self.visits == 0,
+            from_start && self.visits == 0 && tick <= self.style.delay + 500,
             ride.snapshot().com.xz(),
         ) else {
             return;
@@ -175,16 +175,18 @@ struct Group {
     workers: Vec<Worker>,
     skiers: Vec<SkierSlot>,
     at: usize,
+    from_start: bool,
     clock: u64,
     last: u64,
 }
 
 impl Group {
-    fn new(ride: &Ride, drop: usize, mode: LocalSkiers) -> Option<Self> {
+    fn new(ride: &Ride, drop: usize, mode: LocalSkiers, selected: bool) -> Option<Self> {
         let piste = Arc::new(Piste::for_run(&ride.hill, drop)?);
         let at = piste.nearest(ride.snapshot().com.xz(), None);
         Some(Self {
             workers: Worker::for_group(styles(mode).len(), &piste),
+            from_start: selected && at < 6,
             piste,
             at,
             skiers: styles(mode).iter().copied().map(SkierSlot::new).collect(),
@@ -208,7 +210,7 @@ impl Group {
         }
         if self.piste.distance(player.com.xz(), self.at) < 16. {
             for slot in &mut self.skiers {
-                slot.arrive(ride, &self.piste, self.at, from);
+                slot.arrive(ride, &self.piste, self.at, from, self.from_start);
             }
         }
         // Every pilot sees the same instant. Nobody knows the input or
@@ -253,7 +255,7 @@ impl Group {
     }
 }
 
-/// The start, snow and selected line identify this group. A reset never
+/// The start, snow and nearby piste identify this group. A reset never
 /// splices a guest pose from the last mountain into the new one.
 #[derive(Default)]
 pub struct Locals {
@@ -262,6 +264,44 @@ pub struct Locals {
 }
 
 impl Locals {
+    // A summit skier can reach Bell House or cut onto Copper Road without
+    // selecting another drop. Use the sparse map paths for discovery. The
+    // pilots still follow the metre-spaced line on the actual snow.
+    fn piste(&self, game: &GameSession) -> Option<usize> {
+        use crate::game::places::LineKind;
+        let drop = game.settings.drop_index;
+        if game.ride.place() != firn_world::HOME {
+            return Some(drop);
+        }
+        let place = game.mapped_place();
+        if matches!(place.line_kinds.get(drop)?, LineKind::Race | LineKind::Park) {
+            return None;
+        }
+        let player = game.ride.snapshot().com.xz();
+        let old = self.key.map(|(_, _, i, _)| i);
+        let mut nearest = None;
+        let mut distance = 32. * 32.;
+        let mut keep = None;
+        for (i, kind) in place.line_kinds.iter().enumerate() {
+            if *kind != LineKind::Groomed {
+                continue;
+            }
+            for &point in &place.lines[i].1 {
+                let d = point.distance_squared(player);
+                if d < distance {
+                    distance = d;
+                    nearest = Some(i);
+                }
+                // Let skiers leave the scene naturally when a player
+                // ducks off the side or takes a shortcut through trees.
+                if Some(i) == old && d < 160. * 160. {
+                    keep = Some(i);
+                }
+            }
+        }
+        nearest.or(keep)
+    }
+
     pub fn frame(&mut self, game: &mut GameSession, fit: impl Fn(usize) -> Fitting) -> Vec<Shown> {
         let mode = game.settings.local_skiers;
         let live = game.screen == Screen::Skiing && !game.scout_from_overview;
@@ -282,14 +322,10 @@ impl Locals {
             && !game.ride.is_playing_back()
             && game.expedition.is_none()
             && game.race.on().is_none();
-        let key = enabled.then(|| {
-            (
-                game.ride.start().0,
-                game.ride.snow_age(),
-                game.settings.drop_index,
-                mode,
-            )
-        });
+        let key = enabled
+            .then(|| self.piste(game))
+            .flatten()
+            .map(|drop| (game.ride.start().0, game.ride.snow_age(), drop, mode));
         // Hold-to-return and a pin jump travel in the input stream.
         // They leave the recording and the public start id intact.
         let jumped = self
@@ -302,7 +338,9 @@ impl Locals {
                 game.ride.part();
             }
             self.key = key;
-            self.group = key.and_then(|(_, _, drop, m)| Group::new(&game.ride, drop, m));
+            self.group = key.and_then(|(_, _, drop, m)| {
+                Group::new(&game.ride, drop, m, game.settings.drop_index == drop)
+            });
         }
         let Some(group) = &mut self.group else {
             return Vec::new();

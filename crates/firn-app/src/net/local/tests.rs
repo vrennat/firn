@@ -21,6 +21,71 @@ fn frame(locals: &mut Locals, g: &mut GameSession) -> Vec<Shown> {
 }
 
 #[test]
+fn the_hub_picks_up_skiers_arriving_from_the_summit() {
+    let mut settings = UserSettings::default();
+    settings.choose_place(firn_world::HOME);
+    settings.drop_index = 11;
+    settings.local_skiers = LocalSkiers::Mixed;
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    let mut locals = Locals::default();
+    assert!(frame(&mut locals, &mut g).is_empty());
+    let hub = g.mapped_place().lines[0].1[0];
+    g.ride.restart(Some(Spawn {
+        x: hub.x,
+        z: hub.y,
+        heading: glam::DVec3::Z,
+        speed: 8.,
+    }));
+    assert_eq!(frame(&mut locals, &mut g).len(), 3);
+    g.step_frame(0.03, InputFrame::default(), DVec2::ZERO, Default::default());
+    frame(&mut locals, &mut g);
+    let group = locals.group.as_ref().unwrap();
+    let skiers: Vec<_> = group
+        .skiers
+        .iter()
+        .filter_map(|b| b.skier.as_ref())
+        .collect();
+    assert_eq!(skiers.len(), 2);
+    for bot in skiers {
+        assert!(bot.sim.snapshot().com.xz().distance(hub) > 45.);
+    }
+    assert_eq!(g.settings.drop_index, 11);
+    g.ride.restart(None);
+    assert!(frame(&mut locals, &mut g).is_empty());
+}
+
+#[test]
+fn traffic_is_on_for_native_skiing_and_an_explicit_opt_out_sticks() {
+    let load = |s| UserSettings::from_ron_recover(s).local_skiers;
+    let expected = if cfg!(target_arch = "wasm32") {
+        LocalSkiers::Off
+    } else {
+        LocalSkiers::Mixed
+    };
+    assert_eq!(load("()"), expected);
+    assert_eq!(load("(place: \"firn\")"), expected);
+    assert_eq!(load("(local_skiers: Off)"), LocalSkiers::Off);
+}
+
+#[test]
+fn learners_wait_for_the_gentler_part_of_copper_road() {
+    let mut settings = UserSettings::default();
+    settings.choose_place(firn_world::HOME);
+    settings.drop_index = 5;
+    settings.local_skiers = LocalSkiers::Mixed;
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    let mut locals = Locals::default();
+    frame(&mut locals, &mut g);
+    g.step_frame(0.03, InputFrame::default(), DVec2::ZERO, Default::default());
+    frame(&mut locals, &mut g);
+    let group = locals.group.as_ref().unwrap();
+    assert!(group.skiers[0].skier.is_none());
+    assert!(group.skiers[1].skier.is_some());
+}
+
+#[test]
 fn unseen_simulation_does_not_move_paused_or_restart_on_the_old_slope() {
     let mut locals = Locals::default();
     let mut g = game(LocalSkiers::Cruiser, OtherTracks::Felt);

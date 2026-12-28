@@ -15,6 +15,22 @@ use glam::{DVec2, DVec3, Vec3Swizzles};
 
 pub(super) struct Piste {
     path: Vec<DVec2>,
+    takeoffs: Vec<Takeoff>,
+}
+
+struct Takeoff {
+    lip: DVec2,
+    forward: DVec2,
+    length: f64,
+    half_width: f64,
+}
+
+impl Takeoff {
+    fn contains(&self, p: DVec2) -> bool {
+        let gap = self.lip - p;
+        (-7. ..=self.length + 5.).contains(&gap.dot(self.forward))
+            && gap.dot(self.forward.perp()).abs() < self.half_width + 2.5
+    }
 }
 
 impl Piste {
@@ -39,7 +55,22 @@ impl Piste {
                 .map(|z| DVec2::new(Lane::Groomed.centre(), z as f64))
                 .collect(),
         };
-        (path.len() >= 60).then_some(Self { path })
+        // Jumps can belong to a different line sharing this strip of
+        // groomed snow. Calculate their approach once when joining.
+        let mut takeoffs = Vec::new();
+        if let Some(w) = hill.world() {
+            let m = w.mountain();
+            for jump in m.jumps() {
+                let (lip, forward) = m.lip(jump);
+                takeoffs.push(Takeoff {
+                    lip: lip.into(),
+                    forward: forward.into(),
+                    length: jump.ramp,
+                    half_width: jump.width,
+                });
+            }
+        }
+        (path.len() >= 60).then_some(Self { path, takeoffs })
     }
 
     pub fn nearest(&self, at: DVec2, last: Option<usize>) -> usize {
@@ -69,6 +100,19 @@ impl Piste {
 
     fn offset(&self, k: usize, by: f64) -> DVec2 {
         self.path[k] + self.direction(k).perp() * by
+    }
+
+    fn available(&self, hill: &Hill, p: DVec2) -> bool {
+        !self.takeoffs.iter().any(|jump| jump.contains(p))
+            && !hill.rails().iter().any(|rail| {
+                let (centre, radius) = rail.ball();
+                if p.distance_squared(centre.xz()) >= (radius + 4.).powi(2) {
+                    return false;
+                }
+                let ski = glam::DVec3::new(p.x, hill.height(p.x, p.y), p.y);
+                let edge = rail.at(rail.nearest(ski, None));
+                p.distance_squared(edge.p.xz()) < (3. + rail.plan.width * 0.5).powi(2)
+            })
     }
 
     // Do not come into existence on a tree, a rail or an unmarked bank.
@@ -112,12 +156,9 @@ impl Piste {
                 }
                 let mut clear = true;
                 hill.obstacles(p.x, p.y, 3., &mut |_| clear = false);
-                let clear = clear
-                    && !hill.rails().iter().any(|rail| {
-                        let (centre, radius) = rail.ball();
-                        p.distance(centre.xz()) < radius + 3.
-                    });
-                if clear && hill.surface(p.x, p.y).normal().y > 0.72 {
+                let clear = clear && self.available(hill, p);
+                if clear && hill.surface(p.x, p.y).normal().y >= style.max_pitch.to_radians().cos()
+                {
                     return Some((
                         k,
                         Spawn {
@@ -145,6 +186,8 @@ pub(super) struct Style {
     lane: f64,
     launch: f64,
     speed: f64,
+    /// Steepest pitch this skier will start on, in degrees.
+    max_pitch: f64,
     preview: usize,
     reaction: u64,
     caution: f64,
@@ -160,6 +203,7 @@ const LEARNER: Style = Style {
     lane: 5.6,
     launch: 5.,
     speed: 9.0,
+    max_pitch: 21.,
     preview: 23,
     reaction: 140,
     caution: 1.,
@@ -174,6 +218,7 @@ const CRUISER: Style = Style {
     lane: -5.3,
     launch: 6.,
     speed: 14.5,
+    max_pitch: 36.,
     preview: 36,
     reaction: 80,
     caution: 0.48,
@@ -188,6 +233,7 @@ const RACER: Style = Style {
     lane: 2.2,
     launch: 12.5,
     speed: 22.,
+    max_pitch: 42.,
     preview: 47,
     reaction: 40,
     caution: 0.17,
@@ -318,19 +364,25 @@ impl Guide {
         // Predict where the skis will be after this edge change. When
         // close to another skier, ease out of the automatic linked turns
         // early enough to hold the passing line.
-        let time = (0.8 + style.caution * 0.2).min(1.);
+        let passing = self.pass.is_some();
+        let time = if passing {
+            0.92
+        } else {
+            0.8 + style.caution * 0.2
+        };
         let far = (k + ((speed * time).round() as usize).max(5)).min(course.path.len() - 1);
         let miss = (course.offset(far, lane) - here - s.velocity.xz() * time).dot(across);
         let correction = (miss * 0.22).clamp(-0.92, 0.92);
-        let control = if self.pass.is_some() {
-            0.92
+        let control = if passing {
+            1.
         } else {
             (0.27 + 0.11 * (off - lane).abs()).min(0.86)
         };
         let crowded = others
             .iter()
-            .any(|n| here.distance_squared(n.at) < 11. * 11.);
-        let over = ((speed - target - 1.) / 4.).clamp(0., if crowded { 0.16 } else { 0.84 });
+            .any(|n| here.distance_squared(n.at) < 15. * 15.);
+        let limit = if crowded { 0. } else { 0.84 };
+        let over = ((speed - target - 1.) / 4.).clamp(0., limit);
         let control = control * (1. - over);
         let steer = stick.steer() * (1. - control) + correction * control;
         self.held = InputFrame::from_axes(steer, stick.stance(), go, braking, stick.buttons)
@@ -356,7 +408,7 @@ impl Guide {
         if s.tick > self.clear_at {
             self.pass = None;
         }
-        let mut positions = [0.; 3];
+        let mut positions = [(0., false, false); 3];
         let mut count = 0;
         for other in others {
             let d = other.at - s.com.xz();
@@ -365,8 +417,8 @@ impl Guide {
             // Pay attention to an approaching skier on either side of us.
             // Keep our line during a pass even when the gap starts opening.
             if d.length_squared() > 34. * 34.
-                || lead.abs() > 7. + closing.abs() * 2.5
-                || lead.abs() > 5. && lead * closing < 0.
+                || lead.abs() > 13. + closing.abs() * 2.9
+                || lead.abs() > 7. && lead * closing < 0.
             {
                 continue;
             }
@@ -381,12 +433,18 @@ impl Guide {
             let side = (other.at - course.path[j]).dot(across);
             let drift = (other.velocity.dot(across) * 0.3).clamp(-1.6, 1.6);
             let predict = side + drift;
-            positions[count] = if let Some(wants) = other.aim {
+            let place = if let Some(wants) = other.aim {
                 let t = (lead.abs() / 12.).clamp(0., 0.72);
                 predict * (1. - t) + wants * t
             } else {
-                predict
+                // A player midway through a linked turn can be on their
+                // other edge by the time we meet. Leave room inside the
+                // arc too, especially when the closing time is long.
+                let seconds = (-lead).max(0.) / closing.abs().max(3.);
+                predict * (1. - (seconds * 0.28).clamp(0., 0.66))
             };
+            let alongside = (-2.5..5.5).contains(&lead) && (-2.5..6.).contains(&(lead - closing));
+            positions[count] = (place, other.aim.is_none(), alongside);
             count += 1;
             if lead > 0. && (side - own).abs() < 4.2 {
                 let caution = self.style.caution * (1. - lead / 26.);
@@ -398,32 +456,63 @@ impl Guide {
         }
         let open = |lane: f64| {
             let Some(w) = hill.world() else { return true };
-            [0, 9, 19].into_iter().all(|n| {
-                let at = course.offset(
-                    (k + n).min(course.path.len() - 1),
-                    lane + lane.signum() * 2.5,
-                );
-                w.groomed(at.x, at.y)
+            // The groomer passes under the cables. A groomed shoulder
+            // can still have a tower or a station in the way.
+            let ahead = (speed * 2.7).ceil().clamp(24., 60.) as usize;
+            (0..=ahead).step_by(6).all(|n| {
+                let j = (k + n).min(course.path.len() - 1);
+                let edge = course.offset(j, lane + lane.signum() * 2.5);
+                if !w.groomed(edge.x, edge.y) {
+                    return false;
+                }
+                let p = course.offset(j, lane);
+                let mut free = true;
+                hill.obstacles(p.x, p.y, 4.5, &mut |_| free = false);
+                free && course.available(hill, p)
             })
         };
         if count > 0 {
             let base = self.pass.unwrap_or(self.style.lane);
+            // Once committed, the skis can take most of a turn to reach
+            // that side. Do not reverse just as the two paths converge.
+            let held = self.pass.map_or(own, |aim| own * 0.35 + aim * 0.65);
             let cost = |lane: f64| {
                 // A cautious skier stays on their shoulder and lets a
                 // faster one choose the open gap, avoiding double swerves.
-                let mut cost = 0.88 * (lane - base).abs()
-                    + 0.52 * (lane - own).abs()
+                let mut cost = 0.92 * (lane - base).abs()
+                    + 0.75 * (lane - own).abs()
                     + (0.18 + 2.0 * self.style.caution) * (lane - self.style.lane).abs();
-                for &side in &positions[..count] {
-                    let margin = (5.5 - (side - lane).abs()).max(0.);
+                for &(side, player, _) in &positions[..count] {
+                    // Stay on our side of an overtaking skier. Switching to
+                    // a wider gap across their line can cut through them.
+                    if (held - side).abs() > 0.5 && (side - lane) * (side - held) < 0. {
+                        cost += if player { 172. } else { 60. };
+                    }
+                    let room = if player { 10. } else { 6.5 };
+                    let margin = (room - (side - lane).abs()).max(0.);
                     cost += 1.4 * margin * margin;
                 }
                 cost
             };
-            self.pass = [-7., -4., 0., 4., 7.]
+            self.pass = [-12., -9., -6., -3., 0., 3., 6., 9., 12.]
                 .into_iter()
                 .filter(|&x| open(x))
                 .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+            // A ramp can force two skiers onto the same side. When
+            // riding abreast, yield before steering across the other
+            // skier's arc, even with a slight head start.
+            if let Some(lane) = self.pass {
+                for &(side, player, alongside) in &positions[..count] {
+                    if player && alongside && (own - lane).abs() > 2. {
+                        let room = if (side - own) * (side - lane) < 0. {
+                            0.
+                        } else {
+                            (side - lane).abs()
+                        };
+                        slow = slow.max(((7. - room) / 4.).clamp(0., 1.));
+                    }
+                }
+            }
             self.clear_at = s.tick + 900;
         }
         let lane = self.pass.unwrap_or(self.style.lane);
@@ -435,4 +524,27 @@ impl Guide {
             || s.tick.saturating_sub(self.last_progress) > 6500
             || course.distance(s.com.xz(), self.position) > 23.
     }
+}
+
+#[test]
+fn groomers_avoid_the_park_at_crossings() {
+    let mountain = firn_world::mountain(firn_world::HOME).unwrap();
+    let world = firn_world::World::build(mountain).unwrap();
+    let hill = Hill::Mountain(world.into());
+    let road = Piste::for_run(&hill, 5).unwrap();
+    let yard = mountain.jumps().iter().filter(|j| j.line == 7);
+    assert!(yard.clone().count() > 1);
+    for jump in yard {
+        let (p, d) = mountain.lip(jump);
+        let approach = DVec2::from(p) - DVec2::from(d) * (jump.ramp * 0.9);
+        assert!(!road.available(&hill, approach));
+        assert!(!road.available(&hill, p.into()));
+    }
+    assert!(!hill.rails().is_empty());
+    for rail in hill.rails() {
+        for s in [0., rail.length() * 0.5, rail.length()] {
+            assert!(!road.available(&hill, rail.at(s).p.xz()));
+        }
+    }
+    assert!(road.available(&hill, road.path[50]));
 }

@@ -622,7 +622,12 @@ impl Default for UserSettings {
             look_sensitivity: 1.0,
             stick_deadzone: 0.10,
             ski_controls: SkiControls::Classic,
-            local_skiers: LocalSkiers::Off,
+            // Browsers run every skier on the main thread.
+            local_skiers: if cfg!(target_arch = "wasm32") {
+                LocalSkiers::Off
+            } else {
+                LocalSkiers::Mixed
+            },
             other_tracks: OtherTracks::Felt,
             units: Units::Metric,
             button_hints: true,
