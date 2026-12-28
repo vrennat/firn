@@ -442,6 +442,16 @@ impl GameSession {
                     self.play_ui(UiSound::Move);
                 }
             }
+            UiCommand::ReplayRecenter => {
+                if let Some(p) = &mut self.replay_player
+                    && p.is_free_orbit()
+                {
+                    p.recenter_orbit(&self.last_snapshot);
+                    self.camera_cut_needed = true;
+                    self.refresh_replay();
+                    self.play_ui(UiSound::Move);
+                }
+            }
             UiCommand::ReplayNextView => {
                 self.next_replay_view();
                 self.refresh_replay();

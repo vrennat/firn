@@ -362,3 +362,86 @@ fn camera_handoff_never_reseeds_snow_on_a_still_frame() {
         assert!(g.take_pending_marks().is_empty());
     }
 }
+
+#[test]
+fn replay_orbit_pans_zooms_and_recenters_on_the_same_frozen_sample() {
+    let mut g = paused_replay();
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    let frame = g.last_snapshot.clone();
+    let at = g.replay_player.as_ref().unwrap().replay_time();
+    let chest = skier_chest_world(&frame);
+    let step = |g: &mut GameSession, x, y, zoom: f64, actions| {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::from_axes(x, y, zoom.max(0.), (-zoom).max(0.), Buttons::default()),
+            DVec2::ZERO,
+            actions,
+        );
+        let p = g.replay_player.as_ref().unwrap();
+        assert!(p.is_free_orbit() && p.is_paused());
+        assert_eq!(p.replay_time(), at);
+        assert_eq!(g.last_snapshot, frame);
+        assert!(g.take_pending_marks().is_empty());
+        let (reset, spray) = g.take_pending_spray();
+        assert!(!reset && spray.is_empty());
+    };
+    for _ in 0..45 {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::Y,
+            MenuActions::default(),
+        );
+    }
+    let original = g.view();
+    for _ in 0..19 {
+        step(
+            &mut g,
+            1.,
+            0.25,
+            0.,
+            MenuActions {
+                right: true,
+                ..Default::default()
+            },
+        );
+    }
+    let shifted = g.view();
+    assert!(shifted.eye.distance(original.eye) > 0.1);
+    assert!(shifted.direction.distance(original.direction) < 1e-6);
+    assert!(shifted.direction.dot((chest - shifted.eye).normalize()) < 0.999);
+    step(
+        &mut g,
+        0.,
+        0.,
+        0.,
+        MenuActions {
+            pause: true,
+            photo: PhotoInput {
+                reset: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    let centered = g.view();
+    assert!(centered.direction.dot((chest - centered.eye).normalize()) > 0.99999);
+    // Space also sends confirm. In orbit it should only zoom.
+    for i in 0..150 {
+        step(
+            &mut g,
+            0.,
+            0.,
+            1.,
+            MenuActions {
+                confirm: i == 0,
+                ..Default::default()
+            },
+        );
+    }
+    assert!(g.view().eye.distance(chest) < 1.);
+    for _ in 0..260 {
+        step(&mut g, 0., 0., -1., Default::default());
+    }
+    assert!(g.view().eye.distance(chest) > 100.);
+}

@@ -1,10 +1,10 @@
 //! Replay playback controller, smooth bounded camera motion, free-orbit mode,
 //! and plain-function controls for the game shell.
 
-use firn_sim::math::{clamp, cos, sin};
+use firn_sim::math::{clamp, cos, look_rotation, sin};
 use firn_sim::snapshot::Snapshot;
 use firn_sim::terrain::Terrain;
-use glam::{DQuat, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 
 use super::buffer::ReplayClip;
 use super::config::ReplayConfig;
@@ -43,8 +43,11 @@ pub struct ReplayFrame {
 #[derive(Clone, Copy, Debug)]
 struct FreeOrbitState {
     entered_at: Option<f64>,
+    /// World-space offset from the skier, independent of turns and scrubs.
+    pan: DVec3,
     yaw: f64,
     pitch: f64,
+    visible_pitch: f64,
     distance: f64,
     fov_y_rad: f64,
 }
@@ -98,8 +101,10 @@ impl ReplayPlayer {
         let start = clip.start_time();
         let orbit = FreeOrbitState {
             entered_at: None,
+            pan: DVec3::ZERO,
             yaw: 0.65,
             pitch: 0.25,
+            visible_pitch: 0.25,
             distance: config.free_orbit.default_distance_m,
             fov_y_rad: f64::from(config.free_orbit.fov_y_deg).to_radians(),
         };
@@ -235,8 +240,10 @@ impl ReplayPlayer {
         self.pending_cut = false;
         self.last_shot_index = shot_index;
 
+        let mut target = skier_chest_world(&sampled.snapshot);
         let (cam_pos, cam_rot, fov_y_rad, aperture) = if self.is_free_orbit() {
-            self.evaluate_free_orbit(&sampled.snapshot, terrain)
+            target += self.orbit.pan;
+            self.evaluate_free_orbit(target, terrain)
         } else {
             let ideal = self.director.evaluate_ideal_camera(
                 &shot,
@@ -284,7 +291,6 @@ impl ReplayPlayer {
         // Shot planning samples only a few points. Spring motion, sway and
         // manual orbit can all put the actual lens inside a trunk between them.
         let margin = self.config.director.obstacle_clearance_m;
-        let target = skier_chest_world(&sampled.snapshot);
         let mut eye = final_pos;
         let mut rotation = final_rot;
         if !point_clear_of_obstacles(eye, margin, terrain) {
@@ -424,35 +430,41 @@ impl ReplayPlayer {
         let dist = offset.length();
         let limits = &self.config.free_orbit;
         self.orbit.entered_at = Some(self.replay_time);
+        self.orbit.pan = DVec3::ZERO;
         if dist < 0.8 {
             // A worn lens has no useful bearing. Pull back behind the skier.
-            self.orbit.distance = limits.default_distance_m;
-            self.orbit.pitch = 0.25;
-            self.orbit.yaw = std::f64::consts::PI;
-            self.orbit.fov_y_rad = f64::from(limits.fov_y_deg).to_radians();
+            self.recenter_orbit(&frame.snapshot);
             return;
         }
-        let travel = horizontal_travel(&frame.snapshot);
-        let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
         self.orbit.distance = clamp(dist, limits.min_distance_m, limits.max_distance_m);
         self.orbit.pitch = clamp(
             (offset.y / dist).clamp(-1., 1.).asin(),
             limits.min_pitch_rad,
             limits.max_pitch_rad,
         );
-        self.orbit.yaw = offset.dot(left).atan2(offset.dot(travel));
+        self.orbit.visible_pitch = self.orbit.pitch;
+        self.orbit.yaw = offset.x.atan2(offset.z);
         self.orbit.fov_y_rad = fov_y_rad;
     }
 
+    /// Recover a skier-centred view without leaving orbit or changing playback.
+    pub(crate) fn recenter_orbit(&mut self, snap: &Snapshot) {
+        let behind = -horizontal_travel(snap);
+        let limits = &self.config.free_orbit;
+        self.orbit.pan = DVec3::ZERO;
+        self.orbit.distance = limits.default_distance_m;
+        self.orbit.pitch = 0.25;
+        self.orbit.visible_pitch = self.orbit.pitch;
+        self.orbit.yaw = behind.x.atan2(behind.z);
+        self.orbit.fov_y_rad = f64::from(limits.fov_y_deg).to_radians();
+    }
+
     fn evaluate_free_orbit(
-        &self,
-        snap: &Snapshot,
+        &mut self,
+        target: DVec3,
         terrain: &dyn Terrain,
     ) -> (DVec3, DQuat, f64, f32) {
-        let target = skier_chest_world(snap);
-        let travel = horizontal_travel(snap);
-        let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
-        let horizontal = travel * cos(self.orbit.yaw) + left * sin(self.orbit.yaw);
+        let horizontal = DVec3::new(sin(self.orbit.yaw), 0., cos(self.orbit.yaw));
         let eye = |pitch| {
             target + (horizontal * cos(pitch) + DVec3::Y * sin(pitch)) * self.orbit.distance
         };
@@ -476,7 +488,10 @@ impl ReplayPlayer {
             // If even maximum pitch is buried, ground clearance takes priority.
             pos.y = pos.y.max(floor(pos));
         }
-        let rot = safe_look_rotation(target - pos, DVec3::Y);
+        // Always use the real horizon. Pitch stops short of either pole, so
+        // there is no need to switch the up vector for a top-down view.
+        let rot = look_rotation(target - pos, DVec3::Y);
+        self.orbit.visible_pitch = (-(rot * DVec3::Z).y).clamp(-1., 1.).asin();
         (
             pos,
             rot,
@@ -567,20 +582,35 @@ pub fn exit_free_orbit(player: &mut ReplayPlayer) {
     }
 }
 
-/// Applies yaw (rad), pitch (rad), and distance zoom (m) deltas in free-orbit mode.
-pub fn orbit_camera(player: &mut ReplayPlayer, yaw_delta: f64, pitch_delta: f64, zoom_delta: f64) {
+/// Rotate around the subject, truck in the image plane and dolly independently.
+/// The left stick travels a fraction of the view per second at any distance.
+pub fn orbit_camera(player: &mut ReplayPlayer, look: DVec2, pan: DVec2, zoom: f64, dt: f64) {
     if !player.is_free_orbit() {
         enter_free_orbit(player);
     }
     let fc = &player.config.free_orbit;
-    player.orbit.yaw = firn_sim::math::wrap_angle(player.orbit.yaw + yaw_delta);
-    player.orbit.pitch = clamp(
-        player.orbit.pitch + pitch_delta,
-        fc.min_pitch_rad,
-        fc.max_pitch_rad,
-    );
-    player.orbit.distance = clamp(
-        player.orbit.distance + zoom_delta,
+    let orbit = &mut player.orbit;
+    if pan != DVec2::ZERO {
+        let right = DVec3::new(cos(orbit.yaw), 0., -sin(orbit.yaw));
+        let up =
+            DVec3::Y * cos(orbit.visible_pitch) - right.cross(DVec3::Y) * sin(orbit.visible_pitch);
+        let height = 2. * orbit.distance * (orbit.fov_y_rad * 0.5).tan();
+        let movement = pan.clamp_length_max(1.) * (height * dt * 0.7);
+        orbit.pan =
+            (orbit.pan + right * movement.x + up * movement.y).clamp_length_max(fc.max_distance_m);
+    }
+    orbit.yaw = firn_sim::math::wrap_angle(orbit.yaw + look.x * dt * 1.8);
+    if look.y != 0. {
+        // Start from the lens the player can see. Reversing at the snow
+        // surface should lift immediately, even after holding Down.
+        orbit.pitch = clamp(
+            orbit.visible_pitch + look.y * dt * 1.2,
+            fc.min_pitch_rad,
+            fc.max_pitch_rad,
+        );
+    }
+    orbit.distance = clamp(
+        orbit.distance * (zoom * dt * 1.4).exp(),
         fc.min_distance_m,
         fc.max_distance_m,
     );
