@@ -615,16 +615,23 @@ fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim:
     let hw = f64::from(mark.half_width).max(0.01);
     let hl = f64::from(mark.length).max(0.01) * 0.5;
     let scraped = (0.45 + mark.pressure / 120_000.0 + mark.slip.abs() * 0.25).clamp(0.0, 1.0);
-    // Sample left edge, center, and right edge at both ends of short slices.
-    let along_steps = if hl > 0.035 { [-hl, hl] } else { [0.0, 0.0] };
-    let n_along = if hl > 0.035 { 2 } else { 1 };
-    for &ds in &along_steps[..n_along] {
-        for &(du, edge_d) in &[
-            (-hw, mark.depth[1]),
-            (0.0, 0.5 * (mark.depth[0] + mark.depth[1])),
-            (hw, mark.depth[0]),
-        ] {
-            let depth = edge_d.max(0.0);
+    // A skidding mark can span the entire running edge. Keep the pitch
+    // below one cell even on the diagonal, including across the base.
+    // A tail slice shorter than one pitch belongs to a single row.
+    const STEP: f64 = firn_sim::snow::CELL * std::f64::consts::FRAC_1_SQRT_2;
+    let along = if 2. * hl <= STEP {
+        0
+    } else {
+        (2. * hl / STEP).ceil().min(64.) as i32
+    };
+    let across = (hw / STEP).ceil().clamp(1., 4.) as i32;
+    for i in 0..=along {
+        let ds = hl * f64::from(2 * i - along) / f64::from(along.max(1));
+        for j in -across..=across {
+            let fraction = f64::from(j) / f64::from(across);
+            let du = hw * fraction;
+            let left = (0.5 + 0.5 * fraction) as f32;
+            let depth = (mark.depth[0] * left + mark.depth[1] * (1. - left)).max(0.);
             if depth <= 0.0 {
                 continue;
             }
@@ -638,5 +645,63 @@ fn stamp_mark_into_tiles(tiles: &mut firn_sim::snow::SnowTiles, mark: &firn_sim:
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::stamp_mark_into_tiles;
+    use firn_sim::snow::{CELL, SkiMark, SnowTiles};
+    use glam::DVec3;
+
+    #[test]
+    fn replay_presses_the_middle_of_a_sideslip_and_preserves_the_lifted_edge() {
+        for forward in [DVec3::Z, DVec3::new(0.6, 0., -0.8)] {
+            for direction in [-1., 1.] {
+                let mut tiles = SnowTiles::new(8);
+                let mark = SkiMark {
+                    position: DVec3::new(-0.075, 0., 0.025),
+                    along: forward,
+                    across: DVec3::Y.cross(forward) * direction,
+                    half_width: 0.065,
+                    length: 1.36,
+                    depth: [0.06, -0.03],
+                    pressure: 3100.,
+                    slip: 4.,
+                    ..Default::default()
+                };
+                stamp_mark_into_tiles(&mut tiles, &mark);
+                let packed = |ds: f64, du: f64| {
+                    let p: DVec3 = mark.position + mark.along * ds + mark.across * du;
+                    tiles.cell(p.x, p.z).packed
+                };
+                for i in -12..=12 {
+                    let ds = f64::from(i) * CELL;
+                    assert!(packed(ds, 0.035) > 0.01, "missed the loaded ski at {ds}");
+                    assert_eq!(packed(ds, -0.065), 0., "pressed the lifted edge at {ds}");
+                }
+                assert_eq!(packed(0.8, 0.05), 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn replay_tail_press_covers_every_cell_between_the_edges() {
+        let mut tiles = SnowTiles::new(8);
+        let mark = SkiMark {
+            position: DVec3::new(0.04, 0., 0.025),
+            along: DVec3::Z,
+            across: DVec3::X,
+            half_width: 0.068,
+            length: 0.02,
+            depth: [0.03; 2],
+            pressure: 2700.,
+            ..Default::default()
+        };
+        stamp_mark_into_tiles(&mut tiles, &mark);
+        for x in [-0.025, 0.025, 0.075, 0.125] {
+            assert_eq!(tiles.cell(x, 0.025).packed, 0.03, "missed x={x}");
+        }
+        assert_eq!(tiles.cell(0.175, 0.025).packed, 0.);
     }
 }
