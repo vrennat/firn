@@ -316,6 +316,7 @@ struct Recovery {
     hip_accel: f64,
     wrist_speed: f64,
     released: f64,
+    release_sweep: f64,
     latched: f64,
     toe_in: [bool; 2],
     closed: [Option<f64>; 2],
@@ -436,6 +437,7 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
         hip_accel: 0.,
         wrist_speed: 0.,
         released: 0.,
+        release_sweep: 0.,
         latched: 0.,
         toe_in: [false; 2],
         closed: [None; 2],
@@ -508,6 +510,8 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
         {
             let ski = |i| at(Bone::ski_bone(side, i));
             let mid = ski(SKI_BONES / 2);
+            let tip = ski(SKI_BONES - 1) - mid;
+            let last_tip = tips[side].replace(tip);
             let attached = s.skis[side].attached;
             if let Some(last) = wrists[side].replace(at(hand))
                 && (s.rise > 0. || back.is_some())
@@ -529,6 +533,8 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
                         result.closed[side] = Some(s.time);
                     } else {
                         result.released = result.released.max(jolt);
+                        result.release_sweep =
+                            result.release_sweep.max(tip.distance(last_tip.unwrap()));
                     }
                 }
                 bindings[side] = Some((mid, next, attached));
@@ -557,8 +563,7 @@ fn measure_recovery(mut ride: Ride, trees: &[Obstacle], hz: i32) -> Recovery {
                 .min(room(at(thigh), at(knee)))
                 .min(room(at(knee), at(foot)));
             if attached {
-                let tip = ski(SKI_BONES - 1) - mid;
-                if let Some(old) = tips[side].replace(tip) {
+                if let Some(old) = last_tip {
                     result.tip_turn = result.tip_turn.max(tip.angle_between(old));
                 }
             } else if pose.retrieving[side] == 0. && s.rise > 0. {
@@ -833,6 +838,45 @@ fn a_released_ski_leaves_and_returns_at_the_boot() {
         assert!(r.limbs > 0.08, "{r:?}");
         assert!(r.released > 0. && r.released < 0.18, "{r:?}");
         assert!(r.latched > 0. && r.latched < 0.025, "{r:?}");
+    }
+}
+
+#[test]
+fn a_ski_keeps_its_turn_when_the_heel_releases_beside_a_tree() {
+    // The binding can follow the boot perfectly while the tip jumps a
+    // metre. Measure its sweep about the binding on the release frame.
+    for (lane, ski, speed, radius, x, dx, dz) in [
+        (
+            Lane::Crust,
+            SkiPreset::Powder,
+            18.16441,
+            0.16957,
+            0.01106,
+            -1.14805,
+            -1.71579,
+        ),
+        (
+            Lane::Ice,
+            SkiPreset::AllMountain,
+            18.52149,
+            0.22292,
+            -0.16899,
+            1.59233,
+            -1.33937,
+        ),
+    ] {
+        let (ride, trees) = trees_on_slope(
+            lane,
+            ski,
+            145.,
+            speed,
+            &[(x, 0., radius), (x + dx, dz, 0.31)],
+        );
+        let r = measure_recovery(ride, &trees, 60);
+        assert!(
+            r.release_sweep > 0. && r.release_sweep < 0.30,
+            "{lane:?} {r:?}"
+        );
     }
 }
 

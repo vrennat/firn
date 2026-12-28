@@ -1081,7 +1081,7 @@ impl Animator {
             let flex = (pitch - pitch.clamp(-limit, limit)) * flight.hanging();
             let boot_q = boot_tf.q * DQuat::from_rotation_x(flex);
             world[b_boot.idx()] = RigidTransform::new(ankle, boot_q.slerp(lower, loose));
-            self.trunk.snow.free_foot(world, side_idx, loose, lim);
+            self.trunk.snow.free_foot(world, side_idx, loose, lim, dt);
             self.binding[side_idx] = snapshot.skis[side_idx].attached.then_some(boot_tf.q);
         }
         if snapshot.mode == SkierMode::Skiing && snapshot.skis.iter().all(|s| s.attached) {
@@ -1924,10 +1924,10 @@ impl Animator {
                 // a grab. Loose skis have their own independent trajectory.
                 ski_tf = RigidTransform::new(boot.point(-firn_sim::skier::ANKLE), boot.q);
                 if snapshot.mode == SkierMode::Crashed {
-                    self.trunk.bound(side_idx, ski_tf.p - ski.pose.p);
+                    self.trunk.bound(side_idx, ski.pose, ski_tf);
                 }
             } else if snapshot.mode == SkierMode::Crashed {
-                ski_tf.p += self.trunk.loose(side_idx, snapshot.rise);
+                self.trunk.loose(side_idx, snapshot.rise, &mut ski_tf);
             }
             let heel = [Bone::HeelL, Bone::HeelR][side_idx];
             let pivot = self

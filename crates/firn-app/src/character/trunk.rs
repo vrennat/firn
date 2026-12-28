@@ -2,7 +2,7 @@
 //! the drawn skier for the long ends of the skis, the sleeves and poles.
 use firn_sim::{
     crash::Ragdoll,
-    math::{Pose, smoothstep},
+    math::smoothstep,
     ski::{SkiPreset, SkiShape},
     skier::ANKLE,
     snapshot::{RagdollBone, SimEvent, SkierMode, Snapshot},
@@ -13,6 +13,7 @@ use glam::{DQuat, DVec3};
 mod arms;
 mod clearance;
 mod gap;
+mod loose;
 mod snow;
 
 pub(super) use arms::Pole;
@@ -64,7 +65,7 @@ pub(super) struct Trunk {
     swivel: DampedSpring1,
     clearance: clearance::Clearance,
     pub bases: [Option<Thick>; 2],
-    loose: [DampedSpring3; 2],
+    loose: [loose::Released; 2],
     guiding: bool,
     pub slide: DVec3,
 }
@@ -110,7 +111,7 @@ impl Trunk {
             }
         }
         let shape = SkiShape::preset(skis);
-        self.snow = snow::Snow::under(s.pelvis.p, hill);
+        self.snow.sample(s.pelvis.p, hill);
         let (back, heels) = self.sweep(s, hill, &shape);
         // As the tips turn past the trunk the space they need can
         // disappear in one frame. Carry the hips through that turn.
@@ -153,6 +154,11 @@ impl Trunk {
         let shape = SkiShape::preset(skis);
         if down {
             self.tuck(s, world, dt);
+            for (foot, ski) in BOOTS.into_iter().zip(&s.skis) {
+                if ski.attached {
+                    self.snow.edge(&mut world[foot.idx()], &shape, s.rise);
+                }
+            }
             self.snow.helmet(world);
         }
         if self.tree.is_some() || self.guiding {
@@ -436,7 +442,15 @@ impl Trunk {
         if self.gap.is_some() {
             return Some(7.5 + 5. * smoothstep(0.4, 0.7, rise));
         }
-        (self.guiding && rise > 0.).then(|| 6. + 9. * smoothstep(0.4, 0.7, rise))
+        // Leaving the opening can happen mid-tumble. Dropping the limit
+        // there flips the ski straight back to the simulated heading.
+        self.guiding.then(|| {
+            if rise > 0. {
+                6. + 9. * smoothstep(0.4, 0.7, rise)
+            } else {
+                10.
+            }
+        })
     }
 
     /// Project the pull on the heel onto the knee hinge. A radian of
@@ -444,68 +458,5 @@ impl Trunk {
     pub fn fold(&self, side: usize, lower: DQuat, rise: f64) -> f64 {
         let pull = self.heels[side].pos * (1. - smoothstep(0.30, 0.53, rise));
         (2.5 * pull.dot(lower * DVec3::NEG_Z)).max(0.)
-    }
-
-    /// Start a released ski at the binding, then let its own path take over.
-    pub fn bound(&mut self, side: usize, offset: DVec3) {
-        self.loose[side] = DampedSpring3::new(if self.tree.is_some() {
-            offset
-        } else {
-            DVec3::ZERO
-        });
-    }
-
-    /// A dropped ski can stop against the bark while the skier slides on.
-    /// Keep its height over the snow as it slips around the trunk.
-    pub fn loose(&self, side: usize, rise: f64) -> DVec3 {
-        let [away, here] = Ragdoll::SKI_RETURN;
-        self.loose[side].pos + self.slide * smoothstep(away, here, rise)
-    }
-
-    fn dropped(
-        &mut self,
-        side: usize,
-        ski: Pose,
-        rise: f64,
-        shape: &SkiShape,
-        hill: &dyn Terrain,
-        dt: f64,
-    ) {
-        let shift = &mut self.loose[side];
-        if rise >= Ragdoll::SKI_RETURN[0] {
-            // The ski is out of sight. The return starts at the boot.
-            *shift = DampedSpring3::default();
-            return;
-        }
-        shift.step(DVec3::ZERO, 22., 1., dt);
-        let at = ski.p + shift.pos;
-        let mut slip = DVec3::ZERO;
-        // An open heel sticks out past the edge of a ski lying on its side.
-        const ROOM: f64 = 0.105;
-        hill.obstacles(at.x, at.z, shape.tip() + ROOM, &mut |tree| {
-            if tree.kind != ObstacleKind::Tree
-                || !tree.is_whole()
-                || at.y >= tree.position.y + tree.height
-            {
-                return;
-            }
-            let near = closest(shape, at - tree.position, ski.forward());
-            let depth = tree.radius + ROOM - near.length();
-            if depth > slip.length() {
-                let out = near.normalize_or((at - tree.position).with_y(0.).normalize_or_zero());
-                slip = out * depth;
-            }
-        });
-        if let Some(out) = slip.try_normalize() {
-            let depth = slip.length();
-            let slip = if rise > 0. {
-                slip
-            } else {
-                slip.clamp_length_max(7. * dt)
-            };
-            let climb = hill.height(at.x + slip.x, at.z + slip.z) - hill.height(at.x, at.z);
-            shift.pos += slip.with_y(climb.clamp(-depth, depth));
-            shift.vel -= out * shift.vel.dot(out).min(0.);
-        }
     }
 }

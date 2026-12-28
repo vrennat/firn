@@ -4,7 +4,7 @@ use firn_sim::{
     math::{closest, smoothstep},
     ski::SkiShape,
     skier::ANKLE,
-    snapshot::Snapshot,
+    snapshot::{SkierMode, Snapshot},
     terrain::Obstacle,
 };
 use glam::{DQuat, DVec3};
@@ -28,7 +28,35 @@ pub(super) struct Clearance {
     // The two skis, two thighs, two shins and both halves of the back.
     previous: [Option<Span>; 8],
     pressure: DampedSpring3,
-    pivots: [DampedSpring1; 2],
+    cuffs: [Cuff; 2],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Cuff {
+    pivot: DampedSpring1,
+    last: Option<DQuat>,
+    speed: f64,
+}
+
+impl Cuff {
+    /// The foot and the clearance turn can change direction in the same
+    /// frame. Limit the *combined* yaw during the tumble. Leave the cuff
+    /// free to line up with the binding once the step begins.
+    fn follow(&mut self, mut q: DQuat, up: DVec3, weight: f64, dt: f64) -> DQuat {
+        if let Some(last) = self.last {
+            let want = (q * last.conjugate()).to_scaled_axis().dot(up);
+            let coast = self.speed * (-15. * dt).exp();
+            let change = 710. * dt;
+            let speed = (want / dt)
+                .clamp(coast - change, coast + change)
+                .clamp(-12.5, 12.5);
+            let adjust = (speed * dt - want) * weight;
+            q = DQuat::from_axis_angle(up, adjust) * q;
+            self.speed = (want + adjust) / dt;
+        }
+        self.last = Some(q);
+        q
+    }
 }
 
 /// A tentative whole-body shift and the part of the turn each ankle takes.
@@ -185,7 +213,7 @@ impl Trunk {
         // slack so that the skier can straighten as soon as there is room.
         let mut fit = Fit {
             shift: state.pressure.pos * 0.8,
-            turn: state.pivots.map(|p| p.pos * 0.8),
+            turn: state.cuffs.map(|cuff| cuff.pivot.pos * 0.8),
             up: self.snow.up,
         };
         for _ in 0..4 {
@@ -216,12 +244,19 @@ impl Trunk {
         let target = last + (fit.shift - last).clamp_length_max(0.12);
         let rate = if self.gap.is_some() { 76. } else { 60. };
         state.pressure.step(target, rate, 1., dt);
+        let tumble = if s.mode == SkierMode::Crashed {
+            1. - smoothstep(0.25, 0.51, s.rise)
+        } else {
+            0.
+        };
+        let mut stop = DVec3::ZERO;
         for (i, bone) in BOOTS.into_iter().enumerate() {
-            let pivot = &mut state.pivots[i];
+            let cuff = &mut state.cuffs[i];
             if !bound[i] {
-                *pivot = DampedSpring1::default();
+                *cuff = Cuff::default();
                 continue;
             }
+            let pivot = &mut cuff.pivot;
             let target = pivot.pos + (fit.turn[i] - pivot.pos).clamp(-0.17, 0.17);
             pivot.step(target, 96., 1., dt);
 
@@ -240,10 +275,28 @@ impl Trunk {
                         .cross(delta.normalize_or_zero())
                         .dot(self.snow.up);
                     let change = need * lever / (lever * lever + 0.035);
-                    angle += change.clamp(-4. * dt, 4. * dt);
+                    angle += change.clamp(-6.5 * dt, 6.5 * dt);
                 }
             }
-            boot.q = DQuat::from_axis_angle(self.snow.up, angle) * boot.q;
+            let q = DQuat::from_axis_angle(self.snow.up, angle) * boot.q;
+            boot.q = cuff.follow(q, self.snow.up, tumble, dt);
+            // If the ski can't turn quickly enough, arrest the remaining
+            // inward travel at the bark. Both skis share the same stop.
+            for tree in trees.into_iter().flatten() {
+                let base = (pos - tree.position).with_y(0.) - boot.q * ANKLE;
+                let delta = super::closest(shape, base, boot.q * DVec3::Z);
+                let need = tree.radius + SKI_RADIUS + 0.011 - delta.length();
+                if need > 0. {
+                    let out = delta.normalize_or_zero();
+                    stop += out * (need - stop.dot(out)).max(0.);
+                }
+            }
+        }
+        if let Some(out) = stop.try_normalize() {
+            // The first impact already has the recoil of the entire body.
+            let speed = if old[2].is_none() { 2.5 } else { 4. };
+            state.pressure.pos += stop.clamp_length_max(speed * dt);
+            state.pressure.vel -= out * state.pressure.vel.dot(out).min(0.);
         }
         push + state.pressure.pos
     }

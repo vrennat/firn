@@ -14,6 +14,7 @@ use super::BOOTS;
 use crate::character::{
     joints::socket,
     skeleton::{BONE_COUNT, Bone, JointLimits, RigidTransform},
+    springs::DampedSpring3,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,17 +22,47 @@ pub struct Snow {
     pub up: DVec3,
     level: f64,
     pub firm: f64,
+    swing: [DampedSpring3; 2],
+}
+
+/// In ski coordinates, the point that meets the snow first. When the
+/// shovel curls away from the slope, use the edge just inside the bend.
+pub(super) fn low_end(shape: &SkiShape, normal: DVec3) -> DVec3 {
+    let z = if normal.z < 0. {
+        shape.tip()
+    } else {
+        shape.tail()
+    };
+    let tip = DVec3::new(0., shape.base(z), z);
+    let running = DVec3::Z * (0.82 * z);
+    if tip.dot(normal) < running.dot(normal) {
+        tip
+    } else {
+        running
+    }
 }
 
 impl Snow {
-    pub(super) fn under(at: DVec3, hill: &dyn Terrain) -> Self {
+    pub(super) fn sample(&mut self, at: DVec3, hill: &dyn Terrain) {
         let surface = hill.surface(at.x, at.z);
-        let up = surface.normal();
-        let hardness = hill.appearance(at.x, at.z).hardness;
-        Self {
-            up,
-            level: at.with_y(surface.height).dot(up),
-            firm: 1. - crate::poles::give(f64::from(hardness)),
+        self.up = surface.normal();
+        self.level = at.with_y(surface.height).dot(self.up);
+        self.firm = 1. - crate::poles::give(f64::from(hill.appearance(at.x, at.z).hardness));
+    }
+
+    /// At full knee bend the ankle can miss the target. Tip the low
+    /// end up at the cuff. On an inverted ski the curved shovel reaches
+    /// the snow before the running edge.
+    pub(super) fn edge(&self, foot: &mut RigidTransform, shape: &SkiShape, rise: f64) {
+        if self.firm <= 0. || rise >= 0.84 {
+            return;
+        }
+        let n = foot.q.conjugate() * self.up;
+        let reach = foot.q * (low_end(shape, n) - ANKLE);
+        let depth = 0.05 * n.x.abs() - self.height(foot.p + reach) - 0.013;
+        if depth > 0. {
+            let weight = 1. - smoothstep(0.58, 0.84, rise);
+            foot.q = self.lift(reach, depth * weight, n.z.abs().min(0.29)) * foot.q;
         }
     }
 
@@ -81,28 +112,35 @@ impl Snow {
     /// A loose boot follows the folded shin. Swing the whole bent leg
     /// about the hip if the toe digs in, then let the step take over.
     pub fn free_foot(
-        &self,
+        &mut self,
         world: &mut [RigidTransform; BONE_COUNT],
         side: usize,
         loose: f64,
         limits: JointLimits,
+        dt: f64,
     ) {
         if loose <= 0. || self.firm <= 0. {
+            self.swing[side] = DampedSpring3::default();
             return;
         }
         let foot = world[BOOTS[side].idx()];
         let n = foot.q.conjugate() * self.up;
-        let z = if n.z < 0. { 0.195 } else { -0.109 };
+        // Blend between heel and toe across the flat of the sole.
+        let z = 0.043 - 0.152 * (n.z / 0.27).clamp(-1., 1.);
         let end = foot.point(DVec3::new(0., -0.10, z));
         let depth = 0.038 * n.x.abs() - self.height(end);
-        if depth <= 0. {
+        if depth <= 0. && self.swing[side].pos.length_squared() < 1e-10 {
             return;
         }
         let thigh = [Bone::ThighL, Bone::ThighR][side];
         let shin = [Bone::ShankL, Bone::ShankR][side];
         let upper = world[thigh.idx()];
         let hips = world[Bone::Pelvis.idx()].q;
-        let want = self.lift(end - upper.p, depth * loose, 0.32);
+        let target = self.lift(end - upper.p, depth.max(0.), 0.32);
+        // The toe can pass directly under the hip. Carry the bend through
+        // that change of direction before enforcing the joint limits.
+        self.swing[side].step(target.to_scaled_axis(), 64., 1., dt);
+        let want = DQuat::from_scaled_axis(self.swing[side].pos * loose);
         let allowed = socket(hips.conjugate() * want * upper.q, true, limits);
         let turn = hips * allowed * upper.q.conjugate();
         rotate(world, &[thigh, shin, BOOTS[side]], upper.p, turn);
