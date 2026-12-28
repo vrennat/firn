@@ -122,6 +122,14 @@ pub struct SkierTuning {
     /// they are edged together by the second angle. Flat skis swing freely; a
     /// pair of inside edges keeps itself straight, and shifting weight steers.
     pub glide_edge: [f64; 2],
+    /// Share of the straight-running inside edge released when rolling both
+    /// skis through flat in a linked carve. Older runs held it all the way.
+    #[serde(default)]
+    pub parallel_transfer: f64,
+    /// Share of available rotation torque lost to rail contact at body
+    /// weight. A hop frees the skis to finish a swap.
+    #[serde(default)]
+    pub grind_drag: f64,
     /// How far the body tips back from square to the slope toward the way the
     /// ground is really pushing: none on frictionless snow, plumb at a steady
     /// speed.
@@ -425,6 +433,8 @@ impl Default for SkierTuning {
             most_edge: 1.20,
             press_edge: [0.02, 0.1],
             glide_edge: [0.1, 0.15],
+            parallel_transfer: 1.0,
+            grind_drag: 0.35,
             upright: 1.0,
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],

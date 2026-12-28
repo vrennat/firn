@@ -251,6 +251,37 @@ fn the_pull_toward_a_rail_does_not_change_the_speed_ahead() {
 }
 
 #[test]
+fn a_tap_builds_rotation_before_settling_sideways() {
+    let hill = one(plan(Style::Box, 0.8, 18.0));
+    for side in [-1., 1.] {
+        let mut sim = Sim::new(&hill, start(0., 9.), Setup::default());
+        for _ in 0..3000 {
+            if sim.skier.grind.mode == Mode::On {
+                break;
+            }
+            sim.step(&hill, &InputFrame::default());
+        }
+        for _ in 0..450 {
+            sim.step(&hill, &InputFrame::default());
+        }
+        assert_eq!(sim.skier.grind.mode, Mode::On);
+        let from = sim.snapshot().grind.yaw;
+        let mut arc = Vec::new();
+        for tick in 1..=550 {
+            sim.step(&hill, &keys(if tick <= 100 { side } else { 0. }, 0.));
+            arc.push((sim.snapshot().grind.yaw - from).to_degrees().abs());
+        }
+        let [early, middle, end] = [99, 199, 549].map(|k| arc[k]);
+        println!("tap {side}: {early:.1}, {middle:.1}, {end:.1} deg at 100/200/550 ms");
+        assert!((9.0..19.0).contains(&early));
+        assert!((35.0..62.0).contains(&middle));
+        assert!((84.0..96.0).contains(&end));
+        assert_eq!(sim.skier.grind.mode, Mode::On);
+        assert!(sim.fall().is_none());
+    }
+}
+
+#[test]
 fn a_tap_lays_the_skis_across_and_another_brings_them_back() {
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let tap = |t: f64, at: f64| (at..at + 0.1).contains(&t);

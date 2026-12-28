@@ -199,6 +199,42 @@ fn hockey_stop() {
     }
 }
 
+/// At the waist of a linked turn the skis pass flat together. The inside
+/// edges that steady a straight run should not catch against each other.
+#[test]
+fn rolling_across_flat_does_not_set_both_inside_edges() {
+    for snow in [SnowPreset::Ice, SnowPreset::FirmGroomed] {
+        let hill = Plane::preset(15., snow);
+        let mut sim = stand(&hill, DVec3::Z, 13., Setup::default());
+        let mut pilot = Pilot::new(
+            Plan::Links {
+                stick: 0.72,
+                across: 0.65,
+            },
+            0,
+        );
+        let mut last = 0.;
+        let mut gaps = Vec::new();
+        for _ in 0..seconds(15.) {
+            let input = pilot.drive(&sim, &hill);
+            sim.step(&hill, &input);
+            assert!(sim.fall().is_none());
+            let [l, r] = sim.skier.control.sense.edge.map(f64::to_degrees);
+            let edge = (l + r) * 0.5;
+            if edge.abs() > 15. {
+                last = edge;
+            } else if edge * last < 0. {
+                gaps.push((l - r).abs());
+                last = 0.;
+            }
+        }
+        println!("{snow:?}: {gaps:.2?} degrees between edges at flat");
+        assert!(gaps.len() >= 3);
+        let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+        assert!(mean < 3., "opposing edges on {snow:?}: {mean:.2} degrees");
+    }
+}
+
 #[test]
 fn edge_change_is_quick_and_light() {
     let hill = Plane::preset(15.0, SnowPreset::FirmGroomed);

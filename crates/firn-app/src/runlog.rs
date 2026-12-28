@@ -816,6 +816,18 @@ mod tests {
     }
 
     #[test]
+    fn saved_runs_keep_their_edge_rail_and_pipe_response() {
+        let old: SkierTuning = ron::from_str("(ride:(carry:(10.,20.)))").unwrap();
+        assert_eq!(old.ride.carry, [10., 20.]);
+        assert_eq!(old.parallel_transfer, 0.);
+        assert_eq!(old.grind_drag, 0.);
+        let now = SkierTuning::default();
+        assert_eq!(now.ride.carry, [0., 0.]);
+        let sent = ron::to_string(&now).unwrap();
+        assert_eq!(ron::from_str::<SkierTuning>(&sent).unwrap(), now);
+    }
+
+    #[test]
     fn old_runs_keep_immediate_airborne_spins_and_recorded_landing_help() {
         let old: SkierTuning =
             ron::from_str("(tricks:(stays:0.17),flight:(spare:(0.0,5.0)))").unwrap();

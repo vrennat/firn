@@ -729,7 +729,7 @@ impl Grind {
         self.frame = seen.frame;
         self.speed = seen.velocity.dot(seen.frame.along);
         self.turning
-            .read(&self.tune, -input.steer(), rail.narrow(), dt);
+            .read(&self.swing(s, rail), -input.steer(), rail.narrow(), dt);
         self.stood = if self.touching() {
             self.stood + dt
         } else {
@@ -897,9 +897,22 @@ impl Grind {
         }
     }
 
+    fn swing(&self, s: &Skier, rail: &Rail) -> GrindTuning {
+        // Pressing the bases into the rail slows both the wind-up and
+        // check. Predict the run-out with the same torque as the turn.
+        let mut t = self.tune;
+        let load = (self.load[0] + self.load[1]) / (s.mass() * G);
+        // A short takeoff winds up before the feet leave. Release the
+        // resistance in advance so the spin can carry through the lip.
+        let left = (rail.length() - self.s) / fmax(1., self.speed);
+        let planted = smoothstep(0.45, 0.85, left);
+        t.swing[1] *= 1. - s.tune.grind_drag * clamp(load, 0., 1.) * planted;
+        t
+    }
+
     /// Turns the skis, and straightens them before the end and on the way down beside it.
     fn turn_skis(&mut self, s: &Skier, rail: &Rail, dt: f64) {
-        let t = &self.tune;
+        let t = &self.swing(s, rail);
         let mut until = f64::INFINITY;
         if self.mode == Mode::On {
             let speed = fmax(self.speed, 1.0);

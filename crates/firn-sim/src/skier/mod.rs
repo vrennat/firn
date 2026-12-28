@@ -309,7 +309,7 @@ impl Skier {
             self.tricks.face(back);
         }
         let mut control = core::mem::take(&mut self.control);
-        let drive = control.drive(self, input, scene.terrain, dt);
+        let drive = control.drive(self, input, &grind, scene.terrain, dt);
         self.control = control;
         let drive = grind.drive(self, drive);
         self.drive = drive;

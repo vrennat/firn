@@ -554,6 +554,7 @@ impl Controller {
         &mut self,
         s: &Skier,
         input: &InputFrame,
+        grind: &crate::grind::Grind,
         terrain: &dyn Terrain,
         dt: f64,
     ) -> Drive {
@@ -576,7 +577,7 @@ impl Controller {
         let stick = ride.stick.unwrap_or_else(|| input.steer() * direction);
         // Pressure transfers through the hips more slowly than the ankles
         // roll. Do both at the solver clock so replays need only the inputs.
-        let footing = if ride.stick.is_none() && !s.grind.touching() && !s.tricks.pivoting() {
+        let footing = if ride.stick.is_none() && !grind.touching() && !s.tricks.pivoting() {
             ground * (1.0 - s.skate.share)
         } else {
             0.0
@@ -1529,14 +1530,42 @@ impl Controller {
         let mut yaws = [0.0; 2];
         let [inside, until] = t.glide_edge;
         let inside = inside * (1.0 - smoothstep(0.0, until, fabs(self.edge))) * (1.0 - drift);
+        // Passing through flat is different from settling into a glide.
+        // Keep the skis rolling together until pressure has crossed, then
+        // let the stable inside edges return if the skier stays straight.
+        let changing = smoothstep(0.0, 0.16, self.transfer)
+            * smoothstep(0.04, 0.3, fabs(self.turn))
+            * (1.0 - drift);
+        // Lining up with a box may steer against a lean as well. It
+        // needs the grip of the inside edges to lift the trailing foot.
+        let together = if grind.mode == crate::grind::Mode::Free {
+            t.parallel_transfer * changing * footing
+        } else {
+            0.
+        };
+        let inside = inside * (1.0 - together);
         let inside = inside + t.wedge[1] * rolled_in;
+        let lines = legs.map(|leg| atan2(leg.dot(right), leg.dot(n)));
+        // The hips sometimes cross before the ankles. Clamping each
+        // boot alone then tips just one ski onto its new edge. Roll the
+        // pair through the range both knees can reach, leaving the
+        // individual ankle, skate and wedge requests below intact.
+        let reach = t.knee_angulation;
+        let lo = fmax(lines[0], lines[1]) - reach;
+        let hi = fmin(lines[0], lines[1]) + reach;
+        let flat = 1. - smoothstep(until, 2. * until, fabs(self.edge));
+        let common = if lo <= hi {
+            lerp(self.edge, clamp(self.edge, lo, hi), together * flat)
+        } else {
+            self.edge
+        };
         for i in 0..2 {
             let foot = &s.feet[i];
             // The boot follows the leg to within the knee's sideways play.
-            let line = atan2(legs[i].dot(right), legs[i].dot(n));
+            let line = lines[i];
             let inside = inside + s.skate.steps[i].roll + self.ankle_roll * footing;
             let to = clamp(
-                self.edge + if i == 0 { inside } else { -inside },
+                common + if i == 0 { inside } else { -inside },
                 line - t.knee_angulation,
                 line + t.knee_angulation,
             );
