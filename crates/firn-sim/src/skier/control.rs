@@ -636,6 +636,9 @@ impl Controller {
         let flex = slowing;
         let extend = legs.extend;
         let popping = legs.pop;
+        // While setting a jump the skier needs two planted edges to
+        // push against, even when winding across the fall line.
+        let setting_jump = fmax(legs.crouch, popping);
         let stopping = fmax(flex, self.drift * extend);
         let downhill = fmax(0.025, sqrt(h.y * h.y + right.y * right.y));
         let across = smoothstep(0.25, 0.9, right.y * stick.signum() / downhill);
@@ -1539,7 +1542,7 @@ impl Controller {
         // Lining up with a box may steer against a lean as well. It
         // needs the grip of the inside edges to lift the trailing foot.
         let together = if grind.mode == crate::grind::Mode::Free {
-            t.parallel_transfer * changing * footing
+            t.parallel_transfer * changing * footing * (1.0 - setting_jump)
         } else {
             0.
         };
