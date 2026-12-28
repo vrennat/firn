@@ -44,6 +44,16 @@ const FREERIDE: u8 = 0;
 pub(crate) const RACE: u8 = 1;
 const TOURING: u8 = 2;
 
+/// Radius of the outer lip, shared by the drawn dish and the falling skier.
+pub(in crate::character) fn basket_radius(style: u8) -> f64 {
+    0.053
+        * match style {
+            RACE => 0.44,
+            TOURING => 1.32,
+            _ => 1.,
+        }
+}
+
 /// Straps for the wrists.
 const WEBBING: [f32; 3] = [0.050, 0.054, 0.062];
 
@@ -359,7 +369,7 @@ fn poles(w: &Wearer) -> Piece {
             continue;
         }
         // The basket: a hub and a dish with arms.
-        let deep = length - 0.085;
+        let deep = length - crate::poles::BASKET as f32;
         let dish = [
             (0.024, 0.0095),
             (0.004, 0.0115),
@@ -369,11 +379,7 @@ fn poles(w: &Wearer) -> Piece {
             (-0.005, 0.030),
             (-0.008, 0.0100),
         ];
-        let wide = match style {
-            RACE => 0.44,
-            TOURING => 1.32,
-            _ => 1.,
-        };
+        let wide = (basket_radius(style) / 0.053) as f32;
         let rows = dish.map(|(up, r)| (y(deep - up), if r > 0.012 { r * wide } else { r }));
         out.cord(&rows, if near { 14 } else { 9 }, |p, n, q| {
             let mut c = look(Slot::Basket, -0.2, -0.2)(p, n, q);

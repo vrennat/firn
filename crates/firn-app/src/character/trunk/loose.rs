@@ -8,7 +8,7 @@ use firn_sim::{
 };
 use glam::{DQuat, DVec3};
 
-use super::{Trunk, closest, snow::low_end};
+use super::{Trunk, closest};
 use crate::character::{skeleton::RigidTransform, springs::DampedSpring3};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,18 +101,63 @@ impl Trunk {
             shift.pos += slip.with_y(climb.clamp(-depth, depth));
             shift.vel -= out * shift.vel.dot(out).min(0.);
         }
-        // As the last of the turn unwinds the low end can dig in, even
-        // when the binding is above the snow. Let the ski ride up on it.
-        if self.snow.firm > 0.
-            && (shift.pos.length_squared() > 1e-6 || turn.pos.length_squared() > 1e-6)
-        {
+        // The tip can be on a different part of a roller from the boot.
+        // Check both steel edges, even when no trunk has moved the ski.
+        if self.snow.firm > 0. {
             let base = ski.p + shift.pos;
             let q = DQuat::from_scaled_axis(turn.pos) * ski.q;
-            let n = q.conjugate() * up;
-            let end = low_end(shape, n).dot(n);
-            let height = (base.y - hill.height(base.x, base.z)) * up.y;
-            let need = 0.05 * n.x.abs() - height - end - 0.010;
-            shift.pos.y += need.clamp(0., 0.095) * self.snow.firm;
+            let mut need = 0.0_f64;
+            for z in [
+                shape.tail(),
+                0.5 * (shape.tail() - shape.wide_tail),
+                -shape.wide_tail,
+                -0.5 * (shape.wide_tail + shape.rise_from_tail),
+                -shape.rise_from_tail,
+                -0.5 * shape.rise_from_tail,
+                0.,
+                0.5 * shape.rise_from_tip,
+                shape.rise_from_tip,
+                0.5 * (shape.wide_tip + shape.rise_from_tip),
+                shape.wide_tip,
+                0.5 * (shape.tip() + shape.wide_tip),
+                shape.tip(),
+            ] {
+                let middle = base + q * DVec3::new(0., shape.base(z), z);
+                let side = q * DVec3::X * shape.half_width(z);
+                for p in [middle - side, middle + side] {
+                    need = need.max(hill.height(p.x, p.z) - p.y - 0.003);
+                }
+            }
+            shift.pos.y += need.min(0.095) * self.snow.firm;
+        }
+    }
+}
+
+#[test]
+fn a_released_ski_rests_on_its_running_edge_without_a_tree() {
+    use firn_sim::{ski::SkiPreset, snow::SnowPreset, test_hill::Plane};
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for kind in [SkiPreset::AllMountain, SkiPreset::Powder, SkiPreset::Carver] {
+        let shape = SkiShape::preset(kind);
+        let ski = Pose::new(DVec3::Y * 0.007, DQuat::from_rotation_z(0.62));
+        let mut trunk = Trunk::default();
+        trunk.snow.up = DVec3::Y;
+        let mut gap = |firm: f64| {
+            trunk.snow.firm = firm;
+            trunk.dropped(0, ski, 0., &shape, &hill, 1. / 120.);
+            let start = ski.p.y + trunk.loose[0].shift.pos.y;
+            (0..101)
+                .map(|i| {
+                    let z = shape.tail() + shape.length * f64::from(i) / 100.;
+                    start + (ski.q * DVec3::new(-shape.half_width(z), shape.base(z), z)).y
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!(gap(0.) < -0.018);
+        let edge = gap(1.);
+        assert!((-0.009..0.001).contains(&edge), "{kind:?} gap {edge:.4}");
+        for _ in 0..40 {
+            assert!((gap(1.) - edge).abs() < 0.0001);
         }
     }
 }

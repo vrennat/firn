@@ -50,7 +50,10 @@ impl Trunk {
         dt: f64,
     ) -> (DQuat, DQuat) {
         let hinge = DQuat::from_rotation_x(-flex);
-        if self.tree.is_none() && !self.guiding {
+        // On the open slope the back of the glove can hit the snow
+        // before the hand in the simulation. Keep supporting the cuff.
+        if self.tree.is_none() && !self.guiding && self.snow.firm == 0. {
+            self.arms[side] = Arm::default();
             return (upper, hinge);
         }
         // The skier can slide out of reach mid-swing. Let the arm
@@ -106,7 +109,7 @@ impl Trunk {
         }
 
         // The hand target is above the snow before the ragdoll blends
-        // in. Check the fitted sleeve too, with room for the knuckles.
+        // in. Leave room below the wrist for the knuckles and grip.
         if self.snow.firm > 0. {
             let height = self.snow.height(shoulder);
             for (to, thick) in [(elbow, 0.082), (wrist, 0.11)] {
@@ -185,7 +188,7 @@ impl Trunk {
             pole.clear(parts, out, ground, dt);
         }
         if self.tree.is_none() && !self.guiding {
-            return pole.dir;
+            return pole.on_snow(pole.dir, &self.snow, ground);
         }
         let arm = &mut self.arms[side];
         let last = arm.grip.replace(pole.grip);
@@ -201,7 +204,7 @@ impl Trunk {
             )
         });
         let Some(previous) = pole.previous else {
-            return target;
+            return pole.on_snow(target, &self.snow, ground);
         };
         let next = if self.guiding {
             let next = pole.follow(previous, arm.swing, target, parts, out, &self.snow, dt);
@@ -226,7 +229,7 @@ impl Trunk {
             // that touches first. The spike can still bite into powder.
             let up = self.snow.up;
             let cosine = next.dot(up).clamp(-1., 1.);
-            let rim = crate::poles::BASKET * cosine + 0.052 * (1. - cosine * cosine).sqrt();
+            let rim = crate::poles::BASKET * cosine + pole.radius * (1. - cosine * cosine).sqrt();
             let lift = rim.max(0.) / up.y.max(0.5);
             let gap = (lift - 0.012) * self.snow.firm - 0.045 * (1. - self.snow.firm);
             let floor = |x, z| ground(x, z) + gap;
@@ -242,7 +245,7 @@ impl Trunk {
                 bottom.beside(tree, self.neighbour, DVec3::ZERO, 0.071, &floor, 10. * dt)
             })
         } else {
-            target
+            pole.on_snow(target, &self.snow, ground)
         };
         arm.swing = (next - previous) / dt;
         next
@@ -256,10 +259,36 @@ pub struct Pole {
     pub grip: DVec3,
     pub dir: DVec3,
     pub length: f64,
+    pub radius: f64,
     pub previous: Option<DVec3>,
 }
 
 impl Pole {
+    /// On the open slope the strap has already stopped the spike. When
+    /// the shaft lies flat the rim can still be a full radius underground.
+    /// Pivot at the hand so the basket rests on the snow at its own position.
+    fn on_snow(&self, dir: DVec3, snow: &Snow, ground: &dyn Fn(f64, f64) -> f64) -> DVec3 {
+        // Snow firmness is reset outside a fall. Leave deliberate plants
+        // and a basket that sinks into soft powder to the existing swing.
+        if snow.firm == 0. {
+            return dir;
+        }
+        let reach = self.length - crate::poles::BASKET + 0.0035;
+        let center = self.grip + dir * reach;
+        // A roller can have different slopes under the hips and basket.
+        if center.y - ground(center.x, center.z) > self.radius * 2. + crate::poles::BASKET {
+            return dir;
+        }
+        let up = crate::fall::normal(ground, center);
+        let cosine = dir.dot(up).clamp(-1., 1.);
+        let rim = self.radius * (1. - cosine * cosine).sqrt();
+        let gap = (rim - 0.004) * snow.firm - 0.045 * (1. - snow.firm);
+        let floor = |x, z| ground(x, z) + gap / up.y.max(0.4);
+        let supported = plant::clear_snow(self.grip, dir, up, reach, &floor);
+        let tip = |x, z| ground(x, z) - 0.006 - 0.039 * (1. - snow.firm);
+        plant::clear_snow(self.grip, supported, up, self.length, &tip)
+    }
+
     /// Turning uphill should not bury the basket any deeper.
     fn turn(&self, target: DVec3, ground: &dyn Fn(f64, f64) -> f64, limit: f64) -> DVec3 {
         let tip = self.grip + self.length * self.dir;
@@ -368,4 +397,61 @@ impl Pole {
             limit,
         )
     }
+}
+
+#[test]
+fn basket_rim_tracks_the_snow_during_an_open_slope_fall() {
+    let mut trunk = Trunk::default();
+    for grade in [0., 0.64, -0.35] {
+        let up = DVec3::new(0., 1., grade).normalize();
+        let ground = |_: f64, z: f64| -grade * z;
+        trunk.snow.up = up;
+        for radius in [0, 1, 2].map(crate::character::people::basket_radius) {
+            let length = 1.2;
+            let grip = up * 0.12;
+            let dir = (DVec3::X * (1.0_f64 - 0.01).sqrt()) - up * 0.1;
+            let pole = Pole {
+                grip,
+                length,
+                dir,
+                radius,
+                previous: Some(dir),
+            };
+            let mut clearance = |firm| {
+                trunk.snow.firm = firm;
+                let axis = trunk.pole(0, pole, &[], DVec3::X, &ground, 1. / 60.);
+                assert!((axis.length() - 1.).abs() < 1e-8);
+                let normal = axis.dot(up);
+                let middle = grip + axis * (length - crate::poles::BASKET + 0.0035);
+                middle.dot(up) - radius * (1. - normal * normal).sqrt()
+            };
+            let hard = clearance(1.);
+            let powder = clearance(0.);
+            assert!(
+                (-0.009..0.006).contains(&hard),
+                "grade {grade} rim {radius} gap {hard}"
+            );
+            assert!(powder < hard - 0.006);
+        }
+    }
+}
+
+#[test]
+fn a_glove_can_support_the_handle_away_from_trees() {
+    let mut trunk = Trunk::default();
+    let skeleton = Skeleton::default();
+    trunk.snow.up = DVec3::Y;
+    let shoulder = RigidTransform::new(DVec3::Y * 0.21, DQuat::from_rotation_z(1.2));
+    let mut wrist_height = |firm| {
+        trunk.snow.firm = firm;
+        let (upper, hinge) = trunk.sleeve(0, shoulder, shoulder.q, 0.12, &skeleton, 1. / 60.);
+        let reach =
+            DVec3::NEG_Y * skeleton.upper_arm_len + hinge * DVec3::NEG_Y * skeleton.forearm_len;
+        (shoulder.p + upper * reach).y
+    };
+    assert!(wrist_height(0.) < 0.025);
+    for _ in 0..6 {
+        wrist_height(1.);
+    }
+    assert!(wrist_height(1.) > 0.095);
 }

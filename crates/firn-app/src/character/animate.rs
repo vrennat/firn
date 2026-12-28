@@ -1860,6 +1860,7 @@ impl Animator {
             };
             // The next plant starts at the visible basket, even after a fall.
             let pole = Pole {
+                radius: super::people::basket_radius(self.look.part(Part::Poles).style),
                 grip: grip_p,
                 dir: pole_dir,
                 previous: self.pole_axes[side_idx],
