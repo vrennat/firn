@@ -190,7 +190,9 @@ impl View {
             eye: frame.camera_position,
             direction: dir,
             roll: roll.clamp(-0.6, 0.6),
-            fov: f64::from(frame.fov_y_rad).to_degrees().clamp(22.0, 110.0),
+            fov: f64::from(frame.fov_y_rad)
+                .to_degrees()
+                .clamp(crate::replay::director::TELEPHOTO_DEG, 110.0),
             ..Self::default()
         }
     }
