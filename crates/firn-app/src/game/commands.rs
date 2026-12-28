@@ -65,10 +65,20 @@ impl GameSession {
             UiCommand::None => {}
             UiCommand::NewExpedition => self.new_expedition(),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
+            UiCommand::GoHome => {
+                self.settings.choose_place(firn_world::HOME);
+                self.settings_dirty = true;
+                self.title_focus = 0;
+                self.play_ui(UiSound::Select);
+                self.enter_place(PostLoadTarget::Title);
+            }
             UiCommand::GoPlaces => {
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
-                self.places_focus = places().iter().position(chosen).unwrap_or(0);
+                self.places_focus = places()
+                    .iter()
+                    .position(|p| chosen(p) && p.id != firn_world::HOME)
+                    .unwrap_or(0);
                 if !self.places_tab.matches(&places()[self.places_focus]) {
                     self.places_tab = PlacesTab::All;
                 }

@@ -198,6 +198,13 @@ fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
     if view.px < 1.3 * s {
         return;
     }
+    let lip = |ends| {
+        p.line_segment(ends, Stroke::new(3.7 * s, PAPER));
+        p.line_segment(ends, Stroke::new(1.9 * s, ROUTE));
+    };
+    for jump in &game.mapped_place().lips {
+        lip(jump.map(|pt| view.at(pt)));
+    }
     let spot = |v: DVec3| view.at(DVec2::new(v.x, v.z));
     for rail in game.ride.hill.rails() {
         let pts: Vec<_> = (0..=8)
@@ -213,9 +220,7 @@ fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
         for f in track.features() {
             if matches!(f.sort, Sort::Jump(_) | Sort::Hit { .. } | Sort::Wall { .. }) {
                 let middle = track.middle(f.at) + f.side;
-                let lip = [-f.half, f.half].map(|x| view.at(DVec2::new(middle + x, f.at)));
-                p.line_segment(lip, Stroke::new(3.7 * s, PAPER));
-                p.line_segment(lip, Stroke::new(1.9 * s, ROUTE));
+                lip([-f.half, f.half].map(|x| view.at(DVec2::new(middle + x, f.at))));
             }
         }
     }
@@ -251,7 +256,7 @@ fn numbers(
     game: &GameSession,
     view: &Projection,
     s: f32,
-    mut occupied: Vec<Pos2>,
+    occupied: &mut Vec<Pos2>,
 ) -> Option<usize> {
     let mut hit = None;
     let click = p.ctx().input(|i| {
@@ -295,6 +300,48 @@ fn numbers(
     hit
 }
 
+/// A meeting place can have sending and receiving platforms on either
+/// side of the piste. Label the shared apron once, clear of run numbers.
+fn stations(p: &Painter, game: &GameSession, view: &Projection, s: f32, avoid: &[Pos2]) {
+    let Some(world) = game.ride.hill.world() else {
+        return;
+    };
+    let room = p.clip_rect().shrink(4. * s);
+    for station in &world.mountain().stations {
+        let at = view.at(station.at.into());
+        if !room.contains(at) {
+            continue;
+        }
+        let active = station.departures.contains(&game.map.selected);
+        let fill = if active { LIFT } else { INK };
+        let name = p.layout_no_wrap(station.name.clone(), FontId::proportional(14. * s), PAPER);
+        let size = name.size() + vec2(15., 5.) * s;
+        let mut candidates = [0., -28., 28., -52., 52.].into_iter().flat_map(|dy| {
+            [1., -1.].map(move |sign| {
+                let centre = at + vec2(sign * (58. * s + size.x * 0.5), dy * s);
+                Rect::from_center_size(centre, size)
+            })
+        });
+        let Some(rect) = candidates.find(|r| {
+            room.contains_rect(*r) && avoid.iter().all(|q| !r.expand(15. * s).contains(*q))
+        }) else {
+            continue;
+        };
+        let edge = if rect.center().x < at.x {
+            rect.right_center()
+        } else {
+            rect.left_center()
+        };
+        let end = at + (edge - at).normalized() * 15. * s;
+        let leader = [end, edge];
+        p.line_segment(leader, Stroke::new(2.7 * s, PAPER));
+        p.line_segment(leader, Stroke::new(1.3 * s, fill));
+        p.rect_filled(rect.expand(1.2 * s), 5., PAPER);
+        p.rect_filled(rect, 4., fill);
+        p.galley(rect.center() - name.size() * 0.5, name, PAPER);
+    }
+}
+
 pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) -> Option<usize> {
     lines(p, game, view, s);
     lifts(p, view, game, s);
@@ -321,7 +368,8 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         p.circle(at, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
         avoid.push(at);
     }
-    let hit = numbers(p, game, view, s, avoid);
+    let hit = numbers(p, game, view, s, &mut avoid);
+    stations(p, game, view, s, &avoid);
     if let Some(ascent) = map.ascent {
         let start = view.at(ascent.lift.bottom);
         let (point, _) = ascent.position(game);

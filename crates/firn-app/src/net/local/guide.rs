@@ -23,7 +23,11 @@ impl Piste {
             Some(w) => {
                 let m = w.mountain();
                 let start = m.drops.get(drop)?;
-                if !start.is_groomed() {
+                if !start.is_groomed()
+                    || start.freestyle
+                    || m.kind == firn_world::Kind::Park
+                    || m.courses.iter().any(|c| c.plan.drop == drop)
+                {
                     return None;
                 }
                 std::iter::once(start.at)

@@ -244,7 +244,7 @@ impl GameSession {
         let mut items = vec![
             MenuItem::new("Drop in", UiCommand::DropIn, Tone::Normal),
             MenuItem::new("Choose a run", UiCommand::GoOverview, Tone::Normal),
-            MenuItem::new("Mountains & parks", UiCommand::GoPlaces, Tone::Normal),
+            MenuItem::new("Legacy archive", UiCommand::GoPlaces, Tone::Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Tone::Normal),
             MenuItem::new("Controls", UiCommand::OpenControls, Tone::Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Tone::Normal),
@@ -253,6 +253,12 @@ impl GameSession {
             items.insert(
                 3,
                 MenuItem::new("Expedition", UiCommand::NewExpedition, Tone::Normal),
+            );
+        }
+        if self.settings.place != firn_world::HOME {
+            items.insert(
+                2,
+                MenuItem::new("Return to Alderhorn", UiCommand::GoHome, Tone::Normal),
             );
         }
         if CAN_QUIT {

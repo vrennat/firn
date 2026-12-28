@@ -21,7 +21,7 @@ mod ride;
 mod shell;
 mod ui;
 
-/// Where the command line says to start instead of the place chosen last.
+/// Where to start instead of the shared mountain.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Choice {
     place: Option<String>,
@@ -75,14 +75,18 @@ impl Choice {
     }
 
     fn apply(&self, settings: &mut settings::UserSettings) {
-        if let Some(id) = &self.place {
+        // A new day starts on the same mountain, even after visiting the
+        // archive. Keep the last drop and pins there for the next visit.
+        let id = self.place.as_deref().unwrap_or(firn_world::HOME);
+        if id != settings.place {
             settings.choose_place(id);
         }
         if let Some(drop) = self.drop {
-            if settings.mountain().is_none() && self.place.is_none() {
-                settings.choose_place(&firn_world::mountains()[0].id);
-            }
             settings.drop_index = drop;
+        } else if self.way.is_some() && id == firn_world::HOME {
+            // Host and guest should see each other even with different
+            // saved runs. An explicit --drop still wins.
+            settings.drop_index = 0;
         }
     }
 }
@@ -614,11 +618,11 @@ mod tests {
             way("--mountain firn --join 192.168.1.20"),
             Some(net::Way::Join("192.168.1.20".into()))
         );
-        assert_eq!(started("--drop 6"), at("firn", 5, ""));
+        assert_eq!(started("--drop 6"), at(firn_world::HOME, 5, ""));
         assert_eq!(started("--test-hill"), at(settings::TEST_HILL, 0, ""));
         assert_eq!(
             started("--review run.csv"),
-            at("firn", 3, "--review run.csv")
+            at(firn_world::HOME, 0, "--review run.csv")
         );
         assert!(started("--mountain atlantis").unwrap_err().contains("firn"));
         assert!(started("--mountain firn --drop 99").is_err());

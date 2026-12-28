@@ -334,8 +334,21 @@ impl Legend<'_> {
         if g.mapped_place().landmarks.iter().any(|l| l.shelter) {
             ink::cabin(p, at(11., y), 1.2 * s);
             label(y, "Shelter");
+            y += 30.;
         }
         let base = r.left_bottom() - vec2(0., 101.) * s;
+        if let Some(world) = g.ride.hill.world()
+            && let Some(station) = world
+                .mountain()
+                .stations
+                .iter()
+                .find(|st| st.departures.contains(&map.selected))
+            && at(0., y + 36.).y < base.y - 24. * s
+        {
+            self.rule(r, at(0., y - 6.).y);
+            self.text(at(0., y + 16.), "Board at", 15., t.text_muted());
+            self.text(at(0., y + 39.), &station.name, 19., t.accent());
+        }
         self.rule(r, base.y - 12. * s);
         self.text(base + vec2(0., 10.) * s, "Your track", 17., t.accent());
         self.text(base + vec2(0., 37.) * s, g.overlay.label(u), 16., skin);

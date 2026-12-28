@@ -755,6 +755,15 @@ mod tests {
     }
 
     #[test]
+    fn gondola_round_trip_over_loopback() {
+        crate::net::tests::ride_together(|| {
+            let (server, at) = host();
+            let guest = join(&at);
+            Some([Box::new(server), Box::new(guest)])
+        });
+    }
+
+    #[test]
     fn messages_go_both_ways_and_a_game_that_ends_is_noticed_and_may_come_back() {
         let (mut host, at) = host();
         for round in [100, 200] {

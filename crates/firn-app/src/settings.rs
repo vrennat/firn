@@ -6,7 +6,7 @@ use firn_sim::{
     ski::SkiPreset,
     weather::{CustomWeather, PRESETS},
 };
-use firn_world::{Mountain, mountains};
+use firn_world::{HOME, Mountain};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -637,8 +637,8 @@ impl Default for UserSettings {
             vsync: None,
             frame_rate: FrameRate::Display,
             resolution: Resolution::Automatic,
-            place: mountains()[0].id.clone(),
-            drop_index: 3,
+            place: HOME.into(),
+            drop_index: 0,
             drops: BTreeMap::new(),
             ski: SkiPreset::AllMountain,
             progress: Default::default(),
@@ -682,17 +682,16 @@ impl UserSettings {
 
     /// Makes sure there is such a place and such a drop.
     fn settle_place(&mut self) {
-        let first = &mountains()[0].id;
         if self.place.is_empty() {
-            self.place.clone_from(first);
+            self.place = HOME.into();
         }
         if !self.progress.place(&self.place) {
-            self.place.clone_from(first);
+            self.place = HOME.into();
             self.drop_index = 0;
         }
         if self.place != TEST_HILL && self.mountain().is_none() {
             log::warn!("there is no place {:?}", self.place);
-            self.place.clone_from(first);
+            self.place = HOME.into();
             self.drop_index = 0;
         }
         let drops = self.mountain().map_or(1, |m| m.drops.len());
@@ -1259,7 +1258,7 @@ mod tests {
         assert!((clean.fov - 57.0).abs() < 1e-6);
         assert_eq!(clean.rumble, 1.0);
         assert_eq!(clean.volumes.master, 0.0);
-        let last = mountains()[0].drops.len() - 1;
+        let last = firn_world::mountain(HOME).unwrap().drops.len() - 1;
         assert_eq!(clean.drop_index, last);
         assert_eq!(clean.weather_index, PRESETS);
     }
@@ -1267,6 +1266,7 @@ mod tests {
     #[test]
     fn every_place_remembers_its_drop() {
         let mut s = UserSettings {
+            place: "firn".into(),
             drop_index: 5,
             ..UserSettings::default()
         };
@@ -1277,7 +1277,7 @@ mod tests {
         assert_eq!((s.place.as_str(), s.drop_index), ("firn", 5));
         // A place that is gone, or not here yet.
         let s = UserSettings::from_ron_recover("(place: \"atlantis\", drop_index: 4)");
-        assert_eq!((s.place.as_str(), s.drop_index), ("firn", 0));
+        assert_eq!((s.place.as_str(), s.drop_index), (HOME, 0));
     }
 
     #[test]
@@ -1289,7 +1289,7 @@ mod tests {
              pins: {{\"bigtop\": {pin}, \"firn\": {pin}}})"
         );
         let s = UserSettings::from_ron_recover(&saved);
-        assert_eq!((s.place.as_str(), s.drop_index), ("firn", 0));
+        assert_eq!((s.place.as_str(), s.drop_index), (HOME, 0));
         assert!(s.mountain().is_some());
         assert_eq!(s.pins["firn"].x, 1500.0);
     }

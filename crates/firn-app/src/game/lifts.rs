@@ -49,7 +49,6 @@ impl GameSession {
     pub(crate) fn nearby_lift(&self) -> Option<Lift> {
         if !matches!(self.screen, Screen::Skiing | Screen::MountainMap)
             || self.expedition.is_some()
-            || self.company.is_some()
             || self.camera.mode == CamMode::Scout
             || self.scout_from_overview
             || self.ride.is_playing_back()
@@ -64,7 +63,7 @@ impl GameSession {
             return None;
         }
         let world = self.ride.hill.world()?;
-        if !world.mountain().courses.is_empty() {
+        if world.mountain().courses.iter().any(|c| !c.plan.through) {
             return None;
         }
         let p = self.last_snapshot.com;

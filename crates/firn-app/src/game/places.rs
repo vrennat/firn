@@ -54,6 +54,8 @@ pub struct Place {
     pub lines: Vec<(String, Vec<DVec2>)>,
     /// Style of each line in `lines`.
     pub line_kinds: Vec<LineKind>,
+    /// Across each built jump at its lip. Projected only when zoomed in.
+    pub lips: Vec<[DVec2; 2]>,
     /// Lifts standing on this mountain.
     pub lifts: Vec<MapLift>,
     /// Refuges, churches, huts and summit beacons.
@@ -122,7 +124,7 @@ impl Place {
             .map(|i| {
                 if m.courses.iter().any(|c| c.plan.drop == i) {
                     LineKind::Race
-                } else if m.kind == Kind::Park {
+                } else if m.kind == Kind::Park || m.drops[i].freestyle {
                     LineKind::Park
                 } else if m.drops[i].is_groomed() {
                     LineKind::Groomed
@@ -173,6 +175,15 @@ impl Place {
             size: DVec2::splat(m.size as f64),
             heights: m.heights,
             relief: m.miniature().map(|g| Relief::new(g, front(&lines))),
+            lips: m
+                .jumps()
+                .iter()
+                .map(|j| {
+                    let (at, (dx, dz)) = m.lip(j);
+                    let half = DVec2::new(dz, -dx) * j.width;
+                    [DVec2::from(at) - half, DVec2::from(at) + half]
+                })
+                .collect(),
             lines,
             line_kinds,
             lifts,
@@ -230,6 +241,7 @@ impl Place {
             size,
             heights: (hill.height(20., LENGTH), hill.height(20., b.min_z)),
             relief: Some(Relief::new(ground, front(&lines))),
+            lips: Vec::new(),
             lines,
             line_kinds,
             lifts: Vec::new(),

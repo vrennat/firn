@@ -310,7 +310,7 @@ fn runs(
     // top or bottom. Round the pitch once so fractional scale cannot add up.
     let count = session.drop_infos.len() as f32;
     let gap = ui.spacing().item_spacing.y;
-    let slots = ((body_h + gap) / (28. * scale + gap))
+    let slots = ((body_h + gap) / (26. * scale + gap))
         .floor()
         .clamp(1., count);
     let pitch = ((body_h + gap) / slots).floor().min(51. * scale + gap);
@@ -457,19 +457,31 @@ mod tests {
 
     #[test]
     fn choosing_a_run_exposes_its_terrain_and_the_selected_drop() {
-        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        for place in [firn_world::HOME, "firn"] {
+            check_selection(place);
+        }
+    }
+
+    fn check_selection(place: &str) {
+        let mut settings = crate::settings::UserSettings::default();
+        settings.choose_place(place);
+        let mut game = GameSession::new_sync(settings, false).unwrap();
+        let first = game.drop_infos[1].name.clone();
+        let second = game.drop_infos[4].name.clone();
         game.screen = Screen::Overview;
         let ctx = egui::Context::default();
         let size = vec2(1280., 720.);
-        click_label(&ctx, &mut game, size, "Needle Gate");
+        click_label(&ctx, &mut game, size, &first);
         assert_eq!(game.settings.drop_index, 1);
         assert_eq!(game.screen, Screen::Overview);
         // Two quick clicks in different rows should only move the selection.
-        click_label(&ctx, &mut game, size, "Chalk Flute");
+        click_label(&ctx, &mut game, size, &second);
         assert_eq!(game.screen, Screen::Overview);
         assert_eq!(game.settings.drop_index, 4);
         for i in 0..game.drop_infos.len() {
             game.apply_command(UiCommand::SelectDrop(i));
+            // The scroll area applies a focus change on the next pass.
+            painted(&ctx, &mut game, size, vec![]);
             let (texts, _) = painted(&ctx, &mut game, size, vec![]);
             let info = &game.drop_infos[i];
             let text = |label: &str| {
@@ -483,14 +495,9 @@ mod tests {
             assert!(text(&info.tagline).bottom() < text("Drop in").top());
         }
         let fresh = egui::Context::default();
-        click_label(&fresh, &mut game, size, "Needle Gate");
+        click_label(&fresh, &mut game, size, &first);
         let (texts, _) = painted(&fresh, &mut game, size, vec![]);
-        let at = texts
-            .iter()
-            .find(|(t, _)| t == "Needle Gate")
-            .unwrap()
-            .1
-            .center();
+        let at = texts.iter().find(|(t, _)| t == &first).unwrap().1.center();
         assert_eq!(click_at(&fresh, &mut game, size, at), UiCommand::DropIn);
         assert_eq!(game.settings.drop_index, 1);
     }

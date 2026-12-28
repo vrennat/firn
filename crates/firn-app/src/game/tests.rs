@@ -10,7 +10,9 @@ fn on_the_test_hill() -> GameSession {
 
 #[test]
 fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
-    let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let mut settings = UserSettings::default();
+    settings.choose_place("firn");
+    let mut game = GameSession::new_sync(settings, false).unwrap();
     let dummy = loader::tests::dummy("Dummy", "not in the game");
     game.install_world(World::build(&dummy).unwrap());
     assert_eq!(game.ride.place(), "dummy");
@@ -405,6 +407,68 @@ fn arrive(g: &mut GameSession, run: usize) {
     }));
     g.finish_restart();
     press(g, |_| {});
+}
+
+#[test]
+fn every_home_line_has_a_lift_connection_on_the_same_snow() {
+    let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    g.drop_in_sync().unwrap();
+    let here = g.grounds();
+    assert_eq!(here.place, firn_world::HOME);
+    assert_eq!(g.settings.drop_index, 0);
+    assert_eq!(g.drop_infos.len(), 12);
+    g.settings.reduced_motion = true;
+    // Arrive from the bowl or the village. Pick each of the routes
+    // advertised at that station, including both race starts.
+    let ground = g.ride.ground();
+    let m = g.ride.hill.world().unwrap().mountain().clone();
+    assert_eq!(m.stations.len(), 2);
+    let mut reached = vec![];
+    for (from, station) in [1, 0].into_iter().zip(&m.stations) {
+        let end = DVec2::from(m.route(from).last().unwrap());
+        assert!(end.distance(station.at.into()) < 25.);
+        for &drop in &station.departures {
+            arrive(&mut g, from);
+            press(&mut g, |a| a.mountain_map = true);
+            g.apply_command(UiCommand::MapRun(drop));
+            assert_eq!(
+                g.nearby_lift().map(|l| l.drop),
+                Some(drop),
+                "{from} -> {drop}"
+            );
+            press(&mut g, |a| a.lift = true);
+            assert_eq!(g.screen, Screen::Skiing);
+            assert_eq!(g.settings.drop_index, drop);
+            assert_eq!(g.grounds(), here);
+            assert_eq!(g.ride.ground(), ground);
+            let spawn = drop_spawn(g.ride.hill.world().unwrap(), drop).unwrap();
+            assert_eq!(g.ride.spawn(), spawn);
+            reached.push(drop);
+        }
+    }
+    reached.sort_unstable();
+    assert_eq!(reached, (0..m.drops.len()).collect::<Vec<_>>());
+    // Someone who has just taken the village lift can change to every
+    // upper platform without trying to climb back up to the interchange.
+    arrive(&mut g, 0);
+    press(&mut g, |a| a.mountain_map = true);
+    g.apply_command(UiCommand::MapRun(0));
+    press(&mut g, |a| a.lift = true);
+    press(&mut g, |a| a.mountain_map = true);
+    for &drop in &m.stations[0].departures {
+        g.apply_command(UiCommand::MapRun(drop));
+        assert_eq!(g.nearby_lift().map(|l| l.drop), Some(drop));
+    }
+    press(&mut g, |a| a.back = true);
+    for run in 0..g.drop_infos.len() {
+        arrive(&mut g, run);
+        assert!(g.nearby_lift().is_some(), "stranded on {run}");
+    }
+    g.company = Some(crate::net::Company {
+        line: "Together".into(),
+        at: None,
+    });
+    assert!(g.nearby_lift().is_some(), "stranded with a friend");
 }
 
 #[test]

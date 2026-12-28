@@ -61,7 +61,7 @@ pub(super) fn draw_places(
     bg.text(
         title + vec2(4., 18.) * scale,
         Align2::LEFT_CENTER,
-        "Mountains & parks",
+        "Legacy archive",
         FontId::proportional(25. * scale),
         theme.text_primary(),
     );

@@ -136,6 +136,9 @@ impl PlacesTab {
     }
 
     pub fn matches(self, place: &places::Place) -> bool {
+        if place.id == firn_world::HOME {
+            return false;
+        }
         match self {
             Self::All => true,
             Self::Mountains => place.kind == "MOUNTAIN",
@@ -245,6 +248,7 @@ pub enum UiCommand {
     None,
     NewExpedition,
     ExpeditionChoice(expedition::Choice),
+    GoHome,
     GoPlaces,
     SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
@@ -928,7 +932,11 @@ fn active_weather_preset(presets: &[WeatherPreset], settings: &UserSettings) -> 
 /// On a race hill the air is still and the sky stays as it is: a head wind took 10 km/h
 /// off a slalom run, and times would only mean something in the same weather.
 fn still_air(settings: &UserSettings) -> bool {
-    (settings.mountain()).is_some_and(|m| !m.courses.is_empty())
+    settings.mountain().is_some_and(|m| {
+        m.courses
+            .iter()
+            .any(|c| !c.plan.through || c.plan.drop == settings.drop_index)
+    })
 }
 
 fn build_setup(settings: &UserSettings, preset: &WeatherPreset) -> Setup {

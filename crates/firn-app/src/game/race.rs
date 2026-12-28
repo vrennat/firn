@@ -85,6 +85,7 @@ impl RaceDay {
         let mut better = false;
         for (course, race) in place.courses.iter().zip(&mut self.races) {
             let old = bests.get(&course.id).filter(|b| b.key == course.key);
+            let previous = race.state;
             let mut told: [Option<Event>; 4] = [None; 4];
             race.look(course, snap, &mut |event| {
                 if let Some(free) = told.iter_mut().find(|t| t.is_none()) {
@@ -114,7 +115,9 @@ impl RaceDay {
                 };
                 self.note = Some((note, snap.time));
             }
-            if matches!(race.state, State::Ready | State::Racing) && race.clock == 0.0 {
+            if (matches!(race.state, State::Ready | State::Racing) && race.clock == 0.0)
+                || (previous != State::Off && race.state == State::Off && course.plan.through)
+            {
                 (self.note, self.result) = (None, None);
             }
             if better {

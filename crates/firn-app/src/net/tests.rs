@@ -134,6 +134,73 @@ fn even() -> Delay {
     Rc::new(|_| 0.004)
 }
 
+#[test]
+fn friends_can_ride_from_bell_house_and_meet_again_at_the_bowl() {
+    ride_together(|| None);
+}
+
+pub(super) fn ride_together(connect: impl FnOnce() -> Option<[Box<dyn Link>; 2]>) {
+    use crate::game::UiCommand;
+    let mut pair = Pair::new(Plan::Glide, false, uneven());
+    for side in &mut pair.sides {
+        let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
+        assert_eq!(g.settings.place, firn_world::HOME);
+        g.drop_in_sync().unwrap();
+        side.game = g;
+    }
+    let connections = connect();
+    let real = connections.is_some();
+    if let Some(links) = connections {
+        for (side, link) in pair.sides.iter_mut().zip(links) {
+            side.net = Net::new(link, "waiting".into());
+        }
+    }
+    let frames = |pair: &mut Pair, n| {
+        for _ in 0..n {
+            let start = std::time::Instant::now();
+            pair.frame();
+            if real {
+                let step = std::time::Duration::from_millis(FRAME as u64);
+                std::thread::sleep(step.saturating_sub(start.elapsed()));
+            }
+        }
+    };
+    let together = |pair: &Pair| {
+        for (i, side) in pair.sides.iter().enumerate() {
+            let seen = side
+                .game
+                .company
+                .as_ref()
+                .unwrap()
+                .at
+                .expect("other skier on the map");
+            let there = pair.sides[1 - i].game.last_snapshot.com;
+            assert!(
+                seen.distance(there) < 6.,
+                "side {i} sees {seen} instead of {there}"
+            );
+        }
+    };
+    frames(&mut pair, 56);
+    together(&pair);
+    let place = pair.sides[0].game.grounds();
+    for side in &mut pair.sides {
+        let g = &mut side.game;
+        g.apply_command(UiCommand::EnterMountainMap);
+        g.apply_command(UiCommand::MapRun(1));
+        assert_eq!(g.nearby_lift().map(|l| l.drop), Some(1));
+        g.apply_command(UiCommand::Gondola);
+    }
+    frames(&mut pair, 170);
+    for side in &pair.sides {
+        assert_eq!(side.game.settings.drop_index, 1);
+        assert_eq!(side.game.grounds(), place);
+        assert_eq!(side.game.screen, Screen::Skiing);
+        assert!(side.game.last_snapshot.com.y > 2600.);
+    }
+    together(&pair);
+}
+
 /// Every message takes from 5 to 65 ms.
 fn uneven() -> Delay {
     let rng = RefCell::new(Pcg32::new(9, 4));

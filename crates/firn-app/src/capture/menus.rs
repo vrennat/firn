@@ -226,8 +226,9 @@ pub(crate) fn run(
     game.settings.progress = progress;
     game.status_banner = Option::None;
     game.apply_command(SelectPlacesTab(PlacesTab::All));
-    game.apply_command(SelectPlace(0));
+    game.apply_command(SelectPlace(index("firn")));
     game.apply_command(ChoosePlace);
+    wait_for_place(game)?;
     settle(game);
     game.apply_command(SelectDrop(1));
     settle(game);
