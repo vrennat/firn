@@ -410,6 +410,47 @@ fn arrive(g: &mut GameSession, run: usize) {
 }
 
 #[test]
+fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell() {
+    let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    g.drop_in_sync().unwrap();
+    let ground = g.ride.ground();
+    let stops = g.ride.hill.world().unwrap().mountain().stations[0]
+        .departures
+        .clone();
+    for reduced in [false, true] {
+        g.settings.reduced_motion = reduced;
+        for &line in &stops {
+            arrive(&mut g, 0);
+            press(&mut g, |a| a.mountain_map = true);
+            g.apply_command(UiCommand::MapRun(line));
+            press(&mut g, |a| a.lift = true);
+            if !reduced {
+                assert_eq!(g.map.ascent.unwrap().lift.drop, 0);
+                press(&mut g, |a| a.back = true);
+                assert!(g.map.ascent.is_none());
+                assert_eq!(g.map.selected, line);
+                assert!(g.last_snapshot.com.z > 3000.);
+                press(&mut g, |a| a.lift = true);
+                g.finish_lift();
+            }
+            assert!(g.last_snapshot.com.z < 1600. && g.last_snapshot.com.z > 1500.);
+            assert_eq!(g.screen, Screen::MountainMap);
+            assert_eq!(g.settings.drop_index, 0);
+            assert_eq!(g.map.selected, line);
+            assert_eq!(g.nearby_lift().unwrap().drop, line);
+            press(&mut g, |a| a.lift = true);
+            if !reduced {
+                g.finish_lift();
+            }
+            assert_eq!(g.screen, Screen::Skiing);
+            assert_eq!(g.settings.drop_index, line);
+            assert_eq!(g.ride.ground(), ground);
+            assert!(g.last_snapshot.com.z < 800.);
+        }
+    }
+}
+
+#[test]
 fn every_home_line_has_a_lift_connection_on_the_same_snow() {
     let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
     g.drop_in_sync().unwrap();

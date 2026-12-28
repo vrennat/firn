@@ -225,7 +225,10 @@ pub(super) fn draw(
     }
     let label;
     if let Some(lift) = game.nearby_lift() {
-        label = format!("Lift to {}", game.mapped_place().lines[lift.drop].0);
+        let stop = lift
+            .change_at(game)
+            .unwrap_or(&game.mapped_place().lines[lift.drop].0);
+        label = format!("Lift to {stop}");
         actions.push((PromptGlyph::Gondola, &label, UiCommand::Gondola));
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));

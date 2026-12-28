@@ -238,7 +238,8 @@ impl Legend<'_> {
             self.text(at(0., 109.), "Riding up", 17., t.accent());
             self.text(
                 at(0., 146.),
-                &g.mapped_place().lines[lift.drop].0,
+                lift.change_at(g)
+                    .unwrap_or(&g.mapped_place().lines[lift.drop].0),
                 21.,
                 skin,
             );
@@ -346,7 +347,9 @@ impl Legend<'_> {
             && at(0., y + 36.).y < base.y - 24. * s
         {
             self.rule(r, at(0., y - 6.).y);
-            self.text(at(0., y + 16.), "Board at", 15., t.text_muted());
+            let change = g.nearby_lift().and_then(|l| l.change_at(g)).is_some();
+            let verb = if change { "Change at" } else { "Board at" };
+            self.text(at(0., y + 16.), verb, 15., t.text_muted());
             self.text(at(0., y + 39.), &station.name, 19., t.accent());
         }
         self.rule(r, base.y - 12. * s);

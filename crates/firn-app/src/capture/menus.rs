@@ -84,15 +84,14 @@ pub(crate) fn map(
     assert_eq!(game.ride.snapshot().tick, snap.tick);
     assert_eq!(game.ride.snapshot().pelvis, snap.pelvis);
     capture("bearing", game, Gamepad)?;
-    if game.ride.place() == "nightjar" {
+    if matches!(game.ride.place(), "nightjar" | firn_world::HOME) {
         village(game, &mut capture)?;
     }
     Ok(())
 }
 
-/// A complete lap on either side of the saddle, starting the second one from
-/// the gondola. Drive the live session with an input held per display frame.
-/// No direct position changes, fall recovery or menu restarts on either lap.
+/// Ski full laps from lift to lift using the same actions as a human.
+/// No direct position changes, fall recovery or menu restarts.
 fn village(
     g: &mut GameSession,
     capture: &mut impl FnMut(&str, &mut GameSession, InputDevice) -> Result<(), String>,
@@ -103,11 +102,15 @@ fn village(
         ..Default::default()
     };
     g.drop_in_sync()?;
-    let mut pilot = Pilot::new(Plan::Glide, 2);
-    for run in 0..=1 {
+    let original = g.ride.ground();
+    let home = g.ride.place() == firn_world::HOME;
+    let laps: &[usize] = if home { &[0, 1, 11] } else { &[0, 1] };
+    for (lap, &run) in laps.iter().enumerate() {
+        let mut pilot = Pilot::new(Plan::Glide, 2);
+        assert_eq!(g.settings.drop_index, run);
         let path: Vec<_> = g.ride.hill.world().unwrap().mountain().route(run).collect();
         let mut at = 0;
-        for frame in 1..=60 * 180 {
+        for frame in 1..=60 * 240 {
             let p = g.last_snapshot.com;
             let far = |k: usize| (path[k].0 - p.x).hypot(path[k].1 - p.z);
             at = (at..(at + 60).min(path.len()))
@@ -123,7 +126,7 @@ fn village(
             if g.nearby_lift().is_some() && at + 12 >= path.len() {
                 println!(
                     "lap {} reached a gondola at {p:.1?} in {:.2} s, {} route metres, {} trail samples",
-                    run + 1,
+                    lap + 1,
                     frame as f64 / 60.,
                     at,
                     g.trail.points().len()
@@ -138,9 +141,19 @@ fn village(
                 g.last_snapshot.com
             ));
         }
-        if run == 0 {
-            capture("apron", g, Gamepad)?;
-            step(g, toggle);
+        if lap + 1 == laps.len() {
+            break;
+        }
+        let next = laps[lap + 1];
+        capture(if lap == 0 { "apron" } else { "bell-apron" }, g, Gamepad)?;
+        // Two rides from the village to the summit. On the upper lap
+        // we can board directly at Bell House.
+        let transfer = home && lap == 0;
+        step(g, toggle);
+        for _ in 0..g.mapped_place().lines.len() {
+            if g.map.selected == next {
+                break;
+            }
             step(
                 g,
                 MenuActions {
@@ -148,6 +161,12 @@ fn village(
                     ..Default::default()
                 },
             );
+        }
+        if transfer {
+            capture("plan", g, Gamepad)?;
+        }
+        for drop in transfer.then_some(0).into_iter().chain([next]) {
+            assert_eq!(g.map.selected, next);
             step(
                 g,
                 MenuActions {
@@ -158,14 +177,36 @@ fn village(
             for _ in 0..54 {
                 step(g, Default::default());
             }
-            assert_eq!(g.map.ascent.unwrap().lift.drop, 1);
-            capture("ascent", g, Gamepad)?;
+            assert_eq!(g.map.ascent.unwrap().lift.drop, drop);
+            capture(
+                match drop {
+                    0 => "transfer",
+                    1 => "ascent",
+                    _ => "town-ascent",
+                },
+                g,
+                Gamepad,
+            )?;
             for _ in 0..64 {
                 step(g, Default::default());
             }
-            assert_eq!(g.screen, Screen::Skiing);
-            assert_eq!(g.settings.drop_index, 1);
-            capture("return", g, Gamepad)?;
+            let expected = if drop == next {
+                Screen::Skiing
+            } else {
+                Screen::MountainMap
+            };
+            assert_eq!(g.screen, expected);
+            assert_eq!(g.ride.ground(), original);
+            assert_eq!(g.settings.drop_index, drop);
+            capture(
+                match drop {
+                    0 => "bell",
+                    1 => "return",
+                    _ => "top-to-town",
+                },
+                g,
+                Gamepad,
+            )?;
         }
     }
     step(g, toggle);

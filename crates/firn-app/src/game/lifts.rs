@@ -8,6 +8,21 @@ pub(crate) struct Lift {
     rope: usize,
     pub bottom: DVec2,
     pub drop: usize,
+    change: Option<Connection>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Connection {
+    station: usize,
+    destination: usize,
+}
+
+impl Lift {
+    pub fn change_at(self, game: &GameSession) -> Option<&str> {
+        let change = self.change?;
+        let m = game.ride.hill.world()?.mountain();
+        Some(&m.stations.get(change.station)?.name)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +84,8 @@ impl GameSession {
         let p = self.last_snapshot.com;
         let flat = |p: DVec3| DVec2::new(p.x, p.z);
         let reach = (world.size() * 0.063).clamp(42., 110.);
-        let prefer = if self.screen == Screen::MountainMap {
+        let planning = self.screen == Screen::MountainMap;
+        let prefer = if planning {
             self.map.selected
         } else {
             self.settings.drop_index
@@ -94,7 +110,7 @@ impl GameSession {
                 if (p.y - bottom.y).abs() > 32. {
                     return None;
                 }
-                let (drop, _) = world
+                let (drop, exit) = world
                     .drop_points()
                     .iter()
                     .enumerate()
@@ -106,18 +122,37 @@ impl GameSession {
                                 .total_cmp(&b.position.distance_squared(top))
                         })
                     })?;
+                // An explicit map choice can include one change. Only a
+                // lift that actually ends on the next apron can serve it.
+                let change = if planning && drop != prefer {
+                    world
+                        .mountain()
+                        .stations
+                        .iter()
+                        .position(|station| {
+                            station.departures.contains(&prefer)
+                                && flat(exit.position).distance(station.at.into()) <= 42.
+                        })
+                        .map(|station| Connection {
+                            station,
+                            destination: prefer,
+                        })
+                } else {
+                    None
+                };
                 Some((
                     distance,
                     Lift {
                         rope: index,
                         bottom: flat(bottom),
                         drop,
+                        change,
                     },
                 ))
             })
             .min_by(|(a, x), (b, y)| {
-                let preferred = |l: &Lift| self.screen == Screen::MountainMap && l.drop == prefer;
-                preferred(y).cmp(&preferred(x)).then_with(|| a.total_cmp(b))
+                let order = |l: &Lift| (planning && l.drop == prefer, l.change.is_some());
+                order(y).cmp(&order(x)).then_with(|| a.total_cmp(b))
             })
             .map(|(_, l)| l)
     }
@@ -197,6 +232,13 @@ impl GameSession {
         self.settings_dirty = true;
         self.ride.restart_at_drop(spawn);
         self.finish_restart();
+        if let Some(change) = lift.change {
+            // We have physically arrived. The next ride still needs a
+            // boarding action. Back leaves the player skiing at the lodge.
+            self.enter_map();
+            self.select_map_run(change.destination);
+            return;
+        }
         self.show_banner(self.mapped_place().lines[lift.drop].0.clone(), 2.0);
     }
 }
