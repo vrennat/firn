@@ -4,6 +4,7 @@ use crate::{camera::View, ride::Ride};
 use firn_sim::{
     glam::DVec3,
     snapshot::Snapshot,
+    snow::Sluff,
     terrain::{Obstacle, ObstacleKind},
 };
 
@@ -11,7 +12,13 @@ use firn_sim::{
 const EARSHOT: f64 = 32.;
 
 impl SoundState {
-    pub(crate) fn on_hill(s: &Snapshot, ride: &Ride, view: View, murk: f32) -> Self {
+    pub(crate) fn on_hill(
+        s: &Snapshot,
+        ride: &Ride,
+        flow: Option<&Sluff>,
+        view: View,
+        murk: f32,
+    ) -> Self {
         let wind = ride.wind(s.com, s.time);
         let (low, high) = ride.hill.world().map_or((0., 1.), |w| w.mountain().heights);
         let mut env = Ambience {
@@ -52,6 +59,12 @@ impl SoundState {
         state.listener.worn = view.shot.worn as f32;
         state.listener.passing = passing;
         state.listener.rustle = rustle;
+        if let Some(flow) = flow {
+            state.listener.sluff = passing_snow(flow, s.com, right);
+        }
+        if state.airborne {
+            state.listener.clearance = above_snow(s, &*ride.hill);
+        }
         // Use the drawn supports even in replays, where the live simulation
         // can be on an entirely different part of the hill.
         if s.grind.on
@@ -66,6 +79,42 @@ impl SoundState {
         }
         state
     }
+}
+
+/// A moving nose near either ear matters more than a heavy pile far
+/// below us. Add the energy of the separate streams before taking a
+/// level, so two that join don't suddenly become twice as loud.
+fn passing_snow(flow: &Sluff, at: DVec3, right: DVec3) -> [f32; 2] {
+    let mut power = [0.; 2];
+    for nose in &flow.fingers {
+        if nose.mass <= 0. {
+            continue;
+        }
+        let off = nose.position - at;
+        let d = off.length();
+        if d >= 24. {
+            continue;
+        }
+        let pan = (off.dot(right) / d.max(1.)).clamp(-1., 1.);
+        let attenuation = (1. - d / 24.).powi(2) / (1. + d * d / 12.);
+        let energy = nose.mass * nose.velocity.length_squared() / (16. * 6. * 6.);
+        for (ear, side) in power.iter_mut().zip([-1., 1.]) {
+            *ear += energy * attenuation * (1. + side * 0.90 * pan);
+        }
+    }
+    power.map(|p| p.max(0.).sqrt().min(1.) as f32)
+}
+
+/// Height above the local slope, with a short lead while coming down.
+/// A hop across a roller keeps its hiss. A long flight opens up, then
+/// the rush returns just ahead of contact, including on a steep landing.
+fn above_snow(s: &Snapshot, hill: &dyn firn_sim::terrain::Terrain) -> f32 {
+    let foot = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+    let bed = hill.surface(foot.x, foot.z);
+    let n = bed.normal();
+    let clearance = (foot.y - bed.height) * n.y;
+    let approaching = s.velocity.dot(n).clamp(-15., 0.);
+    (clearance + 0.085 * approaching).max(0.) as f32
 }
 
 /// A close pass should swell and recede over a few metres. Measure from
@@ -85,6 +134,48 @@ fn encounter(o: &Obstacle, at: DVec3, right: DVec3) -> (usize, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slide_is_local_to_the_listener_and_follows_the_lens() {
+        let levels = |distance: f64, speed: f64, split: bool, right: DVec3| {
+            let mut slide = Sluff::default();
+            let f = &mut slide.fingers[0];
+            f.position = DVec3::X * distance;
+            f.velocity = DVec3::Z * speed;
+            f.mass = if split { 3. } else { 6. };
+            if split {
+                slide.fingers[1] = slide.fingers[0];
+            }
+            passing_snow(&slide, DVec3::ZERO, right)
+        };
+        let [l, r] = levels(3., 5., false, DVec3::X);
+        assert!(r > l * 2. && l > 0.);
+        assert_eq!([l, r], levels(3., 5., true, DVec3::X));
+        assert_eq!([r, l], levels(3., 5., false, -DVec3::X));
+        assert!(levels(3., 2., false, DVec3::X)[1] < r);
+        assert!(levels(12., 5., false, DVec3::X)[1] < r / 3.);
+        assert_eq!(levels(25., 7., false, DVec3::X), [0.; 2]);
+        assert_eq!(levels(2., 0., false, DVec3::X), [0.; 2]);
+    }
+
+    #[test]
+    fn the_rush_comes_back_on_approach_to_the_slope() {
+        use firn_sim::{snow::SnowPreset, terrain::Terrain, test_hill::Plane};
+        let hill = Plane::preset(38., SnowPreset::ColdPowder);
+        let ground = hill.surface(0., 0.);
+        let normal = ground.normal();
+        let mut s = Snapshot::default();
+        for ski in &mut s.skis {
+            ski.pose.p = DVec3::Y * (ground.height + 1. / normal.y);
+        }
+        // Falling downhill parallel to the slope still leaves a metre of air.
+        s.velocity = (-DVec3::Y).reject_from(normal) * 22.;
+        assert!((above_snow(&s, &hill) - 1.).abs() < 1e-4);
+        s.velocity -= normal * 8.;
+        assert!(above_snow(&s, &hill) < 0.4);
+        s.velocity -= normal * 9.;
+        assert_eq!(above_snow(&s, &hill), 0.);
+    }
 
     #[test]
     fn a_close_pass_uses_the_listeners_side_and_distance_to_the_surface() {

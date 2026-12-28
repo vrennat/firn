@@ -148,6 +148,10 @@ pub struct Listener {
     pub passing: [f32; 2],
     /// Wind in the trees on the left and right, 0 to 1 per ear.
     pub rustle: [f32; 2],
+    /// Level of moving loose snow in each ear, separate from the skis.
+    pub sluff: [f32; 2],
+    /// Predicted clearance above the slope in flight, m.
+    pub clearance: f32,
     /// The sliding contact is passing over a support beneath the rail.
     pub support: bool,
 }
@@ -160,6 +164,8 @@ impl Listener {
             tuck: unit(self.tuck),
             passing: self.passing.map(unit),
             rustle: self.rustle.map(unit),
+            sluff: self.sluff.map(unit),
+            clearance: clamp_finite(self.clearance, 0., 100.),
             support: self.support,
         }
     }

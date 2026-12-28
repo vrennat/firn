@@ -1352,9 +1352,10 @@ Each one-shot has three takes and skips the last one played.
 | Edge on firm snow | Edge force, slip speed, hardness: clean hiss when carving, harsh scrape and chatter when skidding on ice |
 | Glide | Speed and snow type |
 | Powder | Sinkage and speed: soft low rush |
-| Wind | Airspeed, with head direction in stereo |
+| Sluff | Mass, speed, distance and bearing of snow moving nearby, including in replay. The rolling sound can continue past stopped or airborne skis |
+| Wind | Airspeed and direction relative to the camera. The bright rush softens as the skis leave the slope and returns on approach |
 | Passing trees and rocks | Near misses follow the side of the camera that passed the object. The skier's height above the object matters |
-| Rails | Steel, plastic and wood each slide with their own sound, by speed and weight, and knock when getting on or off. The snow is silent meanwhile |
+| Rails | Steel, plastic and wood each slide with their own sound, by speed and weight, and knock when getting on or off. Base and edge sounds stop while riding a rail |
 | Impacts | Soft or firm landings, pole plants, edge sets, bindings, crust, tree and rock hits, falls and slides |
 | Menu | Short catches, taps and brushes |
 | Ambient | Weather, altitude and nearby trees |

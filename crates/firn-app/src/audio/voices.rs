@@ -1,6 +1,6 @@
 //! Weather, sliding contact, airborne envelope and distance-delayed hits.
 use super::config::AudioConfig;
-use super::dsp::{AttackRelease, pan_gains};
+use super::dsp::{AttackRelease, OnePoleLp, pan_gains};
 use super::impacts::Kind;
 use super::params::SoundState;
 use super::playback::{Bed, clip};
@@ -13,6 +13,7 @@ pub(super) struct Mountain {
     rush: [Bed; 2],
     slide: Bed,
     scuff: Bed,
+    sluff: [RollingSnow; 2],
     spread: (f32, f32),
 }
 
@@ -25,6 +26,7 @@ impl Mountain {
             rush: [207, 208].map(|seed| bed(clip!("wind"), seed)),
             slide: bed(clip!("push"), 205),
             scuff: bed(clip!("skid"), 206),
+            sluff: [211, 213].map(|seed| RollingSnow::new(sr, c, seed)),
             spread: (0., 0.),
         }
     }
@@ -46,6 +48,9 @@ impl Mountain {
         for (bed, close) in self.rush.iter_mut().zip(s.listener.passing) {
             bed.set(close * speed * speed * a.pass);
         }
+        for (bank, level) in self.sluff.iter_mut().zip(s.listener.sluff) {
+            bank.set(level, c.powder.sluff_gain);
+        }
         let slide = if s.crashed {
             (s.speed / c.glide.full_speed).min(1.).sqrt()
         } else {
@@ -63,12 +68,44 @@ impl Mountain {
         (l * near + r * far, r * near + l * far)
     }
 
+    pub fn sluff(&mut self) -> (f32, f32) {
+        (self.sluff[0].next(), self.sluff[1].next())
+    }
+
     pub fn slide(&mut self) -> f32 {
         (self.slide.next() + self.scuff.next()) * std::f32::consts::FRAC_1_SQRT_2
     }
 }
 
-/// Gate envelope that cuts all snow voices within ~60 ms on takeoff and
+/// Low rolling clumps and a faster, brighter hiss from powder breaking
+/// above them. The hiss drops off faster than the rumble as the head recedes.
+struct RollingSnow {
+    clumps: Bed,
+    dust: Bed,
+    low: OnePoleLp,
+    high: OnePoleLp,
+}
+
+impl RollingSnow {
+    fn new(sr: f32, c: &AudioConfig, seed: u64) -> Self {
+        Self {
+            clumps: Bed::new(clip!("push"), seed, sr, c.grain_ms, 0.049),
+            dust: Bed::new(clip!("powder"), seed + 1, sr, c.grain_ms * 0.61, 0.024),
+            low: OnePoleLp::new(510., sr),
+            high: OnePoleLp::new(3250., sr),
+        }
+    }
+
+    fn set(&mut self, level: f32, gain: f32) {
+        self.clumps.set(gain * level);
+        self.dust.set(gain * 0.56 * level * level);
+    }
+    fn next(&mut self) -> f32 {
+        self.low.process(self.clumps.next()) + self.high.process(self.dust.next())
+    }
+}
+
+/// Gate envelope that cuts ski contact within ~60 ms on takeoff and
 /// smoothly restores them on landing.
 pub struct AirborneGate {
     env: AttackRelease,
@@ -88,7 +125,7 @@ impl AirborneGate {
 
     #[inline]
     pub fn step(&mut self, airborne: bool) -> f32 {
-        // Remove the exponential tail below -60 dB so the snow bus
+        // Remove the exponential tail below -60 dB so ski contact
         // reaches digital silence instead of leaking through a long jump.
         let gain = self.env.step(if airborne { 0.0 } else { 1.0 });
         ((gain - 0.001) / 0.999).max(0.)

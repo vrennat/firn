@@ -326,11 +326,13 @@ impl Synth {
             let w_vol = self.wind_vol.step(target_wind);
             let a_vol = self.ambience_vol.step(target_amb);
 
-            // Snow bus (cut within ~60 ms when airborne).
+            // Ski contact cuts within about 60 ms in the air.
             let (ll, lr) = self.skis[0].next(&self.config);
             let (rl, rr) = self.skis[1].next(&self.config);
             let (il, ir) = self.impacts.next();
             let slide = self.ambience.slide();
+            // Loose snow nearby continues past a stopped or airborne skier.
+            let (sl, sr) = self.ambience.sluff();
             // Let the last strike ring out over a jump. Make space for
             // the transient without pumping the menu or the distant air.
             let close = self.close.step(self.state.listener.worn);
@@ -338,10 +340,10 @@ impl Synth {
             let focus = self.impact_level.step(loud);
             let contact = air_gate * (1. - 0.24 * focus);
             let snow_scale = s_vol * pause_g * (1. + 0.09 * close);
-            let snow_l = ((ll + rl + slide) * contact + il) * snow_scale;
-            let snow_r = ((lr + rr + slide) * contact + ir) * snow_scale;
+            let snow_l = ((ll + rl + slide) * contact + il + sl) * snow_scale;
+            let snow_r = ((lr + rr + slide) * contact + ir + sr) * snow_scale;
 
-            // Wind bus (remains active in the air so takeoff feels like weightless silence).
+            // Keep the pressure of the wind through the jump.
             let (wl, wr) = self.wind.next();
             let wind_scale = w_vol * pause_g * (1. - 0.38 * focus);
             let wind_l = wl * wind_scale;

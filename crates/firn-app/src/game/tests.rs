@@ -804,8 +804,11 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     let end_sample =
         end_mark.position + end_mark.across * (edge_sign * f64::from(end_mark.half_width));
 
-    // Entering replay starts on new snow of its own, at the start of the clip.
+    // A late sluff in the live world must not be audible on a clean replay.
+    game.ride.sim_mut().unwrap().tiles.sluff.fingers[0].mass = 7.;
+    assert_eq!(game.audible_sluff().unwrap().mass(), 7.);
     game.enter_replay();
+    assert_eq!(game.audible_sluff().unwrap().mass(), 0.);
     let new_snow = |game: &mut GameSession| {
         let tiles = game.replay_tiles.as_mut();
         tiles.is_some_and(|t| t.take_cleared())
@@ -874,6 +877,7 @@ fn replay_syncs_snow_marks_without_leaking_future_tracks() {
     game.apply_command(UiCommand::ExitReplay);
     assert!(game.replay_tiles().is_none());
     assert!(game.take_pending_marks().is_empty());
+    assert_eq!(game.audible_sluff().unwrap().mass(), 7.);
     assert!(game.ride.snow().1.cell(end_sample.x, end_sample.z).packed > 0.);
 }
 

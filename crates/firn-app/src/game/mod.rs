@@ -620,6 +620,15 @@ impl GameSession {
         std::mem::take(&mut self.pending_marks)
     }
 
+    /// The skier on screen may be riding through the past.
+    pub(crate) fn audible_sluff(&self) -> Option<&firn_sim::snow::Sluff> {
+        if self.screen == Screen::Replay {
+            self.replay_tiles.as_ref().map(|tiles| &tiles.sluff)
+        } else {
+            self.ride.sim().map(|sim| &sim.tiles.sluff)
+        }
+    }
+
     /// Active replay-local snow tiles while in `Screen::Replay`, or `None` when
     /// live simulation snow should be rendered.
     #[cfg(test)]

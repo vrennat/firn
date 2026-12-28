@@ -149,7 +149,11 @@ fn random_parameters_no_nan_denormal_or_clip() {
             airspeed: rng.range(0.0, 65.0) as f32,
             wind_azimuth: rng.range(-PI as f64, PI as f64) as f32,
             head_yaw: rng.range(-PI as f64, PI as f64) as f32,
-            listener: Default::default(),
+            listener: super::Listener {
+                sluff: [rng.unit() as f32, rng.unit() as f32],
+                clearance: rng.range(0., 8.) as f32,
+                ..Default::default()
+            },
             skis: std::array::from_fn(|i| {
                 let kind = SurfaceKind::ALL[(rng.next_u32() as usize) % SurfaceKind::ALL.len()];
                 SkiSoundState {
@@ -194,6 +198,8 @@ fn random_parameters_no_nan_denormal_or_clip() {
             st.speed = f32::NAN;
             st.skis[0].load = f32::INFINITY;
             st.wind_azimuth = f32::NEG_INFINITY;
+            st.listener.sluff = [f32::NAN, f32::INFINITY];
+            st.listener.clearance = f32::INFINITY;
         }
         synth.set_state(st);
 
@@ -476,6 +482,80 @@ fn pause_keeps_menu_audible_and_mutes_the_world() {
     m.render(&mut buf);
     assert!(m.ski_distance_m()[0] > at_pause[0]);
     assert!(rms_range(&buf, 40000, 48000) > 0.001);
+}
+
+#[test]
+fn rolling_snow_crosses_the_sound_channel_and_keeps_moving_in_flight() {
+    let mut s = SoundState {
+        airborne: true,
+        ..Default::default()
+    };
+    s.listener.sluff = [0.8, 0.05];
+    s.listener.clearance = 1.65;
+    let shared = StateTripleBuffer::new(s);
+    let mut reader = 1;
+    assert_eq!(shared.fetch(&mut reader).unwrap().listener, s.listener);
+    let mut writer = 0;
+    let mut m = Synth::new(SR, AudioConfig::default());
+    let mut data = vec![0.; 96000];
+    let mut measure = |state: SoundState| {
+        shared.publish(&mut writer, &state);
+        m.set_state(shared.fetch(&mut reader).unwrap());
+        m.render(&mut data);
+        [0, 1].map(|ear| {
+            data[48000 + ear..]
+                .iter()
+                .step_by(2)
+                .map(|x| x * x)
+                .sum::<f32>()
+        })
+    };
+    let [l, r] = measure(s);
+    assert!(l > 0.01 && l > 12. * r);
+    s.listener.sluff.reverse();
+    let [l, r] = measure(s);
+    assert!(r > 0.01 && r > 12. * l);
+    s.volumes.snow = 0.;
+    assert!(measure(s).iter().all(|v| *v < 1.0e-7));
+    s.volumes.snow = 1.;
+    s.volumes.paused = true;
+    assert!(measure(s).iter().all(|v| *v < 1.0e-7));
+    s.volumes.paused = false;
+    s.listener.sluff = [0.; 2];
+    assert!(measure(s).iter().all(|v| *v < 1.0e-6));
+}
+
+#[test]
+fn sustained_air_loses_brightness_while_a_skimming_hop_keeps_the_wind() {
+    let sound = |gap: f32, block: usize| {
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut s = SoundState {
+            airborne: true,
+            speed: 24.,
+            airspeed: 24.,
+            ..Default::default()
+        };
+        s.listener.clearance = gap;
+        synth.set_state(s);
+        let mut samples = vec![0.; 96000];
+        for piece in samples.chunks_mut(block * 2) {
+            synth.render(piece);
+        }
+        samples
+    };
+    let close = sound(0., 512);
+    assert_eq!(close, sound(0.05, 113));
+    let high = sound(2., 512);
+    let bright = |x: &[f32]| {
+        x[24000..]
+            .windows(3)
+            .map(|w| (w[2] - w[0]).powi(2))
+            .sum::<f32>()
+    };
+    assert!(bright(&high) < 0.22 * bright(&close));
+    let rms = |x: &[f32]| rms_range(x, 12000, 48000);
+    assert!(rms(&high) > 0.1 * rms(&close));
+    assert_eq!(high, sound(2., 113));
 }
 
 #[test]

@@ -12,7 +12,7 @@ use firn_sim::snow::SurfaceKind;
 
 use crate::audio::params::{Ambience, MixVolumes, SkiSoundState, SoundEvent, SoundState, UiSound};
 
-const STATE_WORDS: usize = 42;
+const STATE_WORDS: usize = 45;
 const DIRTY_BIT: u8 = 0x04;
 const IDX_MASK: u8 = 0x03;
 
@@ -110,6 +110,9 @@ fn pack_state(state: &SoundState) -> [u32; STATE_WORDS] {
         s.listener.passing[1].to_bits(),
         s.listener.rustle[0].to_bits(),
         s.listener.rustle[1].to_bits(),
+        s.listener.sluff[0].to_bits(),
+        s.listener.sluff[1].to_bits(),
+        s.listener.clearance.to_bits(),
     ]
 }
 
@@ -149,6 +152,8 @@ fn unpack_state(w: &[u32; STATE_WORDS]) -> SoundState {
             tuck: f32::from_bits(w[37]),
             passing: [f32::from_bits(w[38]), f32::from_bits(w[39])],
             rustle: [f32::from_bits(w[40]), f32::from_bits(w[41])],
+            sluff: [f32::from_bits(w[42]), f32::from_bits(w[43])],
+            clearance: f32::from_bits(w[44]),
             support: (flags & (1 << 5)) != 0,
         },
         ambience: Ambience {

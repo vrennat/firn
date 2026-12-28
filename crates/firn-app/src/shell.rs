@@ -551,8 +551,13 @@ impl Game {
                 }
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
-                let state =
-                    SoundState::on_hill(s, &self.session.ride, view, self.renderer.cfg.storm);
+                let state = SoundState::on_hill(
+                    s,
+                    &self.session.ride,
+                    self.session.audible_sluff(),
+                    view,
+                    self.renderer.cfg.storm,
+                );
                 engine.update(s, state);
             }
         }

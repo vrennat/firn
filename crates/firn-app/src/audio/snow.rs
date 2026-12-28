@@ -231,6 +231,7 @@ impl Ski {
 }
 
 pub(super) struct Wind {
+    flight: Smoother,
     gusts: [Bed; 2],
     rush: [OnePoleLp; 2],
     pressure: [OnePoleLp; 2],
@@ -244,6 +245,8 @@ impl Wind {
     pub fn new(sr: f32, c: &AudioConfig) -> Self {
         let smooth = c.param_smooth_ms * 0.001;
         Self {
+            // Updated once per control block, independent of the render callback.
+            flight: Smoother::new(0., 0.044, sr / super::voices::CONTROL_BLOCK as f32),
             gusts: [101, 102].map(|seed| Bed::new(clip!("wind"), seed, sr, c.grain_ms, smooth)),
             // Longer, independent gusts below the brighter wind layer.
             low: [103, 104].map(|seed| Bed::new(clip!("trees"), seed, sr, c.grain_ms * 1.6, 0.064)),
@@ -259,8 +262,18 @@ impl Wind {
         let w = &c.wind;
         let speed = ((s.airspeed - w.onset) / (w.full_speed - w.onset).max(0.1)).clamp(0., 1.25);
         let side = s.wind_azimuth.sin();
-        // The shoulders screen the mic less in a crosswind. A jump
-        // uncovers it and the rushing air fills the space left by the skis.
+        // Short hops barely change the sound. Above the ground, pull the
+        // bright rush away first. Wind and low pressure still give the
+        // listener speed and direction when there's no ski contact.
+        let gap = if s.airborne {
+            (s.listener.clearance - 0.06).max(0.)
+        } else {
+            0.
+        };
+        let open_air = self.flight.step(gap / (gap + 0.35));
+        // Leave a stronger reference in a crosswind and a storm.
+        let gap_mix = open_air * (1. - 0.24 * side.abs()) * (1. - 0.26 * s.ambience.murk);
+        // The shoulders screen the mic less in a crosswind.
         let shelter = s.listener.tuck * (1. - side.abs()) * f32::from(!s.airborne);
         let worn = s.listener.worn;
         let level = w.gain
@@ -268,12 +281,13 @@ impl Wind {
             * (0.54 + 0.46 * speed)
             * std::f32::consts::FRAC_1_SQRT_2
             * (1. - w.shelter * shelter)
-            * (0.93 + 0.16 * worn + 0.12 * f32::from(s.airborne));
+            * (0.93 + 0.16 * worn);
         for (i, offset) in [-w.width, w.width].into_iter().enumerate() {
             let lee = (-offset.signum() * side).max(0.);
             let open = (1. - 0.52 * shelter) * (1. - 0.56 * lee);
-            self.rush[i].set_cutoff(860. + 6600. * speed * open, self.sr);
-            self.gusts[i].set(level);
+            let bright = 860. + 6600. * speed * open;
+            self.rush[i].set_cutoff(bright / (1. + 6.0 * gap_mix * gap_mix), self.sr);
+            self.gusts[i].set(level * (1. - 0.53 * gap_mix));
             self.low[i].set(level * speed * w.buffet * (0.52 + 1.2 * worn));
             self.balance[i] = pan_gains(side * w.pan + offset);
         }

@@ -66,6 +66,7 @@ pub struct PowderConfig {
     pub full_sink: f32,
     pub spray_rate: f32,
     pub spray_gain: f32,
+    pub sluff_gain: f32,
     pub muffle: f32,
 }
 

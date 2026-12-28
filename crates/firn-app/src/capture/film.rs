@@ -35,7 +35,8 @@ impl Film {
         view: View,
         storm: f32,
     ) -> std::io::Result<()> {
-        let mut state = SoundState::on_hill(s, ride, view, storm);
+        let mut state =
+            SoundState::on_hill(s, ride, ride.sim().map(|sim| &sim.tiles.sluff), view, storm);
         state.volumes = crate::settings::Volumes::default().to_mix(false);
         self.synth.set_state(state);
         for ev in &s.events {

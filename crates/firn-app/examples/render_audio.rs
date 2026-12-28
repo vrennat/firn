@@ -462,7 +462,16 @@ fn render_powder_landing(config: &AudioConfig) -> Vec<f32> {
             airspeed: (speed * speed + 4.0).sqrt(),
             wind_azimuth: 0.2 * (t * 1.4).sin(),
             head_yaw: 0.0,
-            listener: Default::default(),
+            listener: firn_app::audio::Listener {
+                // Metres above a flat landing for the one-second flight.
+                clearance: if airborne {
+                    let u = t - 1.2;
+                    (4.905 * u * (1. - u) + 0.085 * 9.81 * (0.5 - u).min(0.)).max(0.)
+                } else {
+                    0.
+                },
+                ..Default::default()
+            },
             skis: [make_ski(-0.38), make_ski(0.38)],
             ambience,
             volumes: MixVolumes::default(),
