@@ -8,6 +8,22 @@ fn shortest(q: DQuat) -> DQuat {
     if q.w < 0. { -q } else { q }
 }
 
+/// Swing, its rotation vector, and twist around the length of the limb.
+pub(super) fn swing_twist(rel: DQuat) -> (DQuat, DVec3, f64) {
+    let q = shortest(rel);
+    let len = sqrt(q.y * q.y + q.w * q.w);
+    let twist = if len > 1e-12 {
+        DQuat::from_xyzw(0., q.y / len, 0., q.w / len)
+    } else {
+        DQuat::IDENTITY
+    };
+    let swing = q * twist.conjugate();
+    let size = swing.xyz().length();
+    let angle = 2. * atan2(size, len);
+    let v = swing.xyz() * (angle / size.max(1e-12));
+    (swing, v, 2. * atan2(twist.y, twist.w))
+}
+
 impl Limit {
     /// The nearest turn that the joint can do.
     pub(super) fn project(self, rel: DQuat) -> DQuat {
@@ -23,22 +39,11 @@ impl Limit {
                 roll,
                 turn,
             } => {
-                let q = shortest(centre.conjugate() * rel);
-                let len = sqrt(q.y * q.y + q.w * q.w);
-                let twist = if len > 1e-12 {
-                    DQuat::from_xyzw(0., q.y / len, 0., q.w / len)
-                } else {
-                    DQuat::IDENTITY
-                };
-                let swing = q * twist.conjugate();
-                let size = swing.xyz().length();
-                let angle = 2. * atan2(size, len);
-                let v = swing.xyz() * (angle / size.max(1e-12));
+                let (swing, v, b) = swing_twist(centre.conjugate() * rel);
                 // An ellipse with another radius in each quarter.
                 let most = |v: f64, [low, high]: [f64; 2]| if v < 0. { -low } else { high };
                 let (x, z) = (v.x / most(v.x, pitch), v.z / most(v.z, roll));
                 let out = sqrt(x * x + z * z);
-                let b = 2. * atan2(twist.y, twist.w);
                 if out <= 1. && b.abs() <= turn {
                     return rel;
                 }

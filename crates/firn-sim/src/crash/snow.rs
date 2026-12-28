@@ -39,8 +39,11 @@ pub(super) struct Contacts {
     // pole or trailing ski on its own cannot lift the entire skier.
     support: Option<(f64, usize)>,
     pub peak: f64,
+    pub shock: f64,
     pub point: DVec3,
     pub torque: [DVec3; 2],
+    /// Sum of actual contact impulses received by each body this step.
+    pub loads: [DVec3; N],
 }
 
 pub(super) fn impulse(b: &mut Body, r: DVec3, axis: DVec3, speed: f64, bound: f64) -> f64 {
@@ -71,6 +74,7 @@ pub(super) fn pads(
     tune: &CrashTuning,
     board: &board::Board,
     mirror: bool,
+    time: f64,
 ) -> impl Iterator<Item = (usize, DVec3, f64)> {
     let (a, z) = segment(i, board);
     let (r, count) = if i < SKI {
@@ -86,10 +90,7 @@ pub(super) fn pads(
                 z
             }
         } else {
-            let mut edge = board.edges[k / 2];
-            if !(k + i).is_multiple_of(2) {
-                edge.x = -edge.x;
-            }
+            let mut edge = board.edge(i - SKI, k / 2, !(k + i).is_multiple_of(2), time);
             edge.y += r;
             edge
         };
@@ -108,7 +109,8 @@ impl Ragdoll {
         for i in self.order {
             let free = !self.linked(i);
             let b = &mut self.bodies[i];
-            for (k, local, r) in pads(i, &self.tune, &self.board, self.order[4] != 4) {
+            for (k, local, r) in pads(i, &self.tune, &self.board, self.order[4] != 4, self.elapsed)
+            {
                 c.sample(
                     terrain,
                     tiles,
@@ -219,11 +221,15 @@ impl Contacts {
                 b.spin *= (1. - t.brake_arm * j / (b.inertia.x * spin)).max(0.);
             }
         }
+        self.loads[i] += reaction;
         if ski {
             self.torque[i - SKI] += (arm - b.pose.q * (ANKLE - b.centre)).cross(reaction) / h;
-        } else if j > 0. && closing > self.peak {
-            self.peak = closing;
-            self.point = from - n * r;
+        } else if j > 0. {
+            self.shock = self.shock.max(reflex::shock(i, closing));
+            if closing > self.peak {
+                self.peak = closing;
+                self.point = from - n * r;
+            }
         }
         let print = Print {
             body: i,
@@ -369,7 +375,7 @@ impl Contacts {
     }
 
     pub fn commit(
-        &self,
+        &mut self,
         rag: &mut Ragdoll,
         terrain: &dyn Terrain,
         tiles: &mut SnowTiles,
@@ -413,13 +419,14 @@ impl Contacts {
                 let j = impulse(b, arm, print.n, closing, f64::INFINITY);
                 let v = b.velocity + b.spin.cross(arm);
                 let slip = v - print.n * v.dot(print.n);
-                impulse(
+                let drag = impulse(
                     b,
                     arm,
                     -slip.normalize_or_zero(),
                     slip.length(),
                     j * print.mu,
                 );
+                self.loads[print.body] += print.n * j - slip.normalize_or_zero() * drag;
                 b.pose.p.y += (depth - max_d) / print.n.y;
             }
             let d = depth.max(print.depth.min(max_d)).min(max_d);

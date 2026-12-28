@@ -86,6 +86,8 @@ pub(super) struct Rise {
     deep: f64,
     /// Skis that have to come back first.
     lost: [bool; 2],
+    /// Caught the fall on both bases without going to ground.
+    standing: bool,
     /// The hand that pushes: on the side where the body lies.
     low: usize,
     pub spawn: Spawn,
@@ -210,6 +212,8 @@ impl Ragdoll {
         self.elapsed > 0.2
             && self.attached == [true; 2]
             && self.hits == 0
+            && self.mind.reflex.standing()
+            && self.worst < self.tune.limp_speed
             && w.velocity.length() < fast
             && up.dot(self.mind.normal) > high
             && up.normalize_or_zero().dot(self.mind.normal) > 0.8
@@ -391,9 +395,18 @@ impl Ragdoll {
     fn rise_time(&self, turn: f64) -> f64 {
         let [slip, hard, each] = self.tune.rise.time;
         let lost = self.attached.iter().filter(|a| !**a).count() as f64;
+        // A boot that has rolled over with the ski still on has to
+        // unwind before the knee can come under the hips. The legs can
+        // do this in parallel, so only the slower one sets the pace.
+        let untwist = (0..2)
+            .filter(|&i| self.attached[i])
+            .map(|i| self.bodies[SKI + i].pose.up().dot(self.mind.normal))
+            .map(|up| smoothstep(0.1, -0.8, up))
+            .fold(0., fmax);
         slip + (hard - slip) * smoothstep(4., 14., self.worst)
             + each * lost
             + 0.14 * smoothstep(1.5, PI, turn)
+            + 0.24 * untwist
     }
 
     /// Starts to get up into the stance `to`, standing at `spawn`.
@@ -410,7 +423,12 @@ impl Ragdoll {
         };
         let lost = self.attached.map(|a| !a);
         let turn = self.bodies[0].pose.q.angle_between(to.pelvis.pose.q);
-        let time = self.rise_time(turn);
+        let standing = self.saved(&w);
+        let time = if standing {
+            self.tune.rise.time[0] * (0.6 + 0.2 * smoothstep(0.2, 1., turn))
+        } else {
+            self.rise_time(turn)
+        };
         let floor = |x: f64, z: f64| DVec3::new(x, terrain.height(x, z), z);
         let left = self.bodies[2].pose.left().dot(self.mind.normal);
         let glide = DVec3::new(w.velocity.x, 0., w.velocity.z);
@@ -466,6 +484,7 @@ impl Ragdoll {
             done: 0.,
             deep,
             lost,
+            standing,
             low,
             spawn,
         });
@@ -484,12 +503,18 @@ impl Ragdoll {
         shift(terrain, &mut r.start, gone, &mut r.from);
         shift(terrain, &mut r.end, gone, &mut r.to);
         (r.spawn.x, r.spawn.z) = (r.end.x, r.end.z);
-        self.shape(terrain, &mut r, part, &old, h);
+        if r.standing {
+            self.regain(terrain, &mut r, part, &old, h);
+        } else {
+            self.shape(terrain, &mut r, part, &old, h);
+        }
         // Pick up the slack without turning a bank under one ski into a
         // launch. Leave the actual slide and the motion of the hips alone.
         if part < 0.24 {
             let left = 1. - smoothstep(0., 0.24, part);
-            for (body, slack) in self.bodies.iter_mut().zip(&r.slack) {
+            // In a save the two skis already follow their original tracks.
+            let end = if r.standing { SKI } else { N };
+            for (body, slack) in self.bodies[..end].iter_mut().zip(&r.slack) {
                 body.pose.p += *slack * left;
             }
         }
@@ -506,6 +531,32 @@ impl Ragdoll {
             }
         }
         self.rise = Some(r);
+    }
+
+    /// Weight stayed on the skis. Follow the two existing tracks while
+    /// bringing the hips back between them. No roll or hand plant.
+    fn regain(&mut self, terrain: &dyn Terrain, r: &mut Rise, part: f64, old: &[Pose; N], h: f64) {
+        let t = smoothstep(0., 1., part);
+        let most = self.tune.rise.nimble * h;
+        let pelvis = r.from[0].mix(&r.to[0], t);
+        self.bodies[0].pose = pelvis;
+        for i in (1..10).chain([14]) {
+            self.hang(i, r.joints[0][i].slerp(r.joints[1][i], t));
+        }
+        for side in 0..2 {
+            let ski = SKI + side;
+            let foot = r.from[ski].mix(&r.to[ski], t);
+            self.bodies[ski].pose = foot;
+            let thigh = 10 + 2 * side;
+            let hip = pelvis.point(self.joints[thigh - 1].a);
+            let aim = leg(hip, foot.point(ANKLE), foot.forward());
+            for (k, target) in aim.into_iter().enumerate() {
+                let i = thigh + k;
+                self.bodies[i].pose.q = r.from[i].q.slerp(target, smoothstep(0., 0.42, part));
+                self.follow(i, old, most, 0.);
+            }
+        }
+        self.support(terrain, r, part, h);
     }
 
     /// The skier `part` of the way up.
@@ -703,13 +754,11 @@ impl Ragdoll {
             if !r.lost[i] {
                 let ankle = self.bodies[shank].pose.point(-DVec3::Y * 0.215);
                 let room = -over(ankle, ANKLE.y);
-                let q = turn_on_snow(
-                    old[ski].q,
-                    goal.q,
-                    n,
-                    room,
-                    most * ease(turn + 0.08, turn + 0.25) * 0.81,
-                );
+                // Don't wait for the other leg to step if this ski is
+                // already on its side or a tip points into the snow.
+                let across = smoothstep(0.35, -0.35, r.from[ski].up().dot(n));
+                let start = fmax(across, ease(turn + 0.08, turn + 0.25));
+                let q = turn_on_snow(old[ski].q, goal.q, n, room, most * start * 0.81);
                 self.bodies[ski].pose = Pose::new(ankle - q * ANKLE, q);
             }
         }
@@ -921,7 +970,9 @@ impl Rise {
     pub(super) fn stance(&self, side: usize, part: f64, ski: &mut Pose, boot: &mut Pose) {
         let mut goal = self.to[SKI + side];
         goal.p.y -= self.sink;
-        if self.lost[side] {
+        if self.standing {
+            *boot = Pose::new(ski.point(ANKLE), ski.q);
+        } else if self.lost[side] {
             // Aim at the final print, independently of the loose ski.
             // Once back in view the binding stays put under the boot.
             let [away, here] = Ragdoll::SKI_RETURN;
