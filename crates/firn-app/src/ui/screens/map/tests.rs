@@ -35,6 +35,18 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
     for name in ["Waypoint", "Restart pin", "Partner", "Change at Bell House"] {
         assert!(plan.iter().any(|(s, _)| s == name), "{name}");
     }
+    // Even with every symbol present the connection must not sit on top
+    // of a legend entry or the track controls.
+    let key: Vec<_> = plan
+        .iter()
+        .filter(|(_, r)| r.left() > size.x * 0.78 && r.bottom() < size.y * 0.9)
+        .collect();
+    assert!(key.iter().any(|(t, _)| t == "Board lift"));
+    for (i, (label, rect)) in key.iter().enumerate() {
+        for (other, area) in &key[i + 1..] {
+            assert!(!rect.intersects(*area), "{label} overlaps {other}");
+        }
+    }
     let routes: Vec<_> = game
         .mapped_place()
         .lines
@@ -76,6 +88,50 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
     click(&mut game, "Skip ride");
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.settings.drop_index, 1);
+}
+
+#[test]
+fn station_actions_fade_with_the_run_and_stop_accepting_clicks_on_departure() {
+    let mut game = at_village();
+    game.settings.button_hints = true;
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.step_hints(1. / 60.);
+    let first = game.hints.opacity;
+    assert!(first > 0. && first < 1.);
+    // Repainting the window cannot advance the fade.
+    painted(&ctx, &mut game, size, vec![]);
+    assert_eq!(game.hints.opacity, first);
+    for _ in 0..15 {
+        game.step_hints(1. / 60.);
+    }
+    assert_eq!(game.hints.opacity, 1.);
+    let labels = painted(&ctx, &mut game, size, vec![]).0;
+    let actions = [
+        ("Gondola to ", UiCommand::Gondola),
+        ("Map", UiCommand::EnterMountainMap),
+        ("Pause", UiCommand::Pause),
+    ];
+    let targets = actions.map(|(label, cmd)| {
+        let (_, rect) = labels
+            .iter()
+            .find(|(s, _)| s.starts_with(label))
+            .expect(label);
+        assert!(rect.right() <= size.x && rect.bottom() <= size.y);
+        assert_eq!(click_at(&ctx, &mut game, size, rect.center()), cmd);
+        rect.center()
+    });
+    // Both ends of Bell Run have a lift. Pick a point on the piste.
+    let world = game.ride.hill.world().unwrap();
+    let (x, z) = world.mountain().route(0).nth(450).unwrap();
+    game.last_snapshot.com = DVec3::new(x, game.ride.hill.height(x, z), z);
+    assert!(game.nearby_lift().is_none());
+    game.step_hints(1. / 60.);
+    assert!(game.hints.opacity > 0. && game.hints.opacity < 1.);
+    for pos in targets {
+        assert_eq!(click_at(&ctx, &mut game, size, pos), UiCommand::None);
+    }
 }
 
 #[test]
