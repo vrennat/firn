@@ -1119,6 +1119,68 @@ fn the_pack_glove_and_free_boot_clear_the_tree_during_the_rise() {
 }
 
 #[test]
+fn short_skis_leave_room_for_the_skier_between_two_trunks() {
+    use super::{Look, look::Body, people};
+
+    let mut look = Look::default();
+    let mut closet = people::Closet::default();
+    let ski = SkiPreset::UltraCompact;
+    for height in [0, look.body.height, Body::STEPS - 1] {
+        look.body.height = height;
+        let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
+        for (lane, start, speed, [radius, offset, dx, dz], lost) in [
+            (
+                Lane::Powder,
+                213.,
+                7.01893,
+                [0.27646, -0.20884, 1.29306, 0.71809],
+                false,
+            ),
+            (
+                Lane::Powder,
+                61.,
+                11.25250,
+                [0.15239, 0.01772, 1.46661, -1.70371],
+                false,
+            ),
+            (
+                Lane::Ice,
+                213.,
+                6.79888,
+                [0.30640, -0.22084, 1.32533, 0.67927],
+                true,
+            ),
+        ] {
+            let fall = || {
+                trees_on_slope(
+                    lane,
+                    ski,
+                    start,
+                    speed,
+                    &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+                )
+            };
+            for hz in [30, 60, 120] {
+                let (ride, trees) = fall();
+                let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+                assert_eq!(released, lost);
+                assert!(
+                    bark >= 0.,
+                    "{speed} m/s, {hz} Hz, height {height}, gap {bark} m"
+                );
+            }
+            if height == Body::default().height {
+                // A long-ski correction used to reverse the slide by over
+                // half a metre in a single frame on a 90 cm pair.
+                let (ride, trees) = fall();
+                let r = measure_recovery(ride, &trees, 60);
+                assert!(r.hip_accel < 300., "{speed} m/s {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_fast_sweep_at_either_end_of_a_ski_does_not_kick_the_hips_sideways() {
     use super::{Look, people};
 

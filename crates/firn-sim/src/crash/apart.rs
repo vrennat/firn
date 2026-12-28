@@ -110,7 +110,7 @@ impl Ragdoll {
             let (one, two) = (&self.bodies[a], &self.bodies[b]);
             let size = |i: usize| {
                 if i >= SKI {
-                    self.board.edges[4].z
+                    self.board.edges[4].z.max(-self.board.edges[0].z)
                 } else {
                     0.30
                 }

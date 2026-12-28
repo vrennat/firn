@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::grind::{Exit, GrindSnap, Matter};
 use crate::math::Pose;
+use crate::ski::SkiPreset;
 use crate::skier::{Landed, Trick, TrickSnap};
 use crate::snow::SurfaceKind;
 
@@ -47,6 +48,10 @@ pub enum RagdollBone {
 /// One ski and the snow under it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SkiSnap {
+    /// Which unloaded shape these nodes bend. Older captures and the
+    /// kinematic demo may only carry the nodes.
+    #[serde(default)]
+    pub preset: Option<SkiPreset>,
     /// Ski frame at the boot centre, on the ski base.
     pub pose: Pose,
     /// Distance along the ski (m, + toward the tip), height of the base above

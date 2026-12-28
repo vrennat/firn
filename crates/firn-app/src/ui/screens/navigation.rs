@@ -108,7 +108,7 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Carver.name());
     move_across(&mut game, false);
-    assert_eq!(game.settings.ski, SkiPreset::Float);
+    assert_eq!(game.settings.ski, SkiPreset::FlatTail);
     assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
     click(&mut game, "Low Sun");
     click(&mut game, "Pause");
@@ -116,6 +116,46 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     assert_eq!(game.ride.snapshot().tick, at);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
     assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+}
+
+#[test]
+fn the_selected_skis_follow_the_player_from_the_picker_into_replay() {
+    use firn_sim::{input::InputFrame, ski::SkiShape};
+    for preset in [
+        SkiPreset::UltraCompact,
+        SkiPreset::TwinTip,
+        SkiPreset::FlatTail,
+    ] {
+        let mut game = session();
+        game.settings.ui_size = UiSize::Large;
+        let ctx = egui::Context::default();
+        let click = |g: &mut GameSession, label| click_label(&ctx, g, vec2(960., 540.), label);
+        click(&mut game, "Choose a run");
+        click(&mut game, "Skis & light");
+        click(&mut game, preset.name());
+        assert_eq!(game.settings.ski, preset);
+        click(&mut game, "Drop in");
+        assert_eq!(game.screen, Screen::Skiing);
+        assert_eq!(game.ride.sim().unwrap().setup.ski, preset);
+        for _ in 0..42 {
+            game.step_frame(
+                1. / 60.,
+                InputFrame::default().with_feet(0.3, -0.2, 0.4),
+                glam::DVec2::ZERO,
+                MenuActions::default(),
+            );
+        }
+        let live = game.last_snapshot.skis;
+        game.apply_command(UiCommand::EnterReplay);
+        ski(&mut game, 3);
+        let replay = &game.last_replay_frame.as_ref().unwrap().snapshot;
+        let shape = SkiShape::preset(preset);
+        for foot in live.iter().chain(&replay.skis) {
+            assert_eq!(foot.preset, Some(preset));
+            assert!((foot.nodes[0].s - shape.tail()).abs() < 1e-6);
+            assert!((foot.nodes.last().unwrap().s - shape.tip()).abs() < 1e-6);
+        }
+    }
 }
 
 #[test]

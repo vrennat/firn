@@ -553,12 +553,10 @@ fn logged(file: &str) {
             worlds.push((key.clone(), world));
         }
         let world = worlds.iter().find(|(k, _)| *k == key).unwrap().1.clone();
-        let ski = match w[3] {
-            "Carver" => SkiPreset::Carver,
-            "Float" => SkiPreset::Float,
-            "Compact" => SkiPreset::Compact,
-            _ => SkiPreset::AllMountain,
-        };
+        let ski = SkiPreset::ALL
+            .into_iter()
+            .find(|s| format!("{s:?}") == w[3])
+            .unwrap_or_default();
         let mut inputs = Vec::new();
         for part in pair[1].split(' ') {
             let (many, rest) = part.split_once('*').expect("input");

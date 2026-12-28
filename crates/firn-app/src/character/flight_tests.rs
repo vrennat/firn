@@ -362,6 +362,50 @@ fn reached(grab: Grab, secs: f64, stick: f64) -> Vec<(f64, [f64; 2])> {
 
 /// The hand is on the ski soon, stays there while the skier tweaks it, and lets go.
 #[test]
+fn the_glove_stays_on_the_short_tail_at_different_heights() {
+    use firn_sim::ski::{SkiPreset, SkiShape};
+
+    let preset = SkiPreset::UltraCompact;
+    let shape = SkiShape::preset(preset);
+    for height in [0, Body::default().height, Body::STEPS - 1] {
+        let mut far = 0_f64;
+        let mut held = 0;
+        drop_from(
+            Body {
+                height,
+                ..Default::default()
+            },
+            4.905 * 2.5 * 2.5,
+            15.,
+            |t, s| {
+                for ski in &mut s.skis {
+                    ski.preset = Some(preset);
+                    let last = (ski.nodes.len() - 1) as f64;
+                    for (i, node) in ski.nodes.iter_mut().enumerate() {
+                        node.s = shape.tail() + shape.length * i as f64 / last;
+                        node.height = shape.base(node.s);
+                    }
+                }
+                grabbed(s, Some(Grab::Tail), t, 2.5);
+            },
+            |s, anim, pose| {
+                if (0.9..1.8).contains(&(s.time - 1.)) {
+                    assert_eq!(anim.skis(), preset);
+                    let skel = anim.skeleton();
+                    let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
+                    // The last joint is 3.6 cm in from the end on a 90 cm ski.
+                    let tail = at(Bone::SkiR0);
+                    far = far.max(at(Bone::HandR).distance(tail));
+                    held += 1;
+                }
+            },
+        );
+        assert!(held >= 50);
+        assert!(far < 0.11, "height {height} hand to tail {far} m");
+    }
+}
+
+#[test]
 fn every_grab_reaches_the_ski() {
     let mut wrong = false;
     for grab in GRABS {

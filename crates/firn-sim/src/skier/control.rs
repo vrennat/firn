@@ -1721,6 +1721,13 @@ impl Controller {
         // of the groove and spins.
         let edged = smoothstep(0.05, 0.25, fabs(f.edge[loaded]));
         let reach = lerp(t.press_reach[0], t.press_reach[1], edged);
+        // Leave half a boot sole between the centre of pressure and the
+        // end of the sidecut. A skiboard runs out of leverage much sooner.
+        let shape = &s.skis[0].shape;
+        let reach = fmin(
+            reach,
+            (fmin(shape.wide_tip, shape.wide_tail) - 0.15).max(0.),
+        );
         let strongest = fmin(t.boot_flex * 2.0, reach * force.length());
 
         let given = clamp(flexing, -strongest, strongest);
@@ -1794,7 +1801,20 @@ impl Controller {
             };
             // In switch, the tail is the leading end. Resist diving at
             // that end as well, especially as a flat pivot loads up again.
-            let diving = fmin(pitch * direction + free, 0.0);
+            // Snow drag below the ankle can pitch a short ski over its
+            // nose before there is enough shovel in the snow to lift it.
+            // Flex the ankle as the boot sinks, aiming up by at most
+            // 0.2 radians. Ease off for a sideslip or on a firm surface.
+            let snow = &s.skis[i].report;
+            let end = if direction > 0. {
+                shape.tip()
+            } else {
+                -shape.tail()
+            };
+            let float = (1. - smoothstep(0.45, 0.72, end))
+                * smoothstep(0.012, 0.10, snow.depth_mid)
+                * smoothstep(3., 11., fabs(snow.forward_speed));
+            let diving = fmin(pitch * direction + free - float * (free + 0.2), 0.0);
             // Damping comes in with the pull, so that it never lets go at once.
             let damped = smoothstep(0.0, 0.1, -diving) * (1.0 - level);
             let hold = (260.0 * pitch - 26.0 * rate) * level;

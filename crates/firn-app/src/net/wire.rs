@@ -603,11 +603,15 @@ impl Moment {
         })
     }
 
-    /// Puts the points of the bent skis where they are on skis of this kind.
+    /// The greeting identifies the ski. A moment carries the bend at
+    /// each station as a fraction of its length, never a second ID.
     pub fn fit(&mut self, skis: SkiPreset) {
         let shape = SkiShape::preset(skis);
-        for node in self.skier.skis.iter_mut().flat_map(|s| &mut s.nodes) {
-            node.s = shape.tail() + shape.length * node.s;
+        for ski in &mut self.skier.skis {
+            ski.preset = Some(skis);
+            for node in &mut ski.nodes {
+                node.s = shape.tail() + shape.length * node.s;
+            }
         }
     }
 }
@@ -669,6 +673,36 @@ pub mod tests {
     }
 
     #[test]
+    fn a_shared_ski_length_cannot_change_the_other_players_tail() {
+        let packet = Message::Skier(Box::new(moments()[0].clone())).bytes();
+        for skis in SkiPreset::ALL {
+            let mut hello = greeting();
+            hello.skis = skis;
+            let bytes = Message::Greeting(Box::new(hello)).bytes();
+            let Ok(Message::Greeting(other)) = Message::read(&bytes) else {
+                panic!("unreadable greeting for {skis:?}");
+            };
+            let Ok(Message::Skier(mut moment)) = Message::read(&packet) else {
+                panic!("unreadable skier");
+            };
+            moment.fit(other.skis);
+            let shape = SkiShape::preset(skis);
+            for mut foot in moment.skier.skis {
+                assert_eq!(crate::character::ski::preset(&foot), Some(skis));
+                assert!((foot.nodes[0].s - shape.tail()).abs() < 1e-9);
+                assert!((foot.nodes.last().unwrap().s - shape.tip()).abs() < 1e-9);
+                foot.preset = None;
+                let unique = SkiPreset::ALL
+                    .into_iter()
+                    .filter(|p| SkiShape::preset(*p).length == shape.length)
+                    .count()
+                    == 1;
+                assert_eq!(crate::character::ski::preset(&foot), unique.then_some(skis));
+            }
+        }
+    }
+
+    #[test]
     fn a_message_comes_out_as_it_went_in() {
         let sent = Message::Greeting(Box::new(greeting()));
         assert_eq!(Message::read(&sent.bytes()), Ok(sent));
@@ -698,8 +732,8 @@ pub mod tests {
                 assert_eq!(a.skis[i].attached, b.skis[i].attached);
                 assert_eq!(a.skis[i].surface, b.skis[i].surface);
                 for (a, b) in a.skis[i].nodes.iter().zip(&b.skis[i].nodes) {
-                    // The body of a fall has skis of one length, whatever is worn.
-                    // The other player sees the real length all the time.
+                    // The original five crash bodies use a common ski span.
+                    // The receiving end always draws the selected length.
                     if sent.skier.mode != SkierMode::Crashed {
                         assert!((a.s - b.s).abs() < 1e-9, "{a:?} {b:?}");
                     }

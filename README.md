@@ -407,7 +407,13 @@ The shortcuts `C` and `V` also work while editing a piece.
 In **Skis & light**, **Night** is by the moon and your headlamp. The Terrain Park,
 Halfmoon and Sidetrack have floodlights.
 
-In the same tab, try the 165 cm Compact and the 195 cm Float on the same
+In the same tab, try the **90 cm Ultra-compact** on a gentle groomer.
+For a closer comparison, pivot to switch on the **178 cm Twin tip** and
+**178 cm Flat tail** in powder. Watch the end that leads once you're
+skiing backwards. See [How the skis meet the snow](docs/ski-shapes.md)
+for the differences in shape and the footage behind them.
+
+You can also compare the 165 cm Compact and the 195 cm Float on the same
 line. The default is the 180 cm All-mountain. Every skier weighs 87 kg
 including equipment. Height and build in the wardrobe only change appearance.
 

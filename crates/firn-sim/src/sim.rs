@@ -934,6 +934,7 @@ impl Sim {
             out.grind = Default::default();
             out.trick = Default::default();
             for ski in &mut out.skis {
+                ski.preset = Some(self.setup.ski);
                 ski.load = 0.0;
                 ski.side_force = 0.0;
                 ski.spray_rate = 0.0;
@@ -960,6 +961,7 @@ impl Sim {
             out.boots[i] = Pose::new(s.ankle(i), foot.pose.q);
             let r = &ski.report;
             let k = &mut out.skis[i];
+            k.preset = Some(self.setup.ski);
             k.pose = foot.pose;
             k.attached = true;
             for (j, node) in k.nodes.iter_mut().enumerate() {

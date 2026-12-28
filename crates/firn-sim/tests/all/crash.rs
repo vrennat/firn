@@ -7,7 +7,7 @@ use firn_sim::{
     input::{Buttons, InputFrame},
     math::{Pcg32, Pose},
     sim::{Setup, Sim, Spawn, TICK},
-    ski::{Body, SkiPreset},
+    ski::{Body, SkiPreset, SkiShape},
     snapshot::{SimEvent, SkierMode, Snapshot},
     snow::{BODY, ContactProfile, SkiMark, SnowPreset, SnowTiles, Spray, SurfaceDesc},
     terrain::{Bounds, Obstacle, ObstacleKind, SurfacePoint, Terrain},
@@ -478,6 +478,59 @@ fn tipped(ground: &Plane, speed: f64, axis: DVec3) -> CrashStart {
         input.feet[i].pose = Pose::new(hill * DVec3::new(x, 0., 0.), hill);
     }
     input
+}
+
+#[test]
+fn released_skis_keep_their_profile_through_both_heel_clicks() {
+    let hill = Plane::preset(12., SnowPreset::FirmGroomed);
+    for ski in [
+        SkiPreset::UltraCompact,
+        SkiPreset::TwinTip,
+        SkiPreset::FlatTail,
+    ] {
+        let shape = SkiShape::preset(ski);
+        let mut sim = Sim::new(
+            &hill,
+            Spawn::default(),
+            Setup {
+                ski,
+                ..Default::default()
+            },
+        );
+        let mut release = tipped(&hill, 11., DVec3::Z);
+        release.attached = [false; 2];
+        sim.falls.get_up = true;
+        sim.topple(&release);
+        let mut clicks = [0; 2];
+        let mut up = false;
+        for _ in 0..6000 {
+            sim.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            for foot in &s.skis {
+                assert_eq!(foot.preset, Some(ski));
+                let tail = foot.nodes.first().unwrap();
+                let tip = foot.nodes.last().unwrap();
+                assert!((tail.s - shape.tail()).abs() < 1e-9);
+                assert!((tip.s - shape.tip()).abs() < 1e-9);
+                if !foot.attached {
+                    assert!((tail.height - shape.base(tail.s)).abs() < 1e-9);
+                    assert!((tip.height - shape.base(tip.s)).abs() < 1e-9);
+                }
+            }
+            for event in &s.events {
+                if let SimEvent::BindingLatch { ski } = event {
+                    clicks[*ski] += 1;
+                }
+            }
+            if s.events.contains(&SimEvent::BackUp) {
+                assert!(s.skis.iter().all(|foot| foot.attached));
+                up = true;
+                break;
+            }
+        }
+        assert!(up, "{ski:?} did not get back up");
+        assert_eq!(clicks, [1, 1], "{ski:?}");
+    }
 }
 
 #[test]

@@ -20,15 +20,21 @@ pub enum SkiPreset {
     // Append only. Tapes and multiplayer use these indices.
     Compact,
     Float,
+    UltraCompact,
+    TwinTip,
+    FlatTail,
 }
 
 impl SkiPreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Carver,
         Self::AllMountain,
         Self::Powder,
         Self::Compact,
         Self::Float,
+        Self::UltraCompact,
+        Self::TwinTip,
+        Self::FlatTail,
     ];
 
     pub fn name(self) -> &'static str {
@@ -38,6 +44,9 @@ impl SkiPreset {
             Self::Powder => "Powder",
             Self::Compact => "Compact",
             Self::Float => "Float",
+            Self::UltraCompact => "Ultra-compact",
+            Self::TwinTip => "Twin tip",
+            Self::FlatTail => "Flat tail",
         }
     }
 }
@@ -79,6 +88,55 @@ pub struct SkiShape {
 impl SkiShape {
     pub fn preset(preset: SkiPreset) -> Self {
         match preset {
+            // A short, wide skiboard, with 62 cm of running length and
+            // a centred binding. The boot and binding stay full sized.
+            SkiPreset::UltraCompact => Self {
+                length: 0.90,
+                waist: 0.112,
+                radius: 5.3,
+                setback: 0.,
+                wide_tip: 0.334,
+                wide_tail: 0.334,
+                camber: 0.0015,
+                rise_from_tip: 0.31,
+                rise_from_tail: 0.31,
+                rise_tip: 0.047,
+                rise_tail: 0.047,
+                bend_mid: 170.,
+                bend_tip: 24.,
+                bend_tail: 24.,
+                twist_mid: 135.,
+                twist_end: 30.,
+                thick_mid: 0.016,
+                thick_end: 0.006,
+            },
+            SkiPreset::TwinTip => Self {
+                length: 1.78,
+                waist: 0.094,
+                radius: 17.5,
+                setback: 0.,
+                wide_tip: 0.74,
+                wide_tail: 0.74,
+                camber: 0.004,
+                rise_from_tip: 0.64,
+                rise_from_tail: 0.64,
+                rise_tip: 0.065,
+                rise_tail: 0.065,
+                bend_mid: 300.,
+                bend_tip: 38.,
+                bend_tail: 38.,
+                twist_mid: 200.,
+                twist_end: 45.,
+                thick_mid: 0.018,
+                thick_end: 0.007,
+            },
+            // Keep the mount, stiffness, swing weight and sidecut identical
+            // to the twin. Only the last part of the base changes.
+            SkiPreset::FlatTail => Self {
+                rise_from_tail: 0.79,
+                rise_tail: 0.010,
+                ..Self::preset(SkiPreset::TwinTip)
+            },
             SkiPreset::Compact | SkiPreset::Float => {
                 let mut ski = Self::preset(SkiPreset::AllMountain);
                 let long = preset == SkiPreset::Float;
@@ -299,9 +357,14 @@ mod tests {
             assert!((ski.tip() - ski.tail() - ski.length).abs() < 1.0e-12);
             assert!((ski.half_width(0.0) * 2.0 - ski.waist).abs() < 1.0e-12);
             let area = ski.area();
-            assert!((0.12..0.26).contains(&area), "{preset:?} area {area}");
             let swing = ski.swing();
-            assert!((0.3..0.8).contains(&swing), "{preset:?} swing {swing}");
+            let (surface, inertia) = if preset == SkiPreset::UltraCompact {
+                (0.10..0.11, 0.055..0.075)
+            } else {
+                (0.12..0.26, 0.3..0.8)
+            };
+            assert!(surface.contains(&area), "{preset:?} area {area}");
+            assert!(inertia.contains(&swing), "{preset:?} swing {swing}");
             let mut s = ski.tail() + 0.01;
             while s < ski.tip() - 0.01 {
                 let (_, d) = ski.base_and_slope(s);

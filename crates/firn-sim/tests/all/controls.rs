@@ -102,8 +102,15 @@ fn the_shovels_cannot_pass_through_each_other_on_compression() {
         }
         assert!(flew && sim.snapshot().mode == SkierMode::Skiing);
         // Only skis that splay are pressed together here.
-        let most = if splaying { 0.05 } else { f64::INFINITY };
-        assert!((0.0..most).contains(&least), "{ski:?} gap {least} m");
+        // The same toe-in turns a half-length shovel through a smaller arc.
+        let expected = if !splaying {
+            0.0..f64::INFINITY
+        } else if ski == SkiPreset::UltraCompact {
+            0.05..0.12
+        } else {
+            0.0..0.05
+        };
+        assert!(expected.contains(&least), "{ski:?} gap {least} m");
     }
 }
 
