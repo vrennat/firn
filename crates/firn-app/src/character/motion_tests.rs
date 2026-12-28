@@ -336,18 +336,6 @@ fn tree_recovery(speed: f64, across: f64, radius: f64, hz: i32) -> Recovery {
     )
 }
 
-fn single_tree(
-    lane: Lane,
-    ski: SkiPreset,
-    start: f64,
-    speed: f64,
-    across: f64,
-    radius: f64,
-) -> (Ride, DVec3) {
-    let (ride, trees) = trees_on_slope(lane, ski, start, speed, &[(across, 0., radius)]);
-    (ride, trees[0].position)
-}
-
 fn trees_on_slope(
     lane: Lane,
     ski: SkiPreset,
@@ -1449,10 +1437,25 @@ fn a_swinging_pole_passes_outside_the_folded_knees_and_skis() {
     assert!(frames > 30);
 }
 
+// A centre hit that overloads both bindings before the skier gets up.
+// Share the impact so the toe, heel and retrieval checks cover the same fall.
+fn both_skis_off() -> (Ride, Vec<Obstacle>) {
+    trees_on_slope(
+        Lane::Groomed,
+        SkiPreset::AllMountain,
+        60.,
+        12.,
+        &[(0., 0., 0.20)],
+    )
+}
+
 #[test]
 fn a_released_ski_leaves_and_returns_at_the_boot() {
-    for (speed, across) in [(18., 0.12), (13., 0.)] {
-        let r = tree_recovery(speed, across, 0.16, 60);
+    let (ride, trees) = both_skis_off();
+    for r in [
+        tree_recovery(18., 0.12, 0.16, 60),
+        measure_recovery(ride, &trees, 60),
+    ] {
         assert!(r.limbs > 0.08, "{r:?}");
         assert!(r.released > 0. && r.released < 0.18, "{r:?}");
         assert!(r.latched > 0. && r.latched < 0.025, "{r:?}");
@@ -1500,7 +1503,7 @@ fn a_ski_keeps_its_turn_when_the_heel_releases_beside_a_tree() {
 
 #[test]
 fn each_heel_clamp_closes_with_its_own_boot() {
-    let (mut ride, _) = single_tree(Lane::Groomed, SkiPreset::AllMountain, 60., 13., 0., 0.16);
+    let (mut ride, _) = both_skis_off();
     let mut anim = Animator::new(&Default::default());
     let mut hit = None;
     let mut open = [false; 2];
@@ -1543,7 +1546,8 @@ fn each_heel_clamp_closes_with_its_own_boot() {
 #[test]
 fn the_toe_finds_the_binding_before_each_heel_steps_down() {
     for hz in [30, 60, 120] {
-        let both = tree_recovery(13., 0., 0.16, hz);
+        let (ride, trees) = both_skis_off();
+        let both = measure_recovery(ride, &trees, hz);
         assert_eq!(both.toe_in, [true; 2], "{hz} Hz, {both:?}");
         let [left, right] = both.closed.map(Option::unwrap);
         assert!(
@@ -1593,7 +1597,8 @@ fn the_long_ends_clear_the_bark_even_when_the_tree_is_between_the_skis() {
 
 #[test]
 fn moving_a_ski_during_the_skip_cannot_steer_the_body() {
-    let (mut ride, trunk) = single_tree(Lane::Groomed, SkiPreset::AllMountain, 60., 13., 0., 0.16);
+    let (mut ride, trees) = both_skis_off();
+    let trunk = trees[0].position;
     let mut original = Animator::new(&Default::default());
     let mut changed = original.clone();
     let mut hit = None;
