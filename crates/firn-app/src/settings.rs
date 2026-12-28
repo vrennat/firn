@@ -286,8 +286,8 @@ pub enum HudMode {
 /// Units for speeds and distances shown to the player. The simulation is SI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Units {
-    #[default]
     Metric,
+    #[default]
     Imperial,
 }
 
@@ -691,7 +691,7 @@ impl Default for UserSettings {
             } else {
                 LocalSkiers::Mixed
             },
-            units: Units::Metric,
+            units: Units::default(),
             button_hints: true,
             flips_landed: 0,
             spins_landed: 0,
@@ -1164,6 +1164,21 @@ pub fn default_storage() -> Box<dyn Storage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_settings_use_miles_and_feet_and_saved_metric_stays_metric() {
+        for units in [
+            Units::default(),
+            UserSettings::default().units,
+            UserSettings::from_ron_recover("(camera: Chase)").units,
+        ] {
+            assert_eq!(units.speed_text(10.), "22 mph");
+            assert_eq!(units.height_text(100.), "328 ft");
+        }
+        let saved = UserSettings::from_ron_recover("(units: Metric)");
+        assert_eq!(saved.units.speed_text(10.), "36 km/h");
+        assert_eq!(saved.units.height_text(100.), "100 m");
+    }
 
     #[test]
     fn removed_keys_are_ignored_without_resetting_remaining_settings() {

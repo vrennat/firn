@@ -509,6 +509,8 @@ fn pointer_can_get_up_after_a_fall() {
 #[test]
 fn slope_warning_only_appears_while_skiing_uphill() {
     let mut game = session();
+    // Exercise the wider three-digit speed and label, regardless of the default.
+    game.settings.units = crate::settings::Units::Metric;
     game.begin_drop_in();
     // The groomed lane falls 15° toward +Z here, with a flat runout past z=576.
     game.last_snapshot.com = DVec3::new(20., 0., 100.);
@@ -581,8 +583,9 @@ fn skiing_switch_only_changes_the_stance_after_the_start_hints_fade() {
     }
     ski(&mut game, 293);
     let before = frame(&mut game);
+    let unit = game.settings.units.speed(0.).1;
     let speed_y =
-        |labels: &[(String, Rect)]| labels.iter().find(|(s, _)| s == "km/h").unwrap().1.bottom();
+        |labels: &[(String, Rect)]| labels.iter().find(|(s, _)| s == unit).unwrap().1.bottom();
     assert!(!has(&before, "Brake"));
     assert!(!has(&before, "Switch"));
     for expected in [true, false] {
