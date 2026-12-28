@@ -8,6 +8,7 @@ pub fn run(_args: &[String]) -> Result<(), String> {
         "cargo",
         &[
             "clippy",
+            "--locked",
             "--workspace",
             "--all-targets",
             "--",
@@ -15,11 +16,12 @@ pub fn run(_args: &[String]) -> Result<(), String> {
             "warnings",
         ],
     )?;
-    sh("cargo", &["test", "--workspace", "--quiet"])?;
+    sh("cargo", &["test", "--locked", "--workspace", "--quiet"])?;
     sh(
         "cargo",
         &[
             "clippy",
+            "--locked",
             "--target",
             "wasm32-unknown-unknown",
             "-p",
@@ -36,6 +38,7 @@ pub fn run(_args: &[String]) -> Result<(), String> {
         "cargo",
         &[
             "build",
+            "--locked",
             "--target",
             "wasm32-unknown-unknown",
             "-p",

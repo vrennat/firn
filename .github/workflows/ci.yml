@@ -1,6 +1,5 @@
 name: ci
-# By hand only: this needs a Mac, and Mac minutes come out of the monthly
-# allowance that every private repo shares. Run `cargo xtask ci` locally.
+# Run on demand on macOS or use `cargo xtask ci` locally.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -8,7 +7,7 @@ jobs:
   ci:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - run: rustup show
