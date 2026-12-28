@@ -931,13 +931,22 @@ fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
             [0.15935, 0.01339, -1.06241, -1.24979],
             true,
         ),
-        // The free leg is still swinging as the rise starts.
+        // On the glancing line both bindings hold. Three centimetres
+        // closer to the centre the free leg is still swinging at the rise.
         (
             Lane::Ice,
             SkiPreset::AllMountain,
             198.,
             15.02182,
             [0.224, 0.08482, -1.38326, 0.61449],
+            false,
+        ),
+        (
+            Lane::Ice,
+            SkiPreset::AllMountain,
+            198.,
+            15.02182,
+            [0.224, 0.05482, -1.38326, 0.61449],
             true,
         ),
     ] {
@@ -952,10 +961,10 @@ fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
             );
             let (_, bark, released) =
                 dressed_clearance(ride, &trees, &mesh, Default::default(), hz);
-            assert_eq!(released, free, "{lane:?} {ski:?} at {hz} Hz");
+            assert_eq!(released, free, "{lane:?} {ski:?} at {dx} m, {hz} Hz");
             assert!(
                 bark >= 0.,
-                "{lane:?} {ski:?} at {hz} Hz, trunk gap {bark} m"
+                "{lane:?} {ski:?} at {dx} m, {hz} Hz, trunk gap {bark} m"
             );
         }
     }
