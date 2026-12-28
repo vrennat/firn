@@ -93,6 +93,9 @@ impl GameSession {
             self.map.release_first(input);
             return;
         }
+        if actions.lift && self.board() {
+            return;
+        }
         let ending = self
             .expedition
             .as_ref()

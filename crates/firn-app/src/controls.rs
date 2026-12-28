@@ -77,6 +77,8 @@ pub struct MenuActions {
     pub feedback: bool,
     /// Touchpad click, D-pad left, or M. Never a finger resting on the pad.
     pub mountain_map: bool,
+    /// An intentional press at a lower station.
+    pub lift: bool,
     /// Discrete route selection independent of stick movement on the map.
     pub map_run: i8,
     pub tuning_toggle: bool,
@@ -793,6 +795,7 @@ impl Controls {
             mountain_map: key_edge(KeyM)
                 || pad_edge(pad.touchpad, self.prev_pad.touchpad)
                 || pad_edge(pad.dpad_left, self.prev_pad.dpad_left),
+            lift: key_edge(KeyL) || pad_edge(pad.dpad_right, self.prev_pad.dpad_right),
             map_run: i8::from(
                 key_edge(ArrowDown) || pad_edge(pad.dpad_down, self.prev_pad.dpad_down),
             ) - i8::from(
@@ -901,6 +904,29 @@ mod tests {
         };
         assert!(frame().mountain_map);
         assert!(!frame().mountain_map);
+    }
+
+    #[test]
+    fn lift_is_one_press_per_ride() {
+        for keyboard in [true, false] {
+            let mut c = test_controls(HashSet::new());
+            for _ in 0..2 {
+                for frame in 0..35 {
+                    let held = frame < 30;
+                    if keyboard {
+                        c.key_event(KeyL, held);
+                    }
+                    let pad = PadSnapshot {
+                        dpad_right: !keyboard && held,
+                        ..Default::default()
+                    };
+                    let pad = c.select_pad(&[(5, pad)]);
+                    let a = c.frame_with_pad(pad, 1. / 60., InputOptions::default()).2;
+                    assert_eq!(a.lift, frame == 0);
+                    assert!(!a.mountain_map);
+                }
+            }
+        }
     }
 
     #[test]

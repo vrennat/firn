@@ -410,6 +410,24 @@ pub(super) fn draw_skiing(
             items.push((PromptGlyph::Pause, "Pause", UiCommand::Pause));
             cmd = action_bar(ctx, theme, device, session.pad_style(), &items, scale);
         }
+    } else if let Some(lift) = session.nearby_lift() {
+        let name = &session.mapped_place().lines[lift.drop].0;
+        cmd = action_bar(
+            ctx,
+            theme,
+            device,
+            session.pad_style(),
+            &[
+                (
+                    PromptGlyph::Gondola,
+                    &format!("Gondola to {name}"),
+                    UiCommand::Gondola,
+                ),
+                (PromptGlyph::MountainMap, "Map", UiCommand::EnterMountainMap),
+                (PromptGlyph::Pause, "Pause", UiCommand::Pause),
+            ],
+            scale,
+        );
     } else if session.lap_over() {
         // Shown to everybody: nobody should have to ask what to do down here.
         paint_prompt_bar(

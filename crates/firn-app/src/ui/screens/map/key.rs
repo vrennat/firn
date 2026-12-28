@@ -43,15 +43,17 @@ impl Legend<'_> {
         self.text(at(48.), &place.name, 35., t.text_primary());
         self.rule(r, at(83.).y);
         self.text(at(109.), place.lines_are, 18., t.text_muted());
-        crate::ui::prompts::paint_badge(
-            p,
-            t,
-            at(109.) + vec2(130. * s, 0.),
-            PromptGlyph::MapRuns,
-            self.device,
-            g.pad_style(),
-            s * 0.9,
-        );
+        if g.map.ascent.is_none() {
+            crate::ui::prompts::paint_badge(
+                p,
+                t,
+                at(109.) + vec2(130. * s, 0.),
+                PromptGlyph::MapRuns,
+                self.device,
+                g.pad_style(),
+                s * 0.9,
+            );
+        }
         let (hover, click) = p
             .ctx()
             .input(|i| (i.pointer.hover_pos(), i.pointer.primary_clicked()));
@@ -62,7 +64,9 @@ impl Legend<'_> {
         for (i, (name, _)) in place.lines.iter().enumerate() {
             let row =
                 Rect::from_min_size(start + vec2(0., i as f32 * row_h), vec2(r.width(), row_h));
-            let over = hover.is_some_and(|q| row.contains(q)) && g.confirm.is_none();
+            let over = hover.is_some_and(|q| row.contains(q))
+                && g.confirm.is_none()
+                && g.map.ascent.is_none();
             let focus = i == index;
             let fg = if focus {
                 t.accent()
@@ -227,6 +231,37 @@ impl Legend<'_> {
             t.text_muted(),
         );
         self.rule(r, at(0., 83.).y);
+        if let Some(ascent) = map.ascent {
+            let lift = ascent.lift;
+            let (pos, remaining) = ascent.position(g);
+            let altitude = pos.y;
+            self.text(at(0., 109.), "Riding up", 17., t.accent());
+            self.text(
+                at(0., 146.),
+                &g.mapped_place().lines[lift.drop].0,
+                21.,
+                skin,
+            );
+            self.text(at(0., 188.), u.height_text(altitude), 28., skin);
+            let dist = u.distance_text(remaining);
+            self.text(
+                at(0., 223.),
+                format!("{dist} to station"),
+                15.,
+                t.text_muted(),
+            );
+            let end = r.right();
+            let left = at(0., 260.);
+            p.line_segment([left, pos2(end, left.y)], Stroke::new(4. * s, t.well()));
+            p.line_segment(
+                [
+                    left,
+                    pos2(left.x + r.width() * ascent.progress() as f32, left.y),
+                ],
+                Stroke::new(4. * s, ink::MARK),
+            );
+            return;
+        }
         self.text(
             at(0., 109.),
             if map.on_mark() {

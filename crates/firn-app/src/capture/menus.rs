@@ -83,7 +83,96 @@ pub(crate) fn map(
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.ride.snapshot().tick, snap.tick);
     assert_eq!(game.ride.snapshot().pelvis, snap.pelvis);
-    capture("bearing", game, Gamepad)
+    capture("bearing", game, Gamepad)?;
+    if game.ride.place() == "nightjar" {
+        village(game, &mut capture)?;
+    }
+    Ok(())
+}
+
+/// A complete lap on either side of the saddle, starting the second one from
+/// the gondola. Drive the live session with an input held per display frame.
+/// No direct position changes, fall recovery or menu restarts on either lap.
+fn village(
+    g: &mut GameSession,
+    capture: &mut impl FnMut(&str, &mut GameSession, InputDevice) -> Result<(), String>,
+) -> Result<(), String> {
+    use firn_sim::pilot::{Pilot, Plan};
+    let toggle = MenuActions {
+        mountain_map: true,
+        ..Default::default()
+    };
+    g.drop_in_sync()?;
+    let mut pilot = Pilot::new(Plan::Glide, 2);
+    for run in 0..=1 {
+        let path: Vec<_> = g.ride.hill.world().unwrap().mountain().route(run).collect();
+        let mut at = 0;
+        for frame in 1..=60 * 180 {
+            let p = g.last_snapshot.com;
+            let far = |k: usize| (path[k].0 - p.x).hypot(path[k].1 - p.z);
+            at = (at..(at + 60).min(path.len()))
+                .min_by(|a, b| far(*a).total_cmp(&far(*b)))
+                .unwrap();
+            let (x, z) = path[(at + 45).min(path.len() - 1)];
+            pilot.plan = Plan::Reach { x, z, speed: 18. };
+            let input = pilot.drive(g.ride.sim().unwrap(), &*g.ride.hill);
+            g.step_frame(1. / 60., input, DVec2::ZERO, Default::default());
+            if g.ride.sim().unwrap().fall().is_some() {
+                return Err(format!("fall on lap {run} after {at} m, at {p:.1?}"));
+            }
+            if g.nearby_lift().is_some() && at + 12 >= path.len() {
+                println!(
+                    "lap {} reached a gondola at {p:.1?} in {:.2} s, {} route metres, {} trail samples",
+                    run + 1,
+                    frame as f64 / 60.,
+                    at,
+                    g.trail.points().len()
+                );
+                break;
+            }
+            let _ = g.take_pending_spray();
+        }
+        if g.nearby_lift().is_none() || at + 12 < path.len() {
+            return Err(format!(
+                "no lift on lap {run} after {at} m at {:.1?}",
+                g.last_snapshot.com
+            ));
+        }
+        if run == 0 {
+            capture("apron", g, Gamepad)?;
+            step(g, toggle);
+            step(
+                g,
+                MenuActions {
+                    map_run: 1,
+                    ..Default::default()
+                },
+            );
+            step(
+                g,
+                MenuActions {
+                    lift: true,
+                    ..Default::default()
+                },
+            );
+            for _ in 0..54 {
+                step(g, Default::default());
+            }
+            assert_eq!(g.map.ascent.unwrap().lift.drop, 1);
+            capture("ascent", g, Gamepad)?;
+            for _ in 0..64 {
+                step(g, Default::default());
+            }
+            assert_eq!(g.screen, Screen::Skiing);
+            assert_eq!(g.settings.drop_index, 1);
+            capture("return", g, Gamepad)?;
+        }
+    }
+    step(g, toggle);
+    settle(g);
+    let points = g.trail.points();
+    assert!(points[0].segment != points.last().unwrap().segment);
+    capture("laps", g, Gamepad)
 }
 
 pub(crate) fn run(

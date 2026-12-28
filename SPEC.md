@@ -1414,6 +1414,11 @@ to zero. The numbers are in `data/haptics.ron`.
   trails, lifts and restart pin. Find the skier, pan, zoom, inspect a route
   or mark a location to follow. A waypoint is independent of the restart pin.
   The skied line can show speed, load or slip. Restarts break the line.
+- **Gondolas** give solo skiers another lap on the same snow. D-pad right
+  or L near the bottom station boards from skis or the map. Only runs by
+  that lift's upper station qualify. Previewing a route breaks ties.
+  Back cancels, Confirm skips and reduced motion goes straight to the top.
+  Boarding starts a fresh replay and stats, preserving the pin and tracks.
 - **Replay** shows the last run from recorded poses with several camera angles.
 - **Conditions:**
 

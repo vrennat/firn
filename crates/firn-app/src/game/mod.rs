@@ -4,6 +4,7 @@
 mod commands;
 mod company;
 pub mod expedition;
+mod lifts;
 pub mod loader;
 pub(crate) mod map;
 mod menus;
@@ -279,6 +280,7 @@ pub enum UiCommand {
     Resume,
     GetUp,
     RestartRun,
+    Gondola,
     EnterMountainMap,
     MapRun(usize),
     MapCentre,
@@ -758,6 +760,9 @@ impl GameSession {
                 self.sync_settings_to_subsystems();
             }
             self.get_up_requested = false;
+            if next != Screen::MountainMap {
+                self.map.ascent = None;
+            }
             self.screen = next;
             self.confirm = None;
             self.transition_t = if self.settings.reduced_motion {

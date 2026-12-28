@@ -12,8 +12,51 @@ impl GameSession {
         }
     }
 
+    /// Start a fresh segment without erasing the mountain's snow or the
+    /// line just skied. No replay frame, spray or statistics cross a lift.
+    pub(super) fn finish_restart(&mut self) {
+        self.slide = None;
+        self.trick_note = None;
+        self.replay_player = None;
+        self.last_replay_frame = None;
+        self.replay_spray_cursor = None;
+        self.pending_spray.clear();
+        self.clear_spray_needed = true;
+        self.last_snapshot = self.ride.snapshot().clone();
+        // Sim::restart appends to the previous tick's event list.
+        self.last_snapshot.events.clear();
+        self.last_snapshot.events.push(SimEvent::Restart);
+        self.replay_buffer.clear();
+        self.replay_buffer.record(&self.last_snapshot, &[], &[]);
+        self.last_mark_record_time = 0.0;
+        self.reset_replay_snow_state();
+        self.trail.record(&self.last_snapshot);
+        self.stats.record(&self.last_snapshot);
+        self.sync_settings_to_subsystems();
+        self.crash_timer = 0.0;
+        self.restart_hold_progress = 0.0;
+        self.camera.reset_cut();
+        self.last_view = self.camera.update(
+            &self.last_snapshot,
+            &*self.ride.hill,
+            0.0,
+            InputFrame::default(),
+            DVec2::ZERO,
+        );
+        self.camera_cut_needed = true;
+        self.set_screen(Screen::Skiing);
+    }
+
     /// Executes a UI command produced by pointer clicks or keyboard/gamepad menus.
     pub fn apply_command(&mut self, cmd: UiCommand) {
+        if self.map.ascent.is_some() && cmd != UiCommand::Quit {
+            match cmd {
+                UiCommand::Back => self.cancel_lift(),
+                UiCommand::Gondola => self.finish_lift(),
+                _ => {}
+            }
+            return;
+        }
         // The pending job owns the world and its selected conditions.
         if matches!(self.screen, Screen::Loading { .. }) && cmd != UiCommand::Quit {
             return;
@@ -294,34 +337,10 @@ impl GameSession {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.end_input_session();
                 self.ride.restart(self.ride.pin());
-                self.replay_player = None;
-                self.last_replay_frame = None;
-                self.replay_spray_cursor = None;
-                self.pending_spray.clear();
-                self.clear_spray_needed = true;
-                self.last_snapshot = self.ride.snapshot().clone();
-                // Sim::restart appends to the previous tick's event list.
-                self.last_snapshot.events.clear();
-                self.last_snapshot.events.push(SimEvent::Restart);
-                self.replay_buffer.clear();
-                self.replay_buffer.record(&self.last_snapshot, &[], &[]);
-                self.last_mark_record_time = 0.0;
-                self.reset_replay_snow_state();
-                self.trail.record(&self.last_snapshot);
-                self.stats.record(&self.last_snapshot);
-                self.sync_settings_to_subsystems();
-                self.crash_timer = 0.0;
-                self.restart_hold_progress = 0.0;
-                self.camera.reset_cut();
-                self.last_view = self.camera.update(
-                    &self.last_snapshot,
-                    &*self.ride.hill,
-                    0.0,
-                    InputFrame::default(),
-                    DVec2::ZERO,
-                );
-                self.camera_cut_needed = true;
-                self.set_screen(Screen::Skiing);
+                self.finish_restart();
+            }
+            UiCommand::Gondola => {
+                self.board();
             }
             UiCommand::EnterMountainMap => self.enter_map(),
             UiCommand::MapRun(index) => self.select_map_run(index),

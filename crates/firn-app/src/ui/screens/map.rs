@@ -164,7 +164,7 @@ pub(super) fn draw(
     );
     let mut cmd = if let Some(i) = ink::paint(&paint, game, &view, s) {
         UiCommand::MapRun(i)
-    } else if game.confirm.is_none() {
+    } else if game.confirm.is_none() && game.map.ascent.is_none() {
         pointer(ctx, room, &mut game.map)
     } else {
         UiCommand::None
@@ -182,6 +182,19 @@ pub(super) fn draw(
     info.readings(key, &view);
     if game.confirm.is_some() {
         return UiCommand::None;
+    }
+    if game.map.ascent.is_some() {
+        return action_bar(
+            ctx,
+            theme,
+            device,
+            game.pad_style(),
+            &[
+                (PromptGlyph::Confirm, "Skip ride", UiCommand::Gondola),
+                (PromptGlyph::Back, "Cancel", UiCommand::Back),
+            ],
+            s,
+        );
     }
     let mark = if game.map.on_mark() {
         "Remove"
@@ -209,6 +222,11 @@ pub(super) fn draw(
             "Clear tracks",
             UiCommand::Ask(Confirm::ClearTracks),
         ));
+    }
+    let label;
+    if let Some(lift) = game.nearby_lift() {
+        label = format!("Lift to {}", game.mapped_place().lines[lift.drop].0);
+        actions.push((PromptGlyph::Gondola, &label, UiCommand::Gondola));
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
     let bar = action_bar(ctx, theme, device, game.pad_style(), &actions, s);

@@ -84,6 +84,7 @@ pub enum PromptGlyph {
     Switch,
     MountainMap,
     MapRuns,
+    Gondola,
     Spin,
     Flip,
     Grab,
@@ -101,6 +102,7 @@ impl PromptGlyph {
             && let Some(shared) = match self {
                 Self::Navigate => Some("D-PAD"),
                 Self::MapRuns => Some("D-PAD UP / DOWN"),
+                Self::Gondola => Some("D-PAD RIGHT"),
                 Self::ReplayView => Some("D-PAD UP"),
                 Self::Orbit => Some("RS"),
                 Self::Fly => Some("LS"),
@@ -188,6 +190,7 @@ impl PromptGlyph {
                 Self::NextShot => Badge::Pill("E"),
                 Self::Navigate => Badge::Pill("ARROWS"),
                 Self::MapRuns => Badge::Pill("UP / DOWN"),
+                Self::Gondola => Badge::Pill("L"),
                 Self::Camera | Self::ReplayView => Badge::Pill("C"),
                 Self::Orbit => Badge::Pill("ARROWS"),
                 Self::Fly => Badge::Pill("WASD"),

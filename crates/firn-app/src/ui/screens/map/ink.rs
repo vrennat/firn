@@ -322,6 +322,34 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         avoid.push(at);
     }
     let hit = numbers(p, game, view, s, avoid);
+    if let Some(ascent) = map.ascent {
+        let start = view.at(ascent.lift.bottom);
+        let (point, _) = ascent.position(game);
+        let at = view.at(DVec2::new(point.x, point.z));
+        let cable = [start, at];
+        p.line_segment(cable, Stroke::new(4.8 * s, INK));
+        p.line_segment(cable, Stroke::new(2.4 * s, MARK));
+        p.circle_filled(at, 15. * s, INK);
+        p.circle_stroke(at, 15. * s, Stroke::new(1.6 * s, PAPER));
+        p.line_segment([at - vec2(0., 10.) * s, at], Stroke::new(2. * s, MARK));
+        p.rect_filled(
+            Rect::from_center_size(at + vec2(0., 1.) * s, vec2(17., 14.) * s),
+            4.,
+            MARK,
+        );
+        for x in [-3.4, 3.4] {
+            p.rect_filled(
+                Rect::from_center_size(at + vec2(x, 0.) * s, vec2(5., 6.) * s),
+                1.,
+                INK,
+            );
+        }
+        return None;
+    } else if let Some(lift) = game.nearby_lift() {
+        let base = view.at(lift.bottom);
+        p.circle(base, 8. * s, MARK, Stroke::new(1.5 * s, INK));
+        p.rect_filled(Rect::from_center_size(base, vec2(7., 7.) * s), 1., INK);
+    }
     let body = snap.pelvis.forward();
     let d = DVec2::new(snap.velocity.x, snap.velocity.z);
     let f = if d.length_squared() > 2. {

@@ -17,6 +17,7 @@ pub(crate) struct MountainMap {
     ignore_zoom: bool,
     /// A visual bearing for this run only. Never a spawn or a saved pin.
     pub waypoint: Option<DVec2>,
+    pub ascent: Option<lifts::Ascent>,
 }
 
 impl MountainMap {
@@ -131,8 +132,12 @@ impl GameSession {
     }
 
     pub(super) fn step_map(&mut self, dt: f64, input: InputFrame, a: MenuActions, confirm: bool) {
-        if a.back || a.mountain_map || a.pause {
+        if self.map.ascent.is_some() {
+            self.ride_up(dt, a, confirm);
+        } else if a.back || a.mountain_map || a.pause {
             self.apply_command(UiCommand::Back);
+        } else if a.lift {
+            self.board();
         } else if a.camera_cycle && self.expedition.is_none() {
             self.apply_command(UiCommand::Ask(Confirm::ClearTracks));
         } else if a.action_x {

@@ -379,6 +379,125 @@ fn press(game: &mut GameSession, set: impl Fn(&mut MenuActions)) {
     game.step_frame(0.01, InputFrame::default(), DVec2::ZERO, actions);
 }
 
+fn nightjar() -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place("nightjar");
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    g
+}
+
+fn arrive(g: &mut GameSession, run: usize) {
+    let (x, z) = g
+        .ride
+        .hill
+        .world()
+        .unwrap()
+        .mountain()
+        .route(run)
+        .last()
+        .unwrap();
+    g.ride.restart(Some(firn_sim::sim::Spawn {
+        x,
+        z,
+        speed: 2.,
+        heading: DVec3::Z,
+    }));
+    g.finish_restart();
+    press(g, |_| {});
+}
+
+#[test]
+fn lift_stations_are_reachable_from_all_four_finishes() {
+    let mut g = nightjar();
+    assert!(g.nearby_lift().is_none());
+    press(&mut g, |a| a.mountain_map = true);
+    g.map.cursor = DVec2::new(919., 1618.);
+    press(&mut g, |a| a.lift = true);
+    assert!(g.map.ascent.is_none(), "moving the map cannot board");
+    press(&mut g, |a| a.back = true);
+    for run in [0, 1, 2, 3] {
+        arrive(&mut g, run);
+        g.settings.drop_index = run;
+        assert_eq!(
+            g.nearby_lift().map(|l| l.drop),
+            Some(run),
+            "at finish {run}"
+        );
+    }
+    g.expedition = Some(expedition::Expedition::new(19, g.settings.ski));
+    assert!(g.nearby_lift().is_none());
+}
+
+#[test]
+fn lift_preserves_tracks_and_pin_and_starts_a_new_segment() {
+    let mut g = nightjar();
+    arrive(&mut g, 0);
+    g.settings.reduced_motion = false;
+    let pin = g.ride.spawn();
+    let sim = g.ride.sim_mut().unwrap();
+    sim.set_pin(Some(pin));
+    sim.tiles.deposit(630., 700., 3., 0.4, 117.);
+    let depth = sim.tiles.height_change(630., 700.);
+    assert!(depth > 0.);
+    let last = g.last_snapshot.clone();
+    let segment = g.trail.points().last().unwrap().segment;
+    press(&mut g, |a| a.lift = true);
+    assert_eq!(g.screen, Screen::MountainMap);
+    for _ in 0..90 {
+        press(&mut g, |_| {});
+    }
+    assert!((g.map.ascent.unwrap().progress() - 0.5).abs() < 1e-6);
+    press(&mut g, |a| a.back = true);
+    assert_eq!(g.screen, Screen::Skiing);
+    assert_eq!(g.last_snapshot.pelvis, last.pelvis);
+    assert_eq!(g.last_snapshot.tick, last.tick);
+    press(&mut g, |a| a.mountain_map = true);
+    g.apply_command(UiCommand::MapRun(1));
+    press(&mut g, |a| a.lift = true);
+    assert_eq!(g.map.ascent.unwrap().lift.drop, 1);
+    press(&mut g, |a| a.back = true);
+    assert_eq!(g.screen, Screen::MountainMap);
+    assert_eq!(g.map.selected, 1);
+    assert!(g.map.cursor.y < 200.);
+    press(&mut g, |a| a.lift = true);
+    press(&mut g, |a| a.confirm = true);
+    assert_eq!(g.screen, Screen::Skiing);
+    assert_eq!(g.settings.drop_index, 1);
+    assert_eq!(
+        g.ride.spawn(),
+        drop_spawn(g.ride.hill.world().unwrap(), 1).unwrap()
+    );
+    assert_eq!(g.ride.pin(), Some(pin));
+    assert_eq!(g.ride.sim().unwrap().tiles.height_change(630., 700.), depth);
+    assert_eq!(g.trail.points().last().unwrap().segment, segment + 1);
+    assert!(g.last_snapshot.com.z < 200.);
+    assert!(g.nearby_lift().is_none());
+}
+
+#[test]
+fn lift_unloads_once_in_both_motion_settings() {
+    let mut g = nightjar();
+    for (run, reduce) in [(2, false), (3, true)] {
+        arrive(&mut g, run);
+        g.settings.reduced_motion = reduce;
+        press(&mut g, |a| a.lift = true);
+        if !reduce {
+            for _ in 0..181 {
+                press(&mut g, |_| {});
+            }
+        }
+        assert_eq!(g.screen, Screen::Skiing);
+        assert!(g.map.ascent.is_none());
+        assert_eq!(g.settings.drop_index, run);
+        assert_eq!(
+            g.ride.spawn(),
+            drop_spawn(g.ride.hill.world().unwrap(), run).unwrap()
+        );
+        assert!(g.last_snapshot.com.z < 540.);
+    }
+}
+
 fn paused_run() -> GameSession {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);

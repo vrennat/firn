@@ -435,6 +435,13 @@ impl Ride {
         self.sim().and_then(Sim::pin)
     }
 
+    /// Unloading changes where an unpinned restart goes. The snow, skier
+    /// settings and any saved restart pin stay on this mountain.
+    pub(crate) fn restart_at_drop(&mut self, drop: Spawn) {
+        self.spawn = drop;
+        self.restart(None);
+    }
+
     /// Restarts the real simulation at `spawn` (or the run's drop spawn if `None`).
     /// Preserves existing tracks and snow deformation.
     pub fn restart(&mut self, spawn: Option<Spawn>) {

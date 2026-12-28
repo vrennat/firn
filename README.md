@@ -185,7 +185,7 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-The game has 17 places, 9 mountains and 8 parks, and room for more:
+The game has 18 places, 10 mountains and 8 parks, with room for more.
 [docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
 To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
 start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
@@ -215,6 +215,7 @@ to the device last used. There is one control setup:
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
 | Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `O` |
 | Mountain map | D-pad left | Press touchpad or D-pad left | `M` |
+| Board a nearby gondola | D-pad right | D-pad right | `L` |
 | Clear tracks dialog on the map | `RB` | `R1` | `C` |
 | Feedback note (native) | View | Create | `F` |
 
@@ -253,6 +254,20 @@ use D-pad left.
   in Expedition.
 - Close the map the same way you opened it, or press Back. If you opened it
   from Pause you'll still be paused.
+
+### Ride another lap
+
+Choose **Places → Mountains → Nightjar** and start at **Lamplighter**.
+Both sides of the first fork reach the village. Ski up to the lower
+station and press D-pad right or `L`. On the map, preview Bell Tower
+before boarding to ride up to the same saddle and follow the other side.
+Back cancels the ride. Confirm skips to the top. With reduced motion
+you arrive immediately.
+
+You keep your tracks, snow and restart pin. Boarding also works on other
+mountains with a gondola near a marked start. The prompt appears near
+the lower station with your skis on the snow in solo free skiing. Lifts
+are disabled during courses, Expedition, input recording and playback.
 
 ## Expedition
 
