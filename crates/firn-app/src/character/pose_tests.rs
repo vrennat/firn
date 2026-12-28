@@ -1014,6 +1014,7 @@ fn switch_skating_carries_both_poles_through_the_stride() {
         );
         let mut anim = Animator::new(&CharacterTuning::default());
         let mut stepped = [false; 2];
+        let mut swing = (f64::INFINITY, f64::NEG_INFINITY);
         for frame in 0..375 {
             let pivot = (27..117).contains(&frame);
             let side = if (27..33).contains(&frame) { turn } else { 0. };
@@ -1052,14 +1053,30 @@ fn switch_skating_carries_both_poles_through_the_stride() {
                 "pivot {turn}, frame {frame}"
             );
             let sk = anim.skeleton();
-            for [_, _, _, _, pole] in ARMS {
-                let grip = sk.world_bone_position(pole, pose.origin, &pose.bones);
-                let axis = sk.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
-                let tip = grip + axis * sk.pole_len;
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let gaze = sk.world_bone_rotation(Bone::Head, &pose.bones) * DVec3::Z;
+            assert!(
+                gaze.dot(s.velocity) > 0.,
+                "lost sight of the path at {frame}"
+            );
+            let lead = usize::from(gaze.dot(s.pelvis.q * DVec3::X) < 0.);
+            for (i, [arm, elbow, wrist, _, pole]) in ARMS.into_iter().enumerate() {
+                let [grip, tip] = held_pole(sk, &pose, i);
                 assert!(tip.y > 0.04, "{pole:?} tip {tip:?} at frame {frame}");
+                let bend = (at(elbow) - at(arm)).angle_between(at(wrist) - at(elbow));
+                assert!(bend.to_degrees() > 30., "{arm:?} locked at {frame}");
+                if i == lead {
+                    assert!(
+                        (grip - at(Bone::Pelvis)).dot(forward) < 0.,
+                        "{pole:?} led with the wrong hand at {frame}"
+                    );
+                }
             }
+            let reach = (at(Bone::HandL) - at(Bone::HandR)).dot(forward);
+            swing = (swing.0.min(reach), swing.1.max(reach));
         }
         assert_eq!(stepped, [true; 2]);
+        assert!(swing.1 - swing.0 > 0.15, "stiff arms: {swing:?}");
     }
 }
 

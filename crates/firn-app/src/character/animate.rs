@@ -1160,6 +1160,14 @@ impl Animator {
         self.shoulder = slide::over(&snapshot.grind, self.shoulder, path);
         let turn_back = self.shoulder * smoothstep(0.18, 0.9, -path.z);
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
+        // Open the shoulders further on snow to see past the leading
+        // hip. Leave the airborne look and rail balance to their poses.
+        let switch = self.shoulder_turn
+            * (1. - flight.aloft)
+            * (1. - fall)
+            * (1. - snapshot.grind.stance)
+            * (1. - tuck);
+        let open = switch.abs();
         // Load both poles with the chest, then open as the gloves
         // pass the hips. The shoulders lead the wrists into the push.
         let equipped = self.has_poles();
@@ -1193,7 +1201,7 @@ impl Animator {
                 + self.torso_pitch_lag.pos
                 + folded.x
                 + breath * 0.012,
-            folded.y + self.shoulder_turn * 0.52
+            folded.y + self.shoulder_turn * 0.52 + switch * 0.20
                 - upright_factor * 0.034 * (t * 2.1).sin() * (1. - flight.aloft),
             folded.z - self.hip_hike_roll.pos * 0.65 + 0.20 * across.y * rest_on_edge,
         ) + self.guard.chest() * (1. - flight.aloft);
@@ -1510,6 +1518,9 @@ impl Animator {
             let look = self.shoulder_turn * sign;
             local_target.z -= 0.085 * look;
             local_target.x += sign * 0.065 * look.max(0.);
+            // Carry the leading glove low by the hip and the other
+            // higher, with room for either arm to swing into a stride.
+            local_target += DVec3::new(-sign * 0.075 * open, -sign * 0.055 * switch, -0.16 * open);
 
             // Fighting for balance on the snow.
             let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
@@ -1566,7 +1577,7 @@ impl Animator {
                     local_target += DVec3::new(
                         -sign * 0.03 * relax,
                         -0.065 * relax + 0.25 * stride,
-                        1.12 * stride - 0.09 * relax,
+                        (1.12 + 0.25 * open) * stride - 0.09 * relax,
                     ) * (1. - tuck);
                 }
             }
@@ -1776,8 +1787,9 @@ impl Animator {
                 // Straighten the wrist first, then roll the forearm
                 // inwards to lay the shaft alongside the sleeve. Bending
                 // the wrist alone leaves the handle across the fingers.
-                let bend = WRIST_REST * (1. - tuck_grip) * (1. - support);
-                let roll = sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck));
+                let bend = WRIST_REST * (1. - tuck_grip) * (1. - support) * (1. - open);
+                let roll =
+                    sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck)) + switch * 0.70;
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
@@ -1836,7 +1848,8 @@ impl Animator {
             let body = (pelvis_q * flight.pole(sign) + lag).normalize_or(DVec3::NEG_Y);
             // Open the trail while the elbows fold under the grips, then
             // bring the baskets back in as the skier settles into the tuck.
-            let fan = 0.88 * tuck * (1. - tuck);
+            // In switch the trailing shaft must also clear the skating boot.
+            let fan = 0.88 * tuck * (1. - tuck) + 0.30 * open;
             let trail = (desired_trail_dir + trail_out * fan).normalize_or(desired_trail_dir);
             // Let the uphill basket settle beside the back of the ski.
             // A vertical pole would have to pass through the bent leg.
