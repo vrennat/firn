@@ -333,8 +333,14 @@ fn gates_click_on_the_hit_side_then_the_flag_snaps() {
         synth.render(&mut audio);
         audio
     };
-    let power =
-        |samples: &[f32], ear: usize| samples.chunks_exact(2).map(|v| v[ear].powi(2)).sum::<f32>();
+    let power = |samples: &[f32], ear: usize| {
+        samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|v| v[ear].powi(2))
+            .sum::<f32>()
+    };
     for (x, ear) in [(0.8, 0), (-0.8, 1)] {
         let wand = render(x, 19., false);
         let gate = render(x, 19., true);
