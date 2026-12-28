@@ -85,9 +85,8 @@ pub struct RideTuning {
     pub stand: [f64; 2],
     /// Seconds that this goes on after the bend.
     pub calm: f64,
-    /// Direction across the floor, degrees off straight down the pipe, from which
-    /// the skier begins to be carried on to the wall ahead, and always is. The
-    /// stick may then ask for anything: it turns them again on the wall.
+    /// Legacy recordings carried the skier to the next wall between these
+    /// angles in degrees. Zero disables automatic steering across and out.
     pub carry: [f64; 2],
     /// Metres before the walls of a pipe sink at its end from which the skier begins
     /// to be turned down and out of it, and always is, and how far off straight
@@ -170,7 +169,7 @@ impl Default for RideTuning {
             heavy: 2.2,
             stand: [0.6, 0.25],
             calm: 0.5,
-            carry: [10.0, 20.0],
+            carry: [0.0, 0.0],
             exit: [14.0, 2.0, 20.0],
             turn: [10.0, 18.0, 30.0],
         }
@@ -206,8 +205,7 @@ pub struct Ride {
     pub press: f64,
     /// Share of the slope across the skis that the skier does not hold against.
     pub gives: f64,
-    /// The stick, changed so that the skier leaves the lip and crosses the floor
-    /// in a good direction.
+    /// Steering requested on the snow, limited by grip and the way off the lip.
     pub stick: Option<f64>,
     /// Wanted leg length, m, and how briskly to stretch, 0 to 1.
     pub legs: Option<[f64; 2]>,
@@ -404,14 +402,30 @@ fn angle(spot: &Spot, v: DVec3) -> f64 {
     atan2(v.dot(spot.up), v.dot(spot.down))
 }
 
-/// The stick that keeps the skier on a way that works: over the lip upward, and
-/// across the floor to the other wall. A key held through a whole wall and the
-/// floor after it does that by itself.
+/// Let go to coast. Keep the grip and takeoff limits, but the skier can
+/// always choose a different wall or turn back down the pipe.
 fn steer(t: &RideTuning, spot: &Spot, v: DVec3, stick: f64) -> f64 {
     let speed = v.length();
     if speed < 2.0 || spot.top < 0.8 {
         return stick;
     }
+    if t.carry[1] <= 0.0 {
+        let turn = keep(t, spot, v, stick);
+        let way = angle(spot, v);
+        let side = spot.normal.cross(spot.down).dot(spot.up);
+        if way * turn * side <= 0.0 {
+            return turn;
+        }
+        // Throwing the skis straight down the fall line while traversing
+        // hard into the next transition takes load off the inside edges.
+        // Soften the response there without changing its sign.
+        let across = smoothstep(0.60, 0.82, fabs(way)) * smoothstep(3., 8., speed);
+        let floor = 1.0 - smoothstep(0.04, 0.32, spot.height / spot.top);
+        let bank = sheer(t, spot) * smoothstep(0., t.exit[0], spot.left);
+        return turn * (1. - 0.84 * across * floor * bank);
+    }
+    // Runs recorded before manual steering store the old angles. Preserve
+    // the original path when replaying them from their saved tuning.
     // Positive turns up the wall, toward it.
     let left = spot.normal.cross(spot.down).dot(spot.up);
     let toward = -left.signum();

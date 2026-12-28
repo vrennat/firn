@@ -90,6 +90,33 @@ fn rides(list: &[(f64, f64, Keys)], tune: &SkierTuning) -> Vec<Ride> {
     done.into_inner().unwrap()
 }
 
+/// Cross the floor in either direction, then try to change line. The same
+/// inputs must work at the mouth where the walls start falling away.
+#[test]
+fn the_pipe_never_turns_for_the_skier() {
+    let hill = superpipe();
+    for z in [50., 175.] {
+        for side in [-1., 1.] {
+            let mut spawn = start(16., 32. * side);
+            spawn.z = z;
+            spawn.x = side * 1.5;
+            let sim = Sim::new(&hill, spawn, Setup::default());
+            for stick in [0., -1., -0.3, 0.3, 1.] {
+                let mut ride = sim.skier.ride;
+                ride.step(&sim.skier, stick, &hill, TICK);
+                let turn = ride.stick.expect("on the pipe floor");
+                assert!(
+                    turn * stick >= 0. && turn.abs() <= stick.abs(),
+                    "z {z} side {side}: asked {stick}, got {turn}"
+                );
+                if side * stick > 0. {
+                    assert_eq!(turn, stick, "can always steer back down the pipe");
+                }
+            }
+        }
+    }
+}
+
 /// Key held left up one wall, right up the next, pressed a little early or late,
 /// all the way or not, from slow and fast starts.
 #[test]
