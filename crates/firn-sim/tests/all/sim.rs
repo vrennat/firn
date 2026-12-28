@@ -246,6 +246,49 @@ impl Terrain for Wood {
     }
 }
 
+/// A skier doing 20 m/s straight past a tower barely nudges the side
+/// of it. The same skier headed straight into it catches the ski first.
+#[test]
+fn a_post_distinguishes_a_graze_from_a_direct_hit() {
+    for side in [1., -1.] {
+        for (offset, crash, bump) in [(0., true, false), (1., false, true), (1.3, false, false)] {
+            let post = Obstacle {
+                kind: ObstacleKind::Tree,
+                position: DVec3::new(side * offset, -1., if crash { 4. } else { 0.04 }),
+                radius: 0.75,
+                height: 20.,
+                variant: Obstacle::PART,
+            };
+            let wood = Wood {
+                slope: hill(),
+                trees: vec![post],
+            };
+            let mut sim = Sim::new(
+                &wood,
+                Spawn {
+                    speed: 20.,
+                    ..start()
+                },
+                Setup::default(),
+            );
+            let mut brushed = false;
+            for _ in 0..400 {
+                sim.step(&wood, &InputFrame::default());
+                brushed |= sim
+                    .snapshot()
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::ObstacleHit { .. }));
+                if sim.fall().is_some() {
+                    break;
+                }
+            }
+            assert_eq!(sim.fall().is_some(), crash, "post at {:?}", post.position);
+            assert_eq!(brushed, bump, "post at {:?}", post.position);
+        }
+    }
+}
+
 #[test]
 fn a_head_on_rock_hit_catches_the_leading_end_before_the_boot() {
     use firn_sim::test_hill::TestHill;

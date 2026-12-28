@@ -99,17 +99,27 @@ impl Response {
         }
     }
 
-    fn solid(&mut self, t: Touch, v: DVec3, bump: f64, position: DVec3, rock: bool) {
-        if v.length() > bump {
-            self.fall = true;
-            return;
-        }
-        // At walking pace, cancel motion into the object and push away.
+    fn solid(
+        &mut self,
+        t: Touch,
+        v: DVec3,
+        bump: f64,
+        position: DVec3,
+        obstacle: Option<&Obstacle>,
+    ) {
         let normal = t
             .delta
             .with_y(0.)
             .normalize_or(-v.with_y(0.).normalize_or_zero());
         let into = -v.dot(normal);
+        // A smooth post can be brushed at speed. Only the velocity into
+        // its side needs arresting. A ski end hitting it still catches.
+        let post = obstacle.is_some_and(|o| o.kind == ObstacleKind::Tree && !o.is_whole());
+        let impact = if post { into } else { v.length() };
+        if impact > bump {
+            self.fall = true;
+            return;
+        }
         if into > 0. {
             let push = normal * (into + 0.25);
             if push.length_squared() > self.push.length_squared() {
@@ -120,7 +130,7 @@ impl Response {
                 SimEvent::ObstacleHit {
                     position,
                     speed: into,
-                    rock,
+                    rock: obstacle.is_some_and(|o| o.kind == ObstacleKind::Rock),
                 },
             );
         }
@@ -196,7 +206,7 @@ pub(super) fn collide(
         if d < o.radius + 2.5 {
             let axis = o.axis();
             if let Some(hit) = rider.touch(axis, o.radius, Some(o.kind)) {
-                response.solid(hit, v, tuning.bump, p, rock);
+                response.solid(hit, v, tuning.bump, p, Some(o));
                 if !rock && o.is_whole() && speed > 2.8 {
                     response.trunk = Some(*o);
                 }
@@ -233,7 +243,7 @@ pub(super) fn collide(
         let p = c.axis[0].midpoint(c.axis[1]);
         let event = match c.kind {
             ContactKind::Barrier => {
-                response.solid(hit, v, tuning.bump, p, false);
+                response.solid(hit, v, tuning.bump, p, None);
                 return;
             }
             ContactKind::Foliage => None,
