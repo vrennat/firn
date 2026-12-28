@@ -1,5 +1,8 @@
 //! A hand can swing clear while its pole is still caught behind a tree.
-use firn_sim::{math::closest, terrain::Obstacle};
+use firn_sim::{
+    math::{closest, smoothstep},
+    terrain::Obstacle,
+};
 use glam::{DQuat, DVec3};
 
 use super::{Trunk, snow::Snow};
@@ -13,6 +16,7 @@ use crate::character::{
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Arm {
     shoulder: DQuat,
+    bend: f64,
     reach: Option<DVec3>,
     held: Option<DVec3>,
     grip: Option<DVec3>,
@@ -41,12 +45,13 @@ impl Trunk {
         side: usize,
         joint: RigidTransform,
         upper: DQuat,
-        hinge: DQuat,
+        flex: f64,
         skeleton: &Skeleton,
         dt: f64,
-    ) -> DQuat {
+    ) -> (DQuat, DQuat) {
+        let hinge = DQuat::from_rotation_x(-flex);
         if self.tree.is_none() && !self.guiding {
-            return upper;
+            return (upper, hinge);
         }
         // The skier can slide out of reach mid-swing. Let the arm
         // finish the turn even after the last tree leaves the query.
@@ -57,6 +62,28 @@ impl Trunk {
         let arm = &mut self.arms[side];
         let old = arm.reach.replace(shoulder + wrist);
         let velocity = old.map_or(DVec3::ZERO, |p| (shoulder + wrist - p) / dt);
+        // With the shoulder at its stop a straight arm can carry the grip
+        // through a tree. Fold the forearm before the knuckles reach it.
+        let mut bend = 0_f64;
+        for tree in trees.into_iter().flatten() {
+            let root = (shoulder - tree.position).with_y(0.);
+            let hand = root + wrist.with_y(0.);
+            let closing = (-velocity.dot(hand.normalize_or_zero()) * 0.05).clamp(0., 0.16);
+            let gap = hand.length() - tree.radius - closing;
+            let room = root.length() - tree.radius;
+            let held = root + arm.held.unwrap_or_default().with_y(0.) * wrist.length();
+            let hand_dir = (root + (arm.shoulder * wrist).with_y(0.)).normalize_or_zero();
+            let away = (arm.shoulder * (wrist - elbow)).cross(arm.shoulder * upper * DVec3::X);
+            let near = (1. - smoothstep(0., 0.24, gap))
+                * (1. - smoothstep(0.28, 0.38, held.length() - tree.radius))
+                * (1. - smoothstep(0.75, 1.04, flex))
+                * smoothstep(-0.25, 0., (arm.shoulder * wrist).y)
+                * smoothstep(0., 0.075, away.dot(hand_dir));
+            bend = bend.max(near * (1. - smoothstep(0.40, 0.66, room)) * (2.0 - flex).max(0.));
+        }
+        arm.bend += (bend - arm.bend).clamp(-7. * dt, 12. * dt);
+        let hinge = DQuat::from_rotation_x(-(flex + arm.bend).min(skeleton.limits.elbow_flex.1));
+        let wrist = elbow + upper * hinge * DVec3::NEG_Y * skeleton.forearm_len;
         let last = arm.shoulder;
         let mut turn = DQuat::IDENTITY.slerp(last, (-20. * dt).exp());
 
@@ -125,6 +152,10 @@ impl Trunk {
                 for (target, radius) in [(elbow, 0.14), (wrist, 0.21)] {
                     let link = actual * upper.conjugate() * target;
                     let delta = root + link.with_y(0.);
+                    let travel = velocity.with_y(0.).clamp_length_max(8.);
+                    let lead =
+                        (-delta.dot(travel) / travel.length_squared().max(1e-6)).clamp(0., 0.025);
+                    let delta = delta + travel * lead;
                     let need = tree.radius + radius - delta.length();
                     if need > 0. {
                         let out = delta.normalize_or(root.normalize_or_zero());
@@ -138,7 +169,7 @@ impl Trunk {
         }
         arm.shoulder = actual * upper.conjugate();
         arm.held = Some((arm.shoulder * wrist).normalize_or(DVec3::NEG_Y));
-        actual
+        (actual, hinge)
     }
 
     pub fn pole(
@@ -198,7 +229,18 @@ impl Trunk {
             let rim = crate::poles::BASKET * cosine + 0.052 * (1. - cosine * cosine).sqrt();
             let lift = rim.max(0.) / up.y.max(0.5);
             let gap = (lift - 0.012) * self.snow.firm - 0.045 * (1. - self.snow.firm);
-            plant::clear_snow(pole.grip, next, up, pole.length, &|x, z| ground(x, z) + gap)
+            let floor = |x, z| ground(x, z) + gap;
+            let planted = plant::clear_snow(pole.grip, next, up, pole.length, &floor);
+            // A near-vertical pole can reach much farther sideways as the
+            // grip comes down. Roll the basket along the snow around the tree.
+            self.tree.map_or(planted, |tree| {
+                let bottom = Pole {
+                    dir: planted,
+                    previous: Some(planted),
+                    ..pole
+                };
+                bottom.beside(tree, self.neighbour, DVec3::ZERO, 0.071, &floor, 10. * dt)
+            })
         } else {
             target
         };

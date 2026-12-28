@@ -983,6 +983,206 @@ fn a_tall_skiers_basket_can_reach_beyond_the_fallen_skier() {
 }
 
 #[test]
+fn the_pack_glove_and_free_boot_clear_the_tree_during_the_rise() {
+    use super::{Look, look::Body, people};
+
+    let mut look = Look::default();
+    let normal = look.body.height;
+    let tall = Body::STEPS - 1;
+    let mut closet = people::Closet::default();
+    for (lane, ski, height, start, speed, [radius, offset, dx, dz], free) in [
+        // The pack slides sideways with both skis still on.
+        (
+            Lane::Crust,
+            SkiPreset::Float,
+            normal,
+            141.,
+            5.16643,
+            [0.24989, -0.03784, 1.09033, -1.09876],
+            false,
+        ),
+        // Both skis come off. Include the glove holding the pole.
+        (
+            Lane::Crust,
+            SkiPreset::Float,
+            normal,
+            141.,
+            10.12601,
+            [0.20063, 0.22754, -1.48069, 1.25498],
+            true,
+        ),
+        (
+            Lane::Powder,
+            SkiPreset::Carver,
+            tall,
+            141.,
+            18.31043,
+            [0.29064, 0.20560, -1.42183, 1.01559],
+            true,
+        ),
+        // Folding both knees on impact can trap the outside boot.
+        (
+            Lane::Crust,
+            SkiPreset::AllMountain,
+            normal,
+            181.,
+            18.0017,
+            [0.1556, -0.02348, 1.23299, -0.95201],
+            true,
+        ),
+        (
+            Lane::Crust,
+            SkiPreset::Powder,
+            tall,
+            198.,
+            15.66812,
+            [0.25925, 0.1703, -1.36327, 1.06026],
+            true,
+        ),
+        // One ski releases just as the hips slide past the opening.
+        (
+            Lane::Powder,
+            SkiPreset::Powder,
+            0,
+            124.,
+            18.69732,
+            [0.14416, -0.09959, -1.81651, -1.20694],
+            true,
+        ),
+        // Both come loose and the right shin sweeps across the trunk.
+        (
+            Lane::Groomed,
+            SkiPreset::Carver,
+            tall,
+            176.,
+            13.64374,
+            [0.23064, 0.13643, -1.69054, 0.48603],
+            true,
+        ),
+        // The second trunk is still in reach of the swinging pole
+        // when a shorter skier brings both legs in to stand up.
+        (
+            Lane::Ice,
+            SkiPreset::Powder,
+            0,
+            129.,
+            18.92209,
+            [0.1518, -0.01896, 0.63186, -1.29236],
+            true,
+        ),
+        // A planted basket swings out as the grip comes down.
+        (
+            Lane::Crust,
+            SkiPreset::Float,
+            0,
+            69.,
+            4.06469,
+            [0.26393, 0.21866, -2.02089, -0.08272],
+            false,
+        ),
+        // The knee and the bottom of the pack pass opposite trunks.
+        (
+            Lane::Groomed,
+            SkiPreset::Compact,
+            tall,
+            166.,
+            17.34839,
+            [0.27292, -0.07997, 1.49084, 0.26161],
+            true,
+        ),
+        // A shoulder can lead the skis through a wider opening.
+        (
+            Lane::Ice,
+            SkiPreset::Float,
+            normal,
+            213.,
+            4.96571,
+            [0.22626, 0.2012, -1.72178, 1.03766],
+            false,
+        ),
+    ] {
+        look.body.height = height;
+        let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
+        for hz in [60, 30, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                ski,
+                start,
+                speed,
+                &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+            );
+            let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+            assert_eq!(released, free);
+            assert!(bark >= 0., "{speed} m/s, {hz} Hz, trunk gap {bark} m");
+        }
+    }
+}
+
+#[test]
+fn a_fast_sweep_at_either_end_of_a_ski_does_not_kick_the_hips_sideways() {
+    use super::{Look, people};
+
+    let look = Look::default();
+    let mut closet = people::Closet::default();
+    for (lane, ski, start, speed, [radius, offset, dx, dz]) in [
+        (
+            Lane::Powder,
+            SkiPreset::Float,
+            141.,
+            3.20357,
+            [0.14233, 0.20318, 0.52191, -1.33890],
+        ),
+        (
+            Lane::Groomed,
+            SkiPreset::Powder,
+            141.,
+            14.56413,
+            [0.22083, 0.18663, -1.70019, 2.99435],
+        ),
+        (
+            Lane::Groomed,
+            SkiPreset::Float,
+            213.,
+            10.1227,
+            [0.34657, 0.20818, -1.55936, 1.4056],
+        ),
+        (
+            Lane::Ice,
+            SkiPreset::Float,
+            61.,
+            12.39026,
+            [0.31822, -0.10296, 0.96301, -1.27546],
+        ),
+        (
+            Lane::Groomed,
+            SkiPreset::Compact,
+            76.,
+            5.37527,
+            [0.17023, -0.19039, -1.26606, -1.801],
+        ),
+    ] {
+        let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
+        let fall = || {
+            trees_on_slope(
+                lane,
+                ski,
+                start,
+                speed,
+                &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+            )
+        };
+        for hz in [60, 30, 120] {
+            let (ride, trees) = fall();
+            let (_, bark, _) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+            assert!(bark >= 0., "{speed} m/s, {hz} Hz, trunk gap {bark} m");
+        }
+        let (ride, trees) = fall();
+        let r = measure_recovery(ride, &trees, 60);
+        assert!(r.hip_accel < 300., "{speed} m/s {r:?}");
+    }
+}
+
+#[test]
 fn a_bracing_hand_stays_clear_at_the_shoulder_stop() {
     // The socket clipped the first turn short. In the second fall the
     // moving arm carried the handle through the tree while slowing down.
