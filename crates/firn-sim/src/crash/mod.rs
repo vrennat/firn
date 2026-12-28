@@ -554,7 +554,15 @@ impl Ragdoll {
             }
             let speed = self.bodies.iter().map(|b| b.kinetic()).sum::<f64>() * 2.
                 / self.tune.masses.iter().sum::<f64>();
-            if speed < self.tune.sleep_speed * self.tune.sleep_speed {
+            // A light glove or a loose ski can still be swinging when
+            // its contribution to the whole body's energy is negligible.
+            let still = self.tune.sleep_speed * self.tune.sleep_speed;
+            if speed < still
+                && self
+                    .bodies
+                    .iter()
+                    .all(|b| b.velocity.length_squared() < 2.25 * still)
+            {
                 self.quiet += h;
                 if self.at_rest() {
                     for b in &mut self.bodies {

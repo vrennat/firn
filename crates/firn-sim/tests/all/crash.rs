@@ -885,6 +885,47 @@ fn nobody_gets_up_before_they_press() {
 }
 
 #[test]
+fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
+    let all = cases();
+    for name in ["Edge-ColdPowder-13-21-l", "Tree-Ice-33-37-r"] {
+        let case = all.iter().find(|case| case.name == name).unwrap();
+        let ground = case.ground();
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&case.start);
+        let idle = InputFrame::default();
+        let mut fastest: f64 = 0.;
+        for _ in 0..8000 {
+            sim.step(&ground, &idle);
+            let rag = sim.fall().unwrap();
+            if rag.at_rest() {
+                break;
+            }
+            fastest = [6, 9]
+                .map(|i| rag.bodies()[i].velocity.length())
+                .into_iter()
+                .fold(0., f64::max);
+        }
+        assert!(sim.fall().unwrap().at_rest());
+        assert!(
+            fastest < 0.3,
+            "{name} froze a moving glove at {fastest:.3} m/s"
+        );
+        let rest = sim.snapshot().ragdoll;
+        for _ in 0..1000 {
+            sim.step(&ground, &idle);
+            assert_eq!(sim.snapshot().ragdoll, rest);
+        }
+        let ask = InputFrame::from_axes(0., 0., 0., 0., Buttons::POLE_PUSH);
+        sim.step(&ground, &ask);
+        sim.step(&ground, &idle);
+        assert!(sim.snapshot().rise > 0.);
+        for (old, new) in rest.into_iter().zip(sim.snapshot().ragdoll) {
+            assert!(old.p.distance(new.p) < 0.015, "{name}: jumped on rising");
+        }
+    }
+}
+
+#[test]
 fn an_inverted_ski_clears_the_ice_as_the_knee_comes_under_the_hips() {
     // The upper ski was still attached when the other boot stepped back
     // in. Pulling both knees down at once dug a tip 33 cm into the ice.
