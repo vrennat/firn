@@ -520,6 +520,95 @@ fn a_carve_leaves_room_to_flex_both_elbows_with_and_without_a_helmet_camera() {
     }
 }
 
+// The outside pole used to pass through a sleeve as the hands came
+// together on a steep pitch. Measure the shaft beyond the handle.
+#[test]
+fn a_high_tuck_keeps_the_grips_below_the_chin_and_the_shafts_outside_the_sleeves() {
+    for sign in [-1., 1.] {
+        let angle = 0.65_f64;
+        let slope = DQuat::from_rotation_x(angle);
+        let normal = slope * DVec3::Y;
+        let forward = slope * DVec3::Z;
+        let view = AnimView {
+            ground: &|_, z| -z * angle.tan(),
+            ..flat()
+        };
+        let mut s = on_snow(sign * 0.12);
+        s.pelvis.p = DVec3::new(-sign * 0.06, 0.84, -0.19);
+        s.pelvis.q *= DQuat::from_rotation_x(-0.13);
+        s.upper = Pose::new(
+            s.pelvis.p + DVec3::new(0., 0.38, 0.10),
+            DQuat::from_rotation_x(0.33),
+        );
+        s.velocity = forward * 33.;
+        s.control.tuck = 0.85;
+        s.control.effort = 0.4;
+        for ski in &mut s.skis {
+            ski.hardness = 0.14;
+        }
+        for part in [&mut s.pelvis, &mut s.upper]
+            .into_iter()
+            .chain(&mut s.boots)
+            .chain(s.skis.iter_mut().map(|ski| &mut ski.pose))
+        {
+            part.p = slope * part.p;
+            part.q = slope * part.q;
+        }
+        for worn in [0., 1.] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            anim.worn = worn;
+            for frame in 0..72 {
+                s.time += view.dt;
+                s.tick += 1;
+                let pose = anim.update(&s, &view);
+                if frame < 48 {
+                    continue;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                let q = |b| sk.world_bone_rotation(b, &pose.bones);
+                for (arm, elbow, wrist, fist, pole) in [
+                    (
+                        Bone::UpperArmL,
+                        Bone::ForearmL,
+                        Bone::HandL,
+                        Bone::FistL,
+                        Bone::PoleL,
+                    ),
+                    (
+                        Bone::UpperArmR,
+                        Bone::ForearmR,
+                        Bone::HandR,
+                        Bone::FistR,
+                        Bone::PoleR,
+                    ),
+                ] {
+                    let grip = at(pole);
+                    let axis = q(pole) * DVec3::NEG_Y;
+                    let tip = grip + axis * sk.pole_len;
+                    let reach = grip - at(Bone::Head);
+                    assert!(
+                        reach.dot(forward) > 0.24 && (-0.23..-0.04).contains(&reach.dot(normal)),
+                        "{pole:?} reach {reach:?}"
+                    );
+                    assert!(grip.y > at(elbow).y - 0.06, "{pole:?} dropped below elbow");
+                    assert!(tip.dot(normal) > 0.15);
+                    assert!(
+                        grip.distance(at(wrist) + q(wrist) * sk.local_offset(wrist, pole)) < 1e-5
+                    );
+                    assert!(axis.dot(q(fist) * DVec3::NEG_Z) > 0.999);
+                    let start = grip + axis * 0.12;
+                    for (a, b, radius) in [(arm, elbow, 0.075), (elbow, wrist, 0.06)] {
+                        let (u, v) = firn_sim::math::closest([start, tip], [at(a), at(b)]);
+                        let gap = start.lerp(tip, u).distance(at(a).lerp(at(b), v));
+                        assert!(gap > radius, "{pole:?} to {a:?} {gap}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn balance_and_tuck_change_the_rendered_pose() {
     let settled = |edge, tuck| {

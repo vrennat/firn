@@ -1169,11 +1169,15 @@ impl Animator {
             0.
         };
         let press = smoothstep(0., 0.48, stroke) * (1. - smoothstep(0.55, 1.18, stroke));
+        // Hinge over the knees as the hands come up. The helmet view
+        // already brings the gloves forward to meet the line of sight.
+        let fold = tuck * (1. - flight.aloft) * (1. - self.worn);
         let posture = DVec3::new(
             ready
                 + rise * 0.35
                 + press * 0.21
                 + tuck * (0.42 - 0.65 * chest_pitch)
+                + 0.38 * fold
                 + self.torso_pitch_lag.pos
                 + folded.x
                 + breath * 0.012,
@@ -1519,11 +1523,10 @@ impl Animator {
                 local_target += DVec3::new(sign * hand_shakeoff, -hand_shakeoff.abs() * 0.6, 0.0);
             }
 
-            // Tuck overrides toward compact aerodynamic hands below the chin / in front of chest.
+            // Bring the hands together below the chin with the elbows
+            // underneath them, even when the chest points downhill.
             if tuck > 0.01 {
-                // Under his own eyes they would be out of the picture, before the face
-                // they are in it.
-                let tuck_target = DVec3::new(sign * 0.14, 0.06, 0.34)
+                let tuck_target = DVec3::new(sign * 0.10, 0.33, 0.31)
                     .lerp(DVec3::new(sign * 0.12, 0.33, 0.48), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
             }
@@ -1738,9 +1741,14 @@ impl Animator {
             }
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
-            // The hand turns with the pole in it as far as a wrist can.
-            let rest = DQuat::from_rotation_x(WRIST_REST * (1. - tuck));
+            let tuck_grip = smoothstep(0., 0.32, tuck);
             let wanted = if equipped {
+                // Straighten the wrist first, then roll the forearm
+                // inwards to lay the shaft alongside the sleeve. Bending
+                // the wrist alone leaves the handle across the fingers.
+                let bend = WRIST_REST * (1. - tuck_grip);
+                let roll = -sign * 1.45 * smoothstep(0., 0.60, tuck);
+                let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
                 DQuat::from_rotation_x(-0.14)
@@ -1796,9 +1804,11 @@ impl Animator {
             // They lag a little behind a hand on the move.
             let lag = spine3_tf.q * self.hand_springs[side_idx].vel * -0.10;
             let body = (pelvis_q * flight.pole(sign) + lag).normalize_or(DVec3::NEG_Y);
-            // Hands in a tuck have the thighs right below them. From there the shafts
-            // stay along the back.
-            let desired_trail_dir = desired_trail_dir
+            // Open the trail while the elbows fold under the grips, then
+            // bring the baskets back in as the skier settles into the tuck.
+            let fan = 0.88 * tuck * (1. - tuck);
+            let desired_trail_dir = (desired_trail_dir + trail_out * fan)
+                .normalize_or(desired_trail_dir)
                 .lerp(body, flight.aloft * (1. - tuck))
                 .normalize_or(body);
             let desired_trail_local = spine3_tf.q.conjugate() * desired_trail_dir;
@@ -1829,6 +1839,29 @@ impl Animator {
                 &shaft,
                 outwards,
             );
+            let sleeve = tuck_grip * room;
+            let trail_world_dir = if sleeve > 0. {
+                clear::pole(
+                    grip_p,
+                    trail_world_dir,
+                    self.skeleton.pole_len,
+                    &[
+                        Thick {
+                            from: shoulder_p,
+                            to: mid,
+                            thick: 0.092 * sleeve,
+                        },
+                        Thick {
+                            from: mid,
+                            to: wrist,
+                            thick: 0.079 * sleeve,
+                        },
+                    ],
+                    outwards,
+                )
+            } else {
+                trail_world_dir
+            };
 
             let hard = 0.5 * (snapshot.skis[0].hardness + snapshot.skis[1].hardness);
             let sink = crate::poles::sink(hard, speed);
