@@ -4,6 +4,7 @@
 //! same moment. `SHADE=1` puts the sun behind the hill, `TIME=Midday` picks the
 //! light, `AGAINST=1` puts the sun low ahead of the skier, `SPEED=27.8` sets
 //! how fast he starts, m/s, `STATS=1` prints how much snow the skis threw.
+//! `FILM=1` records six seconds of one scene with stereo game audio.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
@@ -360,8 +361,9 @@ pub(super) fn run(
         }
         return Ok(());
     }
-    if wanted == "sluff" {
-        let scene = scene(
+    let filming = std::env::var("FILM").as_deref() == Ok("1");
+    if wanted == "sluff" || filming {
+        let sluff = scene(
             "sluff",
             Place::Mountain(
                 BLUEBIRD,
@@ -373,12 +375,23 @@ pub(super) fn run(
             Moment::Start,
             (0., 0.),
         );
-        let mut ride = start(&scene, &mut renderer)?;
+        let scene = if wanted == "sluff" {
+            &sluff
+        } else {
+            SCENES
+                .iter()
+                .find(|s| s.name == wanted)
+                .ok_or("film needs one named spray scene")?
+        };
+        let mut ride = start(scene, &mut renderer)?;
+        let mut film = filming
+            .then(|| super::film::Film::create(out))
+            .transpose()?;
         let mut pilot = Pilot::new(scene.plan, 42);
         let target = texture.create_view(&Default::default());
         let mut camera = Camera::default();
         crate::settings::Reload::default().update("camera.ron", &mut camera.cfg);
-        let chase = std::env::var("CHASE").is_ok();
+        let chase = wanted != "sluff" || std::env::var("CHASE").is_ok();
         // The skier faces across the hill at the end of the stop. Use
         // the normal chase stick to watch the release run past.
         let look = glam::DVec2::new(
@@ -388,7 +401,7 @@ pub(super) fn run(
         let bare = std::env::var("BARE").is_ok();
         let start = ride.snapshot().com;
         let n = ride.hill.surface(start.x, start.z).normal();
-        let along = (-DVec3::Y).reject_from(n).normalize();
+        let along = (-DVec3::Y).reject_from(n).normalize_or(DVec3::Z);
         let at = start + along * super::trails::env("ALONG", 16.);
         let eye = at
             + n * super::trails::env("HEIGHT", 7.5)
@@ -414,7 +427,7 @@ pub(super) fn run(
             if bare {
                 ride.snow().2.drain_new();
             }
-            if frame % 6 != 0 {
+            if !filming && frame % 6 != 0 {
                 continue;
             }
             renderer.draw(
@@ -425,7 +438,11 @@ pub(super) fn run(
                 &s,
                 view,
             );
-            if frame % 30 == 0 {
+            if let Some(film) = &mut film {
+                let rgba = read_pixels(gpu, texture, texture.size());
+                film.frame(&rgba, &ride, &s, view, renderer.cfg.storm)
+                    .map_err(|e| e.to_string())?;
+            } else if frame % 30 == 0 {
                 let n = ride.hill.surface(s.com.x, s.com.z).normal();
                 let slide = &ride.sim().unwrap().tiles.sluff;
                 eprintln!(
