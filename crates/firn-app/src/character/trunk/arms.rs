@@ -337,7 +337,10 @@ impl Pole {
             let along = free.reject_from(snow.up).normalize_or(out);
             free = (snow.up * cosine + along * (1. - cosine * cosine).sqrt()).normalize_or(free);
         }
-        let avoid = 5. * dt;
+        // A grip crossing from one folded knee to the other needs room
+        // to start turning before the second contact. Let either pass
+        // use just over half the swing, still capped from the last pose.
+        let avoid = 6. * dt;
         let swing = 11. * dt;
         let away = plant::sweep(next, free, avoid);
         let carried = plant::sweep(previous, steer(away, 195.), swing);
