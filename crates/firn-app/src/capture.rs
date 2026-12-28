@@ -495,7 +495,7 @@ fn capture_expedition(
         }
         None => leg_weather(leg),
     };
-    let mut world = firn_world::World::build(&mountain(seed))?;
+    let mut world = firn_world::World::build(mountain())?;
     let snow = Default::default();
     world.apply_conditions(&weather, &snow);
     let (trip, spawn) = Expedition::preview(seed, leg, &world);

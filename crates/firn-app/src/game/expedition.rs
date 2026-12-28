@@ -1,4 +1,4 @@
-//! One summit-to-valley trip. A seed chooses terrain and forks. The current
+//! One summit-to-valley trip. A seed chooses forks and gates. The current
 //! line determines the next fork, so a retry never rerolls the choices.
 use super::*;
 use firn_sim::{
@@ -8,29 +8,30 @@ use firn_sim::{
 };
 
 pub const LEGS: usize = 6;
-// Traverse to a different line at each stop. The elevation ranges overlap
-// so there's room for a proper descent between stops on Firn's 3.2 km map.
+// Each band spans at least 800 m of a southbound line. The forks
+// move down through Bell House and into the two wooded valley runs.
 const SECTIONS: [(f64, f64); LEGS] = [
-    (0., 1180.),
-    (700., 1580.),
-    (980., 1900.),
-    (1190., 2190.),
-    (1430., 2530.),
-    (1610., 2830.),
+    (254., 1190.),
+    (461., 1400.),
+    (701., 1620.),
+    (1280., 2390.),
+    (1590., 2640.),
+    (1830., 2950.),
 ];
+// Indices refer to Alderhorn's drops. Both the forks and the map read
+// their names from the mountain. Keep flags off the race and pipe lines.
+const BELL: usize = 0;
+const BOWL: usize = 1;
+const NOTCH: usize = 2;
+const PINES: usize = 3;
+const ICE: usize = 4;
+const COPPER: usize = 5;
+const FOX: usize = 6;
+const THROUGH: usize = 11;
 const GATES: [f64; 4] = [0.20, 0.45, 0.72, 0.90];
 pub const REQUIRED: usize = 3;
 /// Gate half-width tightens leg by leg from open summit bowls to the valley gale.
 const HALF_WIDTHS: [f64; LEGS] = [11.5, 10.8, 10.2, 9.6, 9.0, 8.5];
-const LINES: [&str; 6] = [
-    "Bellwether",
-    "Needle Gate",
-    "Kestrel Comb",
-    "Blue Amphitheatre",
-    "Chalk Flute",
-    "Lantern Road",
-];
-
 /// The weather of each leg, worse and worse: the first of these presets that there is, and
 /// the least wind, m/s. From leg four one no longer sees the ground, and the last leg goes
 /// down through the thickest snow in a gale.
@@ -107,57 +108,8 @@ pub struct Expedition {
     weather_leg: Option<usize>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn mountain(seed: u32) -> Arc<Mountain> {
-    // Reuse Firn's sculpted ridgeline, pistes and jumps. The terrain builder
-    // uses the new seed for the relief, snow features and obstacle placement.
-    // Add seeded cross-slope rollers and wind lips along the centerlines so
-    // carving gate to gate feels lively while straight-tucking gets bucked off.
-    let mut m = mountains()[0].as_ref().clone();
-    m.seed = u64::from(seed);
-    m.id = format!("expedition-{seed}");
-    m.name = format!("Expedition {seed}");
-    let mut rng = Pcg32::new(u64::from(seed), 0xE571_D107);
-    let mut extra = Vec::new();
-    for line in 0..m.drops.len() {
-        let route: Vec<_> = m.route(line).collect();
-        let jump_ats: Vec<usize> = m
-            .jumps()
-            .iter()
-            .filter(|j| j.line == line)
-            .map(|j| j.at)
-            .collect();
-        let mut at = 280 + (rng.next_u32() as usize % 120);
-        while at + 160 < route.len() {
-            if jump_ats.iter().all(|&ja| at.abs_diff(ja) > 65) {
-                let (x, z) = route[at];
-                let jitter_x = rng.range(-4.0, 4.0);
-                let width = rng.range(26.0, 34.0);
-                let length = rng.range(26.0, 34.0);
-                let height = rng.range(0.75, 1.15);
-                if rng.next_u32() & 1 == 0 {
-                    extra.push(firn_world::Stamp::Roller(
-                        x + jitter_x,
-                        z,
-                        width,
-                        length,
-                        height,
-                    ));
-                } else {
-                    extra.push(firn_world::Stamp::WindLip(
-                        x + jitter_x,
-                        z,
-                        width,
-                        length,
-                        height * 0.85,
-                    ));
-                }
-            }
-            at += 360 + (rng.next_u32() as usize % 130);
-        }
-    }
-    m.stamps.extend(extra);
-    Arc::new(m)
+pub fn mountain() -> &'static Arc<Mountain> {
+    firn_world::mountain(firn_world::HOME).expect("the home mountain ships with the game")
 }
 
 impl Expedition {
@@ -195,7 +147,7 @@ impl Expedition {
     }
 
     pub fn line_name(&self) -> &'static str {
-        LINES[self.line]
+        &mountain().drops[self.line].name
     }
 
     pub fn remaining(&self, z: f64) -> f64 {
@@ -209,28 +161,19 @@ impl Expedition {
     fn fork(&self) -> Vec<usize> {
         let mut rng = Pcg32::new(self.seed.into(), self.branch);
         let pick = |rng: &mut Pcg32, list: &[usize]| {
-            let mut choices = list
-                .iter()
-                .copied()
-                .filter(|&line| self.cleared == 0 || line != self.line);
+            let mut choices = list.iter().copied().filter(|&line| {
+                self.cleared == 0 || (line != self.line && !(self.line == THROUGH && line == BELL))
+            });
             let index = rng.next_u32() as usize % choices.clone().count();
             choices.nth(index).unwrap()
         };
-        if self.cleared + 1 == LEGS {
-            // The long runout has no groomed bypass.
-            return vec![pick(&mut rng, &[0, 1, 3, 4])];
-        }
-        let open: &[usize] = if self.cleared == 0 {
-            &[0, 3]
-        } else {
-            &[0, 3, 5]
-        };
-        // Kestrel's upper spine is almost a straight chute. Offer it
-        // from the third descent on, where the gates span its first bend.
-        let technical = if self.cleared < 2 {
-            &[1, 4][..]
-        } else {
-            &[1, 2, 4][..]
+        let (open, technical): (&[usize], &[usize]) = match self.cleared {
+            0 | 1 => (&[BOWL, COPPER], &[NOTCH, ICE]),
+            // Cross Bell House on the old moraine or follow the creek.
+            2 => (&[THROUGH, COPPER], &[PINES]),
+            3 => (&[THROUGH, COPPER], &[PINES, FOX]),
+            4 => (&[BELL, COPPER], &[PINES, FOX]),
+            _ => return vec![pick(&mut rng, &[BELL, PINES, FOX])],
         };
         vec![pick(&mut rng, open), pick(&mut rng, technical)]
     }
@@ -255,7 +198,7 @@ impl Expedition {
             .mountain()
             .route(line)
             .skip_while(|&(_, z)| z < SECTIONS[self.cleared].0);
-        let (x, z) = route.next().expect("Firn line crosses each band");
+        let (x, z) = route.next().expect("expedition line crosses this band");
         let (next_x, next_z) = route.nth(24).unwrap_or((x, z + 1.));
         Spawn {
             x,
@@ -285,8 +228,8 @@ impl Expedition {
         // Gates sit off the centre line on alternating sides so a straight tuck
         // misses them, while staying inside the skiable corridor on clean snow.
         let line_cap = match self.line {
-            0 | 3 => 15.5,
-            2 => 14.0,
+            BOWL | BELL | THROUGH => 15.5,
+            COPPER | ICE => 14.0,
             _ => 13.0,
         };
         let base_offset = (12.8 + 0.65 * (self.cleared as f64)).min(line_cap);
@@ -301,37 +244,31 @@ impl Expedition {
             let base_idx = route
                 .partition_point(|&(_, z)| z < target)
                 .min(route.len() - 1);
-            // Step slightly up or down the line if the nominal spot sits on a jump lip.
-            let idx = [0isize, -24, 24, -44, 44]
-                .into_iter()
-                .map(|d| (base_idx as isize + d).clamp(0, (route.len() - 1) as isize) as usize)
-                .find(|&k| {
-                    let z = route[k].1;
-                    z > start.z + 40.
-                        && z < SECTIONS[self.cleared.min(LEGS - 1)].1 - 25.
-                        && jump_zs.iter().all(|&jz| (z - jz).abs() > 28.)
-                })
-                .unwrap_or(base_idx);
-            let (cx, cz) = route[idx];
             let side = if i % 2 == 0 { first_side } else { -first_side };
-            let jitter = rng.range(0.92, 1.08);
-            let want = side * base_offset * jitter;
-            let margin = (mountain.size as f64) - hw - 12.;
-            let chosen_x = [
-                want,
-                want * 0.86,
-                want * 0.72,
-                -want,
-                -want * 0.86,
-                -want * 0.72,
-                want * 0.55,
-                0.,
-            ]
-            .into_iter()
-            .map(|off| (cx + off).clamp(hw + 12., margin))
-            .find(|&gx| safe(gx, cz, hw))
-            .unwrap_or_else(|| cx.clamp(hw + 12., margin));
-            DVec3::new(chosen_x, height(chosen_x, cz), cz)
+            let want = side * base_offset * rng.range(0.92, 1.08);
+            // Search along the descent as well as across it. A jump or
+            // a rock can close an entire row. Keep the next gate in sight.
+            let mut rows = std::iter::once(0)
+                .chain((1..=10).flat_map(|n| [n * 6, -n * 6]))
+                .filter_map(|d| {
+                    let k = base_idx.checked_add_signed(d)?;
+                    let &(x, z) = route.get(k)?;
+                    (z > start.z + 48.
+                        && z < start.z + distance - 25.
+                        && jump_zs.iter().all(|&jz| (z - jz).abs() > 28.))
+                    .then_some((x, z))
+                });
+            let limit = mountain.size as f64 - hw - 12.;
+            let (gx, gz) = rows
+                .find_map(|(x, z)| {
+                    [1., 0.86, 0.72, -1., -0.86, -0.72, 0.55, -0.55, 0.]
+                        .into_iter()
+                        .map(|scale| (x + want * scale).clamp(hw + 12., limit))
+                        .find(|&sx| safe(sx, z, hw))
+                        .map(|sx| (sx, z))
+                })
+                .unwrap_or(route[base_idx]);
+            DVec3::new(gx, height(gx, gz), gz)
         });
         self.flags = self.gates.map(|gate| {
             [gate.x - hw, gate.x + hw].map(|x| DVec3::new(x, height(x, gate.z), gate.z))
@@ -425,7 +362,7 @@ impl Expedition {
 
     fn advance(&mut self) {
         self.cleared += 1;
-        self.branch = self.branch * 7 + self.line as u64 + 1;
+        self.branch = self.branch * 13 + self.line as u64 + 1;
         self.set(match self.cleared {
             LEGS => Phase::Won,
             2 | 4 => Phase::Hut,
@@ -525,17 +462,18 @@ impl GameSession {
                 for line in e.fork() {
                     let spawn = e.spawn(world, line);
                     let style = match line {
-                        0 => "Open bowls",
-                        1 => "Tight chute",
-                        2 => "Exposed ridge",
-                        3 => "Rolling bowls",
-                        4 => "Pillows and trees",
+                        BOWL => "Open bowl",
+                        NOTCH => "Tight chute",
+                        PINES => "Pillows and trees",
+                        ICE => "Glacier shoulder",
+                        FOX => "Wooded hollow",
+                        THROUGH => "Moraine crossing",
                         _ => "Groomed piste",
                     };
                     let grade = world.surface(spawn.x, spawn.z);
                     let pitch = grade.dhdx.hypot(grade.dhdz).atan().to_degrees();
                     items.push(option(
-                        LINES[line],
+                        mountain().drops[line].name.as_str(),
                         format!(
                             "{style}   /   {pitch:.0}° entry   /   {} south",
                             units.distance_text(e.remaining(spawn.z))
@@ -683,12 +621,18 @@ fn gate_is_clear(world: &World, x: f64, z: f64, hw: f64) -> bool {
     let s = world.surface(x, z);
     let here = s.dhdx.hypot(s.dhdz).atan().to_degrees();
     let uphill = slope_deg(x, (z - 22.).max(4.));
-    // Avoid cliffs, steep cross-slope banks, and blind convex drop-offs above a gate.
-    if here > 33. || uphill > 33. || here - uphill > 14. || s.dhdx.abs() > 0.42 {
+    let downhill = slope_deg(x, z + 16.);
+    // The sustained headwalls are steeper than the lower groomers. Require
+    // a consistent approach and exit on those pitches. Keep flags off the
+    // cross banks and the blind side of convex rolls throughout the trip.
+    let steepest = here.max(uphill).max(downhill);
+    let change = if steepest > 33. { 8. } else { 14. };
+    if steepest > 43. || here - uphill > change || downhill - here > change || s.dhdx.abs() > 0.42 {
         return false;
     }
     let mut blocked = false;
-    for &(px, r) in &[(x, (hw * 0.55).min(5.5)), (x - hw, 1.8), (x + hw, 1.8)] {
+    for px in [x - hw, x - hw * 0.5, x, x + hw * 0.5, x + hw] {
+        let r = hw * 0.25 + 0.9;
         world.obstacles(px, z, r, &mut |_| blocked = true);
         if blocked {
             return false;
@@ -718,10 +662,87 @@ mod tests {
     }
 
     #[test]
+    fn today_and_old_recordings_load_their_own_mountains() {
+        let old = crate::runlog::recorded_place("expedition-42").unwrap();
+        assert_eq!(old.id, "expedition-42");
+        assert_eq!(old.seed, 42);
+        assert_eq!(old.drops[0].name, "Bellwether");
+        assert!(old.stamps.len() > mountains()[0].stamps.len());
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.settings.choose_place("firn");
+        game.apply_command(UiCommand::NewExpedition);
+        load(&mut game);
+        assert_eq!(game.screen, Screen::Expedition);
+        assert_eq!(game.ride.place(), firn_world::HOME);
+        assert_eq!(game.mapped_place().id, firn_world::HOME);
+        assert_eq!(game.settings.place, "firn");
+        let item = game.expedition_items().remove(0);
+        game.apply_command(item.command);
+        let trip = game.expedition.as_ref().unwrap();
+        assert_eq!(game.ride.place(), firn_world::HOME);
+        assert_eq!(trip.line_name(), game.mapped_place().lines[trip.line].0);
+        assert_eq!(trip.phase, Phase::Riding);
+        game.apply_command(UiCommand::QuitToTitle);
+        load(&mut game);
+        assert_eq!(game.screen, Screen::Title);
+        assert_eq!(game.ride.place(), "firn");
+        assert_eq!(game.settings.place, "firn");
+    }
+
+    #[test]
+    fn forks_have_room_for_the_flags_and_the_approach() {
+        let m = mountain();
+        let world = World::build(m).unwrap();
+        let mut checks = 0;
+        let mut unsafe_gates = Vec::new();
+        // Include the technical choices at every stop, including stop
+        // combinations not reached by a pilot who always takes the first line.
+        for seed in [1, 42, 7777, 314159] {
+            for route in 0..32 {
+                let mut trip = Expedition::new(seed, SkiPreset::AllMountain);
+                for leg in 0..LEGS {
+                    trip.cleared = leg;
+                    let choices = trip.fork();
+                    trip.line = choices[(route >> leg) & 1];
+                    let spawn = trip.spawn(&world, trip.line);
+                    trip.begin(
+                        m,
+                        DVec3::new(spawn.x, world.height(spawn.x, spawn.z), spawn.z),
+                        |x, z| world.height(x, z),
+                        |x, z, hw| gate_is_clear(&world, x, z, hw),
+                    );
+                    let mut last = spawn.z;
+                    for gate in trip.gates {
+                        assert!(gate.z > last + 48.);
+                        last = gate.z;
+                        checks += 1;
+                        if !gate_is_clear(&world, gate.x, gate.z, trip.gate_half_width()) {
+                            unsafe_gates.push((
+                                leg + 1,
+                                trip.line,
+                                gate.x.round() as i32,
+                                gate.z.round() as i32,
+                            ));
+                        }
+                    }
+                    assert!(last + 24. < SECTIONS[leg].1);
+                    trip.advance();
+                }
+            }
+        }
+        assert!(
+            unsafe_gates.is_empty(),
+            "{} gates out of {checks} with a poor approach at {:?}",
+            unsafe_gates.len(),
+            &unsafe_gates[..unsafe_gates.len().min(10)]
+        );
+    }
+
+    #[test]
     fn seeded_forks_cover_the_mountain_and_respect_unlocks() {
         let mut settings = UserSettings::default();
         settings.progress.mode = crate::progression::Mode::Earn;
-        let m = mountain(42);
+        let m = mountain();
         let mut first = std::collections::HashSet::new();
         for seed in 0..64 {
             let mut e = Expedition::new(seed, settings.ski);
@@ -750,8 +771,9 @@ mod tests {
         let game = GameSession::new_sync(Default::default(), false).unwrap();
         let mut snap = game.last_snapshot.clone();
         let mut e = Expedition::new(1, game.settings.ski);
-        let m = mountain(1);
-        e.begin(&m, DVec3::new(409., 0., 296.), |_, _| 0., |_, _, _| true);
+        let m = mountain();
+        e.line = BOWL;
+        e.begin(m, DVec3::new(1328., 0., 254.), |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -770,7 +792,7 @@ mod tests {
         }
         assert_eq!(e.seconds, seconds);
         assert_eq!(e.phase, Phase::Fork);
-        e.begin(&m, DVec3::new(415., 0., 700.), |_, _| 0., |_, _, _| true);
+        e.begin(m, DVec3::new(1247., 0., 461.), |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -791,20 +813,20 @@ mod tests {
     }
 
     #[test]
-    fn a_missed_gate_can_be_saved_but_straight_lining_kestrel_cannot() {
+    fn a_missed_gate_can_be_saved_but_straight_lining_white_pines_cannot() {
         let game = GameSession::new_sync(Default::default(), false).unwrap();
         let mut snap = game.last_snapshot.clone();
         snap.mode = SkierMode::Skiing;
         snap.skis[0].load = 100.;
         let mut e = Expedition::new(0xDDF35331, game.settings.ski);
         e.cleared = 2;
-        e.line = 2;
-        let m = mountain(e.seed);
+        e.line = PINES;
+        let m = mountain();
         let mut path = m.route(e.line).skip_while(|&(_, z)| z < SECTIONS[2].0);
         let (x, z) = path.next().unwrap();
         let (ahead, south) = path.nth(24).unwrap();
         let start = DVec3::new(x, 0., z);
-        e.begin(&m, start, |_, _| 0., |_, _, _| true);
+        e.begin(m, start, |_, _| 0., |_, _, _| true);
         for gate in e.gates {
             snap.com = DVec3::new(
                 start.x + (ahead - x) * (gate.z - start.z) / (south - z),
@@ -819,7 +841,7 @@ mod tests {
             e.observe(&snap);
         }
         assert_eq!(e.phase, Phase::Recover);
-        e.begin(&m, start, |_, _| 0., |_, _, _| true);
+        e.begin(m, start, |_, _| 0., |_, _, _| true);
         let hw = e.gate_half_width();
         for (i, gate) in e.gates.into_iter().enumerate() {
             snap.com = gate;
@@ -882,7 +904,7 @@ mod tests {
             let mountain = game.ride.hill.world().unwrap().mountain();
             let path: Vec<_> = mountain.route(line).collect();
             // Take the banked turns on the piste more slowly than the open lines.
-            let speed = if mountain.drops[line].on_piste {
+            let speed = if mountain.drops[line].is_groomed() {
                 11.
             } else {
                 13.5
@@ -938,7 +960,7 @@ mod tests {
         game.apply_command(game.expedition_items()[1].command.clone());
         load(&mut game);
         assert_eq!(game.screen, Screen::Title);
-        assert_eq!(game.ride.place(), "firn");
+        assert_eq!(game.ride.place(), firn_world::HOME);
         game.apply_command(UiCommand::DropIn);
         assert_eq!(game.screen, Screen::Skiing);
         assert_eq!(game.ride.sim().unwrap().setup.ski, original_ski);
@@ -994,12 +1016,12 @@ mod tests {
         for leg in 0..LEGS - 1 {
             assert!(HALF_WIDTHS[leg + 1] < HALF_WIDTHS[leg]);
         }
-        let m = mountain(3723703601);
+        let m = mountain();
         let mut e = Expedition::new(3723703601, SkiPreset::AllMountain);
-        e.line = 0;
-        let start = DVec3::new(409., 0., 296.);
-        e.begin(&m, start, |_, _| 0., |_, _, _| true);
-        let route: Vec<_> = m.route(0).collect();
+        e.line = BOWL;
+        let start = DVec3::new(1328., 0., 254.);
+        e.begin(m, start, |_, _| 0., |_, _, _| true);
+        let route: Vec<_> = m.route(e.line).collect();
         let mut sides = Vec::new();
         for gate in e.gates {
             let idx = route
@@ -1096,8 +1118,8 @@ mod tests {
     #[test]
     fn holding_forward_cannot_clear_expedition_legs() {
         let seed = 3723703601;
-        let m = mountain(seed);
-        let mut world = World::build(&m).unwrap();
+        let m = mountain();
+        let mut world = World::build(m).unwrap();
         let mut e = Expedition::new(seed, SkiPreset::AllMountain);
         for leg in 0..LEGS {
             e.cleared = leg;
@@ -1126,7 +1148,7 @@ mod tests {
                 check(forks[0]);
             });
             e.line = forks[0];
-            e.branch = e.branch * 7 + e.line as u64 + 1;
+            e.advance();
         }
     }
 
@@ -1135,7 +1157,7 @@ mod tests {
     fn expedition_robot_audit() {
         let next_idx = std::sync::atomic::AtomicUsize::new(0);
         let results: Vec<_> = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..8)
+            let workers: Vec<_> = (0..4)
                 .map(|_| {
                     scope.spawn(|| {
                         let mut out = Vec::new();
@@ -1144,8 +1166,8 @@ mod tests {
                             let Some(&seed) = AUDIT_SEEDS.get(idx) else {
                                 return out;
                             };
-                            let m = mountain(seed);
-                            let mut world = World::build(&m).unwrap();
+                            let m = mountain();
+                            let mut world = World::build(m).unwrap();
                             let mut e = Expedition::new(seed, SkiPreset::AllMountain);
                             let mut rows = Vec::new();
                             for leg in 0..LEGS {
@@ -1163,7 +1185,7 @@ mod tests {
                                     rows.push((leg, line, tuck_out, glide_out, steer_out));
                                 }
                                 e.line = forks[0];
-                                e.branch = e.branch * 7 + e.line as u64 + 1;
+                                e.advance();
                             }
                             let st = rows.iter().filter(|r| r.2 == Some(Outcome::Clear)).count();
                             let sg = rows.iter().filter(|r| r.3 == Some(Outcome::Clear)).count();

@@ -54,8 +54,7 @@ impl MountainMap {
 impl GameSession {
     pub(crate) fn mapped_place(&self) -> &'static Place {
         let id = self.ride.place();
-        // An expedition reuses the named routes of the first mountain.
-        // Its relief and gates come from the live, seeded world.
+        // Pre-Alderhorn recordings rode seeded variants of Mount Firn.
         if id.starts_with("expedition-") {
             return &places()[0];
         }

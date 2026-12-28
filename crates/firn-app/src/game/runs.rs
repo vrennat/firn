@@ -382,10 +382,7 @@ impl GameSession {
     /// so on the Test Hill that is the first.
     pub(super) fn start_loading(&mut self) {
         let mountain = match &self.expedition {
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(e) => expedition::mountain(e.seed),
-            #[cfg(target_arch = "wasm32")]
-            Some(_) => mountains()[0].clone(),
+            Some(_) => expedition::mountain().clone(),
             None => self.settings.mountain().unwrap_or(&mountains()[0]).clone(),
         };
         let mut loader = WorldLoader::new();

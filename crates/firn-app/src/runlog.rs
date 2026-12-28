@@ -8,6 +8,8 @@
 //! the snow in that frame: before which of its ticks, and then the [`Strip`] of another
 //! player, or `clear` when all tracks were cleared.
 
+mod expedition;
+
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -121,7 +123,7 @@ pub(crate) fn recorded_place(place: &str) -> Option<Arc<Mountain>> {
         .strip_prefix("expedition-")
         .and_then(|s| s.parse().ok())
     {
-        return Some(crate::game::expedition::mountain(seed));
+        return Some(expedition::mountain(seed));
     }
     firn_world::mountain(place).cloned()
 }
