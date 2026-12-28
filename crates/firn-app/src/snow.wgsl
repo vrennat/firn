@@ -303,8 +303,11 @@ fn crystals(w: vec3f, n: vec3f, v: vec3f, sun: vec3f, pixel: f32, scale: f32, de
 // Broken snow lies in soft crumbs a few centimetres across. Include elevation
 // in the projection so steep trench and crater walls do not stretch them.
 fn crumbs(w:vec3f)->vec3f{
-    let q=w.xz+w.y*vec2f(.71,-.88);
-    return (field(q*17.).xyz-.5)+.7*(field(q*43.+9.).xyz-.5);
+    // At a metre of fall per metre across a rut, projecting both
+    // scales along the same diagonal can stretch a dot into a streak.
+    let a = vec2f(.8 * w.x + .6 * w.z, .8 * w.z - .6 * w.x) + w.y * vec2f(.23, -.31);
+    let b = w.xz + w.y * vec2f(-.36, .23);
+    return (field(a * 17.).xyz - .5) + .7 * (field(b * 43. + 9.).xyz - .5);
 }
 
 // The ground one pixel covers. At a flat angle it is long and thin: maps are
@@ -652,7 +655,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let edge = max(smoothstep(.08, .62, length(bend)) * deep, smoothstep(.003, .025, dug.loose));
     let shoulder = edge * (1. - smoothstep(.009, .04, footprint)) * (1. - ice);
     var crumb=vec3f(0.);
-    if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + 1.24 * shoulder);}
+    if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + .62 * shoulder);}
     let fine = 1. - smoothstep(.005, .025, footprint);
     // Loose snow lies on the ribs where a body slid. A ski throws up less.
     let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
@@ -703,7 +706,7 @@ fn surfaceColor(t:Tile)->vec4f{
     // their joins, well below the contrast of the individual ribs.
     let grooming = cord*(.015*sin(6.2831853*lanePhase) - .02*joinLine);
     let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
-        + shoulder * (.13 * crumb.y + .07 * fresh.fine);
+        + shoulder * (.06 * crumb.y + .02 * fresh.fine);
     // Light that comes down through a wall turns blue. A floor the sun reaches is white.
     var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
     let facing = dot(hill.xz, sun.xz);
