@@ -350,20 +350,39 @@ impl GameSession {
         }
     }
 
-    pub(super) fn present_replay(&mut self, dt: f64) {
+    /// A pointer command arrives after drawing. A shutter press or another
+    /// view change can arrive before the next playback step.
+    pub(super) fn refresh_replay(&mut self) {
+        self.present_replay(0.);
+        self.playback.wake();
+    }
+
+    fn present_replay(&mut self, dt: f64) {
         if let Some(player) = &mut self.replay_player {
             let stepped = player.step(dt, &*self.ride.hill);
             if let Some(frame) = stepped {
                 if frame.cut {
                     self.camera_cut_needed = true;
                 }
-                self.queue_replay_spray(&frame);
-                self.queue_replay_marks(&frame);
+                // A cut between lenses on one pose is not a seek. Replaying
+                // the spray ring would reshuffle snow in the frozen frame.
+                if self
+                    .last_replay_frame
+                    .as_ref()
+                    .is_none_or(|last| last.replay_time != frame.replay_time)
+                {
+                    self.queue_replay_spray(&frame);
+                    self.queue_replay_marks(&frame);
+                }
                 self.last_view = match &mut self.replay_camera {
                     Some(camera) if !frame.free_orbit => {
                         // The same cameras as in play, over the recorded run.
                         let step = frame.snapshot.time - self.last_snapshot.time;
-                        if !(0.0..0.25).contains(&step) {
+                        let left_orbit = self
+                            .last_replay_frame
+                            .as_ref()
+                            .is_some_and(|f| f.free_orbit);
+                        if !(0.0..0.25).contains(&step) || (left_orbit && frame.cut) {
                             camera.reset_cut();
                         }
                         let still = Default::default();

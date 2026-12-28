@@ -19,6 +19,6 @@ pub use buffer::ReplayBuffer;
 pub use config::{DEFAULT_REPLAY_RON, ReplayConfig};
 pub use director::ShotKind;
 pub use player::{
-    ReplayFrame, ReplayPlayer, enter_free_orbit, exit_free_orbit, next_shot, orbit_camera,
-    prev_shot, scrub, scrub_delta, toggle_pause, toggle_slow_motion,
+    ReplayFrame, ReplayPlayer, exit_free_orbit, next_shot, orbit_camera, prev_shot, scrub,
+    scrub_delta, toggle_pause, toggle_slow_motion,
 };

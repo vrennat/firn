@@ -455,7 +455,13 @@ impl Game {
                 deadzone: f64::from(self.session.settings.stick_deadzone),
                 layout: self.session.settings.ski_controls,
                 riding: self.session.wants_active_haptics(),
-                framing: self.session.photo.is_some(),
+                framing: was_framing
+                    || (self.session.screen == Screen::Replay
+                        && self
+                            .session
+                            .replay_player
+                            .as_ref()
+                            .is_some_and(|p| p.is_free_orbit())),
                 aloft: self.session.aloft(),
                 soaring: self.session.soaring(),
             },
@@ -786,7 +792,7 @@ impl Game {
             self.session.apply_command(ui_cmd);
         }
         if was_framing && self.session.photo.is_none() {
-            self.input.disarm_after_modal();
+            self.input.disarm_after_photo(sim_input, look);
         }
         self.photos.update(
             &self.gpu,
