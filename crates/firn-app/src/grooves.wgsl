@@ -99,10 +99,10 @@ fn smear(s: Slice) -> vec4f {
 }
 
 // How much a ski runs on its whole base and on neither edge, 0 to 1, from the
-// depth of both edges. Edges take 1 to 6 degrees to take over, so the line of
-// one joins the line of the other through a faint band as wide as the ski.
+// depth of both edges. Up to about ten degrees the centre of pressure
+// moves across the base. Keep this in step with bands::FLAT.
 fn flatness(edges: vec2f, width: f32) -> f32 {
-    return 1. - smoothstep(.02, .11, abs(edges.x - edges.y) / (2. * width));
+    return 1. - smoothstep(0., .17, abs(edges.x - edges.y) / (2. * width));
 }
 
 // Maximum blending unions overlapping slices. Separate positive and
@@ -193,7 +193,9 @@ fn freshPrint(s: Slice) -> vec4f {
     let grain = lumps(turned, 3.3);
     let scrap = lumps(turned + 503., 13.);
     let rough = smoothstep(.2, .8, .6 * grain + .4 * scrap);
-    let edge = width * side * (1. - whole);
+    // Carry a lighter keel across the flat base. At neutral the sign can
+    // change without a jump of a whole ski width in the cut or its shadow.
+    let edge = width * side * (1. - max(skid, flat_raw));
     // Encode a broad squared-distance lobe in the polish channel. It
     // survives bilinear interpolation even for a sub-texel edge centre.
     let offset = max(0., abs(x - edge) - width * whole + wiped * .02 * (.5 * scrap + .5 * grain - .4));
@@ -204,7 +206,7 @@ fn freshPrint(s: Slice) -> vec4f {
     let cut = 1. - smoothstep(.001, mix(.019, .012, ice), offset);
     let channel = 1. - smoothstep(width * .58, width + .055, abs(x));
     let track = mix(cut, channel, soft);
-    let bed = flat_base * (1. - smoothstep(width * .7, width + .012, abs(x)));
+    let bed = flat_base * (1. - smoothstep(width * .32, width + .012, abs(x)));
     let blur = wiped * (1.-soft);
     let blend = 1. - smoothstep(.009, .028+.075*blur, abs(y));
     let scraped = mix(1., .25 + .5 * rough, blur);
@@ -224,13 +226,19 @@ fn freshPrint(s: Slice) -> vec4f {
     // Polish shows from .79 up, see `detail` in snow.wgsl. A cut is dark, and a
     // wipe fainter and as uneven as the rubble in it. What hardly touched the
     // snow hardly shows, so that no print begins or ends as a rectangle.
-    let touch = smoothstep(0., .0015, deep);
+    // A rolling ski may still carry weight at the boot while its tail
+    // barely grazes the surface. Keep that grazing contact visible.
+    let loaded = smoothstep(160., 2200., s.contact.w) * smoothstep(.0, .0006, deep);
+    let buried = smoothstep(0., .0015, deep);
+    let touch = mix(buried, max(buried, loaded), flat_base);
     let strength = mix(1., mix(.876, .887, rough), wiped);
-    let whole_line = line * strength * mix(blend,endPolish,blur);
+    // Reduce peak polish before applying the touch falloff. Doing this
+    // after it can drive a shallow cut below the .79 visibility threshold.
+    let whole_line = line * strength * mix(blend,endPolish,blur) * (1. - .118 * flat_base);
     let polished = select(whole_line, .79 + (whole_line - .79) * touch, whole_line > .79);
-    let base_polish = (.79 * step(.001, bed) + (.061 + .012 * rough) * bed * touch) * blend;
+    let base_polish = (.79 * step(.001, bed) + (.074 + .008 * rough) * bed * touch) * blend;
     let faint = 1. - ice * mix(.125, .045, max(wiped, flat_base));
-    let imprint=max(mix(polished,channel*blend,soft) * (1. - .21 * flat_base), base_polish) * faint;
+    let imprint=max(mix(polished,channel*blend,soft), base_polish) * faint;
     let lip = mix(.068 * polish * (1.-wiped) * (1. - flat_base) * (1. - .6 * ice), min(.13,deep),soft);
     // Crumbs that a wipe leaves lying on it.
     let crumbs = .16 * blur * (1. - ice) * touch * smoothstep(.62, .95, grain) * smoothstep(.0, .5, line);
@@ -269,8 +277,9 @@ fn freshPrint(s: Slice) -> vec4f {
     let ice = smoothstep(.80, .95, s.hardness);
     let wiped = abs(s.contact.z);
     let skid = max(0., s.contact.z);
-    let flat_base = flatness(s.contact.xy, width) * (1. - wiped) * (1. - soft);
-    var middle = width * side * (1. - max(max(skid, soft), flat_base));
+    let flat_raw = flatness(s.contact.xy, width);
+    let flat_base = flat_raw * (1. - wiped) * (1. - soft);
+    var middle = width * side * (1. - max(skid, flat_raw)) * (1. - soft);
     var half = mix(mix(mix(.016, width, flat_base), width + .015, skid), width + .01, soft);
     // As `detail` in snow.wgsl shades the full profile.
     var strength = .85 * mix(.76 * smoothstep(.79, .97, 1. - .12 * wiped), .39, soft);

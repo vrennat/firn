@@ -442,12 +442,25 @@ impl Strip {
         let ratio = SLIP * (EVERY as f64 / 1000.) / way.max(0.12);
         let slip = [self.from, self.to].map(|g| (f64::from(g.slip) * ratio).clamp(-1., 1.));
         let change = (slip[1] - slip[0]).abs() * reach;
+        // The load sits on the lower edge. If the sides trade places,
+        // interpolating their heights independently can lift BOTH edges
+        // into the air. Carry the depth and roll separately.
+        let roll =
+            [self.from, self.to].map(|g| (f64::from(g.edges[0]) - f64::from(g.edges[1])) * FINE);
+        let transfer = f64::from(crate::bands::FLAT) * (2. * half);
+        let rolling = roll[0].min(roll[1]) < transfer && roll[0].max(roll[1]) > -transfer;
+        let sweep = if rolling {
+            (roll[1] - roll[0]).abs() / (2. * half * 0.012)
+        } else {
+            0.
+        };
         let pieces = if way < 0.01 {
             0
         } else {
             (way / 0.3)
                 .max(self.turn().abs() / 0.15)
                 .max(change / 0.027)
+                .max(sweep)
                 .ceil()
                 .min(24.) as u32
         };
@@ -471,12 +484,12 @@ impl Strip {
                 (f(&strip.from) * (1. - share) + f(&strip.to) * share) as f32
             };
             // Depths are for the left of the ski, and the band has a left of its own.
-            let edge = |i: usize| mix(&|g| f64::from(g.edges[i]) * FINE);
-            let depth = if path.dot(forward) >= 0. {
-                [edge(0), edge(1)]
-            } else {
-                [edge(1), edge(0)]
-            };
+            let deep = mix(&|g| f64::from(g.edges[0].max(g.edges[1])) * FINE);
+            let mut tilt = lerp(roll[0], roll[1], share) as f32;
+            if path.dot(forward) < 0. {
+                tilt = -tilt;
+            }
+            let depth = [deep + tilt.min(0.), deep - tilt.max(0.)];
             Band {
                 weather: 0.,
                 at: ((a + b) * 0.5 + shift).as_vec2().to_array(),

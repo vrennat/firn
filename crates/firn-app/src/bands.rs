@@ -64,11 +64,11 @@ pub fn wipes(m: &SkiMark) -> bool {
 
 /// Below this tilt a ski starts to print its whole base, as in `flatness` in
 /// grooves.wgsl.
-const FLAT: f32 = 0.11;
+pub(crate) const FLAT: f32 = 0.17;
 
 /// The tangent of the angle between the base of a ski and the snow.
 fn tilt(depth: [f32; 2], half_width: f32) -> f32 {
-    (depth[0] - depth[1]).abs() / (2. * half_width)
+    (depth[0] - depth[1]) / (2. * half_width)
 }
 
 /// How much snow of this hardness is ice, which skis scratch and do not press,
@@ -256,7 +256,10 @@ impl Bands {
         let deeper = (0..2).any(|i| (m.depth[i] - first.depth[i]).abs() > most);
         let [before, now] = [first.depth, m.depth].map(|d| tilt(d, m.half_width));
         // While a ski changes edges, its print changes with every degree.
-        let rolls = m.ski < POLES && (before - now).abs() > 0.02 && before.min(now) < FLAT;
+        let rolls = m.ski < POLES
+            && (before - now).abs() > 0.009
+            && before.min(now) < FLAT
+            && before.max(now) > -FLAT;
         let harder = (m.hardness - last.hardness).abs() > 0.05;
         let drifts = m.ski < POLES && (drift(m) - drift(&first)).abs() > 0.25;
         let other = deeper || rolls || harder || drifts;
@@ -301,7 +304,7 @@ impl Bands {
         pen.reach = Some(reach);
         // Only the loaded edge of a tilted ski wipes, and all of a flat one.
         let wide = f64::from(m.half_width);
-        let tilted = smoothstep(0.02, FLAT.into(), tilt(m.depth, m.half_width).into());
+        let tilted = smoothstep(0., FLAT.into(), tilt(m.depth, m.half_width).abs().into());
         let left = m.across.xz() * if m.depth[0] > m.depth[1] { wide } else { -wide };
         let half = 0.5 * (reach[1] - reach[0]) * aside
             + wide * (1. - tilted) * edge.dot(moved.normalize_or_zero()).abs();

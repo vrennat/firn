@@ -748,6 +748,76 @@ mod tests {
         }
     }
 
+    // A hard roll under load, 25 mm between prints. Only the low edge is
+    // buried on either side of neutral. The other edge is ABOVE the groomer.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn loaded_edge_transfer_keeps_one_continuous_pressure_patch() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        for direction in [-1., 1.] {
+            let mut bands = Bands::default();
+            let mut marks: Vec<_> = (0..114)
+                .chain([400])
+                .map(|i| {
+                    let z = 0.2 + f64::from(i) * 0.025;
+                    let change = direction * (z as f32 - 1.59) * 0.021;
+                    SkiMark {
+                        weather: 0.,
+                        position: DVec3::new(1.6, 0., z),
+                        along: DVec3::Z,
+                        across: DVec3::X,
+                        half_width: 0.063,
+                        length: 0.025,
+                        depth: [0.0016 + change.min(0.), 0.0016 - change.max(0.)],
+                        slip: 0.23,
+                        pressure: 3400.,
+                        hardness: 0.69,
+                        ski: 0,
+                    }
+                })
+                .collect();
+            for pass in ["fresh", "revisited"] {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                map.stamp(
+                    &g,
+                    &mut e,
+                    DVec2::ZERO,
+                    std::mem::take(&mut marks),
+                    &mut bands,
+                    None,
+                );
+                g.queue.submit([e.finish()]);
+                let shot = square(&g, &map);
+                map.reset();
+                let mut groups = vec![];
+                let mut faintest = 1f32;
+                for row in &shot.as_chunks::<256>().0[28..228] {
+                    let ink: Vec<_> = row.iter().map(dark).collect();
+                    let peak = ink.iter().copied().fold(0., f32::max);
+                    let total = ink.iter().sum::<f32>();
+                    let centre = ink
+                        .iter()
+                        .zip(0u16..)
+                        .map(|(v, x)| v * f32::from(x))
+                        .sum::<f32>()
+                        / total;
+                    faintest = faintest.min(peak);
+                    groups.push(centre);
+                }
+                let jump = groups
+                    .windows(2)
+                    .map(|p| (p[1] - p[0]).abs())
+                    .fold(0., f32::max);
+                let span = direction * (groups[groups.len() - 1] - groups[0]);
+                eprintln!(
+                    "{pass} {direction} travel {span:.2}, step {jump:.2} texels, minimum contrast {faintest:.3}"
+                );
+                assert!(span > 8. && jump < 1.0 && faintest > 0.22);
+            }
+        }
+    }
+
     // The test uses both ends of the same texture row, crossing the
     // toroidal seam at world X = 0. Read only those two small intervals.
     fn cross_section(g: &Gpu, map: &Grooves) -> Vec<[u8; 4]> {

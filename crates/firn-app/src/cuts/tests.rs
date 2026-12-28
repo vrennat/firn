@@ -22,6 +22,41 @@ fn ride(lane: Lane, ski: SkiPreset) -> Ride {
     ride
 }
 
+#[test]
+fn a_loaded_ski_rolls_across_the_base_between_transmitted_positions() {
+    // Three 20 Hz intervals on a groomer. The low edge cuts 1.6 mm,
+    // the other lifts clear and comes back down between samples.
+    let ski = SkiPreset::Powder;
+    let sample = |i: i32| {
+        let d = 150 - i * 100;
+        Groove {
+            at: [100, i * 900],
+            heading: 16384,
+            edges: [(16 + d.min(0)) as i16, (16 - d.max(0)) as i16],
+            pressure: 6,
+            hardness: 176,
+            ..Default::default()
+        }
+    };
+    let paths = [0, 1, 2].map(|i| Strip {
+        skis: ski,
+        from: sample(i),
+        to: sample(i + 1),
+    });
+    let bands: Vec<_> = paths.iter().flat_map(Strip::bands).collect();
+    let shallowest = bands
+        .iter()
+        .map(|b| b.depth[0].max(b.depth[1]))
+        .fold(1., f32::min);
+    eprintln!("{} bands, shallowest cut {shallowest:.5}", bands.len());
+    assert!(shallowest > 0.0015);
+    assert!(bands.len() <= 48);
+    assert!(bands.windows(2).all(|p| {
+        let step = |b: &Band| (b.depth[0] - b.depth[1]) / (2. * b.half_width);
+        (step(&p[0]) - step(&p[1])).abs() < 0.019
+    }));
+}
+
 /// A run and the cuts it made.
 fn run(lane: Lane, ski: SkiPreset, plan: Plan, seconds: f64) -> (Ride, Vec<Cut>) {
     let mut ride = ride(lane, ski);
