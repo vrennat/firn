@@ -262,9 +262,10 @@ fn chip(q: vec2f, random: f32) -> vec3f {
 fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     let slope = normalize(vec3f(-grid.lean.x, 1., -grid.lean.y));
     let m = normalize(slope + .6 * n);
-    // In the shade the snow already gets the blue light of the sky. Only
-    // brighten sunlit grains and the translucent edges of a plume.
-    let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + .25 * thin)
+    // A thin veil gathers skylight from both sides. Its extra backlight
+    // disappears in the shade along with direct light on the snowbed.
+    let veil = thin * mix(.14, .25, lit);
+    let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + veil)
         + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * sunshine();
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
