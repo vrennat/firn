@@ -758,12 +758,11 @@ fn surfaceColor(t:Tile)->vec4f{
         color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
         // Cool skylight scattered back from the walls of a powder trench.
         color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
-        // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
-        // The environment includes a sun disc, even on the shaded side of
-        // the pipe. Scatter that light broadly and leave glints to lit grains.
-        let rough = mix(clamp(.44 - gloss * .36, .06, .46), .86, milled);
+        // Ice already contributes to gloss. Even a glazed slope scatters the
+        // sky over many grains, so keep a broad sheen at grazing angles.
+        let rough = mix(.44 - .21 * gloss, .86, milled);
         let envRef = envReflect(reflect(-v, n), rough) * svf;
-        let mirror = (.08 + gloss * .42 + ice * .22) * (1. - .83 * milled);
+        let mirror = (.08 + .25 * gloss) * (1. - .83 * milled);
         color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * mirror * (1. - hidden) + lit * shine;
         // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
         let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
