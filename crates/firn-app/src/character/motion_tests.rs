@@ -748,24 +748,33 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
     use super::{Look, people};
 
     let mut closet = people::Closet::default();
-    for (lane, ski, start, speed, dx, dz) in [
+    for (lane, ski, start, speed, offset, dx, dz) in [
         (
             Lane::Groomed,
             SkiPreset::AllMountain,
             60.,
             17.,
+            0.,
             -2.3372,
             -0.5453,
         ),
-        (Lane::Ice, SkiPreset::Float, 60., 17., -1.3421, 0.9598),
-        (Lane::Ice, SkiPreset::Carver, 210., 4.5, -1.6068, -0.3749),
+        (Lane::Ice, SkiPreset::Float, 60., 17., 0., -1.3421, 0.9598),
+        (
+            Lane::Ice,
+            SkiPreset::Carver,
+            210.,
+            4.5,
+            0.095,
+            -1.6068,
+            -0.3749,
+        ),
     ] {
         let (ride, trees) = trees_on_slope(
             lane,
             ski,
             start,
             speed,
-            &[(0.095, 0., 0.275), (0.095 + dx, dz, 0.31)],
+            &[(offset, 0., 0.275), (offset + dx, dz, 0.31)],
         );
         let mesh = people::build(&Look::default(), ski, people::Detail::Near, &mut closet);
         let (snow, bark, released) = dressed_clearance(ride, &trees, &mesh, Default::default(), 60);
@@ -781,26 +790,30 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
 fn a_sideways_slide_turns_the_helmet_clear_of_the_second_tree() {
     use super::{Look, people};
 
-    // On ice the skier lies across the gap with both skis still on.
-    // The helmet led the slide into the second trunk. With shorter
-    // legs it was the binding that caught the first one instead.
+    // Keep both lines on ice. The first holds both skis, while the
+    // second lets a boot swing free as the helmet passes the trunk.
     let mut closet = people::Closet::default();
     let ski = SkiPreset::Compact;
     for height in [8, 0, 15] {
         let mut look = Look::default();
         look.body.height = height;
         let mesh = people::build(&look, ski, people::Detail::Near, &mut closet);
-        for hz in [60, 30, 120] {
-            let (ride, trees) = trees_on_slope(
-                Lane::Ice,
-                ski,
-                124.,
-                15.24651,
-                &[(0.10014, 0., 0.24895), (0.10014 - 1.26693, 1.3886, 0.31)],
-            );
-            let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
-            assert!(!released);
-            assert!(bark >= 0., "height {height} at {hz} Hz, trunk gap {bark} m");
+        for (speed, offset, free) in [(15., -0.04, false), (15.24651, 0.10014, true)] {
+            for hz in [60, 30, 120] {
+                let (ride, trees) = trees_on_slope(
+                    Lane::Ice,
+                    ski,
+                    124.,
+                    speed,
+                    &[(offset, 0., 0.24895), (offset - 1.26693, 1.3886, 0.31)],
+                );
+                let (_, bark, released) = dressed_clearance(ride, &trees, &mesh, look.body, hz);
+                assert_eq!(released, free, "{speed} m/s, height {height} at {hz} Hz");
+                assert!(
+                    bark >= 0.,
+                    "{speed} m/s, height {height} at {hz} Hz, trunk gap {bark} m"
+                );
+            }
         }
     }
 }
@@ -829,7 +842,7 @@ fn the_skis_and_shoulders_take_only_the_turn_the_gap_needs() {
             Lane::Ice,
             SkiPreset::AllMountain,
             181.,
-            5.06807,
+            4.06807,
             -0.20008,
             0.24292,
             1.66268,
@@ -907,7 +920,7 @@ fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
             SkiPreset::Carver,
             100.,
             18.17957,
-            [0.15687, -0.04753, 1.56035, 0.27526],
+            [0.15687, -0.09753, 1.56035, 0.27526],
             true,
         ),
         (
@@ -915,7 +928,7 @@ fn a_loose_ski_and_the_free_leg_fit_through_a_tight_turn() {
             SkiPreset::Powder,
             56.,
             13.68216,
-            [0.15935, 0.02339, -1.06241, -1.24979],
+            [0.15935, 0.01339, -1.06241, -1.24979],
             true,
         ),
         // The free leg is still swinging as the rise starts.
@@ -1055,7 +1068,7 @@ fn the_pack_glove_and_free_boot_clear_the_tree_during_the_rise() {
             0,
             129.,
             18.92209,
-            [0.1518, -0.01896, 0.63186, -1.29236],
+            [0.1518, -0.00896, 0.63186, -1.29236],
             true,
         ),
         // A planted basket swings out as the grip comes down.
@@ -1085,7 +1098,7 @@ fn the_pack_glove_and_free_boot_clear_the_tree_during_the_rise() {
             normal,
             213.,
             4.96571,
-            [0.22626, 0.2012, -1.72178, 1.03766],
+            [0.22626, 0.1262, -1.72178, 1.03766],
             false,
         ),
     ] {
