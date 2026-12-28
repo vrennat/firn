@@ -145,7 +145,7 @@ impl Trunk {
         ground: &dyn Fn(f64, f64) -> f64,
         dt: f64,
     ) {
-        self.slide = DVec3::ZERO;
+        let previous = std::mem::take(&mut self.slide).with_y(0.);
         self.bases = [None; 2];
         let down = s.mode == SkierMode::Crashed;
         if !down && self.tree.is_none() {
@@ -165,6 +165,7 @@ impl Trunk {
             let boots = BOOTS.map(|b| world[b.idx()]);
             let push = self.plant(s, boots, &shape, dt);
             let push = self.correct(s, world, &shape, push, dt);
+            let push = self.coast(s, world, &shape, push, previous, dt);
             if push.length_squared() >= 1e-8 {
                 let hip = s.pelvis.p;
                 let to = hip + push;

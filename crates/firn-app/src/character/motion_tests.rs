@@ -945,6 +945,45 @@ fn a_splayed_tip_comes_back_before_it_swings_past_the_bark() {
 }
 
 #[test]
+fn the_hips_keep_moving_when_a_tail_clears_the_bark() {
+    // With room at both knees, changing the stop at one tip reversed
+    // the hip correction twice in three frames. One skier lost a ski.
+    for (lane, ski, start, speed, offset, radius, dx, dz) in [
+        (
+            Lane::Groomed,
+            SkiPreset::Compact,
+            116.,
+            11.70743,
+            0.10355,
+            0.20997,
+            -0.87303,
+            2.16958,
+        ),
+        (
+            Lane::Crust,
+            SkiPreset::Powder,
+            69.,
+            11.53105,
+            0.01308,
+            0.14206,
+            1.2163,
+            -2.28241,
+        ),
+    ] {
+        let (ride, trees) = trees_on_slope(
+            lane,
+            ski,
+            start,
+            speed,
+            &[(offset, 0., radius), (offset + dx, dz, 0.31)],
+        );
+        let r = measure_recovery(ride, &trees, 60);
+        assert!(r.ski > 0.06 && r.body > 0., "{ski:?} {r:?}");
+        assert!(r.hip_accel < 300., "{ski:?} {r:?}");
+    }
+}
+
+#[test]
 fn the_hands_finish_their_swing_when_the_last_tree_falls_behind() {
     // The skier slides out of reach mid-swing, sometimes while still
     // getting up. Dropping the arm correction moved a wrist 78 cm in 1/60 s.

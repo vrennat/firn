@@ -17,6 +17,7 @@ use crate::character::{
 
 type Span = [DVec3; 2];
 const SKI_RADIUS: f64 = 0.06;
+const STOP_RADIUS: f64 = SKI_RADIUS + 0.011;
 const MAX_TURN: f64 = 0.86;
 
 pub(super) fn span(boot: RigidTransform, shape: &SkiShape) -> Span {
@@ -322,7 +323,7 @@ impl Trunk {
             for tree in trees.into_iter().flatten() {
                 let base = (pos - tree.position).with_y(0.) - boot.q * ANKLE;
                 let delta = super::closest(shape, base, boot.q * DVec3::Z);
-                let need = tree.radius + SKI_RADIUS + 0.011 - delta.length();
+                let need = tree.radius + STOP_RADIUS - delta.length();
                 if need > 0. {
                     let out = delta.normalize_or_zero();
                     stop += out * (need - stop.dot(out)).max(0.);
@@ -336,5 +337,51 @@ impl Trunk {
             state.pressure.vel -= out * state.pressure.vel.dot(out).min(0.);
         }
         push + state.pressure.pos
+    }
+
+    /// A tail can turn away from the bark while the body is still
+    /// moving. Follow the last slide briefly, once both legs have room.
+    pub(super) fn coast(
+        &self,
+        s: &Snapshot,
+        world: &[RigidTransform; BONE_COUNT],
+        shape: &SkiShape,
+        push: DVec3,
+        previous: DVec3,
+        dt: f64,
+    ) -> DVec3 {
+        use Bone::{BootL, BootR, Pelvis, ShankL, ShankR};
+        if s.mode != SkierMode::Crashed || s.rise <= 0. {
+            return push;
+        }
+        let trees = self.nearby();
+        let mut gap: f64 = 1.;
+        for tree in trees.into_iter().flatten() {
+            for bone in [ShankL, ShankR, BootL, BootR, Pelvis] {
+                let delta = world[bone.idx()].p + push - tree.position;
+                gap = gap.min(delta.with_y(0.).length() - tree.radius);
+            }
+        }
+        let weight = smoothstep(0.17, 0.53, gap)
+            * (-dt / 0.019).exp()
+            * smoothstep(0., 0.08, s.rise)
+            * (1. - smoothstep(0.72, 1., s.rise));
+        let mut lag = ((previous - push) * weight).clamp_length_max(0.065);
+        // Keep the part along the bark. Even when the knees are clear
+        // a long tip can have only millimetres to spare.
+        for (i, bone) in BOOTS.into_iter().enumerate() {
+            if !s.skis[i].attached {
+                continue;
+            }
+            let foot = world[bone.idx()];
+            for tree in trees.into_iter().flatten() {
+                let base = foot.point(-ANKLE) + push - tree.position;
+                let d = super::closest(shape, base, foot.q * DVec3::Z);
+                let room = (d.length() - tree.radius - STOP_RADIUS).max(0.);
+                let out = d.normalize_or_zero();
+                lag += out * (-lag.dot(out) - room).max(0.);
+            }
+        }
+        push + lag
     }
 }
