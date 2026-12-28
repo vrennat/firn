@@ -231,6 +231,7 @@ impl ReplayPlayer {
         let shot_index = self.plan.shot_index_at(self.replay_time);
         let shot = self.plan.shots.get(shot_index)?.clone();
         let shot_kind = shot.kind;
+        let min_clear = self.director.clearance_for(&shot);
 
         let mut cut = self.pending_cut || self.last_segment != Some(sampled.segment_id);
         self.last_segment = Some(sampled.segment_id);
@@ -251,7 +252,6 @@ impl ReplayPlayer {
                 &sampled.snapshot,
                 terrain,
             );
-            let min_clear = self.director.clearance_for(shot_kind);
             let motion = match shot_kind {
                 ShotKind::LongLensFollow | ShotKind::HelicopterOrbit => {
                     sampled.snapshot.velocity * playback_speed
@@ -283,7 +283,6 @@ impl ReplayPlayer {
                 self.reduced_motion,
             );
             let mut p = cam_pos + cam_rot * h_pos_local;
-            let min_clear = self.director.clearance_for(shot_kind);
             p.y = p.y.max(terrain.height(p.x, p.z) + min_clear);
             (p, (cam_rot * h_rot).normalize())
         };
@@ -298,7 +297,7 @@ impl ReplayPlayer {
             let floor = if self.is_free_orbit() {
                 self.config.director.min_ground_clearance_m
             } else {
-                self.director.clearance_for(shot_kind)
+                min_clear
             };
             // Try nearby angles first, retaining orbit distance and elevation.
             let mut clear = false;

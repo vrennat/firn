@@ -332,10 +332,10 @@ fn a_frame_crossing_a_crash_keeps_each_spray_batch_in_its_shot() {
 
 /// A fast traverse, a jump and two bends. The ideal shot can look fine even
 /// when the camera that actually gets drawn has fallen several metres behind.
-fn fast_line(hill: &dyn Terrain) -> super::buffer::ReplayClip {
+fn fast_line(hill: &dyn Terrain, lane: Lane) -> super::buffer::ReplayClip {
     let mut buffer = ReplayBuffer::new(&ReplayConfig::default());
     let position = |t: f64| {
-        let x = Lane::Groomed.centre() + (t * 1.4).sin() * 6.;
+        let x = lane.centre() + (t * 1.4).sin() * 6.;
         let z = 55. + 32. * t;
         let jump = (4.9 * (t - 3.0) * (4.6 - t)).max(0.);
         DVec3::new(x, hill.height(x, z) + 0.85 + jump, z)
@@ -372,7 +372,7 @@ fn fast_line(hill: &dyn Terrain) -> super::buffer::ReplayClip {
 fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
     use super::director::{has_clear_los, project_point, skier_chest_world};
     let hill = TestHill::default();
-    let clip = fast_line(&hill);
+    let clip = fast_line(&hill, Lane::Groomed);
     for hz in [30, 60, 240] {
         let mut player = ReplayPlayer::new(clip.clone(), &hill, ReplayConfig::default());
         let mut previous = 0.;
@@ -416,7 +416,11 @@ fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
 fn free_orbit_preserves_the_bearing_across_a_turn_and_a_seek() {
     use super::director::{horizontal_travel, skier_chest_world};
     let hill = TestHill::default();
-    let mut p = ReplayPlayer::new(fast_line(&hill), &hill, ReplayConfig::default());
+    let mut p = ReplayPlayer::new(
+        fast_line(&hill, Lane::Groomed),
+        &hill,
+        ReplayConfig::default(),
+    );
     let start = p.clip().start_time();
     let first = p.step(0., &hill).unwrap().snapshot;
     let arm = DVec3::new(2., 6., 3.);
@@ -436,7 +440,11 @@ fn free_orbit_preserves_the_bearing_across_a_turn_and_a_seek() {
 #[test]
 fn orbit_lifts_on_the_first_reverse_input_and_stays_level_overhead() {
     let hill = TestHill::default();
-    let mut p = ReplayPlayer::new(fast_line(&hill), &hill, ReplayConfig::default());
+    let mut p = ReplayPlayer::new(
+        fast_line(&hill, Lane::Groomed),
+        &hill,
+        ReplayConfig::default(),
+    );
     toggle_pause(&mut p);
     enter_free_orbit(&mut p);
     let mut tilt = |y: f64| {
@@ -471,7 +479,7 @@ fn director_rejects_a_sightline_that_only_clears_the_torso() {
         base: TestHill::default(),
         obstacles: vec![],
     };
-    let clip = fast_line(&hill);
+    let clip = fast_line(&hill, Lane::Groomed);
     let opening = |h: &ForestHill| {
         ReplayPlayer::new(clip.clone(), h, ReplayConfig::default())
             .step(0., h)
@@ -497,4 +505,28 @@ fn director_rejects_a_sightline_that_only_clears_the_torso() {
     let next = opening(&hill);
     assert!(clear(next.camera_position, chest));
     assert!(clear(next.camera_position, knees));
+}
+
+#[test]
+fn long_lens_keeps_its_elevation_along_a_banked_gully() {
+    let hill = TestHill::default();
+    let clip = fast_line(&hill, Lane::Gully);
+    let plan = super::director::Director::default().plan(&clip, &hill);
+    let mut p = ReplayPlayer::new(clip, &hill, ReplayConfig::default());
+    let mut checked = 0;
+    for _ in 0..1100 {
+        let f = p.step(1. / 144., &hill).unwrap();
+        if f.shot_kind == super::ShotKind::LongLensFollow {
+            let shot = &plan.shots[plan.shot_index_at(f.replay_time)];
+            let eye = f.camera_position;
+            let clearance = eye.y - hill.height(eye.x, eye.z);
+            assert!(
+                clearance >= shot.params.height_m - 1e-5,
+                "long lens at {} dipped to {clearance:.2} m",
+                f.replay_time
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
 }
