@@ -259,14 +259,16 @@ impl Logbook {
                 Rect::from_min_size(card.min + vec2(pad_x, 54. * scale), vec2(inner_w, max_edit));
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 ui.set_width(inner_w);
+                // The placeholder uses egui's label style unless it has an explicit font.
+                let body = FontId::proportional(17.0 * scale);
                 let edit = egui::TextEdit::multiline(&mut note.text)
                     .id(edit_id)
                     .desired_width(inner_w)
                     .char_limit(500)
                     .desired_rows(3)
-                    .font(FontId::proportional(15.0 * scale))
+                    .font(body.clone())
                     .text_color(theme.text_primary())
-                    .hint_text("What happened here?")
+                    .hint_text(egui::RichText::new("What happened here?").font(body))
                     .background_color(theme.well());
                 let response = egui::ScrollArea::vertical()
                     .max_height(max_edit)

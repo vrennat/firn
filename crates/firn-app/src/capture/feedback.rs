@@ -169,6 +169,8 @@ impl Scenario {
         let theme = ui.theme;
         for (i, event) in [
             egui::Event::Text("f".into()),
+            // Check the empty placeholder at its settled size before typing.
+            egui::Event::PointerGone,
             egui::Event::Text("Snow lip felt catchy — élan".into()),
             // Capture the settled field after input, including the new caret position.
             egui::Event::PointerGone,
@@ -225,9 +227,14 @@ impl Scenario {
                     );
                 },
             );
-            if i == 2 {
+            if i == 1 || i == 3 {
+                let file = if i == 1 {
+                    "05a-feedback-hint.png"
+                } else {
+                    "05a-feedback-box.png"
+                };
                 let rgba = crate::capture::read_pixels(gpu, texture, texture.size());
-                crate::capture::save(&out.join("05a-feedback-box.png"), texture.size(), &rgba)?;
+                crate::capture::save(&out.join(file), texture.size(), &rgba)?;
             }
         }
         self.book.shutdown();
