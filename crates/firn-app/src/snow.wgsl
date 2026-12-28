@@ -57,7 +57,9 @@ fn weight(p: vec2f) -> f32 {
     let r = abs(p - frame.grooves.xy);
     let safe = 1. - smoothstep(16., 18.6, max(r.x, r.y));
     let near = 1. - smoothstep(8., 18., length(p - frame.eye.xz));
-    return near * safe * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
+    let fade = near * safe;
+    if fade <= 0. {return 0.;}
+    return fade * textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0).w;
 }
 
 struct Tile {
@@ -217,7 +219,6 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     // Exactly what the next ring draws, or the seam between them opens.
     if morph > 0. {made = mix(made, dent(xz, l + 1), morph);}
     let deep = made.y;
-    let localCut = detail(xz);
     // The imprint is a hand wide and knows nothing of the walls, so in a deep
     // trench the cells give the shape and the imprint only its finer lines.
     let blend = weight(xz) * (1. - deep);
@@ -226,6 +227,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     // cavity keep the entire 12.5 mm profile, including on Medium.
     var displacement=0.;
     if blend>0. {
+        let localCut = detail(xz);
         // Match the parent footprint exactly on the outer seam.
         let spacing=origin.z*(1.+morph);
         let u=vec2f(spacing*.52,0.);
@@ -384,11 +386,27 @@ fn stainTint(amount: f32, dist: f32) -> vec3f {
     return 1. - min(.75, amount * bold) * vec3f(1., .88, .67);
 }
 
+// A long cut of half-width w and depth h admits w / sqrt(w*w + h*h)
+// of the diffuse sky at its floor. Take a hand's breadth for w. The
+// filtered height already gets shallower as the cut fills less of a pixel.
+fn hiddenSky(p: vec2f, height: f32) -> f32 {
+    if height >= 0. {return 0.;}
+    // Look two coarse cells away for the rim, capped at the original
+    // surface. Lowering a whole patch evenly hides no sky.
+    let u = vec2f(.4, 0.);
+    let x = max(block(p + u).x, block(p - u).x);
+    let z = max(block(p + u.yx).x, block(p - u.yx).x);
+    let rim = max(x, z);
+    let d = max(0., min(rim, 0.) - height) / .10;
+    return 1. - inverseSqrt(1. + d * d);
+}
+
 // Shade from the wall towards the sun, past the reach of the sharp shadow map.
-fn wallShade(p: vec2f, height: f32) -> f32 {
+fn wallShade(p: vec2f, height: f32, slope: vec2f) -> f32 {
     let flat = max(.05, length(frame.sun.xz));
     let toSun = frame.sun.xz / flat;
-    let rise = frame.sun.y / flat;
+    // Cells store changes in height. Measure the ray above the same sloping base.
+    let rise = max(0., frame.sun.y / flat - dot(slope, toSun));
     var over = 0.;
     for (var i = 1; i < 4; i++) {
         let d = .13 * f32(i);
@@ -653,8 +671,10 @@ fn surfaceColor(t:Tile)->vec4f{
     let track=cut.y*(1.-blur);
     if deep>0. && blur<1. {
         let q=frame.lights[0]*vec4f(t.p,1.);
-        let past=smoothstep(.75,.95,max(abs(q.x),abs(q.y)));
-        if past>0. {shade*=mix(1.,wallShade(p,dug.height),past*deep*(1.-blur));}
+        let past=smoothstep(.75,.95,max(abs(q.x),abs(q.y)))*(1.-veiled());
+        if past>0. {
+            shade*=mix(1.,wallShade(p,dug.height,t.ground.yz),past*deep*(1.-blur));
+        }
     }
     let powder = t.a.x;
     let cord = t.a.y;
@@ -726,14 +746,16 @@ fn surfaceColor(t:Tile)->vec4f{
     let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
         + shoulder * (.06 * crumb.y + .02 * fresh.fine);
     // Light that comes down through a wall turns blue. A floor the sun reaches is white.
-    var color = tint * (sky + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
+    let hidden = hiddenSky(p, dug.height) * (1. - rock);
+    let diffuse = sky * (1. - hidden * (.24 + absorb));
+    var color = tint * (diffuse + light) * toned * (1. - cavity * mix(vec3f(.34), absorb * (1. - .75 * glow), deep));
     let facing = dot(hill.xz, sun.xz);
     color *= 1. + (1.-rock)*lit*clamp(.24*facing,-.12,.10);
     // Cool skylight scattered back from the walls of a powder trench.
     color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
     let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
-    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) + lit * shine;
+    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) * (1. - hidden) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
