@@ -307,6 +307,49 @@ fn a_groove_sounds_on_the_side_of_the_ski_even_when_riding_switch() {
 }
 
 #[test]
+fn gates_click_on_the_hit_side_then_the_flag_snaps() {
+    use firn_sim::{glam::DVec3, snapshot::Snapshot};
+    use firn_world::course::poles::Knock;
+    let ring = EventRing::new();
+    let snap = Snapshot::default();
+    let render = |x, speed, panel| {
+        let hit = Knock {
+            at: snap.com + DVec3::X * x,
+            speed,
+            panel,
+        };
+        let event = SoundEvent::gate(hit, &snap, 0.);
+        assert!(ring.push(event));
+        let got = ring.pop().unwrap();
+        assert_eq!(got, event);
+        let mut synth = Synth::new(SR, AudioConfig::default());
+        let mut state = SoundState::default();
+        state.volumes.wind = 0.;
+        state.volumes.ambience = 0.;
+        synth.set_state(state);
+        let mut audio = vec![0.; 2 * 12000];
+        synth.render(&mut audio);
+        assert!(synth.push_event(got));
+        synth.render(&mut audio);
+        audio
+    };
+    let power =
+        |samples: &[f32], ear: usize| samples.chunks_exact(2).map(|v| v[ear].powi(2)).sum::<f32>();
+    for (x, ear) in [(0.8, 0), (-0.8, 1)] {
+        let wand = render(x, 19., false);
+        let gate = render(x, 19., true);
+        let graze = render(x, 4., true);
+        assert!(power(&gate, ear) > 2. * power(&gate, 1 - ear));
+        assert!(gate.iter().all(|v| v.is_finite() && v.abs() < 1.));
+        assert_eq!(gate[..2 * 480], wand[..2 * 480]);
+        let click = rms_range(&gate, 0, 480);
+        assert!(click > 0.02 && click > 1.6 * rms_range(&graze, 0, 480));
+        assert!(rms_range(&gate, 720, 1920) > 1.2 * rms_range(&wand, 720, 1920));
+        assert!(rms_range(&gate, 9600, 12000) < 0.001);
+    }
+}
+
+#[test]
 fn each_heel_clicks_on_its_own_side() {
     use firn_sim::snapshot::{SimEvent, Snapshot};
 

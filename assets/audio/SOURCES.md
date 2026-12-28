@@ -13,6 +13,13 @@ are separate from the CC0 recordings below.
 
 ## Field recordings
 
+The race gate edits pair the corresponding takes from the existing Firn
+library. Each 120 ms `wand` combines a high-passed latch and release with
+a hollow plastic clack and a softer rebound. Each 150 ms `flag` uses the
+shell fabric near 476, 373 and 242 ms respectively, sped up 36%, over a
+lower plastic slap and a second fold of the cloth. Both sets are peak
+limited. Only a gate with a panel plays the flag layer.
+
 The first 12 recordings are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/),
 as marked on Freesound. Fetched 2026-12-23 (America/Chicago). Each SHA-256
 identifies the unmodified **HQ MP3 preview** linked below, the original input

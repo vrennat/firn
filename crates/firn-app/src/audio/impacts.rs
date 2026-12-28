@@ -28,6 +28,8 @@ pub(super) enum Kind {
     Drop,
     Clank,
     Clack,
+    Wand,
+    Flag,
 }
 
 macro_rules! takes {
@@ -63,6 +65,8 @@ impl Kind {
             Self::Drop => takes!("drop"),
             Self::Clank => takes!("clank"),
             Self::Clack => takes!("clack"),
+            Self::Wand => takes!("wand"),
+            Self::Flag => takes!("flag"),
         }
     }
 }
@@ -78,7 +82,7 @@ struct Shot {
     attack: f32,
 }
 
-const KINDS: usize = Kind::Clack as usize + 1;
+const KINDS: usize = Kind::Flag as usize + 1;
 pub(super) struct Bank {
     slots: [Option<Shot>; 24],
     rng: TakeRng,
@@ -253,6 +257,18 @@ impl Bank {
                     self.after(0.014, Kind::Rut, hit * 0.23 * hard, -0.34, Some(1600.));
                     self.after(0.044, Kind::Body, hit * 0.25 * weight, 0.12, Some(530.));
                     self.after(0.009, Kind::Scatter, hit * 0.98 * soft, 0.24, Some(4900.));
+                }
+                return;
+            }
+            SoundEvent::RaceGate { speed, pan, panel } => {
+                // The wand clicks against the arm first. As the gate folds
+                // away the stretched panel wraps round and snaps free.
+                let force = clamp_finite(speed / 18., 0., 1.);
+                let hit = c.gate * force.sqrt();
+                let bright = 2600. + 12200. * force;
+                if self.play(Kind::Wand, hit, pan, Some(bright)) && panel {
+                    let delay = 0.028 - 0.017 * force;
+                    self.after(delay, Kind::Flag, hit * 0.82, pan, Some(0.62 * bright));
                 }
                 return;
             }

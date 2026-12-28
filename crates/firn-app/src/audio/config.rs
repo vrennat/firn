@@ -103,6 +103,7 @@ pub struct ImpactsConfig {
     pub soft_threshold: f32,
     pub landing_speed: f32,
     pub pole: f32,
+    pub gate: f32,
     pub edge: f32,
     pub release: f32,
     pub tree: f32,

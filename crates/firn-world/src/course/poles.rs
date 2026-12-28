@@ -53,6 +53,8 @@ pub struct Pole {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knock {
     pub at: DVec3,
+    /// A pair of poles stretches a fabric panel between them.
+    pub panel: bool,
     /// How fast the part of the body went that hit it, m/s.
     pub speed: f64,
 }
@@ -223,7 +225,11 @@ impl Poles {
                     if pole.push(&part) {
                         if pole.free > AGAIN {
                             let speed = part.v.length();
-                            tell(Knock { at: part.p, speed });
+                            tell(Knock {
+                                at: part.p,
+                                speed,
+                                panel: pole.half != DVec2::ZERO,
+                            });
                         }
                         pole.free = 0.0;
                     }

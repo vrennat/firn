@@ -65,6 +65,7 @@ AudioConfig(
         soft_threshold: 0.56, // Softness at which the bases sink in.
         landing_speed: 7.0, // Vertical m/s for full landing level.
         pole: 0.120, // Snow compressed by the baskets.
+        gate: 0.56, // Slalom wand and the snap of a race panel.
         edge: 0.22, // Brief widening of the spray during an edge change.
         release: 0.39, // Latch spring.
         tree: 0.59, // Wood hit.

@@ -402,6 +402,12 @@ pub enum SoundEvent {
     },
     Takeoff,
     PolePush,
+    /// A slalom wand, with a second slap if it carries a fabric panel.
+    RaceGate {
+        speed: f32,
+        pan: f32,
+        panel: bool,
+    },
     EdgeChange {
         right: bool,
         load: f32,
@@ -448,6 +454,21 @@ pub enum SoundEvent {
 }
 
 impl SoundEvent {
+    pub(crate) fn gate(
+        knock: firn_world::course::poles::Knock,
+        snap: &Snapshot,
+        head_yaw: f32,
+    ) -> Self {
+        let (sy, cy) = finite_or_zero(head_yaw).sin_cos();
+        let offset = knock.at - snap.com;
+        let lateral = offset.z as f32 * sy - offset.x as f32 * cy;
+        Self::RaceGate {
+            speed: finite_or_zero(knock.speed as f32).max(0.),
+            pan: clamp_finite(lateral * 0.78, -0.85, 0.85),
+            panel: knock.panel,
+        }
+    }
+
     /// Translates a [`SimEvent`] using the surrounding [`Snapshot`] for pan and snow softness.
     pub fn from_sim_event(event: &SimEvent, snap: &Snapshot, head_yaw: f32) -> Option<Self> {
         let yaw = finite_or_zero(head_yaw);

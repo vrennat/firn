@@ -265,6 +265,9 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
         SoundEvent::Landing { speed, softness } => [1, speed.to_bits(), softness.to_bits(), 0],
         SoundEvent::Takeoff => [2, 0, 0, 0],
         SoundEvent::PolePush => [3, 0, 0, 0],
+        SoundEvent::RaceGate { speed, pan, panel } => {
+            [15, speed.to_bits(), pan.to_bits(), u32::from(panel)]
+        }
         SoundEvent::EdgeChange { right, load } => [4, u32::from(right), load.to_bits(), 0],
         SoundEvent::BindingRelease { ski } => [5, u32::from(ski), 0, 0],
         SoundEvent::BindingLatch { ski } => [13, u32::from(ski), 0, 0],
@@ -335,6 +338,11 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
         14 => Some(SoundEvent::TrackCatch {
             ski: w[1].min(1) as u8,
             strength: f32::from_bits(w[2]),
+        }),
+        15 => Some(SoundEvent::RaceGate {
+            speed: f32::from_bits(w[1]),
+            pan: f32::from_bits(w[2]),
+            panel: w[3] != 0,
         }),
         _ => None,
     }

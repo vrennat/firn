@@ -571,13 +571,6 @@ impl Game {
                 engine.play_ui(snd);
             }
             if !audio_paused {
-                for knock in knocks {
-                    engine.push_event(crate::audio::SoundEvent::Rail {
-                        matter: firn_sim::grind::Matter::Plastic,
-                        speed: knock.speed as f32,
-                        off: false,
-                    });
-                }
                 let s = &self.session.last_snapshot;
                 let view = self.session.last_view;
                 let mut state = SoundState::on_hill(
@@ -587,6 +580,9 @@ impl Game {
                     view,
                     self.renderer.cfg.storm,
                 );
+                for knock in knocks {
+                    engine.push_event(crate::audio::SoundEvent::gate(knock, s, state.head_yaw));
+                }
                 let others = self.locals.nearby();
                 #[cfg(not(target_arch = "wasm32"))]
                 let others = others.chain(self.net.as_ref().and_then(|net| net.nearby()));
