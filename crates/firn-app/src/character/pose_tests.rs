@@ -1002,7 +1002,7 @@ fn switch_skating_carries_both_poles_through_the_stride() {
         test_hill::Plane,
     };
     let hill = Plane::preset(0., SnowPreset::FirmGroomed);
-    for turn in [-1., 1.] {
+    for (turn, hz) in [(-1., 60), (1., 60), (-1., 240), (1., 240)] {
         let mut sim = Sim::new(
             &hill,
             Spawn {
@@ -1015,18 +1015,20 @@ fn switch_skating_carries_both_poles_through_the_stride() {
         let mut anim = Animator::new(&CharacterTuning::default());
         let mut stepped = [false; 2];
         let mut swing = (f64::INFINITY, f64::NEG_INFINITY);
-        for frame in 0..375 {
-            let pivot = (27..117).contains(&frame);
-            let side = if (27..33).contains(&frame) { turn } else { 0. };
+        let mut last = [None; 2];
+        for frame in 0..6250 * hz / 1000 {
+            let ms = frame * 1000 / hz;
+            let pivot = (450..1950).contains(&ms);
+            let side = if (450..550).contains(&ms) { turn } else { 0. };
             let button = if pivot {
                 Buttons::SWITCH
             } else {
                 Buttons::default()
             };
-            let skate = frame >= 135;
+            let skate = ms >= 2250;
             let go = if skate { 1. } else { 0. };
             let input = InputFrame::from_axes(side, 0., go, 0., button);
-            let steps = (frame + 1) * 1000 / 60 - frame * 1000 / 60;
+            let steps = (frame + 1) * 1000 / hz - ms;
             for _ in 0..steps {
                 sim.step(&hill, &input);
             }
@@ -1063,7 +1065,17 @@ fn switch_skating_carries_both_poles_through_the_stride() {
             for (i, [arm, elbow, wrist, _, pole]) in ARMS.into_iter().enumerate() {
                 let [grip, tip] = held_pole(sk, &pose, i);
                 assert!(tip.y > 0.04, "{pole:?} tip {tip:?} at frame {frame}");
-                let bend = (at(elbow) - at(arm)).angle_between(at(wrist) - at(elbow));
+                let upper = at(elbow) - at(arm);
+                // As the pushing ski unloads the effort can change in
+                // a few milliseconds. The elbow still has to swing.
+                if let Some(prev) = last[i].replace(upper) {
+                    let rate = upper.distance(prev) / view.dt;
+                    assert!(
+                        rate < 1.5,
+                        "{elbow:?} jumped at {rate} m/s at {ms} ms, {hz} Hz"
+                    );
+                }
+                let bend = upper.angle_between(at(wrist) - at(elbow));
                 assert!(bend.to_degrees() > 30., "{arm:?} locked at {frame}");
                 if i == lead {
                     assert!(

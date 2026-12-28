@@ -136,6 +136,7 @@ pub struct Animator {
     shoulder: f64,
     shoulder_turn: f64,
     head_local_q: DQuat,
+    elbow_flare: DampedSpring1,
     hand_springs: [DampedSpring3; 2],
     pole_springs: [DampedSpring3; 2],
     pole_plants: [Plant; 2],
@@ -215,6 +216,7 @@ impl Animator {
             shoulder: 0.,
             shoulder_turn: 0.,
             head_local_q: DQuat::IDENTITY,
+            elbow_flare: DampedSpring1::default(),
             hand_springs: [
                 DampedSpring3::new(default_hand_l),
                 DampedSpring3::new(default_hand_r),
@@ -482,6 +484,7 @@ impl Animator {
             self.shoulder = 0.;
             self.shoulder_turn = 0.;
             self.head_local_q = DQuat::IDENTITY;
+            self.elbow_flare = DampedSpring1::default();
         }
 
         // Smooth acceleration estimate and edge rate.
@@ -1384,6 +1387,11 @@ impl Animator {
 
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
+        // Effort can fall away in one tick as a ski unloads. Let the
+        // elbows spread and settle at the same rate as the gloves.
+        let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
+        self.elbow_flare
+            .step(flail, self.tuning.hand_spring_omega, 1., dt);
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
         // The grip and the shaft need different allowances. The skier
@@ -1523,7 +1531,6 @@ impl Animator {
             local_target += DVec3::new(-sign * 0.075 * open, -sign * 0.055 * switch, -0.16 * open);
 
             // Fighting for balance on the snow.
-            let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
             if flail > 0.01 {
                 let phase = t * 5.2 + if side_idx == 0 { 0.0 } else { 1.8 };
                 local_target += DVec3::new(
@@ -1713,7 +1720,7 @@ impl Animator {
             let elbow_local_pole = DVec3::new(
                 sign * (0.015
                     + 0.38 * carve_depth
-                    + 0.16 * flail.max(flight.fight)
+                    + 0.16 * self.elbow_flare.pos.max(flight.fight)
                     + self.tuning.flight.grabs.elbow * holds),
                 -0.62,
                 -0.74,
