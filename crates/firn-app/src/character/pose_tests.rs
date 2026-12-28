@@ -520,6 +520,46 @@ fn a_carve_leaves_room_to_flex_both_elbows_with_and_without_a_helmet_camera() {
     }
 }
 
+const ARMS: [[Bone; 5]; 2] = {
+    use Bone::*;
+    [
+        [UpperArmL, ForearmL, HandL, FistL, PoleL],
+        [UpperArmR, ForearmR, HandR, FistR, PoleR],
+    ]
+};
+
+fn bank_pose(s: &mut Snapshot, slope: DQuat) {
+    for part in [&mut s.pelvis, &mut s.upper]
+        .into_iter()
+        .chain(&mut s.boots)
+        .chain(s.skis.iter_mut().map(|ski| &mut ski.pose))
+    {
+        part.p = slope * part.p;
+        part.q = slope * part.q;
+    }
+}
+
+fn held_pole(sk: &Skeleton, pose: &crate::mesh::SkinPose, side: usize) -> [DVec3; 2] {
+    let [arm, elbow, wrist, fist, pole] = ARMS[side];
+    let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+    let q = |b| sk.world_bone_rotation(b, &pose.bones);
+    let grip = at(pole);
+    let axis = q(pole) * DVec3::NEG_Y;
+    let tip = grip + axis * sk.pole_len;
+    assert!(grip.distance(at(wrist) + q(wrist) * sk.local_offset(wrist, pole)) < 1e-5);
+    assert!(
+        axis.dot(q(fist) * DVec3::NEG_Z) > 0.999,
+        "{pole:?} rolled out of the glove"
+    );
+    let start = grip + axis * 0.12;
+    for (a, b, radius) in [(arm, elbow, 0.075), (elbow, wrist, 0.06)] {
+        let (u, v) = firn_sim::math::closest([start, tip], [at(a), at(b)]);
+        let gap = start.lerp(tip, u).distance(at(a).lerp(at(b), v));
+        assert!(gap > radius, "{pole:?} to {a:?} {gap}");
+    }
+    [grip, tip]
+}
+
 // The outside pole used to pass through a sleeve as the hands came
 // together on a steep pitch. Measure the shaft beyond the handle.
 #[test]
@@ -546,14 +586,7 @@ fn a_high_tuck_keeps_the_grips_below_the_chin_and_the_shafts_outside_the_sleeves
         for ski in &mut s.skis {
             ski.hardness = 0.14;
         }
-        for part in [&mut s.pelvis, &mut s.upper]
-            .into_iter()
-            .chain(&mut s.boots)
-            .chain(s.skis.iter_mut().map(|ski| &mut ski.pose))
-        {
-            part.p = slope * part.p;
-            part.q = slope * part.q;
-        }
+        bank_pose(&mut s, slope);
         for worn in [0., 1.] {
             let mut anim = Animator::new(&CharacterTuning::default());
             anim.worn = worn;
@@ -566,26 +599,8 @@ fn a_high_tuck_keeps_the_grips_below_the_chin_and_the_shafts_outside_the_sleeves
                 }
                 let sk = anim.skeleton();
                 let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
-                let q = |b| sk.world_bone_rotation(b, &pose.bones);
-                for (arm, elbow, wrist, fist, pole) in [
-                    (
-                        Bone::UpperArmL,
-                        Bone::ForearmL,
-                        Bone::HandL,
-                        Bone::FistL,
-                        Bone::PoleL,
-                    ),
-                    (
-                        Bone::UpperArmR,
-                        Bone::ForearmR,
-                        Bone::HandR,
-                        Bone::FistR,
-                        Bone::PoleR,
-                    ),
-                ] {
-                    let grip = at(pole);
-                    let axis = q(pole) * DVec3::NEG_Y;
-                    let tip = grip + axis * sk.pole_len;
+                for (side, [_, elbow, _, _, pole]) in ARMS.into_iter().enumerate() {
+                    let [grip, tip] = held_pole(sk, &pose, side);
                     let reach = grip - at(Bone::Head);
                     assert!(
                         reach.dot(forward) > 0.24 && (-0.23..-0.04).contains(&reach.dot(normal)),
@@ -593,18 +608,71 @@ fn a_high_tuck_keeps_the_grips_below_the_chin_and_the_shafts_outside_the_sleeves
                     );
                     assert!(grip.y > at(elbow).y - 0.06, "{pole:?} dropped below elbow");
                     assert!(tip.dot(normal) > 0.15);
-                    assert!(
-                        grip.distance(at(wrist) + q(wrist) * sk.local_offset(wrist, pole)) < 1e-5
-                    );
-                    assert!(axis.dot(q(fist) * DVec3::NEG_Z) > 0.999);
-                    let start = grip + axis * 0.12;
-                    for (a, b, radius) in [(arm, elbow, 0.075), (elbow, wrist, 0.06)] {
-                        let (u, v) = firn_sim::math::closest([start, tip], [at(a), at(b)]);
-                        let gap = start.lerp(tip, u).distance(at(a).lerp(at(b), v));
-                        assert!(gap > radius, "{pole:?} to {a:?} {gap}");
-                    }
                 }
             }
+        }
+    }
+}
+
+// A slow traverse in soft snow can put the uphill shoulder close to
+// the surface. The basket still needs a place to rest beside the skis.
+#[test]
+fn the_uphill_arm_folds_over_a_resting_pole_on_either_edge() {
+    for side in [-1., 1.] {
+        let angle = side * 0.92_f64;
+        let slope = DQuat::from_rotation_z(angle);
+        let up = slope * DVec3::Y;
+        let view = AnimView {
+            ground: &|x, _| angle.tan() * x,
+            ..flat()
+        };
+        let mut s = on_snow(-side * 0.87);
+        s.velocity = 0.25 * DVec3::Z;
+        s.pelvis = Pose::new(
+            DVec3::new(0.48 * side, 0.18, -0.28),
+            DQuat::from_rotation_x(0.12) * DQuat::from_rotation_z(-0.71 * side),
+        );
+        s.upper = Pose::new(
+            s.pelvis.p + DVec3::new(0.18 * side, 0.30, 0.17),
+            DQuat::from_rotation_z(-0.48 * side) * DQuat::from_rotation_x(0.62),
+        );
+        for (i, sign) in [1., -1.].into_iter().enumerate() {
+            let ski = &mut s.skis[i];
+            ski.hardness = 0.52;
+            ski.sinkage = 0.22;
+            s.boots[i].p = DVec3::new(0.14 * sign, -0.13, 0.04 * side * sign);
+            ski.pose.p = s.boots[i].p - ski.pose.q * DVec3::Y * 0.14;
+        }
+        bank_pose(&mut s, slope);
+        let index = usize::from(side < 0.);
+        let [arm, elbow, _, _, pole] = ARMS[index];
+        let knee = if side > 0. {
+            Bone::ShankL
+        } else {
+            Bone::ShankR
+        };
+        let mut anim = Animator::new(&CharacterTuning::default());
+        for frame in 0..72 {
+            s.time += view.dt;
+            s.tick += 1;
+            let pose = anim.update(&s, &view);
+            if frame < 48 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let [grip, tip] = held_pole(sk, &pose, index);
+            let height = grip.dot(up);
+            let drop = at(arm).y - at(elbow).y;
+            let reach = grip.z - at(arm).z;
+            assert!(height > 0.13, "{pole:?} clearance {height}");
+            assert!(drop > 0.06, "{arm:?} drop {drop}");
+            assert!(reach > 0.20, "{pole:?} reach {reach}");
+            assert!(tip.dot(up).abs() < 0.05, "{pole:?} tip {tip:?}");
+            let thigh = [at(Bone::Pelvis), at(knee)];
+            let (u, v) = firn_sim::math::closest([grip, tip], thigh);
+            let gap = grip.lerp(tip, u).distance(thigh[0].lerp(thigh[1], v));
+            assert!(gap > 0.125, "{pole:?} to {knee:?} {gap}");
         }
     }
 }

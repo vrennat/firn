@@ -1172,6 +1172,18 @@ impl Animator {
         // Hinge over the knees as the hands come up. The helmet view
         // already brings the gloves forward to meet the line of sight.
         let fold = tuck * (1. - flight.aloft) * (1. - self.worn);
+        // On a steep traverse the uphill shoulder can be only a forearm
+        // above the snow. Stay over the downhill ski through a slow slip.
+        let bank = if snapshot.mode == SkierMode::Skiing {
+            smoothstep(0.22, 0.72, across.y.abs())
+                * (1. - smoothstep(1.8, 5.8, speed))
+                * (1. - flight.aloft)
+                * (1. - fall)
+                * (1. - tuck)
+        } else {
+            0.
+        };
+        let rest_on_edge = bank * (1. - smoothstep(0., 0.20, stroke));
         let posture = DVec3::new(
             ready
                 + rise * 0.35
@@ -1183,7 +1195,7 @@ impl Animator {
                 + breath * 0.012,
             folded.y + self.shoulder_turn * 0.52
                 - upright_factor * 0.034 * (t * 2.1).sin() * (1. - flight.aloft),
-            folded.z - self.hip_hike_roll.pos * 0.65,
+            folded.z - self.hip_hike_roll.pos * 0.65 + 0.20 * across.y * rest_on_edge,
         ) + self.guard.chest() * (1. - flight.aloft);
         let delta = (skiing.q.conjugate() * snapshot.upper.q)
             .slerp(relative(RagdollBone::Pelvis, RagdollBone::Chest), fall);
@@ -1469,6 +1481,9 @@ impl Animator {
             let rest = (1. - smoothstep(0.3, 3.2, speed)) * (1. - flight.aloft);
             local_target +=
                 DVec3::new(-sign * 0.025, 0.055 + sign * 0.015, -0.067 + sign * 0.022) * rest;
+            let high_side = sign * across.y > 0.;
+            let uphill = if high_side { rest_on_edge } else { 0. };
+            local_target += DVec3::new(-sign * 0.055, 0., 0.10) * uphill;
 
             // Natural inertia lag over bumps and landing absorption follow-through.
             local_target.y += arm_bump_lag_y;
@@ -1609,8 +1624,14 @@ impl Animator {
                 self.guard.glove(side_idx, sign) * self.skeleton.scale * (1. - flight.aloft);
             let raw_world = spine3_tf.point(local_target + guard);
             let snow_y = (view.ground)(raw_world.x, raw_world.z);
-            let clamped_local = if raw_world.y < snow_y + 0.14 {
-                let lifted = DVec3::new(raw_world.x, snow_y + 0.14, raw_world.z);
+            let clamped_local = if raw_world.y < snow_y + 0.14 || uphill > 0. {
+                // Lifting straight up a steep face straightens the arm.
+                // Move the uphill wrist away from the snow instead, with
+                // enough room for the glove and the end of the handle.
+                let depth = snow_y - raw_world.y;
+                let lift = DVec3::Y * (depth + 0.14).max(0.);
+                let away = snow_up * (depth * snow_up.y + 0.22 * scale).max(0.);
+                let lifted = raw_world + lift.lerp(away, uphill);
                 spine3_tf.inverse().point(lifted) - guard
             } else {
                 local_target
@@ -1694,7 +1715,9 @@ impl Animator {
             .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck);
             let elbow_local_pole =
                 slide::elbow(&snapshot.grind, sign, elbow_local_pole).normalize();
-            let elbow_pole_world = spine3_tf.q * elbow_local_pole;
+            // Keep the elbow under the uphill grip, close to the ribs.
+            let elbow_pole_world =
+                spine3_tf.q * elbow_local_pole.lerp(DVec3::new(sign * 0.12, -0.82, -0.42), uphill);
 
             let arm_sol = solve_two_bone(
                 shoulder_p,
@@ -1742,12 +1765,19 @@ impl Animator {
             world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
             let tuck_grip = smoothstep(0., 0.32, tuck);
+            // The elbow reaches first in a push. Keep the handle upright
+            // a little longer while the basket takes the load.
+            let support = if high_side {
+                bank * (1. - smoothstep(0., 0.72, stroke))
+            } else {
+                0.
+            };
             let wanted = if equipped {
                 // Straighten the wrist first, then roll the forearm
                 // inwards to lay the shaft alongside the sleeve. Bending
                 // the wrist alone leaves the handle across the fingers.
-                let bend = WRIST_REST * (1. - tuck_grip);
-                let roll = -sign * 1.45 * smoothstep(0., 0.60, tuck);
+                let bend = WRIST_REST * (1. - tuck_grip) * (1. - support);
+                let roll = sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck));
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
@@ -1807,8 +1837,17 @@ impl Animator {
             // Open the trail while the elbows fold under the grips, then
             // bring the baskets back in as the skier settles into the tuck.
             let fan = 0.88 * tuck * (1. - tuck);
-            let desired_trail_dir = (desired_trail_dir + trail_out * fan)
-                .normalize_or(desired_trail_dir)
+            let trail = (desired_trail_dir + trail_out * fan).normalize_or(desired_trail_dir);
+            // Let the uphill basket settle beside the back of the ski.
+            // A vertical pole would have to pass through the bent leg.
+            let trail = if uphill > 0. {
+                let beside =
+                    (-travel_fwd - sign * across * 0.72 - snow_up * 0.38).normalize_or(trail);
+                trail.lerp(beside, uphill).normalize_or(trail)
+            } else {
+                trail
+            };
+            let desired_trail_dir = trail
                 .lerp(body, flight.aloft * (1. - tuck))
                 .normalize_or(body);
             let desired_trail_local = spine3_tf.q.conjugate() * desired_trail_dir;
@@ -1839,7 +1878,7 @@ impl Animator {
                 &shaft,
                 outwards,
             );
-            let sleeve = tuck_grip * room;
+            let sleeve = tuck_grip.max(support) * room;
             let trail_world_dir = if sleeve > 0. {
                 clear::pole(
                     grip_p,
