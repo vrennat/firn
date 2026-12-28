@@ -209,11 +209,15 @@ fn a_pop_to_either_side_of_a_mountain_rail_finds_only_snow() {
 
 #[test]
 fn lifts_pass_over_a_skiers_head() {
-    let w = world();
+    check_lifts(world());
+    check_lifts(&built(crate::mountain(crate::HOME).unwrap()));
+}
+
+fn check_lifts(w: &World) {
     assert!(w.ropes().len() >= 2);
     let mut low = vec![];
     let lines = lines(w.mountain());
-    for rope in w.ropes() {
+    for (index, rope) in w.ropes().iter().enumerate() {
         // The seats of a chair hang 3 m under the rope, the floor of a cabin 4.6 m.
         let hangs = match rope.kind {
             LiftKind::Disused => 3.,
@@ -231,7 +235,8 @@ fn lifts_pass_over_a_skiers_head() {
                 let least = if on_line { 5. } else { 3. };
                 if room < least {
                     low.push(format!(
-                        "{:?} hangs {room:.1} m over the snow at {q}, {at} m up",
+                        "{} line {index} {:?} hangs {room:.1} m over the snow at {q}, {at} m up",
+                        w.mountain().id,
                         rope.kind
                     ));
                 }

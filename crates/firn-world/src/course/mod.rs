@@ -22,6 +22,11 @@ use glam::DVec3;
 use serde::Deserialize;
 use set::{Figure, Gate, Line};
 
+/// Length of the fenced area beyond the clock, m.
+pub const RUNOUT: f64 = 64.;
+/// Half the opening at the start hut, m.
+const WAND: f64 = 1.7;
+
 /// A course as its place's file describes it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +51,10 @@ pub struct Plan {
     /// Numbers of the gates after which the time is taken on the way.
     #[serde(default)]
     pub splits: Vec<usize>,
+    /// The piste continues to other runs beyond the clock. Leave the
+    /// back of the finish corral open and stop offering race restarts there.
+    #[serde(default)]
+    pub through: bool,
 }
 
 /// What stands at the gates.
@@ -221,7 +230,18 @@ impl Course {
 
     /// Whether a point is on the course or beside it.
     pub fn holds(&self, x: f64, z: f64) -> bool {
-        self.way.nearest((x, z)).1.abs() < self.plan.half + 12.0
+        let (along, across) = self.way.nearest((x, z));
+        across.abs() < self.plan.half + 12.0
+            && (!self.plan.through
+                || (along < self.finish + RUNOUT && (along > 0. || self.near_start((x, z)))))
+    }
+
+    // The projected distance clamps to zero everywhere uphill of the
+    // course, including a different run hundreds of metres above it.
+    fn near_start(&self, (x, z): (f64, f64)) -> bool {
+        let (a, b) = self.way.points[0];
+        let reach = self.start + 12.;
+        (x - a).powi(2) + (z - b).powi(2) < reach * reach
     }
 
     /// Every pole: where, whose gate, and whether skiers turn around it. In a gate

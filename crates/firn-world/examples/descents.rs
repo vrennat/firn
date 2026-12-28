@@ -6,6 +6,7 @@
 //! `LINKS=1` follows each connecting way, skiing from the nearest main
 //! run above its entrance to the nearest main run below its exit.
 //! Set `FALLS=1` for the speed, location and contact events at each fall.
+//! `THREADS=3` limits the number of simultaneous skiers.
 
 mod place;
 
@@ -176,7 +177,12 @@ fn main() {
         .flat_map(|d| paces.iter().map(move |p| (d, *p)))
         .collect();
     let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = std::env::var("THREADS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(cores)
+        .clamp(1, cores);
     println!("{}", preset.name);
     std::thread::scope(|scope| {
         for _ in 0..threads.min(jobs.len()) {

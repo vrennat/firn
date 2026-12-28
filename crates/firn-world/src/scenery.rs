@@ -495,6 +495,10 @@ pub struct Lift {
     pub towers: usize,
     /// Height of the rope at a tower, m.
     pub height: f64,
+    /// Minimum distance from marked lines to the centre of a tower, m.
+    /// A lift over a wide piste can require more than the usual margin.
+    #[serde(default)]
+    pub setback: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -587,7 +591,7 @@ impl Scenery {
             }
         }
         for l in &self.lifts {
-            if l.from == l.to || l.height <= 5. {
+            if l.from == l.to || l.height <= 5. || !l.setback.is_finite() || l.setback < 0. {
                 return bad(l);
             }
         }
@@ -1079,7 +1083,9 @@ impl Props {
             // and jump. Where it finds no room there is a longer span.
             let steps = (0..=12).flat_map(|i| [f64::from(i) * 4., f64::from(i) * -4.]);
             let spot = |step: f64| a + up * (along + step);
-            let clear = |p: &DVec2| lines.off(p.x, p.y) > OPEN + 2. && lines.free(p.x, p.y) > 0.9;
+            let clear = |p: &DVec2| {
+                lines.off(p.x, p.y) > (OPEN + 2.).max(lift.setback) && lines.free(p.x, p.y) > 0.9
+            };
             let at = match ends {
                 true => spot(0.),
                 false => match steps.map(spot).find(clear) {

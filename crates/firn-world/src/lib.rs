@@ -22,7 +22,7 @@ pub mod stats;
 pub use generate::{Jump, Lip, Relief, Stamp};
 pub use markers::Marker;
 pub use miniature::{Cover, Miniature};
-pub use mountain::{Descent, Kind, Mountain, VALLEY, mountain, mountains};
+pub use mountain::{Descent, HOME, Kind, Mountain, Station, VALLEY, mountain, mountains};
 use park::Park;
 use std::sync::Arc;
 

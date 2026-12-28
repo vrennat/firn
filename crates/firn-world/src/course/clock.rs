@@ -75,12 +75,30 @@ impl Race {
         // A new run from the menu starts its time over.
         let again = snap.events.iter().any(|e| matches!(e, SimEvent::Restart))
             || self.last.is_some_and(|l| snap.time < l.2);
+        // Away from a mountain start, free skiing doesn't need to project
+        // both boots onto every race line every millisecond.
+        if course.plan.through && (self.state == State::Off || again) && !course.near_start(at) {
+            if self.last.is_some() {
+                *self = Self::default();
+            }
+            return;
+        }
         let near = if again {
             0.0
         } else {
             self.last.map_or(0.0, |l| l.1)
         };
         let (s, u) = course.way.find(at, near);
+        if course.plan.through {
+            let approaching = again || matches!(self.state, State::Off | State::Ready);
+            if (approaching && (!course.near_start(at) || u.abs() > super::WAND))
+                || u.abs() >= course.plan.half + 12.
+                || s >= course.finish + super::RUNOUT
+            {
+                *self = Self::default();
+                return;
+            }
+        }
         let now = snap.time;
         let before = self.last.replace((at, s, now));
         // Above the wand, and not on the hill beside.
@@ -173,6 +191,44 @@ mod tests {
             assert!(!crosses_at(14.251));
             assert!(!through(&gate, point(12., 3.), point(12., 4.)));
             assert!(through(&gate, point(12., 4.), point(12., 5.)));
+        }
+    }
+
+    #[test]
+    fn mountain_clock_belongs_to_the_gate_and_stays_behind_at_the_runout() {
+        for c in &crate::mountain(crate::HOME).unwrap().courses {
+            let mut race = Race::default();
+            let mut time = 0.;
+            let mut visit = |s, side| {
+                time += 0.1;
+                let mut snap = Snapshot {
+                    time,
+                    ..Snapshot::default()
+                };
+                let (x, z) = c.way.at(s, side);
+                for boot in &mut snap.boots {
+                    boot.p.x = x;
+                    boot.p.z = z;
+                }
+                race.look(c, &snap, &mut |_| {});
+                race.state
+            };
+            assert_eq!(visit(-400., 0.), State::Off);
+            let (x, z) = c.way.at(-400., 0.);
+            assert!(!c.holds(x, z));
+            assert_eq!(visit(0., 0.), State::Ready);
+            assert_eq!(visit(1., c.plan.half + 1.), State::Off);
+            assert_eq!(visit(c.start + 0.1, 0.), State::Off);
+            assert_eq!(visit(0., 0.), State::Ready);
+            assert_eq!(visit(c.start + 0.1, 0.), State::Racing);
+            assert_eq!(visit(10., c.plan.half + 14.), State::Off);
+            assert_eq!(visit(0., 0.), State::Ready);
+            assert_eq!(visit(c.start + 0.1, 0.), State::Racing);
+            assert_eq!(visit(c.finish + 1., 0.), State::Done);
+            let out = c.finish + super::super::RUNOUT + 1.;
+            assert_eq!(visit(out, 0.), State::Off);
+            let (x, z) = c.way.at(out, 0.);
+            assert!(!c.holds(x, z));
         }
     }
 

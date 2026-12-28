@@ -1,7 +1,7 @@
 //! Lets robots race on every course and tells how it went:
 //! `cargo run --release -p firn-world --example course`.
 //! First a player with full stick who reacts late, then robots with a steady hand.
-//! `PLACE=file` reads another place, `COURSE=1` races on one course only,
+//! `PLACE=alderhorn` or `PLACE=file` reads another place, `COURSE=1` races on one course only,
 //! `WEATHER=2` takes the snow of another weather and `SKI=powder` other skis.
 //! `RUNS=20` sets how often the player skis it, `ROOM=1.4` how much room they leave
 //! beside a pole, and `ROBOTS=0` leaves the robots out. `GATES=1` prints every gate
@@ -103,8 +103,12 @@ fn players(world: &World, course: &Course, ski: SkiPreset, runs: u64) {
 fn main() {
     let place = match set::<String>("PLACE") {
         Some(file) => {
-            let text = std::fs::read_to_string(&file).expect("a place file");
-            Arc::new(Mountain::parse("clatter", &text, &[]).expect("a place"))
+            if let Some(place) = mountain(&file) {
+                place.clone()
+            } else {
+                let text = std::fs::read_to_string(&file).expect("a place file");
+                Arc::new(Mountain::parse("clatter", &text, &[]).expect("a place"))
+            }
         }
         None => mountain("clatter").expect("a race hill").clone(),
     };

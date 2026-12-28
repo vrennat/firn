@@ -4,6 +4,7 @@
 //! `cargo run --release --features fit --example heights -- stormglass DEM.tif`
 //! `cargo run --release --features fit --example heights -- paperwood`
 //! `cargo run --release --features fit --example heights -- nightjar`
+//! `cargo run --release --features fit --example heights -- alderhorn`
 //!
 //! It writes `data/mountains/<id>.heights`, a height every 8 m in rows from north
 //! to south as little-endian `u16`. The two heights it tells belong to 0 and 65535
@@ -14,6 +15,9 @@ use std::{fs::File, io::BufReader, path::Path};
 
 use firn_sim::math::{lerp, smoothstep as ease};
 use tiff::decoder::{Decoder, DecodingResult};
+
+#[path = "heights/alderhorn.rs"]
+mod alderhorn;
 
 /// Metres between the posts of a stored ground.
 const STEP: f64 = 8.;
@@ -29,7 +33,8 @@ fn main() -> Result<(), Failure> {
         "stormglass" => stormglass(tile(4.)?),
         "paperwood" => paperwood(),
         "nightjar" => nightjar(),
-        _ => return Err("kiln, stormglass, paperwood or nightjar".into()),
+        "alderhorn" => alderhorn::draw(),
+        _ => return Err("kiln, stormglass, paperwood, nightjar or alderhorn".into()),
     };
     let path = format!("data/mountains/{name}.heights");
     let (low, high) = ground.write(&path)?;

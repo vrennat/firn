@@ -40,9 +40,9 @@ macro_rules! place {
     }};
 }
 
-/// Every mountain and park. Settings and run logs from before there was a choice
-/// mean the first.
-const PLACES: [Source; 18] = [
+/// Stable order for recordings and old settings. The home mountain is
+/// selected by name, so the original Mount Firn stays at index zero.
+const PLACES: [Source; 19] = [
     place!("firn"),
     place!("kiln", heights),
     place!("stormglass", heights),
@@ -61,7 +61,11 @@ const PLACES: [Source; 18] = [
     place!("cinderbank", heights),
     place!("sidetrack"),
     place!("nightjar", heights),
+    place!("alderhorn", heights),
 ];
+
+/// The mountain players share when they start a new day.
+pub const HOME: &str = "alderhorn";
 
 struct Source {
     id: &'static str,
@@ -170,6 +174,9 @@ pub struct Mountain {
     /// The lanes, for a terrain park.
     #[serde(default)]
     pub drops: Vec<Descent>,
+    /// Shared meeting points. Several nearby lift platforms can belong to one.
+    #[serde(default)]
+    pub stations: Vec<Station>,
     /// Its lines are skied over and over: a restart goes back to the top of the
     /// nearest one, however far down it the skier has got.
     #[serde(default)]
@@ -208,6 +215,16 @@ pub struct Mountain {
     pub(crate) key: u64,
 }
 
+/// Where skiers can meet, and which runs they can reach by boarding here.
+/// The physical ropes still decide whether a skier can actually board.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Station {
+    pub name: String,
+    pub at: (f64, f64),
+    pub departures: Vec<usize>,
+}
+
 /// Somewhere to start from and the way down from there.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,6 +242,9 @@ pub struct Descent {
     /// The line keeps to the `Piste` stamp between its corners.
     #[serde(default)]
     pub on_piste: bool,
+    /// The terrain park can be one part of a larger mountain.
+    #[serde(default)]
+    pub freestyle: bool,
     /// Suggested line through existing terrain, with no new clearing or grading.
     #[serde(default)]
     pub(crate) itinerary: bool,
@@ -248,6 +268,7 @@ impl Descent {
             facing: None,
             line: vec![end],
             on_piste: false,
+            freestyle: false,
             itinerary: false,
             entry: None,
             run: None,
@@ -430,6 +451,24 @@ impl Mountain {
         }
         if self.drops.is_empty() {
             return fail("needs a drop".into());
+        }
+        let mut served = vec![false; self.drops.len()];
+        for station in &self.stations {
+            if station.name.trim().is_empty()
+                || !inside(&station.at)
+                || station.departures.is_empty()
+            {
+                return fail("a lift station needs a name, a location and departures".into());
+            }
+            for &i in &station.departures {
+                if i >= served.len() || served[i] {
+                    return fail(format!(
+                        "invalid or duplicate departure {i} at {}",
+                        station.name
+                    ));
+                }
+                served[i] = true;
+            }
         }
         for d in &self.drops {
             if d.itinerary && (d.run.is_some() || d.on_piste || d.entry.is_some()) {

@@ -85,7 +85,7 @@ impl Site<'_> {
     }
     fn start(&self, add: &mut impl FnMut(Fixture)) {
         let s = self.course.start;
-        let half = 1.7;
+        let half = super::WAND;
         for side in [-1., 1.] {
             let u = side * half;
             let (foot, top) = (self.at(s, u, -0.4), self.at(s, u, 3.3));
@@ -151,12 +151,14 @@ impl Site<'_> {
             bar(add, self.at(s, u, -0.5), self.at(s, u, 5.6), 0.32, color);
         }
         self.banner(add, s, half, (4.3, 5.5), 24);
-        // A fence around the run-out: open to the course, closed at the end.
+        // Net the sides past the clock. A through run leads on to the
+        // village, so neither the drawn panels nor their colliders close it.
         let half = self.course.plan.half + 5.;
-        let end = s + 64.;
+        let end = s + super::RUNOUT;
         let mut path: Vec<(f64, f64)> = Vec::new();
         let steps = 14;
         path.extend((0..=steps).map(|i| (s + 6. + (end - s - 6.) * i as f64 / 14., half)));
+        let back = steps..steps + 8;
         path.extend((1..8).map(|i| (end, half - 2. * half * f64::from(i) / 8.)));
         path.extend(
             (0..=steps)
@@ -165,6 +167,9 @@ impl Site<'_> {
         );
         for (i, pair) in path.windows(2).enumerate() {
             let [(s, u), (t, v)] = [pair[0], pair[1]];
+            if self.course.plan.through && back.contains(&i) {
+                continue;
+            }
             bar(add, self.at(s, u, -0.3), self.at(s, u, 1.15), 0.035, Post);
             let color = match i % 4 {
                 0 => Red,
