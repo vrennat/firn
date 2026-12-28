@@ -78,3 +78,149 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
         .any(|s| s == "Space")
     );
 }
+#[test]
+fn combo_grade_sits_clear_of_the_runout_controls() {
+    use firn_sim::skier::{Grab, Trick};
+    let mut game = skier();
+    game.hints.cue = Some(Cue::Runout);
+    game.hints.feature = 1.;
+    game.hints.opacity = 1.;
+    let trick = Trick {
+        flips: -1,
+        spins: 0,
+        grab: Some(Grab::Tail),
+    };
+    game.trick_note = Some((trick, Landed::Sketchy, 1.));
+    let ctx = egui::Context::default();
+    let size = vec2(1280., 720.);
+    let texts = painted(&ctx, &mut game, size, vec![]).0;
+    let find = |label: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("Missing {label} in {texts:?}"))
+            .1
+    };
+    let title = find("Backflip + Tail");
+    let grade = find("Sketchy");
+    let result = title.union(grade);
+    assert!((result.center().x - size.x / 2.).abs() < 24.);
+    assert!(result.top() > size.y * 0.85);
+    assert!(!title.intersects(grade));
+    assert!(result.right() + 12. < find("Hold for another run").left());
+}
+
+#[test]
+fn landing_stays_below_the_sightline_and_clear_of_both_corners() {
+    use crate::settings::UiSize;
+    use firn_sim::skier::{Grab, Trick};
+    let mut game = skier();
+    game.settings.ui_size = UiSize::Large;
+    game.hints.feature = 1.;
+    game.hints.opacity = 1.;
+    game.hints.cue = Some(Cue::Runout);
+    let ctx = egui::Context::default();
+    for (trick, landed, title, grade) in [
+        (
+            Trick {
+                spins: 2,
+                flips: -1,
+                grab: Some(Grab::Safety),
+            },
+            Landed::Clean,
+            "Backflip + 360° + Safety",
+            "Clean",
+        ),
+        (
+            Trick {
+                spins: -5,
+                flips: 2,
+                grab: Some(Grab::TruckDriver),
+            },
+            Landed::Sketchy,
+            "Double Frontflip + 900° + Truck Driver",
+            "Sketchy",
+        ),
+        (
+            Trick {
+                spins: -1,
+                flips: 0,
+                grab: None,
+            },
+            Landed::Clean,
+            "180°",
+            "Clean",
+        ),
+    ] {
+        game.trick_note = Some((trick, landed, 1.));
+        for [w, h] in [
+            [960., 540.],
+            [1024., 768.],
+            [1280., 720.],
+            [2560., 1440.],
+            [3440., 1440.],
+        ] {
+            let size = vec2(w, h);
+            for device in [Gamepad, KeyboardMouse] {
+                let labels = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+                    draw_skiing(ctx, theme, g, device, scale)
+                })
+                .0;
+                let rect = |label: &str| {
+                    labels
+                        .iter()
+                        .find(|(t, _)| t == label)
+                        .unwrap_or_else(|| panic!("Missing {label} in {labels:?}"))
+                        .1
+                };
+                let name = rect(title);
+                let rating = rect(grade);
+                let whole = name.union(rating);
+                assert!(
+                    whole.top() > 0.78 * h && whole.bottom() < h,
+                    "{whole:?}, {size:?}"
+                );
+                assert!((whole.center().x - w / 2.).abs() < w * 0.1);
+                assert!(!name.intersects(rating));
+                for (other, bounds) in &labels {
+                    if other != title && other != grade {
+                        assert!(
+                            !whole.expand(6.).intersects(*bounds),
+                            "{other} at {bounds:?} under {whole:?} in {size:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grades_follow_the_hud_even_with_button_help_off() {
+    use firn_sim::skier::Trick;
+    let mut game = skier();
+    game.settings.button_hints = false;
+    game.hints.feature = 1.;
+    let ctx = egui::Context::default();
+    let clean = |game: &mut GameSession| {
+        painted(&ctx, game, vec2(1280., 720.), vec![])
+            .0
+            .iter()
+            .any(|(s, _)| s == "Clean")
+    };
+    assert!(!clean(&mut game));
+    game.trick_note = Some((
+        Trick {
+            spins: 2,
+            ..Default::default()
+        },
+        Landed::Clean,
+        1.,
+    ));
+    assert!(clean(&mut game));
+    game.settings.hud = HudMode::Off;
+    assert!(!clean(&mut game));
+    game.settings.hud = HudMode::Minimal;
+    game.last_snapshot.mode = SkierMode::Airborne;
+    assert!(!clean(&mut game));
+}
