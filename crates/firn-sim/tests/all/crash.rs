@@ -733,6 +733,96 @@ fn nobody_gets_up_before_they_press() {
 }
 
 #[test]
+fn an_inverted_ski_clears_the_ice_as_the_knee_comes_under_the_hips() {
+    // The upper ski was still attached when the other boot stepped back
+    // in. Pulling both knees down at once dug a tip 33 cm into the ice.
+    let fall = cases()
+        .into_iter()
+        .find(|c| c.name == "LowSide-Ice-22-28-r")
+        .unwrap();
+    let seen = ski_out(&fall, f64::INFINITY, |_| {});
+    assert!(seen.up_again);
+    assert!(seen.buried < 0.22, "buried {:.3} m", seen.buried);
+    assert!(seen.gain < 3.5, "gained {:.3} m/s", seen.gain);
+}
+
+#[test]
+fn a_balance_save_stays_on_the_skis_but_a_high_side_needs_a_press() {
+    let hill = Plane::preset(10., SnowPreset::FirmGroomed);
+    let n = hill.surface(0., 0.).normal();
+    let along = DVec3::Z.reject_from(n).normalize();
+    let mut lead = Sim::new(
+        &hill,
+        Spawn {
+            heading: DVec3::Z,
+            speed: 11.,
+            ..Default::default()
+        },
+        Setup::default(),
+    );
+    for _ in 0..250 {
+        lead.step(&hill, &InputFrame::default());
+    }
+    let s = &lead.skier;
+    let entry = CrashStart {
+        pelvis: s.pelvis,
+        upper: s.upper,
+        feet: s.feet,
+        attached: [true; 2],
+        seed: 48,
+    };
+    let feet = (s.feet[0].pose.p + s.feet[1].pose.p) * 0.5;
+    for (angle, rate, saved) in [(-0.15, -0.2, true), (1.1, 4., false)] {
+        let mut sim = lead.clone();
+        let mut fall = entry;
+        let lean = DQuat::from_axis_angle(along, angle);
+        let roll = along * rate;
+        for b in [&mut fall.pelvis, &mut fall.upper] {
+            b.pose.p = feet + lean * (b.pose.p - feet);
+            b.pose.q = lean * b.pose.q;
+            b.velocity += roll.cross(b.com() - feet);
+            b.spin += roll;
+        }
+        sim.falls.get_up = false;
+        sim.topple(&fall);
+        let mut up = None;
+        for tick in 1..=1600 {
+            sim.step(&hill, &InputFrame::default());
+            let now = sim.snapshot();
+            if sim.fall().is_none() {
+                up = Some(tick);
+                assert!(now.events.contains(&SimEvent::BackUp));
+                assert!(now.velocity.length() < s.velocity().length());
+                break;
+            }
+            if saved {
+                assert!(now.skis.iter().all(|k| k.attached));
+                for side in 0..2 {
+                    let ski = now.skis[side].pose;
+                    let hand = now.ragdoll[6 + 3 * side].p;
+                    assert!(hand.y - hill.height(hand.x, hand.z) > 0.10);
+                    if now.rise > 0. {
+                        assert!(
+                            now.boots[side]
+                                .p
+                                .distance(ski.point(firn_sim::skier::ANKLE))
+                                < 1e-8
+                        );
+                    }
+                }
+            } else {
+                assert_eq!(now.rise, 0.);
+            }
+        }
+        if saved {
+            assert!(matches!(up, Some(400..=750)), "{up:?}");
+        } else {
+            assert_eq!(up, None);
+        }
+    }
+}
+
+#[test]
 fn getting_up_clears_the_shoulder_of_an_exposed_rock() {
     let plane = Plane::preset(0., SnowPreset::FirmGroomed);
     let p = DVec3::new(0., plane.height(0., 20.), 20.);
