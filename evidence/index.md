@@ -25,6 +25,19 @@ crossing at most one timing line per tick. Switching ears at zero sideways
 distance changed neither channel across 52,272 inputs. The gain there is zero.
 Reversing left and right as a control changed 32,040 stereo outputs.
 
+### Checks after integrating the menus
+
+On Firn 0.4.11 (`3bf1c49f`) the agent tried six deliberate changes in
+disposable copies. The selected tests caught all six. With `cargo-mutants`
+27.1.0, `Pop::begun` always returned true in one run and false in another.
+The four manual checks emptied `Sim::step`, removed the pole push event,
+disconnected the Back prompt and showed the angle downhill. The stopped
+simulation failed both the replay and the jump tests. The [menu and slope
+checks](../docs/mutation-testing.md#back-and-the-uphill-warning) failed
+at the button and angle assertions. The original code passed the selected
+tests. This was a focused check after the merge. The table above covers
+the earlier, wider run.
+
 ### Cost of a mutation
 
 On `89323e87`, selecting the same targets for the build and the test cut

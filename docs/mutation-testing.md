@@ -85,11 +85,25 @@ Otherwise Cargo can rebuild unrelated tests and examples for every
 mutation. The first `--` passes the rest to `cargo test`. In the clock
 example the second `--` passes both name filters to Rust's test harness.
 
-Some mistakes are easier to try by hand. In a disposable copy, make the
-`BACK` button in `crates/firn-app/src/ui/screens/places.rs` return
-`UiCommand::None`. Run `cargo test --locked -p firn-app --lib ui::screens::`.
-The click should leave the test on `Places` when it expects `Title`. Restore
-`UiCommand::Back` and check that the test passes.
+### Back and the uphill warning
+
+Run these tests in a disposable copy. Make one change at a time, check the
+failure, then restore the original and check that both tests pass again.
+
+```sh
+cargo test --locked -p firn-app --lib -- --exact \
+  ui::screens::places::tests::back_returns_to_the_title_without_choosing_a_place \
+  ui::screens::hud::uphill_ignores_body_bob_and_almost_level_travel
+```
+
+- In `crates/firn-app/src/ui/screens/places.rs`, change the `"Back"` prompt's
+  command from `UiCommand::Back` to `UiCommand::None`. The click helper fails
+  on `Back` before it applies the command or checks for the title screen.
+- In `crates/firn-app/src/ui/screens/hud.rs`, change `degrees > 0` to
+  `degrees != 0` in `uphill_degrees`. The downhill case gets `Some(-45)`
+  where it expects `None`.
+
+### Reading the results
 
 For shorter rebuilds on these small cases, prefix the mutation command with
 `CARGO_PROFILE_TEST_OPT_LEVEL=0 CARGO_PROFILE_TEST_DEBUG=0`. Leave the full
