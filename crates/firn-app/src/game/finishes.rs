@@ -1,0 +1,551 @@
+//! Per-run finish goal crossing detection and non-blocking arrival feedback.
+//!
+//! Mirrors [`crate::game::race::RaceDay`]: caches the hill's [`FinishGoal`]s once
+//! per ground change so simulation ticks can observe crossings without borrowing
+//! `Ride`, cleanly handling shared finishes, mid-route pass-throughs, retries,
+//! pins, restarts, lifts and races without forcing the skier to stop.
+
+use crate::{game::stats::RunStats, ride::Ride};
+use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
+use firn_world::{FinishGoal, GoalKind};
+use glam::DVec3;
+
+/// How long the non-blocking arrival card stays visible after crossing, s.
+pub const ARRIVAL_SECS: f32 = 4.5;
+/// Distance uphill required before an already-crossed finish can re-arm without a restart, m.
+const REARM_UPHILL_M: f64 = 40.0;
+
+/// Snapshot of a completed finish crossing for non-blocking HUD presentation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrival {
+    pub goal_id: usize,
+    pub destination: String,
+    pub run_name: String,
+    pub kind: GoalKind,
+    pub is_target: bool,
+    pub time: f64,
+    pub vertical: f64,
+    pub top_speed: f64,
+    pub remaining: f32,
+}
+
+/// Tracks finish portal crossings during a live run.
+#[derive(Clone, Debug, Default)]
+pub struct FinishTracker {
+    ground: u64,
+    goals: Vec<FinishGoal>,
+    drop_names: Vec<String>,
+    last: Option<(DVec3, f64)>,
+    crossed: Vec<usize>,
+    arrival: Option<Arrival>,
+}
+
+impl FinishTracker {
+    /// Clears per-run state for a fresh drop-in, restart, pin respawn or lift unload.
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.crossed.clear();
+        self.arrival = None;
+    }
+
+    /// Loads finish goals for the active hill whenever the ground changes.
+    pub fn place(&mut self, ride: &Ride) {
+        if self.ground == ride.ground() {
+            return;
+        }
+        self.ground = ride.ground();
+        self.goals.clear();
+        self.drop_names.clear();
+        self.reset();
+        if let Some(world) = ride.hill.world() {
+            self.goals = world.finishes().to_vec();
+            self.drop_names = world
+                .mountain()
+                .drops
+                .iter()
+                .map(|d| d.name.clone())
+                .collect();
+        }
+    }
+
+    /// Advances the non-blocking arrival banner fade timer.
+    pub fn tick_ui(&mut self, dt: f32) {
+        if let Some(arrival) = &mut self.arrival {
+            arrival.remaining -= dt;
+            if arrival.remaining <= 0.0 {
+                self.arrival = None;
+            }
+        }
+    }
+
+    /// Currently active non-blocking arrival readout, if any.
+    pub fn arrival(&self) -> Option<&Arrival> {
+        self.arrival.as_ref()
+    }
+
+    /// Static finish goal IDs crossed in the current run (for portal glow).
+    pub fn crossed_ids(&self) -> &[usize] {
+        &self.crossed
+    }
+
+    /// Observes one simulation tick for run `active_drop`.
+    /// Returns `true` if a finish goal was crossed on this tick.
+    pub fn observe(
+        &mut self,
+        active_drop: usize,
+        snap: &Snapshot,
+        stats: &RunStats,
+        race_active: bool,
+    ) -> bool {
+        if self.goals.is_empty() {
+            return false;
+        }
+        let again = snap.events.iter().any(|e| matches!(e, SimEvent::Restart))
+            || self.last.is_some_and(|(_, t)| snap.time < t);
+        if again {
+            self.reset();
+            self.last = Some((snap.com, snap.time));
+            return false;
+        }
+        let Some((prev, _)) = self.last.replace((snap.com, snap.time)) else {
+            return false;
+        };
+
+        // Re-arm a previously crossed portal only if the skier climbs well uphill of it.
+        let goals = &self.goals;
+        self.crossed.retain(|&id| {
+            goals
+                .get(id)
+                .is_some_and(|g| g.signed_along(snap.com) > -REARM_UPHILL_M)
+        });
+
+        let crashed = snap.mode == SkierMode::Crashed
+            || snap
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Crash { .. }));
+        if crashed || race_active {
+            return false;
+        }
+
+        let run_name = self
+            .drop_names
+            .get(active_drop)
+            .map_or("Run", String::as_str);
+
+        for goal in &self.goals {
+            if self.crossed.contains(&goal.id) {
+                continue;
+            }
+            // Don't trigger an intermediate interchange finish (e.g. Bell House) when
+            // the player dropped into a continuous top-to-bottom itinerary (Top to Town).
+            if goal.is_mid_route_for(active_drop) {
+                continue;
+            }
+            if goal.crossed(prev, snap.com) {
+                self.crossed.push(goal.id);
+                self.arrival = Some(Arrival {
+                    goal_id: goal.id,
+                    destination: goal.label.clone(),
+                    run_name: run_name.to_owned(),
+                    kind: goal.kind,
+                    is_target: goal.finishes_drop(active_drop),
+                    time: stats.time,
+                    vertical: stats.vertical,
+                    top_speed: stats.top_speed,
+                    remaining: ARRIVAL_SECS,
+                });
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns the active drop's uncrossed finish goal and distance to it when the skier
+    /// is uphill and approaching within `max_dist` metres.
+    pub fn approaching(&self, active_drop: usize, com: DVec3, max_dist: f64) -> Option<(&FinishGoal, f64)> {
+        let goal = self
+            .goals
+            .iter()
+            .find(|g| g.finishes_drop(active_drop) && !self.crossed.contains(&g.id))?;
+        if goal.signed_along(com) >= 0.0 {
+            return None;
+        }
+        let dist = com.distance(goal.center);
+        (dist <= max_dist).then_some((goal, dist))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ride::drop_spawn;
+    use firn_sim::{sim::Setup, skier::SkierTuning, terrain::Terrain};
+    use firn_world::{HOME, World, mountain};
+
+    #[test]
+    fn shared_finish_mid_route_and_restart_behave_cleanly() {
+        let world = World::build(mountain(HOME).unwrap()).unwrap();
+        let spawn = drop_spawn(&world, 1).unwrap();
+        let ride = Ride::real_mountain(
+            world,
+            spawn,
+            Setup::default(),
+            SkierTuning::default(),
+            Default::default(),
+        );
+        let mut tracker = FinishTracker::default();
+        tracker.place(&ride);
+
+        let bell = tracker
+            .goals
+            .iter()
+            .find(|g| g.label == "Bell House")
+            .unwrap()
+            .clone();
+        let village = tracker
+            .goals
+            .iter()
+            .find(|g| g.label == "Village Square")
+            .unwrap()
+            .clone();
+
+        let step = |tracker: &mut FinishTracker,
+                    drop: usize,
+                    pos: DVec3,
+                    time: f64,
+                    restart: bool| {
+            let mut snap = Snapshot {
+                time,
+                com: pos,
+                mode: SkierMode::Skiing,
+                ..Snapshot::default()
+            };
+            if restart {
+                snap.events.push(SimEvent::Restart);
+            }
+            let mut stats = RunStats::default();
+            stats.time = time;
+            stats.distance = 1000.0;
+            stats.vertical = 500.0;
+            stats.top_speed = 22.0;
+            tracker.observe(drop, &snap, &stats, false)
+        };
+
+        let before = |g: &FinishGoal| {
+            let p = g.center - DVec3::new(g.forward.x, 0.0, g.forward.y) * 5.0;
+            DVec3::new(p.x, g.center.y, p.z)
+        };
+        let after = |g: &FinishGoal| {
+            let p = g.center + DVec3::new(g.forward.x, 0.0, g.forward.y) * 5.0;
+            DVec3::new(p.x, g.center.y, p.z)
+        };
+
+        // Top to Town (drop 11) passes through Bell House without finishing early,
+        // then completes at Village Square.
+        assert!(!step(&mut tracker, 11, before(&bell), 1.0, false));
+        assert!(!step(&mut tracker, 11, after(&bell), 2.0, false));
+        assert!(tracker.arrival().is_none());
+        assert!(!step(&mut tracker, 11, before(&village), 10.0, false));
+        assert!(step(&mut tracker, 11, after(&village), 11.0, false));
+        assert_eq!(tracker.arrival().unwrap().destination, "Village Square");
+        assert!(tracker.arrival().unwrap().is_target);
+
+        // North Bowl (drop 1) finishes at Bell House, then free-riding down to
+        // Village Square also registers Village Square without forcing a stop.
+        assert!(!step(&mut tracker, 1, before(&bell), 0.1, true));
+        assert!(tracker.arrival().is_none());
+        assert!(step(&mut tracker, 1, after(&bell), 1.0, false));
+        assert_eq!(tracker.arrival().unwrap().destination, "Bell House");
+        assert!(tracker.arrival().unwrap().is_target);
+        assert!(!step(&mut tracker, 1, before(&village), 15.0, false));
+        assert!(step(&mut tracker, 1, after(&village), 16.0, false));
+        assert_eq!(tracker.arrival().unwrap().destination, "Village Square");
+        assert!(!tracker.arrival().unwrap().is_target);
+
+        // Restarting to a pin just uphill re-arms and completes again cleanly.
+        assert!(!step(&mut tracker, 1, before(&bell), 0.1, true));
+        assert!(step(&mut tracker, 1, after(&bell), 0.6, false));
+        assert_eq!(tracker.arrival().unwrap().destination, "Bell House");
+    }
+
+    /// Drives a real simulated skier along the final approach of `drop` and
+    /// verifies that it reaches and cleanly crosses the finish portal at speed
+    /// without crashing and can continue riding out past the threshold.
+    fn ski_approach_and_verify(
+        world: &World,
+        drop: usize,
+        expect_destination: Option<&str>,
+    ) -> Arrival {
+        use firn_sim::{
+            pilot::{Pilot, Plan},
+            sim::{Sim, Spawn},
+        };
+        let mountain = world.mountain();
+        let goal = world
+            .finishes()
+            .iter()
+            .find(|g| g.finishes_drop(drop))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}/{}: expected a finish goal",
+                    mountain.id, mountain.drops[drop].name
+                )
+            })
+            .clone();
+        if let Some(expected) = expect_destination {
+            assert_eq!(goal.label, expected);
+        }
+        let route: Vec<(f64, f64)> = std::iter::once(mountain.drops[drop].at)
+            .chain(mountain.route(drop))
+            .collect();
+        let goal_idx = route
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let da = (a.0 - goal.center.x).hypot(a.1 - goal.center.z);
+                let db = (b.0 - goal.center.x).hypot(b.1 - goal.center.z);
+                da.total_cmp(&db)
+            })
+            .map_or(route.len().saturating_sub(1), |(i, _)| i);
+        let back = if goal.kind == GoalKind::Park {
+            16usize
+        } else {
+            48usize
+        }
+        .min(goal_idx.saturating_sub(4));
+        let start_idx = goal_idx - back;
+        let (sx, sz) = route[start_idx];
+        let (nx, nz) = route[(start_idx + 12).min(goal_idx)];
+        let heading = DVec3::new(nx - sx, 0.0, nz - sz).normalize_or(DVec3::new(
+            goal.forward.x,
+            0.0,
+            goal.forward.y,
+        ));
+        let spawn = Spawn {
+            x: sx,
+            z: sz,
+            heading,
+            speed: 12.0,
+        };
+        let setup = Setup::in_weather(
+            firn_sim::ski::SkiPreset::AllMountain,
+            &firn_sim::weather::presets()[0],
+        );
+        let mut sim = Sim::new(world, spawn, setup);
+        let mut tracker = FinishTracker {
+            ground: 1,
+            goals: world.finishes().to_vec(),
+            drop_names: mountain.drops.iter().map(|d| d.name.clone()).collect(),
+            ..Default::default()
+        };
+        let mut stats = RunStats::default();
+        let mut pilot = Pilot::new(Plan::Glide, drop as u64 + 9);
+        let mut crossed = None;
+        let mut post_ticks = 0usize;
+        for tick in 0..18_000 {
+            if tick % 20 == 0 {
+                let pos = sim.snapshot().com;
+                let along = goal.signed_along(pos);
+                let aim = if crossed.is_some() || along > -26.0 {
+                    glam::DVec2::new(goal.center.x, goal.center.z)
+                        + goal.forward * if crossed.is_some() { 55.0 } else { 22.0 }
+                } else {
+                    // Follow the authored route waypoints smoothly into the portal.
+                    let near = route[start_idx..=goal_idx]
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, a), (_, b)| {
+                            let da = (a.0 - pos.x).hypot(a.1 - pos.z);
+                            let db = (b.0 - pos.x).hypot(b.1 - pos.z);
+                            da.total_cmp(&db)
+                        })
+                        .map_or(start_idx, |(i, _)| start_idx + i);
+                    let look = (near + 26).min(goal_idx);
+                    glam::DVec2::new(route[look].0, route[look].1)
+                };
+                let surf = world.surface(pos.x, pos.z);
+                let pitch_deg = surf.dhdx.hypot(surf.dhdz).atan().to_degrees();
+                let want = if pitch_deg > 22.0 { 13.0 } else { 15.5 };
+                pilot.plan = Plan::Reach {
+                    x: aim.x,
+                    z: aim.y,
+                    speed: want,
+                };
+            }
+            let mut input = pilot.drive(&sim, world);
+            // Carry gentle glide speed across flat valley/sea runouts without stalling.
+            if sim.snapshot().velocity.length() < 9.0 {
+                input = firn_sim::input::InputFrame::from_axes(
+                    input.steer(),
+                    input.stance(),
+                    0.8,
+                    0.0,
+                    firn_sim::input::Buttons::default(),
+                );
+            }
+            sim.step(world, &input);
+            let snap = sim.snapshot();
+            assert_ne!(
+                snap.mode,
+                SkierMode::Crashed,
+                "{}/{}: crashed approaching finish at {:.1?}",
+                mountain.id,
+                mountain.drops[drop].name,
+                snap.com
+            );
+            stats.record(snap);
+            if tracker.observe(drop, snap, &stats, false) {
+                crossed = tracker.arrival().cloned();
+            }
+            if crossed.is_some() {
+                post_ticks += 1;
+                // Confirm the skier keeps free-riding smoothly past the portal without forced stop.
+                if post_ticks >= 900 {
+                    assert!(
+                        snap.velocity.length() > 1.0 && goal.signed_along(snap.com) > 1.5,
+                        "{}/{}: failed to ride out past finish (v={:.2}, along={:.2})",
+                        mountain.id,
+                        mountain.drops[drop].name,
+                        snap.velocity.length(),
+                        goal.signed_along(snap.com)
+                    );
+                    break;
+                }
+            }
+        }
+        crossed.unwrap_or_else(|| {
+            let p = sim.snapshot().com;
+            panic!(
+                "{}/{}: skier never crossed finish portal {} (at {:.1?}, along={:.1}, lat={:.1}, v={:.1})",
+                mountain.id,
+                mountain.drops[drop].name,
+                goal.label,
+                p,
+                goal.signed_along(p),
+                goal.lateral(p),
+                sim.snapshot().velocity.length(),
+            )
+        })
+    }
+
+    #[test]
+    fn all_thirteen_alderhorn_routes_reach_and_cross_their_finish_portals() {
+        let mut world = World::build(mountain(HOME).unwrap()).unwrap();
+        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+        for drop in 0..13 {
+            let expected = match drop {
+                1 | 2 | 4 => "Bell House",
+                _ => "Village Square",
+            };
+            let arrival = ski_approach_and_verify(&world, drop, Some(expected));
+            assert!(arrival.is_target);
+            assert_eq!(arrival.destination, expected);
+        }
+    }
+
+    #[test]
+    fn legacy_radial_park_and_shared_routes_complete_cleanly() {
+        let weather = &firn_sim::weather::presets()[0];
+        let build = |id: &str| {
+            let mut w = World::build(mountain(id).unwrap()).unwrap();
+            w.apply_conditions(weather, &Default::default());
+            w
+        };
+        // Kiln tests all 360-degree radial directions (NNW, S, NW, WSW, N, SE).
+        let kiln = build("kiln");
+        for drop in 0..kiln.mountain().drops.len() {
+            let arrival = ski_approach_and_verify(&kiln, drop, None);
+            assert!(arrival.is_target);
+        }
+        // Halfmoon tests braking-bank placement and shared Superpipe/Drop In finish.
+        let halfmoon = build("halfmoon");
+        for drop in [0, 1, 3, 4] {
+            let arrival = ski_approach_and_verify(&halfmoon, drop, None);
+            assert!(arrival.is_target);
+        }
+        // Clatter Hill: Ski Cross (drop 2) finishes cleanly while Short Fuse (0) &
+        // Long Reach (1) remain dedicated timed race courses with no duplicate portal.
+        let clatter = build("clatter");
+        assert_eq!(clatter.finishes().len(), 1);
+        assert!(clatter.finishes()[0].finishes_drop(2));
+        let arrival = ski_approach_and_verify(&clatter, 2, Some("Ski Cross"));
+        assert!(arrival.is_target);
+        // Nightjar: shared street finishes (Lamplighter+Chapel Cut, Quiet Fields+West Shoulder).
+        let nightjar = build("nightjar");
+        assert_eq!(nightjar.finishes().len(), 4);
+        for drop in 0..nightjar.mountain().drops.len() {
+            let arrival = ski_approach_and_verify(&nightjar, drop, None);
+            assert!(arrival.is_target);
+        }
+        // Terrain Park: multi-lane park finishes before uphill braking banks.
+        let park = build("park");
+        assert_eq!(park.finishes().len(), park.mountain().drops.len());
+        for drop in [0, 3, 5, 10] {
+            let arrival = ski_approach_and_verify(&park, drop, None);
+            assert!(arrival.is_target);
+        }
+        // Mount Firn: original legacy mountain runs.
+        let firn = build("firn");
+        assert_eq!(firn.finishes().len(), firn.mountain().drops.len());
+        for drop in [0, 3, 5] {
+            let arrival = ski_approach_and_verify(&firn, drop, None);
+            assert!(arrival.is_target);
+        }
+    }
+
+    #[test]
+    fn every_remaining_archived_place_has_reachable_finish_portals() {
+        let archived = [
+            "stormglass",
+            "paperwood",
+            "whalebone",
+            "plumbline",
+            "sawtooth",
+            "splitstone",
+            "timberyard",
+            "cinderbank",
+            "rollercoaster",
+            "skyline",
+            "sidetrack",
+            "supernova",
+        ];
+        let weather = &firn_sim::weather::presets()[0];
+        for id in archived {
+            let mut world = World::build(mountain(id).unwrap()).unwrap();
+            world.apply_conditions(weather, &Default::default());
+            assert!(!world.finishes().is_empty(), "{id}: no finish goals");
+            // Verify first and last drop on each archived mountain/park physically reach and cross.
+            let last = world.mountain().drops.len() - 1;
+            for drop in [0, last] {
+                let arrival = ski_approach_and_verify(&world, drop, None);
+                assert!(arrival.is_target, "{id}/drop-{drop}: expected target arrival");
+            }
+        }
+    }
+
+    #[test]
+    fn finish_arrival_chime_renders_clean_decaying_stereo_audio() {
+        use crate::audio::{AudioConfig, SoundEvent, SoundState, Synth};
+        let mut synth = Synth::new(48_000.0, AudioConfig::default());
+        let mut state = SoundState::default();
+        state.volumes.snow = 0.0;
+        state.volumes.wind = 0.0;
+        state.volumes.ambience = 0.0;
+        state.volumes.ui = 1.0;
+        synth.set_state(state);
+        assert!(synth.push_event(SoundEvent::Finish));
+        let mut buf = vec![0.0_f32; 48_000 * 2 * 3];
+        synth.render(&mut buf);
+        let peak = buf.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+        assert!(buf.iter().all(|s| s.is_finite()), "non-finite chime sample");
+        assert!(peak > 0.01 && peak < 0.9, "unexpected chime peak {peak}");
+        let tail_peak = buf[48_000 * 5..]
+            .iter()
+            .fold(0.0_f32, |m, &s| m.max(s.abs()));
+        assert!(
+            tail_peak < peak * 0.05,
+            "chime failed to decay: peak={peak} tail={tail_peak}"
+        );
+    }
+}

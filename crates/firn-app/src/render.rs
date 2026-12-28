@@ -567,6 +567,18 @@ impl Renderer {
         route.1 = passed;
     }
 
+    /// Active finish portal state: Expedition override and crossed goal IDs.
+    pub fn set_finishes(
+        &mut self,
+        expedition: Option<&firn_world::FinishGoal>,
+        expedition_crossed: bool,
+        crossed_ids: &[usize],
+    ) {
+        self.objects
+            .finishes
+            .sync_state(expedition, expedition_crossed, crossed_ids);
+    }
+
     /// Dresses the player's skier.
     pub fn wear(&mut self, look: &crate::character::Look) {
         if self.animator.requested != *look {
@@ -646,6 +658,7 @@ impl Renderer {
         self.objects.place_flags(ride);
         self.objects.rails.place(&g.device, ride);
         self.objects.gates.place(&g.device, ride);
+        self.objects.finishes.place(&g.device, ride);
         self.objects.scenery.place(&g.device, ride);
         self.dye.place(g, ride);
         made.1
@@ -992,7 +1005,12 @@ impl Renderer {
                 air.mean.z as f32,
                 self.light.trees,
             ),
-            lamps: self.objects.scenery.nearest_lamps(view.eye, storm, night),
+            lamps: self.objects.scenery.nearest_lamps(
+                view.eye,
+                storm,
+                night,
+                &self.objects.finishes.lamps(),
+            ),
             head,
             beam,
             shot: Vec4::ZERO,

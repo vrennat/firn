@@ -3,6 +3,7 @@ mod course;
 mod falls;
 pub mod feedback;
 mod film;
+mod finishes;
 pub(crate) mod hints;
 mod jolts;
 mod limbs;
@@ -176,6 +177,23 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name == "skier" {
         return skier::run(out, &gpu, &texture, renderer);
+    }
+    if name == "finish" {
+        let drop = drop_scene
+            .strip_prefix("drop-")
+            .and_then(|n| n.parse().ok())
+            .and_then(|n: usize| n.checked_sub(1))
+            .unwrap_or(0);
+        return finishes::run(place, drop, out, &gpu, &texture, renderer);
+    }
+    if let Some(leg) = name.strip_prefix("expedition-finish-") {
+        let leg: usize = leg
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < crate::game::expedition::LEGS)
+            .ok_or("expected expedition-finish-1..expedition-finish-6")?;
+        return finishes::run_expedition(leg, out, &gpu, &texture, renderer);
     }
     if let Some(leg) = name.strip_prefix("expedition-") {
         let leg: usize = leg

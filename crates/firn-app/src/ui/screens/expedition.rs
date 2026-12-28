@@ -202,38 +202,70 @@ pub(super) fn hud(
     scale: f32,
 ) {
     let screen = bg.clip_rect();
-    if e.outcome.is_none()
-        && let Some(gate) = e.next_gate()
-    {
+    if e.outcome.is_none() {
         let aspect = screen.width() / screen.height().max(1.);
-        let distance = session.last_snapshot.com.distance(gate);
-        // Above the next crest the diamond gives a bearing. Up close
-        // leave the gap between the two real flags unobstructed.
-        if distance > 16.
-            && let Some((u, v)) = session.last_view.project_uv(gate + DVec3::Y * 4., aspect)
-        {
-            let point = screen.min
-                + vec2(
-                    screen.width() * u.clamp(0.10, 0.90),
-                    screen.height() * v.clamp(0.22, 0.75),
+        if let Some(gate) = e.next_gate() {
+            let distance = session.last_snapshot.com.distance(gate);
+            // Above the next crest the diamond gives a bearing. Up close
+            // leave the gap between the two real flags unobstructed.
+            if distance > 16.
+                && let Some((u, v)) = session.last_view.project_uv(gate + DVec3::Y * 4., aspect)
+            {
+                let point = screen.min
+                    + vec2(
+                        screen.width() * u.clamp(0.10, 0.90),
+                        screen.height() * v.clamp(0.22, 0.75),
+                    );
+                let gate = e.gate_number();
+                let label = if u < 0. {
+                    format!("< Gate {gate}")
+                } else if u > 1. {
+                    format!("Gate {gate} >")
+                } else {
+                    format!("Gate {gate}")
+                };
+                paint_world_beacon(
+                    bg.ctx(),
+                    theme,
+                    point,
+                    &label,
+                    &session.settings.units.distance_text(distance),
+                    theme.accent(),
+                    scale,
                 );
-            let gate = e.gate_number();
-            let label = if u < 0. {
-                format!("< Gate {gate}")
-            } else if u > 1. {
-                format!("Gate {gate} >")
-            } else {
-                format!("Gate {gate}")
-            };
-            paint_world_beacon(
-                bg.ctx(),
-                theme,
-                point,
-                &label,
-                &session.settings.units.distance_text(distance),
-                theme.accent(),
-                scale,
-            );
+            }
+        } else if let Some(goal) = e.finish_goal() {
+            let distance = session.last_snapshot.com.distance(goal.center);
+            // Once all gates are behind you, guide the eye to the finish arch
+            // from afar and clear out up close so the timber portal frames the line.
+            if distance > 26.
+                && let Some((u, v)) = session.last_view.project_uv(
+                    DVec3::new(goal.center.x, goal.beam_y + 3.5, goal.center.z),
+                    aspect,
+                )
+            {
+                let point = screen.min
+                    + vec2(
+                        screen.width() * u.clamp(0.10, 0.90),
+                        screen.height() * v.clamp(0.22, 0.75),
+                    );
+                let label = if u < 0. {
+                    "< Finish"
+                } else if u > 1. {
+                    "Finish >"
+                } else {
+                    "Finish"
+                };
+                paint_world_beacon(
+                    bg.ctx(),
+                    theme,
+                    point,
+                    label,
+                    &session.settings.units.distance_text(distance),
+                    theme.accent_warm(),
+                    scale,
+                );
+            }
         }
     }
     let pos = screen.left_top() + vec2(24., 24.) * scale;

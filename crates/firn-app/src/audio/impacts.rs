@@ -367,6 +367,7 @@ impl Bank {
             SoundEvent::CrustBreak { .. }
             | SoundEvent::TrackCatch { .. }
             | SoundEvent::Rail { .. }
+            | SoundEvent::Finish
             | SoundEvent::Ui(_) => return,
         };
         self.play(kind, level, pan, None);

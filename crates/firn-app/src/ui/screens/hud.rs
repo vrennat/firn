@@ -50,6 +50,41 @@ pub(super) fn draw_skiing(
         }
     }
 
+    // Approach beacon for the active run's finish portal (fades out up close
+    // so the 3D alpine arch frames the opening cleanly without UI clutter).
+    if session.settings.hud == HudMode::Minimal
+        && session.expedition.is_none()
+        && session.race.on().is_none()
+        && session.camera.mode != CamMode::Scout
+        && session.last_snapshot.mode != SkierMode::Crashed
+        && let Some((goal, dist)) = session.finishes.approaching(
+            session.settings.drop_index,
+            session.last_snapshot.com,
+            260.0,
+        )
+        && dist > 34.0
+        && let Some((u, v)) = session.last_view.project_uv(
+            DVec3::new(goal.center.x, goal.beam_y + 3.5, goal.center.z),
+            aspect,
+        )
+        && (0.04..=0.96).contains(&u)
+        && (0.06..=0.88).contains(&v)
+    {
+        let px = pos2(
+            screen.left() + u * screen.width(),
+            screen.top() + v * screen.height(),
+        );
+        paint_world_beacon(
+            ctx,
+            theme,
+            px,
+            &goal.label,
+            &session.settings.units.distance_text(dist),
+            theme.accent_warm(),
+            scale,
+        );
+    }
+
     let fg = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::unique("skiing_hud"),
@@ -57,6 +92,16 @@ pub(super) fn draw_skiing(
 
     if let Some(e) = &session.expedition {
         expedition::hud(&fg, theme, session, e, scale);
+    }
+
+    if session.settings.hud != HudMode::Off
+        && session.expedition.is_none()
+        && session.race.on().is_none()
+        && session.camera.mode != CamMode::Scout
+        && session.last_snapshot.mode != SkierMode::Crashed
+        && let Some(arrival) = session.finishes.arrival()
+    {
+        paint_arrival(&fg, theme, session, arrival, scale);
     }
 
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
@@ -171,6 +216,83 @@ pub(super) fn draw_skiing(
         }
     }
     UiCommand::None
+}
+
+/// Non-blocking alpine arrival card shown briefly after crossing a finish portal.
+fn paint_arrival(
+    p: &egui::Painter,
+    theme: &UiTheme,
+    session: &GameSession,
+    arrival: &crate::game::finishes::Arrival,
+    scale: f32,
+) {
+    use crate::game::finishes::ARRIVAL_SECS;
+    use crate::game::hints::ease;
+    let elapsed = (ARRIVAL_SECS - arrival.remaining).max(0.0);
+    let alpha = ease(elapsed / 0.18).min(ease(arrival.remaining / 0.65));
+    if alpha <= 0.01 {
+        return;
+    }
+    let mut p = p.clone();
+    p.set_opacity(alpha);
+    let screen = p.clip_rect();
+    let title = if arrival.is_target {
+        if arrival.destination.eq_ignore_ascii_case(&arrival.run_name) {
+            format!("{} complete", arrival.run_name)
+        } else {
+            format!("{}   ·   {}", arrival.run_name, arrival.destination)
+        }
+    } else {
+        format!("{} reached", arrival.destination)
+    };
+    let units = session.settings.units;
+    let detail = format!(
+        "{}   ·   {} vert   ·   {} peak",
+        race::time_text(arrival.time),
+        units.height_text(arrival.vertical),
+        units.speed_text(arrival.top_speed),
+    );
+    let title_galley = p.layout_no_wrap(
+        title,
+        FontId::proportional(19.0 * scale),
+        theme.text_primary(),
+    );
+    let detail_galley = p.layout_no_wrap(
+        detail,
+        FontId::proportional(13.5 * scale),
+        theme.accent_warm(),
+    );
+    let width = title_galley
+        .size()
+        .x
+        .max(detail_galley.size().x)
+        .max(220.0 * scale)
+        + 44.0 * scale;
+    let height = 60.0 * scale;
+    let rect = Rect::from_min_size(
+        pos2(screen.center().x - width * 0.5, screen.top() + 20.0 * scale),
+        vec2(width, height),
+    );
+    p.rect_filled(rect, 7.0, theme.panel_bg());
+    // Crisp warm alpine crest rule along top edge.
+    let bar = Rect::from_min_size(rect.min, vec2(width, 2.5 * scale));
+    p.rect_filled(bar, 2.0, theme.accent_warm());
+    p.galley(
+        pos2(
+            rect.center().x - title_galley.size().x * 0.5,
+            rect.top() + 12.0 * scale,
+        ),
+        title_galley,
+        theme.text_primary(),
+    );
+    p.galley(
+        pos2(
+            rect.center().x - detail_galley.size().x * 0.5,
+            rect.top() + 37.0 * scale,
+        ),
+        detail_galley,
+        theme.accent_warm(),
+    );
 }
 
 /// Use travel over the snow, even when skiing switch. Ignore drift at rest

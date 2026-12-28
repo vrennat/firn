@@ -17,6 +17,9 @@ impl GameSession {
     pub(super) fn finish_restart(&mut self) {
         self.slide = None;
         self.trick_note = None;
+        self.finishes.place(&self.ride);
+        self.finishes.reset();
+        self.finish_chime = false;
         self.replay_player = None;
         self.last_replay_frame = None;
         self.replay_spray_cursor = None;

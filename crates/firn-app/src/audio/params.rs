@@ -450,6 +450,8 @@ pub enum SoundEvent {
         speed: f32,
         off: bool,
     },
+    /// Skiing through a run or Expedition finish portal.
+    Finish,
     Ui(UiSound),
 }
 

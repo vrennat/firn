@@ -318,7 +318,7 @@ impl Model {
     }
     /// Half of the length and width of what touches the ground, in units of the
     /// model. Nothing for what hangs and for a tower, which is one deep post.
-    fn foot(self) -> DVec2 {
+    pub(crate) fn foot(self) -> DVec2 {
         let (x, z) = match self {
             Self::Fir | Self::Sapling | Self::Chair | Self::Cabin => (0., 0.),
             Self::Pylon | Self::GondolaTower => (0., 0.),

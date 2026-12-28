@@ -100,6 +100,8 @@ pub struct Expedition {
     pub passed: usize,
     pub flags: [[DVec3; 2]; GATES.len()],
     gates: [DVec3; GATES.len()],
+    pub finish: Option<firn_world::FinishGoal>,
+    prev_com: Option<DVec3>,
     pub next: usize,
     runout: f64,
     line: usize,
@@ -129,6 +131,8 @@ impl Expedition {
             passed: 0,
             flags: [[DVec3::ZERO; 2]; GATES.len()],
             gates: [DVec3::ZERO; GATES.len()],
+            finish: None,
+            prev_com: None,
             next: 0,
             runout: 0.,
             line: 0,
@@ -151,7 +155,13 @@ impl Expedition {
     }
 
     pub fn remaining(&self, z: f64) -> f64 {
-        (SECTIONS[self.cleared.min(LEGS - 1)].1 - z).max(0.)
+        let target = SECTIONS[self.cleared.min(LEGS - 1)].1;
+        let end_z = self.finish.as_ref().map_or(target, |f| f.center.z.min(target));
+        (end_z - z).max(0.)
+    }
+
+    pub fn finish_goal(&self) -> Option<&firn_world::FinishGoal> {
+        self.finish.as_ref()
     }
 
     pub fn fraction(&self, z: f64) -> f32 {
@@ -217,6 +227,7 @@ impl Expedition {
     ) {
         self.start = start;
         self.outcome = None;
+        self.finish = None;
         self.runout = 0.;
         self.next = 0;
         self.passed = 0;
@@ -273,6 +284,23 @@ impl Expedition {
         self.flags = self.gates.map(|gate| {
             [gate.x - hw, gate.x + hw].map(|x| DVec3::new(x, height(x, gate.z), gate.z))
         });
+        let end_z = SECTIONS[self.cleared.min(LEGS - 1)].1;
+        let finish_hw = (hw + 4.0).clamp(12.5, 15.5);
+        let label = if self.cleared + 1 == LEGS {
+            "Valley Finish".to_owned()
+        } else {
+            format!("Leg {} Finish", self.cleared + 1)
+        };
+        self.finish = Some(firn_world::FinishGoal::expedition(
+            mountain,
+            self.line,
+            end_z,
+            finish_hw,
+            label,
+            &height,
+            safe,
+        ));
+        self.prev_com = Some(start);
         self.set(Phase::Riding);
     }
 
@@ -350,7 +378,12 @@ impl Expedition {
                 return;
             }
         }
-        if self.remaining(snap.com.z) > 0.
+        let prev = self.prev_com.replace(snap.com).unwrap_or(self.start);
+        let crossed_arch = self
+            .finish
+            .as_ref()
+            .is_some_and(|goal| goal.crossed(prev, snap.com));
+        if (!crossed_arch && self.remaining(snap.com.z) > 0.)
             || snap.mode != SkierMode::Skiing
             || !snap.skis.iter().any(|s| s.load > 20.)
         {
@@ -362,6 +395,7 @@ impl Expedition {
 
     fn advance(&mut self) {
         self.cleared += 1;
+        self.finish = None;
         self.branch = self.branch * 13 + self.line as u64 + 1;
         self.set(match self.cleared {
             LEGS => Phase::Won,
@@ -1284,5 +1318,85 @@ mod tests {
             100. * gc_all as f64 / n_all as f64,
             100. * sc_all as f64 / n_all as f64,
         );
+    }
+
+    #[test]
+    fn seeded_journeys_build_clear_reachable_finish_portals() {
+        let m = mountain();
+        let mut world = World::build(m).unwrap();
+        world.apply_conditions(&leg_weather(0), &SnowTuning::default());
+        for seed in [42, 7777, 314_159, 3_723_703_601] {
+            for fork_mask in [0usize, 0b111111] {
+                let mut trip = Expedition::new(seed, SkiPreset::AllMountain);
+                for leg in 0..LEGS {
+                    trip.cleared = leg;
+                    let choices = trip.fork();
+                    trip.line = choices[(fork_mask >> leg) & (choices.len() - 1)];
+                    let spawn = trip.spawn(&world, trip.line);
+                    trip.begin(
+                        m,
+                        DVec3::new(spawn.x, world.height(spawn.x, spawn.z), spawn.z),
+                        |x, z| world.height(x, z),
+                        |x, z, hw| gate_is_clear(&world, x, z, hw),
+                    );
+                    let goal = trip
+                        .finish_goal()
+                        .expect("every expedition leg has a finish portal");
+                    assert_eq!(goal.kind, firn_world::GoalKind::Expedition);
+                    assert!(
+                        goal.center.z > trip.gates[GATES.len() - 1].z + 18.0,
+                        "seed {seed} leg {}: finish too close to gate 4",
+                        leg + 1
+                    );
+                    assert!(goal.half_width >= 12.0);
+                    assert!(goal.beam_y - goal.center.y >= firn_world::finishes::CLEARANCE - 0.01);
+                    // On seed 42 (open fork), physically ski the final approach through every leg's finish portal.
+                    if seed == 42 && fork_mask == 0 {
+                        let goal = goal.clone();
+                        trip.next = GATES.len();
+                        trip.passed = GATES.len();
+                        let start_at = goal.center
+                            - DVec3::new(goal.forward.x, 0.0, goal.forward.y) * 65.0;
+                        let approach_spawn = Spawn {
+                            x: start_at.x,
+                            z: start_at.z,
+                            heading: DVec3::new(goal.forward.x, 0.0, goal.forward.y),
+                            speed: 12.5,
+                        };
+                        let mut sim = firn_sim::sim::Sim::new(
+                            &world,
+                            approach_spawn,
+                            Setup::in_weather(trip.ski, &leg_weather(0)),
+                        );
+                        trip.prev_com = Some(sim.snapshot().com);
+                        let mut pilot = Pilot::new(Plan::Glide, seed as u64 + leg as u64);
+                        for tick in 0..12_000 {
+                            if tick % 20 == 0 {
+                                let aim = DVec2::new(goal.center.x, goal.center.z)
+                                    + goal.forward * 25.0;
+                                pilot.plan = Plan::Reach {
+                                    x: aim.x,
+                                    z: aim.y,
+                                    speed: 13.0,
+                                };
+                            }
+                            let input = pilot.drive(&sim, &world);
+                            sim.step(&world, &input);
+                            trip.observe(sim.snapshot());
+                            if trip.outcome.is_some() {
+                                break;
+                            }
+                        }
+                        assert_eq!(
+                            trip.outcome,
+                            Some(Outcome::Clear),
+                            "seed {seed} leg {} failed to clear finish portal",
+                            leg + 1
+                        );
+                    }
+                    trip.advance();
+                }
+            }
+        }
     }
 }
