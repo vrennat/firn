@@ -3,6 +3,9 @@
 use super::*;
 use firn_sim::{grind::Mode as RailMode, skier::TrickSnap};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod timing;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cue {
     Start,
@@ -10,7 +13,6 @@ pub(crate) enum Cue {
     Pin,
     Pop,
     Rail,
-    Wall,
     Air,
     Grab,
     Forward,
@@ -31,7 +33,7 @@ pub(crate) struct Hints {
     intro_done: bool,
     slow_time: f32,
     air_time: f32,
-    grab_done: bool,
+    air_done: bool,
     crouch_time: f32,
     pin_left: f32,
 }
@@ -83,10 +85,7 @@ impl Hints {
     fn transition(&mut self, next: Option<Cue>, dt: f32) {
         // Never cross-fade two different instructions on top of each other.
         if self.cue != next && self.opacity > 0. {
-            let quick = matches!(
-                self.cue,
-                Some(Cue::Air | Cue::Grab | Cue::Pop | Cue::Rail | Cue::Wall)
-            );
+            let quick = matches!(self.cue, Some(Cue::Air | Cue::Grab | Cue::Pop | Cue::Rail));
             let duration = if next == Some(Cue::Pop) {
                 0.07
             } else if quick || next.is_some() {
@@ -102,7 +101,7 @@ impl Hints {
             self.cue = Some(cue);
             let duration = match cue {
                 Cue::Pop => 0.09,
-                Cue::Rail | Cue::Wall | Cue::Air | Cue::Grab => 0.13,
+                Cue::Rail | Cue::Air | Cue::Grab => 0.13,
                 _ => 0.22,
             };
             self.opacity = (self.opacity + dt / duration).min(1.);
@@ -151,9 +150,25 @@ impl GameSession {
         } else {
             0.
         };
+        // A wall ride includes the floor, descent and short hops. Use the
+        // same landing estimate as the skier, including over a pipe lip.
+        let left = skier.map_or(0., |s| {
+            s.ride
+                .flight()
+                .map_or(s.control.flight.left, |[_, left]| left)
+        });
         hints.air_time = if air { hints.air_time + dt } else { 0. };
-        // A player who let go to land shouldn't be told to grab again.
-        hints.grab_done = air && (hints.grab_done || snap.trick.grab.is_some() || snap.trick.due);
+        let hands_busy = snap.trick.grab.is_some() || snap.trick.due;
+        hints.air_done =
+            air && (hints.air_done || hands_busy || (hints.air_time >= 0.24 && left <= 0.45));
+        // A grab or landing cancels the suggestion immediately. Even the
+        // outgoing text would contradict "Let go to land".
+        if matches!(hints.cue, Some(Cue::Air | Cue::Grab)) && (!air || hands_busy)
+            || hints.cue == Some(Cue::Pop) && (air || snap.mode == SkierMode::Airborne)
+        {
+            hints.cue = None;
+            hints.opacity = 0.;
+        }
         hints.release = if air {
             (hints.release + if release { dt / 0.07 } else { -dt / 0.10 }).clamp(0., 1.)
         } else {
@@ -182,7 +197,13 @@ impl GameSession {
         } else if speed > 2.5 || hints.slow_time <= 0.35 {
             hints.slow_time = 0.;
         }
-        hints.crouch_time = if snap.control.draw > 0.45 && snap.mode == SkierMode::Skiing {
+        // Only coach a deliberate crouch. On a wall the skier must
+        // actually be climbing, not traversing or coming back down.
+        hints.crouch_time = if snap.control.draw > 0.45
+            && snap.mode == SkierMode::Skiing
+            && !air
+            && (!wall || snap.velocity.y > 0.5)
+        {
             hints.crouch_time + dt
         } else {
             0.
@@ -202,8 +223,13 @@ impl GameSession {
             Some(Cue::Rail)
         } else if air {
             let [spin, flip] = snap.trick.turned;
-            // Skip small hops and leave the approach to the landing clear.
-            if !(0.24..0.95).contains(&hints.air_time) || hints.grab_done {
+            // Start one readable cue per jump. Keep it stable as rotation
+            // builds, then leave the approach to the landing clear.
+            if !(0.24..0.95).contains(&hints.air_time) || hints.air_done {
+                None
+            } else if matches!(hints.cue, Some(Cue::Air | Cue::Grab)) {
+                hints.cue
+            } else if left < 0.95 {
                 None
             } else if spin.abs() > 0.5 || flip.abs() > TURNED_OVER {
                 Some(Cue::Grab)
@@ -211,7 +237,7 @@ impl GameSession {
                 Some(Cue::Air)
             }
         } else if wall {
-            Some(Cue::Wall)
+            (hints.crouch_time >= 0.18).then_some(Cue::Pop)
         } else if switch {
             hints.landed_switch.then_some(Cue::Forward)
         } else if hints.crouch_time >= 0.10 {

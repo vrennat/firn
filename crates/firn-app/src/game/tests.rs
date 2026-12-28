@@ -102,12 +102,13 @@ fn a_grab_or_release_retires_the_air_controls_until_the_next_jump() {
     use hints::Cue::*;
     let mut game = on_the_test_hill();
     game.begin_drop_in();
+    game.ride.sim_mut().unwrap().skier.control.flight.left = 2.;
     game.last_snapshot.mode = SkierMode::Airborne;
     game.last_snapshot.trick.on = true;
     assert_eq!(advance_hints(&mut game, 10), None);
     assert_eq!(advance_hints(&mut game, 16), Some(Air));
     game.last_snapshot.trick.turned[0] = 1.5;
-    assert_eq!(advance_hints(&mut game, 16), Some(Grab));
+    assert_eq!(advance_hints(&mut game, 16), Some(Air));
     game.last_snapshot.trick.grab = Some(firn_sim::skier::Grab::Mute);
     assert_eq!(advance_hints(&mut game, 10), None);
     game.last_snapshot.trick.tuck = 0.9;
