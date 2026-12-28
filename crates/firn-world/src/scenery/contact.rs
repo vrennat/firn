@@ -356,6 +356,36 @@ impl Props {
         }
     }
 
+    pub(crate) fn add_finish_contacts(&mut self, goals: &[crate::FinishGoal]) {
+        let mut add = |contact: Contact| {
+            let [a, b] = contact.axis;
+            let cell = bin(self.side, a.midpoint(b));
+            self.reach = self
+                .reach
+                .max(contact.radius + 0.5 * (a - b).with_y(0.).length());
+            self.contact_bins[cell].push(contact);
+        };
+        for goal in goals {
+            let top_y = goal.beam_y + 1.4;
+            for foot in [goal.left_foot, goal.right_foot] {
+                add(Contact {
+                    kind: Barrier,
+                    axis: [foot - DVec3::Y * 0.5, DVec3::new(foot.x, top_y, foot.z)],
+                    radius: crate::finishes::PYLON_RADIUS,
+                });
+            }
+            for &[l, r] in &goal.approach {
+                for foot in [l, r] {
+                    add(Contact {
+                        kind: Marker,
+                        axis: [foot, foot + DVec3::Y * 3.4],
+                        radius: 0.04,
+                    });
+                }
+            }
+        }
+    }
+
     pub(crate) fn contacts(
         &self,
         x: f64,

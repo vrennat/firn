@@ -563,12 +563,16 @@ impl Game {
 
         // Sync audio: volumes, pause state, UI cues, and live skiing ambience.
         let ui_sounds = self.session.drain_ui_sounds();
+        let finish_chime = self.session.take_finish_chime();
         let knocks = self.session.race.take_knocks();
         let audio_paused = !self.focused || note_frozen || self.session.wants_paused_audio();
         if let Some(engine) = &mut self.audio {
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
             for snd in ui_sounds {
                 engine.play_ui(snd);
+            }
+            if !audio_paused && finish_chime {
+                engine.push_event(crate::audio::SoundEvent::Finish);
             }
             if !audio_paused {
                 let s = &self.session.last_snapshot;
@@ -653,6 +657,11 @@ impl Game {
             let leg = leg.filter(|e| e.phase == crate::game::expedition::Phase::Riding);
             let (flags, passed) = leg.map_or((&[][..], 0), |e| (&e.flags[..], e.next));
             self.renderer.route_flags(flags, passed);
+            let exp_finish = leg.and_then(|e| e.finish_goal());
+            let exp_crossed =
+                leg.is_some_and(|e| e.outcome == Some(crate::game::expedition::Outcome::Clear));
+            self.renderer
+                .set_finishes(exp_finish, exp_crossed, self.session.finishes.crossed_ids());
             let replay_tiles = self.session.replay_tiles.as_mut();
             self.renderer.draw_with_snow(
                 &self.gpu,

@@ -5,6 +5,7 @@
 #![deny(clippy::disallowed_methods)]
 pub use firn_sim;
 pub mod course;
+pub mod finishes;
 mod generate;
 mod laps;
 pub mod leaps;
@@ -19,6 +20,7 @@ mod sample;
 pub mod scenery;
 mod shapes;
 pub mod stats;
+pub use finishes::{FinishGoal, GoalKind};
 pub use generate::{Jump, Lip, Relief, Stamp};
 pub use markers::Marker;
 pub use miniature::{Cover, Miniature};
@@ -83,6 +85,7 @@ pub struct World {
     snow: snow::Snow,
     drops: Vec<DropPoint>,
     rails: rails::Rails,
+    finishes: Vec<FinishGoal>,
 }
 fn weights(x: f64, z: f64, step: f64, n: usize) -> [(usize, f64); 4] {
     let axis = |p: f64| {
@@ -138,21 +141,27 @@ impl World {
         world.furnish();
         world
     }
-    /// Puts down rails, trees, rocks, scenery and drop points.
+    /// Puts down rails, trees, rocks, scenery, drop points and finish portals.
     fn furnish(&mut self) {
         self.rails = rails::Rails::build(self);
         self.props = scenery::Props::build(self);
         self.placement = maps::Placement::build(self);
         self.update_drops();
+        self.update_finishes();
     }
-    /// Lifts the rails, scenery and the drop points onto new snow.
+    /// Lifts the rails, scenery, drop points and finish portals onto new snow.
     fn settle(&mut self) {
         self.rails = rails::Rails::default();
         self.rails = rails::Rails::build(self);
         let mut props = std::mem::take(&mut self.props);
         props.settle(self);
         self.props = props;
-        self.update_drops()
+        self.update_drops();
+        self.update_finishes();
+    }
+    fn update_finishes(&mut self) {
+        self.finishes = finishes::build(self);
+        self.props.add_finish_contacts(&self.finishes);
     }
     fn update_drops(&mut self) {
         self.drops = (self.side.mountain.drops.iter())
@@ -224,6 +233,9 @@ impl World {
     }
     pub fn drop_points(&self) -> &[DropPoint] {
         &self.drops
+    }
+    pub fn finishes(&self) -> &[FinishGoal] {
+        &self.finishes
     }
     pub fn trees(&self) -> &[Obstacle] {
         &self.placement.trees

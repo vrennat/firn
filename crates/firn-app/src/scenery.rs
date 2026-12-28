@@ -308,7 +308,13 @@ impl Scenery {
     }
     /// Closest lights in camera space. Negative strength marks the downward
     /// floods along the pistes. Only the lanterns are on in a daytime storm.
-    pub fn nearest_lamps(&self, eye: DVec3, storm: f32, night: bool) -> [Vec4; 16] {
+    pub fn nearest_lamps(
+        &self,
+        eye: DVec3,
+        storm: f32,
+        night: bool,
+        extra: &[(DVec3, f32)],
+    ) -> [Vec4; 16] {
         if !night && storm <= 0. {
             return [Vec4::ZERO; 16];
         }
@@ -317,6 +323,7 @@ impl Scenery {
         let mut candidates: Vec<(f32, Vec4)> = self
             .lamps
             .iter()
+            .chain(extra.iter())
             .filter_map(|&(pos, strength)| {
                 if !night && strength < 0. {
                     return None;

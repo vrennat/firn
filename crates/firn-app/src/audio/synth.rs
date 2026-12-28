@@ -7,8 +7,68 @@ use super::impacts::{Bank, Kind};
 use super::snow::{Ski, Wind};
 use super::voices::{AirborneGate, CONTROL_BLOCK, Mountain, TailEchoQueue};
 use crate::audio::config::AudioConfig;
-use crate::audio::dsp::{AttackRelease, MasterBus, Smoother};
+use crate::audio::dsp::{AttackRelease, MasterBus, Smoother, flush_denormal};
 use crate::audio::params::{EventQueue, SoundEvent, SoundState};
+
+/// Damped alpine bronze arrival chime played on crossing a finish portal.
+struct ArrivalChime {
+    modes: [(f32, f32, f32, [f32; 2]); 4],
+    strike: f32,
+    second_wait: usize,
+    second_delay: usize,
+}
+
+impl ArrivalChime {
+    fn new(sr: f32) -> Self {
+        let mode = |hz: f32, decay: f32, gain: f32| {
+            let pole = (-1.0 / (sr * decay)).exp();
+            let (sin, cos) = (std::f32::consts::TAU * hz / sr).sin_cos();
+            (2.0 * pole * cos, pole * pole, sin * gain, [0.0; 2])
+        };
+        // Warm fifth-interval alpine bronze bell overtones (D5 + A5).
+        Self {
+            modes: [
+                mode(587.33, 0.72, 0.34),
+                mode(880.00, 0.54, 0.28),
+                mode(1174.66, 0.34, 0.16),
+                mode(1760.00, 0.18, 0.08),
+            ],
+            strike: 0.0,
+            second_wait: 0,
+            second_delay: (sr * 0.11) as usize,
+        }
+    }
+
+    fn trigger(&mut self) {
+        self.strike = 1.0;
+        self.second_wait = self.second_delay.max(1);
+    }
+
+    fn next(&mut self) -> (f32, f32) {
+        let mut hit = std::mem::take(&mut self.strike);
+        let mut high = 0.0_f32;
+        if self.second_wait > 0 {
+            self.second_wait -= 1;
+            if self.second_wait == 0 {
+                high = 0.85;
+            }
+        }
+        let mut l = 0.0_f32;
+        let mut r = 0.0_f32;
+        for (i, (fb, loss, gain, state)) in self.modes.iter_mut().enumerate() {
+            let exc = if i == 0 || i == 2 { hit } else { high };
+            let [a, b] = *state;
+            let y = flush_denormal(*fb * a - *loss * b + *gain * exc);
+            *state = [y, a];
+            let (gl, gr) = if i % 2 == 0 { (0.56, 0.44) } else { (0.44, 0.56) };
+            l += y * gl;
+            r += y * gr;
+        }
+        hit = 0.0;
+        let _ = hit;
+        (l * 0.24, r * 0.24)
+    }
+}
 
 /// Source PCM sample rate, Hz.
 pub const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
@@ -33,6 +93,7 @@ pub struct Synth {
     ambience: Mountain,
     impacts: Bank,
     ui: Bank,
+    chime: ArrivalChime,
     // Gates & mix smoothers
     airborne_gate: AirborneGate,
     impact_level: AttackRelease,
@@ -72,6 +133,7 @@ impl Synth {
             ambience: Mountain::new(sr, &config),
             impacts: Bank::new(sr),
             ui: Bank::new(sr),
+            chime: ArrivalChime::new(sr),
             airborne_gate: AirborneGate::new(
                 sr,
                 config.airborne_cut_ms,
@@ -143,6 +205,7 @@ impl Synth {
         while let Some(ev) = self.events.pop() {
             match ev {
                 SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
+                SoundEvent::Finish if !self.state.volumes.paused => self.chime.trigger(),
                 _ if self.state.volumes.paused => continue,
                 SoundEvent::TrackCatch { ski, strength } => {
                     let i = usize::from(ski.min(1));
@@ -307,8 +370,9 @@ impl Synth {
             let m_vol = self.master_vol.step(target_master);
             let u_vol = self.ui_vol.step(target_ui);
             let (ul, ur) = self.ui.next();
-            let ui_l = ul * u_vol;
-            let ui_r = ur * u_vol;
+            let (cl, cr) = self.chime.next();
+            let ui_l = (ul + cl * pause_g) * u_vol;
+            let ui_r = (ur + cr * pause_g) * u_vol;
             // Let the world fade out once, then only clock the menu and limiter.
             if pause_g == 0. {
                 let (l, r) = self

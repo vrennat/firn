@@ -143,7 +143,9 @@ impl GameSession {
         }
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
+        let active_drop = self.settings.drop_index;
         self.race.place(&self.ride);
+        self.finishes.place(&self.ride);
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
@@ -151,10 +153,20 @@ impl GameSession {
             Slide::tick(&mut self.slide, tick);
             self.replay_buffer.record(tick, &[], &[]);
             if !playback && let Some(e) = &mut self.expedition {
+                let before = e.outcome;
                 e.observe(tick);
+                if before.is_none() && e.outcome == Some(expedition::Outcome::Clear) {
+                    self.finish_chime = true;
+                }
             }
             let bests = &mut self.settings.bests;
             self.settings_dirty |= self.race.look(tick, !playback, bests);
+            if !playback && self.expedition.is_none() {
+                let racing = self.race.on().is_some();
+                if self.finishes.observe(active_drop, tick, &self.stats, racing) {
+                    self.finish_chime = true;
+                }
+            }
         });
         if let Some(slide) = &mut self.slide
             && slide.rail.is_none()
@@ -244,6 +256,7 @@ impl GameSession {
 
         self.trail.record(&snap);
         self.stats.record(&snap);
+        self.finishes.tick_ui(dt_clamped as f32);
         self.last_snapshot = snap;
         self.check_expedition();
         self.step_hints(dt_clamped as f32);

@@ -275,6 +275,9 @@ impl GameSession {
         self.hints = Default::default();
         self.slide = None;
         self.trick_note = None;
+        self.finishes.place(&self.ride);
+        self.finishes.reset();
+        self.finish_chime = false;
         if !self.ride.is_playing_back() {
             self.restore_pin();
         }

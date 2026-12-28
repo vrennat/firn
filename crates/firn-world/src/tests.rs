@@ -264,6 +264,7 @@ fn check_mountain(m: &Arc<Mountain>) {
     };
     scenery::check_scenery(w);
     scenery::check_contacts(w);
+    finishes::check_world_finishes(w);
     assert!(!w.drop_points().is_empty(), "{}: no way down", m.id);
     for (i, d) in w.drop_points().iter().enumerate() {
         let at = d.position;

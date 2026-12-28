@@ -4,6 +4,7 @@
 mod commands;
 mod company;
 pub mod expedition;
+pub mod finishes;
 pub(crate) mod hints;
 mod lifts;
 pub mod loader;
@@ -396,6 +397,10 @@ pub struct GameSession {
     pub stats: RunStats,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
+    /// Ski-through finish portal crossings and non-blocking arrival feedback.
+    pub finishes: finishes::FinishTracker,
+    /// One-shot alpine arrival bell trigger for audio.
+    finish_chime: bool,
     /// There while [`Screen::Wardrobe`] is.
     pub wardrobe: Option<Box<wardrobe::Wardrobe>>,
     /// Smoothed frames per second, measured by the window loop.
@@ -513,6 +518,8 @@ impl GameSession {
             guide: Guide::default(),
             overview_return: OverviewOrigin::Places,
             race: race::RaceDay::default(),
+            finishes: finishes::FinishTracker::default(),
+            finish_chime: false,
             stats: RunStats::default(),
             wardrobe: None,
             fps: 0.0,
@@ -631,6 +638,10 @@ impl GameSession {
 
     pub fn drain_ui_sounds(&mut self) -> Vec<UiSound> {
         std::mem::take(&mut self.ui_sounds)
+    }
+
+    pub fn take_finish_chime(&mut self) -> bool {
+        std::mem::take(&mut self.finish_chime)
     }
 
     pub fn take_camera_cut(&mut self) -> bool {

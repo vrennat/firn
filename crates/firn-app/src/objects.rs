@@ -94,6 +94,7 @@ pub struct Objects {
     pub(crate) route: (Vec<[DVec3; 2]>, usize),
     pub rails: crate::rails::Rails,
     pub gates: crate::gates::Gates,
+    pub finishes: crate::finishes::Finishes,
     pub scenery: crate::scenery::Scenery,
     trees: BindGroup,
     brush_buf: Buffer,
@@ -289,6 +290,7 @@ impl Objects {
             route: Default::default(),
             rails: Default::default(),
             gates: Default::default(),
+            finishes: Default::default(),
             scenery: crate::scenery::Scenery::new(d, scene, light),
             trees,
             brush_buf,
@@ -345,6 +347,7 @@ impl Objects {
         let planes = planes(vp);
         self.rails.update(&g.queue, eye, &planes);
         self.gates.update(&g.queue, eye);
+        self.finishes.update(g, eye, &planes);
         self.batches_scratch.iter_mut().for_each(Copies::clear);
         let batches = &mut self.batches_scratch;
         let mut add = |o: &firn_sim::terrain::Obstacle, seen: f32| {
@@ -501,6 +504,7 @@ impl Objects {
         }
         self.rails.draw(p);
         self.gates.draw(p);
+        self.finishes.draw(p);
         self.scenery.draw(p, stage, map);
         if stage == 2 {
             p.set_pipeline(&self.once);
