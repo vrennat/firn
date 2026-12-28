@@ -10,6 +10,7 @@ struct Limb {
     width: f32,
     lift: f32,
     loaded: bool,
+    shoot: bool,
 }
 
 impl Limb {
@@ -38,8 +39,8 @@ impl Limb {
                 dir,
                 side,
                 1.09 * r,
-                1.44 * w,
-                0.52 * r,
+                1.54 * w,
+                0.63 * r,
                 roll,
                 PINE,
                 1.,
@@ -90,20 +91,25 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
     // Sample the whole tree before emitting any geometry. Detail levels
     // may spend different numbers of random draws on needles and snow.
     let phase = k.range(0., std::f32::consts::TAU);
-    let limbs: [_; 36] = std::array::from_fn(|i| {
-        let fraction = i as f32 / 36.;
+    const LIMBS: usize = 48;
+    let limbs: [_; LIMBS] = std::array::from_fn(|i| {
+        let fraction = i as f32 / LIMBS as f32;
         let y = 0.238 + fraction * 0.715 + k.range(-0.009, 0.009);
         let pair = spine.windows(2).find(|p| p[1].0.y >= y).unwrap();
         let (a, b) = (pair[0].0, pair[1].0);
         let root = a.lerp(b, (y - a.y) / (b.y - a.y));
         let direction = level(phase + i as f32 * 2.4 + k.range(-0.26, 0.26));
-        let reach = (0.264 - 0.218 * fraction.powf(1.36)) * k.range(0.74, 1.13);
+        let reach = (0.264 - 0.19 * fraction.powf(1.69)) * k.range(0.72, 1.13);
+        // Shorter shoots hang between the mature branches. The top
+        // carries them almost to the leader, above the last broad whorl.
+        let shoot = i % 3 == 1;
         Limb {
             root,
             direction,
-            reach,
-            width: reach * k.range(0.19, 0.29),
-            lift: k.range(0.01, 0.35) + fraction * 0.41,
+            shoot,
+            reach: reach * if shoot { 0.74 } else { 1. },
+            width: reach * k.range(0.26, 0.37),
+            lift: k.range(-0.06, 0.31) + fraction * 0.34 - if shoot { 0.29 } else { 0. },
             loaded: k.range(0., 1.) > 0.18,
         }
     });
@@ -124,7 +130,9 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
         );
     }
     for limb in &limbs {
-        limb.draw(k, lod);
+        // Keep fine wood on the large forks. A small shoot needs just
+        // one rounded cap and two sprays, even in the nearest model.
+        limb.draw(k, if limb.shoot { lod.max(1) } else { lod });
     }
     for (i, limb) in limbs.iter().step_by(6).enumerate() {
         let start = k.mesh.vertices.len();
@@ -132,8 +140,8 @@ pub fn old_pine(k: &mut Kit, lod: usize) {
             &mut k.mesh,
             i as u64,
             [7, 6, 5, 4, 3][lod],
-            [0.42 * limb.reach, -0.045],
-            0.135,
+            [0.56 * limb.reach, -0.069],
+            0.106,
             PINE,
         );
         k.shift(start, limb.root);
