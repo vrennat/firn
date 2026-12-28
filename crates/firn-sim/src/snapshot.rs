@@ -174,6 +174,11 @@ pub enum SimEvent {
     BindingLatch {
         ski: usize,
     },
+    /// The loaded ski climbed out of an older groove. Strength is 0 to 1.
+    TrackCatch {
+        ski: usize,
+        strength: f64,
+    },
 }
 
 /// State at the end of a tick.

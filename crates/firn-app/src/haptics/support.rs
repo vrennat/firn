@@ -77,9 +77,12 @@ impl Support {
                 && hard >= c.scrape_hardness - 0.04 * stop as f32
                 && slip > c.scrape[stop];
             for event in &snap.events {
-                if matches!(*event, SimEvent::CrustBreak { ski } if ski == i) {
-                    self.knock = 0.78;
-                }
+                let kick = match *event {
+                    SimEvent::CrustBreak { ski } if ski == i => 0.78,
+                    SimEvent::TrackCatch { ski, strength } if ski == i => 0.62 * unit(strength),
+                    _ => continue,
+                };
+                self.knock = self.knock.max(kick);
             }
             (top, bottom.max(top + 0.07))
         };

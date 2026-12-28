@@ -1,6 +1,7 @@
 //! The whole simulation behind one small interface: input in, snapshot out.
 
 mod contact;
+mod crossing;
 
 use alloc::vec::Vec;
 
@@ -253,6 +254,7 @@ pub struct Sim {
     turning_right: Option<bool>,
     /// Time left before another fracture starts a new crack on each ski.
     cracking: [f64; 2],
+    crossing: crossing::Crossing,
     /// Cooldown between contact sounds and haptic pulses, s.
     contact_cd: f64,
     trail: [MarkState; 2],
@@ -297,6 +299,7 @@ impl Sim {
             last_buttons: Buttons::default(),
             turning_right: None,
             cracking: [0.0; 2],
+            crossing: crossing::Crossing::default(),
             contact_cd: 0.0,
             trail: [MarkState::default(); 2],
         };
@@ -456,6 +459,7 @@ impl Sim {
     /// Fresh snow everywhere.
     pub fn clear_tracks(&mut self) {
         self.tiles.clear();
+        self.crossing.reset();
         self.spray = Spray::default();
         self.marks = Marks::default();
         for ski in &mut self.skier.skis {
@@ -483,6 +487,7 @@ impl Sim {
         self.push_again = false;
         self.turning_right = None;
         self.cracking = [0.0; 2];
+        self.crossing.reset();
         self.contact_cd = 0.0;
         self.trail = [MarkState::default(); 2];
     }
@@ -687,6 +692,9 @@ impl Sim {
     }
 
     fn ski(&mut self, terrain: &dyn Terrain, input: &InputFrame) {
+        let [l, r] = &self.skier.feet;
+        self.crossing
+            .advance((l.pose.p + r.pose.p) * 0.5, &self.tiles);
         let wind = self.wind(terrain);
         let mut scene = Scene {
             terrain,
@@ -749,10 +757,17 @@ impl Sim {
                 events.push(SimEvent::Takeoff);
             }
         }
+        let running = !s.grind.touching() && !s.ride.on() && s.velocity().length_squared() > 9.;
         // Each new strip under the shovel can break at 1 kHz. The contact
         // solver still marks every fracture. Sound, rumble and replay need
         // the onset of a crack, rearmed only after a quiet stretch.
         for (i, ski) in s.skis.iter().enumerate() {
+            if let Some(strength) =
+                self.crossing
+                    .step(i, s.feet[i].pose.p, ski.report.load, running)
+            {
+                events.push(SimEvent::TrackCatch { ski: i, strength });
+            }
             if ski.report.crust_broke {
                 if self.cracking[i] == 0.0 {
                     events.push(SimEvent::CrustBreak { ski: i });

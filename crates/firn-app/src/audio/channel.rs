@@ -256,6 +256,7 @@ fn pack_event(ev: SoundEvent) -> [u32; 4] {
             [7, speed.to_bits(), u32::from(rock), pan.to_bits()]
         }
         SoundEvent::CrustBreak { ski, load } => [8, u32::from(ski), load.to_bits(), 0],
+        SoundEvent::TrackCatch { ski, strength } => [14, u32::from(ski), strength.to_bits(), 0],
         SoundEvent::BodyImpact {
             speed,
             softness,
@@ -313,6 +314,10 @@ fn unpack_event(w: [u32; 4]) -> Option<SoundEvent> {
         }),
         13 => Some(SoundEvent::BindingLatch {
             ski: w[1].min(1) as u8,
+        }),
+        14 => Some(SoundEvent::TrackCatch {
+            ski: w[1].min(1) as u8,
+            strength: f32::from_bits(w[2]),
         }),
         _ => None,
     }

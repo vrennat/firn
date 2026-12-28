@@ -265,6 +265,46 @@ fn random_parameters_no_nan_denormal_or_clip() {
 }
 
 #[test]
+fn a_groove_sounds_on_the_side_of_the_ski_even_when_riding_switch() {
+    use firn_sim::snapshot::{SimEvent, Snapshot};
+    let ring = EventRing::new();
+    for ski in 0..2 {
+        for switch in [false, true] {
+            let mut synth = Synth::new(SR, AudioConfig::default());
+            let mut state = SoundState::default();
+            state.volumes.wind = 0.;
+            state.volumes.ambience = 0.;
+            let right = (ski == 1) ^ switch;
+            state.skis[ski].pan = if right { 0.52 } else { -0.52 };
+            synth.set_state(state);
+            let mut data = vec![0.; 14400];
+            synth.render(&mut data);
+            let hit = SimEvent::TrackCatch { ski, strength: 0.9 };
+            let event = SoundEvent::from_sim_event(&hit, &Snapshot::default(), 0.).unwrap();
+            assert!(ring.push(event));
+            assert_eq!(
+                ring.pop(),
+                Some(SoundEvent::TrackCatch {
+                    ski: ski as u8,
+                    strength: 0.9
+                })
+            );
+            assert!(synth.push_event(event));
+            synth.render(&mut data);
+            let power = |i| {
+                data.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|v| v[i] * v[i])
+                    .sum::<f32>()
+            };
+            assert!(power(usize::from(right)) > 1.5 * power(usize::from(!right)));
+            assert!(rms_range(&data, 0, 960) > 0.001);
+        }
+    }
+}
+
+#[test]
 fn each_heel_clicks_on_its_own_side() {
     use firn_sim::snapshot::{SimEvent, Snapshot};
 

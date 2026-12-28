@@ -413,6 +413,10 @@ pub enum SoundEvent {
         ski: u8,
         load: f32,
     },
+    TrackCatch {
+        ski: u8,
+        strength: f32,
+    },
     BodyImpact {
         speed: f32,
         softness: f32,
@@ -497,6 +501,10 @@ impl SoundEvent {
                     pan,
                 })
             }
+            SimEvent::TrackCatch { ski, strength } => Some(Self::TrackCatch {
+                ski: ski.min(1) as u8,
+                strength: clamp_finite(strength as f32, 0., 1.),
+            }),
             SimEvent::CrustBreak { ski } => {
                 let idx = ski.min(1);
                 let load = clamp_finite(snap.skis[idx].load as f32, 0.0, 4000.0);

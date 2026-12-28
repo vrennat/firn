@@ -14,6 +14,75 @@ fn hill() -> Plane {
     Plane::preset(12.0, SnowPreset::FirmGroomed)
 }
 
+#[test]
+fn crossing_an_older_pair_of_ski_tracks_reloads_opposite_boot_first_on_the_return() {
+    let hill = Plane::new(
+        18.,
+        &SnowPreset::ColdPowder.over_base(0.4, SnowPreset::FirmGroomed),
+        &Default::default(),
+    );
+    let mut first = Sim::new(
+        &hill,
+        Spawn {
+            z: -6.,
+            speed: 16.,
+            ..start()
+        },
+        Setup::default(),
+    );
+    let straight = InputFrame::default();
+    for _ in 0..2200 {
+        first.step(&hill, &straight);
+        assert!(
+            !first
+                .snapshot()
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::TrackCatch { .. }))
+        );
+    }
+    for side in [-1., 1.] {
+        let mut spawn = Spawn {
+            x: 0.,
+            z: 0.,
+            speed: 14.,
+            heading: DVec3::new(0.5 * side, 0., 0.75_f64.sqrt()),
+        };
+        // Aim both boots across the line at 0.7 s.
+        let mut aim = Sim::new(&hill, spawn, Setup::default());
+        for _ in 0..700 {
+            aim.step(&hill, &straight);
+        }
+        let [l, r] = &aim.snapshot().skis;
+        spawn.x -= (l.pose.p.x + r.pose.p.x) * 0.5;
+        for clear in [false, true] {
+            let mut sim = Sim::new(&hill, spawn, Setup::default());
+            sim.tiles = first.tiles.clone();
+            let mut order = Vec::new();
+            for tick in 1..=1200 {
+                if clear && tick == 600 {
+                    sim.clear_tracks();
+                }
+                sim.step(&hill, &straight);
+                for &e in &sim.snapshot().events {
+                    if let SimEvent::TrackCatch { ski, strength } = e {
+                        assert!((620..850).contains(&tick));
+                        assert!((0.2..=1.).contains(&strength));
+                        assert!(sim.snapshot().skis[ski].load >= 65.);
+                        order.push(ski);
+                    }
+                }
+            }
+            if clear {
+                assert!(order.is_empty());
+            } else {
+                let leading = usize::from(side < 0.);
+                assert_eq!(order, [leading, 1 - leading]);
+            }
+        }
+    }
+}
+
 fn start() -> Spawn {
     Spawn {
         x: 0.0,

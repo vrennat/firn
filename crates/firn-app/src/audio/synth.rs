@@ -144,6 +144,14 @@ impl Synth {
             match ev {
                 SoundEvent::Ui(ui) => self.ui.menu(ui, &self.config.ui),
                 _ if self.state.volumes.paused => continue,
+                SoundEvent::TrackCatch { ski, strength } => {
+                    let i = usize::from(ski.min(1));
+                    let gain = self.config.tail_echo.rut_gain * 1.65 * strength.clamp(0., 1.);
+                    // The lip has reached the boot. Leave one darker
+                    // response at the tail and suppress a second load hit.
+                    self.contact(i, Kind::Rut, gain);
+                    self.last_bump_dist_m[i] = self.ski_dist_m[i];
+                }
                 SoundEvent::CrustBreak { ski, load } => {
                     let c = &self.config.impacts;
                     self.contact(

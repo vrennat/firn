@@ -39,6 +39,44 @@ fn snap_with_skis(left: SkiSnap, right: SkiSnap, speed: f64) -> Snapshot {
 }
 
 #[test]
+fn a_rut_pulls_only_the_loaded_finger_then_lets_go() {
+    let cfg = HapticsConfig::default();
+    let snow = base_ski(SurfaceKind::Powder, 0.2);
+    let mut snap = snap_with_skis(snow, snow, 16.);
+    for hz in [30, 60, 120] {
+        for ski in 0..2 {
+            let mut mix = HapticMix::new();
+            mix.set_triggers(true, 1.);
+            let mut sample = |s: &Snapshot| mix.step(s, 1. / hz as f32, &cfg, Some(1.));
+            for _ in 0..hz {
+                sample(&snap);
+            }
+            let before = sample(&snap);
+            snap.events.push(SimEvent::TrackCatch {
+                ski,
+                strength: 0.85,
+            });
+            let hit = sample(&snap);
+            let low = [hit.left.low, hit.right.low];
+            assert!(low[ski] > low[1 - ski] + 0.18);
+            assert_eq!(hit.triggers[1 - ski], before.triggers[1 - ski]);
+            let [a, b] = hit.triggers.map(|x| match x {
+                TriggerFeel::Firm(p) => p[1],
+                _ => panic!("missing contact"),
+            });
+            assert!([a, b][ski] > [a, b][1 - ski] + 0.16);
+            snap.events.clear();
+            for _ in 0..hz / 8 {
+                sample(&snap);
+            }
+            let after = sample(&snap);
+            assert_eq!(after.triggers, before.triggers);
+            assert!((after.left.low - after.right.low).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
 fn each_trigger_reports_support_bite_washout_and_release() {
     use TriggerFeel::*;
     let cfg = HapticsConfig::default();

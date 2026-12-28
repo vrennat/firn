@@ -348,7 +348,10 @@ impl Bank {
                 );
                 return;
             }
-            SoundEvent::CrustBreak { .. } | SoundEvent::Rail { .. } | SoundEvent::Ui(_) => return,
+            SoundEvent::CrustBreak { .. }
+            | SoundEvent::TrackCatch { .. }
+            | SoundEvent::Rail { .. }
+            | SoundEvent::Ui(_) => return,
         };
         self.play(kind, level, pan, None);
     }

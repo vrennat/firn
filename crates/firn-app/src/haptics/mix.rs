@@ -227,6 +227,12 @@ impl HapticMix {
                 SimEvent::Restart => {
                     self.reset();
                 }
+                SimEvent::TrackCatch { ski, strength } => {
+                    // A short low kick through the boot. Leave the sharp
+                    // high-frequency snap to crust and hard-edge chatter.
+                    let hit = clamp01(strength as f32);
+                    self.snow_pulses[ski.min(1)].trigger(0.57 * hit, 0.17 * hit, 58.);
+                }
                 SimEvent::CrustBreak { ski } => {
                     let idx = ski.min(1);
                     self.snow_pulses[idx].trigger(
