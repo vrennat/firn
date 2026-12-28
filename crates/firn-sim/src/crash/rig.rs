@@ -262,16 +262,86 @@ fn match_momentum(bodies: &mut [Body], input: &[Body]) {
         inertia += DMat3::IDENTITY * (b.inertia.x + b.mass * r.length_squared())
             - DMat3::from_cols(r * r.x, r * r.y, r * r.z) * b.mass;
     }
-    let w = inertia.inverse() * (l - totals(bodies).3);
+    let inverse = inertia.inverse();
+    let w = inverse * (l - totals(bodies).3);
     for b in &mut bodies[..SKI] {
         b.velocity += w.cross(b.pose.p - body_centre);
         b.spin += w;
+    }
+    let kinetic = |parts: &[Body]| parts.iter().map(Body::kinetic).sum::<f64>();
+    let excess = kinetic(bodies) - kinetic(input);
+    if excess > 1e-8 {
+        trim_motion(&mut bodies[..SKI], body_centre, inverse, excess);
+    }
+}
+
+/// Redistributing the mass carried at the boots can reduce the inertia
+/// about the hips. Keep the least energy motion for the required momenta
+/// and spend only the remainder on motion relative to that rigid turn.
+/// These relative velocities sum to zero linear and angular momentum.
+fn trim_motion(parts: &mut [Body], centre: DVec3, inverse: DMat3, excess: f64) {
+    let (mass, _, p, _) = totals(parts);
+    let velocity = p / mass;
+    let mut turning = DVec3::ZERO;
+    for b in parts.iter() {
+        let r = b.com() - centre;
+        turning += r.cross((b.velocity - velocity) * b.mass) + b.spin * b.inertia.x;
+    }
+    let spin = inverse * turning;
+    let rigid = |b: &Body| velocity + spin.cross(b.com() - centre);
+    let mut relative = 0.;
+    for b in parts.iter() {
+        relative += b.mass * b.velocity.distance_squared(rigid(b))
+            + b.inertia.x * b.spin.distance_squared(spin);
+    }
+    let keep = crate::math::sqrt((1. - 2. * excess / relative.max(1e-12)).max(0.));
+    for b in parts {
+        b.velocity = rigid(b).lerp(b.velocity, keep);
+        b.spin = spin.lerp(b.spin, keep);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caught_ski_does_not_buy_extra_limb_motion() {
+        let mut checked = 0;
+        for case in trial::cases() {
+            let s = case.start;
+            let input = [s.upper, s.pelvis, s.feet[0], s.feet[1]];
+            let rag = Ragdoll::from_skier(&s);
+            let energy = |parts: &[Body]| parts.iter().map(Body::kinetic).sum::<f64>();
+            let b = rag.bodies();
+            let (_, com, p, l) = totals(&input);
+            let (_, centre, linear, angular) = totals(b);
+            assert!(com.distance(centre) < 1e-9 && p.distance(linear) < 1e-8);
+            assert!(l.distance(angular) < 1e-8);
+            for (i, foot) in s.feet.iter().enumerate() {
+                let sole = foot.pose.p;
+                assert_eq!(b[SKI + i].spin, foot.spin);
+                assert!(
+                    b[SKI + i]
+                        .velocity_at(sole)
+                        .distance(foot.velocity_at(sole))
+                        < 1e-8
+                );
+            }
+            if energy(b) <= energy(&input) + 1e-7 {
+                continue;
+            }
+            // The more compact rig would need too much kinetic energy
+            // even as one rigid body. Dropping a tip or a somersault to
+            // pay for that is worse. Require the minimum in that case.
+            for part in &b[1..SKI] {
+                assert!(part.spin.distance(b[0].spin) < 1e-7, "{}", case.name);
+                assert!(part.velocity.distance(b[0].velocity_at(part.com())) < 1e-7);
+            }
+            checked += 1;
+        }
+        assert!(checked > 0);
+    }
 
     #[test]
     fn binding_recoil_keeps_both_momenta_and_spends_only_the_spring() {
