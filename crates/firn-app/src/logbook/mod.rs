@@ -273,6 +273,8 @@ impl Logbook {
             invert_x = s.invert_look_x,
             invert_y = s.invert_look_y,
             stick_deadzone = s.stick_deadzone,
+            ski_controls = s.ski_controls,
+            adaptive_triggers = s.adaptive_triggers,
             ski = s.ski,
             sun = s.time_of_day,
             weather = s.weather_index,

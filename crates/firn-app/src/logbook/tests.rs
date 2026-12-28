@@ -278,11 +278,14 @@ fn privacy() {
     book.begin_note(&mut game, [1280, 720]);
     assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
     assert_eq!(game.controller_name(), Some("Controller"));
+    game.settings.ski_controls = crate::settings::SkiControls::TriggerTurns;
     book.watch(&game, true);
     book.shutdown();
     let mut sessions = fs::read_dir(root.join("sessions")).unwrap();
     let file = sessions.next().unwrap().unwrap();
     let text = fs::read_to_string(file.path()).unwrap();
+    assert!(text.contains("key=ski_controls value=Classic"));
+    assert!(text.contains("key=ski_controls value=TriggerTurns prev=Classic"));
     assert!(text.contains("key=controller value=true") && !text.contains("Alice"));
     assert_eq!(
         format::private_text(
