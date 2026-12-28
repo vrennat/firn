@@ -228,7 +228,11 @@ fn preview_actions(
     ] {
         let cell = Rect::from_center_size(at + vec2(width * 0.5, 0.) * s, vec2(width, 34.) * s);
         let hit = ui
-            .interact(cell, ui.scope_id().with(("preview", key)), egui::Sense::click())
+            .interact(
+                cell,
+                ui.scope_id().with(("preview", key)),
+                egui::Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let p = ui.painter();
         p.rect_filled(
