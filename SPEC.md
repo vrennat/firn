@@ -1,6 +1,8 @@
 # Firn: spec draft 2 (2026-12-23)
 
-"Firn" (old, dense snow) is a working name.
+This is the original design brief with subsequent design notes. The
+[README](README.md) describes the current game. The build protocol and
+permissions below refer to the original development session.
 
 A freeride skiing game in Rust, built around snow and ski physics. It has an
 early-2000s console look, produced by a modern renderer. It is a personal tech

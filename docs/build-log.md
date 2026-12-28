@@ -1,15 +1,9 @@
 # Build log
 
-Next action: the Stage 5 powder tests.
-
-`main` holds everything finished. Work happens in worktrees under
-a separate checkout and is merged into `main`.
-
-| In progress | Branch | Who |
-| --- | --- | --- |
-| Marks of a fallen body, combed edges of powder turns | `work/powder-look` | Agent |
-| The hip that sinks after a hard stop | `work/ski-feel` | Agent |
-| Multiplayer, stage 1 of [multiplayer.md](multiplayer.md): two games on one network see each other and feel each other's tracks | `work/multiplayer-tracks` | Agent |
+This log records early milestones, measurements and open questions from
+development. For current controls, build instructions and supported modes,
+see the [README](../README.md). See [Alderhorn and the legacy archive](places.md)
+for the layout of the mountain.
 
 ## Status (SPEC section 16)
 

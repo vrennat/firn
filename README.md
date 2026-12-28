@@ -1,9 +1,14 @@
 # Firn
 
-Firn is a freeride skiing game in Rust built around a 1,000 Hz snow and flexing-ski
-simulation, with a WebGPU renderer (Metal on macOS, Vulkan on Windows and Linux, WebGPU in browsers), an
-IK-driven character with a crash ragdoll that braces, tucks and gets up again, weather-built layered snowpacks,
-and a mix of CC0 field recordings and original ski sound effects.
+Ski from the summit to the village, catch the gondola and follow your tracks
+back down. Firn is a freeride skiing game in Rust with 13 connected runs on
+Alderhorn, offline skiers, LAN play and an archive of earlier mountains and parks.
+
+![A skier linking turns in powder above a mountain valley](docs/skiing.png)
+
+The simulation updates at 1,000 Hz. Each ski flexes and cuts into a layered
+snowpack shaped by the weather and previous runs. The renderer uses wgpu
+with Metal on macOS, Vulkan on Windows and Linux, and WebGPU in browsers.
 
 **Drop in** starts on Bell Run at Alderhorn's mid-mountain lodge the first time
 you play. **Choose a run** previews all 13 starts. Try **Top to Town** for a
