@@ -50,6 +50,8 @@ The table shows Classic controls with Xbox names. Under **Settings → Controls*
 
 In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and Right change only that row. Clicking a tile selects it and focuses its row. Enter or the bottom face button starts the run.
 
+On **Pause**, **Restart from pin** takes you back to this run's pin. To remove it without restarting, click **Remove restart pin** or press P, Y or Triangle. Use the same shortcut again before leaving the pause menu to undo. Other runs keep their pins.
+
 In **Skier**, start with a complete look. Q / E or the bumpers switch between Looks, Body, Clothing and Gear. On the top row, Left and Right choose a piece and Down starts editing it. Select a colour row to open its palette. Back returns to that row. **Share outfit** under Looks opens the code for copying or pasting.
 
 On the **Mountain map**, Up and Down preview a run. The same number highlights its trail and marks the row above its profile. Use Y or the top face button beside the track key to cycle overlays. When a lift is in reach, **Board lift** shows where it goes. A change at Bell House takes a second press. Your chosen run stays highlighted on both rides. Hiding button hints removes the boarding prompt on snow and keeps the map controls available.

@@ -2076,6 +2076,26 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
+    // The pin shortcut must leave the skier, the menu and the focus in place.
+    let pin = session.ride.pin().expect("the restart pin is still set");
+    let tick = session.ride.snapshot().tick;
+    let banner = session.status_banner.take();
+    for (name, device, expected) in [
+        ("12c-pin-removed", InputDevice::Gamepad, None),
+        ("12d-pin-restored", InputDevice::KeyboardMouse, Some(pin)),
+    ] {
+        let actions = MenuActions {
+            action_y: true,
+            ..Default::default()
+        };
+        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, actions);
+        assert_eq!((session.screen, session.pause_focus), (Screen::Pause, 0));
+        assert_eq!(session.ride.snapshot().tick, tick);
+        assert_eq!(session.ride.pin(), expected);
+        capture(name, &mut session, &mut renderer, &mut ui, device)?;
+    }
+    session.status_banner = banner;
+
     session.apply_command(UiCommand::OpenSettings);
     session.transition_t = 1.0;
     for tab in crate::options::OptionsTab::ALL {

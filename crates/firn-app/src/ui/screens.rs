@@ -301,19 +301,6 @@ fn menu_list(
     row_h: f32,
     scale: f32,
 ) -> UiCommand {
-    menu_list_with_side(ui, theme, items, focus, size, row_h, None, scale)
-}
-
-fn menu_list_with_side(
-    ui: &mut Ui,
-    theme: &UiTheme,
-    items: &[MenuItem],
-    focus: &mut usize,
-    size: egui::Vec2,
-    row_h: f32,
-    side: Option<(UiCommand, &'static str, UiCommand)>,
-    scale: f32,
-) -> UiCommand {
     let mut cmd = UiCommand::None;
     let gap = (row_h * 0.07).round_ui();
     let divider = items.iter().any(|i| i.command == UiCommand::OpenWardrobe);
@@ -333,37 +320,6 @@ fn menu_list_with_side(
             Tone::Danger => theme.accent_alert(),
         };
         let sub = (!item.detail.is_empty()).then_some(item.detail.as_str());
-        if let Some((ref target, side_label, ref side_cmd)) = side
-            && item.command == *target
-        {
-            let side_w = 108.0 * scale;
-            let main_w = (size.x - side_w - 6.0 * scale).max(120.0 * scale);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = (6.0 * scale).round_ui();
-                let resp = menu_button(
-                    ui,
-                    theme,
-                    vec2(main_w, row_h),
-                    item.label,
-                    sub,
-                    *focus == i,
-                    accent,
-                    scale,
-                );
-                if moved && resp.hovered() {
-                    *focus = i;
-                }
-                if resp.clicked() {
-                    *focus = i;
-                    cmd = item.command.clone();
-                }
-                if action_button(ui, theme, vec2(side_w, row_h), side_label, false, scale).clicked()
-                {
-                    cmd = side_cmd.clone();
-                }
-            });
-            continue;
-        }
         let resp = menu_button(
             ui,
             theme,
@@ -644,10 +600,9 @@ fn draw_pause(
     );
 
     let items = session.pause_items();
-    let pinned = session.ride.pin().is_some() && session.expedition.is_none();
     let mut focus = session.pause_focus;
     let menu_top = top_y + 74.0 * scale;
-    let room = screen.bottom() - 60.0 * scale - menu_top;
+    let room = screen.bottom() - 66.0 * scale - menu_top;
     egui::Area::new(egui::Id::unique("pause_menu"))
         .fade_in(false)
         .fixed_pos(pos2(left_x, menu_top))
@@ -655,16 +610,13 @@ fn draw_pause(
             if session.confirm.is_some() {
                 ui.disable();
             }
-            let size = vec2(card_w, room);
-            let side = pinned.then_some((UiCommand::RestartRun, "Clear pin", UiCommand::ClearPin));
-            cmd = menu_list_with_side(
+            cmd = menu_list(
                 ui,
                 theme,
                 &items,
                 &mut focus,
-                size,
+                vec2(card_w, room),
                 48.0 * scale,
-                side,
                 scale,
             );
         });
@@ -674,20 +626,32 @@ fn draw_pause(
 
     paint_run_card(&bg, theme, session, screen, scale);
 
+    if session.confirm.is_some() {
+        return cmd;
+    }
     let mut prompts = vec![
-        (PromptGlyph::Navigate, "Choose"),
-        (PromptGlyph::Confirm, "Select"),
+        (PromptGlyph::Navigate, "Choose", UiCommand::None),
+        (PromptGlyph::Confirm, "Select", UiCommand::None),
     ];
-    if pinned {
-        prompts.push((PromptGlyph::ActionY, "Clear pin"));
+    if let Some((label, command)) = session.pause_pin_action() {
+        prompts.push((PromptGlyph::SetPin, label, command));
     }
     #[cfg(not(target_arch = "wasm32"))]
-    prompts.push((PromptGlyph::Feedback, "Feedback"));
-    prompts.push((PromptGlyph::Back, "Resume"));
-    if session.confirm.is_none() {
-        paint_prompt_bar(ctx, theme, device, session.pad_style(), &prompts, scale);
+    prompts.push((PromptGlyph::Feedback, "Feedback", UiCommand::None));
+    prompts.push((PromptGlyph::Back, "Resume", UiCommand::Resume));
+    let shortcut = action_bar(
+        ctx,
+        theme,
+        device,
+        session.pad_style(),
+        &prompts,
+        scale * 0.875,
+    );
+    if shortcut != UiCommand::None {
+        shortcut
+    } else {
+        cmd
     }
-    cmd
 }
 
 /// Where you are and how the run is going, at the bottom right of the pause menu.
@@ -702,7 +666,7 @@ fn paint_run_card(
     let card = Rect::from_min_size(
         pos2(
             screen.right() - size.x - 28.0 * scale,
-            screen.bottom() - size.y - 56.0 * scale,
+            screen.bottom() - size.y - 66.0 * scale,
         ),
         size,
     );

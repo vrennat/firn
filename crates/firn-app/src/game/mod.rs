@@ -306,6 +306,7 @@ pub enum UiCommand {
     EnterReplay,
     ClearTracks,
     ClearPin,
+    UndoClearPin,
     CycleOverlay,
     ReplayTogglePause,
     ReplayToggleSlowMo,
@@ -380,6 +381,8 @@ pub struct GameSession {
     /// Set when keys or the pad move the focus, so the list scrolls to it.
     pub(crate) scroll_to_focus: bool,
     pub pause_focus: usize,
+    /// An accidental removal can be undone until this pause menu closes.
+    removed_pin: Option<firn_sim::sim::Spawn>,
     pub options_tab: OptionsTab,
     pub options_focus: usize,
     /// Only the active setting over the scene. A paused run stays frozen.
@@ -504,6 +507,7 @@ impl GameSession {
             overview_tab: OverviewTab::DropPoint,
             gear_row: GearRow::Skis,
             pause_focus: 0,
+            removed_pin: None,
             options_tab: OptionsTab::default(),
             options_focus: 0,
             settings_preview: false,
@@ -787,6 +791,9 @@ impl GameSession {
 
     fn set_screen(&mut self, next: Screen) {
         if self.screen != next {
+            if self.screen == Screen::Pause {
+                self.removed_pin = None;
+            }
             if self.screen == Screen::Replay {
                 self.replay_player = None;
                 self.playback = Default::default();

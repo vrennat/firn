@@ -989,6 +989,54 @@ mod tests {
     }
 
     #[test]
+    fn pause_pin_shortcut_only_fires_on_a_fresh_press_even_across_resume() {
+        use crate::game::{GameSession, Screen, UiCommand};
+        for key in [Some(KeyP), Some(KeyY), None] {
+            let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+            game.apply_command(UiCommand::DropTestHill);
+            let mut controls = test_controls(HashSet::new());
+            let mut step = |game: &mut GameSession, held: bool| {
+                let mut pad = PadSnapshot::default();
+                if let Some(key) = key {
+                    controls.key_event(key, held);
+                } else {
+                    pad.north = held;
+                }
+                let dt = 1. / 60.;
+                let pad = controls.select_pad(&[(1, pad)]);
+                let (input, look, actions) =
+                    controls.frame_with_pad(pad, dt, InputOptions::default());
+                game.step_frame(dt, input, look, actions);
+                assert_eq!(
+                    controls.last_device() == InputDevice::KeyboardMouse,
+                    key.is_some()
+                );
+            };
+            step(&mut game, true);
+            let pin = game.ride.pin().unwrap();
+            game.apply_command(UiCommand::Pause);
+            step(&mut game, true);
+            assert_eq!(game.ride.pin(), Some(pin));
+            step(&mut game, false);
+            step(&mut game, true);
+            step(&mut game, true);
+            assert_eq!(game.ride.pin(), None);
+            assert_eq!((game.screen, game.pause_focus), (Screen::Pause, 0));
+            step(&mut game, false);
+            step(&mut game, true);
+            assert_eq!(game.ride.pin(), Some(pin));
+            step(&mut game, false);
+            step(&mut game, true);
+            game.apply_command(UiCommand::Resume);
+            step(&mut game, true);
+            assert_eq!(game.ride.pin(), None);
+            step(&mut game, false);
+            step(&mut game, true);
+            assert!(game.ride.pin().is_some());
+        }
+    }
+
+    #[test]
     fn keyboard_and_gamepad_choose_a_run_without_a_held_press_dropping_in() {
         exercise_picker(crate::settings::TEST_HILL);
     }
