@@ -798,7 +798,14 @@ impl Renderer {
         if self.model.is_none() || self.pose.bones.is_empty() {
             self.animate(s, &*ride.hill);
         }
-        let (mut dragged, sprayed) = self.poles.follow(self.pole_tips(), s.time, &*ride.hill);
+        let (mut dragged, sprayed) = if self.animator.has_poles() {
+            self.poles.follow(self.pole_tips(), s.time, &*ride.hill)
+        } else {
+            // No punctures or spray. On putting them back, do not join
+            // the first touch to a tip from the previous outfit.
+            self.poles = Default::default();
+            (Vec::new(), Vec::new())
+        };
         if live {
             if let Some(sim) = ride.sim() {
                 for m in &mut dragged {

@@ -4,7 +4,7 @@ use super::body::Form;
 use super::hands::{Cut, Hands};
 use super::material::{Material, Slot, Weave};
 use super::sew::Piece;
-use super::{Kind, Style, Wearer, coat};
+use super::{Kind, Style, Wearer};
 use crate::character::look::{Look, Part};
 
 const GAUNTLET: u8 = 0;
@@ -26,7 +26,8 @@ pub const KIND: Kind = Kind {
             like: MITTEN,
         },
     ],
-    pieces: &[(coat::NEEDS, make)],
+    // Sleeves shape the cuffs. Without a pole the fingers uncurl.
+    pieces: &[(&[Part::Jacket, Part::Pack, Part::Gloves, Part::Poles], make)],
     paint,
 };
 
@@ -80,5 +81,9 @@ fn make(w: &Wearer) -> Piece {
     let (form, coat) = (w.form, w.coat());
     // The hands grow less than the arms with the height of a skier.
     let sleeve = |up: f32| coat.wrist(up * form.small / form.scale) * form.scale;
-    Hands::of(w).gloves(&cut(w.style(Part::Gloves)), sleeve)
+    Hands::of(w).gloves(
+        &cut(w.style(Part::Gloves)),
+        sleeve,
+        w.style(Part::Poles) == super::NO_POLES,
+    )
 }

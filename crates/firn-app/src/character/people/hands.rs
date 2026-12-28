@@ -57,6 +57,7 @@ impl Finger {
 }
 
 struct Shape {
+    gripping: bool,
     palm: Vec<Cone>,
     fingers: Vec<Finger>,
     thumb: Vec<(Vec3, f32)>,
@@ -185,9 +186,42 @@ impl Shape {
             3,
         );
         Self {
+            gripping: true,
             palm,
             fingers,
             thumb,
+        }
+    }
+
+    /// The palm fills back out where the handle used to be. The fingers
+    /// still curl slightly towards it, with the little finger curling most.
+    fn release(&mut self) {
+        self.gripping = false;
+        self.palm.push((
+            Vec3::new(0., -0.034, 0.013),
+            Vec3::new(0.013, -0.066, 0.013),
+            0.026,
+            0.020,
+        ));
+        for finger in &mut self.fingers {
+            let curl = step(0.05, -0.025, finger.z);
+            let span = (finger.line.len() - 1) as f32;
+            let mut last = finger.line[0].0;
+            let mut tip = last;
+            for (i, (at, _)) in finger.line.iter_mut().enumerate().skip(1) {
+                let segment = *at - last;
+                last = *at;
+                let t = i as f32 / span;
+                // Unfold at the knuckle first. Leave the base of the
+                // finger and the union with the palm intact.
+                let free = step(0.23, 0.53, t);
+                let bend = -0.14 - (0.82 + curl * 0.34) * step(0.40, 0.94, t);
+                let open = Vec2::new(bend.sin(), -bend.cos());
+                let axis = segment.normalize_or_zero().lerp(open, free);
+                let length = segment.length() * (1. - free * (0.15 + 0.11 * curl));
+                tip += length * axis.normalize_or(open);
+                *at = tip;
+            }
         }
     }
 
@@ -278,7 +312,9 @@ impl Shape {
         let free = |far: f32| {
             let q = p + n * far;
             let grip = (q.truncate() - SHAFT).length() - GRIP;
-            (self.at(q).min(grip) / far).clamp(0., 1.)
+            let hand = self.at(q);
+            let space = if self.gripping { hand.min(grip) } else { hand };
+            (space / far).clamp(0., 1.)
         };
         (0.18 + 0.36 * free(0.005) + 0.46 * free(0.018)).min(1.)
     }
@@ -556,11 +592,14 @@ impl<'a> Hands<'a> {
     }
 
     /// Both gloves. `sleeve` is the radius of the sleeve, m, at a distance up the arm.
-    pub fn gloves(&self, cut: &Cut, sleeve: impl Fn(f32) -> f32) -> Piece {
+    pub fn gloves(&self, cut: &Cut, sleeve: impl Fn(f32) -> f32, relaxed: bool) -> Piece {
         let mut piece = Piece::default();
         // From far off nobody can count the fingers.
         let mitten = cut.mitten || self.detail == Detail::Far;
-        let hand = Shape::new(mitten);
+        let mut hand = Shape::new(mitten);
+        if relaxed {
+            hand.release();
+        }
         // Fingers: cloth on the back, leather between them, inside and over the tips.
         let cols = self.n(12).next_multiple_of(4);
         // The last column of the cloth on each side of the middle.
@@ -598,7 +637,7 @@ impl<'a> Hands<'a> {
             );
             let inner = |r: usize, c: usize| {
                 let q = net.spots[r * net.cols + c].p.truncate() - SHAFT;
-                q.length() < GRIP + 0.0035
+                hand.gripping && q.length() < GRIP + 0.0035
             };
             self.add(&mut piece, &net, On::Hand, |r, c| {
                 // The grip hides what lies on it.
@@ -661,6 +700,24 @@ impl<'a> Hands<'a> {
                 }
                 s.hold = hold(p);
                 net.spots.push(s);
+            }
+        }
+        if relaxed {
+            // The grip used to cover the crease where the palm ends.
+            // Roll the exposed leather over the knuckles into the fingers.
+            let edge = net.spots.len() - net.cols;
+            let knuckle = Vec3::new(0.023, -0.071, 0.013);
+            for t in [0.38, 0.72, 1.] {
+                for i in edge..edge + net.cols {
+                    let mut s = net.spots[i];
+                    s.p = s.p.lerp(knuckle, t);
+                    s.p.y -= 0.009 * (t * PI).sin();
+                    s.n = s.n.lerp(Vec3::NEG_Y, t).normalize_or(Vec3::NEG_Y);
+                    s.open = hand.open(s.p, s.n);
+                    s.hidden = false;
+                    s.hold = hold(s.p);
+                    net.spots.push(s);
+                }
             }
         }
         self.add(&mut piece, &net, On::Hand, |_, c| {
@@ -881,7 +938,7 @@ mod tests {
                     mitten,
                     guard: true,
                 };
-                let piece = hands.gloves(&cut, |_| 0.05);
+                let piece = hands.gloves(&cut, |_| 0.05, false);
                 let back = |c: &Corner| (turn * (c.p - wrist), turn * c.n);
                 let points: Vec<_> = piece.corners.iter().map(back).collect();
                 let fist = points.iter().filter(|(p, _)| p.x > -0.07 && p.y < -0.04);

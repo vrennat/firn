@@ -146,7 +146,7 @@ pub(super) fn draw_wardrobe(
         (PromptGlyph::Tabs, "Section", UiCommand::None),
         (PromptGlyph::Navigate, "Choose", UiCommand::None),
     ];
-    let row = room.tab.rows()[room.row];
+    let row = room.tab.rows_for(&look)[room.row];
     let confirm = match (row, room.tab) {
         (Row::Dye(_), _) if room.in_palette => Some("Done"),
         (Row::Dye(_), _) => Some("Colours"),
@@ -332,7 +332,7 @@ fn paint(rgb: [u8; 3]) -> Color32 {
 
 impl Page<'_> {
     fn draw(&self, ui: &mut Ui) -> Option<Dress> {
-        let rows = self.room.tab.rows();
+        let rows = self.room.tab.rows_for(self.look);
         let mut picked = None;
         if matches!(self.room.tab, Tab::Looks | Tab::Share) {
             return self.presets(ui, &rows);

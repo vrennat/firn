@@ -43,6 +43,17 @@ pub const SKIS: Kind = Kind {
 const FREERIDE: u8 = 0;
 pub(crate) const RACE: u8 = 1;
 const TOURING: u8 = 2;
+const PARK: u8 = 3;
+pub(in crate::character) const NO_POLES: u8 = 4;
+
+/// From the middle of the grip to the spike, scaled for this skier.
+pub(in crate::character) fn pole_length(style: u8, standard: f64) -> f64 {
+    if style == PARK {
+        standard * 0.84
+    } else {
+        standard
+    }
+}
 
 /// Radius of the outer lip, shared by the drawn dish and the falling skier.
 pub(in crate::character) fn basket_radius(style: u8) -> f64 {
@@ -50,6 +61,7 @@ pub(in crate::character) fn basket_radius(style: u8) -> f64 {
         * match style {
             RACE => 0.44,
             TOURING => 1.32,
+            PARK => 0.62,
             _ => 1.,
         }
 }
@@ -70,6 +82,14 @@ pub const POLES: Kind = Kind {
         Style {
             name: "Touring",
             like: TOURING,
+        },
+        Style {
+            name: "Park",
+            like: PARK,
+        },
+        Style {
+            name: "None",
+            like: NO_POLES,
         },
     ],
     pieces: &[(&[Part::Poles], poles)],
@@ -285,6 +305,9 @@ fn poles(w: &Wearer) -> Piece {
     let mut out = Piece::default();
     let near = w.detail.small();
     let style = w.style(Part::Poles);
+    if style == NO_POLES {
+        return out;
+    }
     let cols = match w.detail {
         Detail::Close => 9,
         Detail::Near => 7,
@@ -293,7 +316,7 @@ fn poles(w: &Wearer) -> Piece {
     for side in 0..2 {
         let bone = [Bone::PoleL, Bone::PoleR][side];
         let at = skeleton.bind[bone.idx()].p.as_vec3();
-        let length = skeleton.pole_len as f32;
+        let length = pole_length(style, skeleton.pole_len) as f32;
         let y = |y: f32| at + Vec3::NEG_Y * y;
         let look = |slot: Slot, second: f32, trim: f32| {
             move |p: Vec3, n: Vec3, q: Vec2| {
@@ -395,6 +418,6 @@ fn poles(w: &Wearer) -> Piece {
             c
         });
     }
-    out.add(Hands::of(w).grips(style != RACE));
+    out.add(Hands::of(w).grips(!matches!(style, RACE | PARK)));
     out
 }

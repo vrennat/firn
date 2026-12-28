@@ -103,6 +103,15 @@ impl Tab {
         }
     }
 
+    /// Empty hands have no shaft, grip or basket to recolour.
+    pub fn rows_for(self, look: &Look) -> Vec<Row> {
+        if self == Self::Part(Part::Poles) && !look.has_poles() {
+            vec![Row::Piece, Row::Style]
+        } else {
+            self.rows()
+        }
+    }
+
     /// Cells side by side when the rows are laid out as a grid.
     pub fn columns(self) -> usize {
         if matches!(self, Self::Looks | Self::Share) {
@@ -483,6 +492,13 @@ impl Wardrobe {
         }
     }
 
+    fn fit_focus(&mut self, look: &Look) {
+        if self.tab == Tab::Part(Part::Poles) && !look.has_poles() && self.row > 1 {
+            self.focus(1);
+            self.in_palette = false;
+        }
+    }
+
     fn open(&mut self, tab: Tab, browse: bool, look: &Look) {
         let previous = self.tab;
         self.tab = tab;
@@ -634,7 +650,7 @@ impl GameSession {
             return;
         };
         let tab = room.tab;
-        let rows = tab.rows();
+        let rows = tab.rows_for(&self.settings.look);
         let row = rows[room.row.min(rows.len() - 1)];
         let across = i32::from(actions.right) - i32::from(actions.left);
         let down = i32::from(actions.down) - i32::from(actions.up);
@@ -744,7 +760,7 @@ impl GameSession {
             }
             Dress::Set(row, value) => {
                 // A click also moves the focus to what it changes.
-                if let Some(at) = room.tab.rows().iter().position(|&r| r == row) {
+                if let Some(at) = room.tab.rows_for(&before).iter().position(|&r| r == row) {
                     room.focus(at);
                     if !matches!(row, Row::Dye(_)) {
                         room.in_palette = false;
@@ -772,6 +788,7 @@ impl GameSession {
             Dress::Undo => match room.past.pop() {
                 Some(look) => {
                     room.changed = None;
+                    room.fit_focus(&look);
                     self.settings.look = look;
                     self.settings_dirty = true;
                     self.play_ui(UiSound::Back);
@@ -817,6 +834,7 @@ impl GameSession {
         }
         if let Some(room) = &mut self.wardrobe {
             room.remember(before, row);
+            room.fit_focus(&look);
         }
         self.settings.look = look;
         self.settings_dirty = true;
@@ -841,6 +859,45 @@ mod tests {
         let mut actions = MenuActions::default();
         set(&mut actions);
         session.step_frame(DT, InputFrame::default(), DVec2::ZERO, actions);
+    }
+
+    #[test]
+    fn poles_can_stay_in_the_lodge_and_come_back_with_their_colours() {
+        let mut game = open();
+        let tab = Tab::Part(Part::Poles);
+        game.dress(Dress::Tab(tab));
+        let none = Part::Poles
+            .styles()
+            .iter()
+            .position(|style| style.name == "None")
+            .unwrap();
+        assert!(Row::Style.offered(Part::Poles, none, game.settings.progress));
+        let before = game.settings.look;
+        assert!(before.has_poles());
+        game.dress(Dress::Set(Row::Style, none));
+        assert!(!game.settings.look.has_poles());
+        assert_eq!(tab.rows_for(&game.settings.look), [Row::Piece, Row::Style]);
+        game.dress(Dress::Undo);
+        assert_eq!(game.settings.look, before);
+        assert_eq!(tab.rows_for(&before), tab.rows());
+
+        // The simulation, the game log and a tape must see the same kit.
+        game.screen = Screen::Skiing;
+        game.wardrobe = None;
+        let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
+        for absent in [true, false] {
+            game.settings.look = before;
+            if absent {
+                game.settings.look.part_mut(Part::Poles).style = none as u8;
+            }
+            game.step_frame(DT, go, DVec2::ZERO, MenuActions::default());
+            let (input, _) = game.ride.inputs().last().unwrap();
+            assert_eq!(input.buttons.has(Buttons::NO_POLES), absent);
+            assert_eq!(input.go(), 1.);
+            if absent {
+                assert_eq!(game.ride.snapshot().control.stroke, 0.);
+            }
+        }
     }
 
     #[test]

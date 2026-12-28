@@ -1,6 +1,6 @@
 //! What a skier looks like, as data: a body, a skin tone, and for each part a
-//! style, a pattern and up to three colours. Drawing only. Physics never reads
-//! any of this.
+//! style, a pattern and up to three colours. The presence of poles also
+//! travels with player input so the simulation can reproduce a run.
 //!
 //! A new helmet or jacket is a new entry in the style list of its part (see
 //! `character::people`). Lists only ever grow at the end, because a [`code`] and
@@ -248,6 +248,10 @@ impl Look {
     pub fn set_features(&mut self, to: usize) {
         let first = usize::from(self.skin) % FACES.len();
         self.face = ((to + FACES.len() - first) % FACES.len()) as u8;
+    }
+
+    pub fn has_poles(&self) -> bool {
+        self.part(Part::Poles).style != super::people::NO_POLES
     }
 
     pub fn part(&self, part: Part) -> Choice {

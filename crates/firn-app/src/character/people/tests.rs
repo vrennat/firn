@@ -1195,3 +1195,55 @@ fn braid_tips_stay_below_the_chin_and_inside_the_shoulders() {
         }
     }
 }
+
+#[test]
+fn putting_the_poles_away_keeps_both_gloves_and_reaches_the_code() {
+    let styles = Part::Poles.styles();
+    let mut closet = Closet::default();
+    let find = |name: &str| {
+        with(
+            Part::Poles,
+            styles
+                .iter()
+                .position(|s| s.name == name)
+                .expect("pole style"),
+        )
+    };
+    let none = find("None");
+    let park = find("Park");
+    assert_eq!(Look::from_code(&none.code()).unwrap(), none);
+    let mut animator = Animator::new(&Default::default());
+    let hill = TestHill::default();
+    let sample = Sim::new(&hill, Spawn::default(), Default::default());
+    for detail in [Detail::Close, Detail::Near, Detail::Middle, Detail::Far] {
+        let mut length = 0.;
+        for look in [find("Freeride"), none, park, find("Freeride")] {
+            animator.requested = look;
+            animator.on_hill(sample.snapshot(), &hill, 1. / 60.);
+            let mesh = build(&look, SkiPreset::AllMountain, detail, &mut closet);
+            let has = |slot: Slot| mesh.vertices.iter().any(|v| v.slot[0] == slot as u8);
+            assert!(has(Slot::Gloves));
+            assert_eq!(has(Slot::PoleShaft), look != none);
+            assert_eq!(has(Slot::PoleGrip), look != none);
+            assert_eq!(has(Slot::Basket), look != none && detail != Detail::Far);
+            if look == none {
+                continue;
+            }
+            let skel = animator.skeleton();
+            let long = skel.bind[Bone::PoleL.idx()].p.y
+                - f64::from(
+                    mesh.vertices
+                        .iter()
+                        .filter(|v| v.slot[0] == Slot::PoleShaft as u8)
+                        .map(|v| v.position[1])
+                        .fold(f32::INFINITY, f32::min),
+                );
+            assert!((long - skel.pole_len).abs() < 0.004);
+            if look == park {
+                assert!(long + 0.12 < length);
+            } else {
+                length = long;
+            }
+        }
+    }
+}

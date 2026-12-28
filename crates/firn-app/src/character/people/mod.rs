@@ -52,7 +52,7 @@ use coat::Coat;
 pub(super) use coat::{Held, skirt};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
-pub(super) use gear::{RACE as RACE_POLE, basket_radius};
+pub(super) use gear::{NO_POLES, RACE as RACE_POLE, basket_radius, pole_length};
 pub(super) use hair::draped;
 pub use hair::{DRAPED, plaited};
 use material::{Material, SLOTS, Slot};

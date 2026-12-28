@@ -248,6 +248,11 @@ impl Animator {
         &self.skeleton
     }
 
+    /// The look fitted to the pose can trail a pending wardrobe preview.
+    pub fn has_poles(&self) -> bool {
+        self.look.has_poles()
+    }
+
     /// The trees the skier is working free of, through the turn away.
     pub(crate) fn nearby_trees(&self) -> [Option<firn_sim::terrain::Obstacle>; 2] {
         self.trunk.nearby()
@@ -272,13 +277,24 @@ impl Animator {
     fn wear(&mut self, look: Look, skis: SkiPreset) {
         let before = std::mem::replace(&mut self.look, look);
         let resized = before.body != look.body;
+        let changed_poles = before.part(Part::Poles).style != look.part(Part::Poles).style;
+        if changed_poles {
+            self.pole_plants = [Plant::Free; 2];
+            self.pole_axes = [None; 2];
+            self.straps = Default::default();
+            self.held = [DQuat::from_rotation_x(WRIST_REST) * DVec3::NEG_Z; 2];
+            self.brace_rate = [0.; 2];
+        }
         if resized {
             self.initialized = false;
             self.hair = Hair::default();
         }
-        if resized || self.skis != skis {
+        let before_skis = self.skis;
+        if resized || before_skis != skis {
             self.skis = skis;
             self.bends = Default::default();
+        }
+        if resized || changed_poles || before_skis != skis {
             self.skeleton = Self::fitted(&look, skis);
         }
         let another = |&p: &Part| before.part(p).style != look.part(p).style;
@@ -310,7 +326,9 @@ impl Animator {
     /// The bones that the mesh is made on.
     fn fitted(look: &Look, skis: SkiPreset) -> Skeleton {
         let ski = SkiShape::preset(skis);
-        Skeleton::fitted([ski.tail(), ski.tip()], look.body)
+        let mut bones = Skeleton::fitted([ski.tail(), ski.tip()], look.body);
+        bones.pole_len = people::pole_length(look.part(Part::Poles).style, bones.pole_len);
+        bones
     }
 
     fn notice_skis(&mut self, snapshot: &Snapshot) {
@@ -755,7 +773,9 @@ impl Animator {
         let blend = smoothstep(0., 1., self.ragdoll_blend);
         let rise = if self.at_pin { blend } else { 0. };
         let fall = blend - rise;
-        self.update_pole_plant_triggers(snapshot, dt, speed, snapshot.control.tuck);
+        if self.has_poles() {
+            self.update_pole_plant_triggers(snapshot, dt, speed, snapshot.control.tuck);
+        }
         let rag = &self.last_ragdoll;
         let relative =
             |a: RagdollBone, b: RagdollBone| rag[a as usize].q.conjugate() * rag[b as usize].q;
@@ -1142,7 +1162,12 @@ impl Animator {
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
         // Load both poles with the chest, then open as the gloves
         // pass the hips. The shoulders lead the wrists into the push.
-        let stroke = snapshot.control.stroke;
+        let equipped = self.has_poles();
+        let stroke = if equipped {
+            snapshot.control.stroke
+        } else {
+            0.
+        };
         let press = smoothstep(0., 0.48, stroke) * (1. - smoothstep(0.55, 1.18, stroke));
         let posture = DVec3::new(
             ready
@@ -1420,7 +1445,7 @@ impl Animator {
             // Start opening the loaded arm before the pole drags. The
             // grip has to clear the shin through the end of a hard stop.
             let skiing = snapshot.mode == SkierMode::Skiing;
-            let drag = if skiing {
+            let drag = if skiing && equipped {
                 smoothstep(6., 25., -sign * snapshot.control.pole)
             } else {
                 0.
@@ -1510,6 +1535,23 @@ impl Animator {
             // swing forward again. The pole stays outside a leg that skates.
             let boot = snapshot.boots[side_idx].p - snapshot.pelvis.p;
             let aside = (sign * boot.dot(across) - 0.22).max(0.);
+            if skiing && stroke == 0. {
+                let forward = across.cross(snow_up);
+                let backwards = snapshot.velocity.dot(forward) < -0.5;
+                if !equipped || backwards {
+                    // The opposite hand follows the leading boot. Use the
+                    // real separation, including in a replay or a remote pose.
+                    let span = snapshot.boots[1 - side_idx].p - snapshot.boots[side_idx].p;
+                    let stride = span.dot(forward).clamp(-0.12, 0.12)
+                        * smoothstep(0.32, 0.56, span.dot(across).abs());
+                    let relax = if equipped { 0. } else { 1. };
+                    local_target += DVec3::new(
+                        -sign * 0.03 * relax,
+                        -0.065 * relax + 0.25 * stride,
+                        1.12 * stride - 0.09 * relax,
+                    ) * (1. - tuck);
+                }
+            }
             if stroke > 0. {
                 // Reach and press along the slope. In the frame of a
                 // bent chest the hands would drive up behind the back.
@@ -1698,7 +1740,11 @@ impl Animator {
             world[b_fore.idx()] = RigidTransform::new(mid, lower);
             // The hand turns with the pole in it as far as a wrist can.
             let rest = DQuat::from_rotation_x(WRIST_REST * (1. - tuck));
-            let wanted = hold_pole(rest, self.held[side_idx]);
+            let wanted = if equipped {
+                hold_pole(rest, self.held[side_idx])
+            } else {
+                DQuat::from_rotation_x(-0.14)
+            };
             let follow = 1. - (-dt / WRIST_SECS).exp();
             self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();
             let grip_q = lower * self.wrists[side_idx].slerp(relative(fore, hand), fall);
@@ -1707,6 +1753,15 @@ impl Animator {
 
             let grip_offset = self.skeleton.local_offset(b_hand, b_pole);
             let grip_p = hand_tf.point(grip_offset);
+            if !equipped {
+                // Keep the finger bones in the hand's frame for grabs and
+                // falls. Skip pole targeting, strap inertia and plants.
+                let fist = [Bone::FistL, Bone::FistR][side_idx];
+                let fingers = RigidTransform::new(grip_p, hand_tf.q);
+                world[fist.idx()] = fingers;
+                world[b_pole.idx()] = fingers;
+                continue;
+            }
 
             // Near rest a ski can point across the direction of a slip.
             // Let the shaft pick up the trail as the skier gets moving.

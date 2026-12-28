@@ -141,6 +141,9 @@ impl GameSession {
                 sim_input.buttons.0 &= !Buttons::POLE_PUSH.0;
             }
         }
+        if !self.settings.look.has_poles() {
+            sim_input.buttons = sim_input.buttons.with(Buttons::NO_POLES);
+        }
         let old_pin = self.ride.pin();
         let playback = self.ride.is_playing_back();
         let active_drop = self.settings.drop_index;
@@ -163,7 +166,10 @@ impl GameSession {
             self.settings_dirty |= self.race.look(tick, !playback, bests);
             if !playback && self.expedition.is_none() {
                 let racing = self.race.on().is_some();
-                if self.finishes.observe(active_drop, tick, &self.stats, racing) {
+                if self
+                    .finishes
+                    .observe(active_drop, tick, &self.stats, racing)
+                {
                     self.finish_chime = true;
                 }
             }
