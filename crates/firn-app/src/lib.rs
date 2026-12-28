@@ -14,6 +14,7 @@ mod camera;
 mod capture;
 mod controls;
 mod finishes;
+mod flags;
 mod game;
 mod gates;
 mod groundwork;

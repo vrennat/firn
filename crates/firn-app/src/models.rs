@@ -623,36 +623,18 @@ pub fn bird(pose: usize) -> PropMesh {
     k.mesh
 }
 
-/// A bamboo pole with a pennant towards +X that faces -Z, in metres.
-pub fn flag(cloth: [f32; 3]) -> PropMesh {
+/// Bamboo marker pole for kicker and cliff lips, in metres. Its cloth pennant is
+/// simulated by `flags::WorldFlags`.
+pub fn flag_pole() -> PropMesh {
     let mut m = PropMesh::default();
     let cane = [0.42, 0.25, 0.09, 0.];
     ring(&mut m, 1, 5, [0.028, -0.4], [0.02, 2.3], cane);
-    let [r, g, b] = cloth;
-    let cloth = [r, g, b, 0.];
-    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-    // A bend in the cloth catches the light. The back has its own normals.
-    for z in [-0.004, 0.004] {
-        let (a, b) = (at(0., 2.26, z), at(0., 1.56, z));
-        let (c, d) = (at(0.5, 2.18, z + 0.07), at(0.5, 1.64, z + 0.07));
-        let tip = at(0.95, 1.91, z);
-        for [u, v, w] in [[a, c, b], [b, c, d], [c, tip, d]] {
-            if z < 0. {
-                tri(&mut m, u, v, w, cloth);
-            } else {
-                tri(&mut m, u, w, v, cloth);
-            }
-        }
-    }
     m
 }
 
-/// One side of an Expedition gate, 2.2 units high: a dark pole in a heap of snow with
-/// a broad pennant in the red, white and red that trails are painted in in the Alps. It
-/// ends in a point towards +X, where the way through is, so that one sees which side to
-/// keep to without telling colours apart. Gates after the next one have a small, faded one.
-pub fn gate(next: bool) -> PropMesh {
-    const COLUMNS: usize = 6;
+/// Dark timber Expedition gate post seated in a snow mound, 2.2 units high (drawn at
+/// scale 3). Its alpine red-white-red pennant cloth is simulated by `flags::WorldFlags`.
+pub fn gate_pole() -> PropMesh {
     let mut m = PropMesh::default();
     ring(
         &mut m,
@@ -663,26 +645,6 @@ pub fn gate(next: bool) -> PropMesh {
         [0.045, 0.022, 0.014, 0.],
     );
     ring(&mut m, 6, 9, [0.4, -0.3], [0., 0.13], [0.87, 0.95, 1., 1.]);
-    let (size, red, white) = if next {
-        (1., [0.92, 0.03, 0.01, 0.], [0.84, 0.86, 0.88, 0.])
-    } else {
-        (0.5, [0.42, 0.16, 0.13, 0.], [0.6, 0.62, 0.65, 0.])
-    };
-    // Upper and lower edge. The last columns run together, and folds catch the light.
-    let edge = |i: usize| {
-        let half = 0.5 * size * ((COLUMNS - i) as f32 / 2.4).min(1.);
-        let (x, z) = (0.23 * size * i as f32, 0.05 * (i as f32 * 2.1).sin());
-        [half, -half].map(|y| Vec3::new(x, 2.16 - 0.5 * size + y, z))
-    };
-    for i in 0..COLUMNS {
-        let color = if i == 2 { white } else { red };
-        let ([a, b], [c, d]) = (edge(i), edge(i + 1));
-        for (lift, [a, b, c, d]) in [(-0.004, [a, b, c, d]), (0.004, [b, a, d, c])] {
-            let [a, b, c, d] = [a, b, c, d].map(|p| p + Vec3::Z * lift);
-            tri(&mut m, a, c, b, color);
-            tri(&mut m, b, c, d, color);
-        }
-    }
     m
 }
 
