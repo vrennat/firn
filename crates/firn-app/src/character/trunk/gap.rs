@@ -1,5 +1,5 @@
 //! Turn through a narrow opening before the head and ski tails reach it.
-use firn_sim::{math::smoothstep, snapshot::Snapshot, terrain::Obstacle};
+use firn_sim::{math::smoothstep, ski::SkiShape, snapshot::Snapshot, terrain::Obstacle};
 use glam::{DQuat, DVec3};
 
 use super::{CORE, Trunk};
@@ -10,17 +10,28 @@ pub(super) struct Gap {
     across: DVec3,
     half: f64,
     weight: f64,
+    pivot: f64,
+}
+
+/// A long shovel can reach the bark before the skier's knees do.
+pub(super) fn tip_lead(shape: &SkiShape) -> f64 {
+    smoothstep(0.45, 0.82, shape.tip())
 }
 
 impl Gap {
     /// When the folded skier spans the whole opening, braking along
     /// it can wedge the bottom of the pack against the far trunk. Keep
     /// the sideways correction and let the shoulders slide through.
-    pub(super) fn slide(self, shift: DVec3, scale: f64, rise: f64) -> DVec3 {
-        let weight =
-            self.weight * smoothstep(0.08, 0.24, rise) * (1. - smoothstep(0.36, 0.53, rise));
-        let tight = smoothstep(0.78, 0.99, scale * 0.5 / self.half.max(0.01));
-        shift - shift.reject_from(self.across) * (weight * tight * 0.55)
+    pub(super) fn slide(self, shift: DVec3, scale: f64, rise: f64, one: bool) -> DVec3 {
+        let along = if one {
+            // Keep moving on the planted ski while the free leg swings in.
+            self.pivot * smoothstep(0., 0.10, rise) * 0.9
+        } else {
+            let tight = smoothstep(0.78, 0.99, scale * 0.5 / self.half.max(0.01));
+            tight * smoothstep(0.08, 0.24, rise) * 0.55
+        };
+        let weight = self.weight * (1. - smoothstep(0.36, 0.53, rise));
+        shift - shift.reject_from(self.across) * (weight * along)
     }
 
     /// The feet already point along the gap. Reserve 10 cm on each
@@ -41,6 +52,7 @@ impl Trunk {
         trees: [Obstacle; 2],
         at: DVec3,
         recoil: DVec3,
+        shape: &SkiShape,
     ) -> DVec3 {
         let [left, right] = trees;
         let line = (right.position - left.position).with_y(0.);
@@ -92,10 +104,19 @@ impl Trunk {
         if weight <= 0. {
             return recoil;
         }
+        // When a single ski is short enough to pivot under the knees
+        // and there is no room to fold the free leg beside it, lead
+        // with the shoulders. A long ski still needs to brake first.
+        let pivot = if one {
+            (1. - tip_lead(shape)) * (1. - smoothstep(0.46, 0.54, half))
+        } else {
+            0.
+        };
         self.gap = Some(Gap {
             across,
             half,
             weight,
+            pivot,
         });
         // While the shoulders are turning, pushing straight through the
         // opening can trap a trailing boot. Keep the lateral correction.
@@ -206,7 +227,7 @@ impl Trunk {
             } else {
                 0.
             };
-            let limit = 1.34 + 0.52 * broad;
+            let limit = 1.34 + 0.52 * broad.max(gap.pivot);
             let carry = tall * narrow;
             let ease = 1. - smoothstep(0.26, 0.45, s.rise - 0.6 * carry);
             let mut yaw = aim.clamp(-limit, limit) * narrow.max(broad) * side_on;

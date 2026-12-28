@@ -125,7 +125,9 @@ impl Trunk {
                 continue;
             };
             let lead = (-velocity.dot(out) * 0.05).clamp(0., 0.24);
-            for (to, thick) in [(elbow, 0.115), (wrist, 0.19)] {
+            // Reserve room for the fingers to turn with the grip before
+            // the shoulder reaches its stop on the far side of the gap.
+            for (to, thick) in [(elbow, 0.115), (wrist, 0.23)] {
                 let need = tree.radius + thick + lead - delta.length();
                 outside(&mut turn, to, out, need, 1.);
             }
