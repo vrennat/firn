@@ -329,3 +329,82 @@ fn a_frame_crossing_a_crash_keeps_each_spray_batch_in_its_shot() {
         assert_eq!(item.segment_id, segment);
     }
 }
+
+/// A fast traverse, a jump and two bends. The ideal shot can look fine even
+/// when the camera that actually gets drawn has fallen several metres behind.
+fn fast_line(hill: &dyn Terrain) -> super::buffer::ReplayClip {
+    let mut buffer = ReplayBuffer::new(&ReplayConfig::default());
+    let position = |t: f64| {
+        let x = Lane::Groomed.centre() + (t * 1.4).sin() * 6.;
+        let z = 55. + 32. * t;
+        let jump = (4.9 * (t - 3.0) * (4.6 - t)).max(0.);
+        DVec3::new(x, hill.height(x, z) + 0.85 + jump, z)
+    };
+    for tick in 0..=1320 {
+        let time = tick as f64 / 120.;
+        let com = position(time);
+        let velocity = (position(time + 0.001) - com) * 1000.;
+        let heading = DQuat::from_rotation_y(velocity.x.atan2(velocity.z));
+        let mut snap = Snapshot {
+            time,
+            tick,
+            com,
+            velocity,
+            mode: if (3.0..4.6).contains(&time) {
+                SkierMode::Airborne
+            } else {
+                SkierMode::Skiing
+            },
+            upper: Pose::new(com + DVec3::Y * 0.32, heading),
+            pelvis: Pose::new(com, heading),
+            ..Default::default()
+        };
+        for (i, x) in [0.18, -0.18].into_iter().enumerate() {
+            snap.boots[i] = Pose::new(com + DVec3::new(x, -0.75, 0.), heading);
+            snap.skis[i].pose = Pose::new(com + DVec3::new(x, -0.84, 0.), heading);
+        }
+        buffer.record(&snap, &[], &[]);
+    }
+    buffer.freeze_clip()
+}
+
+#[test]
+fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
+    use super::director::{has_clear_los, project_point, skier_chest_world};
+    let hill = TestHill::default();
+    let clip = fast_line(&hill);
+    for hz in [30, 60, 240] {
+        let mut player = ReplayPlayer::new(clip.clone(), &hill, ReplayConfig::default());
+        let mut previous = 0.;
+        loop {
+            let f = player.step(1. / f64::from(hz), &hill).unwrap();
+            if f.replay_time < previous {
+                break;
+            }
+            previous = f.replay_time;
+            let s = &f.snapshot;
+            let chest = skier_chest_world(s);
+            let eye = f.camera_position;
+            assert!((f64::from(f.focus_distance) - eye.distance(chest)).abs() < 1e-4);
+            assert!(
+                has_clear_los(eye, chest, 0.02, 0.35, &hill),
+                "{hz} Hz {:?} at {previous}",
+                f.shot_kind
+            );
+            for point in [chest, chest + DVec3::Y * 0.46, s.boots[0].p, s.boots[1].p] {
+                let projected = project_point(
+                    point,
+                    eye,
+                    f.camera_orientation,
+                    f.fov_y_rad.into(),
+                    16. / 9.,
+                );
+                assert!(
+                    projected.is_some_and(|(x, y, _)| x.abs() < 0.94 && y.abs() < 0.94),
+                    "{hz} Hz {:?} at {previous} projects to {projected:?}",
+                    f.shot_kind
+                );
+            }
+        }
+    }
+}

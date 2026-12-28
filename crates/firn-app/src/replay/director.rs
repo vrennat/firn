@@ -188,9 +188,10 @@ impl ShotPlan {
 #[derive(Clone, Copy, Debug)]
 pub struct IdealCamera {
     pub position: DVec3,
+    /// World aim point, including lead room, for tracking from the moving lens.
+    pub target: DVec3,
     pub orientation: DQuat,
     pub fov_y_rad: f64,
-    pub focus_distance: f32,
     pub aperture: f32,
 }
 
@@ -1106,13 +1107,12 @@ impl Director {
             DVec3::Y
         };
         let orientation = safe_look_rotation(fwd, up);
-        let focus_distance = (chest - cam_pos).length().clamp(0.4, 250.0) as f32;
 
         IdealCamera {
             position: cam_pos,
+            target,
             orientation,
             fov_y_rad: fov_y,
-            focus_distance,
             aperture: p.aperture,
         }
     }

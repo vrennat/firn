@@ -56,7 +56,6 @@ struct CameraKinematics {
     vel: DVec3,
     rot: DQuat,
     fov_y_rad: f64,
-    focus_distance: f32,
 }
 
 impl Default for CameraKinematics {
@@ -67,7 +66,6 @@ impl Default for CameraKinematics {
             vel: DVec3::ZERO,
             rot: DQuat::IDENTITY,
             fov_y_rad: 45.0f64.to_radians(),
-            focus_distance: 5.0,
         }
     }
 }
@@ -237,7 +235,7 @@ impl ReplayPlayer {
         self.pending_cut = false;
         self.last_shot_index = shot_index;
 
-        let (cam_pos, cam_rot, fov_y_rad, focus_distance, aperture) = if self.is_free_orbit() {
+        let (cam_pos, cam_rot, fov_y_rad, aperture) = if self.is_free_orbit() {
             self.evaluate_free_orbit(&sampled.snapshot, terrain)
         } else {
             let ideal = self.director.evaluate_ideal_camera(
@@ -247,17 +245,22 @@ impl ReplayPlayer {
                 terrain,
             );
             let min_clear = self.director.clearance_for(shot_kind);
-            let cut_vel = match shot_kind {
-                ShotKind::LongLensFollow
-                | ShotKind::HelicopterOrbit
-                | ShotKind::SkiTip
-                | ShotKind::Helmet => sampled.snapshot.velocity * playback_speed,
+            let motion = match shot_kind {
+                ShotKind::LongLensFollow | ShotKind::HelicopterOrbit => {
+                    sampled.snapshot.velocity * playback_speed
+                }
                 ShotKind::LowTracksidePan | ShotKind::SprayInLens | ShotKind::LandingFromBelow => {
                     horizontal_travel(&sampled.snapshot)
                         * (shot.params.track_slide_ms * playback_speed)
                 }
+                ShotKind::SkiTip | ShotKind::Helmet => DVec3::ZERO,
             };
-            self.advance_kinematics(ideal, dt, cut, cut_vel, min_clear, terrain)
+            // A mounted camera is rigidly attached. A trailing spring would
+            // travel backwards through the skier on a fast descent.
+            let mounted = matches!(shot_kind, ShotKind::SkiTip | ShotKind::Helmet);
+            self.advance_kinematics(ideal, dt, cut || mounted, motion, min_clear, terrain);
+            let k = self.kinematics;
+            (k.pos, k.rot, k.fov_y_rad, ideal.aperture)
         };
 
         // Add subtle organic handheld breathing (strictly off when reduced_motion is set or in free orbit).
@@ -281,10 +284,10 @@ impl ReplayPlayer {
         // Shot planning samples only a few points. Spring motion, sway and
         // manual orbit can all put the actual lens inside a trunk between them.
         let margin = self.config.director.obstacle_clearance_m;
+        let target = skier_chest_world(&sampled.snapshot);
         let mut eye = final_pos;
         let mut rotation = final_rot;
         if !point_clear_of_obstacles(eye, margin, terrain) {
-            let target = skier_chest_world(&sampled.snapshot);
             let arm = eye - target;
             let floor = if self.is_free_orbit() {
                 self.config.director.min_ground_clearance_m
@@ -327,11 +330,7 @@ impl ReplayPlayer {
             camera_position: eye,
             camera_orientation: rotation,
             fov_y_rad: fov_y_rad as f32,
-            focus_distance: if eye == final_pos {
-                focus_distance
-            } else {
-                eye.distance(skier_chest_world(&sampled.snapshot)) as f32
-            },
+            focus_distance: eye.distance(target).clamp(0.4, 250.) as f32,
             aperture,
             cut,
             shot_kind,
@@ -345,39 +344,25 @@ impl ReplayPlayer {
         ideal: super::director::IdealCamera,
         dt: f64,
         cut: bool,
-        cut_vel: DVec3,
+        motion: DVec3,
         min_clear: f64,
         terrain: &dyn Terrain,
-    ) -> (DVec3, DQuat, f64, f32, f32) {
+    ) {
         if !cut && self.kinematics.initialized && dt == 0.0 {
-            let k = self.kinematics;
-            return (k.pos, k.rot, k.fov_y_rad, k.focus_distance, ideal.aperture);
+            return;
         }
+        let dc = &self.config.director;
+        let motion = motion.clamp_length_max(dc.max_camera_speed_ms);
         if cut || !self.kinematics.initialized {
-            let max_v = self.config.director.max_camera_speed_ms;
-            let init_vel = if cut_vel.length() > max_v {
-                cut_vel.normalize() * max_v
-            } else {
-                cut_vel
-            };
             self.kinematics = CameraKinematics {
                 initialized: true,
                 pos: ideal.position,
-                vel: init_vel,
+                vel: motion,
                 rot: ideal.orientation,
                 fov_y_rad: ideal.fov_y_rad,
-                focus_distance: ideal.focus_distance,
             };
-            return (
-                ideal.position,
-                ideal.orientation,
-                ideal.fov_y_rad,
-                ideal.focus_distance,
-                ideal.aperture,
-            );
+            return;
         }
-
-        let dc = &self.config.director;
 
         // Critically-damped spring toward ideal position with strict acceleration and speed caps.
         let kp = 28.0;
@@ -386,8 +371,10 @@ impl ReplayPlayer {
         let ideal_floor = terrain.height(target_pos.x, target_pos.z) + min_clear + 0.04;
         target_pos.y = target_pos.y.max(ideal_floor);
 
-        let err = target_pos - self.kinematics.pos;
-        let mut accel = err * kp - self.kinematics.vel * kd;
+        // Damp relative to the moving rig. Damping world velocity creates
+        // a steady lag of speed * kd / kp (over 11 metres at 30 m/s).
+        let err = target_pos - (self.kinematics.pos + motion * dt);
+        let mut accel = err * kp + (motion - self.kinematics.vel) * kd;
         let accel_mag = accel.length();
         if accel_mag > dc.max_camera_accel_ms2 {
             accel *= dc.max_camera_accel_ms2 / accel_mag;
@@ -405,41 +392,26 @@ impl ReplayPlayer {
             new_vel = (new_pos - self.kinematics.pos) / dt;
         }
 
-        // Bounded angular turn rate toward ideal orientation.
-        let dot = self.kinematics.rot.dot(ideal.orientation);
-        let target_q = if dot < 0.0 {
-            -ideal.orientation
-        } else {
-            ideal.orientation
-        };
-        let angle = 2.0 * clamp(self.kinematics.rot.dot(target_q), -1.0, 1.0).acos();
-        let max_step_angle = dc.max_turn_rate_rad_s * dt;
+        // Track the planned subject from the eye we will actually draw.
+        let aim = safe_look_rotation(ideal.target - new_pos, DVec3::Y);
+        let angle = self.kinematics.rot.angle_between(aim);
+        // A close trackside pass can exceed the normal pan rate. Allow
+        // enough movement to keep the aim inside the middle of the lens.
+        let max_step_angle = (dc.max_turn_rate_rad_s * dt).max(angle - ideal.fov_y_rad * 0.10);
         let new_rot = if angle <= max_step_angle || angle < 1e-6 {
-            target_q
+            aim
         } else {
-            self.kinematics.rot.slerp(target_q, max_step_angle / angle)
+            self.kinematics.rot.slerp(aim, max_step_angle / angle)
         };
 
         let fov_alpha = 1.0 - (-8.0 * dt).exp();
         let new_fov =
             self.kinematics.fov_y_rad + (ideal.fov_y_rad - self.kinematics.fov_y_rad) * fov_alpha;
-        let focus_alpha = (1.0 - (-10.0 * dt).exp()) as f32;
-        let new_focus = self.kinematics.focus_distance
-            + (ideal.focus_distance - self.kinematics.focus_distance) * focus_alpha;
 
         self.kinematics.pos = new_pos;
         self.kinematics.vel = new_vel;
         self.kinematics.rot = new_rot.normalize();
         self.kinematics.fov_y_rad = new_fov;
-        self.kinematics.focus_distance = new_focus;
-
-        (
-            self.kinematics.pos,
-            self.kinematics.rot,
-            self.kinematics.fov_y_rad,
-            self.kinematics.focus_distance,
-            ideal.aperture,
-        )
     }
 
     /// Take over the visible camera, which may be a skiing preset, a
@@ -476,7 +448,7 @@ impl ReplayPlayer {
         &self,
         snap: &Snapshot,
         terrain: &dyn Terrain,
-    ) -> (DVec3, DQuat, f64, f32, f32) {
+    ) -> (DVec3, DQuat, f64, f32) {
         let target = skier_chest_world(snap);
         let travel = horizontal_travel(snap);
         let left = DVec3::Y.cross(travel).normalize_or(DVec3::X);
@@ -505,12 +477,10 @@ impl ReplayPlayer {
             pos.y = pos.y.max(floor(pos));
         }
         let rot = safe_look_rotation(target - pos, DVec3::Y);
-        let focus = (target - pos).length().clamp(0.4, 250.0) as f32;
         (
             pos,
             rot,
             self.orbit.fov_y_rad,
-            focus,
             self.config.free_orbit.aperture,
         )
     }

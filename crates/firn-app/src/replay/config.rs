@@ -90,7 +90,7 @@ pub struct DirectorConfig {
     pub max_camera_speed_ms: f64,
     /// Maximum camera translational acceleration inside a shot, m/s^2.
     pub max_camera_accel_ms2: f64,
-    /// Maximum camera angular velocity inside a shot, rad/s.
+    /// Normal tracking rate, rad/s. Close passes can pan faster to retain the subject.
     pub max_turn_rate_rad_s: f64,
     /// Subtle handheld position sway amplitude, m (zero when reduced motion is enabled).
     pub handheld_pos_m: f64,
