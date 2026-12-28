@@ -337,8 +337,15 @@ impl Pole {
             let along = free.reject_from(snow.up).normalize_or(out);
             free = (snow.up * cosine + along * (1. - cosine * cosine).sqrt()).normalize_or(free);
         }
-        let away = plant::sweep(next, free, 5. * dt);
-        plant::sweep(previous, steer(away, 195.), 11. * dt)
+        let avoid = 5. * dt;
+        let swing = 11. * dt;
+        let away = plant::sweep(next, free, avoid);
+        let carried = plant::sweep(previous, steer(away, 195.), swing);
+        // Momentum can still carry the end of the shaft through the other
+        // knee. Spend only the remaining turn about the grip, before the
+        // basket meets the tree or the snow.
+        let clear = clear::pole(self.grip, carried, self.length, parts, out);
+        plant::sweep(previous, plant::sweep(carried, clear, avoid), swing)
     }
 
     /// Aim for the tangent point on the trunk or, if only the basket can

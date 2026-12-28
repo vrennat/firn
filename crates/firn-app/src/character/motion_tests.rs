@@ -1410,6 +1410,13 @@ fn both_poles_and_the_near_sleeve_pass_beside_the_trunk() {
 
 #[test]
 fn a_swinging_pole_passes_outside_the_folded_knees_and_skis() {
+    for hz in [30, 60, 120] {
+        check_folded_knees(hz);
+    }
+}
+
+fn check_folded_knees(hz: i32) {
+    let dt = 1. / f64::from(hz);
     let (mut ride, _) = trees_on_slope(
         Lane::Groomed,
         SkiPreset::AllMountain,
@@ -1420,24 +1427,35 @@ fn a_swinging_pole_passes_outside_the_folded_knees_and_skis() {
     let mut anim = Animator::new(&Default::default());
     let mut hit = None;
     let mut frames = 0;
-    for _ in 0..240 {
-        let s = get_up(&mut ride, DT, &mut hit);
-        let pose = anim.on_hill(&s, &*ride.hill, DT);
+    let mut last = [None; 2];
+    for _ in 0..4 * hz {
+        let s = get_up(&mut ride, dt, &mut hit);
+        let pose = anim.on_hill(&s, &*ride.hill, dt);
         if s.rise <= 0. {
             continue;
         }
         frames += 1;
         let skel = anim.skeleton();
         let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
-        for pole in [Bone::PoleL, Bone::PoleR] {
+        for (i, pole) in [Bone::PoleL, Bone::PoleR].into_iter().enumerate() {
             let dir = skel.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
+            let fist = [Bone::FistL, Bone::FistR][i];
+            assert!(at(pole).distance(at(fist)) < 0.0001);
+            if let Some(old) = last[i].replace(dir) {
+                assert!(dir.angle_between(old) < 12. * dt, "{pole:?} at {hz} Hz");
+            }
             let shaft = [at(pole), at(pole) + dir * skel.pole_len];
             assert!(between(shaft, [at(Bone::Pelvis), at(Bone::Spine3)]) > 0.17);
             for (side, (knee, boot)) in [(Bone::ShankL, Bone::BootL), (Bone::ShankR, Bone::BootR)]
                 .into_iter()
                 .enumerate()
             {
-                assert!(between(shaft, [at(knee), at(boot)]) > 0.085);
+                let gap = between(shaft, [at(knee), at(boot)]);
+                assert!(
+                    gap > 0.085,
+                    "{pole:?} to {knee:?} at {hz} Hz, {} s, gap {gap} m",
+                    s.time
+                );
                 if s.skis[side].attached {
                     let ski = |i| at(Bone::ski_bone(side, i));
                     let mid = ski(SKI_BONES / 2);
@@ -1447,7 +1465,7 @@ fn a_swinging_pole_passes_outside_the_folded_knees_and_skis() {
             }
         }
     }
-    assert!(frames > 30);
+    assert!(frames > hz / 2);
 }
 
 // A centre hit that overloads both bindings before the skier gets up.
