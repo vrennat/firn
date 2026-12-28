@@ -173,7 +173,15 @@ impl Hair {
                 // Let it bend around the rim instead of carrying the lift
                 // of the root down the whole lock. In a tuck it lies flat.
                 let lifted = down.dot(DVec3::NEG_Y).clamp(0., 1.);
-                let room = [0.42, 0.10, 0.20][i] + lifted * lifted * [0., 0.90, 1.10][i];
+                // The rim already raised the tie. In a deep tuck keep
+                // the first link close to its cut over the hood instead
+                // of lifting the whole tail away from the collar.
+                let first = if rim.is_some() {
+                    0.26 + 0.16 * lifted * lifted
+                } else {
+                    0.42
+                };
+                let room = [first, 0.10, 0.20][i] + lifted * lifted * [0., 0.90, 1.10][i];
                 axis = toward(made, axis, room);
             }
             // A shoulder check carries the root around the neck. Let the
