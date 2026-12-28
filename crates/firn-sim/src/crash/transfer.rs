@@ -27,7 +27,7 @@ fn hip_limit(index: usize, relative: DQuat) -> DQuat {
     let (_, swing, twist) = joints::swing_twist(relative);
     let flex = swing.x.clamp(-2.18, 0.35);
     let out = (swing.z * side).clamp(-0.58, 0.87) * side;
-    let turn = twist.clamp(-0.80, 0.80);
+    let turn = twist.clamp(-rig::HIP_TURN, rig::HIP_TURN);
     if flex == swing.x && out == swing.z && turn == twist {
         return relative;
     }

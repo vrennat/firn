@@ -38,21 +38,35 @@ impl Limit {
                 pitch,
                 roll,
                 turn,
+                axial,
             } => {
                 let (swing, v, b) = swing_twist(centre.conjugate() * rel);
                 // An ellipse with another radius in each quarter.
                 let most = |v: f64, [low, high]: [f64; 2]| if v < 0. { -low } else { high };
                 let (x, z) = (v.x / most(v.x, pitch), v.z / most(v.z, roll));
                 let out = sqrt(x * x + z * z);
-                if out <= 1. && b.abs() <= turn {
-                    return rel;
-                }
-                let swing = if out > 1. {
-                    DQuat::from_scaled_axis(v / out)
+                let fitted = if out <= 1. && b.abs() <= turn {
+                    rel
                 } else {
-                    swing
+                    let swing = if out > 1. {
+                        DQuat::from_scaled_axis(v / out)
+                    } else {
+                        swing
+                    };
+                    centre * swing * DQuat::from_rotation_y(b.clamp(-turn, turn))
                 };
-                centre * swing * DQuat::from_rotation_y(b.clamp(-turn, turn))
+                // The cone tilts forward at a hip or shoulder. Replacing
+                // just the axial part preserves the direction of the limb
+                // and therefore the position of the knee or elbow.
+                if let Some(stop) = axial
+                    && fitted.y.abs() > stop * fitted.w.abs()
+                {
+                    let q = shortest(fitted);
+                    let untwist = DQuat::from_xyzw(0., -q.y, 0., q.w);
+                    let end = DQuat::from_xyzw(0., stop.copysign(q.y), 0., 1.);
+                    return (q * (untwist * end)).normalize();
+                }
+                fitted
             }
         }
     }

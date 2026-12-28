@@ -2,6 +2,8 @@ use super::*;
 
 use glam::DMat3;
 
+pub(super) const HIP_TURN: f64 = 0.80;
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Limit {
     Fixed,
@@ -13,6 +15,9 @@ pub(super) enum Limit {
         pitch: [f64; 2],
         roll: [f64; 2],
         turn: f64,
+        /// Tangent of half the maximum twist measured from the parent,
+        /// independent of the flexed centre of the swing cone.
+        axial: Option<f64>,
     },
 }
 
@@ -26,7 +31,11 @@ pub(super) struct Joint {
     pub muscle: usize,
 }
 
-fn ball([middle, low, high, inside, outside, turn]: [f64; 6], side: f64) -> Limit {
+fn ball(
+    [middle, low, high, inside, outside, turn]: [f64; 6],
+    side: f64,
+    axial: Option<f64>,
+) -> Limit {
     let roll = if side > 0. {
         [-inside, outside]
     } else {
@@ -37,6 +46,7 @@ fn ball([middle, low, high, inside, outside, turn]: [f64; 6], side: f64) -> Limi
         pitch: [low, high],
         roll,
         turn,
+        axial: axial.map(|stop| crate::math::tan(0.5 * stop)),
     }
 }
 
@@ -49,22 +59,28 @@ fn skeleton(t: &CrashTuning) -> [Joint; N - 1] {
         limit,
         muscle,
     };
-    let spine = ball(t.spine, 1.);
+    let spine = ball(t.spine, 1., None);
     let mut j = [joint(0, y * 0.09, -y * 0.095, spine, 0); N - 1];
     j[1] = joint(1, y * 0.095, -y * 0.12, spine, 0);
-    j[2] = joint(2, y * 0.14, -y * 0.11, ball(t.neck, 1.), 1);
+    j[2] = joint(2, y * 0.14, -y * 0.11, ball(t.neck, 1., None), 1);
     j[13] = joint(2, -DVec3::Z * 0.19, DVec3::ZERO, Limit::Fixed, 8);
     for (i, side) in [1., -1.].into_iter().enumerate() {
         let arm = 4 + 3 * i;
         let leg = 10 + 2 * i;
         let shoulder = DVec3::new(side * 0.205, 0.095, 0.);
         let hip = crate::skier::HIP[i];
-        j[arm - 1] = joint(2, shoulder, y * 0.155, ball(t.shoulder, side), 2);
+        j[arm - 1] = joint(
+            2,
+            shoulder,
+            y * 0.155,
+            ball(t.shoulder, side, Some(1.70)),
+            2,
+        );
         j[arm] = joint(arm, -y * 0.155, y * 0.135, Limit::Hinge(t.elbow), 3);
-        j[arm + 1] = joint(arm + 1, -y * 0.135, y * 0.07, ball(t.wrist, side), 4);
-        j[leg - 1] = joint(0, hip, y * 0.215, ball(t.hip, side), 5);
+        j[arm + 1] = joint(arm + 1, -y * 0.135, y * 0.07, ball(t.wrist, side, None), 4);
+        j[leg - 1] = joint(0, hip, y * 0.215, ball(t.hip, side, Some(HIP_TURN)), 5);
         j[leg] = joint(leg, -y * 0.215, y * 0.215, Limit::Hinge(t.knee), 6);
-        j[SKI + i - 1] = joint(leg + 1, -y * 0.215, ANKLE, ball(t.boot, side), 7);
+        j[SKI + i - 1] = joint(leg + 1, -y * 0.215, ANKLE, ball(t.boot, side, None), 7);
     }
     j
 }
@@ -304,6 +320,35 @@ fn trim_motion(parts: &mut [Body], centre: DVec3, inverse: DMat3, excess: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_a_hip_or_shoulder_cannot_borrow_twist_from_flexion() {
+        let tune = CrashTuning::default();
+        let joints = skeleton(&tune);
+        for (index, side) in [(0, 1.), (1, -1.)] {
+            for (i, angles, stop) in [
+                (10 + 2 * index, tune.hip, 0.80),
+                (4 + 3 * index, tune.shoulder, 1.70),
+            ] {
+                let [centre, low, high, _, out, turn] = angles;
+                let limit = joints[i - 1].limit;
+                for pitch in [low, 0., high] {
+                    for twist in [-turn, turn] {
+                        let q = DQuat::from_rotation_x(centre)
+                            * DQuat::from_scaled_axis(DVec3::new(pitch, 0., out * side))
+                            * DQuat::from_rotation_y(twist);
+                        for rel in [q, -q] {
+                            let fitted = limit.project(rel);
+                            let (_, _, rotation) = joints::swing_twist(fitted);
+                            assert!(rotation.abs() <= stop + 1e-10, "body {i}, {rotation}");
+                            assert!(fitted.dot(limit.project(fitted)).abs() > 1. - 1e-10);
+                            assert!(fitted.dot(limit.project(-rel)).abs() > 1. - 1e-10);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_caught_ski_does_not_buy_extra_limb_motion() {
