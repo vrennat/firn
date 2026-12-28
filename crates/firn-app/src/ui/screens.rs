@@ -10,6 +10,7 @@ mod map;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod navigation;
 mod overview;
+mod photo;
 mod places;
 mod playback;
 mod race;
@@ -47,6 +48,12 @@ pub fn draw_screen(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    if session.photo.is_some() {
+        let command = photo::draw(ctx, theme, session, device, scale);
+        paint_toast(ctx, theme, session, scale);
+        paint_version(ctx, theme, scale);
+        return command;
+    }
     let below = match session.screen {
         Screen::Loading { .. } => draw_loading(ctx, theme, session, scale),
         Screen::Expedition => expedition::draw(ctx, theme, session, device, scale),

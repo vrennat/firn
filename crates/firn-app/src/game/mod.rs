@@ -12,6 +12,7 @@ pub(crate) mod map;
 mod menus;
 pub use menus::{Confirm, Guide, MenuItem, Tone};
 pub(crate) use menus::{OverviewOrigin, weather_sliders};
+pub(crate) mod photo;
 pub mod places;
 pub(crate) mod playback;
 pub mod race;
@@ -304,6 +305,7 @@ pub enum UiCommand {
     MapCentre,
     MapMark,
     EnterReplay,
+    Photo(photo::Command),
     ClearTracks,
     ClearPin,
     CycleOverlay,
@@ -341,6 +343,7 @@ pub struct GameSession {
     pub replay_buffer: ReplayBuffer,
     pub replay_player: Option<ReplayPlayer>,
     pub(crate) playback: playback::Playback,
+    pub(crate) photo: Option<photo::Photo>,
     pub last_replay_frame: Option<ReplayFrame>,
     pub trail: Trail,
     pub(crate) map: map::MountainMap,
@@ -475,6 +478,7 @@ impl GameSession {
             replay_buffer: ReplayBuffer::new(&replay_cfg),
             replay_player: None,
             playback: Default::default(),
+            photo: None,
             last_replay_frame: None,
             trail: Trail::default(),
             map: Default::default(),
@@ -708,7 +712,9 @@ impl GameSession {
 
     /// Only a running simulation or playing replay supplies fresh world audio.
     pub fn wants_paused_audio(&self) -> bool {
-        if self.screen == Screen::Replay {
+        if self.photo.is_some() {
+            true
+        } else if self.screen == Screen::Replay {
             self.replay_player
                 .as_ref()
                 .is_none_or(ReplayPlayer::is_paused)
@@ -863,6 +869,17 @@ impl GameSession {
     /// opened from Pause), zero simulation ticks run and `Ride` remainder is
     /// completely untouched.
     pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
+        let dt_clamped = dt.clamp(0.0, 0.05);
+        if let Some((_, t)) = &mut self.status_banner {
+            *t -= dt_clamped as f32;
+            if *t <= 0.0 {
+                self.status_banner = None;
+            }
+        }
+        if self.photo.is_some() {
+            self.step_photo(dt_clamped, input, look, actions);
+            return;
+        }
         // A retained pose can span many redraws. Events belong to one frame.
         self.last_snapshot.events.clear();
         // Shared menu/ski buttons (A, X, Y, Enter and Space) must be
@@ -875,17 +892,10 @@ impl GameSession {
             self.menu_space &= input.body != 0;
         }
         self.menu_buttons.0 &= input.buttons.0;
-        let dt_clamped = dt.clamp(0.0, 0.05);
         if self.settings.reduced_motion {
             self.transition_t = 1.0;
         } else {
             self.transition_t = (self.transition_t + dt_clamped as f32 * 5.2).min(1.0);
-        }
-        if let Some((_, t)) = &mut self.status_banner {
-            *t -= dt_clamped as f32;
-            if *t <= 0.0 {
-                self.status_banner = None;
-            }
         }
 
         // The scene behind a dialog keeps moving, but only the dialog hears input.
@@ -915,6 +925,12 @@ impl GameSession {
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::MountainMap => self.step_map(dt_clamped, input, look, actions, camera_confirm),
+            Screen::Pause | Screen::Replay
+                if actions.photo.open
+                    || self.screen == Screen::Replay && actions.photo.pad_down =>
+            {
+                self.frame_photo(photo::Command::Open);
+            }
             Screen::Replay => self.step_replay(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause => self.step_pause(actions),
             Screen::Settings { return_to } => {
@@ -934,6 +950,9 @@ impl GameSession {
                 }
             }
             Screen::Wardrobe { .. } => self.step_wardrobe(dt_clamped, look, actions),
+        }
+        if let Some(photo) = &mut self.photo {
+            photo.release_first(input, look);
         }
     }
 }

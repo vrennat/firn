@@ -295,6 +295,33 @@ skis, hold to spin, crouch and flick up to pop off, to the side you hold. A load
 takes longer to start rotating. In a pipe, steer left up one wall and right up the next.
 Centre the stick to coast or steer down the pipe to leave the line.
 
+### Replay and photo mode
+
+Choose **Photo mode** from Pause, or press `V` while paused. In a replay,
+drag the timeline to pause on a moment. Step one recorded frame at a time
+with D-pad left / right or `,` / `.`. Choose **Photo**, press D-pad down or
+press `V` to take the current camera with you. Back returns to the same
+pause menu or replay, including whether it was playing.
+
+| Photo control | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Move, look | Left stick, right stick | WASD, arrows or right-drag |
+| Rise, lower | RT / LT or R2 / L2 | Space / Shift |
+| Orbit the skier or fly free | Y or Triangle | `O` |
+| Narrow or widen the field of view | D-pad left / right | `[` / `]` |
+| Roll | LB / RB or L1 / R1 | `Q` / `E` |
+| Fine adjustment | D-pad down | `Z` |
+| Thirds grid | D-pad up | `G` |
+| Hide or show tools | X or Square | `H` |
+| Restore the starting view | Start or Options | `R` |
+| Save photo | A or Cross | Enter |
+| Back | B or Circle | Esc |
+
+In orbit, push forward or back to change distance. **Save photo** writes
+a new PNG to **Pictures/Firn** or starts a browser download. The photo
+uses the window's proportions and leaves out the tools and version stamp,
+even with the grid on. Ordinary screenshots and feedback keep the stamp.
+
 ### Mountain map
 
 Press the touchpad, D-pad left or `M` while skiing. The 3D map opens with

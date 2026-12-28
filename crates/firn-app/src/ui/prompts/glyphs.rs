@@ -76,13 +76,19 @@ impl PromptGlyph {
                 Self::Fly => One(Wasd),
                 Self::Zoom => Pair(Key("Space"), Key("Shift")),
                 Self::Camera | Self::ReplayView => One(Key("C")),
+                Self::ReplayStep => Pair(Key(","), Key(".")),
+                Self::PhotoGrid => One(Key("G")),
+                Self::PhotoFine => One(Key("Z")),
+                Self::PhotoReset => One(Key("R")),
+                Self::PhotoTools => One(Key("H")),
+                Self::PhotoFov => Pair(Key("["), Key("]")),
                 Self::SlowMo => One(Key("T")),
                 Self::FreeOrbit => One(Key("O")),
                 #[cfg(not(target_arch = "wasm32"))]
                 Self::Feedback => One(Key("F")),
                 Self::Go => One(Key("W")),
                 Self::Slow => Pair(Key("S"), Key("Shift")),
-                Self::Switch => One(Key("V")),
+                Self::Switch | Self::PhotoMode => One(Key("V")),
                 Self::Turn | Self::Spin => Pair(Key("A"), Key("D")),
                 Self::Flip => Pair(Key("S"), Key("W")),
                 Self::Pop => One(Key("Space")),
@@ -106,11 +112,13 @@ impl PromptGlyph {
         match self {
             Self::Confirm => One(Face(FaceButton::South)),
             Self::Back => One(Face(FaceButton::East)),
-            Self::ActionX | Self::HoldRestart | Self::TapRestart | Self::SlowMo => {
-                One(Face(FaceButton::West))
-            }
+            Self::ActionX
+            | Self::HoldRestart
+            | Self::TapRestart
+            | Self::SlowMo
+            | Self::PhotoTools => One(Face(FaceButton::West)),
             Self::ActionY | Self::SetPin | Self::FreeOrbit => One(Face(FaceButton::North)),
-            Self::Pause => One(Menu),
+            Self::Pause | Self::PhotoReset => One(Menu),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Feedback => One(View),
             Self::Tabs => Pair(Shoulder(lb), Shoulder(rb)),
@@ -129,10 +137,10 @@ impl PromptGlyph {
             Self::MapTurn => One(Stick("R", Across)),
             Self::Gondola => One(Dpad(Right)),
             Self::Navigate => One(Dpad(All)),
-            Self::Horizontal => One(Dpad(Across)),
+            Self::Horizontal | Self::ReplayStep | Self::PhotoFov => One(Dpad(Across)),
             Self::Vertical => One(Dpad(Vertical)),
-            Self::ReplayView | Self::SettingUp => One(Dpad(Up)),
-            Self::Switch | Self::SettingDown => One(Dpad(Down)),
+            Self::ReplayView | Self::SettingUp | Self::PhotoGrid => One(Dpad(Up)),
+            Self::Switch | Self::SettingDown | Self::PhotoMode | Self::PhotoFine => One(Dpad(Down)),
             Self::Fullscreen | Self::Volume => One(Unbound),
             Self::Orbit | Self::Grab => One(Stick("R", All)),
             Self::Fly => One(Stick("L", All)),

@@ -146,6 +146,24 @@ impl ReplayPlayer {
         self.reduced_motion = enabled;
     }
 
+    /// Stop on a recorded sample, including the irregular last sample of a run.
+    /// From an interpolated pose the first tap goes to the nearest sample in
+    /// the requested direction. Neither end wraps.
+    pub(crate) fn step_sample(&mut self, forward: bool) {
+        let frames = &self.clip.snapshots;
+        let index = if forward {
+            frames.partition_point(|s| s.record_time <= self.replay_time)
+        } else {
+            frames
+                .partition_point(|s| s.record_time < self.replay_time)
+                .saturating_sub(1)
+        };
+        self.paused = true;
+        if let Some(frame) = frames.get(index) {
+            scrub(self, frame.record_time);
+        }
+    }
+
     /// Advances playback by `real_dt` seconds and produces the next [`ReplayFrame`].
     pub fn step(&mut self, real_dt: f64, terrain: &dyn Terrain) -> Option<ReplayFrame> {
         if self.clip.is_empty() {
@@ -156,8 +174,8 @@ impl ReplayPlayer {
         } else {
             real_dt.clamp(0.0, 0.1)
         };
-        // The lens continues its subtle handheld motion on a paused shot.
-        self.real_clock += real_dt.clamp(0.0, 0.1);
+        // Hold handheld motion on the same frame as the skier.
+        self.real_clock += dt;
 
         let auto_speed = self.plan.speed_at(self.replay_time);
         let playback_speed = if self.paused {

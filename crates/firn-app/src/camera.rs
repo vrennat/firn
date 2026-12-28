@@ -6,6 +6,7 @@ mod flight;
 pub mod lens;
 mod mount;
 mod overview;
+pub(crate) mod photo;
 mod response;
 pub mod rig;
 

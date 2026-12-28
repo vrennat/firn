@@ -2,6 +2,8 @@
 //! tracking, and discrete menu navigation actions (SPEC 8.3, 14).
 
 mod feet;
+mod photo;
+pub(crate) use photo::PhotoInput;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod feet_tests;
 
@@ -34,6 +36,8 @@ pub struct InputOptions {
     /// Someone is skiing: the right stick is the body, W goes and S slows down, and a
     /// stick held still may be meant. Otherwise these fly a camera.
     pub riding: bool,
+    /// A small, steady stick deflection can be intentional when framing.
+    pub framing: bool,
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
@@ -51,6 +55,7 @@ impl Default for InputOptions {
             look_sensitivity: 1.0,
             deadzone: 0.1,
             riding: false,
+            framing: false,
             aloft: false,
             soaring: false,
         }
@@ -73,6 +78,8 @@ pub struct MenuActions {
     pub camera_cycle: bool,
     /// The next view in a replay, where the camera button changes the shot.
     pub replay_view: bool,
+    pub photo: PhotoInput,
+    pub frame_step: i8,
     pub action_x: bool,
     pub action_y: bool,
     pub outfit_prev: bool,
@@ -397,7 +404,6 @@ impl Controls {
 
     /// Swallows any keys or gamepad buttons still held when a modal box closes so
     /// typed letters, Enter, Space, or Esc cannot leak into the resumed game.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn disarm_after_modal(&mut self) {
         self.feet = feet::Footwork::default();
         self.swallowed.extend(self.keys.drain());
@@ -771,7 +777,7 @@ impl Controls {
         dt: f64,
         options: InputOptions,
     ) -> (InputFrame, DVec2, MenuActions) {
-        let pad = self.centred(pad, dt, options.riding);
+        let pad = self.centred(pad, dt, options.riding || options.framing);
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
         let feet = options.riding && options.layout == SkiControls::TwoFeet;
@@ -818,6 +824,9 @@ impl Controls {
                     pad_edge(pad.rb, self.prev_pad.rb)
                 },
             replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
+            photo: self.photo_input(pad, key_edge),
+            frame_step: i8::from(key_edge(Period) || right && pad.dpad_right)
+                - i8::from(key_edge(Comma) || left && pad.dpad_left),
             action_x: key_edge(KeyX) || key_edge(KeyR) || pad_edge(pad.west, self.prev_pad.west),
             action_y: key_edge(KeyY) || key_edge(KeyP) || pad_edge(pad.north, self.prev_pad.north),
             outfit_prev: key_edge(BracketLeft) || older,
@@ -1162,7 +1171,7 @@ mod tests {
                 UiCommand::GoOverview
             );
             let tick = game.last_snapshot.tick;
-            for _ in 0..4 {
+            for _ in 0..5 {
                 press(&mut game, ArrowDown);
             }
             assert_eq!(
