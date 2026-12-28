@@ -832,6 +832,48 @@ fn both_poles_and_the_near_sleeve_pass_beside_the_trunk() {
 }
 
 #[test]
+fn a_swinging_pole_passes_outside_the_folded_knees_and_skis() {
+    let (mut ride, _) = trees_on_slope(
+        Lane::Groomed,
+        SkiPreset::AllMountain,
+        60.,
+        18.7063,
+        &[(0.0865, 0., 0.3031), (-1.4706, 1.3255, 0.31)],
+    );
+    let mut anim = Animator::new(&Default::default());
+    let mut hit = None;
+    let mut frames = 0;
+    for _ in 0..240 {
+        let s = get_up(&mut ride, DT, &mut hit);
+        let pose = anim.on_hill(&s, &*ride.hill, DT);
+        if s.rise <= 0. {
+            continue;
+        }
+        frames += 1;
+        let skel = anim.skeleton();
+        let at = |b| skel.world_bone_position(b, pose.origin, &pose.bones);
+        for pole in [Bone::PoleL, Bone::PoleR] {
+            let dir = skel.world_bone_rotation(pole, &pose.bones) * DVec3::NEG_Y;
+            let shaft = [at(pole), at(pole) + dir * skel.pole_len];
+            assert!(between(shaft, [at(Bone::Pelvis), at(Bone::Spine3)]) > 0.17);
+            for (side, (knee, boot)) in [(Bone::ShankL, Bone::BootL), (Bone::ShankR, Bone::BootR)]
+                .into_iter()
+                .enumerate()
+            {
+                assert!(between(shaft, [at(knee), at(boot)]) > 0.085);
+                if s.skis[side].attached {
+                    let ski = |i| at(Bone::ski_bone(side, i));
+                    let mid = ski(SKI_BONES / 2);
+                    let ends = [0, SKI_BONES - 1].map(|i| mid + (ski(i) - mid) / 0.92);
+                    assert!(between(shaft, ends) > 0.05, "{pole:?} at {}", s.time);
+                }
+            }
+        }
+    }
+    assert!(frames > 30);
+}
+
+#[test]
 fn a_released_ski_leaves_and_returns_at_the_boot() {
     for (speed, across) in [(18., 0.12), (13., 0.)] {
         let r = tree_recovery(speed, across, 0.16, 60);

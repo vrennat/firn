@@ -2,7 +2,7 @@
 use firn_sim::{math::closest, terrain::Obstacle};
 use glam::{DQuat, DVec3};
 
-use super::Trunk;
+use super::{Trunk, snow::Snow};
 use crate::character::{
     clear::{self, Thick},
     plant,
@@ -119,10 +119,15 @@ impl Trunk {
     pub fn pole(
         &mut self,
         side: usize,
-        pole: Pole,
+        mut pole: Pole,
+        parts: &[Thick],
+        out: DVec3,
         ground: &dyn Fn(f64, f64) -> f64,
         dt: f64,
     ) -> DVec3 {
+        if !parts.is_empty() {
+            pole.clear(parts, out, ground, dt);
+        }
         if self.tree.is_none() && !self.guiding {
             return pole.dir;
         }
@@ -142,12 +147,8 @@ impl Trunk {
         let Some(previous) = pole.previous else {
             return target;
         };
-        // Braking every time a hand changes direction makes the basket
-        // flick back and forth. Carry some of its speed through the turn.
         let next = if self.guiding {
-            let travel = arm.swing.reject_from(previous) * dt;
-            let change = (target - previous - travel).clamp_length_max(215. * dt * dt);
-            let next = (previous + travel + change).normalize_or(target);
+            let next = pole.follow(previous, arm.swing, target, parts, out, &self.snow, dt);
             // The grip can carry the shaft into a second tree even
             // while the basket is braking. Guard that shorter sweep.
             let next = self.tree.map_or(next, |tree| {
@@ -159,10 +160,10 @@ impl Trunk {
                 carried.beside(
                     tree,
                     self.neighbour,
-                    velocity * 0.010,
-                    0.065,
+                    velocity * 0.021,
+                    0.084,
                     ground,
-                    6.4 * dt,
+                    8. * dt,
                 )
             });
             // With the shaft almost flat it is the rim of the basket
@@ -203,19 +204,45 @@ impl Pole {
             .map_or(target, |old| plant::sweep(old, target, limit))
     }
 
-    pub fn clear(
-        &mut self,
-        parts: &[Thick],
-        out: DVec3,
-        ground: &dyn Fn(f64, f64) -> f64,
-        dt: f64,
-    ) {
+    fn clear(&mut self, parts: &[Thick], out: DVec3, ground: &dyn Fn(f64, f64) -> f64, dt: f64) {
         let free = clear::pole(self.grip, self.dir, self.length, parts, out);
         let target = self
             .dir
-            .lerp(free, 1. - (-24. * dt).exp())
+            .lerp(free, 1. - (-36. * dt).exp())
             .normalize_or(self.dir);
         self.dir = self.turn(target, ground, 12. * dt);
+    }
+
+    /// A free target can still take the shaft through a knee on the way
+    /// there. Keep the swing's momentum, checking the next actual position
+    /// against the folded legs and both skis before the tree and snow stops.
+    fn follow(
+        &self,
+        previous: DVec3,
+        swing: DVec3,
+        target: DVec3,
+        parts: &[Thick],
+        out: DVec3,
+        snow: &Snow,
+        dt: f64,
+    ) -> DVec3 {
+        let coast = previous + swing.reject_from(previous) * dt;
+        let steer = |dir: DVec3, accel: f64| {
+            (coast + (dir - coast).clamp_length_max(accel * dt * dt)).normalize_or(dir)
+        };
+        // Save part of the available wrist acceleration to turn around
+        // a moving shin. A free swing needs less of it.
+        let next = steer(target, 100.);
+        let mut free = clear::pole(self.grip, next, self.length, parts, out);
+        // When the shaft is nearly upright, a falling hand can bury the
+        // tip in one frame. Start opening the angle over the local plane.
+        let cosine = (-snow.height(self.grip) / self.length).clamp(-1., 0.);
+        if free.dot(snow.up) < cosine {
+            let along = free.reject_from(snow.up).normalize_or(out);
+            free = (snow.up * cosine + along * (1. - cosine * cosine).sqrt()).normalize_or(free);
+        }
+        let away = plant::sweep(next, free, 5. * dt);
+        plant::sweep(previous, steer(away, 195.), 11. * dt)
     }
 
     /// Aim for the tangent point on the trunk or, if only the basket can

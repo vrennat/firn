@@ -1360,8 +1360,9 @@ impl Animator {
         // Only visible, attached skis reach into the path of a swinging
         // pole. A released ski has its own path back to the binding.
         let mut obstacles = [shaft[0]; 8];
-        let mut count = shaft.len();
+        let mut count = 0;
         if snapshot.mode == SkierMode::Crashed {
+            count = shaft.len();
             obstacles[..count].copy_from_slice(&shaft);
             for ski in self.trunk.bases.iter().flatten() {
                 obstacles[count] = *ski;
@@ -1756,6 +1757,9 @@ impl Animator {
                 let floor = |x, z| (view.ground)(x, z) + skim * (1. - release) - sink * release;
                 let load = smoothstep(0.09, 0.29, snapshot.rise) * (1. - unload);
                 let (pin, slide) = strap.brace(grip_p, length, &floor, load);
+                // Load the grip only as the pole points down. On an
+                // upturned pole the same slide buries the cap by the glove.
+                let slide = slide * (1. - smoothstep(-0.35, 0.05, last.dot(snow_up)));
                 let aim = away.normalize_or(last).lerp(pin, load);
                 let mut dir = super::plant::brace(
                     grip_p,
@@ -1826,16 +1830,20 @@ impl Animator {
                 (grip_p, pole_dir, true)
             };
             // The next plant starts at the visible basket, even after a fall.
-            let mut pole = Pole {
+            let pole = Pole {
                 grip: grip_p,
                 dir: pole_dir,
                 previous: self.pole_axes[side_idx],
                 length,
             };
-            if snapshot.mode == SkierMode::Crashed {
-                pole.clear(&obstacles[..count], trail_out, view.ground, dt);
-            }
-            let pole_dir = self.trunk.pole(side_idx, pole, view.ground, dt);
+            let pole_dir = self.trunk.pole(
+                side_idx,
+                pole,
+                &obstacles[..count],
+                trail_out,
+                view.ground,
+                dt,
+            );
             if held {
                 strap.hold(grip_p, pole_dir, length, snapshot.velocity);
             }
