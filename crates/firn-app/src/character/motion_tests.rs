@@ -1577,9 +1577,24 @@ fn a_dropped_ski_can_stay_by_the_trunk_while_the_skier_slides_away() {
 
 #[test]
 fn a_wide_tip_can_swing_past_a_sapling_during_the_tumble() {
-    for offset in [-0.17, 0.17] {
-        let r = recover_on(Lane::Groomed, SkiPreset::Float, 60., 10., offset, 0.115, 60);
-        assert!((0.06..0.24).contains(&r.tumble), "{r:?}");
+    // At speed a more glancing blow sheds the near ski before the
+    // tip swings past. Also exercise the wider line at a slower pace.
+    for (speed, across) in [(10., 0.10), (4., 0.17)] {
+        for offset in [-across, across] {
+            let r = recover_on(
+                Lane::Groomed,
+                SkiPreset::Float,
+                60.,
+                speed,
+                offset,
+                0.115,
+                60,
+            );
+            assert!(
+                (0.06..0.24).contains(&r.tumble),
+                "{speed} m/s {offset} m {r:?}"
+            );
+        }
     }
 }
 
