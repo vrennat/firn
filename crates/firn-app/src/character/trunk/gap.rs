@@ -190,7 +190,7 @@ impl Trunk {
         let tall = (scale - 1.).max(0.);
         let turn = self.gap.map_or(0., |gap| {
             let along = gap.across.cross(DVec3::Y);
-            let downhill = along * along.dot(self.snow.up).signum();
+            let downhill = along.dot(self.snow.up).signum();
             let feet = (at(BootL) + at(BootR)) * 0.5;
             // Across a wider opening the ankles can already be through
             // while the knees are still folded across the skier's path.
@@ -210,12 +210,18 @@ impl Trunk {
             // through head first uphill. Remember part of the last turn
             // so a small change in lean can't reverse it.
             let facing = DQuat::from_axis_angle(self.snow.up, self.swivel.pos * 0.5) * upper;
-            let goal = if facing.dot(downhill) < -0.32 {
+            let direction = if facing.dot(along) * downhill < -0.32 {
                 -downhill
             } else {
                 downhill
             };
-            let aim = upper.cross(goal).y.atan2(upper.dot(goal));
+            // When both skis have to follow the slot, aim along the
+            // slope itself. A horizontal heading cuts the turn short
+            // and catches the downhill corner of the pack.
+            let guided = if both { 1. - room } else { 0. };
+            let axis = DVec3::Y.lerp(self.snow.up, guided).normalize();
+            let goal = gap.across.cross(axis) * direction;
+            let aim = upper.cross(goal).dot(axis).atan2(upper.dot(goal));
             let width = upper.dot(gap.across).abs();
             let side_on = smoothstep(0.12, 0.58, width);
             // A single free leg swings wider as it comes back under the hip.
@@ -231,8 +237,9 @@ impl Trunk {
                 0.
             };
             let limit = 1.34 + 0.52 * broad.max(gap.pivot);
-            let carry = tall * narrow;
-            let ease = 1. - smoothstep(0.26, 0.45, s.rise - 0.6 * carry);
+            // Hold that turn until the back clears the far trunk.
+            let carry = 0.6 * tall * narrow + 0.08 * guided;
+            let ease = 1. - smoothstep(0.26, 0.45, s.rise - carry);
             let mut yaw = aim.clamp(-limit, limit) * narrow.max(broad) * side_on;
             if both {
                 // With the head above the hips the shoulders give little

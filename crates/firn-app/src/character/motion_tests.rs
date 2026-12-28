@@ -769,20 +769,26 @@ fn the_dressed_skier_gets_up_on_firm_snow_between_the_trunks() {
             -0.3749,
         ),
     ] {
-        let (ride, trees) = trees_on_slope(
-            lane,
-            ski,
-            start,
-            speed,
-            &[(offset, 0., 0.275), (offset + dx, dz, 0.31)],
-        );
         let mesh = people::build(&Look::default(), ski, people::Detail::Near, &mut closet);
-        let (snow, bark, released) = dressed_clearance(ride, &trees, &mesh, Default::default(), 60);
-        assert!(!released);
-        // A ski edge or the spike can dig in a little. Also catch a
-        // correction that lifts the whole skier above the snow.
-        assert!((-0.03..0.01).contains(&snow), "{ski:?} snow gap {snow} m");
-        assert!(bark >= 0., "{ski:?} trunk gap {bark} m");
+        for hz in [30, 60, 120] {
+            let (ride, trees) = trees_on_slope(
+                lane,
+                ski,
+                start,
+                speed,
+                &[(offset, 0., 0.275), (offset + dx, dz, 0.31)],
+            );
+            let (snow, bark, released) =
+                dressed_clearance(ride, &trees, &mesh, Default::default(), hz);
+            assert!(!released, "{ski:?} at {hz} Hz");
+            // A ski edge or the spike can dig in a little. Also catch a
+            // correction that lifts the whole skier above the snow.
+            assert!(
+                (-0.03..0.01).contains(&snow),
+                "{ski:?} at {hz} Hz, snow gap {snow} m"
+            );
+            assert!(bark >= 0., "{ski:?} at {hz} Hz, trunk gap {bark} m");
+        }
     }
 }
 
