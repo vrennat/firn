@@ -40,8 +40,10 @@ fn stripe(d: f32, wide: f32) -> f32 {
     // The groomer's cord is only on the level parts.
     let cord = smoothstep(.90, .985, n.y);
     let a = vec4f(w.a.x, w.a.y * cord, w.a.z, w.a.w);
-    // Less than no rock: a built wall never shows any.
-    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1.), vec3f(w.more.z, -n.xz / max(n.y, .05)));
+    // Negative rock marks the mesh. Fade the milled finish as the
+    // machine-cut banks blend back into the surrounding hill.
+    let milled = smoothstep(.02, .62, w.more.w);
+    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1. - milled), vec3f(w.more.z, -n.xz / max(n.y, .05)));
     pastWalls = smoothstep(-.015, .015, w.clear);
     let snow = surfaceColor(t);
     // Blue dye from a spray can: along the lip, and across from lip to lip.
@@ -51,5 +53,11 @@ fn stripe(d: f32, wide: f32) -> f32 {
     let along = w.more.y - 12. * round(w.more.y / 12.);
     let across = stripe(along + .10 * (soft.y - .5), .16) * step(-.1, w.more.x);
     let dye = saturate(max(lip * .95, across * .62) * (.72 + .5 * soft.z)) * smoothstep(.25, .8, w.more.w);
-    return vec4f(snow.rgb * mix(vec3f(1.), vec3f(.13, .40, .92), dye), 1.);
+    // Shallow scratches along the cutter's pass. Use distance along the
+    // curved face, so the grain doesn't stretch on the nearly vertical lip.
+    let groove = w.more.x + .014 * (soft.y - .5);
+    let nap = field(vec2f(groove * 8., w.more.y * .62)).z - .5;
+    let visible = (1. - cord) * milled * (1. - smoothstep(.035, .14, fwidth(groove)));
+    let cut = 1. + visible * (.095 * nap + .045 * (soft.x - .5));
+    return vec4f(snow.rgb * cut * mix(vec3f(1.), vec3f(.13, .40, .92), dye), 1.);
 }

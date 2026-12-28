@@ -541,6 +541,7 @@ fn surfaceColor(t:Tile)->vec4f{
     // Tracks are kept on maps seen from above, which cannot show them on a steep
     // built wall.
     let built=t.b.w<-.5;
+    let milled=saturate(-1.-t.b.w);
     let mapped=select(1.,smoothstep(.5,.8,t.normal.y),built);
     let drawn=line(p,pixelFoot)*mapped;
     // Project last frame's pixel travel onto the local rib phase. The
@@ -573,7 +574,7 @@ fn surfaceColor(t:Tile)->vec4f{
         let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
         var snow=(bounce+key)*snowTint*(1.+.10*fresh.high);
         if dist<480. && lit>.01 {
-            let midGloss=t.a.w*.75+t.b.x*.45;
+            let midGloss=(t.a.w*.75+t.b.x*.45)*(1.-.88*milled);
             let horizonGuard=smoothstep(-.03,.18,dot(n,sun))*(1.-smoothstep(150.,480.,dist));
             snow+=lit*horizonGuard*glare(saturate(dot(n,normalize(v+sun))),midGloss,.5+.5*fresh.patches);
         }
@@ -725,7 +726,9 @@ fn surfaceColor(t:Tile)->vec4f{
         - scrapedSub * vec3f(.12, .06, .01);
     let fresnel = pow(1. - saturate(dot(n, v)), 4.);
     // The walls of a trench hide the sky that its floor would mirror; back-slopes hide sun glare.
-    let gloss = saturate(ice + (.62+.5*fresh.patches) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
+    let polish = saturate(ice + (.62+.5*fresh.patches) * crust + track * (.58 - .45 * deep) + .12 * cord + scrapedSub * .28);
+    // Even hard snow has a loose, rough skin after a pipe cutter passes.
+    let gloss = polish * (1. - .88 * milled);
     let horizonGuard = smoothstep(-.04, .16, dot(ground, sun));
     let shine = glare(saturate(dot(n, normalize(v + sun))), gloss, .5+.5*fresh.patches+.18*fresh.fine) * horizonGuard;
     let crystal = saturate(.10 + .045 * cord + .16 * powder + .36 * hoar + .08 * crust + .04 * ice) * (1. - wet) * (1. - rock);
@@ -754,8 +757,12 @@ fn surfaceColor(t:Tile)->vec4f{
     // Cool skylight scattered back from the walls of a powder trench.
     color += vec3f(.10, .19, .28) * frame.ambient.rgb * svf * deep * (1. - .68 * lit) * (.38 + .62 * cavity) * (1. - rock);
     // Realtime alpine IBL Fresnel reflection replaces hardcoded cyan tint so glazed snow & ice match the live sky.
-    let envRef = envReflect(reflect(-v, n), clamp(.44 - gloss * .36, .06, .46)) * svf;
-    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * (.08 + gloss * .42 + ice * .22) * (1. - hidden) + lit * shine;
+    // The environment includes a sun disc, even on the shaded side of
+    // the pipe. Scatter that light broadly and leave glints to lit grains.
+    let rough = mix(clamp(.44 - gloss * .36, .06, .46), .86, milled);
+    let envRef = envReflect(reflect(-v, n), rough) * svf;
+    let mirror = (.08 + gloss * .42 + ice * .22) * (1. - .83 * milled);
+    color += mix(vec3f(.68, .85, .98) * daylight(), envRef, .78) * fresnel * mirror * (1. - hidden) + lit * shine;
     // Backlit snow-crest subsurface scattering through powder rims, sastrugi ridges and lip crests.
     let crest = saturate(cut.z * 14. + max(0., dug.height) * 5. + max(0., fresh.high) * (.25 * wind + .10 * powder) * intact);
     let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
