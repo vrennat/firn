@@ -174,6 +174,9 @@ pub(crate) fn run(
         }
     }
     assert_eq!(down, 26);
+    super::menus::replay_lead_in(game, |e| matches!(e, firn_sim::snapshot::SimEvent::Takeoff))?;
+    draw(Some("10f-jump"), game, KeyboardMouse)?;
+    game.apply_command(UiCommand::ExitReplay);
 
     let spawn = trial::approach(game.ride.hill.world().unwrap(), 0, &trial::Entry::default());
     game.restart_with_tuning(("park".into(), spawn));

@@ -42,6 +42,25 @@ pub(crate) fn wait_for_place(game: &mut GameSession) -> Result<(), String> {
     game.load_error().map_or(Ok(()), |err| Err(err.into()))
 }
 
+/// Hold just before a recorded moment so its position on the replay timeline
+/// can be checked against the skiing. Never synthesize an event for the UI.
+pub(crate) fn replay_lead_in(
+    game: &mut GameSession,
+    matches: impl Fn(firn_sim::snapshot::SimEvent) -> bool,
+) -> Result<(), String> {
+    game.apply_command(UiCommand::EnterReplay);
+    let at = game
+        .replay_player
+        .as_ref()
+        .and_then(|p| p.clip().events.iter().rev().find(|e| matches(e.event)))
+        .ok_or("expected a recorded event in the replay")?
+        .record_time;
+    game.apply_command(UiCommand::ReplayTogglePause);
+    game.apply_command(UiCommand::ReplayScrub(at - 0.45));
+    step(game, MenuActions::default());
+    Ok(())
+}
+
 /// A live run, its map and a waypoint back on skis. Uses the same input,
 /// projection, terrain and controller legend as the interactive game.
 pub(crate) fn map(
@@ -363,6 +382,20 @@ pub(crate) fn run(
     game.apply_command(ReplayToggleOrbit);
     step(game, MenuActions::default());
     capture("10b-orbit", game, Gamepad)?;
+    game.apply_command(ReplayToggleOrbit);
+    game.apply_command(ReplayTogglePause);
+    for _ in 0..180 {
+        step(game, MenuActions::default());
+    }
+    capture("10c-playing", game, Gamepad)?;
+    step(
+        game,
+        MenuActions {
+            left: true,
+            ..Default::default()
+        },
+    );
+    capture("10d-scrub", game, Gamepad)?;
     game.apply_command(ExitReplay);
     game.controller_lost();
     game.transition_t = 1.;

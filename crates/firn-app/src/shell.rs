@@ -1826,6 +1826,16 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
+    crate::capture::menus::replay_lead_in(&mut session, |e| matches!(e, SimEvent::Crash { .. }))?;
+    capture(
+        "10e-fall",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+    session.apply_command(UiCommand::ExitReplay);
+
     // 7. Restart via InputFrame hold (must trigger SimEvent::Restart).
     let hold_restart = InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, Buttons::RESTART);
     let mut restarted = false;
