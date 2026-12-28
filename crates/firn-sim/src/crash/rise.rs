@@ -74,6 +74,9 @@ pub(super) struct Rise {
     /// Offset of the pushing palm from the moving patch of snow.
     brace: DVec3,
     speed: [f64; 2],
+    /// Hip motion relative to the gliding patch of snow at the handoff.
+    drift: DVec3,
+    spin: DVec3,
     support: f64,
     support_speed: f64,
     /// Body weight distributed over a pair of ski bases, Pa on level snow.
@@ -460,6 +463,19 @@ impl Ragdoll {
         let brace = beside + (hand - beside).with_y(0.).clamp_length_max(0.12);
         let way = glide.normalize_or(spawn.heading);
         let yaw = crate::math::atan2(way.cross(spawn.heading).y, way.dot(spawn.heading));
+        // The hip can still be falling as the rest of the skier turns
+        // across the hill. Use its last displacement including split
+        // corrections. The glide below already carries the whole body.
+        let n = terrain.surface(w.com.x, w.com.z).normal();
+        let slide = glide.with_y(-glide.dot(n) / n.y.max(0.25));
+        let (drift, spin) = if self.finished() {
+            (DVec3::ZERO, DVec3::ZERO)
+        } else {
+            (
+                (self.hip_velocity - slide).clamp_length_max(1.5),
+                self.bodies[0].spin.clamp_length_max(5.),
+            )
+        };
         self.trace.end_slide();
         self.rise = Some(Rise {
             from,
@@ -472,6 +488,8 @@ impl Ragdoll {
             way,
             yaw,
             speed: [speed, spawn.speed],
+            drift,
+            spin,
             support: 0.,
             support_speed: 0.,
             pressure: w.mass * G / (2. * self.board.area),
@@ -603,6 +621,14 @@ impl Ragdoll {
             gathered.lerp(r.to[0].p, up),
             r.from[0].q.slerp(lean, down).slerp(r.to[0].q, up),
         );
+        // A cubic tangent carries the last velocity into the push. Both
+        // the offset and its derivative vanish before the legs bear weight.
+        let remaining = (1. - r.done / fmin(0.16, 0.24 * r.time)).max(0.);
+        if remaining > 0. {
+            let coast = r.done * remaining * remaining;
+            pelvis.p += r.drift * coast;
+            pelvis.q = DQuat::from_scaled_axis(r.spin * coast) * pelvis.q;
+        }
         let joint = |i: usize| {
             let arm = 4 + 3 * r.low;
             let blend = if (arm..arm + 3).contains(&i) {

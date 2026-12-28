@@ -926,6 +926,55 @@ fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
 }
 
 #[test]
+fn a_pole_push_carries_the_motion_of_the_falling_hips_into_the_rise() {
+    let x = firn_sim::test_hill::Lane::Groomed.centre();
+    let z = 60.;
+    let trunk = x + 0.12;
+    let hill = TestHill::with_obstacles(vec![Obstacle {
+        kind: ObstacleKind::Tree,
+        position: DVec3::new(trunk, TestHill::default().height(trunk, z + 9.), z + 9.),
+        radius: 0.34,
+        height: 9.5,
+        variant: 1,
+    }]);
+    let mut sim = Sim::new(
+        &hill,
+        Spawn {
+            x,
+            z,
+            speed: 8.,
+            heading: DVec3::Z,
+        },
+        Setup::default(),
+    );
+    let mut hit = None;
+    let mut v = DVec3::ZERO;
+    let mut w = DVec3::ZERO;
+    for _ in 0..3000 {
+        let s = sim.snapshot();
+        let p = s.pelvis;
+        let mut input = InputFrame::default();
+        if s.mode == SkierMode::Crashed && s.time - *hit.get_or_insert(s.time) >= 0.6 {
+            input.buttons = Buttons::POLE_PUSH;
+        }
+        sim.step(&hill, &input);
+        let s = sim.snapshot();
+        let next = (s.pelvis.p - p.p) / TICK;
+        let spin = (s.pelvis.q * p.q.conjugate()).to_scaled_axis() / TICK;
+        if s.rise > 0. {
+            // The hips were still sinking and rolling around the caught ski.
+            assert!(v.y < -0.3 && w.length() > 2.);
+            assert!(next.distance(v) < 0.1, "hip velocity {v:?} to {next:?}");
+            assert!(spin.distance(w) < 0.25, "hip spin {w:?} to {spin:?}");
+            return;
+        }
+        v = next;
+        w = spin;
+    }
+    panic!("never started to get up");
+}
+
+#[test]
 fn an_inverted_ski_clears_the_ice_as_the_knee_comes_under_the_hips() {
     // The upper ski was still attached when the other boot stepped back
     // in. Pulling both knees down at once dug a tip 33 cm into the ice.
