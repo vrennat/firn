@@ -136,6 +136,7 @@ pub struct Animator {
     shoulder: f64,
     shoulder_turn: f64,
     head_local_q: DQuat,
+    elbow_flare: DampedSpring1,
     hand_springs: [DampedSpring3; 2],
     pole_springs: [DampedSpring3; 2],
     pole_plants: [Plant; 2],
@@ -215,6 +216,7 @@ impl Animator {
             shoulder: 0.,
             shoulder_turn: 0.,
             head_local_q: DQuat::IDENTITY,
+            elbow_flare: DampedSpring1::default(),
             hand_springs: [
                 DampedSpring3::new(default_hand_l),
                 DampedSpring3::new(default_hand_r),
@@ -482,6 +484,7 @@ impl Animator {
             self.shoulder = 0.;
             self.shoulder_turn = 0.;
             self.head_local_q = DQuat::IDENTITY;
+            self.elbow_flare = DampedSpring1::default();
         }
 
         // Smooth acceleration estimate and edge rate.
@@ -1160,6 +1163,14 @@ impl Animator {
         self.shoulder = slide::over(&snapshot.grind, self.shoulder, path);
         let turn_back = self.shoulder * smoothstep(0.18, 0.9, -path.z);
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
+        // Open the shoulders further on snow to see past the leading
+        // hip. Leave the airborne look and rail balance to their poses.
+        let switch = self.shoulder_turn
+            * (1. - flight.aloft)
+            * (1. - fall)
+            * (1. - snapshot.grind.stance)
+            * (1. - tuck);
+        let open = switch.abs();
         // Load both poles with the chest, then open as the gloves
         // pass the hips. The shoulders lead the wrists into the push.
         let equipped = self.has_poles();
@@ -1193,7 +1204,7 @@ impl Animator {
                 + self.torso_pitch_lag.pos
                 + folded.x
                 + breath * 0.012,
-            folded.y + self.shoulder_turn * 0.52
+            folded.y + self.shoulder_turn * 0.52 + switch * 0.20
                 - upright_factor * 0.034 * (t * 2.1).sin() * (1. - flight.aloft),
             folded.z - self.hip_hike_roll.pos * 0.65 + 0.20 * across.y * rest_on_edge,
         ) + self.guard.chest() * (1. - flight.aloft);
@@ -1376,6 +1387,11 @@ impl Animator {
 
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
+        // Effort can fall away in one tick as a ski unloads. Let the
+        // elbows spread and settle at the same rate as the gloves.
+        let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
+        self.elbow_flare
+            .step(flail, self.tuning.hand_spring_omega, 1., dt);
         let arm_bump_lag_y = ((self.torso_y_lag.pos - pelvis_y_offset) * 0.85).clamp(-0.08, 0.08);
 
         // The grip and the shaft need different allowances. The skier
@@ -1510,9 +1526,11 @@ impl Animator {
             let look = self.shoulder_turn * sign;
             local_target.z -= 0.085 * look;
             local_target.x += sign * 0.065 * look.max(0.);
+            // Carry the leading glove low by the hip and the other
+            // higher, with room for either arm to swing into a stride.
+            local_target += DVec3::new(-sign * 0.075 * open, -sign * 0.055 * switch, -0.16 * open);
 
             // Fighting for balance on the snow.
-            let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
             if flail > 0.01 {
                 let phase = t * 5.2 + if side_idx == 0 { 0.0 } else { 1.8 };
                 local_target += DVec3::new(
@@ -1566,7 +1584,7 @@ impl Animator {
                     local_target += DVec3::new(
                         -sign * 0.03 * relax,
                         -0.065 * relax + 0.25 * stride,
-                        1.12 * stride - 0.09 * relax,
+                        (1.12 + 0.25 * open) * stride - 0.09 * relax,
                     ) * (1. - tuck);
                 }
             }
@@ -1702,7 +1720,7 @@ impl Animator {
             let elbow_local_pole = DVec3::new(
                 sign * (0.015
                     + 0.38 * carve_depth
-                    + 0.16 * flail.max(flight.fight)
+                    + 0.16 * self.elbow_flare.pos.max(flight.fight)
                     + self.tuning.flight.grabs.elbow * holds),
                 -0.62,
                 -0.74,
@@ -1776,8 +1794,9 @@ impl Animator {
                 // Straighten the wrist first, then roll the forearm
                 // inwards to lay the shaft alongside the sleeve. Bending
                 // the wrist alone leaves the handle across the fingers.
-                let bend = WRIST_REST * (1. - tuck_grip) * (1. - support);
-                let roll = sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck));
+                let bend = WRIST_REST * (1. - tuck_grip) * (1. - support) * (1. - open);
+                let roll =
+                    sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck)) + switch * 0.70;
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
@@ -1836,7 +1855,8 @@ impl Animator {
             let body = (pelvis_q * flight.pole(sign) + lag).normalize_or(DVec3::NEG_Y);
             // Open the trail while the elbows fold under the grips, then
             // bring the baskets back in as the skier settles into the tuck.
-            let fan = 0.88 * tuck * (1. - tuck);
+            // In switch the trailing shaft must also clear the skating boot.
+            let fan = 0.88 * tuck * (1. - tuck) + 0.30 * open;
             let trail = (desired_trail_dir + trail_out * fan).normalize_or(desired_trail_dir);
             // Let the uphill basket settle beside the back of the ski.
             // A vertical pole would have to pass through the bent leg.
@@ -2058,8 +2078,10 @@ impl Animator {
             return;
         }
 
-        // Whoever goes for speed carries the poles along the body from turn to turn.
-        if tuck > 0.02 {
+        // Carry the poles through a tuck or a tails-first stride. The
+        // alternating skate edges would otherwise call for a plant.
+        // Let any tip already planted finish its contact.
+        if tuck > 0.02 || snapshot.velocity.dot(snapshot.pelvis.forward()) < -0.18 * speed {
             return;
         }
 

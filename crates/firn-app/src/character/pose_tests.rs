@@ -990,6 +990,108 @@ fn ponytail_drapes_in_switch_and_streams_in_a_tuck() {
     assert!(tip.z < -0.16, "tuck: {tip}");
 }
 
+// On level snow the alternating edges of a skating stride can look
+// like turns to the pole-plant predictor. Start with a real pivot so
+// the animator has to pick up the change of direction itself.
+#[test]
+fn switch_skating_carries_both_poles_through_the_stride() {
+    use firn_sim::{
+        input::{Buttons, InputFrame},
+        sim::{Sim, Spawn},
+        snow::SnowPreset,
+        test_hill::Plane,
+    };
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    for (turn, hz) in [(-1., 60), (1., 60), (-1., 240), (1., 240)] {
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                speed: 6.,
+                heading: DVec3::Z,
+                ..Default::default()
+            },
+            Default::default(),
+        );
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut stepped = [false; 2];
+        let mut swing = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut last = [None; 2];
+        for frame in 0..6250 * hz / 1000 {
+            let ms = frame * 1000 / hz;
+            let pivot = (450..1950).contains(&ms);
+            let side = if (450..550).contains(&ms) { turn } else { 0. };
+            let button = if pivot {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            let skate = ms >= 2250;
+            let go = if skate { 1. } else { 0. };
+            let input = InputFrame::from_axes(side, 0., go, 0., button);
+            let steps = (frame + 1) * 1000 / hz - ms;
+            for _ in 0..steps {
+                sim.step(&hill, &input);
+            }
+            let s = sim.snapshot();
+            let view = AnimView {
+                dt: f64::from(steps) * 0.001,
+                ..flat()
+            };
+            let pose = anim.update(s, &view);
+            if !skate {
+                continue;
+            }
+            assert_eq!(s.mode, SkierMode::Skiing);
+            let forward = s.pelvis.forward();
+            assert!(s.velocity.dot(forward) < -2.);
+            assert_eq!(s.control.stroke, 0.);
+            let split = (s.boots[0].p - s.boots[1].p).dot(forward);
+            if split.abs() > 0.04 {
+                stepped[usize::from(split < 0.)] = true;
+            }
+            assert_eq!(
+                anim.diagnostics().pole_planted,
+                [false; 2],
+                "pivot {turn}, frame {frame}"
+            );
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let gaze = sk.world_bone_rotation(Bone::Head, &pose.bones) * DVec3::Z;
+            assert!(
+                gaze.dot(s.velocity) > 0.,
+                "lost sight of the path at {frame}"
+            );
+            let lead = usize::from(gaze.dot(s.pelvis.q * DVec3::X) < 0.);
+            for (i, [arm, elbow, wrist, _, pole]) in ARMS.into_iter().enumerate() {
+                let [grip, tip] = held_pole(sk, &pose, i);
+                assert!(tip.y > 0.04, "{pole:?} tip {tip:?} at frame {frame}");
+                let upper = at(elbow) - at(arm);
+                // As the pushing ski unloads the effort can change in
+                // a few milliseconds. The elbow still has to swing.
+                if let Some(prev) = last[i].replace(upper) {
+                    let rate = upper.distance(prev) / view.dt;
+                    assert!(
+                        rate < 1.5,
+                        "{elbow:?} jumped at {rate} m/s at {ms} ms, {hz} Hz"
+                    );
+                }
+                let bend = upper.angle_between(at(wrist) - at(elbow));
+                assert!(bend.to_degrees() > 30., "{arm:?} locked at {frame}");
+                if i == lead {
+                    assert!(
+                        (grip - at(Bone::Pelvis)).dot(forward) < 0.,
+                        "{pole:?} led with the wrong hand at {frame}"
+                    );
+                }
+            }
+            let reach = (at(Bone::HandL) - at(Bone::HandR)).dot(forward);
+            swing = (swing.0.min(reach), swing.1.max(reach));
+        }
+        assert_eq!(stepped, [true; 2]);
+        assert!(swing.1 - swing.0 > 0.15, "stiff arms: {swing:?}");
+    }
+}
+
 #[test]
 fn a_small_drift_each_way_in_switch_keeps_the_same_shoulder() {
     let mut s = on_snow(0.);
