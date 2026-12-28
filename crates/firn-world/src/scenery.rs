@@ -473,6 +473,12 @@ pub enum Shape {
     Rib(Spot, f64, f64, f64, f64),
     /// A round, flat-topped rise: where, radius and height, m.
     Knoll(Spot, f64, f64),
+    /// Staggered bumps on a run, centred at the spot. Length, half
+    /// width and height from the trough to the crown in metres.
+    Moguls(Spot, f64, f64, f64),
+    /// Broad rollers to absorb or pump. Centre, count, spacing,
+    /// half width and height in metres.
+    Rollers(Spot, usize, f64, f64, f64),
     /// A winding bed beside a line: number of the drop, from and to along it,
     /// metres to the side, half width and depth. The far bank is undercut, the
     /// one toward the line a ramp.
@@ -547,7 +553,7 @@ pub struct Scenery {
 
 impl Scenery {
     /// `lengths` are those of the drops' lines, in steps of a metre.
-    pub(crate) fn check(&self, lengths: &[usize]) -> Result<(), String> {
+    pub(crate) fn check(&self, lengths: &[usize], span: f64) -> Result<(), String> {
         let on = |line: usize, at: usize| lengths.get(line).is_some_and(|n| at + 2 < *n);
         let found = |s: &Spot| match *s {
             Spot::At(x, z) => x.is_finite() && z.is_finite(),
@@ -581,6 +587,20 @@ impl Scenery {
                 Shape::Rib(at, length, width, _, _) => found(at) && *length > 0. && *width > 0.,
                 Shape::Knoll(at, radius, _) | Shape::Junction(at, radius) => {
                     found(at) && *radius > 0. && radius.is_finite()
+                }
+                Shape::Moguls(at, length, width, height) => {
+                    found(at)
+                        && (12. ..=span).contains(length)
+                        && (3. ..=span).contains(width)
+                        && (0. ..=1.5).contains(height)
+                }
+                Shape::Rollers(at, count, spacing, width, height) => {
+                    found(at)
+                        && *count > 0
+                        && *spacing >= 8.
+                        && *spacing * *count as f64 <= span
+                        && (3. ..=span).contains(width)
+                        && (0. ..=3.).contains(height)
                 }
                 Shape::Creek(line, from, to, _, width, _) => {
                     from < to && on(*line, *to) && *width > 0.

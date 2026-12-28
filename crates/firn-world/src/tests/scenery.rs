@@ -259,6 +259,57 @@ fn mistakes_in_the_scenery_are_named() {
             .contains("Pole")
     );
     assert!(error("places: [(what: Castle, at: At(9, 9))]").contains("Castle"));
+    assert!(error("shapes:[Moguls(By(0,70,9),-10,6,0.7)]").contains("Moguls"));
+    assert!(error("shapes:[Rollers(At(200,90),4,0,6,1)]").contains("Rollers"));
+}
+
+#[test]
+fn bump_lines_change_the_ski_surface_and_leave_a_clear_way_past() {
+    let plain = furnished("");
+    let shaped =
+        furnished("shapes: [Moguls(By(0,100,10),88,7,0.8), Rollers(By(0,340,10),5,16,7,0.9)]");
+    for at in [100, 340] {
+        let (p, down) = Spot::By(0, at, 10.).find(shaped.mountain());
+        let delta = |q: DVec2| shaped.height(q.x, q.y) - plain.height(q.x, q.y);
+        let mut crests = 0;
+        let mut above = false;
+        let mut bank_change = 0_f64;
+        for i in -40..=40 {
+            let q = p + down * i as f64;
+            let left = delta(q - down.perp() * 2.);
+            let right = delta(q + down.perp() * 2.);
+            let high = if at == 100 {
+                left - right > 0.15
+            } else {
+                delta(q) > 0.5
+            };
+            crests += usize::from(high && !above);
+            above = high;
+            // The graded ground on both banks must be untouched. Wind
+            // and fill spread a little loose snow across adjacent cells.
+            for sign in [-1., 1.] {
+                let b = q + down.perp() * (sign * 13.);
+                for (k, _) in crate::weights(b.x, b.y, 2., plain.side.n()) {
+                    assert_eq!(plain.side.ground[k], shaped.side.ground[k]);
+                }
+                // Beyond the fill stencil, verify the snow surface too.
+                let far = q + down.perp() * (sign * 34.);
+                bank_change = bank_change.max(delta(far).abs());
+            }
+            // Check the ski contact normal between posts.
+            let x = q.x + 1.3;
+            let z = q.y + 1.3;
+            let point = shaped.surface(x, z);
+            let slope = (shaped.height(x + 0.01, z) - shaped.height(x - 0.01, z)) / 0.02;
+            assert!((point.dhdx - slope).abs() < 0.005);
+        }
+        assert!(bank_change < 0.01, "bank shifted by {bank_change} m");
+        if at == 100 {
+            assert!(crests >= 6, "only {crests} staggered mounds");
+        } else {
+            assert_eq!(crests, 5);
+        }
+    }
 }
 
 #[test]

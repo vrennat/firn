@@ -27,6 +27,30 @@ impl Snowscape<'_> {
         let near = crate::weights(p.x, p.y, 2., self.n);
         near.iter().map(|&(k, w)| f64::from(self.h[k]) * w).sum()
     }
+
+    // Write the relief into the snow grid, after grading. Both the skis
+    // and the mesh then see exactly the same banks, even across a restart.
+    fn strip(
+        &mut self,
+        (at, down): (DVec2, DVec2),
+        length: f64,
+        width: f64,
+        height: impl Fn(f64, f64) -> f64,
+    ) {
+        self.each(at, length * 0.5 + width, |land, k, p| {
+            let along = (p - at).dot(down) + length * 0.5;
+            let across = (p - at).perp_dot(down);
+            if !(0. ..length).contains(&along) || across.abs() >= width {
+                return;
+            }
+            let fade = smoothstep(width, width * 0.6, across.abs());
+            let rise = fade * height(along, across);
+            if rise.abs() > 0.0001 {
+                land.h[k] += rise as f32;
+                land.keep(k);
+            }
+        });
+    }
     /// Ease the banks where graded runs cross. A symmetric stencil keeps
     /// the fall of a plane. Read each pass before applying it so that a turn
     /// heading west is treated the same as one heading east.
@@ -84,6 +108,22 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     for shape in &scenery.shapes {
         match *shape {
             Shape::Junction(spot, radius) => land.junction(spot.find(mountain).0, radius),
+            Shape::Moguls(spot, length, width, height) => {
+                land.strip(spot.find(mountain), length, width, |s, x| {
+                    moguls(seed, length, height, s, x)
+                });
+            }
+            Shape::Rollers(spot, count, spacing, width, height) => {
+                land.strip(
+                    spot.find(mountain),
+                    spacing * count as f64,
+                    width,
+                    |s, _| {
+                        let phase = std::f64::consts::PI * s / spacing;
+                        height * sin(phase).powi(2)
+                    },
+                );
+            }
             Shape::Rib(spot, length, width, height, turn) => {
                 let (at, down) = spot.find(mountain);
                 // The steep side looks at the line.
@@ -167,6 +207,18 @@ pub(crate) fn sculpt(mountain: &Mountain, land: &mut Snowscape) {
     for (at, radius) in houses.chain(stations) {
         level(&lines, at, radius, land);
     }
+}
+
+/// Alternating left and right piles with a continuous trough between
+/// them. Vary the spacing and crown so the skier can't bounce in time
+/// with a perfectly repeating row. Ease both ends back to level snow.
+fn moguls(seed: u64, length: f64, height: f64, s: f64, x: f64) -> f64 {
+    let toe = smoothstep(0., 10., s.min(length - s));
+    let row = s + 1.35 * noise(seed, x / 9., s / 13.);
+    let line = x + 0.9 * noise(seed ^ 1, x / 10., s / 14.);
+    let bump = sin(row * 0.79) * sin(line * 0.87);
+    let crest = 0.95 + 0.18 * noise(seed ^ 2, x / 4., s / 5.);
+    height * toe * crest * (0.5 * bump + 0.13 * (bump * bump - 0.25))
 }
 
 /// Digs level ground for a house into the slope.

@@ -524,7 +524,7 @@ impl Mountain {
         let lengths: Vec<_> = (0..self.drops.len())
             .map(|i| self.route(i).count())
             .collect();
-        self.scenery.check(&lengths)
+        self.scenery.check(&lengths, side)
     }
 
     /// How much higher the valley lies than that of the first mountain, m. The
