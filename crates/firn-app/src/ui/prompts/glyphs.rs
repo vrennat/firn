@@ -618,6 +618,30 @@ mod tests {
     use PromptGlyph::*;
 
     #[test]
+    fn prompts_follow_the_actual_role_of_each_trigger() {
+        use crate::settings::SkiControls::*;
+        use Binding::*;
+        use Button::*;
+        for (pad, l, r) in [(Xbox, "LT", "RT"), (PlayStation, "L2", "R2")] {
+            let binding =
+                |glyph: PromptGlyph, layout| glyph.skiing(layout, Gamepad).binding(Gamepad, pad);
+            for layout in [Classic, TwoFeet] {
+                assert_eq!(binding(Slow, layout), One(Trigger(l)));
+                assert_eq!(binding(Go, layout), One(Trigger(r)));
+            }
+            assert_eq!(binding(Turn, TriggerTurns), Pair(Trigger(l), Trigger(r)));
+            assert_eq!(binding(Go, TriggerTurns), Confirm.binding(Gamepad, pad));
+            assert_eq!(binding(Slow, TriggerTurns), NextShot.binding(Gamepad, pad));
+            assert_eq!(binding(Turn, TwoFeet), BothTurn.binding(Gamepad, pad));
+            for layout in [TwoFeet, TriggerTurns] {
+                for glyph in [Slow, Go, Turn, Pop, Camera, Grab, Spin] {
+                    assert_eq!(glyph.skiing(layout, KeyboardMouse), glyph);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn switch_and_replay_use_opposite_directions_and_look_is_a_chord() {
         use Binding::*;
         use Button::*;

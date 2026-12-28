@@ -44,6 +44,8 @@ impl Buttons {
     pub const SET_PIN: Self = Self(4);
     /// Tap while sliding to turn the skis around on the snow.
     pub const SWITCH: Self = Self(8);
+    /// The independent spin control is engaged, distinct from steering over a lip.
+    pub const AIR_SPIN: Self = Self(16);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0

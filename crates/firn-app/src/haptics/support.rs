@@ -1,4 +1,4 @@
-//! Two Feet. The pull under each finger comes from what its ski is
+//! Trigger Turns. The pull under each finger comes from what its ski is
 //! supporting. Never feed the trigger position back into its own motor.
 
 use super::triggers::{TriggerConfig, TriggerFeel};

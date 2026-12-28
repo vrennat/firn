@@ -40,28 +40,28 @@ pub(super) fn draw_controls(
         Guide::Skiing if layout == SkiControls::TwoFeet => (
             &[
                 (Turn, "Roll each ski with its stick"),
-                (Pressure, "Press harder on the ski you want to load"),
+                (Pop, "Crouch, then flick up to pop"),
                 (SkiLead, "Slide one ski ahead of the other"),
-                (Go, "Push off or tuck. You can also hold both triggers"),
+                (Go, "Push off or tuck for speed"),
                 (Slow, "Brake, or tip both sticks inward for a wedge"),
                 (Switch, "Ski backwards or face forward again"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
-            "Two Feet   •   Turn right with both sticks, then press the left trigger to load the outside ski.",
+            "Two Feet   •   Tip both sticks to turn. The right trigger adds speed and the left brakes.",
         ),
-        Guide::Skiing if layout == SkiControls::TwinEdges => (
+        Guide::Skiing if layout == SkiControls::TriggerTurns => (
             &[
-                (Turn, "One thumb to steer, both for a deeper turn"),
-                (BothTurn, "Tip one stick further to roll that ski"),
-                (Go, "Push off, then tuck for speed"),
-                (Slow, "Wedge to slow down"),
+                (Turn, "Squeeze left to turn left, right to turn right"),
+                (Go, "Push off or tuck for speed"),
+                (Slow, "Brake, or tip both sticks inward for a wedge"),
+                (SkiLead, "Slide one ski ahead of the other"),
+                (Pop, "Crouch, then flick up to pop"),
                 (Switch, "Ski backwards or face forward again"),
-                (Stand, "Stand tall"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
-            "Twin Edges   •   Keep the triggers for speed and braking. Flick the right stick up to pop.",
+            "Trigger Turns   •   Release to glide. In the air, use the left stick to spin and the right to grab.",
         ),
         Guide::Skiing => (
             &[
@@ -88,7 +88,7 @@ pub(super) fn draw_controls(
             if layout == SkiControls::Classic {
                 "In a pipe, pop as you climb the wall. Start your spin or flip as you clear the lip."
             } else {
-                "Carry a turn off the lip. Centre the sticks, then use the left to rotate and the right to grab."
+                "Hold the left stick sideways at takeoff to spin. Reach with the right stick to grab."
             },
         ),
         Guide::Camera => (

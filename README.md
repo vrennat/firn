@@ -243,18 +243,28 @@ start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
 Prompts follow the last device used. **Settings → Controls → Ski Controls**
 offers three gamepad layouts. The table below covers **Classic** and keyboard.
 
-- **Twin Edges** steers one ski per stick. Tip both sticks into the turn to
-  carve harder. The triggers still control speed and braking.
-- **Two Feet** adds pressure under each foot. To turn right, tip both sticks
-  right and press the left trigger to load the outside ski. Move one stick
-  forward and the other back to stagger the skis. Tip the sticks inward to
-  brake. Crouch and flick up with both sticks to pop. Centre the sticks after
-  takeoff, then use the left for rotation and the right for a grab.
+- **Classic** steers with the left stick. The left trigger brakes and the
+  right pushes off or tucks. This is the default.
+- **Trigger Turns** steers with your fingers. Squeeze left to turn left,
+  right to turn right. The bigger the difference, the tighter the turn.
+  Let go or pull equally to go straight. The outside ski loads as you turn.
+  Use Cross or A to push off or tuck, and R1 or RB to brake.
+- **Two Feet** gives each ski its own stick. Tip both sticks right for a
+  right turn. As in Classic, the left trigger brakes and the right pushes
+  off or tucks. Older Twin Edges settings open in Two Feet.
+
+In Trigger Turns and Two Feet, point the sticks inward to wedge. Move one
+stick forward and the other back to stagger the skis. Pull both sticks down
+and flick them up to pop. Hold the left stick sideways at takeoff to spin
+and reach with the right to grab. D-pad Up changes the camera. The map,
+replay, photo controls and keyboard stay the same.
 
 On macOS and Windows, **Adaptive Triggers** adjusts DualSense resistance
-within **Rumble Strength**. In Two Feet each trigger follows its ski's load
-and grip. On Windows, connect one DualSense or DualSense Edge of each model
-directly. A virtual Xbox controller can hide the physical device from the game.
+within **Rumble Strength**. In Trigger Turns, the turning finger feels the
+outside ski bite or slip. In Classic and Two Feet, the left trigger stiffens
+with speed and the right responds to pole pushes.
+On Windows, connect a DualSense or DualSense Edge directly. Firn skips direct
+output when it cannot distinguish two pads of the same model.
 
 | Action | Xbox | PlayStation | Keyboard / Mouse |
 | --- | --- | --- | --- |

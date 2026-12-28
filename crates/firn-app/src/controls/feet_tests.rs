@@ -17,7 +17,7 @@ fn skiing(layout: SkiControls) -> InputOptions {
 }
 
 #[test]
-fn each_foot_has_its_own_edge_lead_and_load() {
+fn each_foot_has_its_own_edge_and_lead() {
     let mut c = test_controls(HashSet::new());
     let active = skiing(SkiControls::TwoFeet);
     let mut p = PadSnapshot {
@@ -25,11 +25,10 @@ fn each_foot_has_its_own_edge_lead_and_load() {
         rx: 0.4,
         ly: 0.6,
         ry: -0.4,
-        lt: 0.85,
         ..Default::default()
     };
     let a = c.frame_with_pad(p, 0.016, active).0;
-    assert!(a.steer() > 0.5 && a.split() > 0.5 && a.pressure() < -0.8 && a.lead() > 0.8);
+    assert!(a.steer() > 0.5 && a.split() > 0.5 && a.pressure == 0 && a.lead() > 0.8);
     assert_eq!((a.slow, a.go, a.body, a.side, a.stance), (0, 0, 0, 0, 0));
     let b = c
         .frame_with_pad(
@@ -38,8 +37,6 @@ fn each_foot_has_its_own_edge_lead_and_load() {
                 rx: -p.lx,
                 ly: p.ry,
                 ry: p.ly,
-                lt: p.rt,
-                rt: p.lt,
                 ..p
             },
             0.016,
@@ -55,17 +52,342 @@ fn each_foot_has_its_own_edge_lead_and_load() {
         (0, 0, 0)
     );
     p.lb = false;
-    p.rx = 0.;
-    let edges = skiing(SkiControls::TwinEdges);
-    let a = c.frame_with_pad(p, 0.016, edges).0;
-    assert_eq!((a.split, a.pressure, a.lead), (0, 0, 0));
-    assert!(a.slow() > 0.8 && a.steer() > 0.4 && a.steer() < 0.5);
     p.rx = 0.4;
-    let b = c.frame_with_pad(p, 0.016, edges).0;
-    assert!(b.split > 0 && b.body < 0 && b.stance > 0 && b.side == 0);
     let plain = c.frame_with_pad(p, 0.016, skiing(SkiControls::Classic)).0;
     assert_eq!((plain.split, plain.pressure, plain.lead), (0, 0, 0));
     assert!(plain.steer() > 0.85 && plain.side() > 0.3 && plain.body() < 0.);
+}
+
+#[test]
+fn two_feet_matches_both_classic_speed_axes_at_every_trigger_position() {
+    for hz in [30, 60, 120, 240] {
+        let dt = 1. / f64::from(hz);
+        let mut ski = test_controls(HashSet::new());
+        let mut classic = test_controls(HashSet::new());
+        for aloft in [false, true, false] {
+            for n in 0..=255 {
+                let p = f64::from(n) / 255.;
+                for (lt, rt) in [(0., p), (p, 0.), (p, p), (p, 1. - p)] {
+                    let pad = PadSnapshot {
+                        lx: 0.82,
+                        rx: 0.50,
+                        lt,
+                        rt,
+                        ..Default::default()
+                    };
+                    let ride = |layout| InputOptions {
+                        aloft,
+                        ..skiing(layout)
+                    };
+                    let a = ski.frame_with_pad(pad, dt, ride(SkiControls::TwoFeet)).0;
+                    let b = classic
+                        .frame_with_pad(pad, dt, ride(SkiControls::Classic))
+                        .0;
+                    assert_eq!((a.go, a.slow, a.pressure), (b.go, b.slow, 0));
+                    if !aloft {
+                        assert!(a.steer() > 0.55 && a.steer() < 0.7);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_carve_or_staggered_release_over_the_lip_is_not_a_spin() {
+    for layout in [SkiControls::TriggerTurns, SkiControls::TwoFeet] {
+        for hz in [30, 60, 120, 240] {
+            for side in [-1., 1.] {
+                let dt = 1. / f64::from(hz);
+                let mut c = test_controls(HashSet::new());
+                let ride = skiing(layout);
+                let air = InputOptions {
+                    aloft: true,
+                    ..ride
+                };
+                let paired = PadSnapshot {
+                    lx: side,
+                    rx: side,
+                    ..Default::default()
+                };
+                let solo = PadSnapshot { rx: 0., ..paired };
+                c.frame_with_pad(paired, dt, ride);
+                for n in 0..hz / 2 {
+                    let pad = if n < hz / 3 { paired } else { solo };
+                    let s = c.frame_with_pad(pad, dt, air).0;
+                    assert_eq!(s.steer, 0);
+                    assert!(!s.buttons.has(Buttons::AIR_SPIN));
+                    assert_eq!((s.side, s.body), (0, 0));
+                }
+                let reverse = PadSnapshot { lx: -side, ..solo };
+                let s = c.frame_with_pad(reverse, dt, air).0;
+                assert_eq!(s.steer(), -side);
+                assert!(s.buttons.has(Buttons::AIR_SPIN));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_side_grab_can_follow_a_pop_without_a_neutral_frame() {
+    for layout in [SkiControls::TriggerTurns, SkiControls::TwoFeet] {
+        let mut c = test_controls(HashSet::new());
+        let ride = skiing(layout);
+        let air = InputOptions {
+            aloft: true,
+            ..ride
+        };
+        let up = PadSnapshot {
+            ly: 1.,
+            ry: 1.,
+            ..Default::default()
+        };
+        c.frame_with_pad(up, 0.01, ride);
+        let lift = c.frame_with_pad(up, 0.01, air).0;
+        assert_eq!((lift.side, lift.stance), (0, 0));
+        let grab = PadSnapshot {
+            rx: -1.,
+            ry: 0.3,
+            ..Default::default()
+        };
+        assert_eq!(c.frame_with_pad(grab, 0.01, air).0.side(), -1.);
+        assert_eq!(
+            c.frame_with_pad(PadSnapshot::default(), 0.01, air).0.side,
+            0
+        );
+    }
+}
+
+#[test]
+fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
+    let mut c = test_controls(HashSet::new());
+    let ride = skiing(SkiControls::TriggerTurns);
+    let mut previous = 0.;
+    for n in 1..=20 {
+        let p = 0.05 + 0.95 * f64::from(n) / 20.;
+        let right = PadSnapshot {
+            rt: p,
+            ..Default::default()
+        };
+        let lhs = PadSnapshot {
+            lt: p,
+            ..Default::default()
+        };
+        let a = c.frame_with_pad(right, 0.01, ride).0;
+        let b = c.frame_with_pad(lhs, 0.01, ride).0;
+        assert_eq!(a.mirrored(), b);
+        assert!(a.steer() > previous && a.pressure() < 0.);
+        assert_eq!((a.go, a.slow, a.stance, a.split, a.lead), (0, 0, 0, 0, 0));
+        let reverse = c
+            .frame_with_pad(
+                right,
+                0.01,
+                InputOptions {
+                    backwards: true,
+                    ..ride
+                },
+            )
+            .0;
+        assert_eq!((reverse.steer, reverse.pressure), (a.steer, -a.pressure));
+        previous = a.steer();
+    }
+    assert_eq!(previous, 1.);
+    // Equivalent differences, extra support with both hands squeezing.
+    let one = c
+        .frame_with_pad(
+            PadSnapshot {
+                rt: 0.525,
+                ..Default::default()
+            },
+            0.01,
+            ride,
+        )
+        .0;
+    let two = c
+        .frame_with_pad(
+            PadSnapshot {
+                rt: 1.,
+                lt: 0.525,
+                ..Default::default()
+            },
+            0.01,
+            ride,
+        )
+        .0;
+    // Half travel can round either way when quantized to signed 16-bit axes.
+    assert!(one.steer.abs_diff(two.steer) <= 1);
+    assert!(two.pressure < one.pressure);
+    for _ in 0..240 {
+        let equal = c
+            .frame_with_pad(
+                PadSnapshot {
+                    lt: 1.,
+                    rt: 1.,
+                    ..Default::default()
+                },
+                1. / 120.,
+                ride,
+            )
+            .0;
+        assert_eq!(equal, InputFrame::default());
+    }
+    let boots = PadSnapshot {
+        lx: 0.4,
+        rx: 0.8,
+        ly: 0.8,
+        ry: -0.8,
+        ..Default::default()
+    };
+    let planted = c.frame_with_pad(boots, 0.01, ride).0;
+    assert_eq!((planted.steer, planted.slow, planted.go), (0, 0, 0));
+    assert!(planted.split() < -0.3 && planted.lead() > 0.9);
+    let stop = c
+        .frame_with_pad(
+            PadSnapshot {
+                lx: 1.,
+                rx: -1.,
+                rt: 1.,
+                ..Default::default()
+            },
+            0.01,
+            ride,
+        )
+        .0;
+    assert_eq!(
+        (stop.steer(), stop.slow(), stop.go(), stop.pressure()),
+        (1., 1., 0., 0.)
+    );
+    let (stop, _, a) = c.frame_with_pad(
+        PadSnapshot {
+            rb: true,
+            ..Default::default()
+        },
+        0.01,
+        ride,
+    );
+    assert_eq!(stop.slow(), 1.);
+    assert!(!a.camera_cycle);
+    let (go, _, a) = c.frame_with_pad(
+        PadSnapshot {
+            south: true,
+            dpad_up: true,
+            ..Default::default()
+        },
+        0.01,
+        ride,
+    );
+    assert!(a.camera_cycle && go.go() == 1.);
+}
+
+#[test]
+fn independent_spin_reaches_the_lip_without_a_dead_frame() {
+    for hz in [30, 60, 120, 240] {
+        for layout in [SkiControls::TwoFeet, SkiControls::TriggerTurns] {
+            for side in [-1., 1.] {
+                let mut c = test_controls(HashSet::new());
+                let ride = skiing(layout);
+                let air = InputOptions {
+                    aloft: true,
+                    ..ride
+                };
+                let dt = 1. / hz as f64;
+                let arm = PadSnapshot {
+                    lx: side,
+                    ly: -0.115,
+                    ..Default::default()
+                };
+                let ground = c.frame_with_pad(arm, dt, ride).0;
+                assert!(!ground.buttons.has(Buttons::AIR_SPIN));
+                assert_eq!(
+                    ground.steer,
+                    if layout == SkiControls::TwoFeet {
+                        side as i16 * 16384
+                    } else {
+                        0
+                    }
+                );
+                for _ in 0..hz / 2 {
+                    let spin = c.frame_with_pad(arm, dt, air).0;
+                    assert_eq!(spin.steer(), side);
+                    assert!(spin.buttons.has(Buttons::AIR_SPIN));
+                    assert_eq!(
+                        (spin.pressure, spin.lead, spin.split, spin.go, spin.slow),
+                        (0, 0, 0, 0, 0)
+                    );
+                }
+                let released = c.frame_with_pad(PadSnapshot::default(), dt, air).0;
+                assert_eq!(released.steer, 0);
+                assert!(!released.buttons.has(Buttons::AIR_SPIN));
+                // Transferring the turn to both skis is ordinary steering.
+                let paired = PadSnapshot {
+                    lx: side,
+                    rx: side,
+                    rt: 1.,
+                    ..Default::default()
+                };
+                c.frame_with_pad(paired, dt, ride);
+                let first = c.frame_with_pad(paired, dt, air).0;
+                assert!(!first.buttons.has(Buttons::AIR_SPIN));
+                let by_trigger = PadSnapshot {
+                    rt: 1.,
+                    ..Default::default()
+                };
+                c.frame_with_pad(by_trigger, dt, ride);
+                let first = c.frame_with_pad(by_trigger, dt, air).0;
+                if layout == SkiControls::TriggerTurns {
+                    assert_eq!(first, InputFrame::default());
+                } else {
+                    assert_eq!(first.go(), 1.);
+                    assert_eq!((first.steer, first.pressure, first.slow), (0, 0, 0));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn trigger_steering_stops_at_the_map_and_replay_boundary() {
+    let mut c = test_controls(HashSet::new());
+    let ride = skiing(SkiControls::TriggerTurns);
+    let p = PadSnapshot {
+        lt: 1.,
+        rx: 1.,
+        lb: true,
+        ..Default::default()
+    };
+    let (turn, look, _) = c.frame_with_pad(p, 0.01, ride);
+    assert_eq!(
+        (turn.steer(), turn.slow(), turn.split(), look.x),
+        (-1., 0., 0., 1.)
+    );
+    let (map, _, a) = c.frame_with_pad(
+        PadSnapshot {
+            touchpad: true,
+            ..p
+        },
+        0.01,
+        ride,
+    );
+    assert!(a.mountain_map);
+    assert_eq!((map.steer(), map.slow(), map.pressure()), (0., 1., 0.));
+    let playback = InputOptions {
+        riding: false,
+        ..ride
+    };
+    let zoom = c
+        .frame_with_pad(
+            PadSnapshot {
+                rt: 1.,
+                ..Default::default()
+            },
+            0.01,
+            playback,
+        )
+        .0;
+    assert_eq!((zoom.go(), zoom.steer(), zoom.pressure()), (1., 0., 0.));
+    let held = HashSet::from([KeyA, KeyW, Space]);
+    let keyboard = |o| test_controls(held.clone()).frame_with_pad(PadSnapshot::default(), 0.016, o);
+    assert_eq!(keyboard(ride), keyboard(skiing(SkiControls::Classic)));
 }
 
 #[test]
@@ -86,17 +408,12 @@ fn turning_with_both_thumbs_and_changing_feet_do_not_brake_or_push_by_accident()
                 .0
         };
         assert_eq!(tick(1., -1., 0., 0., false, false).slow(), 1.);
-        tick(1., 1., 1., 0., false, false);
+        tick(1., 1., 0., 0., false, false);
         for _ in 0..hz * 8 / 100 {
-            let a = tick(1., -1., 1., 1., false, false);
+            let a = tick(1., -1., 0., 0., false, false);
             assert_eq!((a.go, a.slow), (0, 0));
         }
         assert_eq!(tick(-1., -1., 0., 1., true, false).slow(), 1.);
-        for _ in 0..hz / 4 {
-            tick(0., 0., 1., 1., false, false);
-        }
-        assert_eq!(tick(0., 0., 1., 1., false, false).go(), 1.);
-        assert_eq!(tick(0., 0., 1., 1., true, false).go(), 0.);
         tick(1., -1., 0., 0., false, true);
         for _ in 0..hz / 3 {
             assert_eq!(tick(1., -1., 0., 0., false, false).slow, 0);
@@ -163,7 +480,7 @@ fn two_feet_keeps_the_map_camera_brake_and_keyboard_distinct() {
 }
 
 #[test]
-fn a_new_pad_or_focus_cannot_inherit_a_tuck_or_armed_grab() {
+fn a_new_pad_or_focus_cannot_inherit_an_armed_grab() {
     let mut c = test_controls(HashSet::new());
     let ride = skiing(SkiControls::TwoFeet);
     let aloft = InputOptions {
@@ -184,8 +501,9 @@ fn a_new_pad_or_focus_cannot_inherit_a_tuck_or_armed_grab() {
         c.frame_with_pad(p, 0.02, ride);
     }
     assert_eq!(c.frame_with_pad(held, 0.02, ride).0.go(), 1.);
-    let p = c.select_pad(&[(2, held)]);
-    assert_eq!(c.frame_with_pad(p, 0.02, ride).0.go, 0);
+    let p = c.select_pad(&[(2, reach)]);
+    assert_eq!(c.frame_with_pad(p, 0.02, aloft).0.side, 0);
+    c.frame_with_pad(PadSnapshot::default(), 0.02, aloft);
     assert_eq!(c.frame_with_pad(reach, 0.02, aloft).0.side(), 1.);
     c.clear_on_focus_loss();
     assert_eq!(c.frame_with_pad(reach, 0.02, aloft).0.side, 0);

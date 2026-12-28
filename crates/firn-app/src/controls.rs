@@ -42,6 +42,8 @@ pub struct InputOptions {
     /// Off the snow: W and S pressed now flip, and the arrows pressed now are the
     /// right stick. The same keys held since the snow go on as they were.
     pub aloft: bool,
+    /// Skiing switch reverses which foot is on the outside of a turn.
+    pub backwards: bool,
     /// In a flight with time for a flip. After a pop, W and S pressed just before it were
     /// meant for that as well.
     pub soaring: bool,
@@ -58,6 +60,7 @@ impl Default for InputOptions {
             riding: false,
             framing: false,
             aloft: false,
+            backwards: false,
             soaring: false,
         }
     }
@@ -701,7 +704,7 @@ impl Controls {
         } else {
             SkiControls::Classic
         };
-        let axes = self.feet.map(
+        let mut axes = self.feet.map(
             layout,
             options.aloft,
             left,
@@ -711,12 +714,18 @@ impl Controls {
             looking,
             dt,
         );
+        if layout == SkiControls::TriggerTurns && options.backwards {
+            axes.pressure = -axes.pressure;
+        }
         let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };
         let k = |key| {
             let held = self.held_or_tapped(key) && !self.air_keys.contains(&key);
             if held { 1. } else { 0. }
         };
         let mut buttons = Buttons::default();
+        if axes.spin_request {
+            buttons = buttons.with(Buttons::AIR_SPIN);
+        }
         if pad.south || k(Enter) > 0.5 {
             buttons = buttons.with(Buttons::POLE_PUSH);
         }
@@ -786,7 +795,7 @@ impl Controls {
         }
         self.note_air_keys(options, dt);
         self.note_crouch(options, dt);
-        let feet = options.riding && options.layout == SkiControls::TwoFeet;
+        let feet = options.riding && options.layout != SkiControls::Classic;
 
         let pad_edge = |now: bool, prev: bool| now && !prev;
 

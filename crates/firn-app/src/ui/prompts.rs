@@ -115,12 +115,13 @@ impl PromptGlyph {
             return self;
         }
         match (layout, self) {
+            (SkiControls::TriggerTurns, Self::Turn) => Self::Pressure,
             (_, Self::Turn) => Self::BothTurn,
-            (SkiControls::TwoFeet, Self::Camera) => Self::ReplayView,
-            (SkiControls::TwoFeet, Self::Go) => Self::Confirm,
-            (SkiControls::TwoFeet, Self::Slow) => Self::NextShot,
-            (SkiControls::TwoFeet, Self::Pop) => Self::BothPop,
-            (SkiControls::TwoFeet, Self::Stand) => Self::BothStand,
+            (_, Self::Camera) => Self::ReplayView,
+            (SkiControls::TriggerTurns, Self::Go) => Self::Confirm,
+            (SkiControls::TriggerTurns, Self::Slow) => Self::NextShot,
+            (_, Self::Pop) => Self::BothPop,
+            (_, Self::Stand) => Self::BothStand,
             _ => self,
         }
     }

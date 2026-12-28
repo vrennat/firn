@@ -167,10 +167,10 @@ impl HapticMix {
         self.set_triggers(feet, gain);
     }
 
-    pub(super) fn set_triggers(&mut self, two_feet: bool, gain: f32) {
+    pub(super) fn set_triggers(&mut self, per_ski: bool, gain: f32) {
         let gain = clamp01(gain);
-        if two_feet != self.feet.is_some() || gain != self.trigger_gain {
-            self.feet = two_feet.then_some([Support::default(); 2]);
+        if per_ski != self.feet.is_some() || gain != self.trigger_gain {
+            self.feet = per_ski.then_some([Support::default(); 2]);
             self.triggers = TriggerMix::default();
             self.trigger_gain = gain;
         }

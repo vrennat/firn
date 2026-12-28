@@ -234,7 +234,9 @@ impl GraphicsTier {
 pub enum SkiControls {
     #[default]
     Classic,
-    TwinEdges,
+    TriggerTurns,
+    // Keep both sticks and the familiar brake and go triggers on older saves.
+    #[serde(alias = "TwinEdges")]
     TwoFeet,
 }
 

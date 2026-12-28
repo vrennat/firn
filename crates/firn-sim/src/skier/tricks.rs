@@ -37,7 +37,7 @@ use super::Skier;
 use super::air::{attitude, carry};
 use super::grabs::{Grab, GrabTuning, Hands};
 use crate::grind::Mode;
-use crate::input::InputFrame;
+use crate::input::{Buttons, InputFrame};
 use crate::math::{
     G, PI, TAU, acos, asin, atan2, clamp, cos, exp, fabs, fmax, fmin, lerp, look_rotation, sin,
     smoothstep, wrap_angle,
@@ -951,7 +951,15 @@ impl Tricks {
             let whole = t.late[0] * (time - libm::sqrt(fmax(rest, 0.0)));
             let fits = rest > 0.0 && whole < t.late[1];
             let stays = i == 0 && self.stayed[0] > t.stays && fits;
-            let start = over[i] && (self.fresh[i] || (meant || big || stays) && early);
+            // A separate spin input can be held through takeoff without the
+            // steering grace period. It still needs room to turn and a hard
+            // push. Curved walls and rails retain their own takeoff rules.
+            let independent = i == 0
+                && air.wall.is_none()
+                && s.grind.mode == Mode::Free
+                && input.buttons.has(Buttons::AIR_SPIN);
+            let start =
+                over[i] && (self.fresh[i] || independent || (meant || big || stays) && early);
             // Any push that began in this flight trims, also a small one of a thumb and one
             // too near the snow for a trick. Who only steers over the lip does not mean it.
             // Behind a rail its stance brings the skis into line, and a trim would end that.

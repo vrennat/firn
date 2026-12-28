@@ -46,7 +46,7 @@ The timed window opens with the tuning panel visible. Drop numbers follow the fi
 | F | View | Write a feedback note on desktop |
 | F1 | — | Native tuning panel |
 
-The table shows Classic controls with Xbox names. Under **Settings → Controls**, Twin Edges and Two Feet split steering between the sticks. Two Feet uses the triggers to load each ski. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Controls** from the title or pause menu to compare the keyboard and controller side by side.
+The table shows Classic controls with Xbox names. In **Settings → Controls**, choose **Trigger Turns** to steer with LT and RT, push off with A and brake with RB. Choose **Two Feet** for one ski per stick with RT to go and LT to brake. In both, D-pad Up changes camera and both sticks flick up to pop. The game draws the corresponding PlayStation controls when a PlayStation pad is active. Open **Controls** from the title or pause menu to compare the keyboard and controller side by side.
 
 In **Choose a run → Skis & light**, use Up and Down to focus a row. Left and Right change only that row. Clicking a tile selects it and focuses its row. Enter or the bottom face button starts the run.
 

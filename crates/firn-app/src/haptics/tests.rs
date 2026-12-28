@@ -1,3 +1,4 @@
+use crate::settings::SkiControls;
 use firn_sim::math::Pose;
 use firn_sim::snapshot::{SimEvent, SkiSnap, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
@@ -199,7 +200,16 @@ fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
     let active = |c: &mut HapticsController<FakeHapticDevice>| {
         assert!(matches!(c.update(&s, 0.02).triggers, [Loose, Shake(..)]));
     };
-    ctrl.set_triggers(true, 1.);
+    for layout in [SkiControls::Classic, SkiControls::TwoFeet] {
+        ctrl.set_triggers(layout, false, 1.);
+        assert!(matches!(
+            ctrl.update(&s, 0.02).triggers,
+            [Shake(..), Firm(_)]
+        ));
+    }
+    ctrl.set_triggers(SkiControls::TriggerTurns, false, 1.);
+    assert!(matches!(ctrl.update(&s, 0.02).triggers, [Shake(..), Loose]));
+    ctrl.set_triggers(SkiControls::TriggerTurns, true, 1.);
     active(&mut ctrl);
     ctrl.set_focused(false);
     assert!(ctrl.sink().last_sent.is_silent());
@@ -213,19 +223,19 @@ fn trigger_comfort_and_layout_survive_pause_focus_and_hotplug() {
     assert!(ctrl.update(&s, 0.02).is_silent());
     ctrl.sink_mut().connected = true;
     active(&mut ctrl);
-    ctrl.set_triggers(true, 0.);
+    ctrl.set_triggers(SkiControls::TwoFeet, false, 0.);
     let grip = ctrl.update(&s, 0.02);
     assert_eq!(grip.triggers, [Loose; 2]);
     assert!(grip.mean() > 0.);
     ctrl.set_paused(true);
     ctrl.set_paused(false);
     assert_eq!(ctrl.update(&s, 0.02).triggers, [Loose; 2]);
-    ctrl.set_triggers(false, 1.);
+    ctrl.set_triggers(SkiControls::Classic, false, 1.);
     assert!(matches!(
         ctrl.update(&s, 0.02).triggers,
         [Shake(..), Firm(_)]
     ));
-    ctrl.set_triggers(true, 1.);
+    ctrl.set_triggers(SkiControls::TriggerTurns, true, 1.);
     ctrl.set_strength(0.);
     assert!(ctrl.sink().last_sent.is_silent());
     ctrl.set_strength(0.5);
@@ -329,7 +339,7 @@ fn a_carve_cannot_keep_buzzing_through_pause_map_and_title() {
         },
         HapticsConfig::default(),
     );
-    ctrl.set_triggers(true, 1.);
+    ctrl.set_triggers(SkiControls::TwoFeet, false, 1.);
     let ski = base_ski(SurfaceKind::Ice, 0.96);
     let mut s = snap_with_skis(ski, ski, 20.);
     s.skis[1].slip_speed = 5.;

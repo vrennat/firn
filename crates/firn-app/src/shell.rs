@@ -446,6 +446,11 @@ impl Game {
         }
         let had_pad =
             self.input.last_device() == InputDevice::Gamepad && self.input.gamepad_connected();
+        let backwards = self
+            .session
+            .ride
+            .sim()
+            .is_some_and(|s| s.skier.tricks.in_switch());
         let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
             dt,
             InputOptions {
@@ -463,6 +468,7 @@ impl Game {
                             .as_ref()
                             .is_some_and(|p| p.is_free_orbit())),
                 aloft: self.session.aloft(),
+                backwards,
                 soaring: self.session.soaring(),
             },
         );
@@ -552,7 +558,8 @@ impl Game {
         self.haptics.sink_mut().select(self.input.web_pad.as_ref());
         self.haptics.set_strength(self.session.settings.rumble);
         self.haptics.set_triggers(
-            self.session.settings.ski_controls == crate::settings::SkiControls::TwoFeet,
+            self.session.settings.ski_controls,
+            backwards,
             self.session.settings.adaptive_triggers,
         );
         self.haptics.set_focused(self.focused);

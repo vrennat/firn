@@ -215,7 +215,7 @@ const SKIERS: [LocalSkiers; 5] = [
 ];
 const LAYOUTS: [SkiControls; 3] = [
     SkiControls::Classic,
-    SkiControls::TwinEdges,
+    SkiControls::TriggerTurns,
     SkiControls::TwoFeet,
 ];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
@@ -339,12 +339,10 @@ impl OptionId {
             Self::LensSnow => "Set how much spray and falling snow can stick to the lens.",
             Self::Fullscreen => "Switch between a window and borderless fullscreen.",
             Self::LocalSkiers => "Practice on groomed runs offline. Mixed brings all three skiers.",
-            Self::SkiLayout => {
-                "Twin Edges splits turns across both sticks. Two Feet adds trigger pressure."
-            }
+            Self::SkiLayout => "Steer with the left stick, the triggers, or one stick per ski.",
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::AdaptiveTriggers => {
-                "Feel the snow through the DualSense triggers. Two Feet loads each ski separately."
+                "Feel grip and slip. In Trigger Turns each finger feels the outside ski."
             }
             Self::VSync => {
                 "Time frames to your display. Turn off to allow an unlimited frame rate."
@@ -430,7 +428,7 @@ impl OptionId {
                 index_of(&SKIERS, s.local_skiers),
             ),
             Self::SkiLayout => Choice(
-                &["Classic", "Twin Edges", "Two Feet"],
+                &["Classic", "Trigger Turns", "Two Feet"],
                 index_of(&LAYOUTS, s.ski_controls),
             ),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -572,6 +570,35 @@ impl OptionId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_distinct_ski_layouts_round_trip_and_old_pads_keep_their_brake() {
+        assert_eq!(
+            LAYOUTS,
+            [
+                SkiControls::Classic,
+                SkiControls::TriggerTurns,
+                SkiControls::TwoFeet
+            ]
+        );
+        for ski_controls in LAYOUTS {
+            let saved = UserSettings {
+                ski_controls,
+                ..Default::default()
+            }
+            .to_ron()
+            .unwrap();
+            assert_eq!(
+                UserSettings::from_ron_recover(&saved).ski_controls,
+                ski_controls
+            );
+        }
+        let old = UserSettings::from_ron_recover("(ski_controls:TwinEdges, fov:72.0, rumble:0.42)");
+        assert_eq!(
+            (old.ski_controls, old.fov, old.rumble),
+            (SkiControls::TwoFeet, 72., 0.42)
+        );
+    }
 
     #[test]
     fn every_option_changes_resets_and_survives_sanitizing() {

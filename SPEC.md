@@ -585,8 +585,19 @@ a deep carve.
 
 ### 8.3 Controls
 
-There is one setup, scheme A, with nothing to choose. Playtest, 2026-12-23: "1
-option only for now". Scheme B was built and removed.
+Playtest decision, 2026-12-28. Keep three gamepad layouts for comparison.
+Classic is the default and is shown below. Trigger Turns uses the right pull
+minus the left to steer, A to go and RB to brake. Two Feet uses the average
+of both sticks to steer. It keeps Classic's right trigger to go and left
+trigger to brake. Both advanced layouts keep separate ski lead and ankle
+roll, the inward wedge, RB as a brake and D-pad Up to change camera.
+The keyboard, mountain map and replay keep their bindings.
+
+Playtest, 2026-12-28. Three layouts keep trigger steering separate from
+per-ski steering. Twin Edges preferences migrate to Two Feet to preserve
+both sticks and the speed controls.
+A distinct left-stick spin request at the lip travels with the recorded
+input. It still needs airtime and can end in an under- or overrotation.
 
 | Input | What it does |
 | --- | --- |
@@ -1416,10 +1427,13 @@ output for a single identifiable DualSense or DualSense Edge and `gilrs`
 for other controllers. Linux uses `gilrs` and the web uses the Gamepad API.
 
 **Adaptive triggers** (Playtest, 2026-12-24: "can we add adaptive trigger (dualsense)
-support?"), on macOS and Windows with a DualSense. The left trigger gets stiffer with speed, and
-shakes when the skis scrape over hard snow. The right one is light, and heavy while
-the poles push. Both are loose in the air, in a fall, in menus and when rumble is set
-to zero. The numbers are in `data/haptics.ron`.
+support?"), on macOS and Windows with a DualSense. In Classic and Two Feet,
+the left trigger
+gets stiffer with speed and shakes when the skis scrape over hard snow. The
+right one is light until the poles push. In Trigger Turns each reports the
+outside ski for its turn, accounting for skiing backwards. Both release in
+the air, in a fall, in menus and when rumble is set to zero. The numbers
+are in `data/haptics.ron`.
 
 ## 14. Game shell
 
