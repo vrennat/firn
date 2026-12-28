@@ -464,6 +464,63 @@ fn inside_leg_folds_and_goggles_stay_level_in_both_turns() {
 }
 
 #[test]
+fn a_carve_leaves_room_to_flex_both_elbows_with_and_without_a_helmet_camera() {
+    // A steep bank and a small adjustment on soft snow both used to
+    // straighten an arm. Mirror the turns so each hand has to lead.
+    for sign in [-1., 1.] {
+        for (grade, turn, hardness, worn) in [(0.65_f64, 0.7, 0.6, 0.), (0.4, 0.25, 0.16, 1.)] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            anim.worn = worn;
+            let mut s = on_snow(sign * turn);
+            let slope = DQuat::from_rotation_x(grade);
+            let view = AnimView {
+                ground: &|_, z| -z * grade.tan(),
+                ..flat()
+            };
+            s.velocity = slope * DVec3::Z * 24.;
+            s.control.effort = 0.4;
+            s.control.edge_target *= 0.5;
+            for ski in &mut s.skis {
+                ski.hardness = hardness;
+                ski.pose.q = slope * ski.pose.q;
+            }
+            for part in [&mut s.pelvis, &mut s.upper]
+                .into_iter()
+                .chain(&mut s.boots)
+            {
+                part.p = slope * part.p;
+                part.q = slope * part.q;
+            }
+            for frame in 0..60 {
+                s.tick += 1;
+                s.time += view.dt;
+                let pose = anim.update(&s, &view);
+                if frame < 30 {
+                    continue;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                let q = |b| sk.world_bone_rotation(b, &pose.bones);
+                let span = at(Bone::HandL).distance(at(Bone::HandR));
+                assert!(span < 0.95 * sk.scale, "turn {turn}, wrist span {span}");
+                for (shoulder, elbow, wrist, pole) in [
+                    (Bone::UpperArmL, Bone::ForearmL, Bone::HandL, Bone::PoleL),
+                    (Bone::UpperArmR, Bone::ForearmR, Bone::HandR, Bone::PoleR),
+                ] {
+                    let arm = at(elbow) - at(shoulder);
+                    let bend = arm.angle_between(at(wrist) - at(elbow)).to_degrees();
+                    assert!(bend > 30., "{elbow:?} flexion {bend} degrees");
+                    let drop = -arm.dot(q(Bone::Spine3) * DVec3::Y);
+                    assert!(drop > 0.16 * sk.scale, "{elbow:?} drop {drop}");
+                    let grip = at(wrist) + q(wrist) * sk.local_offset(wrist, pole);
+                    assert!(grip.distance(at(pole)) < 1e-5);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn balance_and_tuck_change_the_rendered_pose() {
     let settled = |edge, tuck| {
         let mut s = on_snow(0.);
