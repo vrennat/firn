@@ -103,6 +103,8 @@ pub struct Animator {
     bends: [[Flex; SKI_BONES]; 2],
     edge_rate: f64,
     plant_cooldown: f64,
+    /// Seconds until the skis give a reliable lead on the next turn.
+    edge_settle: f64,
     breath_phase: f64,
     guard: Guard,
     gather: Gather,
@@ -188,6 +190,7 @@ impl Animator {
             prev_edge_target: 0.0,
             edge_rate: 0.0,
             plant_cooldown: 0.0,
+            edge_settle: 0.,
             breath_phase: 0.,
             guard: Guard::default(),
             gather: Gather::default(),
@@ -446,6 +449,7 @@ impl Animator {
             self.binding = [None; 2];
             self.heels = Default::default();
             self.plant_cooldown = 0.0;
+            self.edge_settle = 0.;
             self.cruise_base_leg_d = raw_boot_d;
             self.prev_boot_mean_y = raw_boot_y;
             self.landing_comp = DampedSpring1::new(0.0);
@@ -1887,6 +1891,20 @@ impl Animator {
 
     fn update_pole_plant_triggers(&mut self, snapshot: &Snapshot, dt: f64, speed: f64, tuck: f64) {
         self.plant_cooldown = (self.plant_cooldown - dt).max(0.0);
+        // The skis often flatten and bite again on the same side as
+        // the weight comes back onto them. Wait one prediction window
+        // before trusting that slope. A real edge change can still fire.
+        self.edge_settle = if snapshot.mode == SkierMode::Airborne
+            || snapshot.control.stroke > 0.
+            || snapshot
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Landing { .. }))
+        {
+            self.tuning.pole_plant_lead_secs
+        } else {
+            (self.edge_settle - dt).max(0.)
+        };
         if snapshot.mode != SkierMode::Skiing
             || snapshot.control.stroke > 0.
             || snapshot.trick.on
@@ -1908,7 +1926,7 @@ impl Animator {
 
         // 1. Predict upcoming EdgeChange from control.edge_target crossing toward zero.
         let edge_t = snapshot.control.edge_target;
-        if self.plant_cooldown <= 0.0 && edge_t * self.edge_rate < -0.02 {
+        if self.plant_cooldown <= 0.0 && self.edge_settle <= 0. && edge_t * self.edge_rate < -0.02 {
             let t_to_zero = -edge_t / self.edge_rate;
             if t_to_zero > 0.03 && t_to_zero <= self.tuning.pole_plant_lead_secs {
                 trigger_side = Some(if edge_t > 0.0 { 0 } else { 1 });
