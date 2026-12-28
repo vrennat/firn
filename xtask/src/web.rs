@@ -18,8 +18,6 @@ use firn_sim::test_hill::{Lane, TestHill};
 use firn_world::{Mountain, World, is_current, mountains};
 use glam::DVec3;
 
-const FALLBACK_TOOLS_BIN: &str = ".tools/bin";
-
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--determinism") => {
@@ -41,18 +39,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn find_wasm_bindgen() -> Result<PathBuf, String> {
-    let candidates = [
-        PathBuf::from(".tools/bin/wasm-bindgen"),
-        PathBuf::from(FALLBACK_TOOLS_BIN).join("wasm-bindgen"),
-    ];
-    for p in candidates {
-        if p.exists() {
-            return Ok(p);
-        }
+    let tool =
+        PathBuf::from(".tools/bin").join(format!("wasm-bindgen{}", std::env::consts::EXE_SUFFIX));
+    if tool.is_file() {
+        Ok(tool)
+    } else {
+        Err(format!(
+            "Missing {}. See the Browser section of README.md for the pinned CLI.",
+            tool.display()
+        ))
     }
-    Err(format!(
-        "wasm-bindgen not found in .tools/bin or {FALLBACK_TOOLS_BIN}"
-    ))
 }
 
 fn ensure_world_cache(mountain: &Arc<Mountain>) -> Result<PathBuf, String> {
@@ -105,6 +101,7 @@ fn build_web_bundle() -> Result<(), String> {
         "cargo",
         &[
             "build",
+            "--locked",
             "--release",
             "--target",
             "wasm32-unknown-unknown",
@@ -155,6 +152,12 @@ fn build_web_bundle() -> Result<(), String> {
         }
         let text = text.replace("%FIRST_WORLD%", &mountains()[0].web_file());
         fs::write(&dst, text).map_err(|e| format!("write {}: {e}", dst.display()))?;
+    }
+
+    for name in ["LICENSE", "NOTICE.md", "assets/audio/SOURCES.md"] {
+        let src = Path::new(name);
+        let dst = dist.join(src.file_name().unwrap());
+        fs::copy(src, &dst).map_err(|e| format!("copy {name}: {e}"))?;
     }
 
     // Compress the built worlds and the wasm binary for fast transfer. The page
