@@ -277,6 +277,17 @@ deny `unsafe_op_in_unsafe_fn`:
 
 ## Unverified
 
+- **0.4.10 on Mac** (2026-12-27). The agent reworked the snow after the player's
+  notes on Stormglass, Mount Firn and the Park. Check these in play.
+  - In Chase, snow thrown from a turning ski fans out from the edge. The
+    crust on the ground breaks into low flakes with snow on top.
+  - Gusts travel in overlapping wisps. Look across the wind at the far
+    slope and past the lip of a drop in Windblown.
+  - A skid brushes the length of the loaded edge. In switch, the shovel
+    leaves the last groove. Look back at a long turn for ripples or a sudden
+    change of colour as the ruts recede. The lines where two grooming
+    passes meet are fainter, with the fine ribs left in place.
+
 - **0.4.9 on Mac** (2026-12-27). The agent integrated the following for playtesting.
   - After a fall, the skier steps back into the bindings. The heels close on the boots,
     low branches bend out of the way, and the choice of where to stand accounts for
