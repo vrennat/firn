@@ -26,9 +26,10 @@ fn corner_ink_stays_close_to_the_speed_and_controls() {
         screen_rect: Some(screen),
         ..Default::default()
     };
-    let output = ctx.run_pass(input, |ctx| {
+    let mut output = ctx.run_pass(input, |ctx| {
         draw_skiing(ctx, &theme, &game, Gamepad, 1.);
     });
+    output.textures_delta.clear();
     let labels = output.shapes.iter().filter_map(|item| match &item.shape {
         Shape::Text(text) => Some(text.galley.text()),
         _ => None,
