@@ -261,6 +261,11 @@ and flick them up to pop. Hold the left stick sideways at takeoff to spin
 and reach with the right to grab. D-pad Up changes the camera. The map,
 replay, photo controls and keyboard stay the same.
 
+For a backflip 360, find a jump with room for a full rotation. Pop, then
+push the left stick firmly down and to one side while the right stick
+returns to center. Ease off to open up for landing. Holding both sticks
+through a carve keeps the skis turning together in the two-ski layouts.
+
 On macOS and Windows, **Adaptive Triggers** adjusts DualSense resistance
 within **Rumble Strength**. In Trigger Turns, the turning finger feels the
 outside ski bite or slip. In Classic and Two Feet, the left trigger stiffens

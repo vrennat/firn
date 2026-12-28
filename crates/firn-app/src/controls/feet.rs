@@ -19,7 +19,7 @@ pub(super) struct Footwork {
 
 #[derive(Clone, Copy, Default)]
 struct Flight {
-    launch: f64,
+    launch: DVec2,
     spin: bool,
     pitch: bool,
     grab_ready: bool,
@@ -42,6 +42,21 @@ pub(super) struct Axes {
     pub spin_request: bool,
 }
 
+// On a circular stick the per-axis deadzone leaves a full diagonal
+// barely above the trick threshold. Give the weaker axis a little more
+// travel near a firm diagonal, leaving trim and single-axis throws alone.
+fn trick_stick(stick: DVec2) -> DVec2 {
+    let axes = stick.abs();
+    let high = axes.max_element();
+    let low = axes.min_element();
+    if high <= 0.6 || low <= 0.52 * high {
+        return stick;
+    }
+    let amount = smoothstep(0.76, 0.91, stick.length()) * smoothstep(0.52, 0.69, low / high);
+    let target = (0.84 * high).max(0.63).min(high);
+    stick.signum() * axes.lerp(axes.max(DVec2::splat(target)), amount)
+}
+
 impl Footwork {
     pub fn map(
         &mut self,
@@ -62,6 +77,7 @@ impl Footwork {
             };
         }
         if layout == SkiControls::Classic {
+            let left = if aloft { trick_stick(left) } else { left };
             return Axes {
                 turn: left.x,
                 stance: left.y,
@@ -128,12 +144,12 @@ impl Footwork {
             let air = self.air.get_or_insert_with(|| {
                 let [l, r] = self.grounded.take().unwrap_or([left, right]);
                 Flight {
-                    launch: l.x,
+                    launch: l,
                     // A single left thumb can take over immediately. Keep a
                     // paired carve out of the trick input until the left
                     // thumb releases or reverses, even if the right lets go first.
                     spin: l.x.abs() < 0.17 || r.x.abs() < 0.17 && !looking,
-                    pitch: l.y.abs() < 0.17,
+                    pitch: l.y.abs() < 0.17 || r.length_squared() < 0.20 * 0.20 && !looking,
                     grab_ready: r.length_squared() < 0.20 * 0.20,
                     paired_flick: shared(l.y, r.y).abs() > 0.52 && r.x.abs() < 0.32,
                     reaching: false,
@@ -184,13 +200,19 @@ impl Flight {
     fn update(&mut self, axes: &mut Axes, left: DVec2, right: DVec2, looking: bool) {
         // A left thumb held over a lip with a centred right thumb is already
         // independent. Averaging the pair would cap a full spin request at 50%.
-        let reversed = left.x * self.launch < 0. && left.x.abs() > 0.25;
-        self.spin |= left.x.abs() < 0.17 || reversed;
-        axes.turn = if self.spin { left.x } else { 0. };
+        // A fast reversal can cross centre between two controller samples.
+        let released = |a: f64, b: f64| b.abs() < 0.17 || a * b < 0. && b.abs() > 0.25;
+        self.spin |= released(self.launch.x, left.x);
+        self.pitch |= released(self.launch.y, left.y);
+        let stick = if self.spin && self.pitch {
+            trick_stick(left)
+        } else {
+            left
+        };
+        axes.turn = if self.spin { stick.x } else { 0. };
         axes.spin_request = !looking && axes.turn.abs() > 0.6 && right.x.abs() < 0.17;
-        self.pitch |= left.y.abs() < 0.17;
         if self.pitch {
-            axes.stance = left.y;
+            axes.stance = stick.y;
         }
         if right.length_squared() < 0.20 * 0.20 {
             self.grab_ready = true;

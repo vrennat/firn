@@ -607,3 +607,86 @@ fn paired_pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
         }
     }
 }
+
+#[test]
+fn a_deliberate_diagonal_can_carry_both_axes_over_a_lip() {
+    for layout in [
+        SkiControls::Classic,
+        SkiControls::TwoFeet,
+        SkiControls::TriggerTurns,
+    ] {
+        for hz in [30, 60, 120, 240] {
+            let dt = 1. / f64::from(hz);
+            let ground = skiing(layout);
+            let air = InputOptions {
+                aloft: true,
+                ..ground
+            };
+            for side in [-1., 1.] {
+                for pitch in [-1., 1.] {
+                    // A full throw slightly to either side of 45 degrees.
+                    for (x, y) in [(0.59, 0.80), (0.70, 0.70), (0.80, 0.59)] {
+                        let mut c = test_controls(HashSet::new());
+                        let p = PadSnapshot {
+                            lx: x * side,
+                            ly: y * pitch,
+                            ..Default::default()
+                        };
+                        let launch = c.frame_with_pad(p, dt, ground).0;
+                        assert!(!launch.buttons.has(Buttons::AIR_SPIN));
+                        let a = c.frame_with_pad(p, dt, air).0;
+                        let [spin, flip] = [a.steer() * side, a.stance() * pitch];
+                        let small = spin.min(flip);
+                        assert!(
+                            small > 0.60 && small > 0.80 * spin.max(flip),
+                            "{layout:?} {hz} Hz: {spin}, {flip}"
+                        );
+                        let release = c.frame_with_pad(PadSnapshot::default(), dt, air).0;
+                        assert_eq!((release.steer, release.stance), (0, 0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn carrying_a_two_ski_pop_or_a_carve_does_not_throw_a_combo() {
+    for layout in [SkiControls::TwoFeet, SkiControls::TriggerTurns] {
+        for (x, y) in [(0.8, 0.7), (-0.7, -0.75), (0.2, 0.98), (-0.96, -0.14)] {
+            let mut c = test_controls(HashSet::new());
+            let p = PadSnapshot {
+                lx: x,
+                ly: y,
+                rx: x,
+                ry: y,
+                ..Default::default()
+            };
+            let ground = skiing(layout);
+            c.frame_with_pad(p, 0.016, ground);
+            for right in [true, false] {
+                let p = if right {
+                    p
+                } else {
+                    PadSnapshot {
+                        rx: 0.,
+                        ry: 0.,
+                        ..p
+                    }
+                };
+                let a = c
+                    .frame_with_pad(
+                        p,
+                        0.016,
+                        InputOptions {
+                            aloft: true,
+                            ..ground
+                        },
+                    )
+                    .0;
+                assert!(a.steer().abs() < 0.6 && a.stance().abs() < 0.6);
+                assert!(!a.buttons.has(Buttons::AIR_SPIN));
+            }
+        }
+    }
+}
