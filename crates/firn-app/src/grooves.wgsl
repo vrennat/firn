@@ -140,15 +140,17 @@ fn freshPrint(s: Slice) -> vec4f {
             // Shallow hollows between the heaps pick up skylight.
             return vec4f(0., rough, .79+.12*heap*w*(1.-clods), w);
         }
-        // Cut in the middle, with a soft broken lip where the wave
-        // leaves crumbs on either shoulder. The sun lights the facing lip.
-        let grain = lumps(s.pos.xy, 7.);
-        let wash = w*w*(.7+.3*grain);
+        // A scraped bed exposes dense snow in patches. The marks
+        // overlap, so keep the gaps registered to the bed along with
+        // the irregular crumbs shed on either side of the flow.
+        let grain = lumps(s.pos.xy, 4.);
+        let pocket = smoothstep(.26,.79,lumps(s.pos.xy,14.) + .44*(grain-.5));
+        let wash = w*w*(.27+.73*pocket);
         let side = abs(dot(s.local,s.across.xy))/width;
-        let lip = smoothstep(.35,.72,side)*(1.-smoothstep(.73,1.,r));
-        let loose = lip*(.12+.41*grain)*smoothstep(.003,.022,s.contact.x);
+        let lip = smoothstep(.19,.68,side)*(1.-smoothstep(.60,1.,r));
+        let loose = lip*(.07+.68*grain)*pocket*smoothstep(.003,.022,s.contact.x);
         return vec4f(sqrt(min(.006,s.contact.x)/.38)*wash, loose,
-            .79+.07*wash, max(wash,lip));
+            .79+.12*wash, max(wash,lip*pocket));
     }
     if s.kind > 1.5 {
         return smear(s);
@@ -285,7 +287,13 @@ fn freshPrint(s: Slice) -> vec4f {
         // In soft snow the cells show the trough from far away as well.
         strength = mix(.24, .11, ice) * mix(.5, 1., skid) * (1. - soft);
     }
-    if s.kind > 2.5 {strength = .035;}
+    if s.kind > 2.5 {
+        // The long-range map sees the scraped skin in torn patches.
+        // Never leave a pair of polished, parallel lines down the face.
+        let bed = lumps(s.pos.xy, max(2., .28/texel));
+        let edge = 1. - smoothstep(.23, 1., abs(x) / max(.01, width));
+        strength = (.026 + .32*smoothstep(.33,.79,bed)) * edge * smoothstep(.002,.024,deep);
+    }
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
     return vec4f(strength * cover * end * s.left, 0., 0., 0.);

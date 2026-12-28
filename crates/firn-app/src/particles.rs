@@ -40,8 +40,22 @@ const VEIL: f64 = 7.;
 const SOURCES: usize = 440;
 const DRIFT_QUADS: u32 = 12;
 const LOADS: usize = 96;
-/// Two triangles per cell of the moving surface in `front`.
-const FRONT: u32 = 6 * 16 * 12;
+/// Shared vertices keep the surface sampling cost below one query per
+/// triangle. The shader reads this grid with a stride of FRONT_SIDE + 1.
+const FRONT_SIDE: u16 = 32;
+const FRONT: u32 = 6 * FRONT_SIDE as u32 * FRONT_SIDE as u32;
+
+fn wave_indices() -> Vec<u16> {
+    let mut indices = Vec::with_capacity(FRONT as usize);
+    for row in 0..FRONT_SIDE {
+        for col in 0..FRONT_SIDE {
+            let a = row * (FRONT_SIDE + 1) + col;
+            let b = a + FRONT_SIDE + 1;
+            indices.extend([a, a + 1, b + 1, a, b + 1, b]);
+        }
+    }
+    indices
+}
 
 /// Threshold in m/s and the share of fines the wind can lift. The blended
 /// surface has no layer bond, so use its hardness as a proxy (weather/wind.rs).
@@ -84,6 +98,7 @@ pub struct Particles {
     indirect: Buffer,
     /// Corners of the two triangles that every piece is drawn as.
     square: Buffer,
+    wave: Buffer,
     grid: Buffer,
     bins: Buffer,
     #[cfg(test)]
@@ -160,6 +175,9 @@ impl Particles {
         let square = buffer(d, 12, BufferUsages::INDEX);
         g.queue
             .write_buffer(&square, 0, bytemuck::cast_slice(&[0u16, 1, 2, 2, 1, 3]));
+        let wave = buffer(d, FRONT as usize * size_of::<u16>(), BufferUsages::INDEX);
+        g.queue
+            .write_buffer(&wave, 0, bytemuck::cast_slice(&wave_indices()));
         let params = buffer(d, 13 * size_of::<Vec4>(), BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
@@ -301,7 +319,7 @@ impl Particles {
             loads: 0,
             rollers: make(
                 "roller",
-                "grain_paint",
+                "roller_paint",
                 &lit,
                 HDR.into(),
                 Some((CompareFunction::GreaterEqual, true)),
@@ -353,6 +371,7 @@ impl Particles {
             seeds,
             indirect,
             square,
+            wave,
             grid,
             bins,
             params,
@@ -601,9 +620,17 @@ impl Particles {
         pass.set_bind_group(2, &self.drawn, &[]);
         pass.set_index_buffer(self.square.slice(..), IndexFormat::Uint16);
         pass.draw_indexed_indirect(&self.indirect, 0);
+    }
+
+    /// A slide can get well past the near cascade before coming to rest.
+    pub fn cast_slide(&self, pass: &mut RenderPass, scene: &BindGroup) {
         if self.sliding {
             pass.set_pipeline(&self.front_shadow);
-            pass.draw(0..FRONT, 0..FINGERS as u32);
+            pass.set_bind_group(0, scene, &[]);
+            pass.set_bind_group(1, &self.empty, &[]);
+            pass.set_bind_group(2, &self.drawn, &[]);
+            pass.set_index_buffer(self.wave.slice(..), IndexFormat::Uint16);
+            pass.draw_indexed(0..FRONT, 0, 0..FINGERS as u32);
         }
     }
 
@@ -617,9 +644,10 @@ impl Particles {
         pass.draw_indexed_indirect(&self.indirect, 20);
         if self.sliding {
             pass.set_pipeline(&self.rollers);
-            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 72);
+            pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 144);
             pass.set_pipeline(&self.front);
-            pass.draw(0..FRONT, 0..FINGERS as u32);
+            pass.set_index_buffer(self.wave.slice(..), IndexFormat::Uint16);
+            pass.draw_indexed(0..FRONT, 0, 0..FINGERS as u32);
         }
     }
 

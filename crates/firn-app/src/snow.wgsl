@@ -448,6 +448,12 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     // What the wind carved are lines a hand wide and a stride apart. At 18 m/s a skier who
     // crosses them is one line on in every picture, and they seem to crawl over the snow. So
     // they blur away from 5 m/s on: 2 cm while the shutter is open.
+    // Irregular banks on a steep powder face have relief between the
+    // large drifts and individual grains. Soften them under a moving
+    // camera, with the same shutter footprint as the wind ridges.
+    let slopeLoad = .56 + .44 * (1. - smoothstep(.72, .99, n.y));
+    let swept = length(qx * slide.x + qy * slide.y);
+    let banks = powder * smoothed * seen.z * slopeLoad * (1. - smoothstep(.04, .24, swept));
     let carved = amount.y * (1. - smoothstep(.02, .08, abs(dot(slide, vec2f(qx.x, qy.x)))));
     // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
@@ -467,6 +473,18 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
             let s = sheet(DRIFT, 19., at, ax, ay);
             sum += s.xy * amount.x;
             out.high += k * s.z * .7 * seen.x;
+            if banks > .01 {
+                // The wind smooths over some hollows and leaves clusters
+                // of smaller rolls on the exposed shoulders.
+                let warp = 1.94*wide.zw + .23*s.zw
+                    + .21 * sin(at.yx * vec2f(1.21, .84));
+                let roll = sheet(DRIFT, 4.39, at + warp, ax, ay);
+                let flake = sheet(GRAIN, 3.67, at - .81*warp, ax, ay);
+                let openBank = .76*s.w + .38*wide.z + .32*roll.w - .27*wide.w;
+                let relief = banks * (.17 + .83 * smoothstep(-.34, .51, openBank));
+                sum += relief * (.56*roll.xy + .36*flake.xy);
+                out.high += k * relief * (1.29*roll.z + .87*flake.z);
+            }
         }
         if amount.y > 0. {
             let s = sheet(CARVED, 10.3, at, ax, ay);

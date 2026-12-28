@@ -1103,6 +1103,9 @@ impl Renderer {
             if i == 0 {
                 self.particles.cast(&mut pass, &self.groups[1]);
             }
+            if i < 2 {
+                self.particles.cast_slide(&mut pass, &self.groups[i + 1]);
+            }
         }
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {

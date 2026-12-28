@@ -6,6 +6,8 @@
 //! how fast he starts, m/s, `STATS=1` prints how much snow the skis threw.
 //! `FILM=1` records six seconds of one scene with stereo game audio.
 //! `RIG=helmet` or `RIG=chase` repeats the same ride from another camera.
+//! For `spray-sluff`, `EDGE_RELEASE=1.67 STEER=-0.62` leaves the stop
+//! after 1.67 seconds and holds the stick at -0.62.
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, save};
 use crate::{camera::View, game::loader::load_or_build};
 use firn_sim::{
@@ -425,7 +427,12 @@ pub(super) fn run(
         if shade {
             renderer.cfg.sun = [-along.x as f32, 0.13, -along.z as f32];
         }
+        let release = super::trails::env("EDGE_RELEASE", f64::INFINITY);
+        let steer = super::trails::env("STEER", -0.25).clamp(-1., 1.);
         for frame in 1..=360 {
+            if wanted == "sluff" && (frame - 1) as f64 * DT >= release {
+                pilot.plan = Plan::Hold(steer);
+            }
             let s = ride.advance_driven(DT, |r| pilot.drive(r.sim().unwrap(), &*r.hill), |_| {});
             let view = if chase {
                 let turn = ((s.time - 1.4) / 1.2).clamp(0., 1.);
