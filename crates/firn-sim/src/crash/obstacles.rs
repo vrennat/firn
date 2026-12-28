@@ -51,6 +51,7 @@ impl Ragdoll {
         let mut shock: f64 = 0.;
         for i in self.order {
             let (a, z) = snow::segment(i, &self.board);
+            let a = self.heel(i).unwrap_or(a);
             let r = self.tune.radii.get(i).copied().unwrap_or(self.board.radius);
             let prev = old[i].pose;
             let b = &mut self.bodies[i];

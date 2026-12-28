@@ -513,6 +513,41 @@ fn mirror_and_replay() {
 }
 
 #[test]
+fn a_released_boot_leaves_from_its_binding_and_follows_the_shin() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    let mut entry = launch(1.);
+    entry.feet[1].pose.q *= DQuat::from_rotation_y(0.93);
+    let mut rag = Ragdoll::with_tuning(
+        &entry,
+        CrashTuning {
+            twist_release: 0.,
+            lean_release: 0.,
+            ..CrashTuning::default()
+        },
+    );
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    let mut boot = rag.boot(1);
+    for tick in 1..=185 {
+        let held = rag.attached()[1];
+        rag.step(&hill, &mut tiles, &mut spray, TICK, |_| {});
+        let next = rag.boot(1);
+        if held {
+            // The instant it opens, neither side has moved apart yet.
+            let ski = rag.bodies()[16].pose;
+            assert!(ski.point(firn_sim::skier::ANKLE).distance(next.p) < 1e-8);
+            assert!(ski.q.dot(next.q).abs() > 1. - 1e-10);
+        }
+        assert!(next.q.angle_between(boot.q) < 0.08, "step {tick}");
+        assert!(next.p.distance(boot.p) < 0.045, "step {tick}");
+        boot = next;
+    }
+    assert!(!rag.attached()[1]);
+    let shin = rag.bodies()[13].pose;
+    assert!(shin.point(-DVec3::Y * 0.215).distance(boot.p) < 1e-8);
+    assert!(shin.q.dot(boot.q).abs() > 1. - 1e-10);
+}
+
+#[test]
 fn binding_threshold_is_sustained() {
     for rate in [500, 1000, 2000] {
         let ground = Plane::preset(0., SnowPreset::FirmGroomed);

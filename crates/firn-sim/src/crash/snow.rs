@@ -108,9 +108,11 @@ impl Ragdoll {
         let mut c = Contacts::default();
         for i in self.order {
             let free = !self.linked(i);
+            let heel = self.heel(i);
             let b = &mut self.bodies[i];
             for (k, local, r) in pads(i, &self.tune, &self.board, self.order[4] != 4, self.elapsed)
             {
+                let local = if k == 0 { heel.unwrap_or(local) } else { local };
                 c.sample(
                     terrain,
                     tiles,

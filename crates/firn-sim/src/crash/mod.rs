@@ -294,6 +294,7 @@ pub struct Ragdoll {
     transfer: Option<Box<transfer::Transfer>>,
     board: Box<board::Board>,
     attached: [bool; 2],
+    cuffs: [Option<binding::Cuff>; 2],
     joints: [Joint; N - 1],
     order: [usize; N],
     tune: CrashTuning,
@@ -361,16 +362,6 @@ impl Ragdoll {
             .sum()
     }
 
-    pub fn boot(&self, side: usize) -> Pose {
-        if self.attached[side] && self.transfer.is_some() {
-            let ski = self.bodies[SKI + side].pose;
-            return Pose::new(ski.point(ANKLE), ski.q);
-        }
-        let shank = self.bodies[SHANK[side]].pose;
-        let q = self.boot_rotation(side);
-        Pose::new(shank.point(-DVec3::Y * 0.215), q)
-    }
-
     /// The ski and boot that press the snow and appear in the snapshot.
     /// During a step the boot can be above the end of the collision leg.
     fn stance(&self, side: usize) -> (Pose, Pose) {
@@ -434,6 +425,7 @@ impl Ragdoll {
     /// a new crash, with time enough to come down again.
     pub fn blast(&mut self, velocity: DVec3) {
         self.board.release();
+        self.cuffs = [None; 2];
         let over = DVec3::Y.cross(velocity).normalize_or(DVec3::X);
         for b in &mut self.bodies {
             // Clear of the snow, which would hold on to them.

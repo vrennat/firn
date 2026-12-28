@@ -2,7 +2,54 @@
 //! redistribute momentum between the ski and the skier, but cannot create it.
 use super::*;
 
+/// The boot stays on the leg. Carry the compressed cuff in shin space
+/// while it unloads, independent of the path of the loose ski.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cuff {
+    opened: f64,
+    local: Pose,
+}
+
+pub(super) const ANKLE_ON_SHIN: DVec3 = DVec3::new(0., -0.215, 0.);
+
+/// Centre of the rounded heel in boot space. Its rubber sole sits
+/// four centimetres above the base when clipped into the binding.
+pub(super) fn heel_centre(radius: f64) -> DVec3 {
+    DVec3::Y * (0.04 + radius) - ANKLE
+}
+
 impl Ragdoll {
+    fn cuff(&self, side: usize) -> Pose {
+        let relaxed = Pose::new(ANKLE_ON_SHIN, DQuat::IDENTITY);
+        let Some(cuff) = self.cuffs[side] else {
+            return relaxed;
+        };
+        let t = crate::math::smoothstep(0., 0.12, self.elapsed - cuff.opened);
+        cuff.local.mix(&relaxed, t)
+    }
+
+    /// An attached sole always follows its binding, including while the
+    /// snow and the joints resolve a split contact correction.
+    pub fn boot(&self, side: usize) -> Pose {
+        if self.attached[side] {
+            let ski = self.bodies[SKI + side].pose;
+            return Pose::new(ski.point(ANKLE), ski.q);
+        }
+        let shin = self.bodies[SHANK[side]].pose;
+        let cuff = self.cuff(side);
+        let q = self.boot_rotation(side, shin.q * cuff.q);
+        Pose::new(shin.point(cuff.p), q)
+    }
+
+    /// The lower contact on a free leg is the shell of the boot.
+    pub(super) fn heel(&self, part: usize) -> Option<DVec3> {
+        let side = SHANK.iter().position(|&shin| shin == part)?;
+        if self.attached[side] {
+            return None;
+        }
+        Some(self.cuff(side).point(heel_centre(self.tune.radii[part])))
+    }
+
     pub(super) fn binding(&mut self, i: usize, external: DVec3, constraint: DVec3, h: f64) -> bool {
         if !self.attached[i] {
             return false;
@@ -19,6 +66,12 @@ impl Ragdoll {
             self.overload[i] = 0.;
         }
         if self.overload[i] + 1e-12 >= self.tune.release_seconds {
+            let shin = self.bodies[SHANK[i]].pose;
+            let boot = self.boot(i);
+            self.cuffs[i] = Some(Cuff {
+                opened: self.elapsed,
+                local: Pose::new(shin.inv_point(boot.p), shin.q.conjugate() * boot.q),
+            });
             self.attached[i] = false;
             return true;
         }

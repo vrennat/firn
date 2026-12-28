@@ -171,6 +171,7 @@ impl Ragdoll {
             joints,
             order,
             attached: s.attached,
+            cuffs: [None; 2],
             tune,
             rng: Pcg32::new(s.seed, 10),
             profile: ContactProfile::default(),
@@ -202,7 +203,7 @@ impl Ragdoll {
             }
             for i in 0..2 {
                 if rag.attached[i] {
-                    let ankle = rag.boot(i).p;
+                    let ankle = rag.bodies[SHANK[i]].pose.point(binding::ANKLE_ON_SHIN);
                     let q = s.feet[i].pose.q;
                     rag.bodies[SKI + i].pose = Pose::new(ankle - q * ANKLE, q);
                 }
