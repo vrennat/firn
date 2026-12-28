@@ -9,7 +9,7 @@ use firn_sim::{
 };
 use glam::{DQuat, DVec3};
 
-use super::{BOOTS, Trunk};
+use super::{BOOTS, Dimensions, Trunk, contacts::Contacts};
 use crate::character::{
     skeleton::{BONE_COUNT, Bone, RigidTransform},
     springs::{DampedSpring1, DampedSpring3},
@@ -17,7 +17,7 @@ use crate::character::{
 
 type Span = [DVec3; 2];
 const SKI_RADIUS: f64 = 0.06;
-const STOP_RADIUS: f64 = SKI_RADIUS + 0.011;
+pub(super) const STOP_RADIUS: f64 = SKI_RADIUS + 0.011;
 const MAX_TURN: f64 = 0.86;
 
 pub(super) fn span(boot: RigidTransform, shape: &SkiShape) -> Span {
@@ -29,6 +29,8 @@ pub(super) struct Clearance {
     // The two skis, two thighs, two shins and both halves of the back.
     previous: [Option<Span>; 8],
     pressure: DampedSpring3,
+    pub(super) impact: DVec3,
+    velocity: DVec3,
     cuffs: [Cuff; 2],
 }
 
@@ -68,6 +70,36 @@ struct Fit {
 }
 
 impl Fit {
+    /// The foot can sweep an end across the entire trunk during the
+    /// response of the cuff spring. Take that turn around the end of
+    /// the ski, before the nearest side of the trunk switches.
+    fn sweep_end(
+        &mut self,
+        foot: RigidTransform,
+        length: f64,
+        tree: Obstacle,
+        velocity: DVec3,
+        weight: f64,
+    ) {
+        let v = velocity.with_y(0.);
+        let speed = v.length();
+        if speed <= 3. {
+            return;
+        }
+        let ankle = (foot.point(-ANKLE) - tree.position).with_y(0.) + self.shift;
+        let reach = (foot.q * DVec3::Z).with_y(0.) * length;
+        let end = ankle + reach;
+        let aiming = -ankle.normalize_or_zero().dot(reach.normalize_or_zero());
+        let time = (-end.dot(v) / v.length_squared()).clamp(0., 0.085);
+        let gap = (end + time * v).length() - tree.radius;
+        let close = 1. - smoothstep(0.09, 0.32, gap);
+        let pull = (tree.radius + reach.length() + 0.16 - ankle.length()).max(0.);
+        let speed = smoothstep(3., 7., speed);
+        let aligned =
+            smoothstep(0.42, 0.72, aiming) * smoothstep(0.6, 0.83, ankle.length() / length.abs());
+        self.shift += ankle.normalize_or_zero() * (pull * speed * close * weight * aligned);
+    }
+
     fn foot(&self, mut boot: RigidTransform, side: usize) -> RigidTransform {
         boot.q = DQuat::from_axis_angle(self.up, self.turn[side]) * boot.q;
         boot
@@ -202,6 +234,7 @@ impl Trunk {
         s: &Snapshot,
         world: &mut [RigidTransform; BONE_COUNT],
         shape: &SkiShape,
+        size: Dimensions,
         push: DVec3,
         dt: f64,
     ) -> DVec3 {
@@ -245,6 +278,27 @@ impl Trunk {
             turn: state.cuffs.map(|cuff| cuff.pivot.pos * 0.8),
             up: self.snow.up,
         };
+        // With both skis guided along the gap there is no need to draw
+        // an end back until the feet begin to turn out of the opening.
+        let weight = if self.gap.is_some() && bound == [true, true] {
+            smoothstep(0.20, 0.34, s.rise)
+        } else {
+            smoothstep(0.06, 0.16, s.rise)
+        };
+        let start = fit.shift;
+        if weight > 0. {
+            for tree in trees.into_iter().flatten() {
+                for i in 0..2 {
+                    if bound[i] {
+                        let foot = fit.foot(feet[i], i);
+                        let [tail, tip] = speed(i);
+                        fit.sweep_end(foot, shape.tip(), tree, tip, weight);
+                        fit.sweep_end(foot, shape.tail(), tree, tail, weight);
+                    }
+                }
+            }
+        }
+        let sweep = smoothstep(0.02, 0.20, start.distance(fit.shift));
         for _ in 0..4 {
             for tree in trees.into_iter().flatten() {
                 for i in 0..2 {
@@ -285,11 +339,12 @@ impl Trunk {
         {
             let limit = gap.cuff_limit(shape.tip(), MAX_TURN);
             fit.turn = fit.turn.map(|yaw| yaw.clamp(-limit, limit));
+            fit.shift = gap.slide(fit.shift, size.scale, s.rise);
         }
         let last = state.pressure.pos;
-        let target = last + (fit.shift - last).clamp_length_max(0.12);
+        let target = last + (fit.shift - last).clamp_length_max(0.12 + 0.10 * sweep);
         let rate = if self.gap.is_some() { 76. } else { 60. };
-        state.pressure.step(target, rate, 1., dt);
+        state.pressure.step(target, rate + 14. * sweep, 1., dt);
         let tumble = if s.mode == SkierMode::Crashed {
             1. - smoothstep(0.25, 0.51, s.rise)
         } else {
@@ -338,19 +393,46 @@ impl Trunk {
                 }
             }
         }
+        // While tumbling with a ski still on, a passing contact with
+        // clothing must not wind up the spring that keeps that ski out
+        // of the trunk. Give it a short recoil of its own.
+        let contacts = Contacts {
+            world,
+            trees,
+            shape,
+            bound,
+        };
+        let down = s.mode == SkierMode::Crashed;
+        let rolling = down && s.rise <= 0. && bound != [false, false];
+        let mut recoil = DVec3::ZERO;
+        if down {
+            let knees = (s.rise > 0. && self.gap.is_some() && bound == [true, true])
+                .then(|| [2, 3].map(|i| speed(i)[1] + state.pressure.vel));
+            let dressed = contacts.body(push + state.pressure.pos, stop, size, knees);
+            if rolling {
+                recoil = (dressed - stop).clamp_length_max(0.24);
+            } else {
+                stop = dressed;
+            }
+        }
+        state.impact += (recoil - state.impact).clamp_length_max(dt * 5.);
         if let Some(out) = stop.try_normalize() {
             // The first impact already has the recoil of the entire body.
             let speed = if old[2].is_none() { 2.5 } else { 4. };
             state.pressure.pos += stop.clamp_length_max(speed * dt);
             state.pressure.vel -= out * state.pressure.vel.dot(out).min(0.);
         }
-        push + state.pressure.pos
+        let shift = push + state.pressure.pos;
+        if rolling {
+            state.impact = contacts.edge(shift, state.impact, true);
+        }
+        shift + state.impact
     }
 
     /// A tail can turn away from the bark while the body is still
     /// moving. Follow the last slide briefly, once both legs have room.
     pub(super) fn coast(
-        &self,
+        &mut self,
         s: &Snapshot,
         world: &[RigidTransform; BONE_COUNT],
         shape: &SkiShape,
@@ -360,6 +442,7 @@ impl Trunk {
     ) -> DVec3 {
         use Bone::{BootL, BootR, Pelvis, ShankL, ShankR};
         if s.mode != SkierMode::Crashed || s.rise <= 0. {
+            self.clearance.velocity = (push - previous) / dt;
             return push;
         }
         let trees = self.nearby();
@@ -375,21 +458,22 @@ impl Trunk {
             * smoothstep(0., 0.08, s.rise)
             * (1. - smoothstep(0.72, 1., s.rise));
         let mut lag = ((previous - push) * weight).clamp_length_max(0.065);
-        // Keep the part along the bark. Even when the knees are clear
-        // a long tip can have only millimetres to spare.
-        for (i, bone) in BOOTS.into_iter().enumerate() {
-            if !s.skis[i].attached {
-                continue;
-            }
-            let foot = world[bone.idx()];
-            for tree in trees.into_iter().flatten() {
-                let base = foot.point(-ANKLE) + push - tree.position;
-                let d = super::closest(shape, base, foot.q * DVec3::Z);
-                let room = (d.length() - tree.radius - STOP_RADIUS).max(0.);
-                let out = d.normalize_or_zero();
-                lag += out * (-lag.dot(out) - room).max(0.);
-            }
-        }
+        // Changing which side has the least space can reverse the
+        // target in a single frame. Carry the slide through that change.
+        let step = push + lag - previous;
+        let change = step - self.clearance.velocity * dt;
+        let excess = change - change.clamp_length_max(145. * dt * dt);
+        lag -= excess.clamp_length_max(0.070) * (1. - smoothstep(0.52, 0.76, s.rise));
+        let bound = [0, 1].map(|i| s.skis[i].attached);
+        let contacts = Contacts {
+            world,
+            trees,
+            shape,
+            bound,
+        };
+        let lag = contacts.edge(push, lag, false);
+        let lag = contacts.legs(push, lag);
+        self.clearance.velocity = (push + lag - previous) / dt;
         push + lag
     }
 }

@@ -44,6 +44,21 @@ interpretation for that situation.
 4. Watch another half second after control returns. The first turn exposes
    a sliding boot, a snapping pole or a loose tail that was hidden by spray.
 
+## Tight openings
+
+Watch the downhill shoulder as a ski sweeps past a second tree. The
+skier starts the turn with the shoulder, draws in the trailing leg and
+keeps sliding along the bark. During the rise the heel and tip can
+take turns being closest to the trunk. Switching between them should
+not send the hips back the way they came.
+
+The [motion tests](../crates/firn-app/src/character/motion_tests.rs)
+replay the openings at 30, 60 and 120 Hz. They check the dressed
+skier, including the bottom of the pack, the glove and the pole basket.
+The checks sample vertices against trunk cylinders. They can miss a
+contact between frames or a branch crossing the skier. Judge the first
+impact separately from the rise, when we expect to see a clear path.
+
 ## What happens in the park
 
 I recorded three scripted runs at 60 Hz with a side camera. These times

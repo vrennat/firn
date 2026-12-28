@@ -49,7 +49,7 @@ use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, lim
 use super::ski::{self, Flex};
 use super::slide;
 use super::springs::{DampedSpring1, DampedSpring3, substep_spring};
-use super::trunk::{Pole, Trunk};
+use super::trunk::{Dimensions, Pole, Trunk};
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -1065,9 +1065,16 @@ impl Animator {
             if snapshot.mode == SkierMode::Crashed {
                 let pull = if snapshot.skis[side_idx].attached {
                     self.trunk.fold(side_idx, lower, snapshot.rise)
-                } else if loose > 0. && snapshot.skis[1 - side_idx].attached {
+                } else if loose > 0. {
                     let foot = mid - lower * DVec3::Y * self.skeleton.shank_len;
-                    self.trunk.draw_in(foot - pelvis_p, lower, snapshot.rise) * loose
+                    // Without a supporting ski the feet are free to
+                    // trail during the roll. Bring them in to stand up.
+                    self.trunk.draw_in(
+                        foot - pelvis_p,
+                        lower,
+                        snapshot.rise,
+                        snapshot.skis[1 - side_idx].attached,
+                    ) * loose
                 } else {
                     0.
                 };
@@ -1314,8 +1321,12 @@ impl Animator {
 
         // With the head and feet fitted, turn through the gap and then
         // let the hands reach from the new shoulder positions.
+        let size = Dimensions {
+            scale: self.skeleton.scale,
+            pack: self.cloth.pack,
+        };
         self.trunk
-            .settle(snapshot, world, self.skis, view.ground, dt);
+            .settle(snapshot, world, self.skis, size, view.ground, dt);
         let spine3_tf = world[Bone::Spine3.idx()];
 
         // --- 4. ARMS IK & POLES ---
@@ -1652,12 +1663,11 @@ impl Animator {
             let folded = hinge_bend_angle(rag[arm as usize].q, rag[fore as usize].q);
             let elbow = (arm_sol.bend_angle + fall * (folded - arm_sol.bend_angle))
                 .clamp(lim.elbow_flex.0, lim.elbow_flex.1);
-            let hinge = DQuat::from_rotation_x(-elbow);
-            let upper = self.trunk.sleeve(
+            let (upper, hinge) = self.trunk.sleeve(
                 side_idx,
                 RigidTransform::new(shoulder_p, clav_tf.q),
                 upper,
-                hinge,
+                elbow,
                 &self.skeleton,
                 dt,
             );

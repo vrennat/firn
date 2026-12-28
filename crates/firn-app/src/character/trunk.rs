@@ -12,6 +12,7 @@ use glam::{DQuat, DVec3};
 
 mod arms;
 mod clearance;
+mod contacts;
 mod gap;
 mod loose;
 mod snow;
@@ -28,6 +29,14 @@ use super::{
 const REACH: f64 = 2.4;
 
 const BOOTS: [Bone; 2] = [Bone::BootL, Bone::BootR];
+
+/// The dimensions of the skier wearing the current kit.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dimensions {
+    pub scale: f64,
+    pub pack: bool,
+}
+
 /// The fitted skeleton before the arms, cloth, hair and skis follow it.
 const CORE: [Bone; 13] = [
     Bone::Pelvis,
@@ -142,6 +151,7 @@ impl Trunk {
         s: &Snapshot,
         world: &mut [RigidTransform; BONE_COUNT],
         skis: SkiPreset,
+        size: Dimensions,
         ground: &dyn Fn(f64, f64) -> f64,
         dt: f64,
     ) {
@@ -153,7 +163,7 @@ impl Trunk {
         }
         let shape = SkiShape::preset(skis);
         if down {
-            self.tuck(s, world, dt);
+            self.tuck(s, world, size.scale, dt);
             for (foot, ski) in BOOTS.into_iter().zip(&s.skis) {
                 if ski.attached {
                     self.snow.edge(&mut world[foot.idx()], &shape, s.rise);
@@ -164,7 +174,7 @@ impl Trunk {
         if self.tree.is_some() || self.guiding {
             let boots = BOOTS.map(|b| world[b.idx()]);
             let push = self.plant(s, boots, &shape, dt);
-            let push = self.correct(s, world, &shape, push, dt);
+            let push = self.correct(s, world, &shape, size, push, dt);
             let push = self.coast(s, world, &shape, push, previous, dt);
             if push.length_squared() >= 1e-8 {
                 let hip = s.pelvis.p;
