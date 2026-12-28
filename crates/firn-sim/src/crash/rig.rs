@@ -180,6 +180,7 @@ impl Ragdoll {
             last_contact: None,
             separating_until: 0.,
             speed: s.pelvis.velocity.length(),
+            hip_velocity: s.pelvis.velocity,
             grip: 0.,
             worst: 0.,
             hits: 0,

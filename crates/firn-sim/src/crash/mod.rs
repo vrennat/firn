@@ -309,6 +309,8 @@ pub struct Ragdoll {
     separating_until: f64,
     /// Speed of the whole body, m/s, before the last step.
     speed: f64,
+    /// Motion of the pelvis after resolving the last contact, m/s.
+    hip_velocity: DVec3,
     /// How firmly the body lies on the snow, 0 to 1.
     grip: f64,
     mind: Mind,
@@ -542,6 +544,7 @@ impl Ragdoll {
             contacts.commit(self, terrain, tiles, spray, h);
             self.feel(&contacts.loads, h);
             self.limit_energy(&old, self.work - work);
+            self.hip_velocity = (self.bodies[0].pose.p - old[0].pose.p) / h;
             for k in SKI..N {
                 let i = self.order[k] - SKI;
                 let q = self.bodies[SKI + i].pose.q.conjugate();
