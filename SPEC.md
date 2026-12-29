@@ -1498,20 +1498,23 @@ are in `data/haptics.ron`.
   moving skier from the title or the same frozen moment from pause.
   - **Interface** groups menu and HUD size, units, the on-snow HUD and button hints.
   - **Controls** groups look sensitivity, vertical and horizontal inversion,
-    stick dead zone and vibration. The controls guide returns to the same row.
+    stick dead zone and vibration. The guide opens on Skiing and returns to the same row.
   - **Camera** offers all six starting views, field of view offset, lens
     curvature and reduced motion. Reduced motion suspends shake, blur and snow
     on the lens while retaining their individual strengths.
   - **Display** shows the scene and UI dimensions, render scale and a performance
-    overlay. Native builds also offer fullscreen, VSync and frame limits based on
+    overlay. Native builds offer an FPS counter or detailed metrics and can
+    limit the build label to menus and feedback. They also offer fullscreen,
+    VSync and frame limits based on
     the display refresh rate. A fixed scale sets both dimensions of the scene to
     50%, 67%, 75%, 85% or 100%. Auto adjusts between 50% and 100%. The UI
     stays at the full output resolution.
   - **Graphics** sets the base tier and individual limits in section 12.8.
   - **Audio** sets master volume, skis and snow, wind, ambience and menu sounds.
-- **Controls** opens from the title or pause menu and pairs keyboard and
-  controller glyphs on three pages covering skiing, tricks and rails, and
-  cameras and menus. On snow, a deliberate switch adds a stance mark beside
+- **Help** opens from the title or pause menu with answers about skiing,
+  recovery and gear. It explains the retry rules during an expedition. Three
+  more pages pair keyboard and controller glyphs for skiing, tricks and rails,
+  and cameras and menus. On snow, a deliberate switch adds a stance mark beside
   speed. With button hints enabled, a backwards landing briefly shows how to
   face forward. Starts, stops, jumps, rails and pipe walls each have their
   own cues. The full controls stay in the guide.
