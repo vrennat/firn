@@ -100,7 +100,7 @@ const ROUND: Vec3 = Vec3::new(17., 15., 13.5);
 /// folds and the socket begins, that one with its depth on the head. Both begin at the inner
 /// corner and go under the eye to the outer one.
 #[rustfmt::skip]
-const LIDS: [[f32; 2]; 8] = [[-14.6, -2.0], [-8.2, -4.7], [0.3, -5.7], [8.6, -4.3], [15.0, 1.1], [8.8, 4.6], [0., 5.5], [-8.4, 3.8]];
+const LIDS: [[f32; 2]; 8] = [[-13.9, -1.1], [-7.9, -3.5], [0.3, -4.4], [8.5, -3.1], [14.6, 0.6], [8.4, 3.8], [0., 4.7], [-7.9, 3.4]];
 #[rustfmt::skip]
 const FOLD: [[f32; 3]; 8] = [
     [16.4, 68.2, 82.6], [22.6, 62.4, 85.4], [32.4, 60.2, 86.6], [42.8, 62.2, 82.4], [50.6, 71.6, 74.8], [43.4, 79.0, 83.0], [32.2, 80.6, 87.4], [22.0, 77.8, 87.0],
@@ -296,7 +296,12 @@ pub fn skin(w: &Wearer) -> Piece {
         c.cloth = Vec2::new(p.x, p.y) * 0.001;
         c
     });
+    // Up close, keep the even grid of the first subdivision. Thinning a
+    // second pass back to size leaves long facets over the cheeks and jaw.
+    // A full beard needs the finer grid to grow its edge from.
+    let bearded = w.style(Part::Face) == face::BEARD;
     let (rounds, target) = match w.detail {
+        Detail::Close if !bearded => (1, 4300),
         Detail::Close => (2, 3700),
         Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
@@ -345,7 +350,7 @@ pub fn skin(w: &Wearer) -> Piece {
         let ear = bump(((p.y - 60.) / 26.).hypot((p.z + 8.) / 17.));
         c.p -= c.n * (deep * behind.max(step(158., 172., p.y)) + 0.0045 * ear);
     }
-    let beard = if w.style(Part::Face) == face::BEARD {
+    let beard = if bearded {
         grown(w.detail, &mut out)
     } else {
         Piece::default()

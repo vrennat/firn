@@ -66,6 +66,10 @@ fn tube(p: Vec3) -> f32 {
         0.0155,
     );
     d = blend(d, nose, 0.045);
+    // The hem bridges the cheekbones on either side of the nose. A
+    // tight ellipse here would fold the skin back on itself at the edge.
+    let cheek = ((side.x - 0.045) / 0.040).hypot((side.y - 1.706) / 0.032);
+    d -= 0.007 * bump(cheek) * step(0.035, 0.073, side.z);
     let neck = limb(
         p,
         Vec3::new(0., 1.62, -0.016),

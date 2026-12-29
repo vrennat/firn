@@ -510,6 +510,88 @@ fn nothing_comes_out_under_a_collar(body: Body, closet: &mut Closet) {
     }
 }
 
+// A single triangle spanning the front of the chin leaves a sharp point in
+// profile, even if the normals look smooth from straight ahead.
+#[test]
+fn the_close_face_keeps_the_curve_of_the_chin() {
+    let mut closet = Closet::default();
+    let mut look = bare(Look::default());
+    look.body = Body::default();
+    let form = Form::new(look.body);
+    let low = form.sized_head(Vec3::new(0., 1.590, 0.065));
+    let high = form.sized_head(Vec3::new(0.032, 1.640, 0.));
+    for face in 0..crate::character::look::FACES.len() {
+        look.set_features(face);
+        let mesh = closet.parts(&look, Detail::Close, &[Part::Face]);
+        let mut longest = 0_f32;
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            if mesh.vertices[tri[0] as usize].slot[0] != Slot::Skin as u8 {
+                continue;
+            }
+            let [a, b, c] = tri.map(|i| Vec3::from_array(mesh.vertices[i as usize].position));
+            let p = (a + b + c) / 3.;
+            if (low.y..high.y).contains(&p.y) && p.x.abs() < high.x && p.z > low.z {
+                longest = longest
+                    .max(a.distance(b))
+                    .max(b.distance(c))
+                    .max(c.distance(a));
+            }
+        }
+        assert!(longest > 0. && longest < 0.025, "face {face}: {longest}");
+    }
+}
+
+// A sharp fold at the top of a buff can turn the cheek away from the
+// camera, leaving the dark lining visible through the skin.
+#[test]
+fn cheeks_face_out_over_the_edge_of_a_buff() {
+    use crate::character::look::FACES;
+
+    let mut closet = Closet::default();
+    let mut look = with(Part::Face, 2);
+    look.body = Body {
+        build: 8,
+        ..Body::default()
+    };
+    look.part_mut(Part::Headwear).style = 2;
+    look.part_mut(Part::Eyewear).style = 3;
+    let form = Form::new(look.body);
+    let low = form.sized_head(Vec3::new(0.024, 1.706, 0.045));
+    let high = form.sized_head(Vec3::new(0.064, 1.714, 0.));
+    for face in 0..FACES.len() {
+        look.set_features(face);
+        for detail in [Detail::Close, Detail::Near] {
+            let mesh = closet.parts(&look, detail, &[Part::Face]);
+            let mut seen = [false; 2];
+            for tri in mesh.indices.as_chunks::<3>().0 {
+                let corners = tri.map(|i| &mesh.vertices[i as usize]);
+                if corners[0].slot[0] != Slot::Skin as u8 {
+                    continue;
+                }
+                let [a, b, c] = corners.map(|v| Vec3::from_array(v.position));
+                let p = (a + b + c) / 3.;
+                if !(low.y..high.y).contains(&p.y)
+                    || !(low.x..high.x).contains(&p.x.abs())
+                    || p.z < low.z
+                {
+                    continue;
+                }
+                seen[usize::from(p.x > 0.)] = true;
+                let n: Vec3 = corners
+                    .into_iter()
+                    .map(|v| {
+                        let [x, y, z, _] = v.normal;
+                        Vec3::new(x.into(), y.into(), z.into())
+                    })
+                    .sum();
+                let along = (b - a).cross(c - a).normalize().dot(n.normalize());
+                assert!(along > 0.20, "face {face} {detail:?} at {p:?}: {along}");
+            }
+            assert_eq!(seen, [true; 2]);
+        }
+    }
+}
+
 /// Nothing of the head comes through a hat, a buff or hair.
 fn covers_lie_over_the_head(body: Body, closet: &mut Closet) {
     let mut covered = |look: &Look, detail, slots: &[Slot]| {
