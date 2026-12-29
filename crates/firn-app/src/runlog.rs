@@ -158,7 +158,7 @@ pub struct Start {
 
 pub struct RunLog {
     dir: PathBuf,
-    out: Option<BufWriter<std::fs::File>>,
+    out: Option<(u128, BufWriter<std::fs::File>)>,
     /// Which start of which ride the file is on.
     start: u64,
     /// The latest frame of the ride that was written down.
@@ -222,7 +222,7 @@ impl RunLog {
             return;
         }
         self.size += self.line.len();
-        if let Some(out) = &mut self.out
+        if let Some((_, out)) = &mut self.out
             && let Err(e) = out.write_all(self.line.as_bytes())
         {
             log::warn!("run log stopped: {e}");
@@ -230,9 +230,18 @@ impl RunLog {
         }
     }
 
+    /// The file that received the current start, including retries on old tracks.
+    /// A failed, full or as-yet unopened log cannot replay this frame.
+    pub fn recording(&self, start: u64) -> Option<u128> {
+        if start != self.start || self.size >= LARGEST {
+            return None;
+        }
+        self.out.as_ref().map(|(stamp, _)| *stamp)
+    }
+
     /// Makes sure what was written so far survives.
     pub fn flush(&mut self) {
-        if let Some(out) = &mut self.out {
+        if let Some((_, out)) = &mut self.out {
             let _ = out.flush();
         }
     }
@@ -259,12 +268,13 @@ impl RunLog {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |t| t.as_millis());
             std::fs::File::create_new(self.dir.join(format!("run-{now}.csv")))
+                .map(|file| (now, file))
         });
         match made {
-            Ok(file) => {
+            Ok((stamp, file)) => {
                 comment(&mut self.line, &header);
                 columns(&mut self.line);
-                self.out = Some(BufWriter::with_capacity(1 << 16, file));
+                self.out = Some((stamp, BufWriter::with_capacity(1 << 16, file)));
             }
             Err(e) => log::warn!("cannot write a run log in {}: {e}", self.dir.display()),
         }

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub enum Msg {
     Line(String),
-    /// The time in the session, the time of day, and what was started.
-    Run(u64, u64, String),
+    /// The time in the session, the exact run file stamp, and what was started.
+    Run(u64, Option<u128>, String),
     Frame(Frame),
     Mark(u64, Arc<std::sync::OnceLock<(String, String)>>),
     Save(Box<Note>, Option<mpsc::SyncSender<bool>>),
@@ -251,16 +251,9 @@ fn write_session(
         let mut clean = false;
         match msg {
             Msg::Line(s) => out.push_str(&s),
-            Msg::Run(ms, day, tail) => {
+            Msg::Run(ms, stamp, tail) => {
                 tracker.start_run(&run, &mut out);
-                // The queue can contain several starts by the time we get here.
-                // Files are named by the time of day. The clock of the session cannot
-                // stand in for it, as it stops while a laptop sleeps.
-                let latest = format!("run-{day}.csv");
-                run = names(&root.join("runs"), "run-", ".csv")
-                    .into_iter()
-                    .rfind(|file| file <= &latest)
-                    .unwrap_or_else(|| "none".into());
+                run = stamp.map_or_else(|| "none".into(), |stamp| format!("run-{stamp}.csv"));
                 let _ = writeln!(out, "{ms} run file={run} {tail}");
             }
             Msg::Frame(f) => tracker.record(f, &run, &mut out),
@@ -371,7 +364,7 @@ fn a_run_after_the_laptop_slept_is_found() {
         1_000_000,
         String::new(),
         starts
-            .map(|(ms, day)| Msg::Run(ms, day, String::new()))
+            .map(|(ms, day)| Msg::Run(ms, Some(day), String::new()))
             .into_iter(),
         Arc::default(),
     );

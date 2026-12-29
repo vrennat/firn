@@ -378,3 +378,48 @@ fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
     book.shutdown();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn first_ski_frame_must_not_link_the_previous_run() {
+    let (root, mut game, mut book) = trial("first-run");
+    let runs = root.join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("run-100000.csv"), "unrelated").unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let mut log = crate::runlog::RunLog::new(runs.clone());
+    // The UI starts skiing one frame before the recorder sees the new start.
+    book.watch(&game, false);
+    book.watch_run(&game, &log);
+    assert_eq!(log.recording(game.ride.start().0), None);
+    game.step_frame(
+        0.02,
+        InputFrame::default(),
+        Default::default(),
+        MenuActions::default(),
+    );
+    log.frame(&game, |_| glam::DVec3::ZERO);
+    let stamp = log.recording(game.ride.start().0).unwrap();
+    assert!(runs.join(format!("run-{stamp}.csv")).is_file());
+    // A concurrent writer cannot change which file this note belongs to.
+    fs::write(runs.join(format!("run-{}.csv", stamp + 1)), "other").unwrap();
+    book.watch_run(&game, &log);
+    book.watch_run(&game, &log);
+    drop(log);
+    game.apply_command(UiCommand::DropTestHill);
+    let no_file = crate::runlog::RunLog::new(runs);
+    book.watch_run(&game, &no_file);
+    book.shutdown();
+    let log = fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .flatten()
+        .map(|f| fs::read_to_string(f.path()).unwrap())
+        .collect::<String>();
+    fs::remove_dir_all(root).unwrap();
+    let links: Vec<_> = log.lines().filter(|l| l.contains(" run file=")).collect();
+    assert_eq!(links.len(), 2, "{log}");
+    assert!(
+        links[0].contains(&format!("run file=run-{stamp}.csv ")),
+        "{log}"
+    );
+    assert!(links[1].contains("run file=none "), "{log}");
+}

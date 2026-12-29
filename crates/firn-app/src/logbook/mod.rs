@@ -171,7 +171,7 @@ pub struct Logbook {
     pub note: Option<Box<note::Note>>,
     saved: std::collections::VecDeque<(Box<note::Note>, std::sync::mpsc::Receiver<bool>)>,
     changes: Changes,
-    start: u64,
+    recording: (u64, Option<u128>),
     ground: u64,
     loading: Option<u64>,
     previous: Frame,
@@ -223,7 +223,7 @@ impl Logbook {
             note: None,
             saved: Default::default(),
             changes: Changes::default(),
-            start: 0,
+            recording: (0, None),
             ground: 0,
             loading: None,
             previous: Frame::default(),
@@ -307,24 +307,33 @@ impl Logbook {
                 s.drop_index
             )));
         }
-        let (start, _, again) = game.ride.start();
-        if game.pacing.is_some()
-            && game.screen == Screen::Skiing
-            && !game.ride.is_playing_back()
-            && self.start != start
-        {
-            self.start = start;
-            self.sink.send(Msg::Run(
-                ms,
-                writer::unix_ms(),
-                format!(
-                    "place={} drop={} again={again} tick={}",
-                    game.ride.place(),
-                    s.drop_index,
-                    game.last_snapshot.tick
-                ),
-            ));
+    }
+
+    /// A late menu action can change the ride after this frame's run log
+    /// was written. Never infer a file from the time of that transition.
+    pub fn watch_run(&mut self, game: &GameSession, runs: &crate::runlog::RunLog) {
+        if game.screen != Screen::Skiing || game.ride.is_playing_back() {
+            return;
         }
+        let (start, _, again) = game.ride.start();
+        let stamp = runs.recording(start);
+        if self.recording == (start, stamp) {
+            return;
+        }
+        let (_, previous) = std::mem::replace(&mut self.recording, (start, stamp));
+        if stamp.is_none() && previous.is_none() {
+            return;
+        }
+        self.sink.send(Msg::Run(
+            self.sink.ms(),
+            stamp,
+            format!(
+                "place={} drop={} again={again} tick={}",
+                game.ride.place(),
+                game.settings.drop_index,
+                game.last_snapshot.tick
+            ),
+        ));
     }
 
     pub fn before_drawable(&mut self, sleep: f64) {

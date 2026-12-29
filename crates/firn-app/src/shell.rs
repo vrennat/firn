@@ -1113,6 +1113,7 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.work[0] = now() - time;
+            self.logbook.watch_run(&self.session, &self.runs);
             self.logbook.after_frame(
                 &self.session,
                 self.input.gamepad_connected(),
