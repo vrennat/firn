@@ -1314,3 +1314,82 @@ fn crossing_the_middle_of_the_lip_on_a_shallow_diagonal_stays_balanced() {
         }
     }
 }
+
+/// The lip is wider than the box. A slow pop from its shoulder can
+/// bring both bases over the middle of the deck well past the nose.
+/// Returns whether the rail supported a slide and whether it reached the end.
+fn slow_box_entry(x: f64, switch: bool, pop: bool, steer: f64) -> (bool, bool) {
+    let mut p = plan(Style::Box, 1.15, 11.);
+    p.height = 0.22;
+    p.lip.run = 7.5;
+    p.lip.kick = 2.;
+    let nose = if switch { 24.8 } else { 14. };
+    let hill = Garden::new(6., &[(0., nose, p)]);
+    let mut sim = Sim::new(&hill, start(x, 8.), Setup::default());
+    let mut supported = false;
+    let mut finished = false;
+    let mut turned = false;
+    for tick in 0..6500 {
+        let along = sim.snapshot().com.z - nose;
+        if along > 16. {
+            break;
+        }
+        let body = if pop && (-7.0..0.5).contains(&along) {
+            flick(along >= -1.5)
+        } else {
+            0.
+        };
+        let turn = if (-4.5..-0.25).contains(&along) {
+            steer
+        } else {
+            0.
+        };
+        let mut input = keys(turn, body);
+        if switch && tick == 150 {
+            input.buttons = Buttons::SWITCH;
+        }
+        sim.step(&hill, &input);
+        let snap = sim.snapshot();
+        assert!(
+            sim.fall().is_none(),
+            "fell at {along} from {x}, switch={switch}"
+        );
+        turned |= along < -2. && sim.skier.tricks.in_switch();
+        if snap.grind.on && sim.skier.grind.mode == Mode::On {
+            supported = true;
+        }
+        finished |= snap.events.iter().any(|e| {
+            matches!(
+                e,
+                SimEvent::RailOff {
+                    exit: Exit::End,
+                    ..
+                }
+            )
+        });
+    }
+    assert_eq!(turned, switch);
+    assert!(sim.snapshot().com.z > nose + 15.);
+    (supported, finished)
+}
+
+#[test]
+fn slow_pops_from_either_shoulder_land_on_the_box() {
+    let rides = [(-1.5, false), (1.5, false), (-1.5, true), (1.5, true)]
+        .map(|(x, switch)| slow_box_entry(x, switch, true, 0.));
+    assert_eq!(rides, [(true, true); 4]);
+}
+
+#[test]
+fn turning_away_from_the_box_on_the_lip_still_clears_it() {
+    for side in [-1., 1.] {
+        let x = side * 1.5;
+        // Positive steer turns right, toward -X.
+        assert_eq!(slow_box_entry(x, false, true, side), (true, true));
+        assert_eq!(slow_box_entry(x, false, true, -side), (false, false));
+        assert_eq!(slow_box_entry(x, false, false, 0.), (false, false));
+    }
+    // With a smaller correction in switch, one ski can brush the edge.
+    // The skier should carry on beside the box without falling.
+    assert_eq!(slow_box_entry(-1.5, true, true, 0.45), (false, false));
+}

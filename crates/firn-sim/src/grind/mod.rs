@@ -564,7 +564,9 @@ impl Grind {
         let along = flat(seen.frame.along);
         let left = DVec3::Y.cross(along);
         let (ahead, aside) = (path.dot(along), path.dot(left));
-        if speed < 2.0 || fabs(atan2(aside, ahead)) > crooked.to_radians() {
+        let angle = fabs(atan2(aside, ahead));
+        let max_angle = crooked.to_radians();
+        if speed < 2.0 || angle > max_angle {
             return None;
         }
         let to_start = fmax(-seen.s, 0.0) / ahead;
@@ -646,6 +648,17 @@ impl Grind {
         };
         let limit = if guide > 0.0 && !airborne {
             t.pull[0] + crossing * (t.pull[1] - t.pull[0])
+        } else if guide > 0.0
+            && self.popped
+            && !rail.narrow()
+            && seen.s > 0.0
+            && pull * aside > 0.0
+            && fabs(coming) + t.stance[0] <= rail.half()
+        {
+            // When both feet are headed for the deck, don't let the pull
+            // turn a slow pop past the approach angle and drop contact.
+            // Keep full force available to slow sideways drift.
+            t.pull[1] * (1.0 - smoothstep(0.75 * max_angle, max_angle, angle))
         } else {
             t.pull[usize::from(airborne)]
         };
