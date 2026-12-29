@@ -108,8 +108,12 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let chain = song.tails[n].accent.w;
     let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .277*light + .055*chain;
     // Grow from the ski base to full width over the first few metres.
-    let wide = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,.119,age))*
+    let ribbon = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,.119,age))*
         (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
+    // A flip can carry an older part of the trail right through the
+    // lens. Bound the angle it covers without cutting the strip in two.
+    let limit = max(.01,.235*straight(p).w);
+    let wide = ribbon * inverseSqrt(1.+song.prism.x*pow(ribbon/limit,2.));
     let clip = onScreen(p + axis*(u*wide));
     // Interpolate distance and width separately. Using ±1 at each
     // corner kinks the centre stripe at every diagonal of a tapered quad.
@@ -348,8 +352,15 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let lean=max(0.,song.body.w*edge);
         let c = ink*(.69+1.21*hot+(.32+.55*lean)*song.along.z) + vec3f(.22*brush(u,.068)+.44*echo);
         let a = min(.94,bright+.42*echo+.18*song.prism.x*brush(u-.41-flare,.11))*(1.-smoothstep(.67,1.,u));
-        let suit=.25+.75*smoothstep(.27,.8,length(w-song.body.xyz));
-        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,suit,song.prism.x));
+        // Keep the glow at the ski ends. Leave the body and the
+        // space it is turning through clear even against the sky.
+        let body=song.body.xyz-frame.eye.xyz;
+        let ray=normalize(look);
+        let gap=length(body-ray*dot(body,ray));
+        let near=smoothstep(.45,2.48,1./v.pos.w);
+        let suit=smoothstep(.37,.88,length(w-song.body.xyz));
+        let aperture=near*suit*(.09+.91*smoothstep(.39,1.04,gap));
+        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,aperture,song.prism.x));
     }
     let source = textureLoad(original,pixel,0).rgb;
     if song.prism.x>.5 {
