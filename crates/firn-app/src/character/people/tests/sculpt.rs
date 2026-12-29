@@ -206,3 +206,32 @@ fn lenses_and_coverings_clear_edited_faces() {
         }
     }
 }
+
+#[test]
+fn fitted_gear_follows_the_face_but_the_haircut_stays_in_place() {
+    let mut closet = Closet::default();
+    for (hair, hat, glasses) in [(3, 6, 2), (4, 0, 0), (5, 2, 3)] {
+        let mut look = bare(with(Part::Hair, hair));
+        look.part_mut(Part::Headwear).style = hat;
+        look.part_mut(Part::Eyewear).style = glasses;
+        let haircut = |look: &Look| Closet::default().parts(look, Detail::Close, &[Part::Hair]);
+        let original = haircut(&look);
+        assert!(!original.vertices.is_empty(), "hair {hair}, hat {hat}");
+        let fitted = |closet: &mut Closet, look: &Look| {
+            closet.parts(look, Detail::Close, &[Part::Headwear, Part::Eyewear])
+        };
+        let before = fitted(&mut closet, &look);
+        for step in [1, 7] {
+            look.sculpt = Sculpt([step; 14]);
+            assert!(original == haircut(&look), "hair {hair}, step {step}");
+            let worn = fitted(&mut closet, &look);
+            assert!(
+                worn == fitted(&mut Closet::default(), &look),
+                "stale gear, hat {hat} glasses {glasses} step {step}"
+            );
+            if step == 7 && glasses != 3 {
+                assert!(worn != before, "unchanged glasses {glasses}");
+            }
+        }
+    }
+}

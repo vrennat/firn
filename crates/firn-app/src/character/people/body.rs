@@ -115,6 +115,8 @@ pub struct Form {
     /// Against the simulated skier, and for the head, hands and what they wear.
     pub scale: f32,
     pub small: f32,
+    /// The original face the scalp and hair are fitted to.
+    pub features: usize,
     pub face: Traits,
     pub sculpt: Sculpt,
     pub limb: f32,
@@ -139,6 +141,7 @@ impl Form {
         Self {
             girth: body.girth(),
             woman,
+            features: 0,
             face: Traits::new(0, woman, body.girth()),
             sculpt: Sculpt::default(),
             scale,
@@ -154,6 +157,7 @@ impl Form {
 
     pub fn of(body: Body, face: usize, sculpt: Sculpt) -> Self {
         let mut form = Self::new(body);
+        form.features = face;
         form.face = Traits::sculpted(face, form.woman, form.girth, sculpt);
         form.sculpt = sculpt;
         form
