@@ -634,6 +634,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_free_high_boot_braces_in_a_fast_forward_run() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        s.control.sense.normal = DVec3::Y;
+        s.control.sense.right = -DVec3::X;
+        s.feet[0].pose.p.y = 0.42;
+        s.feet[0].velocity = DVec3::Y * 2.;
+        s.feet[0].spin = DVec3::X * 3.;
+        let mut response = |speed, left, right| {
+            s.control.sense.speed = speed;
+            s.skis[0].report.contact = left;
+            s.skis[1].report.contact = right;
+            let mut torque = [DVec3::ZERO; 2];
+            (s.rebound(&s.grind, &mut torque), torque)
+        };
+        let (force, [left, right]) = response(35., false, true);
+        assert!(force.y < 0. && left.x < 0.);
+        assert_eq!(right, DVec3::ZERO);
+
+        let quiet = (DVec3::ZERO, [DVec3::ZERO; 2]);
+        assert_eq!(response(35., false, false), quiet);
+        assert_eq!(response(35., true, true), quiet);
+        assert_eq!(response(35., true, false), quiet);
+        assert_eq!(response(25., false, true), quiet);
+        assert_eq!(response(-35., false, true), quiet);
+    }
+
+    #[test]
     fn a_rising_ski_has_room_before_it_pulls_on_the_planted_foot() {
         let shape = SkiShape::preset(Default::default());
         let mut s = Skier::new(&shape, Default::default(), &Default::default());
