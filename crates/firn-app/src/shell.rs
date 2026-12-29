@@ -649,12 +649,17 @@ impl Game {
             sim_input = InputFrame::default();
             actions = MenuActions::default();
         }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let ridge = self.rhythm.stage(&self.session).map(|s| (&s.snap, s.clock));
+        #[cfg(all(not(feature = "rhythm"), not(target_arch = "wasm32")))]
+        let ridge = None;
         #[cfg(not(target_arch = "wasm32"))]
         let note_pad_actions = self.logbook.input(
             &mut self.session,
             &self.input,
             &mut actions,
             [self.cfg.width, self.cfg.height],
+            ridge,
         );
         let note_frozen = self.session.note_open;
         #[cfg(not(target_arch = "wasm32"))]

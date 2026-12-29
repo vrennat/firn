@@ -123,7 +123,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
     assert!(actions.feedback);
     let size = [1280, 720];
-    book.input(&mut game, &controls, &mut actions, size);
+    book.input(&mut game, &controls, &mut actions, size, None);
     let ms = book.note.as_ref().unwrap().ms;
     assert!(game.note_open);
     for _ in 0..2 {
@@ -134,7 +134,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     assert_eq!(save.get().top(), dismiss.get().top());
     assert!(save.get().right() < dismiss.get().left());
     controls.key_event(KeyF, false);
-    book.input(&mut game, &controls, &mut actions, size);
+    book.input(&mut game, &controls, &mut actions, size, None);
     let keys = [KeyS, KeyR, KeyC, KeyD, KeyP, KeyO, Space, Enter];
     for key in keys {
         controls.key_event(key, true);
@@ -169,7 +169,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     controls.key_event(KeyF, true);
     assert!(controls.poll_frame(0.016, Default::default()).2.feedback);
     for cancel in [true, false] {
-        book.begin_note(&mut game, size);
+        book.begin_note(&mut game, size, None);
         draw(&mut book, &mut game, vec![], Default::default());
         if cancel {
             draw(
@@ -216,7 +216,13 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         assert!(!game.note_open);
     }
     book.sink.flush();
-    book.input(&mut game, &controls, &mut MenuActions::default(), size);
+    book.input(
+        &mut game,
+        &controls,
+        &mut MenuActions::default(),
+        size,
+        None,
+    );
     assert_eq!(game.status_banner.as_ref().unwrap().0, "Noted");
     drop(book);
     let text = fs::read_to_string(root.join("notes.log")).unwrap();
@@ -233,18 +239,24 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
     let notes = root.join("notes.log");
     fs::rename(&notes, root.join("saved.log")).unwrap();
     fs::create_dir(&notes).unwrap();
-    next.begin_note(&mut game, size);
+    next.begin_note(&mut game, size, None);
     draw(&mut next, &mut game, vec![], Default::default());
     let enter = press(egui::Key::Enter);
     let save = vec![egui::Event::Paste("retry me".into()), enter.clone()];
     draw(&mut next, &mut game, save, Default::default());
     next.sink.flush();
-    next.input(&mut game, &controls, &mut MenuActions::default(), size);
+    next.input(
+        &mut game,
+        &controls,
+        &mut MenuActions::default(),
+        size,
+        None,
+    );
     assert!(game.note_open);
     fs::remove_dir(&notes).unwrap();
     draw(&mut next, &mut game, vec![], Default::default());
     draw(&mut next, &mut game, vec![enter], Default::default());
-    next.begin_note(&mut game, size);
+    next.begin_note(&mut game, size, None);
     draw(&mut next, &mut game, vec![], Default::default());
     let draft = "too slow @ the lip 👩‍👩‍👦";
     let paste = egui::Event::Paste(draft.into());
@@ -275,7 +287,7 @@ fn privacy() {
     let mut net = crate::net::Net::new(Box::new(link), "Waiting for a friend at 192.0.2.1".into());
     assert!(net.frame(&game, 0.).line.contains("192.0.2.1"));
     assert_eq!(game.controller_name(), Some("Alice’s Pad"));
-    book.begin_note(&mut game, [1280, 720]);
+    book.begin_note(&mut game, [1280, 720], None);
     assert_eq!(net.frame(&game, 0.016).line, "Waiting for a friend");
     assert_eq!(game.controller_name(), Some("Controller"));
     game.settings.ski_controls = crate::settings::SkiControls::TriggerTurns;
@@ -323,4 +335,46 @@ fn offscreen_errors_are_fatal() {
     );
     gpu.device.destroy();
     assert!(crate::capture::try_read_pixels(&gpu, &tex, tex.size(), || true).is_err());
+}
+
+#[cfg(feature = "rhythm")]
+#[test]
+fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
+    let (root, mut game, mut book) = trial("ridge-note");
+    let controls = Controls::new();
+    let size = [1280, 720];
+    for screen in [Screen::Skiing, Screen::Pause] {
+        game.screen = screen;
+        let mut ridge = game.last_snapshot.clone();
+        ridge.tick = 4321;
+        ridge.com.x = -13.;
+        ridge.control.stick = 0.61;
+        let mut keys = MenuActions {
+            feedback: true,
+            ..Default::default()
+        };
+        book.input(&mut game, &controls, &mut keys, size, Some((&ridge, 2.821)));
+        let line = book
+            .note
+            .take()
+            .unwrap()
+            .line("test", "previous.csv", "slow:0/1");
+        assert!(line.contains("run=none tick=none"), "{line}");
+        assert!(
+            line.contains("place=afterglow drop=none ridge_tick=4321 music_s=2.821 pos=-13.0,")
+        );
+        assert!(line.contains("camera=Afterglow steer=0.610"));
+        game.note_open = false;
+        book.begin_note(&mut game, size, None);
+        let mountain = book
+            .note
+            .take()
+            .unwrap()
+            .line("test", "previous.csv", "slow:0/1");
+        assert!(mountain.contains("run=previous.csv tick="));
+        assert!(!mountain.contains("ridge_tick="));
+        game.note_open = false;
+    }
+    book.shutdown();
+    fs::remove_dir_all(root).unwrap();
 }

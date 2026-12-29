@@ -24,7 +24,7 @@ pub(crate) struct Stage {
     pub(super) seed: f32,
     chase: Chase,
     assist: super::assist::Assist,
-    clock: f64,
+    pub(crate) clock: f64,
     down: f64,
     restart: bool,
     release_until: Option<f64>,

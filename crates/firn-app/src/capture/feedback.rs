@@ -165,7 +165,7 @@ impl Scenario {
         ui: &mut crate::ui::UiOverlay,
     ) -> Result<(), String> {
         self.runs.flush();
-        self.book.begin_note(game, size);
+        self.book.begin_note(game, size, None);
         let theme = ui.theme;
         for (i, event) in [
             egui::Event::Text("f".into()),

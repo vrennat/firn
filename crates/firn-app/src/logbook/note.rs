@@ -15,6 +15,9 @@ use crate::{
 };
 use egui::{Align2, Color32, FontId, Key, Rect, pos2, vec2};
 
+// Only an ordinary mountain snapshot can be replayed from the run CSV.
+type Ridge<'a> = Option<(&'a firn_sim::snapshot::Snapshot, f64)>;
+
 #[derive(Clone)]
 pub struct Note {
     pub ms: u64,
@@ -52,46 +55,66 @@ impl Note {
 }
 
 impl Logbook {
-    pub fn begin_note(&mut self, game: &mut GameSession, [w, h]: [u32; 2]) {
+    pub fn begin_note(&mut self, game: &mut GameSession, [w, h]: [u32; 2], ridge: Ridge<'_>) {
         let ms = self.sink.ms();
-        let s = &game.last_snapshot;
-        let tick = matches!(
-            game.screen,
-            Screen::Skiing | Screen::Pause | Screen::Replay | Screen::MountainMap
-        )
+        let s = ridge.map_or(&game.last_snapshot, |(snap, _)| snap);
+        let tick = (ridge.is_none()
+            && matches!(
+                game.screen,
+                Screen::Skiing | Screen::Pause | Screen::Replay | Screen::MountainMap
+            ))
         .then_some(s.tick);
         let scale = game.render_cfg.scale;
-        let camera = match game.screen {
-            Screen::Replay
-                if game
-                    .last_replay_frame
+        let (place, scene) = if let Some((_, time)) = ridge {
+            // The visible ridge is independent of the suspended drop. Keep
+            // the timing and skier without the track's path or metadata.
+            (
+                format!(
+                    "afterglow drop=none ridge_tick={} music_s={time:.3}",
+                    s.tick
+                ),
+                format!(
+                    "camera=Afterglow steer={:.3} grind={}",
+                    s.control.stick, s.grind.on
+                ),
+            )
+        } else {
+            let camera = match game.screen {
+                Screen::Replay
+                    if game
+                        .last_replay_frame
+                        .as_ref()
+                        .is_some_and(|f| f.free_orbit) =>
+                {
+                    "FreeOrbit"
+                }
+                Screen::Replay => game
+                    .replay_camera
                     .as_ref()
-                    .is_some_and(|f| f.free_orbit) =>
-            {
-                "FreeOrbit"
-            }
-            Screen::Replay => game
-                .replay_camera
-                .as_ref()
-                .map_or("Director", |c| c.mode.label()),
-            Screen::MountainMap => "MountainMap",
-            _ => game.camera.mode.label(),
+                    .map_or("Director", |c| c.mode.label()),
+                Screen::MountainMap => "MountainMap",
+                _ => game.camera.mode.label(),
+            };
+            let camera = camera.replace(' ', "_");
+            (
+                format!("{} drop={}", game.ride.place(), game.settings.drop_index),
+                format!(
+                    "camera={camera} weather={:?} sun={:?}",
+                    game.active_weather().name,
+                    game.settings.time_of_day
+                ),
+            )
         };
-        let camera = camera.replace(' ', "_");
         let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
         let facts = format!(
-            "screen={} place={} drop={} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} camera={camera} weather={:?} sun={:?} fps={:.1} picture_size={}x{}",
+            "screen={} place={place} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} {scene} fps={:.1} picture_size={}x{}",
             screen_name(game.screen),
-            game.ride.place(),
-            game.settings.drop_index,
             s.com.x,
             s.com.y,
             s.com.z,
             s.velocity.length(),
             s.mode,
             s.trick.grab,
-            game.active_weather().name,
-            game.settings.time_of_day,
             game.fps,
             (w as f32 * scale) as u32,
             (h as f32 * scale) as u32
@@ -119,6 +142,7 @@ impl Logbook {
         controls: &Controls,
         actions: &mut MenuActions,
         size: [u32; 2],
+        ridge: Ridge<'_>,
     ) -> MenuActions {
         // Only acknowledge notes that have reached notes.log, even if a picture takes longer.
         if self.note.is_none()
@@ -146,7 +170,7 @@ impl Logbook {
                 return keys;
             }
         } else if actions.feedback {
-            self.begin_note(game, size);
+            self.begin_note(game, size, ridge);
             self.note.as_mut().unwrap().opening_f = controls.feedback_held();
             *actions = MenuActions::default();
         }
