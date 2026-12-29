@@ -1452,6 +1452,11 @@ mod tests {
         assert_eq!(focus(game), (Tab::Body, Row::Piece));
         press(game, KeyE);
         assert_eq!(focus(game), (Tab::Sculpt(FacePage::Shape), Row::Piece));
+        let before_roll = game.settings.look;
+        press(game, KeyX);
+        assert_ne!(game.settings.look.features(), before_roll.features());
+        press(game, KeyY);
+        assert_eq!(game.settings.look, before_roll);
         press(game, ArrowRight);
         press(game, Enter);
         assert_eq!(
@@ -1460,13 +1465,19 @@ mod tests {
         );
         let original = game.settings.look;
         press(game, ArrowRight);
-        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 5);
+        assert_eq!(
+            game.settings.look.sculpt.level(Feature::Spacing as usize),
+            14
+        );
         press(game, Enter);
         assert!(game.wardrobe.as_ref().unwrap().side_on());
         press(game, KeyX);
         assert_eq!(game.settings.look, original);
         press(game, KeyY);
-        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 5);
+        assert_eq!(
+            game.settings.look.sculpt.level(Feature::Spacing as usize),
+            14
+        );
         press(game, KeyY);
         assert_eq!(game.settings.look, original);
         press(game, KeyE);

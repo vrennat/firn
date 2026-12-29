@@ -578,6 +578,63 @@ fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
 }
 
 #[test]
+fn sculpt_drag_reaches_every_jaw_position_and_undo_restores_inheritance() {
+    use crate::character::look::Sculpt;
+    let mut game = session();
+    let ctx = egui::Context::default();
+    game.settings.ui_size = UiSize::Large;
+    let size = vec2(800., 450.);
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    click_label(&ctx, &mut game, size, "Skier");
+    click_label(&ctx, &mut game, size, "Face");
+    click_label(&ctx, &mut game, size, "Jaw width");
+    let before = game.settings.look;
+    let shapes = wardrobe_shapes(&ctx, screen, &mut game, InputDevice::KeyboardMouse);
+    let y = shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Narrow" => {
+                Some(t.pos.y + t.galley.size().y * 0.5)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let line = shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r)
+                if r.rect.height() < 5.
+                    && r.rect.width() > 100.
+                    && (r.rect.center().y - y).abs() < 1. =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("jaw slider");
+    let at = |step: u8| pos2(line.left() + line.width() * f32::from(step - 1) / 24., y);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let send = |game: &mut GameSession, events| {
+        let cmd = painted(&ctx, game, size, events).1;
+        game.apply_command(cmd);
+    };
+    send(&mut game, vec![egui::Event::PointerMoved(at(1))]);
+    send(&mut game, vec![button(at(1), true)]);
+    for step in (1..=Sculpt::LAST).rev() {
+        send(&mut game, vec![egui::Event::PointerMoved(at(step))]);
+        assert_eq!(game.settings.look.sculpt.level(0), step);
+    }
+    send(&mut game, vec![button(at(1), false)]);
+    click_label(&ctx, &mut game, size, "Undo");
+    assert_eq!(game.settings.look, before);
+}
+
+#[test]
 fn sculpt_pointer_steps_and_resets_the_focused_feature() {
     use crate::game::wardrobe::{Feature, Row};
     let mut game = session();

@@ -52,7 +52,7 @@ pub const KIND: Kind = Kind {
 pub fn over_eyes(w: &Wearer) -> bool {
     // At either spacing limit one can see past the rim of sunglasses
     // from the side, or past the bridge from straight ahead.
-    sealed(w) || (w.style(Part::Eyewear) == SHADES && !matches!(w.form.sculpt.0[3], 1 | 7))
+    sealed(w) || (w.style(Part::Eyewear) == SHADES && w.form.sculpt.extension(3) == 0.)
 }
 
 /// Whether goggles lie on the face from the cheeks to the brow.
@@ -325,10 +325,9 @@ fn shades(w: &Wearer) -> Piece {
     // pushing the eyes together must not fold the glass into the nose.
     let mut fit = w.form.face;
     fit.eye_height = 1.;
-    if w.form.sculpt.0[3] == 1 {
-        fit.eyes[2] = 0.;
-    }
-    let clearance = if w.form.sculpt.0[3] == 7 { 3.5 } else { 0. };
+    let spread = w.form.sculpt.extension(3);
+    fit.eyes[2] *= 1. + spread.min(0.);
+    let clearance = 3.5 * spread.max(0.);
     let (cols, rings) = match w.detail {
         Detail::Close => (22, 2),
         Detail::Near => (16, 2),

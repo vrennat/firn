@@ -10,7 +10,7 @@ pub(crate) use sections::Section;
 use super::*;
 use crate::character::{
     draw::{Fitting, Shown},
-    look::{Body, DYES, Dye, FACES, Look, Part, Pattern, SKIN_TONES, Sculpt, presets},
+    look::{Body, DYES, Dye, FACES, Look, Part, Pattern, SKIN_TONES, presets},
     model::Model,
     people::bare_face,
 };
@@ -187,7 +187,7 @@ impl Row {
         match (self, tab) {
             (Self::Height | Self::Build | Self::Shape, _) => Body::STEPS.into(),
             (Self::Face, _) => FACES.len(),
-            (Self::Sculpt(_), _) => Sculpt::STEPS.into(),
+            (Self::Sculpt(feature), _) => feature.last() + 1,
             (Self::Skin, _) => SKIN_TONES.len(),
             (Self::Style, Tab::Part(part)) => part.styles().len(),
             (Self::Pattern, Tab::Part(part)) => part.patterns().len(),
@@ -206,7 +206,7 @@ impl Row {
             (Self::Build, _) => look.body.build.into(),
             (Self::Shape, _) => look.body.shape.into(),
             (Self::Face, _) => look.features(),
-            (Self::Sculpt(feature), _) => look.sculpt.0[feature as usize].into(),
+            (Self::Sculpt(feature), _) => look.sculpt.level(feature as usize).into(),
             (Self::Skin, _) => look.skin.into(),
             // Styles that are drawn alike are one here.
             (Self::Style, Tab::Part(part)) => look.drawn().part(part).style.into(),
@@ -235,7 +235,8 @@ impl Row {
             (Self::Shape, _) => look.body.shape = small,
             (Self::Face, _) => look.set_features(value),
             (Self::Sculpt(feature), Tab::Sculpt(_)) => {
-                look.sculpt.0[feature as usize] = value.min(usize::from(Sculpt::STEPS - 1)) as u8;
+                look.sculpt
+                    .set_level(feature as usize, value.min(feature.last()) as u8);
             }
             (Self::Skin, _) => {
                 let face = look.features();
@@ -792,10 +793,10 @@ impl GameSession {
         let down = i32::from(actions.down) - i32::from(actions.up);
         let count = row.count(tab);
         let to = |by: i32| {
-            let now = row.value(tab, &self.settings.look) as i32;
             if let Row::Sculpt(feature) = row {
-                return Dress::Set(row, feature.step(now as usize, by > 0));
+                return Dress::Set(row, feature.step(&self.settings.look, by > 0));
             }
+            let now = row.value(tab, &self.settings.look) as i32;
             let last = count.max(1) as i32;
             let to = if row.is_slider() {
                 (now + by).clamp(0, last - 1)
@@ -1251,7 +1252,7 @@ mod tests {
         game.dress(Dress::Tab(Tab::Sculpt(FacePage::Eyes)));
         game.show_model(DT);
         let original = game.wardrobe.as_ref().unwrap().turn;
-        for i in 0..48 {
+        for i in 0..96 {
             game.step_wardrobe(
                 DT,
                 DVec2::X,
@@ -1331,6 +1332,47 @@ mod tests {
     }
 
     #[test]
+    fn fine_edits_resume_at_the_shared_value_after_paste_and_reload() {
+        let mut game = open();
+        let mut shared = game.settings.look;
+        shared.sculpt.set_level(Feature::Jaw as usize, 2);
+        shared.sculpt.set_level(Feature::Lines as usize, 23);
+        game.wear_code(&shared.code());
+        assert_eq!(game.settings.look, shared);
+        game.settings.outfits.keep(shared);
+        let restored = UserSettings::from_ron_recover(&game.settings.to_ron().unwrap());
+        assert_eq!(restored.look, shared);
+        assert_eq!(restored.outfits, game.settings.outfits);
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
+        game.dress(Dress::Focus(3));
+        for (right, expected) in [(false, 1), (true, 3)] {
+            press(&mut game, |a| {
+                a.right = right;
+                a.left = !right;
+            });
+            assert_eq!(
+                game.settings.look.sculpt.level(Feature::Jaw as usize),
+                expected
+            );
+            press(&mut game, |a| a.action_y = true);
+            assert_eq!(game.settings.look, shared);
+        }
+    }
+
+    #[test]
+    fn first_nudge_uses_the_inherited_face_instead_of_an_arbitrary_stop() {
+        let mut look = Look::default();
+        look.body.shape = 15;
+        look.set_features(2); // Long
+        assert_eq!(Feature::Lines.step(&look, false), 24);
+        assert_eq!(Feature::Balance.step(&look, true), 2);
+        assert_eq!(Feature::Jaw.step(&look, false), 12);
+        assert_eq!(Feature::Jaw.step(&look, true), 14);
+        look.body.shape = 0;
+        assert_eq!(Feature::Balance.step(&look, false), 24);
+    }
+
+    #[test]
     fn sculpting_each_feature_keeps_the_skier_and_undoes_one_gesture_at_a_time() {
         let mut game = open();
         let start = game.settings.look;
@@ -1343,7 +1385,7 @@ mod tests {
                 let slot = feature as usize;
                 assert!(!std::mem::replace(&mut covered[slot], true));
                 game.dress(Dress::Focus(i));
-                for _ in 0..10 {
+                for _ in 0..=feature.last() {
                     press(&mut game, |a| a.right = true);
                 }
                 let mut edited = start;
@@ -1356,15 +1398,13 @@ mod tests {
                 press(&mut game, |a| a.action_y = true);
                 assert_eq!(game.settings.look, start);
                 press(&mut game, |a| a.left = true);
-                let first = if feature.bipolar() {
-                    3
-                } else if feature == Feature::Iris {
+                let first = if feature == Feature::Iris {
                     7
                 } else {
-                    1
+                    feature.position(&start).saturating_sub(1).max(1)
                 };
                 assert_eq!(row.value(tab, &game.settings.look), first);
-                for _ in 0..10 {
+                for _ in 0..=feature.last() {
                     press(&mut game, |a| a.left = true);
                 }
                 assert_eq!(row.value(tab, &game.settings.look), 1);

@@ -1,7 +1,7 @@
-//! Seven editable stops. Inherited appearance is separate from an explicit
+//! Inherited appearance is separate from an explicit
 //! neutral value, a minimum amount of detail, or any of the seven iris colours.
 use super::*;
-use crate::game::wardrobe::Feature;
+use crate::{character::look::Sculpt, game::wardrobe::Feature};
 
 const IRIS: [(&str, [u8; 3]); 7] = [
     ("Dark brown", [90, 56, 39]),
@@ -30,7 +30,7 @@ fn limits(feature: Feature) -> (&'static str, &'static str) {
 }
 
 fn value_text(feature: Feature, look: &Look) -> String {
-    let step = usize::from(look.sculpt.0[feature as usize]);
+    let step = usize::from(look.sculpt.level(feature as usize));
     if step == 0 {
         return if feature == Feature::Balance {
             "From build"
@@ -43,14 +43,17 @@ fn value_text(feature: Feature, look: &Look) -> String {
         return IRIS[step - 1].0.into();
     }
     if feature.bipolar() {
-        let offset = (look.sculpt.offset(feature as usize) * 3.).round() as i32;
+        let offset = step as i32 - i32::from(Sculpt::CENTRE);
         return match offset.cmp(&0) {
             std::cmp::Ordering::Equal => "Neutral".into(),
             std::cmp::Ordering::Less => format!("−{}", -offset),
             std::cmp::Ordering::Greater => format!("+{offset}"),
         };
     }
-    format!("{} / 6", step - 1)
+    format!(
+        "{:.0}%",
+        (step - 1) as f32 * 100. / (feature.last() - 1) as f32
+    )
 }
 
 /// Paired outlines from crown to chin. Keep the jaw, length and cheeks
@@ -214,20 +217,27 @@ impl Page<'_> {
                 );
             }
         }
-        let pitch = track.width() / 7.;
-        let step_at = |x: f32| 1 + ((x - track.left()) / pitch).floor().clamp(0., 6.) as usize;
+        let count = feature.last() as f32;
+        let step_at = |x: f32| {
+            let a = ((x - track.left()) / track.width()).clamp(0., 1.);
+            if feature == Feature::Iris {
+                1 + (a * count).floor().min(count - 1.) as usize
+            } else {
+                1 + (a * (count - 1.)).round() as usize
+            }
+        };
         let hover = hit
             .hover_pos()
             .filter(|pos| pos.y >= track.top())
             .map(|pos| step_at(pos.x));
-        for step in 1..=7 {
-            let at = pos2(track.left() + (step as f32 - 0.5) * pitch, y);
-            let selected = step == now;
-            let over = hover == Some(step);
-            if feature == Feature::Iris {
+        if feature == Feature::Iris {
+            let pitch = track.width() / count;
+            for (index, &(_, rgb)) in IRIS.iter().enumerate() {
+                let at = pos2(track.left() + (index as f32 + 0.5) * pitch, y);
+                let selected = index + 1 == now;
                 let r = 9.5 * s;
-                p.circle_filled(at, r, paint(IRIS[step - 1].1));
-                let ink = if selected || over {
+                p.circle_filled(at, r, paint(rgb));
+                let ink = if selected || hover == Some(index + 1) {
                     theme.text_primary()
                 } else {
                     theme.text_muted().gamma_multiply(0.6)
@@ -237,33 +247,39 @@ impl Page<'_> {
                     r + if selected { 2.5 * s } else { 0. },
                     Stroke::new(if selected { 2. * s } else { s }, ink),
                 );
+            }
+        } else {
+            let at = |step: usize| {
+                pos2(
+                    track.left() + track.width() * (step - 1) as f32 / (count - 1.),
+                    y,
+                )
+            };
+            let thumb = at(feature.position(self.look));
+            let line = Rect::from_center_size(track.center(), vec2(track.width(), 4. * s));
+            p.rect_filled(line, 2. * s, theme.text_muted().gamma_multiply(0.42));
+            let from = if feature.bipolar() {
+                p.vline(
+                    line.center().x,
+                    (y - 4. * s)..=(y + 4. * s),
+                    Stroke::new(1.2 * s, theme.text_muted()),
+                );
+                line.center()
             } else {
-                let neutral = feature.bipolar() && step == 4;
-                let h = if selected {
-                    12.
-                } else if neutral {
-                    8.
-                } else {
-                    6.
-                };
-                let tick = Rect::from_center_size(at, vec2(pitch - 5. * s, h * s));
-                if now == 0 && neutral {
-                    p.rect_stroke(
-                        tick,
-                        2. * s,
-                        Stroke::new(1.4 * s, theme.accent()),
-                        egui::StrokeKind::Inside,
-                    );
-                } else {
-                    let ink = if selected {
-                        theme.accent()
-                    } else if over {
-                        theme.text_primary()
-                    } else {
-                        theme.text_muted().gamma_multiply(0.5)
-                    };
-                    p.rect_filled(tick, 2. * s, ink);
-                }
+                line.left_center()
+            };
+            if now != 0 && thumb != from {
+                p.line_segment([from, thumb], Stroke::new(4. * s, theme.accent()));
+            }
+            if let Some(step) = hover {
+                p.circle_filled(at(step), 3. * s, theme.text_primary());
+            }
+            let radius = if focused || hit.dragged() { 7. } else { 5.5 };
+            if now == 0 {
+                p.circle_filled(thumb, radius * s, theme.text_dark());
+                p.circle_stroke(thumb, radius * s, Stroke::new(1.6 * s, theme.accent()));
+            } else {
+                p.circle_filled(thumb, radius * s, theme.accent());
             }
         }
         let pointer = hit.interact_pointer_pos()?;

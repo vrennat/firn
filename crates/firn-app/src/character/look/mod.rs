@@ -9,10 +9,12 @@
 mod code;
 mod dyes;
 mod presets;
+mod sculpt;
 
 pub(super) use dyes::linear;
 pub use dyes::{DYES, Dye, SKIN_TONES};
 pub use presets::presets;
+pub use sculpt::Sculpt;
 
 use serde::{Deserialize, Serialize};
 
@@ -220,25 +222,6 @@ impl Body {
     }
 }
 
-/// Optional fine edits to the underlying face. The order is part of the
-/// share format: jaw, chin, cheeks, eye spacing, eye opening, brows, nose
-/// width, bridge, mouth, lips, age, freckles, iris and facial balance.
-/// A zero in any slot keeps that feature exactly as it came from the preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Sculpt(pub [u8; 14]);
-
-impl Sculpt {
-    pub const STEPS: u8 = 8;
-
-    /// Bipolar controls use the seven edited steps around a neutral midpoint.
-    pub fn offset(self, i: usize) -> f32 {
-        match self.0[i] {
-            0 => 0.,
-            n => (f32::from(n.min(Self::STEPS - 1)) - 4.) / 3.,
-        }
-    }
-}
-
 /// A complete skier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Text", into = "Text")]
@@ -291,9 +274,7 @@ impl Look {
         self.body.shape = self.body.shape.min(last);
         self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
         self.face %= FACES.len() as u8;
-        for step in &mut self.sculpt.0 {
-            *step = (*step).min(Sculpt::STEPS - 1);
-        }
+        self.sculpt = self.sculpt.sanitized();
         for part in Part::ALL {
             let choice = self.part_mut(part);
             if usize::from(choice.style) >= part.styles().len() {
@@ -416,6 +397,9 @@ struct Text {
     body: Body,
     features: u8,
     sculpt: Sculpt,
+    // Older readers see the original seven landmarks, rounded to the closest one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sculpt_fine: Option<u32>,
     skin: u8,
     hair: Named,
     headwear: Named,
@@ -479,7 +463,7 @@ impl From<Text> for Look {
         Self {
             body: text.body,
             face: text.features,
-            sculpt: text.sculpt,
+            sculpt: text.sculpt.with_fine(text.sculpt_fine.unwrap_or_default()),
             skin: text.skin,
             parts,
         }
@@ -490,6 +474,7 @@ impl From<Text> for Look {
 impl From<Look> for Text {
     fn from(look: Look) -> Self {
         let look = look.sanitized();
+        let (sculpt, fine) = look.sculpt.split();
         let named = |part: Part| {
             let c = look.part(part);
             Named(
@@ -503,7 +488,8 @@ impl From<Look> for Text {
         Self {
             body: look.body,
             features: look.face,
-            sculpt: look.sculpt,
+            sculpt,
+            sculpt_fine: (fine != 0).then_some(fine),
             skin: look.skin,
             hair: named(Part::Hair),
             headwear: named(Part::Headwear),

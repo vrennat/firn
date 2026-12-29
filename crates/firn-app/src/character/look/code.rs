@@ -1,6 +1,8 @@
 //! A look as a short text for copying, pasting and sending:
 //! An unchanged face keeps the 57 byte F1 code. F2 adds 14 three-bit
-//! edits before the two check letters, fitting the same 64 byte wire limit.
+//! landmarks before the two check letters, fitting the same 64 byte wire limit.
+//! Fractional edits use reserved bits inside F2. An earlier reader discards
+//! those bits when sanitizing the outfit and sees the nearest landmarks.
 //!
 //! The letters are the base 64 set of web addresses. The first letter names
 //! the format and the second its version. A new version may read old codes,
@@ -20,6 +22,66 @@ pub const LENGTH: usize = HEAD.len() + DATA + 2;
 
 const EXTENDED: usize = LENGTH + 7;
 const _: () = assert!(EXTENDED <= 64);
+
+// Fixed F2 slots: two unused third dyes (6 bits each) and six plain-only
+// patterns (3 bits each). Their order must not follow future wardrobe changes.
+const FREE_DYES: [Part; 2] = [Part::Hair, Part::Face];
+const FREE_PATTERNS: [Part; 6] = [
+    Part::Hair,
+    Part::Eyewear,
+    Part::Face,
+    Part::Gloves,
+    Part::Boots,
+    Part::Pack,
+];
+const FINE_MARK: u32 = 0b10 << 28;
+
+fn put_fine(parts: &mut [Choice; PARTS], fine: u32) {
+    if fine == 0 {
+        return;
+    }
+    let mut bits = fine | FINE_MARK;
+    for part in FREE_DYES {
+        parts[part as usize].dyes[2] = Dye((bits & 63) as u8);
+        bits >>= 6;
+    }
+    for part in FREE_PATTERNS {
+        parts[part as usize].pattern = Pattern::ALL[(bits & 7) as usize];
+        bits >>= 3;
+    }
+}
+
+fn get_fine(parts: &[Choice; PARTS]) -> u32 {
+    let mut bits = 0;
+    for part in FREE_PATTERNS.into_iter().rev() {
+        bits = bits << 3 | parts[part as usize].pattern as u32;
+    }
+    for part in FREE_DYES.into_iter().rev() {
+        bits = bits << 6 | u32::from(parts[part as usize].dyes[2].0);
+    }
+    if bits >> 28 == FINE_MARK >> 28 {
+        bits ^ FINE_MARK
+    } else {
+        0
+    }
+}
+
+#[test]
+fn fine_slots_are_reserved_and_ignored_by_legacy_outfits() {
+    for part in FREE_DYES {
+        assert_eq!(part.dyes().len(), 2);
+    }
+    for part in FREE_PATTERNS {
+        assert_eq!(part.patterns(), &[Pattern::Plain]);
+    }
+    let original = Look::random(13);
+    for bits in [0, 1, 2, 3, 0x0555_5555, 0x0fff_ffff] {
+        let mut encoded = original;
+        put_fine(&mut encoded.parts, bits);
+        assert_eq!(get_fine(&encoded.parts), bits);
+        assert_eq!(encoded.sanitized(), original);
+    }
+}
 
 /// Why a text is not a look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +113,10 @@ fn check(data: &[u8]) -> u32 {
 
 impl Look {
     pub fn code(&self) -> String {
-        let look = self.sanitized();
-        let edited = look.sculpt != Sculpt::default();
+        let mut look = self.sanitized();
+        let (sculpt, fine) = look.sculpt.split();
+        let edited = sculpt != Sculpt::default();
+        put_fine(&mut look.parts, fine);
         let mut out = if edited { SCULPTED } else { HEAD }.to_owned();
         let (mut bits, mut held) = (0_u32, 0);
         let mut put = |value: u8, count: u32| {
@@ -78,7 +142,7 @@ impl Look {
         }
         put(look.face, 2);
         if edited {
-            for step in look.sculpt.0 {
+            for step in sculpt.0 {
                 put(step, 3);
             }
         }
@@ -141,7 +205,7 @@ impl Look {
         debug_assert_eq!(parts.len(), Part::ALL.len());
         let face = take(2);
         let sculpt = if edited {
-            Sculpt(std::array::from_fn(|_| take(3)))
+            Sculpt(std::array::from_fn(|_| take(3))).with_fine(get_fine(&parts))
         } else {
             Sculpt::default()
         };

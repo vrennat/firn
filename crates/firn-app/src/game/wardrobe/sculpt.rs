@@ -3,7 +3,8 @@ use super::Row;
 use crate::character::{
     Bone,
     draw::Shown,
-    look::{Body, Sculpt},
+    look::{Body, Look, Sculpt},
+    people::face_defaults,
     skeleton::Skeleton,
 };
 use glam::{DVec3, Vec3};
@@ -104,19 +105,36 @@ impl Feature {
         !matches!(self, Self::Lines | Self::Freckles | Self::Iris)
     }
 
-    /// Inherited widths have no offset. Both directions start from the centre,
-    /// without a jump to the narrowest setting on the first right press.
-    pub fn step(self, current: usize, right: bool) -> usize {
-        let last = usize::from(Sculpt::STEPS - 1);
-        let start = if current == 0 && self.bipolar() {
-            4
+    pub fn last(self) -> usize {
+        if self == Self::Iris {
+            usize::from(Sculpt::STEPS - 1)
         } else {
-            current
+            usize::from(Sculpt::LAST)
+        }
+    }
+
+    /// An inherited value keeps its own position until the player edits it.
+    /// Start from the preview, including the base face's lines and freckles.
+    pub fn position(self, look: &Look) -> usize {
+        let saved = look.sculpt.level(self as usize);
+        if saved != 0 || self == Self::Iris {
+            return usize::from(saved);
+        }
+        let amount = match self {
+            Self::Balance => face_defaults(look).0,
+            Self::Lines => face_defaults(look).1,
+            Self::Freckles => face_defaults(look).2,
+            _ => return usize::from(Sculpt::CENTRE),
         };
+        1 + (amount * f32::from(Sculpt::LAST - 1)).round() as usize
+    }
+
+    pub fn step(self, look: &Look, right: bool) -> usize {
+        let start = self.position(look);
         if right {
-            (start + 1).min(last)
-        } else if self == Self::Iris && current == 0 {
-            last
+            (start + 1).min(self.last())
+        } else if start == 0 {
+            self.last()
         } else {
             start.saturating_sub(1).max(1)
         }

@@ -12,7 +12,7 @@
 
 use super::field::{bump, curve, mix, step};
 use super::traits::Traits;
-use crate::character::look::{Body, Sculpt};
+use crate::character::look::{Body, Look, Sculpt};
 use crate::character::skeleton::{Bone, Skeleton};
 use glam::Vec3;
 
@@ -127,6 +127,18 @@ pub struct Form {
     pub ankle: [Vec3; 2],
 }
 
+fn face_mix(body: Body) -> f32 {
+    step(0.1, -0.45, body.frame())
+}
+
+/// Where to put the inherited balance, age and freckles on the editor rails.
+/// Use the same complexion and base face as the preview without fitting a rig.
+pub(crate) fn face_defaults(look: &Look) -> (f32, f32, f32) {
+    let mix = face_mix(look.body);
+    let t = Traits::sculpted(look.features(), mix, look.body.girth(), look.sculpt);
+    (mix, t.age, t.freckles)
+}
+
 impl Form {
     /// With the first face.
     pub fn new(body: Body) -> Self {
@@ -137,7 +149,7 @@ impl Form {
         let bones = Skeleton::fitted([-0.88, 0.88], plain);
         let at = |pair: [Bone; 2]| pair.map(|b| bones.bind[b.idx()].p.as_vec3());
         let scale = body.scale();
-        let woman = step(0.1, -0.45, body.frame());
+        let woman = face_mix(body);
         Self {
             girth: body.girth(),
             woman,
@@ -171,12 +183,14 @@ impl Form {
     /// strap starts at the pad. Taper face edits into that fixed surface.
     pub fn face_point(&self) -> impl Fn(Vec3) -> Vec3 + '_ {
         let skull = self.skull();
+        let reach = self.sculpt.extension(0).abs();
         move |p| {
             let mut temple = step(53., 69., p.x) * step(66., 43., p.z);
-            if matches!(self.sculpt.0[0], 1 | 7) {
+            if reach > 0. {
                 // Carry the jaw around its corner under the ear. Otherwise
                 // its widest point forms a spike ahead of the cheek.
-                temple *= step(17., 48., p.y).max(step(65., 74., p.x));
+                let taper = step(17., 48., p.y).max(step(65., 74., p.x));
+                temple *= (1. - reach) + reach * taper;
             }
             let q = self.face.moved(p);
             if temple > 0. && self.sculpt != Sculpt::default() {

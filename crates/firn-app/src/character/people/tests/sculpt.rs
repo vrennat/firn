@@ -9,6 +9,45 @@ fn edit(i: usize, step: u8) -> Sculpt {
 }
 
 #[test]
+fn each_quarter_step_moves_the_face_between_the_original_landmarks() {
+    for i in (0..14).filter(|&i| i != 12) {
+        for face in 0..FACES.len() {
+            let at = |level| {
+                let mut sculpt = Sculpt::default();
+                sculpt.set_level(i, level);
+                traits::Traits::sculpted(face, 0.5, 0., sculpt)
+            };
+            let mut prior = at(1);
+            for level in 2..=Sculpt::LAST {
+                let next = at(level);
+                assert_ne!(next, prior, "face {face} field {i} level {level}");
+                prior = next;
+            }
+            for anchor in 1..=7 {
+                assert_eq!(
+                    at(1 + (anchor - 1) * 4),
+                    traits::Traits::sculpted(face, 0.5, 0., edit(i, anchor)),
+                );
+            }
+        }
+    }
+    let mut sculpt = Sculpt::default();
+    for (level, extension) in [
+        (1, -1.),
+        (2, -0.75),
+        (4, -0.25),
+        (5, 0.),
+        (21, 0.),
+        (22, 0.25),
+        (24, 0.75),
+        (25, 1.),
+    ] {
+        sculpt.set_level(0, level);
+        assert!((sculpt.extension(0) - extension).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn the_last_step_can_change_the_silhouette_without_losing_fine_adjustments() {
     // Distances in mm from the midline, or depths in profile, on the
     // unscaled head. The first two clicks stay in the portrait range.

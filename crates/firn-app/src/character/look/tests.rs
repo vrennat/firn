@@ -59,6 +59,49 @@ fn face_edits_survive_sharing_and_old_profiles_still_load() {
 }
 
 #[test]
+fn original_landmarks_keep_their_exact_codes() {
+    // Same stock skier, untouched and with a mixture of all eight old values.
+    let plain = "F1h5MB10AABEFAJDCkBhAACKHgAUYQAMKgAGFDECjIgBhUAAKIwAIZEcU";
+    let edited = "F2h5MB10AABEFAJDCkBhAACKHgAUYQAMKgAGFDECjIgBhUAAKIwAIZEKcu4KcuZl";
+    let mut look = Look::from_code(plain).unwrap();
+    assert_eq!(look.code(), plain);
+    look.sculpt = Sculpt([1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(Look::from_code(edited), Ok(look));
+    assert_eq!(look.code(), edited);
+}
+
+#[test]
+fn quarter_steps_round_trip_without_displacing_any_outfit_data() {
+    for i in 0..14 {
+        for level in 0..=Sculpt::LAST {
+            let mut look = Look::random(u64::from(level));
+            look.sculpt.set_level(i, level);
+            let wanted = if i == 12 { level.min(7) } else { level };
+            assert_eq!(look.sculpt.level(i), wanted);
+            let code = look.code();
+            assert_eq!(code.len(), if level == 0 { 57 } else { 64 });
+            assert_eq!(Look::from_code(&code), Ok(look));
+            let saved = ron::to_string(&look).unwrap();
+            assert_eq!(ron::from_str::<Look>(&saved).unwrap(), look);
+            let (coarse, fine) = look.sculpt.split();
+            assert!(coarse.level(i).abs_diff(wanted) <= 2);
+            assert_eq!(fine == 0, coarse == look.sculpt);
+            assert_eq!(saved.contains("sculpt_fine"), fine != 0);
+        }
+    }
+    for seed in 0..32 {
+        let mut look = Look::random(seed);
+        for i in 0..14 {
+            look.sculpt
+                .set_level(i, 1 + (seed as u8 + i as u8 * 7) % Sculpt::LAST);
+        }
+        let code = look.code();
+        assert_eq!(Look::from_code(&code), Ok(look));
+        assert_eq!(Look::from_code(&code).unwrap().code(), code);
+    }
+}
+
+#[test]
 fn one_wrong_letter_never_passes() {
     let code = Look::random(7).code();
     for i in 0..code.len() {

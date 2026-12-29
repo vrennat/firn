@@ -25,7 +25,7 @@ pub struct Traits {
     pub cheek: f32,
     pub bone: f32,
     /// Carry a pronounced cheekbone farther into the cheek.
-    broad_arch: bool,
+    broad_arch: f32,
     /// Ridge over the eyes.
     pub ridge: f32,
     /// Nose: share by which it is wider, longer by, higher bridge by, tip up by, and share
@@ -64,7 +64,7 @@ const MIDDLE: Traits = Traits {
     edge: 1.2,
     cheek: 0.,
     bone: 0.,
-    broad_arch: false,
+    broad_arch: 0.,
     ridge: 0.,
     nose: [0.; 5],
     lips: 0.,
@@ -260,19 +260,17 @@ impl Traits {
             t = Self::new(face, 0.5 + 0.5 * sculpt.offset(13), girth);
             t.neck = neck;
         }
-        // Keep both fine adjustments on either side of centre. Only the
-        // stops reach past the usual range, with room for a longer profile
-        // in front than between the chin and the neck.
-        let end = |i: usize, low: f32, high: f32| match sculpt.0[i] {
-            1 => low,
-            7 => high,
-            _ => 0.,
+        // Fade in the extra reach between the last two original landmarks.
+        // Keep all seven of the original shapes exactly where they were.
+        let end = |i: usize, low: f32, high: f32| {
+            let x = sculpt.extension(i);
+            if x < 0. { -x * low } else { x * high }
         };
         t.jaw_width = 0.12 * sculpt.offset(0) + end(0, -0.19, 0.24);
         t.chin_at[1] += 6. * sculpt.offset(1);
         t.projection = end(1, -15., 26.);
         t.bone += 3.6 * sculpt.offset(2) + end(2, -10., 10.);
-        t.broad_arch = matches!(sculpt.0[2], 1 | 7);
+        t.broad_arch = sculpt.extension(2).abs();
         t.eyes[2] += 3.2 * sculpt.offset(3) + end(3, -8.8, 10.);
         t.eyes[0] += 1.8 * sculpt.offset(4);
         t.eye_height += end(4, -0.46, 0.66);
@@ -283,9 +281,12 @@ impl Traits {
         t.lips += 0.48 * sculpt.offset(9);
         t.stretch = end(8, -0.36, 0.36);
         t.pout = end(9, -1., 1.);
-        for (step, amount) in [(sculpt.0[10], &mut t.age), (sculpt.0[11], &mut t.freckles)] {
+        for (step, amount) in [
+            (sculpt.level(10), &mut t.age),
+            (sculpt.level(11), &mut t.freckles),
+        ] {
             if step != 0 {
-                *amount = f32::from(step - 1) / 6.;
+                *amount = f32::from(step - 1) / f32::from(Sculpt::LAST - 1);
             }
         }
         t
@@ -329,10 +330,10 @@ impl Traits {
         // Cheeks fill out to the side and ahead.
         let cheek = near(46., 20., 40., 46.) * front;
         q += Vec3::new(0.75, 0., 0.66) * (self.cheek * cheek);
-        let arch = if self.broad_arch {
-            near(61., 53., 34., 37.)
-        } else {
-            near(62., 55., 26., 22.)
+        let arch = match self.broad_arch {
+            0. => near(62., 55., 26., 22.),
+            1. => near(61., 53., 34., 37.),
+            t => mix(near(62., 55., 26., 22.), near(61., 53., 34., 37.), t),
         };
         q += Vec3::new(0.85, 0., 0.5) * (self.bone * arch);
         q.z += self.ridge * near(20., 95., 46., 17.) * front;
