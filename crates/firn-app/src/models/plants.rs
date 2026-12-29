@@ -151,13 +151,23 @@ pub fn dwarf(k: &mut Kit, lod: usize) {
     }
 }
 
+// Stem count, spread, height and lean. The whole clump turns with its placement.
+pub(super) const ALDERS: [(usize, f32, f32, f32); 5] = [
+    (8, 0.62, 0.74, 0.04),
+    (11, 0.43, 0.94, -0.10),
+    (9, 0.56, 0.86, -0.06),
+    (7, 0.30, 1.05, 0.06),
+    (9, 0.39, 0.86, 0.21),
+];
+
 /// Bare alder twigs that the snow has not buried — high flex so skiers sweep straight through them.
-pub fn bush(k: &mut Kit, lod: usize) {
-    for i in 0..11 {
+pub fn bush(k: &mut Kit, shape: usize, lod: usize) {
+    let (stems, spread, height, lean) = ALDERS[shape];
+    for i in 0..stems {
         let a = i as f32 * 2.4 + k.range(-0.3, 0.3);
-        let out = k.range(0.12, 0.62);
-        let tip = level(a) * out + v(0., k.range(0.55, 1.05), 0.);
-        let bend = level(a) * out * 0.35 + v(0., tip.y * 0.55, 0.);
+        let reach = level(a) * k.range(0.4 * spread, spread);
+        let tip = reach + v(lean, height * k.range(0.60, 1.), 0.);
+        let bend = reach * 0.35 + v(lean * 0.6, tip.y * 0.55, 0.);
         k.smooth_bar(
             level(a) * 0.05 - Vec3::Y * 0.3,
             bend,
@@ -169,8 +179,9 @@ pub fn bush(k: &mut Kit, lod: usize) {
             [0.0, 0.5],
         );
         k.smooth_bar(bend, tip, 0.015, 0., 4, TWIG, PropMat::Bark, [0.5, 1.0]);
+        // Keep the following stems in place when the fine twigs drop out.
+        let roll = k.range(-0.5, 0.5);
         if lod == 0 {
-            let roll = k.range(-0.5, 0.5);
             k.foliage_card(
                 bend,
                 tip + Vec3::Y * 0.08,
