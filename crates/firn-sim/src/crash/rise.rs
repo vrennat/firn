@@ -73,6 +73,8 @@ pub(super) struct Rise {
     yaw: f64,
     /// Offset of the pushing palm from the moving patch of snow.
     brace: DVec3,
+    /// How strongly the attached low ski will sweep across the arms.
+    crossing: f64,
     speed: [f64; 2],
     /// Hip motion relative to the gliding patch of snow at the handoff.
     drift: DVec3,
@@ -459,17 +461,21 @@ impl Ragdoll {
         let hand = from[6 + 3 * low].p;
         let across = goal[SKI].left() * if low == 0 { 1. } else { -1. };
         let place = floor(spawn.x, spawn.z);
-        // With both boots pinned and the low ski overturned, plant
-        // beside the binding so the rising tip can pass the forearm.
-        let back = smoothstep(0., 0.5, from[2].forward().dot(self.mind.normal));
-        let roll = back * smoothstep(0.25, 0.65, left.abs());
-        let tilted = if lost.contains(&true) {
+        // When rolling off a hip with both boots pinned, an overturned
+        // ski pointing inwards must swing past the arms. Plant wide of
+        // the heel. A tip already pointing away needs no extra reach.
+        let crossing = if lost.contains(&true) {
             0.
         } else {
-            smoothstep(0., -0.08, from[SKI + low].up().dot(self.mind.normal))
+            let ski = from[SKI + low];
+            smoothstep(0., 0.5, from[2].forward().dot(self.mind.normal))
+                * smoothstep(0.25, 0.65, left.abs())
+                * smoothstep(0., -0.05, ski.up().dot(self.mind.normal))
+                * smoothstep(-0.35, -0.7, ski.forward().dot(across))
         };
-        let ahead = 0.12 * (1. - roll * tilted);
-        let beside = place + across * 0.42 + goal[SKI].forward() * ahead;
+        let beside = place
+            + across * (0.42 + 0.10 * crossing)
+            + goal[SKI].forward() * (0.12 - 0.20 * crossing);
         // Keep a nearby print. Reach again if the body has to roll over.
         let brace = beside + (hand - beside).with_y(0.).clamp_length_max(0.12);
         let way = glide.normalize_or(spawn.heading);
@@ -496,6 +502,7 @@ impl Ragdoll {
             start: floor(w.com.x, w.com.z),
             end: place,
             brace: brace - place,
+            crossing,
             way,
             yaw,
             speed: [speed, spawn.speed],
@@ -642,6 +649,7 @@ impl Ragdoll {
         }
         // Swing a tucked hand around the hip. Taking the shortest
         // rotation straight to the crouch can cut through the pelvis.
+        let arm = 4 + 3 * r.low;
         let free = 4 + 3 * (1 - r.low);
         let hand = r.from[free + 2].p - r.from[0].p;
         let radius = self.tune.width(0);
@@ -649,15 +657,28 @@ impl Ragdoll {
             * smoothstep(radius, 0., hand.dot(r.from[2].left()).abs());
         let arc = ease(0., 0.18) * (1. - ease(0.18, 0.45));
         let outward = 0.24 * tucked * arc;
+        // As the skis turn over, reach back with the supporting arm
+        // and turn the free forearm in until the other tip has passed.
+        let reach = r.crossing * ease(0.12, 0.25) * (1. - ease(0.32, 0.55));
         let joint = |i: usize| {
-            let arm = 4 + 3 * r.low;
             let blend = if (arm..arm + 3).contains(&i) {
                 ease(0., 0.55)
             } else {
                 down
             };
             let q = r.joints[0][i].slerp(crouch[i], blend);
-            let q = q.slerp(r.joints[1][i], up);
+            let mut q = q.slerp(r.joints[1][i], up);
+            if reach > 0. {
+                if i == arm {
+                    q = DQuat::from_rotation_x(0.95 * reach)
+                        * q
+                        * DQuat::from_rotation_y(side * 0.30 * reach);
+                } else if i == arm + 1 {
+                    q *= DQuat::from_rotation_x(0.65 * reach);
+                } else if i == free {
+                    q *= DQuat::from_rotation_y(-side * 0.95 * reach);
+                }
+            }
             if i == free && outward > 0. {
                 DQuat::from_rotation_z(-side * outward) * q
             } else {
@@ -699,12 +720,14 @@ impl Ragdoll {
             }
         }
         // Hold a point on the snow with the low glove while the elbow
-        // straightens. The print moves with a continuing slide.
-        let load = low * ease(0.12, 0.36) * (1. - ease(0.49, 0.71));
+        // straightens. Let a crossing tip pass before taking weight.
+        let load = low
+            * ease(0.12 + 0.12 * r.crossing, 0.36 + 0.08 * r.crossing)
+            * (1. - ease(0.49, 0.71));
         if load > 0. {
             let at = r.end + r.brace;
             let glove = at.with_y(terrain.height(at.x, at.z) + 0.048 - deep * 0.55);
-            self.push_from(4 + 3 * r.low, glove, load);
+            self.push_from(arm, glove, load);
         }
         for i in 4..10 {
             self.follow(i, old, most * 1.5, 0.);

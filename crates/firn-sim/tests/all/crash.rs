@@ -1177,18 +1177,73 @@ fn a_tucked_hand_clears_the_hip_on_the_way_up() {
     assert!(seen.inside < 0.01, "limb overlap {:.3} m", seen.inside);
 }
 
+fn distance_to_ski_section(p: DVec3, shape: &SkiShape) -> f64 {
+    let z = p.z.clamp(shape.tail(), shape.tip());
+    let base = shape.base(z);
+    let dx = (p.x.abs() - shape.half_width(z)).max(0.);
+    let dy = p.y - p.y.clamp(base, base + shape.thickness(z));
+    DVec3::new(dx, dy, p.z - z).length()
+}
+
 #[test]
 fn bracing_beside_a_tipped_ski_leaves_the_forearm_clear() {
-    let case = cases()
-        .into_iter()
-        .find(|c| c.name == "Edge-ColdPowder-13-21-l")
-        .unwrap();
-    let mut rested = false;
-    let seen = ski_out(&case, 4., |sim| {
-        rested |= sim.fall().is_some_and(Ragdoll::at_rest);
-    });
-    assert!(rested && seen.up_again);
-    assert!(seen.pierced < 0.02, "ski overlap {:.3} m", seen.pierced);
+    for name in [
+        "Edge-ColdPowder-7-11-l",
+        "Edge-ColdPowder-8-14-r",
+        "Edge-ColdPowder-13-21-l",
+        "Edge-ColdPowder-13-21-r",
+    ] {
+        let case = cases().into_iter().find(|c| c.name == name).unwrap();
+        let mut rested = false;
+        let mut gap = f64::INFINITY;
+        let seen = ski_out(&case, 4., |sim| {
+            rested |= sim.fall().is_some_and(Ragdoll::at_rest);
+            let s = sim.snapshot();
+            if s.rise <= 0. {
+                return;
+            }
+            // The edge of the shovel can catch a glove while the ski's
+            // centre line passes well clear. Check the full width and rocker.
+            for (ski, board) in s.skis.iter().zip(&sim.skier.skis) {
+                assert!(ski.attached);
+                for arm in [5, 8] {
+                    let forearm = s.ragdoll[arm];
+                    for p in [
+                        forearm.point(DVec3::Y * 0.10),
+                        forearm.p,
+                        forearm.point(-DVec3::Y * 0.10),
+                        s.ragdoll[arm + 1].p,
+                    ] {
+                        gap = gap.min(distance_to_ski_section(ski.pose.inv_point(p), &board.shape));
+                    }
+                }
+            }
+        });
+        assert!(rested && seen.up_again && gap.is_finite(), "{name}");
+        assert!(gap > 0.03, "{name} arm to ski {gap:.3} m");
+        assert!(
+            seen.pierced < 0.02,
+            "{name} ski overlap {:.3} m",
+            seen.pierced
+        );
+    }
+}
+
+#[test]
+fn a_tip_pointing_away_does_not_send_the_hand_around_it() {
+    for name in ["Backseat-ColdPowder-9-11-r", "Tree-ColdPowder-13-23-l"] {
+        let case = cases().into_iter().find(|c| c.name == name).unwrap();
+        let mut fastest: f64 = 0.;
+        let seen = ski_out(&case, 4., |sim| {
+            if let Some(rag) = sim.fall().filter(|r| r.rising() > 0.) {
+                for hand in [6, 9] {
+                    fastest = fastest.max(rag.bodies()[hand].velocity.length());
+                }
+            }
+        });
+        assert!(seen.up_again && fastest > 0.);
+        assert!(fastest < 6., "{name} hand speed {fastest:.2} m/s");
+    }
 }
 
 #[test]
