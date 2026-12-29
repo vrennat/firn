@@ -294,6 +294,40 @@ fn a_small_flick_just_before_the_lip_can_start_a_trick() {
 }
 
 #[test]
+fn first_air_input_can_replace_the_approach_turn() {
+    for hz in [30, 60, 170] {
+        let chart = Chart::read(&Run::Flow.clicks());
+        let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+        let mut turns = Vec::new();
+        for frame in 1..=Run::Flow.length() * hz {
+            let mut input = InputFrame::default();
+            let s = &stage.snap;
+            for (i, f) in stage.hill.flights.iter().enumerate() {
+                if (-3. ..20.).contains(&(s.com.z - f.lip)) {
+                    // Keep moving left to the lip. On seeing the skis
+                    // leave, ask for a backflip or a spin to the right.
+                    let (x, y) = if s.mode != SkierMode::Airborne {
+                        (-0.48, 0.)
+                    } else if i == 0 {
+                        (0., -1.)
+                    } else {
+                        (1., 0.)
+                    };
+                    input = InputFrame::from_axes(x, y, 0., 0., Buttons::default());
+                }
+            }
+            stage.advance(&mut line, frame as f64 / hz as f64 - LEAD, input, false);
+            for e in &stage.snap.events {
+                if let SimEvent::Trick { trick, .. } = e {
+                    turns.push((trick.spins.signum(), trick.flips.signum()));
+                }
+            }
+        }
+        assert_eq!(turns, [(0, -1), (1, 0)], "{hz} Hz");
+    }
+}
+
+#[test]
 fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
     let mut history = crate::rhythm::lights::History::default();
     let mut landings = 0;

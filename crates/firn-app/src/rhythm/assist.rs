@@ -10,7 +10,7 @@ use firn_sim::{
 #[derive(Default)]
 pub(super) struct Assist {
     edge: f64,
-    air: bool,
+    takeoff: Option<f64>,
     held: f64,
     gesture: Gesture,
     rotate: Option<[f64; 2]>,
@@ -28,7 +28,7 @@ struct Gesture {
 }
 
 impl Gesture {
-    fn read(&mut self, t: f64, request: InputFrame) {
+    fn read(&mut self, t: f64, request: InputFrame, lifted: bool) {
         let axes = [request.steer(), request.stance()];
         let axis = usize::from(axes[1].abs() > axes[0].abs());
         for (held, x) in self.held.iter_mut().zip(axes) {
@@ -36,18 +36,32 @@ impl Gesture {
                 *held = 0.;
             }
         }
-        if axes[axis].abs() >= 0.36 && self.held[axis] == 0. {
+        let x = axes[axis];
+        let peak = self.held[axis].abs();
+        // Pushing from a light carve to a hard spin in the same direction
+        // is also a new throw. Carrying the same edge over the lip isn't.
+        let punch = lifted && axis == 0 && peak < 0.62 && x.abs() >= 0.8;
+        if (peak == 0. && x.abs() >= 0.36) || punch {
             let mut turn = [0.; 2];
-            turn[axis] = axes[axis].signum();
-            self.held[axis] = turn[axis];
+            turn[axis] = x.signum();
             self.buffered = Some((t, turn));
+        }
+        if x.abs() >= 0.36 && x.abs() > peak {
+            self.held[axis] = x;
         }
     }
 
-    fn take(&mut self, now: f64, left: f64) -> Option<[f64; 2]> {
+    fn take(&mut self, now: f64, takeoff: f64, left: f64) -> Option<[f64; 2]> {
         let (at, turn) = self.buffered?;
+        // A steering input on snow could just be the approach. Give
+        // the first airborne input a chance to replace it, including
+        // at 30 Hz. A fresh throw in flight still starts immediately.
+        let approach = at < takeoff && turn[0] != 0.;
+        if approach && now - takeoff < 0.05 {
+            return None;
+        }
         let room = if turn[0] != 0. { 1.32 } else { 1.92 };
-        if now - at <= 0.41 && left >= room {
+        if takeoff - at <= 0.41 && left >= room {
             self.buffered = None;
             Some(turn)
         } else {
@@ -72,19 +86,19 @@ impl Assist {
             .flights
             .iter()
             .any(|f| (f.lip - 9. ..f.catch + 15.).contains(&z));
-        self.gesture.read(t, request);
+        self.gesture.read(t, request, lifted);
         let mut out = request;
         if lifted && !s.grind.on {
             let Some(sim) = ride.sim() else {
                 return request;
             };
             let left = sim.skier.control.flight.left;
-            self.air = true;
+            let takeoff = *self.takeoff.get_or_insert(t);
             self.edge = 0.;
             // A flick just before the lip still throws the trick. A
             // long-held tuck, an ordinary turn and a box hop do not.
             if big && self.rotate.is_none() {
-                self.rotate = self.gesture.take(t, left);
+                self.rotate = self.gesture.take(t, takeoff, left);
             }
             if s.trick.due {
                 self.open.get_or_insert(t + 0.19);
@@ -116,10 +130,9 @@ impl Assist {
             return InputFrame::from_axes(spin, flip, 0., 0., buttons)
                 .with_body(request.body(), request.side());
         }
-        if self.air {
+        if self.takeoff.take().is_some() {
             self.support = t + 0.48;
         }
-        self.air = false;
         self.rotate = None;
         self.open = None;
         if s.grind.on {
