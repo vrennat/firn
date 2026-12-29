@@ -1359,7 +1359,7 @@ mod tests {
     ) {
         use crate::{
             character::look::Part,
-            game::wardrobe::{Row, Tab},
+            game::wardrobe::{FacePage, Feature, Row, Tab},
         };
         let focus = |g: &crate::game::GameSession| {
             let room = g.wardrobe.as_ref().unwrap();
@@ -1376,6 +1376,25 @@ mod tests {
         press(game, KeyE);
         assert_eq!(focus(game), (Tab::Body, Row::Piece));
         press(game, KeyE);
+        assert_eq!(focus(game), (Tab::Sculpt(FacePage::Shape), Row::Piece));
+        press(game, ArrowRight);
+        press(game, Enter);
+        assert_eq!(
+            focus(game),
+            (Tab::Sculpt(FacePage::Eyes), Row::Sculpt(Feature::Spacing))
+        );
+        let original = game.settings.look;
+        press(game, ArrowRight);
+        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 5);
+        press(game, Enter);
+        assert!(game.wardrobe.as_ref().unwrap().side_on());
+        press(game, KeyX);
+        assert_eq!(game.settings.look, original);
+        press(game, KeyY);
+        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 5);
+        press(game, KeyY);
+        assert_eq!(game.settings.look, original);
+        press(game, KeyE);
         assert_eq!(focus(game), (Tab::Part(Part::Jacket), Row::Piece));
         press(game, ArrowRight);
         assert_eq!(focus(game), (Tab::Part(Part::Trousers), Row::Piece));
@@ -1385,6 +1404,8 @@ mod tests {
         assert_eq!(focus(game), (Tab::Part(Part::Skis), Row::Piece));
         press(game, KeyQ);
         assert_eq!(focus(game), (Tab::Part(Part::Trousers), Row::Piece));
+        press(game, KeyQ);
+        assert_eq!(focus(game), (Tab::Sculpt(FacePage::Eyes), Row::Piece));
         press(game, KeyQ);
         press(game, KeyQ);
         assert_eq!(focus(game).0, Tab::Looks);

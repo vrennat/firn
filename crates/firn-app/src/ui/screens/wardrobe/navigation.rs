@@ -67,7 +67,7 @@ pub(super) fn draw(
                     );
                 }
                 let label = if tab == Tab::Body {
-                    "Build & face"
+                    "Build"
                 } else {
                     tab.label()
                 };

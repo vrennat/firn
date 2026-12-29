@@ -1,22 +1,30 @@
 //! The two rows of navigation share one ordering for pointer, keys and pad.
 //! Visual grouping never changes the order of parts in an outfit code.
-use super::{Part, Row, Tab, Wardrobe};
+use super::{FacePage, Part, Row, Tab, Wardrobe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Looks,
     Body,
+    Face,
     Clothing,
     Gear,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Looks, Self::Body, Self::Clothing, Self::Gear];
+    pub const ALL: [Self; 5] = [
+        Self::Looks,
+        Self::Body,
+        Self::Face,
+        Self::Clothing,
+        Self::Gear,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Looks => "Looks",
             Self::Body => "Body",
+            Self::Face => "Face",
             Self::Clothing => "Clothing",
             Self::Gear => "Gear",
         }
@@ -27,6 +35,12 @@ impl Section {
         match self {
             Self::Looks => &[Tab::Looks],
             Self::Body => &[Tab::Body, Tab::Part(Hair), Tab::Part(Face)],
+            Self::Face => &[
+                Tab::Sculpt(FacePage::Shape),
+                Tab::Sculpt(FacePage::Eyes),
+                Tab::Sculpt(FacePage::NoseLips),
+                Tab::Sculpt(FacePage::Skin),
+            ],
             Self::Clothing => &[
                 Tab::Part(Jacket),
                 Tab::Part(Trousers),
@@ -115,7 +129,7 @@ mod tests {
             .into_iter()
             .flat_map(|s| s.tabs().iter().copied())
             .collect();
-        assert_eq!(all.len(), Part::ALL.len() - 1 + 2);
+        assert_eq!(all.len(), Part::ALL.len() - 1 + 2 + FacePage::ALL.len());
         for tab in Tab::all() {
             assert_eq!(all.iter().filter(|&&t| t == tab).count(), 1, "{tab:?}");
             assert!(tab.section().unwrap().tabs().contains(&tab));

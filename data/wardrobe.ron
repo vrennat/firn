@@ -10,10 +10,16 @@
     // Clear daylight, whatever the weather outside, so that colours are true.
     direct: (1.02, 0.97, 0.88),
     ambient: (0.095, 0.190, 0.42),
+    face_fill: (0.36, 0.40, 0.52),
     exposure: 1.22,
     // Pictures for the parts: height looked at and distance on the 1.80 m
     // skier, m; camera above that height, m; which way the skier turns, rad.
     whole: (at: 0.80, away: 5.6, above: 0.45, turn: 0.45),
+    // Sculpt views follow the posed head. Height is relative to the head joint.
+    portrait: (at: 0.045, away: 0.76, above: -0.065, turn: 0.0),
+    eyes: (at: 0.073, away: 0.46, above: -0.050, turn: 0.0),
+    mouth: (at: 0.014, away: 0.48, above: -0.045, turn: 0.0),
+    profile: (at: 0.030, away: 0.62, above: -0.038, turn: 1.28),
     head: (at: 1.46, away: 1.9, above: 0.10, turn: 0.55),
     upper: (at: 1.12, away: 3.1, above: 0.25, turn: 0.45),
     back: (at: 1.15, away: 3.1, above: 0.35, turn: 2.60),

@@ -308,13 +308,13 @@ fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
     game.settings.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
-    click(&mut game, "Body");
-    click(&mut game, "Build & face");
+    click(&mut game, "Face");
     click(&mut game, "Skin");
+    click(&mut game, "Skin tone");
     let room = game.wardrobe.as_ref().unwrap();
     assert_eq!(room.tab.rows()[room.row], Row::Skin);
     let top = painted(&ctx, &mut game, size, vec![]).0;
-    let skin = top.iter().find(|(t, _)| t == "Skin").unwrap().1;
+    let skin = top.iter().find(|(t, _)| t == "Skin tone").unwrap().1;
     let bar = top.iter().find(|(t, _)| t == "Done").unwrap().1;
     assert!(skin.bottom() + 36. < bar.top() - 14., "{skin:?} {bar:?}");
     click(&mut game, "Gear");
