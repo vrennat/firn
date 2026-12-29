@@ -401,3 +401,91 @@ fn stormglass_runs_into_the_bowl_without_a_push() {
     check_roll_in(&w, 4);
     check_long_descent(&w);
 }
+
+#[test]
+fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
+    use crate::leaps::{WAYS, leap, leaps};
+    use crate::rails::trial::{Entry, attempt};
+    use firn_sim::ski::SkiPreset;
+    use firn_sim::weather::presets;
+
+    let place = mountain(HOME).unwrap();
+    let mut w = World::build(place).unwrap();
+    // Soundness, scenery/lift clearances, graded pitches, and finishes.
+    check_mountain(place);
+    scenery::check_lifts(&w);
+
+    // Test every jump on boilerplate (hardest landings) for both glide and tuck+pop.
+    w.apply_with_workers(&presets()[3], &SnowTuning::default(), 1);
+    let jumps = leaps(&w);
+    assert!(jumps.len() >= 19, "expected Alderhorn jumps, got {}", jumps.len());
+    for jump in &jumps {
+        for way in [WAYS[0], WAYS[3]] {
+            let from = jump.near[usize::from(way.tuck)];
+            let told = leap(&w, jump, from, way, SkiPreset::AllMountain);
+            assert!(
+                told.air > 0.0 && !told.fell && told.share < 0.98,
+                "alderhorn jump {} ({way:?}) failed: {told:#?}",
+                jump.name
+            );
+        }
+    }
+
+    // Test every rail on winter snow for clearance, height above snow, spacing, and real rideability.
+    w.apply_with_workers(&presets()[0], &SnowTuning::default(), 1);
+    let rails = w.rails();
+    assert!(rails.len() >= 15, "expected strengthened Alderhorn rail park, got {}", rails.len());
+    for (idx, rail) in rails.iter().enumerate() {
+        let name = &rail.plan.name;
+        let mut s = 0.0;
+        while s <= rail.length() {
+            let p = rail.at(s).p;
+            let high = p.y - w.surface(p.x, p.z).height;
+            assert!(
+                (0.08..2.3).contains(&high),
+                "alderhorn/{name}: rail height {high:.2} m at {s:.1} m"
+            );
+            s += 0.5;
+        }
+        // Clear run-in and runout of obstacles and barriers.
+        let mut s = -10.0;
+        while s <= rail.length() + 18.0 {
+            let p = rail.at(s).p;
+            w.obstacles(p.x, p.z, 3.5, &mut |o| {
+                panic!("alderhorn/{name}: obstacle {o:?} beside rail at {s:.1} m");
+            });
+            w.contacts(p.x, p.z, 3.5, 0.0, &mut |c| {
+                panic!("alderhorn/{name}: contact {c:?} beside rail at {s:.1} m");
+            });
+            s += 1.5;
+        }
+        // No rail runout ends in another rail's takeoff heap.
+        let (start, end) = (rail.at(0.0).p, rail.at(rail.length() + 12.0).p);
+        for other in rails.iter().filter(|o| *o != rail) {
+            let heap = other.lip();
+            let beside = (heap.top.x - end.x).abs() > 4.0;
+            let away = heap.top.z < start.z + 1.0 || heap.top.z - heap.run > end.z;
+            assert!(beside || away, "alderhorn/{name} runs into {}", other.plan.name);
+        }
+        // Real simulated skier rides onto and clears the rail cleanly.
+        // Park rails (x >= 1830) must hold across slow, normal and fast approaches;
+        // backcountry creek/street logs must hold at normal pace.
+        let in_park = rail.at(0.0).p.x >= 1830.0;
+        let paces: &[f64] = if in_park { &[1.0, 0.9, 1.15] } else { &[1.0] };
+        for &pace in paces {
+            let entry = Entry {
+                pace,
+                ..Entry::default()
+            };
+            let ride = attempt(&w, idx, &entry, |_, _| {});
+            let reached = ride.on.unwrap_or(-99.0) + ride.slid;
+            assert!(
+                ride.fell.is_none()
+                    && ride.on.is_some()
+                    && reached > 0.9 * rail.length()
+                    && ride.slid > 0.45 * rail.length(),
+                "alderhorn/{name} (pace={pace}): {ride:?}",
+            );
+        }
+    }
+}
