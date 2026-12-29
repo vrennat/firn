@@ -54,7 +54,7 @@ impl Wake {
                 continue;
             }
             let depth = m.depth[0].max(m.depth[1]);
-            if depth <= 0. {
+            if !depth.is_finite() || depth <= 0. {
                 continue;
             }
             // A ski reports cross-edge speed and pressure. A body mark
@@ -71,7 +71,7 @@ impl Wake {
                 BODY..SLUFF => smoothstep(2., 14., speed),
                 _ => continue,
             };
-            if bite < 0.12 {
+            if !bite.is_finite() || bite < 0.12 {
                 continue;
             }
             // Keep even an empty result to bound terrain queries on ice.
@@ -109,7 +109,7 @@ impl Roll {
 
     fn at(&self, eye: DVec3, now: f32) -> [Vec4; 2] {
         let age = now - self.start;
-        if self.load < 0.06 || !(0.0..LIFE).contains(&age) {
+        if !self.load.is_finite() || self.load < 0.06 || !(0.0..LIFE).contains(&age) {
             return [Vec4::ZERO; 2];
         }
         // Constant braking over a short runout. The existing front and

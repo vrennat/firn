@@ -113,7 +113,8 @@ fn strand(i:u32, ski:u32) -> vec3f {
     // A flip can carry an older part of the trail right through the
     // lens. Bound the angle it covers without cutting the strip in two.
     let limit = max(.01,.235*straight(p).w);
-    let wide = ribbon * inverseSqrt(1.+song.prism.x*pow(ribbon/limit,2.));
+    let ratio = ribbon / limit;
+    let wide = ribbon * inverseSqrt(1.+song.prism.x*ratio*ratio);
     let clip = onScreen(p + axis*(u*wide));
     // Interpolate distance and width separately. Using ±1 at each
     // corner kinks the centre stripe at every diagonal of a tapered quad.

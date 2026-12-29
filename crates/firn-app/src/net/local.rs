@@ -242,8 +242,8 @@ impl Group {
                     mixed,
                     &occupied,
                 );
-                if let Some(skier) = &slot.skier {
-                    occupied[i] = Some(skier.sim.snapshot().com.xz());
+                if let (Some(place), Some(skier)) = (occupied.get_mut(i), &slot.skier) {
+                    *place = Some(skier.sim.snapshot().com.xz());
                 }
             }
         }
