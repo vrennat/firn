@@ -4,7 +4,7 @@ Ski from the summit to the village, catch the gondola and follow your tracks
 back down. Firn is a freeride skiing game in Rust with 13 connected runs on
 Alderhorn, three terrain parks, offline skiers and two-player LAN skiing.
 
-![A skier linking turns in powder above a mountain valley](docs/skiing.png)
+https://github.com/user-attachments/assets/79ad134e-5807-4bd7-8346-f835b7413a5d
 
 ## Play Firn 0.1.0
 
