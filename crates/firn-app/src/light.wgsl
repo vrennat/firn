@@ -471,7 +471,9 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let stands=macroField*mix(.48,.24,wild)+.34*mix(clumps,chutes,wild)+.13*detailTap.x+.05*tuft;
         let land=terrainMap(p);
         let habitat=mix(land.y,1.35,wild);
-        let piste=1.-smoothstep(.12,.5,land.z-tuft*.2);
+        // Half coverage follows the actual trail edge. Keep the opening
+        // independent of the changing footprint of the tree detail.
+        let piste=1.-smoothstep(.35,.65,land.z);
         let density=stands+.19*habitat+.13*n.y+.095*n.x;
         let limit=1.-smoothstep(2010.,2350.,altitude+230.*(macroField-.5)+tuft*65.);
         let forest=limit*smoothstep(mix(.54,.575,wild),mix(.67,.612,wild),density)*piste*(1.-bareLand())*smoothstep(385.,780.,d);

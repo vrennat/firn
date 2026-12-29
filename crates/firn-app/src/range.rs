@@ -334,6 +334,16 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
 /// The map of a mountain has a texel every so many metres.
 const STEP: f64 = 8.;
 
+// Piste posts are 4 m apart. A single sample at each 8 m lighting post
+// skips alternate bends. Filter both axes before reducing the resolution.
+fn piste_coverage(inside: impl Fn(f64, f64) -> bool) -> u8 {
+    fn along(at: impl Fn(f64) -> u16) -> u16 {
+        at(-STEP) + 4 * at(-STEP * 0.5) + 6 * at(0.) + 4 * at(STEP * 0.5) + at(STEP)
+    }
+    let weight = along(|z| along(|x| u16::from(inside(x, z))));
+    ((weight * 255 + 128) / 256) as u8
+}
+
 /// A map of the whole mountain: how much of the sun is hidden, which is left open here,
 /// trees, pistes, and how much sky there is.
 fn baked(w: &firn_world::World) -> (u32, Vec<[u8; 4]>) {
@@ -380,7 +390,7 @@ fn baked(w: &firn_world::World) -> (u32, Vec<[u8; 4]>) {
         [
             0,
             (w.land(x, z).tree_density * 255.) as u8,
-            u8::from(w.piste(x, z)) * 255,
+            piste_coverage(|dx, dz| w.piste(x + dx, z + dz)),
             svf,
         ]
     };
@@ -772,6 +782,18 @@ pub fn fringe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distant_piste_keeps_both_sides_of_a_bend_between_posts() {
+        assert_eq!(piste_coverage(|_, _| false), 0);
+        assert_eq!(piste_coverage(|_, _| true), 255);
+        // A bank halfway to the next lighting post contributes on either axis.
+        let bank = piste_coverage(|x, _| x >= 4.);
+        assert_eq!(bank, 80);
+        assert_eq!(piste_coverage(|_, z| z <= -4.), bank);
+        assert_eq!(piste_coverage(|x, _| x < 4.), 255 - bank);
+        assert_eq!(piste_coverage(|x, z| x >= 4. && z >= 4.), 25);
+    }
+
     #[test]
     fn tiles_hold_every_triangle_once() {
         let n = 2 * TILE + 8;
