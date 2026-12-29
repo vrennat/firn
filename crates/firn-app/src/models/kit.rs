@@ -26,7 +26,8 @@ pub const SHUTTER_GREEN: Colour = [0.032, 0.115, 0.062, 0.05];
 pub const SHUTTER_RED: Colour = [0.38, 0.042, 0.028, 0.05];
 pub const IRON: Colour = [0.045, 0.048, 0.056, 0.05];
 pub const HEMP: Colour = [0.34, 0.24, 0.12, 0.04];
-pub const BELL_BRONZE: Colour = [0.54, 0.31, 0.085, 0.04];
+pub const BELL_BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
+pub const BELL_RING: Colour = [0.74, 0.48, 0.14, 0.02];
 pub const BELL_DARK: Colour = [0.16, 0.095, 0.038, 0.02];
 pub const ROOF_SLATE: Colour = [0.09, 0.095, 0.11, 0.25];
 pub const PLASTER: Colour = [0.72, 0.66, 0.54, 0.1];
@@ -78,6 +79,7 @@ fn mat_for(colour: Colour) -> PropMat {
         || colour == BRONZE
         || colour == IRON
         || colour == BELL_BRONZE
+        || colour == BELL_RING
         || colour == BELL_DARK
     {
         PropMat::Metal
@@ -1064,6 +1066,62 @@ impl Kit {
             }
         }
     }
+    /// Single alpine dressed-stone hearth chimney with metal flashing collar, stepped
+    /// stone stack, corbeled crown, open flue piers, slate rain hood and snow cap.
+    pub fn chimney(&mut self, x: f32, z: f32, base_y: f32, top_y: f32, width: f32, stone: Colour) {
+        let shaft_h = (top_y - base_y - 0.72).max(0.6);
+        let flash_w = width + 0.24;
+        self.block(v(x, base_y + 0.12, z), v(flash_w, 0.36, flash_w), 0., IRON);
+        self.block(
+            v(x, base_y + shaft_h * 0.5, z),
+            v(width, shaft_h, width),
+            0.,
+            stone,
+        );
+        let neck_y = base_y + shaft_h + 0.16;
+        let neck_w = width * 0.89;
+        self.block(v(x, neck_y, z), v(neck_w, 0.36, neck_w), 0., stone);
+        let crown_y = neck_y + 0.24;
+        let cap_col = if stone == SNOW { SNOW } else { STONE_QUOIN };
+        self.block(
+            v(x, crown_y, z),
+            v(width + 0.08, 0.16, width + 0.08),
+            0.,
+            cap_col,
+        );
+        let pier_off = width * 0.36;
+        let pier_w = (width * 0.16).clamp(0.12, 0.22);
+        let pier_y = crown_y + 0.24;
+        for px in [-pier_off, pier_off] {
+            for pz in [-pier_off, pier_off] {
+                self.block(
+                    v(x + px, pier_y, z + pz),
+                    v(pier_w, 0.38, pier_w),
+                    0.,
+                    cap_col,
+                );
+            }
+        }
+        let hood_y = pier_y + 0.24;
+        let hood_w = width + 0.16;
+        self.taper(
+            v(x, hood_y, z),
+            v(hood_w, 0.15, hood_w),
+            hood_w * 0.5,
+            hood_w * 0.5,
+            0.,
+            if stone == SNOW { SNOW } else { ROOF_SLATE },
+        );
+        self.taper(
+            v(x, hood_y + 0.11, z),
+            v(hood_w - 0.12, 0.11, hood_w - 0.12),
+            hood_w * 0.42,
+            hood_w * 0.42,
+            0.,
+            SNOW,
+        );
+    }
+
     /// Walls `size.x` by `size.z` up to `y`, with gables under a roof along x.
     pub fn walls(&mut self, y: f32, size: Vec3, colour: Colour) {
         let low = -1.4;

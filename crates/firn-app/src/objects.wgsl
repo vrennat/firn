@@ -421,10 +421,12 @@ fn ggxSpec(ndv: f32, ndl: f32, ndh: f32, vdh: f32, rough: f32, f0: vec3f) -> vec
 }
 
 // 3D parallax interior room mapping behind lit/unlit alpine windows.
-fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32) -> vec3f {
+fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32, worldPos: vec3f) -> vec3f {
     let upRef = select(vec3f(0., 1., 0.), vec3f(1., 0., 0.), abs(n.y) > .95);
     let right = normalize(cross(upRef, n));
     let up = cross(n, right);
+    // Per-window variation from coarse world cell so adjacent rooms read organically distinct.
+    let roomSeed = fract(sin(dot(floor(worldPos * .55), vec3f(12.9898, 78.233, 37.719))) * 43758.5453);
     // Ray direction into the room in local pane space (x right, y up, z into room).
     let d = vec3f(dot(-viewDir, right), dot(-viewDir, up), max(dot(-viewDir, -n), .08));
     let o = vec3f(uv * 2. - 1., 0.);
@@ -437,7 +439,7 @@ fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32) -> vec3f 
     let isBack = tHit == tz;
     let isFloor = tHit == ty && d.y < 0.;
     let isCeil = tHit == ty && d.y >= 0.;
-    let wall_tex = .82 + .18 * sin(hit.y * 14. + hit.x * 3.);
+    let wall_tex = .82 + .18 * sin(hit.y * 14. + hit.x * 3. + roomSeed * 6.28);
     // Warm timber cabin walls, dark rafters, and cozy un-clipped hearth glow on back wall.
     var wall = vec3f(.28, .15, .07) * wall_tex;
     if isFloor { wall = vec3f(.16, .09, .04); }
@@ -445,20 +447,22 @@ fn interiorRoom(uv: vec2f, viewDir: vec3f, n: vec3f, litStrength: f32) -> vec3f 
         let rafter = .78 + .22 * smoothstep(-.2, .2, sin(hit.x * 10.));
         wall = vec3f(.20, .11, .05) * rafter;
     }
+    let lampX = (roomSeed - .5) * .65;
     if isBack {
-        let hearth = exp(-dot(hit.xy - vec2f(0., -.22), hit.xy - vec2f(0., -.22)) * 3.0);
-        wall += vec3f(.95, .44, .12) * hearth;
+        let hearth = exp(-dot(hit.xy - vec2f(-lampX * .6, -.22), hit.xy - vec2f(-lampX * .6, -.22)) * 3.0);
+        wall += vec3f(.95, .44, .12) * hearth * (.7 + .5 * roomSeed);
     }
-    let lamp = exp(-dot(hit.xy - vec2f(0., .48), hit.xy - vec2f(0., .48)) * 4.2);
+    let lamp = exp(-dot(hit.xy - vec2f(lampX, .46), hit.xy - vec2f(lampX, .46)) * 4.2);
     let depthFade = mix(1., .46, saturate(hit.z / 1.4));
-    let warm = (wall * .82 + vec3f(.88, .44, .13) * (.22 + .62 * lamp)) * depthFade;
-    // Soft shadow right inside the recessed sash frame (physical 3D muntins are geometry).
+    let warm = (wall * .82 + vec3f(.88, .44, .13) * (.20 + .62 * lamp)) * depthFade;
+    // Subtle warm linen drape shadow near upper corners on some rooms.
+    let drape = smoothstep(.58, .96, abs(o.x) + max(o.y, 0.) * .25) * step(.45, roomSeed);
     let edge = smoothstep(1., .84, abs(o.x)) * smoothstep(1., .84, abs(o.y));
-    let sashShadow = .45 + .55 * edge;
+    let sashShadow = (.45 + .55 * edge) * (1. - .38 * drape);
     // By day, interiors read warmly through reflective alpine glass without clipping to neon yellow;
     // at dusk and night they glow richly out onto the snow.
     let day = saturate(frame.sun.w);
-    let roomGain = mix(1.0, .38, day);
+    let roomGain = mix(1.0, .38, day) * (.82 + .34 * roomSeed);
     let glow = select(.035, max(litStrength * .45, .35) * roomGain, litStrength > .1);
     return warm * glow * sashShadow;
 }
@@ -606,7 +610,7 @@ fn paint(t: Object) -> vec4f {
     } else if matId == MAT_WINDOW {
         isWindow = true;
         let litStrength = t.surface.w;
-        windowCol = interiorRoom(t.pbrUv, v, n, litStrength);
+        windowCol = interiorRoom(t.pbrUv, v, n, litStrength, w);
         rough = .05;
         metallic = 0.;
     } else if matId >= MAT_BARK && matId <= MAT_SNOW && t.surface.w == 0. {

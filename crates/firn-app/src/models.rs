@@ -884,4 +884,83 @@ mod tests {
             }
         }
     }
+
+    /// Bell House (`Refuge` & `Bell`) and sibling alpine buildings must have finite
+    /// geometry, deeply grounded foundations, a single chimney on `Refuge`, recessed
+    /// glazing well clear of wall planes (no Z-fighting/pop-in), and smooth bell casting.
+    #[test]
+    fn bell_house_and_alpine_buildings_are_grounded_and_well_formed() {
+        use Model::*;
+        for model in [Bell, Refuge, Hut, RimeHut, Barn, Chalet, Church, Station] {
+            for shape in 0..shapes(model) {
+                let mesh = scenery(model, shape, 0);
+                assert!(!mesh.vertices.is_empty(), "{model:?} empty");
+                assert_eq!(mesh.indices.len() % 3, 0, "{model:?} bad index count");
+                let mut min_y = f32::INFINITY;
+                for v in &mesh.vertices {
+                    assert!(v.position.iter().all(|x| x.is_finite()), "{model:?} NaN pos");
+                    assert!(v.normal.iter().all(|x| x.is_finite()), "{model:?} NaN normal");
+                    min_y = min_y.min(v.position[1]);
+                }
+                assert!(
+                    min_y <= -1.2,
+                    "{model:?} foundation must root deeply into slopes, min_y={min_y}"
+                );
+                assert!(
+                    mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()),
+                    "{model:?} index out of bounds"
+                );
+            }
+        }
+
+        // Bell has high-resolution smooth cast bronze lathe + hollow interior.
+        let bell = scenery(Bell, 0, 0);
+        let bronze_verts = bell
+            .vertices
+            .iter()
+            .filter(|v| v.meta[2] == PropMat::Metal as u8 as f32 && v.position[1] > 2.7 && v.position[1] < 4.3)
+            .count();
+        assert!(
+            bronze_verts >= 800,
+            "bell casting should be high-resolution lathed bronze, got {bronze_verts} verts"
+        );
+
+        // Refuge has a single sensible chimney at x ≈ +3.8 (no second chimney around x ≈ -4.6;
+        // roof ridge snow cap peaks at y ≈ 9.64 m, chimney rises to y ≈ 11.4 m)
+        // and every recessed window plane sits cleanly clear of wall planes (no Z-fighting).
+        let refuge = scenery(Refuge, 0, 0);
+        let left_chimney = refuge
+            .vertices
+            .iter()
+            .any(|v| v.position[0] < -2.0 && v.position[1] > 9.9);
+        assert!(!left_chimney, "Refuge should have only one chimney (at x=+3.8)");
+        let right_chimney = refuge
+            .vertices
+            .iter()
+            .any(|v| (v.position[0] - 3.8).abs() < 0.9 && v.position[1] > 10.5);
+        assert!(right_chimney, "Refuge single chimney missing at x=+3.8");
+
+        let mut windows = 0usize;
+        for v in &refuge.vertices {
+            if v.meta[2] == PropMat::Window as u8 as f32 {
+                windows += 1;
+                let [x, y, z] = v.position;
+                // Gable windows sit >= 0.06 m proud of upper (7.25) or stone (7.50) wall faces.
+                if v.normal[0].abs() > 0.9 {
+                    let wall_x = if y < 2.8 { 7.50 } else { 7.25 };
+                    assert!(
+                        x.abs() - wall_x >= 0.06,
+                        "gable window too close to wall (risk of pop-in): x={x}, wall={wall_x}"
+                    );
+                } else if v.normal[2].abs() > 0.9 {
+                    let wall_z = if y < 2.8 { 4.05 } else { 3.80 };
+                    assert!(
+                        z.abs() - wall_z >= 0.06,
+                        "wall window too close to wall (risk of pop-in): z={z}, wall={wall_z}"
+                    );
+                }
+            }
+        }
+        assert!(windows >= 60, "expected recessed Refuge windows, got {windows} verts");
+    }
 }
