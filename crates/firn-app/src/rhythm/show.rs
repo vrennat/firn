@@ -1,6 +1,6 @@
 //! Optional HDR pass after the real geometry and before Firn's usual post
-//! processing. No changes to the scene layout, metering or camera. A quiet
-//! run resolves straight to the usual target and never executes this pass.
+//! processing. A quiet run on a regular mountain bypasses the pass. On the
+//! generated ridge the static landscape stays, with reactive layers off.
 use super::{
     GameSession, Line,
     lights::{History, Lights},
@@ -33,11 +33,23 @@ struct Bound {
 impl Show {
     pub(super) fn frame(&mut self, g: &GameSession, line: Option<&Line>) {
         self.lights = if let Some(line) = line.filter(|_| !g.settings.reduced_motion) {
-            Some(self.history.next(g, line))
+            Some(self.history.next(&g.ride, &g.last_snapshot, line))
         } else {
             self.history = History::default();
             None
         };
+    }
+
+    pub(super) fn stage(&mut self, stage: &super::Stage, line: &Line, quiet: bool) {
+        let mut lights = self.history.next(&stage.ride, &stage.snap, line);
+        lights.course(stage, line, quiet);
+        self.lights = Some(lights);
+    }
+
+    pub(super) fn fit(&mut self, skis: [[glam::Vec3; 3]; 2]) {
+        if let Some(lights) = &mut self.lights {
+            self.history.fit(lights, skis);
+        }
     }
 
     pub fn resolve<'a>(&'a mut self, gpu: &Gpu, t: &'a Targets, frame: &Buffer) -> &'a TextureView {
@@ -75,7 +87,8 @@ impl Pass {
             d,
             concat!(
                 include_str!("../light.wgsl"),
-                include_str!("../render/afterglow.wgsl")
+                include_str!("../render/afterglow.wgsl"),
+                include_str!("../render/prism.wgsl")
             ),
         );
         let mut state = ColorTargetState::from(HDR);

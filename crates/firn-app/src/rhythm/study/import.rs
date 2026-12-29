@@ -79,13 +79,23 @@ fn local_drop() {
     let mut r = Rhythm::default();
     r.file(&mut g, mp3);
     wait_loading(&mut r, &mut g);
+    assert!(r.stage.is_some(), "a drop on the title builds a ridge");
     let clock = |r: &Rhythm| r.song.as_ref().expect("output stream").1.time().unwrap();
     std::thread::sleep(Duration::from_millis(160));
     assert_eq!(clock(&r), -LEAD);
     g.drop_in_sync().unwrap();
+    let original = (
+        g.ride.ground(),
+        g.ride.frame(),
+        g.last_snapshot.tick,
+        g.last_snapshot.com,
+        g.ride.pin(),
+    );
     let advance = |r: &mut Rhythm, g: &mut GameSession, duration| {
         let until = Instant::now() + Duration::from_millis(duration);
         while Instant::now() < until {
+            let taking_over = r.drive(g, InputFrame::default(), false, 0.012);
+            assert_eq!(taking_over, g.screen == crate::game::Screen::Skiing);
             r.frame(g, true, true);
             std::thread::sleep(Duration::from_millis(12));
         }
@@ -94,11 +104,14 @@ fn local_drop() {
     let start = clock(&r);
     println!("muted stream after 2.05s {start:.3}");
     assert!(start > 0.02 && start < 0.68);
+    assert!(r.stage(&g).unwrap().snap.com.z > 50.);
     g.focus_lost();
     advance(&mut r, &mut g, 260);
     let paused = clock(&r);
+    let at = r.stage(&g).unwrap().snap.tick;
     advance(&mut r, &mut g, 215);
     assert_eq!(clock(&r), paused);
+    assert_eq!(r.stage(&g).unwrap().snap.tick, at);
     r.file(&mut g, silence);
     wait_loading(&mut r, &mut g);
     assert_eq!(clock(&r), paused);
@@ -112,15 +125,33 @@ fn local_drop() {
     g.apply_command(crate::game::UiCommand::Resume);
     advance(&mut r, &mut g, 230);
     assert!(clock(&r) > paused + 0.05);
+    assert!(r.stage(&g).unwrap().snap.tick > at);
+    assert!(r.drive(&mut g, InputFrame::default(), true, 0.012));
+    assert_eq!(g.screen, crate::game::Screen::Pause);
+    g.apply_command(crate::game::UiCommand::Resume);
+    assert_eq!(
+        original,
+        (
+            g.ride.ground(),
+            g.ride.frame(),
+            g.last_snapshot.tick,
+            g.last_snapshot.com,
+            g.ride.pin()
+        )
+    );
     r.key(&mut g, KeyCode::KeyJ);
-    assert!(r.song.is_none());
+    assert!(r.song.is_none() && r.stage.is_none());
+    assert!(!r.drive(&mut g, InputFrame::default(), false, 0.012));
     r.file(&mut g, clicks.clone());
     r.key(&mut g, KeyCode::KeyJ);
     wait_loading(&mut r, &mut g);
     assert!(r.song.is_none());
     r.file(&mut g, clicks.clone());
     wait_loading(&mut r, &mut g);
-    assert!(r.song.is_some());
+    assert!(
+        r.song.is_some() && r.stage.is_none(),
+        "a drop while skiing uses the existing hill"
+    );
     r.frame(&mut g, true, false);
     assert!(r.song.is_none(), "joining another skier");
     r.file(&mut g, clicks.clone());

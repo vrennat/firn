@@ -1,7 +1,7 @@
 //! Visual score in mountain coordinates. The history records both actual
 //! ski tails, including crossings, inverts and slides over a box.
 use super::{
-    GameSession, Line,
+    Line,
     line::{Move, PREVIEW},
 };
 use crate::game::places::places;
@@ -45,6 +45,14 @@ pub(super) struct Lights {
     tails: [Pair; N],
     counts: Vec4,
     chips: [shards::Shard; shards::COUNT],
+    // Generated course only. Mode, animation, seed, ground beneath subject.
+    prism: Vec4,
+    // Launch z and elevation, landing z and elevation.
+    flight: Vec4,
+    // Two ski bases, their forward axes, then the valley's ice formations.
+    bases: [Vec4; 4],
+    ridges: [Vec4; 28],
+    arches: [Vec4; 6],
 }
 
 #[derive(Default)]
@@ -115,8 +123,25 @@ impl History {
         result
     }
 
-    pub fn next(&mut self, game: &GameSession, line: &Line) -> Lights {
-        let s = &game.last_snapshot;
+    pub fn fit(&mut self, lights: &mut Lights, skis: [[glam::Vec3; 3]; 2]) {
+        let mut sample = lights.tails[0];
+        let raise = glam::Vec3::Y * (0.062 * (1. - self.air));
+        sample.left = (skis[0][0] + raise).extend(sample.left.w);
+        sample.right = (skis[1][0] + raise).extend(sample.right.w);
+        lights.tails[0] = sample;
+        if let Some(first) = self.samples.front_mut()
+            && first.left.w == sample.left.w
+        {
+            *first = sample;
+            lights.tails[1] = sample;
+        }
+        for (i, [tail, boot, tip]) in skis.into_iter().enumerate() {
+            lights.bases[2 * i] = boot.extend(0.);
+            lights.bases[2 * i + 1] = (tip - tail).normalize_or_zero().extend(0.);
+        }
+    }
+
+    pub fn next(&mut self, ride: &crate::ride::Ride, s: &Snapshot, line: &Line) -> Lights {
         let time = line.time as f32;
         let dt = (time - self.time).clamp(0., 0.08);
         if time < self.time {
@@ -163,8 +188,7 @@ impl History {
                 _ => 2.,
             };
         }
-        let rail = game
-            .ride
+        let rail = ride
             .hill
             .rails()
             .iter()
@@ -180,7 +204,7 @@ impl History {
                     r.at(r.length()).p.as_vec3().extend(r.length() as f32),
                 ]
             });
-        let lip = nearest_lip(game.ride.place(), origin);
+        let lip = nearest_lip(ride.place(), origin);
         Lights {
             timing: Vec4::new(time, opacity, energy.level, energy.pulse),
             music: Vec4::new(energy.section, energy.bright, self.rail, self.air),
@@ -198,6 +222,11 @@ impl History {
             tails,
             counts: Vec4::new(segments as f32, count as f32, 0., 0.),
             chips,
+            prism: Vec4::ZERO,
+            flight: Vec4::ZERO,
+            bases: [Vec4::ZERO; 4],
+            ridges: [Vec4::ZERO; 28],
+            arches: [Vec4::ZERO; 6],
         }
     }
 }
@@ -221,10 +250,62 @@ fn nearest_lip(id: &str, origin: DVec2) -> Vec4 {
 }
 
 impl Lights {
-    pub fn vertices(&self) -> u32 {
-        if self.feet.w == 0. {
-            return 3;
+    pub fn course(&mut self, stage: &super::Stage, line: &Line, quiet: bool) {
+        use firn_sim::terrain::Terrain;
+        let hill = &*stage.hill;
+        let z = stage.snap.com.z;
+        self.prism = Vec4::new(1., f32::from(!quiet), stage.seed, hill.height(0., z) as f32);
+        self.counts.z = stage.fade;
+        // World-locked rows. Only the invisible row behind the camera
+        // recycles as the skier passes. Each reads its own time on the song.
+        for (i, row) in self.ridges.iter_mut().enumerate() {
+            let at = ((z / 19.).floor() + 22. - i as f64) * 19.;
+            let light = line
+                .chart
+                .light(at / super::slope::PACE - super::player::LEAD);
+            *row = Vec4::new(
+                at as f32,
+                hill.height(15., at) as f32,
+                if quiet { 0. } else { light.section },
+                if quiet { 0. } else { light.pulse },
+            );
         }
-        3 + self.counts.x as u32 * 12 + self.counts.y as u32 * 6
+        if let Some(f) = hill
+            .flights
+            .iter()
+            .find(|f| f.catch > z - 45. && f.lip < z + 250.)
+        {
+            self.flight = Vec4::new(
+                f.lip as f32,
+                hill.height(0., f.lip) as f32,
+                f.catch as f32,
+                hill.height(0., f.catch) as f32,
+            );
+            self.lip = Vec4::new(0., f.lip as f32, 8.5, 0.);
+            for (i, arch) in self.arches.iter_mut().enumerate() {
+                let at = f.lip - 23. * i as f64;
+                *arch = Vec4::new(at as f32, hill.height(0., at) as f32, f.size as f32, 1.);
+            }
+        }
+        if quiet {
+            self.counts = Vec4::new(0., 0., stage.fade, 0.);
+            self.timing = Vec4::ZERO;
+            self.music = Vec4::new(0., 0., self.music.z, self.music.w);
+            self.along.z = 0.;
+            self.waves.fill(Vec4::ZERO);
+        }
+    }
+
+    pub fn vertices(&self) -> u32 {
+        let geometry = if self.prism.x > 0. {
+            // Four crystals per row, plus six open arches on the approach.
+            self.ridges.len() as u32 * 4 * 18 + self.arches.len() as u32 * 32 * 6
+        } else {
+            0
+        };
+        if self.feet.w == 0. {
+            return 3 + geometry;
+        }
+        3 + geometry + self.counts.x as u32 * 12 + self.counts.y as u32 * 6
     }
 }

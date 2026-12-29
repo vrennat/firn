@@ -10,6 +10,7 @@ use firn_sim::{
 use glam::{DVec2, DVec3};
 
 mod capture;
+mod descent;
 mod import;
 mod route;
 

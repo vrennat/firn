@@ -1,0 +1,190 @@
+//! Closed-loop player for the abstract run. Same audio clock, snow,
+//! controls and renderer used after a drop at the title.
+use super::*;
+use crate::rhythm::{Slope, Stage};
+use firn_sim::{
+    snapshot::{SimEvent, Snapshot},
+    terrain::Terrain,
+};
+
+#[derive(Default)]
+pub(super) struct Pilot {
+    release: bool,
+    next_turn: f64,
+    rail: f64,
+}
+
+impl Pilot {
+    pub(super) fn input(&mut self, s: &Snapshot, t: f64, slope: &Slope) -> InputFrame {
+        let input = |turn, stance, buttons| InputFrame::from_axes(turn, stance, 0., 0., buttons);
+        let free = Buttons::default();
+        if s.grind.on {
+            let left = (s.grind.end.z - s.grind.at.z) / s.grind.speed;
+            return input(if t - self.rail < 0.31 { 0.99 } else { 0. }, 0., free)
+                .with_body(if left > 0.17 { -1. } else { 1. }, 0.);
+        }
+        self.rail = t;
+        if s.mode == SkierMode::Airborne {
+            self.release |= s.trick.due;
+            self.next_turn = t + 0.45;
+            let z = s.com.z;
+            if let Some((i, _)) = slope
+                .flights
+                .iter()
+                .enumerate()
+                .find(|(_, f)| z > f.lip && z < f.catch + 22.)
+                && !self.release
+            {
+                if i % 2 == 1 {
+                    return input(0., -1., free).with_body(0., -1.);
+                }
+                return input(if i % 3 == 0 { 1. } else { -1. }, 0., Buttons::AIR_SPIN)
+                    .with_body(0., 1.);
+            }
+            return InputFrame::default();
+        }
+        self.release = false;
+        if t > self.next_turn {
+            return input(0.48 * (3.08 * t).sin(), 0., free);
+        }
+        InputFrame::default()
+    }
+}
+
+fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
+    let mut pilot = Pilot::default();
+    let duration = Run::Flow.length() as f64 - LEAD;
+    let chart = Chart::read(&Run::Flow.clicks());
+    let mut stage = Stage::new(&chart, duration);
+    let mut line = Line::new(chart, duration);
+    println!("Flights {:?}", stage.hill.flights);
+    for frame in 1..=Run::Flow.length() * HZ {
+        let time = frame as f64 / HZ as f64 - LEAD;
+        let input = pilot.input(&stage.snap, time, &stage.hill);
+        stage.advance(&mut line, time, input, reduced);
+        observe(frame, &mut stage, &line);
+    }
+    println!("{} points, {} links", line.score, line.hits);
+}
+
+#[test]
+fn course() {
+    let mut peak = 0_f64;
+    let mut rails = 0;
+    let mut tricks = 0;
+    let mut previous = crate::camera::View::default();
+    run(false, |frame, stage, line| {
+        let s = &stage.snap;
+        peak = peak.max(s.com.y - stage.hill.height(s.com.x, s.com.z));
+        assert_ne!(s.mode, SkierMode::Crashed, "t={} {:?}", line.time, s.com);
+        assert!((line.time + LEAD - stage.ride.snapshot().time).abs() <= 0.0011);
+        let eye = stage.view.eye;
+        assert!(eye.y > stage.hill.height(eye.x, eye.z) + 0.7);
+        assert!(stage.view.direction.is_normalized());
+        if frame > 1 {
+            assert!(stage.view.direction.dot(previous.direction) > 0.995);
+            assert!((stage.view.fov - previous.fov).abs() < 1.2);
+        }
+        previous = stage.view;
+        for e in &s.events {
+            println!("t={:.3} {e:?}", line.time);
+            rails += usize::from(matches!(e, SimEvent::RailOn { .. }));
+            tricks += usize::from(matches!(
+                e,
+                SimEvent::Trick {
+                    landed: firn_sim::skier::Landed::Clean,
+                    ..
+                }
+            ));
+        }
+    });
+    println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
+    assert!(peak > 26. && tricks >= 1 && rails >= 1);
+}
+
+#[test]
+#[ignore = "needs a GPU and an explicit private output directory"]
+fn pictures() {
+    use crate::{
+        capture::{read_pixels, save},
+        controls::InputDevice,
+        render::{Gpu, Renderer, texture},
+        rhythm::hud,
+        ui::UiOverlay,
+    };
+    use wgpu::{Instance, TextureFormat, TextureUsages};
+    const W: u32 = 1280;
+    const H: u32 = 720;
+    let out =
+        std::path::PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut game = session();
+    let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+    let fmt = TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu, fmt);
+    let mut ui = UiOverlay::new_headless(&gpu, fmt);
+    ui.replace_hud = true;
+    let theme = ui.theme;
+    let tex = texture(
+        &gpu.device,
+        "Descent",
+        W,
+        H,
+        1,
+        fmt,
+        1,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+    );
+    let view = tex.create_view(&Default::default());
+    let mode = std::env::var("FIRN_RHYTHM_VIEW").unwrap_or_default();
+    let reduced = mode == "reduced";
+    let quiet = reduced || mode == "normal";
+    game.settings.reduced_motion = reduced;
+    let filming = std::env::var_os("FIRN_RHYTHM_MOVIE").is_some();
+    let mut recorder = filming.then(|| capture::movie(&out, Run::Flow));
+    let mut prev = 0;
+    let mut number = 0;
+    renderer.cfg = game.render_cfg;
+    run(reduced, |frame, stage, line| {
+        let selected = frame.is_multiple_of(60);
+        renderer.afterglow.stage(stage, line, quiet);
+        if filming && frame % 2 != 0
+            || !filming && !selected && (frame % 20 != 0 || frame - prev < 4)
+        {
+            return;
+        }
+        prev = frame;
+        stage.draw(&game, &mut renderer, &gpu, &view, [W, H]);
+        if !selected && !filming {
+            return;
+        }
+        ui.draw_headless_with(
+            &gpu,
+            &view,
+            [W, H],
+            1.,
+            &mut game,
+            InputDevice::Gamepad,
+            vec![],
+            |ctx, game| hud::arcade(ctx, &theme, game, line, stage),
+        );
+        let pixels = read_pixels(&gpu, &tex, tex.size());
+        if let Some(child) = recorder.as_mut() {
+            use std::io::Write;
+            child.stdin.as_mut().unwrap().write_all(&pixels).unwrap();
+        }
+        if selected {
+            number += 1;
+            println!(
+                "{number:02} t={:.3} {:?} score {}",
+                line.time + LEAD,
+                line.chart.light(line.time),
+                line.score
+            );
+            save(&out.join(format!("{number:02}.png")), tex.size(), &pixels).unwrap();
+        }
+    });
+    if let Some(mut child) = recorder {
+        assert!(child.wait().unwrap().success());
+    }
+}

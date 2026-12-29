@@ -17,6 +17,8 @@ use winit::window::Window;
 
 pub struct UiOverlay {
     pub theme: UiTheme,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) replace_hud: bool,
     ctx: egui::Context,
     paint: egui_wgpu::Renderer,
     winit_state: Option<egui_winit::State>,
@@ -32,6 +34,17 @@ fn captures_keyboard(ctx: &egui::Context) -> bool {
 }
 
 impl UiOverlay {
+    fn replaces_hud(&self) -> bool {
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        {
+            self.replace_hud
+        }
+        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
+        {
+            false
+        }
+    }
+
     /// Creates a windowed UI overlay bound to `window`.
     pub fn new_windowed(gpu: &Gpu, window: &Window, format: TextureFormat) -> Self {
         let ctx = egui::Context::default();
@@ -46,6 +59,8 @@ impl UiOverlay {
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
             theme: UiTheme::load_embedded(),
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            replace_hud: false,
             ctx,
             paint,
             winit_state: Some(winit_state),
@@ -64,6 +79,8 @@ impl UiOverlay {
         let paint = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
         Self {
             theme: UiTheme::load_embedded(),
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            replace_hud: false,
             ctx,
             paint,
             winit_state: None,
@@ -266,7 +283,9 @@ impl UiOverlay {
             .run_pass(make_raw(self.headless_time, Vec::new()), |ctx| {
                 let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
                 theme.apply_to_ctx(ctx, scale);
-                let _ = screens::draw_screen(ctx, &theme, session, device, scale);
+                if !self.replaces_hud() {
+                    let _ = screens::draw_screen(ctx, &theme, session, device, scale);
+                }
             });
         for (id, image) in &warmup.textures_delta.set {
             for delta in image {
@@ -313,7 +332,9 @@ impl UiOverlay {
         let mut output = self.ctx.run_pass(raw, |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
-            cmd = screens::draw_screen(ctx, &theme, session, device, scale);
+            if !self.replaces_hud() {
+                cmd = screens::draw_screen(ctx, &theme, session, device, scale);
+            }
             extra(ctx, session);
         });
         self.last_command = cmd;

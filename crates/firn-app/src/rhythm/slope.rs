@@ -237,14 +237,30 @@ impl Slope {
         }
     }
 
+    fn nose(&self, z: f64) -> Option<&Rail> {
+        let i = self.rails.partition_point(|r| r.lip().top.z < z - 4.25);
+        self.rails.get(i)
+    }
+
     pub(crate) fn drive(&self, sim: &mut Sim, mut input: InputFrame) -> InputFrame {
         // Tailwind moves all four masses equally. It can't rotate the
         // skier, change the snow normal, or prescribe an airborne pose.
         let s = sim.snapshot();
         let v = s.velocity;
         let error = PACE * s.time - s.com.z;
-        let acceleration = ((PACE - v.z) * 4. + error.clamp(-5., 5.) * 1.8).clamp(-12., 14.);
-        let grade = if s.skis.iter().any(|ski| ski.load > 20.) || s.grind.on {
+        let loaded = s.skis.iter().any(|ski| ski.load > 20.) && !s.grind.on;
+        // The brake checks the run-up. Give the skier a couple of metres
+        // of speed control while the tailwind draws them back to tempo.
+        let trim = if loaded {
+            let effort = input.go() - input.slow();
+            input.slow = (input.slow() * 0.17 * 65535.) as u16;
+            input.side = (input.side() * 0.18 * 32767.) as i16;
+            effort * 1.45
+        } else {
+            0.
+        };
+        let acceleration = ((PACE + trim - v.z) * 4. + error.clamp(-6., 6.) * 1.8).clamp(-12., 14.);
+        let grade = if loaded || s.grind.on {
             self.surface(s.com.x, s.com.z).dhdz
         } else {
             0.
@@ -254,7 +270,7 @@ impl Slope {
             .iter()
             .find(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
             .map_or(0., |flight| 12. + 16. * flight.size);
-        let tether = if s.skis.iter().any(|ski| ski.load > 20.) && !s.grind.on {
+        let tether = if loaded {
             // Steering back onto the line works through the edges. A
             // transverse force here would lever the skier over the skis.
             let weight = self
@@ -264,9 +280,31 @@ impl Slope {
                 .map_or(1., |f| {
                     0.18 + 0.82 * ((f.lip - s.com.z - 102.) / 36.).clamp(0., 1.)
                 });
-            let guide = (s.com.x * 0.044 + v.x * 0.112).clamp(-0.62, 0.62);
-            input.steer = (32767. * weight * (input.steer() * 0.72 + guide).clamp(-0.88, 0.88))
-                .round() as i16;
+            let guide = (s.com.x * 0.077 + v.x * 0.142).clamp(-0.94, 0.94);
+            // Give both skis time to settle on impact. Just before a rail
+            // taper the last metre of input if the nose is in reach.
+            let near_box = self
+                .nose(s.com.z)
+                .is_some_and(|rail| rail.lip().top.z - s.com.z < 39.75 && s.com.x.abs() < 3.);
+            let catch = self
+                .flights
+                .iter()
+                .any(|f| (-16. ..28.).contains(&(s.com.z - f.catch)));
+            let guide = if near_box {
+                (s.com.x * 0.22 + v.x * 0.19).clamp(-0.45, 0.45)
+            } else {
+                guide
+            };
+            let steer = input.steer()
+                * (0.73 - 0.23 * input.steer().abs())
+                * if near_box {
+                    0.28
+                } else if catch {
+                    0.18
+                } else {
+                    1.
+                };
+            input.steer = (32767. * weight * (steer + guide).clamp(-0.66, 0.66)).round() as i16;
             0.
         } else if !s.grind.on {
             (-s.com.x * 0.65 - v.x * 1.3).clamp(-4., 4.)
@@ -292,16 +330,13 @@ impl Terrain for Slope {
             dhdx: 0.,
             dhdz: base.grade,
         };
-        if x.abs() < 4. {
-            for rail in &self.rails {
-                let lip = rail.lip().snow(x, z);
-                if lip.height > 0. {
-                    point.height += lip.height;
-                    point.dhdx += lip.dhdx;
-                    point.dhdz += lip.dhdz;
-                    break;
-                }
-            }
+        if x.abs() < 4.
+            && let Some(rail) = self.nose(z)
+        {
+            let lip = rail.lip().snow(x, z);
+            point.height += lip.height;
+            point.dhdx += lip.dhdx;
+            point.dhdz += lip.dhdz;
         }
         point
     }

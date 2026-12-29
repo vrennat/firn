@@ -16,7 +16,7 @@ const H: u32 = 720;
 
 // Offline exercise of the same mixing callback, including its exact
 // silent lead. ffmpeg is only needed by the optional local movie test.
-fn movie(out: &std::path::Path, run: Run) -> std::process::Child {
+pub(super) fn movie(out: &std::path::Path, run: Run) -> std::process::Child {
     use std::process::{Command, Stdio};
     let pcm = crate::rhythm::player::monitor(run.clicks());
     let raw = out.join(format!("{run:?}.s16le"));

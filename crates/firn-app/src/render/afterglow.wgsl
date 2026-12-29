@@ -15,6 +15,11 @@ struct Lights {
     tails: array<Pair,72>,
     counts: vec4f,
     chips: array<Shard,128>,
+    prism: vec4f,
+    flight: vec4f,
+    bases: array<vec4f,4>,
+    ridges: array<vec4f,28>,
+    arches: array<vec4f,6>,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
@@ -33,7 +38,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let prev = select(a.left.xyz,a.right.xyz,ski == 2u);
     let next = select(b.left.xyz,b.right.xyz,ski == 2u);
     let at = select(sample.left.xyz, sample.right.xyz, ski == 2u);
-    let tail = mix(at,(prev+next)*.5,select(.42,0.,i == 0u));
+    let tail = mix(at,(prev+next)*.5,select(.42,0.,i <= 1u));
     let elapsed = max(0.,song.timing.x-sample.left.w);
     let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
     let spread = 1.-exp(-elapsed*7.);
@@ -48,7 +53,14 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let xy = vec2f(f32(i & 1u)*4.-1., f32(i >> 1u)*4.-1.);
         return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.), 0u);
     }
-    let index = i-3u;
+    let icicles=28u*4u*18u;
+    let arches=6u*32u*6u;
+    let scenery=select(0u,icicles+arches,song.prism.x>.5);
+    if i-3u<scenery {
+        if i-3u<icicles {return iceBlade(i-3u);}
+        return iceBow(i-3u-icicles);
+    }
+    let index = i-3u-scenery;
     let j = index % 6u;
     let along = select(0u, 1u, j == 2u || j >= 4u);
     let u = select(-1., 1., j == 1u || j == 3u || j == 5u);
@@ -62,7 +74,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let travel = velocity + gravity*age;
         let axis = normalize(cross(path,travel) + vec3f(.00001));
         let t = f32(along)*2.-1.;
-        let halfSize = .013 + .011*chip.velocity.w;
+        let halfSize = (.013 + .011*chip.velocity.w)*(1.+1.2*song.prism.x);
         let clip = onScreen(path + t*travel*.009 + u*halfSize*axis);
         return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u);
     }
@@ -78,7 +90,8 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let light = song.tails[n].accent.x;
     let chain = song.tails[n].accent.w;
     let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .146*light + .055*chain;
-    let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age));
+    let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age))*
+        (1.+song.prism.x*(.89+.91*song.music.w));
     let clip = onScreen(p + axis*(u*wide));
     return Glider(clip,vec4f(u,age,rail,light),ski);
 }
@@ -206,8 +219,34 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let dx = dpdx(w);
     let dy = dpdy(w);
     let foot = min(1.,length(fwidth(w.xz)));
-    let mixIn = song.timing.y;
+    let mixIn = song.timing.y*(1.-song.counts.z);
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
+    if v.ski >= 4u {
+        let front=1./v.pos.w-d;
+        let solid=(1.-smoothstep(-.19,.31,abs(w.x)-ridgeWidth(w.z)))*(1.-smoothstep(120.,220.,d));
+        let blocked=smoothstep(.0,.083,front)*solid;
+        var shade=v.uv;
+        if v.ski==4u {
+            let q=frame.eye.xyz+look/v.pos.w;
+            let span=q.z-song.body.z;
+            let visible=smoothstep(-77.,-39.,span)*(1.-smoothstep(196.,369.,span));
+            let rim=brush(1.-v.uv.w,.007+min(.018,abs(span)*.00012));
+            let heat=mix(prismIce(),prismRose(),.5+.48*sin(q.z*.056+.041*q.y));
+            let sweep=brush(sin(.19*(q.y-song.prism.w)+.065*span-.76*song.timing.x),.183);
+            let color=shade.rgb+heat*(rim*(.056+.19*sweep)+.008*sweep)*
+                (.38+song.timing.w*.52+song.music.x*.35);
+            shade=vec4f(color,visible);
+        }
+        if v.ski==5u {
+            let arc=abs(v.uv.x);
+            let fire=mix(prismIce(),prismRose(),v.uv.y);
+            let strands=brush(arc,.087)+brush(arc-.49,.035)*.55;
+            let halo=brush(arc,.45)*.4;
+            shade=vec4f(fire*(.71+strands*.78+.48*song.timing.w)+.45*strands,
+                min(1.,strands+halo)*v.uv.w);
+        }
+        return vec4f(shade.rgb*daylight(),(1.-blocked)*shade.w*(1.-song.counts.z));
+    }
     if v.ski == 3u {
         let age = v.uv.z;
         let tip = saturate(1.-dot(v.uv.xy,v.uv.xy));
@@ -222,7 +261,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     if v.ski != 0u {
         let u = abs(v.uv.x);
         let age = max(0.,v.uv.y);
-        let tail = (1.-smoothstep(.04,1.035,age))*smoothstep(0.,.022,age);
+        let tail = (1.-smoothstep(.04,1.035,age))*mix(smoothstep(0.,.022,age),1.,song.prism.x);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
         let bright = brush(u,.12) + .41*brush(u,.4);
         let hot = v.uv.w;
@@ -231,10 +270,14 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let spray = mix(vec3f(.002,.61,1.),vec3f(1.,.003,.26),f32(v.ski-1u));
         let ink = mix(spray,amber,v.uv.z*.82);
         let c = ink*(.78+1.14*hot+.37*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
-        let a = min(.94,bright+.42*echo)*(1.-smoothstep(.67,1.,u));
-        return vec4f(c*daylight(),a*tail*mixIn*hidden*subject);
+        let a = min(.94,bright+.42*echo+.16*song.prism.x*brush(u-.41,.11))*(1.-smoothstep(.67,1.,u));
+        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,1.,song.prism.x));
     }
     let source = textureLoad(original,pixel,0).rgb;
+    if song.prism.x>.5 {
+        let valleyColor=glacier(source,normalize(p),w,d,foot,cross(dx,dy));
+        return vec4f(mix(valleyColor,vec3f(.014,.011,.046)*daylight(),song.counts.z),1.);
+    }
     let local = source*mix(vec3f(.12,.265,.58),vec3f(.32,.151,.49),song.music.x);
     let above = smoothstep(.09,.36,w.y-song.feet.y);
     let wearer = (1.-subject)*max(above,song.music.w);

@@ -107,13 +107,13 @@ impl Line {
         // Turn the wave with the line of travel, not with a spinning body.
         if self.direction == DVec2::ZERO {
             self.direction = heading;
-            self.speed = velocity.length().clamp(8., 27.);
+            self.speed = velocity.length().clamp(8., 48.);
         } else {
             let blend = 1. - (-dt * 5.).exp();
             self.direction = DVec2::from_angle(self.direction.angle_to(heading) * blend)
                 .rotate(self.direction)
                 .normalize_or(heading);
-            self.speed += (velocity.length().clamp(8., 27.) - self.speed) * blend;
+            self.speed += (velocity.length().clamp(8., 48.) - self.speed) * blend;
         }
     }
 
@@ -132,6 +132,10 @@ impl Line {
     }
 
     pub fn step(&mut self, now: f64, s: &Snapshot) {
+        self.riding(now, s, true);
+    }
+
+    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: bool) {
         let dt = (now - self.time).clamp(0., 0.1);
         self.time = self.time.max(now);
         let lift = s.events.contains(&SimEvent::Takeoff);
@@ -191,7 +195,9 @@ impl Line {
         if s.mode == SkierMode::Airborne && s.trick.grab.is_some() {
             self.grabbed_at = Some(self.time);
         }
-        let carve = self.edge(s);
+        // Automatic steering can set a real edge. Only the player
+        // can claim the turn for it.
+        let carve = steering && self.edge(s);
         let trick = s.events.iter().find_map(|e| match *e {
             SimEvent::Trick {
                 trick,

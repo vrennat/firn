@@ -58,8 +58,8 @@ impl Rhythm {
                 } else {
                     "G   Lights off"
                 };
-                let help = if title {
-                    "Try Terrain parks or drop in anywhere."
+                let help = if title && self.stage.is_some() {
+                    "Drop in to ride your track’s ridge."
                 } else {
                     "Turn, jump or grind on the pulse."
                 };
@@ -68,7 +68,7 @@ impl Rhythm {
                 (
                     "Local music",
                     "Drop an MP3 or 16-bit WAV here.",
-                    "Turn, jump or grind on the pulse.",
+                    "Build a ridge from your music.",
                 )
             };
             let text = |y, size, ink, words: &str| {
@@ -102,7 +102,11 @@ impl Rhythm {
             && game.settings.hud != HudMode::Off
             && let Some(line) = line
         {
-            score(ctx, theme, game, line);
+            if let Some(stage) = &self.stage {
+                arcade(ctx, theme, game, line, stage);
+            } else {
+                score(ctx, theme, game, line);
+            }
         }
     }
 }
@@ -211,4 +215,146 @@ pub(super) fn score(ctx: &Context, theme: &UiTheme, game: &GameSession, line: &L
     };
     p.with_clip_rect(panel)
         .text(at(14., 73.), Align2::LEFT_CENTER, caption, body, ink);
+}
+
+/// The generated course replaces the ordinary race map and prompts.
+/// Keep the centre clear even during a grab or an inverted landing.
+pub(super) fn arcade(
+    ctx: &Context,
+    theme: &UiTheme,
+    game: &GameSession,
+    line: &Line,
+    stage: &super::Stage,
+) {
+    use firn_sim::{snapshot::SkierMode, terrain::Terrain};
+    let screen = ctx.content_rect();
+    let scale = UiTheme::scale_for(screen, game.settings.ui_size).min(screen.width() / 810.);
+    let p = painter(ctx);
+    let s = &stage.snap;
+    let bright = Color32::from_rgb(243, 250, 255);
+    let dim = Color32::from_rgb(167, 194, 224);
+    let gold = Color32::from_rgb(255, 202, 102);
+    let bg = Color32::from_rgba_unmultiplied(8, 10, 34, 202);
+    let left = screen.min + vec2(22., if game.settings.show_fps { 70. } else { 19. }) * scale;
+    let right = screen.right_top() + vec2(-22., 19.) * scale;
+    let at = |x, y| left + vec2(x, y) * scale;
+    let end = |x: f32, y| right + vec2(-x, y) * scale;
+    let font = |size: f32| FontId::proportional(size * scale);
+    let panel = |points: Vec<egui::Pos2>| {
+        p.add(egui::Shape::convex_polygon(points, bg, egui::Stroke::NONE));
+    };
+    panel(vec![at(0., 0.), at(279., 0.), at(261., 88.), at(0., 88.)]);
+    p.line_segment([at(0., 1.), at(0., 88.)], (3. * scale, ICE));
+    p.text(
+        at(13., 22.),
+        Align2::LEFT_CENTER,
+        format!("{:06}", line.score),
+        FontId::monospace(26. * scale),
+        bright,
+    );
+    p.text(
+        at(252., 22.),
+        Align2::RIGHT_CENTER,
+        format!("{} linked    ×{}", line.chain, line.multiplier()),
+        font(16.),
+        ICE,
+    );
+    if game.settings.reduced_motion {
+        let text = match line.upcoming().next().map(|a| a.at - line.time) {
+            Some(t) if t <= WINDOW => "On beat".to_string(),
+            Some(t) => format!("Next in {t:.1} s"),
+            None => "Free line".to_string(),
+        };
+        p.text(at(14., 46.), Align2::LEFT_CENTER, text, font(15.), dim);
+    } else {
+        p.line_segment(
+            [at(14., 46.), at(247., 46.)],
+            (1.3 * scale, theme.outline()),
+        );
+        let x = |dt: f64| 34. + (dt / PREVIEW) as f32 * 210.;
+        p.rect_filled(
+            Rect::from_min_max(at(x(-WINDOW), 41.), at(x(WINDOW), 51.)),
+            2.,
+            Color32::from_white_alpha(41),
+        );
+        p.line_segment([at(x(0.), 38.), at(x(0.), 54.)], (2. * scale, bright));
+        for a in line.upcoming() {
+            let ink = if a.bright > 0.46 { ROSE } else { ICE };
+            let x = x(a.at - line.time);
+            let r = 3. + a.strength * 2.65;
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    at(x - r, 46.),
+                    at(x, 46. - r),
+                    at(x + r, 46.),
+                    at(x, 46. + r),
+                ],
+                ink,
+                egui::Stroke::NONE,
+            ));
+        }
+    }
+    let (message, ink) = if let Some((message, _)) = &game.status_banner {
+        (message.clone(), bright)
+    } else if let Some(link) = line.last.filter(|l| line.time - l.at < 1.16) {
+        (award(link), gold)
+    } else if line.time < 4. {
+        ("Turn, pop or grab on beat".into(), bright)
+    } else {
+        (
+            format!("Best {}    ·    J   Exit Afterglow", line.best),
+            dim,
+        )
+    };
+    p.with_clip_rect(Rect::from_min_max(left, at(253., 88.)))
+        .text(at(14., 69.), Align2::LEFT_CENTER, message, font(15.), ink);
+    let units = game.settings.units;
+    let pace = units.speed_text(s.velocity.length());
+    let air = stage.snap.mode == SkierMode::Airborne;
+    let (label, color) = if s.mode == SkierMode::Crashed {
+        ("Rejoining".into(), ROSE)
+    } else if air && s.trick.due {
+        ("LET GO".into(), gold)
+    } else if air {
+        let height = (s.com.y - stage.hill.height(s.com.x, s.com.z) - 0.8).max(0.);
+        let [spin, flip] = s
+            .trick
+            .turned
+            .map(|turn| (turn.abs().to_degrees() / 90.).floor() as i32 * 90);
+        let action = if spin.max(flip) > 0 {
+            format!("{}°", spin.max(flip))
+        } else {
+            "Air".into()
+        };
+        (
+            format!("{action}    ·    {}", units.height_text(height)),
+            ICE,
+        )
+    } else if s.grind.on {
+        ("Grind   /   Pop off".into(), gold)
+    } else if stage
+        .hill
+        .flights
+        .iter()
+        .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
+    {
+        ("Launch".into(), gold)
+    } else {
+        ("Afterglow".into(), ICE)
+    };
+    panel(vec![
+        end(158., 0.),
+        end(0., 0.),
+        end(0., 71.),
+        end(173., 71.),
+    ]);
+    p.line_segment([end(0., 0.), end(0., 71.)], (3. * scale, color));
+    p.text(
+        end(15., 21.),
+        Align2::RIGHT_CENTER,
+        pace,
+        FontId::monospace(25. * scale),
+        bright,
+    );
+    p.text(end(15., 53.), Align2::RIGHT_CENTER, label, font(16.), color);
 }

@@ -9,8 +9,11 @@ mod lights;
 mod line;
 mod show;
 mod slope;
-pub(crate) use slope::Slope;
+mod stage;
+use firn_sim::input::InputFrame;
 pub(crate) use show::Show;
+pub(crate) use slope::Slope;
+use stage::Stage;
 mod player;
 #[cfg(test)]
 mod study;
@@ -22,7 +25,7 @@ use player::Player;
 use std::{path::PathBuf, thread};
 use winit::keyboard::KeyCode;
 
-type Loaded = Result<(Line, Player), &'static str>;
+type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
 
 #[derive(Default)]
 pub(crate) struct Rhythm {
@@ -31,6 +34,9 @@ pub(crate) struct Rhythm {
     in_run: bool,
     song: Option<(Line, Player)>,
     quiet: bool,
+    stage: Option<Box<Stage>>,
+    input: InputFrame,
+    was_on_stage: bool,
 }
 
 fn solo(game: &GameSession) -> bool {
@@ -63,6 +69,7 @@ impl Rhythm {
         }
         // One bounded import at a time. A bad replacement leaves the
         // playing track alone. Even device setup stays off the game thread.
+        let generate = game.screen == Screen::Title || self.stage.is_some();
         let job = thread::Builder::new()
             .name("firn-rhythm".into())
             .spawn(move || {
@@ -73,8 +80,9 @@ impl Rhythm {
                 if chart.silent() {
                     return Err("This track is silent. Choose another.");
                 }
+                let stage = generate.then(|| Box::new(Stage::new(&chart, duration)));
                 let line = Line::new(chart, duration);
-                Ok((line, Player::start(song)?))
+                Ok((line, Player::start(song)?, stage))
             });
         match job {
             Ok(job) => {
@@ -86,7 +94,64 @@ impl Rhythm {
         }
     }
 
+    pub fn stage(&self, game: &GameSession) -> Option<&Stage> {
+        self.stage
+            .as_deref()
+            .filter(|_| matches!(game.screen, Screen::Skiing | Screen::Pause))
+    }
+
+    /// The original skier stays at the drop. The pause menu still belongs
+    /// to the session, including controller loss and focus transitions.
+    pub fn drive(
+        &mut self,
+        game: &mut GameSession,
+        input: InputFrame,
+        pause: bool,
+        dt: f64,
+    ) -> bool {
+        if self.stage.is_none() || !live(game) {
+            return false;
+        }
+        self.input = input;
+        if pause {
+            game.apply_command(crate::game::UiCommand::Pause);
+        }
+        if let Some((_, ttl)) = &mut game.status_banner {
+            *ttl -= dt as f32;
+            if *ttl <= 0. {
+                game.status_banner = None;
+            }
+        }
+        true
+    }
+
+    pub fn draw(
+        &mut self,
+        game: &GameSession,
+        renderer: &mut crate::render::Renderer,
+        gpu: &crate::render::Gpu,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+    ) -> bool {
+        let active = self.stage(game).is_some();
+        if !active && self.was_on_stage {
+            renderer.camera_cut();
+            renderer.particles.clear();
+        }
+        self.was_on_stage = active;
+        if active && let Some(stage) = &mut self.stage {
+            stage.draw(game, renderer, gpu, target, size);
+        }
+        active
+    }
+
     pub fn light(&self, game: &GameSession, show: &mut Show) {
+        if let Some(stage) = self.stage(game)
+            && let Some((line, _)) = &self.song
+        {
+            show.stage(stage, line, self.quiet || game.settings.reduced_motion);
+            return;
+        }
         let paint = !self.quiet && live(game);
         show.frame(
             game,
@@ -104,6 +169,8 @@ impl Rhythm {
         self.cancelled = true;
         self.in_run = false;
         self.song = None;
+        self.stage = None;
+        self.input = InputFrame::default();
     }
 
     pub fn key(&mut self, game: &mut GameSession, key: KeyCode) {
@@ -147,7 +214,11 @@ impl Rhythm {
             && !self.cancelled
         {
             match job.join().unwrap_or(Err("Couldn’t read this track.")) {
-                Ok(song) => self.song = Some(song),
+                Ok((line, player, stage)) => {
+                    self.song = Some((line, player));
+                    self.stage = stage;
+                    self.input = InputFrame::default();
+                }
                 Err(reason) => message(game, reason),
             }
         }
@@ -160,7 +231,13 @@ impl Rhythm {
             return;
         }
         match player.time() {
-            Ok(time) if time < line.duration => line.step(time, &game.last_snapshot),
+            Ok(time) if time < line.duration => {
+                if let Some(stage) = &mut self.stage {
+                    stage.advance(line, time, self.input, game.settings.reduced_motion);
+                } else {
+                    line.step(time, &game.last_snapshot);
+                }
+            }
             Ok(_) => {
                 let summary = format!(
                     "Afterglow   ·   {} pts   ·   {} linked   ·   Best chain {}",
