@@ -45,7 +45,7 @@ impl Route {
             let (x, end, look) = if z < 1840. {
                 (1858., 1838., 1.4)
             } else {
-                (1885., 1950., 1.6)
+                (1885., 1950., 1.5)
             };
             let heading = (x - s.com.x) / (end - z).max(s.velocity.z * look).max(4.);
             turn = ((s.velocity.x / s.velocity.z.max(2.) - heading) * 1.5).clamp(-0.76, 0.76);

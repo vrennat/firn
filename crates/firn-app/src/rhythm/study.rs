@@ -29,7 +29,9 @@ impl Run {
     fn start(self, drop: Spawn) -> Spawn {
         let (x, z, speed) = match self {
             Self::Carve => (1872., 1782., 9.),
-            Self::Rail => (1858., 1800., 9.),
+            // The run-in falls across the hill. Start uphill of the
+            // centreline so a neutral skier reaches the box.
+            Self::Rail => (1858.8, 1800., 9.),
             Self::Air => (1885., 2175., 20.),
             Self::Flow => return drop,
         };
@@ -145,7 +147,11 @@ fn ski(
             Run::Flow => route.input(s, t),
         };
         g.step_frame(1. / HZ as f64, controls, DVec2::ZERO, Default::default());
-        assert_ne!(g.last_snapshot.mode, SkierMode::Crashed);
+        assert_ne!(
+            g.last_snapshot.mode,
+            SkierMode::Crashed,
+            "{run:?} at {t:.3}s"
+        );
         line.step(t - LEAD, &g.last_snapshot);
         observe(frame, g, &line);
     }
