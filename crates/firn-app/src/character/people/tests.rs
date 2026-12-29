@@ -510,6 +510,57 @@ fn nothing_comes_out_under_a_collar(body: Body, closet: &mut Closet) {
     }
 }
 
+// A sharp fold at the top of a buff can turn the cheek away from the
+// camera, leaving the dark lining visible through the skin.
+#[test]
+fn cheeks_face_out_over_the_edge_of_a_buff() {
+    use crate::character::look::FACES;
+
+    let mut closet = Closet::default();
+    let mut look = with(Part::Face, 2);
+    look.body = Body {
+        build: 8,
+        ..Body::default()
+    };
+    look.part_mut(Part::Headwear).style = 2;
+    look.part_mut(Part::Eyewear).style = 3;
+    let form = Form::new(look.body);
+    let low = form.sized_head(Vec3::new(0.024, 1.706, 0.045));
+    let high = form.sized_head(Vec3::new(0.064, 1.714, 0.));
+    for face in 0..FACES.len() {
+        look.set_features(face);
+        for detail in [Detail::Close, Detail::Near] {
+            let mesh = closet.parts(&look, detail, &[Part::Face]);
+            let mut seen = [false; 2];
+            for tri in mesh.indices.as_chunks::<3>().0 {
+                let corners = tri.map(|i| &mesh.vertices[i as usize]);
+                if corners[0].slot[0] != Slot::Skin as u8 {
+                    continue;
+                }
+                let [a, b, c] = corners.map(|v| Vec3::from_array(v.position));
+                let p = (a + b + c) / 3.;
+                if !(low.y..high.y).contains(&p.y)
+                    || !(low.x..high.x).contains(&p.x.abs())
+                    || p.z < low.z
+                {
+                    continue;
+                }
+                seen[usize::from(p.x > 0.)] = true;
+                let n: Vec3 = corners
+                    .into_iter()
+                    .map(|v| {
+                        let [x, y, z, _] = v.normal;
+                        Vec3::new(x.into(), y.into(), z.into())
+                    })
+                    .sum();
+                let along = (b - a).cross(c - a).normalize().dot(n.normalize());
+                assert!(along > 0.20, "face {face} {detail:?} at {p:?}: {along}");
+            }
+            assert_eq!(seen, [true; 2]);
+        }
+    }
+}
+
 /// Nothing of the head comes through a hat, a buff or hair.
 fn covers_lie_over_the_head(body: Body, closet: &mut Closet) {
     let mut covered = |look: &Look, detail, slots: &[Slot]| {
