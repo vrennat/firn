@@ -646,6 +646,48 @@ fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
     }
 }
 
+#[test]
+fn a_tuck_without_poles_turns_both_palms_to_the_snow() {
+    let grade: f64 = 0.35;
+    let slope = DQuat::from_rotation_x(grade);
+    let up = slope * DVec3::Y;
+    let view = AnimView {
+        ground: &|_, z| -z * grade.tan(),
+        ..flat()
+    };
+    for worn in [0., 1.] {
+        let mut s = on_snow(0.15);
+        bank_pose(&mut s, slope);
+        s.velocity = slope * DVec3::Z * 26.;
+        s.control.tuck = 1.;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.worn = worn;
+        anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+        for frame in 0..72 {
+            s.time += view.dt;
+            s.tick += 1;
+            let pose = anim.update(&s, &view);
+            if frame < 48 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            for (sign, [_, elbow, wrist, ..]) in [1., -1.].into_iter().zip(ARMS) {
+                let hand = sk.world_bone_rotation(wrist, &pose.bones);
+                let back = hand * DVec3::X * sign;
+                let bend = (at(wrist) - at(elbow)).angle_between(hand * DVec3::NEG_Y);
+                assert!(back.dot(up) > 0.65, "{wrist:?} back {back:?}, worn {worn}");
+                assert!(bend < 0.14, "{wrist:?} bend {bend}, worn {worn}");
+            }
+            let span = at(Bone::HandL).distance(at(Bone::HandR));
+            assert!(
+                (0.25..0.42).contains(&span),
+                "wrist span {span}, worn {worn}"
+            );
+        }
+    }
+}
+
 fn held_pole(sk: &Skeleton, pose: &crate::mesh::SkinPose, side: usize) -> [DVec3; 2] {
     let [arm, elbow, wrist, fist, pole] = ARMS[side];
     let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
