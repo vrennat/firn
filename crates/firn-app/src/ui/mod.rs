@@ -181,16 +181,7 @@ impl UiOverlay {
                 )
             });
         }
-        let size = window.inner_size();
-        let platform_output = self.run_and_paint(
-            gpu,
-            target,
-            [size.width.max(1), size.height.max(1)],
-            raw,
-            session,
-            device,
-            extra,
-        );
+        let platform_output = self.run_and_paint(gpu, target, raw, session, device, extra);
         if let Some(state) = &mut self.winit_state {
             state.handle_platform_output(window, platform_output);
         }
@@ -291,7 +282,6 @@ impl UiOverlay {
         let _ = self.run_and_paint(
             gpu,
             target,
-            size,
             make_raw(self.headless_time, events),
             session,
             device,
@@ -304,12 +294,20 @@ impl UiOverlay {
         &mut self,
         gpu: &Gpu,
         target: &TextureView,
-        size_in_pixels: [u32; 2],
-        raw: egui::RawInput,
+        mut raw: egui::RawInput,
         session: &mut GameSession,
         device: InputDevice,
         mut extra: impl FnMut(&egui::Context, &mut GameSession),
     ) -> egui::PlatformOutput {
+        // Switching to fullscreen can resize the window after this surface
+        // image was acquired. Layout and scissoring must both fit this image.
+        let size = target.texture().size();
+        let size_in_pixels = [size.width, size.height];
+        let scale = raw.viewport().native_pixels_per_point.unwrap_or(1.) * self.ctx.zoom_factor();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(size.width as f32, size.height as f32) / scale,
+        ));
         let mut cmd = UiCommand::None;
         let theme = self.theme;
         let mut output = self.ctx.run_pass(raw, |ctx| {
@@ -348,6 +346,54 @@ impl UiOverlay {
         }
         output.textures_delta.clear();
         output.platform_output
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires a WebGPU adapter"]
+fn a_fullscreen_resize_cannot_clip_outside_the_acquired_frame() {
+    let gpu = pollster::block_on(Gpu::new(&wgpu::Instance::default(), None));
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let mut ui = UiOverlay::new_headless(&gpu, format);
+    let mut session = GameSession::new_sync(Default::default(), false).unwrap();
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("resize"),
+        size: wgpu::Extent3d {
+            width: 960,
+            height: 540,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    for (window, scale) in [([1920, 1080], 1.), ([640, 360], 1.5)] {
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut painted = egui::Vec2::ZERO;
+        ui.draw_headless_with(
+            &gpu,
+            &target,
+            window,
+            scale,
+            &mut session,
+            InputDevice::KeyboardMouse,
+            vec![],
+            |ctx, _| {
+                let rect = ctx.content_rect();
+                painted = rect.size() * ctx.pixels_per_point();
+                ctx.debug_painter()
+                    .rect_filled(rect, 0., egui::Color32::WHITE);
+            },
+        );
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            panic!("{error}");
+        }
+        assert_eq!(painted, egui::vec2(960., 540.));
     }
 }
 
