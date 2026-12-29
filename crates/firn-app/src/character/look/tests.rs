@@ -95,6 +95,28 @@ fn any_text_is_safe() {
 }
 
 #[test]
+fn first_chair_can_be_worn_on_the_first_day() {
+    use crate::progression::Progress;
+    let skier = presets()
+        .iter()
+        .find(|preset| preset.name == "First Chair")
+        .unwrap()
+        .look;
+    let day_one: Progress = ron::from_str("(mode:Earn)").unwrap();
+    assert_eq!(day_one.fit(skier, Look::default()), skier);
+    let kit = Text::from(skier);
+    assert_eq!(kit.hair.0, "Curls");
+    assert_eq!(kit.headwear.0, "Beanie");
+    assert_eq!(kit.eyewear.0, "Goggles up");
+    assert_eq!(kit.face.0, "Bare");
+    assert_eq!(kit.jacket.1, "Blocks");
+    assert_eq!(kit.jacket.2, ["Signal", "Navy", "Sun"]);
+    assert_eq!(kit.trousers.0, "Baggy");
+    assert_eq!(kit.backpack.0, "None");
+    assert_eq!(kit.skis.0, "Lines");
+}
+
+#[test]
 fn looks_are_saved_by_name_and_open_again() {
     for preset in presets() {
         let text = ron::to_string(&preset.look).unwrap();

@@ -2327,7 +2327,14 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         session.apply_command(UiCommand::OpenWardrobe);
         let dress = |d| UiCommand::Dress(d);
         for (preset, tab, device) in [
-            (0, Tab::Looks, InputDevice::KeyboardMouse),
+            (
+                crate::character::look::presets()
+                    .iter()
+                    .position(|p| p.name == "First Chair")
+                    .ok_or("Missing First Chair")?,
+                Tab::Looks,
+                InputDevice::KeyboardMouse,
+            ),
             (8, Tab::Body, InputDevice::Gamepad),
             (3, Tab::Part(Part::Headwear), InputDevice::Gamepad),
             (7, Tab::Part(Part::Jacket), InputDevice::KeyboardMouse),
