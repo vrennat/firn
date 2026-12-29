@@ -43,7 +43,7 @@ arboard = { version = "3.7.0", default-features = false }
 crc32fast = "=1.5.6"
 # Same WinRT types and features already linked by gilrs on Windows.
 windows = { version = "=0.62.2", default-features = false, features = ["Gaming_Input"] }
-windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation"] }
+windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 # Exercise the Bluetooth report format on any test host.
@@ -52,9 +52,11 @@ crc32fast = "=1.5.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }
-libc = "0.2.192"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSEvent", "NSResponder"] }
 objc2-audio-toolbox = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-audio"] }

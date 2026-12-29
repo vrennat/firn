@@ -22,7 +22,7 @@ impl Rhythm {
             return;
         }
         let line = self.song.as_ref().map(|(line, _)| line);
-        let loading = self.loading.is_some() && !self.cancelled;
+        let loading = self.loading.is_some() && !self.cancel.stopped();
         let screen = ctx.content_rect();
         let scale = UiTheme::scale_for(screen, game.settings.ui_size).min(screen.width() / 820.);
         let title = game.screen == Screen::Title;

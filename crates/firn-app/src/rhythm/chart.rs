@@ -22,8 +22,13 @@ pub(super) struct Chart {
 }
 
 impl Chart {
+    #[cfg(test)]
     pub fn read(song: &Song) -> Self {
-        let levels = bands(song);
+        Self::analyse(song, &super::Cancel::default()).unwrap()
+    }
+
+    pub(super) fn analyse(song: &Song, cancel: &super::Cancel) -> Result<Self, &'static str> {
+        let levels = bands(song, cancel)?;
         let peak = levels.iter().flatten().copied().fold(0.0, f32::max);
         let floor = (peak * 0.009).max(0.0003);
         let mut bed = [0.0_f32; 3];
@@ -67,11 +72,11 @@ impl Chart {
         if beats.is_empty() {
             beats.extend(accents.iter().map(|a| a.at));
         }
-        Self {
+        Ok(Self {
             accents,
             light,
             beats,
-        }
+        })
     }
 
     pub fn silent(&self) -> bool {
@@ -105,7 +110,7 @@ impl Chart {
 
 /// Two one-pole low passes split the signal into three bands. Measure the
 /// channels separately so a wide or phase-inverted hit still makes a mark.
-fn bands(song: &Song) -> Vec<[f32; 3]> {
+fn bands(song: &Song, cancel: &super::Cancel) -> Result<Vec<[f32; 3]>, &'static str> {
     let rate = song.rate as usize;
     let coefficient = |hz: f32| 1.0 - (-std::f32::consts::TAU * hz / rate as f32).exp();
     let slow = coefficient(185.);
@@ -115,6 +120,7 @@ fn bands(song: &Song) -> Vec<[f32; 3]> {
     let count = (song.frames.len() * HZ).div_ceil(rate);
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
+        cancel.check()?;
         let block = &song.frames[i * rate / HZ..((i + 1) * rate / HZ).min(song.frames.len())];
         let mut power = [0.; 3];
         for pair in block {
@@ -130,7 +136,7 @@ fn bands(song: &Song) -> Vec<[f32; 3]> {
         }
         out.push(power.map(|p| (0.5 * p / block.len() as f32).sqrt()));
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
