@@ -116,6 +116,33 @@ impl SkiCursor {
         }
     }
 
+    fn release(&mut self, window: &impl CursorWindow) {
+        self.drag(false);
+        self.sync(window, false);
+    }
+
+    fn on_window_event(&mut self, window: &impl CursorWindow, event: &WindowEvent) {
+        // A hidden or minimised window may not get another redraw.
+        match event {
+            WindowEvent::Focused(false) => self.release(window),
+            WindowEvent::Resized(size) if size.width == 0 || size.height == 0 => {
+                self.release(window);
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.occluded = *occluded;
+                if *occluded {
+                    self.release(window);
+                }
+            }
+            WindowEvent::CursorEntered { .. } => self.inside = true,
+            WindowEvent::CursorLeft { .. } => {
+                self.inside = false;
+                self.last = None;
+            }
+            _ => {}
+        }
+    }
+
     fn drag(&mut self, pressed: bool) {
         self.dragging = pressed;
         self.last = None;
@@ -324,11 +351,6 @@ impl Game {
         self.cursor.sync(&*self.window, hide);
     }
 
-    fn release_cursor(&mut self) {
-        self.cursor.drag(false);
-        self.cursor.sync(&*self.window, false);
-    }
-
     fn mouse_look(&mut self, (dx, dy): (f64, f64)) {
         if dx != 0. || dy != 0. {
             self.input.add_mouse_look(dx * 0.012, -dy * 0.012);
@@ -350,7 +372,7 @@ impl Game {
     }
 
     fn shutdown(&mut self) {
-        self.release_cursor();
+        self.cursor.release(&*self.window);
         self.haptics.set_paused(true);
         self.haptics.sink_mut().stop();
         self.session.flush_settings(&*self.storage);
@@ -442,7 +464,7 @@ impl Game {
         // Out of sight nothing waits for the screen: do not run in circles.
         #[cfg(not(target_arch = "wasm32"))]
         if self.gone() {
-            self.release_cursor();
+            self.cursor.release(&*self.window);
             std::thread::sleep(std::time::Duration::from_millis(16));
             return;
         }
@@ -473,7 +495,7 @@ impl Game {
             // The same, as a Mac says it.
             #[cfg(not(target_arch = "wasm32"))]
             Frame::Occluded => {
-                self.release_cursor();
+                self.cursor.release(&*self.window);
                 std::thread::sleep(std::time::Duration::from_millis(16));
                 return;
             }
@@ -1165,7 +1187,7 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if let Some(g) = self.game.borrow_mut().as_mut() {
             g.cursor.suspended = true;
-            g.release_cursor();
+            g.cursor.release(&*g.window);
         }
     }
 
@@ -1294,6 +1316,7 @@ impl ApplicationHandler for App {
         }
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
+        g.cursor.on_window_event(&*g.window, &event);
 
         if matches!(
             &event,
@@ -1333,11 +1356,6 @@ impl ApplicationHandler for App {
                 g.cursor
                     .drag(g.focused && state == ElementState::Pressed && !consumed);
             }
-            WindowEvent::CursorEntered { .. } => g.cursor.inside = true,
-            WindowEvent::CursorLeft { .. } => {
-                g.cursor.inside = false;
-                g.cursor.last = None;
-            }
             WindowEvent::CursorMoved { position, .. } => {
                 g.cursor.inside = position.x >= 0.
                     && position.y >= 0.
@@ -1345,12 +1363,6 @@ impl ApplicationHandler for App {
                     && position.y < f64::from(g.cfg.height);
                 if let Some(delta) = g.cursor.moved((position.x, position.y)) {
                     g.mouse_look(delta);
-                }
-            }
-            WindowEvent::Occluded(occluded) => {
-                g.cursor.occluded = occluded;
-                if occluded {
-                    g.release_cursor();
                 }
             }
             WindowEvent::Focused(focused) => {
@@ -1362,7 +1374,6 @@ impl ApplicationHandler for App {
                 // Also discard buttons pressed while this window was inactive.
                 g.input.clear_on_focus_loss();
                 if !focused {
-                    g.release_cursor();
                     g.session.ride.clear_pending_buttons();
                     g.session.focus_lost();
                     // A hidden window may not redraw again until focus returns.
@@ -2638,6 +2649,36 @@ mod tests {
         assert!(skiing(&game));
         game.camera.mode = crate::camera::Mode::Scout;
         assert!(!skiing(&game));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn window_interruptions_release_the_mouse_without_a_redraw() {
+        use CursorGrabMode::{Locked, None as Free};
+        use winit::dpi::PhysicalSize;
+        for event in [
+            WindowEvent::Focused(false),
+            WindowEvent::Occluded(true),
+            WindowEvent::Resized(PhysicalSize::new(0, 720)),
+            WindowEvent::Resized(PhysicalSize::new(1280, 0)),
+        ] {
+            let window = CursorProbe {
+                supports: Some(Locked),
+                ..Default::default()
+            };
+            let mut cursor = SkiCursor {
+                inside: true,
+                ..Default::default()
+            };
+            cursor.sync(&window, true);
+            cursor.drag(true);
+            cursor.on_window_event(&window, &WindowEvent::Resized(PhysicalSize::new(960, 540)));
+            assert!(cursor.relative() && cursor.dragging);
+            cursor.on_window_event(&window, &event);
+            assert!(!cursor.hidden && !cursor.dragging);
+            assert_eq!(*window.grabs.borrow(), [Locked, Free]);
+            assert_eq!(*window.visible.borrow(), [false, true]);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
