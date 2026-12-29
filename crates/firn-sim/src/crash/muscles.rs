@@ -82,7 +82,7 @@ pub(super) struct Mind {
     /// Tumbling over and over 1, sliding 0.
     pub tumble: f64,
     /// Peak shin clearance above the hip this rest, up to one shin radius.
-    raised: f64,
+    pub raised: f64,
     /// On which side of the way ahead the face is while sliding out.
     side: f64,
     /// Strength left after the last blow, 0 to 1.
