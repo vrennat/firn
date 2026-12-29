@@ -837,6 +837,8 @@ mod tests {
         let old: SkierTuning =
             ron::from_str("(course:(0.9,0.5),steady:(brake:(0.6,0.7)))").unwrap();
         let defaults = SkierTuning::default();
+        assert_eq!(old.descent_tuck, 0.);
+        assert!(defaults.descent_tuck > 0.);
         assert_eq!(old.course, [0.9, 0.5, defaults.course[2]]);
         assert_eq!(old.steady.brake, [0.6, 0.7, defaults.steady.brake[2]]);
         let new: SkierTuning =

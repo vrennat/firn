@@ -828,7 +828,14 @@ impl Controller {
         // In deep snow absorb the load with the legs, but keep the
         // slower lean and edge changes of a powder turn.
         let hard_skid = bracing * (1.0 - mired);
-        let fast = smoothstep(t.tuck_from[0], t.tuck_from[1], f.speed);
+        // Measure the pitch along the skis so traversing a steep face
+        // still leaves room to skate. A stroke always takes priority.
+        let downhill = smoothstep(0.12, 0.34, -f.heading.y);
+        let fast = smoothstep(
+            t.tuck_from[0],
+            t.tuck_from[1],
+            f.speed + t.descent_tuck * downhill,
+        );
         // Nobody tucks and pushes with the poles at once.
         self.glide = if s.poling {
             0.0

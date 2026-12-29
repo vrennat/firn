@@ -298,3 +298,34 @@ fn a_stride_reaches_the_inside_edge_early_and_yields_to_the_brake() {
     }
     assert!(sim.snapshot().velocity.length() < v[2] - 0.5);
 }
+
+#[test]
+fn pitch_changes_the_handoff_from_skating_to_tuck_at_twenty_mph() {
+    let mut tuck = vec![];
+    for slope in [0., 6., 14., 18.] {
+        let hill = Plane::preset(slope, SnowPreset::FirmGroomed);
+        let mut sim = stand(&hill, 8.9408, SkiPreset::AllMountain);
+        let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::NO_POLES);
+        let mut roll = 0.0_f64;
+        for _ in 0..400 {
+            sim.step(&hill, &go);
+            for foot in sim.skier.skate.steps {
+                roll = roll.max(foot.roll);
+            }
+        }
+        let s = sim.snapshot();
+        println!(
+            "pitch {slope} speed {:.2} roll {roll:.3} tuck {:.3}",
+            s.velocity.length(),
+            s.control.tuck
+        );
+        assert!(sim.fall().is_none());
+        if slope <= 6. {
+            assert!(roll > 0.02 && s.control.tuck < 0.05);
+        } else {
+            assert!(roll < 0.02);
+        }
+        tuck.push(s.control.tuck);
+    }
+    assert!(tuck[3] > 0.45 && tuck[3] > tuck[2]);
+}

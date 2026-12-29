@@ -282,6 +282,10 @@ pub struct SkierTuning {
     pub tricks: TrickTuning,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
+    /// How much sooner to fold into a tuck when running down a steep pitch,
+    /// m/s. Recorded tunings without this field use the original speed ramp.
+    #[serde(default)]
+    pub descent_tuck: f64,
     /// Share of a tuck that can be kept at full stick in a clean carve.
     #[serde(default)]
     pub carve_tuck: f64,
@@ -501,6 +505,7 @@ impl Default for SkierTuning {
             pop: PopTuning::default(),
             tricks: TrickTuning::default(),
             tuck_from: [8.5, 11.0],
+            descent_tuck: 1.25,
             carve_tuck: 0.3,
             rise_time: 0.465,
             extend_time: 0.12,
