@@ -431,6 +431,9 @@ impl Skier {
         self.grind = grind;
         boots::contact(&mut self.feet, dt);
         boots::edges(&mut self.feet, &self.skis, dt);
+        if drive.grounded > 0.0 && !self.tricks.pivoting() {
+            boots::stance(&mut self.feet, self.control.sense.right, dt);
+        }
         let (tip, pull) = drive.pole;
         self.poles += pull;
         let twist = (tip - self.upper.com()).cross(pull);

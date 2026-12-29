@@ -102,6 +102,19 @@ pub(super) fn edges(feet: &mut [Body; 2], skis: &[Ski; 2], dt: f64) {
     }
 }
 
+/// While one leg supports the body, the other shin can pass above
+/// its boot but cannot trade places with it. Check the stance across
+/// the snow, since rolling a ski changes which way its sidewall points.
+pub(super) fn stance(feet: &mut [Body; 2], across: DVec3, dt: f64) {
+    let [left, right] = feet;
+    let a = left.pose.point(super::ANKLE);
+    let b = right.pose.point(super::ANKLE);
+    let gap = (b - a).dot(across) - 0.16;
+    if gap < 0.02 {
+        resist(left, right, (a + b) * 0.5, -across, gap, dt);
+    }
+}
+
 fn resist(left: &mut Body, right: &mut Body, at: DVec3, n: DVec3, gap: f64, dt: f64) {
     let closing = (right.velocity_at(at) - left.velocity_at(at)).dot(n);
     // Remove only the part of the closing speed that would
@@ -171,6 +184,35 @@ mod tests {
         let raised = feet;
         edges(&mut feet, &skier.skis, 0.001);
         assert_eq!(feet, raised);
+    }
+
+    #[test]
+    fn a_high_step_cannot_pull_the_ankles_past_one_another() {
+        let shape = SkiShape::preset(Default::default());
+        let skier = Skier::new(&shape, Default::default(), &Default::default());
+        let mut feet = skier.feet;
+        for (foot, sign) in feet.iter_mut().zip([1., -1.]) {
+            foot.pose = Pose::new(DVec3::new(0.08, 0.125, 0.1) * sign, glam::DQuat::IDENTITY);
+            foot.velocity = DVec3::new(-2. * sign, 0., 15.);
+            foot.spin = DVec3::ZERO;
+        }
+        let before = feet;
+        contact(&mut feet, 0.001);
+        edges(&mut feet, &skier.skis, 0.001);
+        assert_eq!(feet, before);
+        stance(&mut feet, -DVec3::X, 0.001);
+        let [l, r] = feet;
+        let at = super::super::ANKLE;
+        assert!((l.velocity_at(at).x - r.velocity_at(at).x).abs() < 1e-8);
+        assert!((l.velocity + r.velocity).distance(30. * DVec3::Z) < 1e-8);
+        assert!(l.kinetic() + r.kinetic() < before[0].kinetic() + before[1].kinetic());
+        let apart = before.map(|mut f| {
+            f.velocity.x *= -1.;
+            f
+        });
+        feet = apart;
+        stance(&mut feet, -DVec3::X, 0.001);
+        assert_eq!(feet, apart);
     }
 
     #[test]
