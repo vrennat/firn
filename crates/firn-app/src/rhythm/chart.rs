@@ -1,5 +1,6 @@
 //! A map of playable attacks, in source seconds. There is no metronome
 //! running through the quiet parts, and no assumption of a fixed tempo.
+mod beats;
 use super::{decode::Song, energy::Energy};
 
 pub(super) const HZ: usize = 100;
@@ -15,6 +16,7 @@ pub(super) struct Accent {
 
 pub(super) struct Chart {
     pub accents: Vec<Accent>,
+    pub beats: Vec<f64>,
     light: Vec<Energy>,
 }
 
@@ -59,7 +61,15 @@ impl Chart {
             });
             first = i + TURN;
         }
-        Self { accents, light }
+        let mut beats = beats::read(&levels, floor);
+        if beats.is_empty() {
+            beats.extend(accents.iter().map(|a| a.at));
+        }
+        Self {
+            accents,
+            light,
+            beats,
+        }
     }
 
     pub fn silent(&self) -> bool {
@@ -84,7 +94,10 @@ impl Chart {
                 ..a
             };
         }
-        Energy::between(a, rest.first().copied().unwrap_or(a), tick.fract() as f32)
+        let mut e = Energy::between(a, rest.first().copied().unwrap_or(a), tick.fract() as f32);
+        let beat = beats::envelope(&self.beats, seconds);
+        e.pulse = (0.34 * e.pulse).max(beat);
+        e
     }
 }
 
