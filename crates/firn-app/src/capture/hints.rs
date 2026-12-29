@@ -20,6 +20,15 @@ fn step(game: &mut GameSession, input: InputFrame) {
     game.step_frame(1. / 60., input, DVec2::ZERO, Default::default());
 }
 
+fn stunt_track(game: &GameSession) -> Result<&firn_world::park::Track, String> {
+    game.ride
+        .hill
+        .world()
+        .and_then(|world| world.park())
+        .and_then(|park| park.tracks().get(5))
+        .ok_or_else(|| "Missing the offline stunt track".into())
+}
+
 pub(crate) fn run(
     game: &mut GameSession,
     mut draw: impl FnMut(Option<&str>, &mut GameSession, InputDevice) -> Result<(), String>,
@@ -87,10 +96,12 @@ pub(crate) fn run(
         draw(Some(name), game, Gamepad)?;
     }
     game.apply_command(UiCommand::Back);
+    // The stunt robot uses a retired training track. This capture has its
+    // own settings and never opens or saves a player profile.
+    game.settings.progress = Default::default();
     game.settings.choose_place("park");
     game.drop_in_sync()?;
-    let world = game.ride.hill.world().unwrap();
-    let track = &world.park().unwrap().tracks()[5];
+    let track = stunt_track(game)?;
     let stunt = Stunt {
         spin: 1.,
         pace: 1.,
@@ -138,7 +149,7 @@ pub(crate) fn run(
 
     // Let the stick go early to land a clean 180 on the same jump. The
     // player may need the exit control here even after the start has faded.
-    let track = &game.ride.hill.world().unwrap().park().unwrap().tracks()[5];
+    let track = stunt_track(game)?;
     let half = Stunt {
         spin: 0.5,
         until: 0.4,

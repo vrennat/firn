@@ -14,7 +14,7 @@ Set-Content -LiteralPath "$profileDir\settings.ron" -Encoding Ascii -Value '(vsy
 
 $game = [Diagnostics.Process]::new()
 $game.StartInfo.FileName = $binary
-$game.StartInfo.Arguments = '--mountain nightjar --drop 1 --smoke 15'
+$game.StartInfo.Arguments = '--mountain alderhorn --drop 8 --smoke 15'
 $game.StartInfo.WorkingDirectory = $scratch
 $game.StartInfo.UseShellExecute = $false
 $game.StartInfo.EnvironmentVariables['APPDATA'] = $roaming

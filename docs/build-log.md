@@ -2,7 +2,7 @@
 
 This log records early milestones, measurements and open questions from
 development. For current controls, build instructions and supported modes,
-see the [README](../README.md). See [Alderhorn and the legacy archive](places.md)
+see the [README](../README.md). See [Alderhorn and the retired terrain studies](places.md)
 for the layout of the mountain.
 
 ## Status (SPEC section 16)
