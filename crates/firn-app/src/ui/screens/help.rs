@@ -52,16 +52,17 @@ pub(super) fn draw_controls(
         ),
         Guide::Skiing if layout == SkiControls::TriggerTurns => (
             &[
-                (Turn, "Squeeze left to turn left, right to turn right"),
-                (Go, "Push off or tuck for speed"),
-                (Slow, "Brake or stop"),
-                (Shift, "Pivot the skis across your path"),
-                (Pop, "Crouch, then flick up to pop"),
+                (Turn, "Turn left or right"),
+                (Shift, "Pivot the skis with the left stick"),
+                (Slow, "Brake"),
+                (Go, "Push off"),
+                (Tuck, "Tuck for speed"),
+                (Pop, "Preload, then flick up or release Space to pop"),
                 (Switch, "Ski backwards or face forward again"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
-            "Trigger Turns   •   Pivot with the right stick. Squeeze the trigger on that side to dig in and slow down.",
+            "Trigger Turns   •   Right stick down tucks and preloads. To stop, pivot and squeeze the matching trigger.",
         ),
         Guide::Skiing => (
             &[
@@ -75,6 +76,21 @@ pub(super) fn draw_controls(
                 (HoldRestart, restart),
             ],
             "To stop quickly, brake and steer hard across the slope.",
+        ),
+        Guide::Tricks if layout == SkiControls::TriggerTurns => (
+            &[
+                (Pop, "Preload, then flick up or release Space to pop"),
+                (Spin, "Spin left or right in the air"),
+                (
+                    Pressure,
+                    "Squeeze either trigger in the air to spin that way",
+                ),
+                (Flip, "Pull back or push forward in the air to flip"),
+                (Grab, "Grab in the air and release before landing"),
+                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Switch, "Land a 180 backwards, then turn forward"),
+            ],
+            "Trigger Turns   •   Release both triggers before a new squeeze. Spin or flip with the right stick and grab with the left.",
         ),
         Guide::Tricks => (
             &[
@@ -191,5 +207,45 @@ pub(super) fn draw_controls(
         cmd
     } else {
         action
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn trigger_turns_explains_both_sticks_and_fresh_trigger_spins_on_small_screens() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.ski_controls = SkiControls::TriggerTurns;
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.transition_t = 1.;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    for (page, phrases) in [
+        (
+            Guide::Skiing,
+            ["left stick", "tucks and preloads", "matching trigger"],
+        ),
+        (
+            Guide::Tricks,
+            [
+                "Release both triggers",
+                "spin that way",
+                "grab with the left",
+            ],
+        ),
+    ] {
+        game.guide = page;
+        let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+            draw_controls(ctx, theme, g, InputDevice::Gamepad, scale)
+        });
+        for phrase in phrases {
+            let (_, bounds) = labels
+                .iter()
+                .find(|(text, _)| text.contains(phrase))
+                .unwrap_or_else(|| panic!("missing {phrase}"));
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(*bounds),
+                "{phrase} {bounds:?}"
+            );
+        }
     }
 }
