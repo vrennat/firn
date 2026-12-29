@@ -276,28 +276,43 @@ pub(crate) fn same_outfit(a: Look, b: Look) -> bool {
 /// Browsing and editing never discard newer rolls.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "Vec<String>", into = "Vec<String>")]
-pub struct Outfits(Vec<Look>);
+pub struct Outfits {
+    saved: Vec<Look>,
+    /// Old saves may include an outfit several times with different poles.
+    /// Keep those codes intact, but give each outfit one stop in the picker.
+    choices: Vec<usize>,
+}
 
 impl Outfits {
     const CAPACITY: usize = 100;
 
+    fn index_choices(&mut self) {
+        self.choices.clear();
+        for (i, &look) in self.saved.iter().enumerate() {
+            if !self.saved[..i].iter().any(|&old| same_outfit(old, look)) {
+                self.choices.push(i);
+            }
+        }
+    }
+
     fn keep(&mut self, look: Look) {
-        if self.0.contains(&look) {
+        if self.saved.iter().any(|&old| same_outfit(old, look)) {
             return;
         }
-        if self.0.len() == Self::CAPACITY {
-            self.0.remove(0);
+        if self.saved.len() == Self::CAPACITY {
+            self.saved.remove(0);
         }
-        self.0.push(look);
+        self.saved.push(look);
+        self.index_choices();
     }
 
     /// Zero-based position. An edited look sits just past the newest outfit.
     pub fn position(&self, look: Look) -> (usize, usize) {
-        let count = self.0.len();
+        let count = self.choices.len();
         (
-            self.0
+            self.choices
                 .iter()
-                .position(|&l| same_outfit(l, look))
+                .position(|&i| same_outfit(self.saved[i], look))
                 .unwrap_or(count),
             count,
         )
@@ -305,7 +320,8 @@ impl Outfits {
 
     fn browse(&mut self, worn: Look, next: bool) -> Option<Look> {
         let (at, count) = self.position(worn);
-        let target = *self.0.get(if next { at + 1 } else { at.checked_sub(1)? })?;
+        let row = if next { at + 1 } else { at.checked_sub(1)? };
+        let target = self.saved[*self.choices.get(row)?];
         // Save a custom edit only when leaving it. Read the destination
         // first because a full history shifts left on insertion.
         if at == count {
@@ -322,17 +338,20 @@ impl From<Vec<String>> for Outfits {
             .iter()
             .skip(codes.len().saturating_sub(Self::CAPACITY))
         {
-            if let Ok(look) = Look::from_code(code) {
-                outfits.keep(look);
+            if let Ok(look) = Look::from_code(code)
+                && !outfits.saved.contains(&look)
+            {
+                outfits.saved.push(look);
             }
         }
+        outfits.index_choices();
         outfits
     }
 }
 
 impl From<Outfits> for Vec<String> {
     fn from(outfits: Outfits) -> Self {
-        outfits.0.iter().map(Look::code).collect()
+        outfits.saved.iter().map(Look::code).collect()
     }
 }
 
@@ -1104,17 +1123,43 @@ mod tests {
     }
 
     #[test]
+    fn pole_variants_do_not_trap_outfit_history() {
+        // Older saves can contain the same outfit with different poles.
+        let first = presets()[0].look;
+        let mut variant = first;
+        variant.part_mut(Part::Poles).style = 1;
+        let next = presets()[1].look;
+        assert_ne!(first, variant);
+        let codes = vec![first.code(), variant.code(), next.code()];
+        let mut history = Outfits::from(codes.clone());
+        assert_eq!(history.browse(variant, true), Some(next));
+        assert_eq!(history.browse(next, false), Some(first));
+        assert_eq!(history.position(variant), (0, 2));
+        assert_eq!(history.position(next), (1, 2));
+        history.keep(variant);
+        assert_eq!(Vec::<String>::from(history), codes);
+
+        let mut fresh = Outfits::default();
+        fresh.keep(first);
+        fresh.keep(variant);
+        assert_eq!(fresh.position(variant), (0, 1));
+        assert_eq!(Vec::<String>::from(fresh), [first.code()]);
+    }
+
+    #[test]
     fn outfit_history_is_bounded_and_skips_a_broken_code() {
         let mut history = Outfits::default();
         for i in 1..=125 {
             history.keep(Look::random(i));
         }
-        assert_eq!(history.0.len(), Outfits::CAPACITY);
-        assert_eq!(history.0[0], Look::random(26));
-        let mut saved: Vec<String> = history.clone().into();
+        assert_eq!(history.position(Look::random(26)), (0, Outfits::CAPACITY));
+        let mut saved: Vec<String> = history.into();
+        let mut expected = saved.clone();
+        expected.remove(1);
         saved[1] = String::from("?");
-        history.0.remove(1);
-        assert_eq!(Outfits::from(saved), history);
+        let read = Outfits::from(saved);
+        assert_eq!(read.position(Look::random(28)), (1, Outfits::CAPACITY - 1));
+        assert_eq!(Vec::<String>::from(read), expected);
     }
 
     /// A game from before the new skiers saved the two codes. Between them is what a hand or
