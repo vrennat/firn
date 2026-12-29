@@ -6,6 +6,22 @@ Alderhorn, three terrain parks, offline skiers and two-player LAN skiing.
 
 ![A skier linking turns in powder above a mountain valley](docs/skiing.png)
 
+## Play Firn 0.1.0
+
+[Download for Apple silicon](https://github.com/vrennat/firn/releases/download/v0.1.0/Firn-Mac-arm64.zip) · [Download for Windows x64](https://github.com/vrennat/firn/releases/download/v0.1.0/Firn-Windows-x86_64.zip) · [Release notes and checksums](https://github.com/vrennat/firn/releases/tag/v0.1.0)
+
+- **Mac** — Unzip, move `Firn.app` to Applications and open it. The app is
+  signed and notarized.
+- **Windows** — Extract the entire ZIP into a new folder. Open `Firn` and
+  run `Firn.exe`. You'll need a Vulkan driver. Windows may warn you because
+  the executable is unsigned.
+
+The first public build is free. Create a skier, pick a pair of skis and go
+anywhere on Alderhorn. [Earn more gear](#earning-gear) as you ski. If you
+want to build your own snow sports game, [start with a turn](#make-a-turn-in-code).
+
+## Your first lap
+
 The simulation updates at 1,000 Hz. Each ski flexes and cuts into a layered
 snowpack shaped by the weather and previous runs. The renderer uses wgpu
 with Metal on macOS, Vulkan on Windows and Linux, and WebGPU in browsers.
@@ -109,9 +125,9 @@ test. Check normal window visibility and input on the interactive desktop separa
 `Firn.exe` opens no terminal, and so it writes nothing to one either. To see what `--host` and the
 like say, pass it on: `.\Firn.exe --host --drop 6 | Out-Host`.
 
-What has been checked there: the pictures, the tests and the simulation. What has not, because
-nobody has sat in front of it yet: the window and fullscreen, sound, controllers and rumble,
-copying and pasting, and playing together between two systems.
+For a hands-on Windows check, try fullscreen, sound, controller input and rumble,
+copying and pasting, and skiing together between two machines. Scripted captures
+and simulation tests can miss problems with the physical display and controller.
 
 ### Native
 
