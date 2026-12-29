@@ -465,7 +465,7 @@ impl Rail {
     pub(super) fn shin_room(&self, high: f64, side: f64, shin: f64, seats: bool) -> f64 {
         if seats
             && self.plan.style == Style::Table
-            && high <= -self.seat_height() - Self::SEAT_THICKNESS
+            && high < -self.seat_height()
             && fabs(side) >= self.seat_offset() - Self::SEAT_WIDTH * 0.5 - shin
         {
             self.seat_offset() + Self::SEAT_WIDTH * 0.5 + shin
@@ -551,6 +551,8 @@ mod tests {
             let deck = rail.half() + 0.08;
             let outer = rail.seat_offset() + Rail::SEAT_WIDTH / 2. + 0.08;
             assert_eq!(rail.shin_room(height + 0.01, side, 0.08, true), deck);
+            assert_eq!(rail.shin_room(height, side, 0.08, true), deck);
+            assert_eq!(rail.shin_room(height - 0.02, side, 0.08, true), outer);
             assert_eq!(rail.shin_room(height - 0.08, side, 0.08, true), outer);
             assert_eq!(rail.shin_room(height - 0.08, side, 0.08, false), deck);
             assert_eq!(
