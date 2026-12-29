@@ -15,6 +15,7 @@ mod show;
 mod slalom;
 mod slope;
 mod soundcheck;
+mod soundtrack;
 mod stage;
 #[cfg(test)]
 mod study;
@@ -26,6 +27,7 @@ use line::Line;
 use player::Player;
 pub(crate) use show::Show;
 pub(crate) use slope::Slope;
+pub(crate) use soundtrack::Soundtrack;
 use stage::Stage;
 use std::{
     path::PathBuf,

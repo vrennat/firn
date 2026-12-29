@@ -121,6 +121,15 @@ fn mp3(bytes: &[u8], cancel: &Cancel) -> Loaded {
 // A deliberately narrow RIFF reader. Unknown chunks include metadata and
 // artwork. Skip them without interpreting their contents or trusting sizes.
 fn wave(bytes: &[u8], cancel: &Cancel) -> Loaded {
+    pcm(bytes, cancel, false)
+}
+
+/// Local soundtracks are prepared as 48 kHz stereo PCM16.
+pub(super) fn stereo_wave(bytes: &[u8], cancel: &Cancel) -> Loaded {
+    pcm(bytes, cancel, true)
+}
+
+fn pcm(bytes: &[u8], cancel: &Cancel, soundtrack: bool) -> Loaded {
     let (header, rest) = bytes.split_at_checked(12).ok_or(INVALID)?;
     if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
         return Err(INVALID);
@@ -141,6 +150,14 @@ fn wave(bytes: &[u8], cancel: &Cancel) -> Loaded {
                 }
                 let channels = u16::from_le_bytes([data[2], data[3]]) as usize;
                 let rate = word(&data[4..]) as u32;
+                if soundtrack
+                    && (rate != 48_000
+                        || channels != 2
+                        || word(&data[8..]) != 192_000
+                        || data[12..14] != [4, 0])
+                {
+                    return Err(INVALID);
+                }
                 let max = limit(rate, channels)?;
                 format = Some((rate, channels * 2, max));
             }
