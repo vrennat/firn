@@ -647,6 +647,61 @@ fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
 }
 
 #[test]
+fn empty_hands_clear_the_legs_while_braking_or_compressing_in_a_tuck() {
+    let view = flat();
+    for (side, sign) in [1., -1.].into_iter().enumerate() {
+        let mut brake = on_snow(sign * 0.85);
+        brake.velocity = DVec3::new(15. * sign, 0., 15.);
+        brake.pelvis = Pose::new(
+            DVec3::new(-sign * 0.36, 0.54, -0.60),
+            DQuat::from_rotation_z(sign * 0.65),
+        );
+        // Sit back across the skis with the chest facing downhill.
+        brake.upper = Pose::new(
+            brake.pelvis.p + DVec3::new(-sign * 0.08, 0.30, 0.20),
+            DQuat::from_rotation_y(sign * 0.5) * DQuat::from_rotation_x(0.75),
+        );
+        brake.control.stance = -0.5;
+        brake.control.effort = 0.8;
+
+        let mut tuck = on_snow(sign * 0.1);
+        tuck.velocity = DVec3::Z * 15.;
+        tuck.control.tuck = 1.;
+        tuck.control.stance = -1.;
+        tuck.pelvis.p = DVec3::new(0., 0.64, -0.22);
+        tuck.upper = Pose::new(
+            tuck.pelvis.p + DVec3::new(0., 0.33, 0.20),
+            DQuat::from_rotation_x(0.70),
+        );
+        for mut s in [tuck, brake] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+            let [_, elbow, wrist, ..] = ARMS[side];
+            for frame in 0..72 {
+                s.time += view.dt;
+                s.tick += 1;
+                let pose = anim.update(&s, &view);
+                if frame < 48 {
+                    continue;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                let arm = [at(elbow), at(wrist)];
+                let thigh = at([Bone::ThighL, Bone::ThighR][side]);
+                let knee = at([Bone::ShankL, Bone::ShankR][side]);
+                let (a, b) = firn_sim::math::closest(arm, [thigh, knee]);
+                let gap = arm[0].lerp(arm[1], a).distance(thigh.lerp(knee, b));
+                let forward = sk.world_bone_rotation(Bone::Spine3, &pose.bones) * DVec3::Z;
+                let reach = (at(wrist) - at(Bone::Spine3)).dot(forward);
+                let tuck = s.control.tuck;
+                assert!(gap > 0.18, "{elbow:?} to leg {gap}, tuck {tuck}");
+                assert!(reach > 0.15, "{wrist:?} reach {reach}, tuck {tuck}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tuck_without_poles_turns_both_palms_to_the_snow() {
     let grade: f64 = 0.35;
     let slope = DQuat::from_rotation_x(grade);

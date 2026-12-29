@@ -1003,6 +1003,26 @@ fn the_pack_stays_on_the_back(body: Body, poses: &[SkinPose], closet: &mut Close
 }
 
 #[test]
+fn the_puffer_zip_has_two_edges_and_runs_the_length_of_the_coat() {
+    let jacket = with(Part::Jacket, 1);
+    let mesh = made(&jacket, Detail::Close);
+    let mut run = [0_f32; 2];
+    for v in mesh
+        .vertices
+        .iter()
+        .filter(|v| v.slot[0] == Slot::Zip as u8)
+    {
+        let [across, along] = v.cloth;
+        let seam = f32::from(v.edge[2]) / 32767. * crate::mesh::EDGE_RANGE;
+        assert!((across - seam).abs() < 1e-5);
+        assert!((0.004..0.012).contains(&across.abs()));
+        let half = usize::from(across > 0.);
+        run[half] = run[half].max(along);
+    }
+    assert!(run[0] > 0.5 && run[0] == run[1], "zip lengths {run:?}");
+}
+
+#[test]
 fn cuffs_and_paint() {
     colours_and_patterns_need_no_new_pieces();
     a_closet_gives_what_would_be_made();

@@ -914,6 +914,15 @@ impl Coat {
         c
     }
 
+    // Across the tape and along the chain. Cuff tabs share the material
+    // but have no centre seam.
+    fn zip_tape(&self, form: &Form, p: Vec3, n: Vec3, at: Vec2) -> Corner {
+        let mut c = self.fitted(form, p, n, Slot::Zip);
+        c.cloth = at;
+        c.seam = at.x;
+        c
+    }
+
     /// The zip down the front.
     fn zip(&self, form: &Form, open: f32, detail: Detail, out: &mut Piece) {
         let away = |p: Vec3| self.away(p);
@@ -964,7 +973,7 @@ impl Coat {
                 |_| 0.0070 + 0.5 * more,
                 0.0045 + more,
                 false,
-                |p, n, _| on(p, n, Slot::Zip),
+                |p, n, at| self.zip_tape(form, p, n, at),
             );
         }
     }
@@ -1044,7 +1053,7 @@ impl Coat {
             |_| 0.0055,
             0.0050,
             false,
-            |p, n, _| on(p, n, Slot::Zip),
+            |p, n, at| self.zip_tape(form, p, n, at),
         );
     }
 
