@@ -11,6 +11,7 @@ use glam::{DVec2, DVec3};
 
 mod capture;
 mod import;
+mod route;
 
 const RATE: u32 = 48_000;
 const HZ: usize = 60;
@@ -20,14 +21,16 @@ enum Run {
     Carve,
     Rail,
     Air,
+    Flow,
 }
 
 impl Run {
-    fn start(self) -> Spawn {
+    fn start(self, drop: Spawn) -> Spawn {
         let (x, z, speed) = match self {
             Self::Carve => (1872., 1782., 9.),
             Self::Rail => (1858., 1800., 9.),
             Self::Air => (1885., 2175., 20.),
+            Self::Flow => return drop,
         };
         Spawn {
             x,
@@ -42,6 +45,7 @@ impl Run {
             Self::Carve => 11,
             Self::Rail => 7,
             Self::Air => 8,
+            Self::Flow => 31,
         }
     }
 
@@ -52,6 +56,10 @@ impl Run {
             Self::Carve => &[1.8, 2.8, 3.8, 4.8, 5.8, 6.8, 7.8, 8.8, 9.8],
             Self::Rail => &[1.9, 2.8, 3.7, 4.52, 5.25],
             Self::Air => &[1.84, 3.02, 3.72, 5.04, 6.12],
+            Self::Flow => &[
+                1.8, 2.92, 3.82, 5.1, 6.40, 7.18, 7.95, 8.69, 9.94, 10.86, 11.94, 13.68, 15.28,
+                16.4, 18.0, 19.15, 20., 21., 21.73, 22.46, 24.1, 25.25, 26.41, 27.50, 28.36, 29.57,
+            ],
         }
     }
 
@@ -63,7 +71,8 @@ impl Run {
             let big = match self {
                 Self::Carve => i >= 4,
                 Self::Rail => i >= 2,
-                Self::Air => i >= 1 && i <= 3,
+                Self::Air => (1..=3).contains(&i),
+                Self::Flow => matches!(i, 5..=7 | 11..=13 | 17..=19 | 23..=25),
             };
             // A short filtered noise click. Longer, louder transients
             // exercise the section detector independently of turn speed.
@@ -103,11 +112,12 @@ fn ski(
     phase: f64,
     mut observe: impl FnMut(usize, &mut GameSession, &Line),
 ) -> Line {
-    g.restart_with_tuning((g.ride.place().to_owned(), run.start()));
+    g.restart_with_tuning((g.ride.place().to_owned(), run.start(g.ride.spawn())));
     let chart = Chart::read(&run.clicks());
     assert_eq!(chart.accents.len(), run.ticks().len());
     let mut line = Line::new(chart, run.length() as f64 - LEAD);
     let mut release = false;
+    let mut route = route::Route::default();
     for frame in 1..=HZ * run.length() {
         let t = frame as f64 / HZ as f64;
         let s = &g.last_snapshot;
@@ -131,6 +141,7 @@ fn ski(
                 input(0., -1.).with_body(0., -1.)
             }
             Run::Air => input(0., 0.),
+            Run::Flow => route.input(s, t),
         };
         g.step_frame(1. / HZ as f64, controls, DVec2::ZERO, Default::default());
         assert_ne!(g.last_snapshot.mode, SkierMode::Crashed);
@@ -144,6 +155,7 @@ fn ski(
 fn freight_yard() {
     let mut game = session();
     for (run, phase) in [
+        (Run::Flow, 0.),
         (Run::Carve, 0.),
         (Run::Carve, 0.35),
         (Run::Carve, -0.35),
@@ -194,6 +206,16 @@ fn freight_yard() {
             }
             Run::Carve => assert!(line.hits <= 3),
             Run::Rail => assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop)),
+            Run::Flow => {
+                assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop));
+                assert_eq!(
+                    linked
+                        .iter()
+                        .filter(|a| matches!(a, Move::Trick(_)))
+                        .count(),
+                    3
+                );
+            }
             Run::Air => {
                 assert!(linked.contains(&Move::Launch));
                 assert!(linked.contains(&Move::Grab));

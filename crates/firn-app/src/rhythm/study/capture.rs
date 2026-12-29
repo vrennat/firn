@@ -97,12 +97,18 @@ fn pictures() {
     game.settings.reduced_motion = mode == "reduced";
     let bare = mode == "normal";
     let filming = std::env::var_os("FIRN_RHYTHM_MOVIE").is_some();
-    for run in [Run::Carve, Run::Rail, Run::Air] {
+    let runs: &[Run] = if std::env::var_os("FIRN_RHYTHM_FLOW").is_some() {
+        &[Run::Flow]
+    } else {
+        &[Run::Carve, Run::Rail, Run::Air]
+    };
+    for &run in runs {
         let mut recorder = filming.then(|| movie(&out, run));
         let times = match run {
             Run::Carve => [112, 164, 326, 376, 470, 540],
             Run::Rail => [146, 190, 228, 250, 284, 312],
             Run::Air => [132, 173, 194, 223, 248, 314],
+            Run::Flow => [450, 498, 950, 1292, 1718, 1788],
         };
         let mut previous = 0;
         ski(&mut game, run, 0., |frame, g, line| {
