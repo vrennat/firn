@@ -60,7 +60,8 @@ impl ShotKind {
             Self::SprayInLens => 2.4,
             Self::LowTracksidePan | Self::LandingFromBelow => 2.8,
             Self::SkiTip | Self::HelicopterOrbit => 5.6,
-            Self::Helmet => 8.0,
+            // Deep focus. The usual focal target is the wearer's own chest.
+            Self::Helmet => 0.0,
         }
     }
 }
@@ -1103,9 +1104,6 @@ impl Director {
                 (pos, target)
             }
             ShotKind::Helmet => {
-                let head_base = snap.upper.point(DVec3::new(0.0, p.height_m, p.ahead_m));
-                let g = terrain.height(head_base.x, head_base.z);
-                let pos = DVec3::new(head_base.x, head_base.y.max(g + min_clear), head_base.z);
                 // Pitch slightly down into the fall line so ski tips and slope relief stay visible.
                 let base_dir = if speed > 1.0 {
                     (snap.velocity.normalize() * 0.78 + snap.upper.forward() * 0.22).normalize()
@@ -1113,6 +1111,9 @@ impl Director {
                     snap.upper.forward().normalize_or(travel)
                 };
                 let look_dir = (base_dir - DVec3::Y * 0.22).normalize();
+                let mount = snap.upper.point(DVec3::new(0.0, p.height_m, p.ahead_m));
+                let mut pos = crate::camera::helmet_eye(snap, mount, look_dir);
+                pos.y = pos.y.max(terrain.height(pos.x, pos.z) + min_clear);
                 let target = pos + look_dir * 12.0;
                 (pos, target)
             }

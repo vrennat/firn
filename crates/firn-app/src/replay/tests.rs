@@ -369,6 +369,41 @@ fn fast_line(hill: &dyn Terrain, lane: Lane) -> super::buffer::ReplayClip {
 }
 
 #[test]
+fn a_director_helmet_cut_clears_the_jacket_and_orbit_shows_the_skier_again() {
+    use super::{ShotKind, director::Director};
+    use crate::camera::View;
+
+    let hill = TestHill::default();
+    let clip = fast_line(&hill, Lane::Groomed);
+    let director = Director::default();
+    let mut shot = director.plan(&clip, &hill).shots.remove(0);
+    // Exercise the mounted shot regardless of which cut the planner prefers.
+    shot.kind = ShotKind::Helmet;
+    shot.params.height_m = 0.44;
+    shot.params.ahead_m = 0.22;
+    shot.params.aperture = shot.kind.aperture();
+    let mut player = ReplayPlayer::new(clip, &hill, ReplayConfig::default());
+    let mut frame = player.step(0., &hill).unwrap();
+    let s = &mut frame.snapshot;
+    s.velocity = DVec3::new(0., -4., 20.);
+    s.upper.q = DQuat::from_rotation_y(3.1) * DQuat::from_rotation_x(0.65);
+    let cam = director.evaluate_ideal_camera(&shot, frame.replay_time, s, &hill);
+    assert!(cam.position.z > s.upper.p.z + 0.18);
+    frame.camera_position = cam.position;
+    frame.camera_orientation = cam.orientation;
+    frame.shot_kind = shot.kind;
+    let view = View::from_replay(&frame);
+    assert!(view.direction.z > 0.65);
+    assert_eq!(view.shot.worn, 1.);
+    assert_eq!(cam.aperture, 0.);
+    frame.free_orbit = true;
+    assert_eq!(View::from_replay(&frame).shot.worn, 0.);
+    frame.free_orbit = false;
+    frame.shot_kind = ShotKind::SkiTip;
+    assert_eq!(View::from_replay(&frame).shot.worn, 0.);
+}
+
+#[test]
 fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
     use super::director::{has_clear_los, project_point, skier_chest_world};
     let hill = TestHill::default();

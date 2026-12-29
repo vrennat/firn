@@ -11,7 +11,7 @@ mod response;
 pub mod rig;
 
 use crate::character::springs::DampedSpring1;
-use crate::replay::ReplayFrame;
+use crate::replay::{ReplayFrame, ShotKind};
 use crate::settings::CameraPreset;
 use firn_sim::{
     input::InputFrame,
@@ -21,6 +21,7 @@ use firn_sim::{
     terrain::{ObstacleKind, Terrain},
 };
 use glam::{DQuat, DVec2, DVec3, Mat4, Vec3, Vec4};
+pub(crate) use mount::helmet_eye;
 pub use rig::Rig;
 use serde::{Deserialize, Serialize};
 
@@ -193,7 +194,11 @@ impl View {
             fov: f64::from(frame.fov_y_rad)
                 .to_degrees()
                 .clamp(crate::replay::director::TELEPHOTO_DEG, 110.0),
-            ..Self::default()
+            // Free Orbit retains the underlying cut's kind but leaves the mount.
+            shot: Shot {
+                worn: f64::from(frame.shot_kind == ShotKind::Helmet && !frame.free_orbit),
+                ..Shot::default()
+            },
         }
     }
 }
