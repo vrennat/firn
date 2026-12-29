@@ -197,6 +197,41 @@ impl Shape {
     /// still curl slightly towards it, with the little finger curling most.
     fn release(&mut self) {
         self.gripping = false;
+        self.palm.push((
+            Vec3::new(0., -0.034, 0.013),
+            Vec3::new(0.013, -0.066, 0.013),
+            0.026,
+            0.020,
+        ));
+        if let [mitten] = self.fingers.as_mut_slice() {
+            // The shared padding spans the knuckles. Let it bend in one
+            // shallow arc instead of unrolling it from around the shaft.
+            let line = [
+                (0.006, -0.026, 0.024),
+                (0.010, -0.054, 0.025),
+                (0.013, -0.079, 0.022),
+                (0.011, -0.105, 0.019),
+                (0.004, -0.128, 0.017),
+                (-0.008, -0.146, 0.014),
+            ]
+            .map(|(x, y, r)| (Vec3::new(x, y, mitten.z), r));
+            mitten.line = smooth(line, 3)
+                .into_iter()
+                .map(|(p, r)| (p.truncate(), r))
+                .collect();
+            self.thumb = smooth(
+                [
+                    (Vec3::new(-0.001, -0.008, 0.028), 0.018),
+                    (Vec3::new(-0.010, -0.029, 0.051), 0.020),
+                    (Vec3::new(-0.015, -0.052, 0.062), 0.019),
+                    (Vec3::new(-0.017, -0.072, 0.071), 0.018),
+                    (Vec3::new(-0.017, -0.091, 0.076), 0.016),
+                    (Vec3::new(-0.014, -0.105, 0.079), 0.013),
+                ],
+                3,
+            );
+            return;
+        }
         // Unhook the thumb too. Its tip rests alongside the index finger.
         for (p, _) in &mut self.thumb {
             let tip = step(0.028, 0.095, -p.y);
@@ -204,12 +239,6 @@ impl Shape {
             p.y -= 0.013 * tip;
             p.z = mix(p.z, 0.080, tip);
         }
-        self.palm.push((
-            Vec3::new(0., -0.034, 0.013),
-            Vec3::new(0.013, -0.066, 0.013),
-            0.026,
-            0.020,
-        ));
         for finger in &mut self.fingers {
             let curl = step(0.05, -0.025, finger.z);
             let span = (finger.line.len() - 1) as f32;
@@ -926,6 +955,20 @@ impl<'a> Hands<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_mitten_stays_padded_across_the_knuckles() {
+        let mut hand = Shape::new(true);
+        hand.release();
+        // Three lines through the padding from the palm into the fingers.
+        // A crease left by the shaft pinches the mitten in two in profile.
+        for z in [-0.014, 0.013, 0.041] {
+            for mm in (50..=120).step_by(5) {
+                let p = Vec3::new(0.009, -0.001 * mm as f32, z);
+                assert!(hand.at(p) < -0.010, "{p:?} depth {}", -hand.at(p));
+            }
+        }
+    }
 
     #[test]
     fn the_thumb_unhooks_when_the_glove_opens() {
