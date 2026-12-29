@@ -37,6 +37,29 @@ skier moves,
 and dressing a mountain,
 and [assets/audio/SOURCES.md](assets/audio/SOURCES.md) for audio credits.
 
+## Make a turn in code
+
+Firn is free to play. The plan is to keep the base game free and the physics
+and engine open source. If you're making another snow sports game, try
+[one turn](crates/firn-sim/examples/first_turn.rs) with just the simulation.
+
+```sh
+cargo run --locked -p firn-sim --example first_turn
+```
+
+The skier rolls onto the edges for a second, then releases. Compare the
+same input on a groomer, in cold powder and on ice. Change the slope or
+reverse the steering and watch the load move between the skis. At two seconds
+in the example, the skier has moved about 6.1 m across the groomer and 3.3 m
+across powder. Positive X points to the skier's left at the start. The example
+runs without graphics, sound or a controller.
+
+- [Snow](crates/firn-sim/src/snow) models layers and the surface underfoot.
+- [Terrain](crates/firn-sim/src/terrain.rs) describes the ground a simulation
+  can ride on. Start with the [test hill](crates/firn-sim/src/test_hill.rs).
+- [Sim](crates/firn-sim/src/sim.rs) takes one input every millisecond and
+  produces a [snapshot](crates/firn-sim/src/snapshot.rs) that another renderer can use.
+
 ## License
 
 Firn is available under the [MIT license](LICENSE). See [credits](NOTICE.md)
