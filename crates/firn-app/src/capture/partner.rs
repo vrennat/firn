@@ -352,7 +352,7 @@ pub(super) fn run(
             }
             let shown = two.nets[0].shown(&two.games[0]);
             let game = &mut two.games[0];
-            renderer.cfg = game.render_cfg;
+            super::follow_session(&mut renderer.cfg, game.render_cfg);
             if game.take_camera_cut() {
                 renderer.camera_cut();
             }
@@ -456,7 +456,7 @@ fn stretches(
         for costs in &mut all {
             two.frame();
             let game = &mut two.games[0];
-            renderer.cfg = game.render_cfg;
+            super::follow_session(&mut renderer.cfg, game.render_cfg);
             let (clear, mut spray) = game.take_pending_spray();
             add(&mut thrown[0], &spray);
             let theirs = two.nets[0].spray(game);
@@ -542,7 +542,7 @@ fn times(
         frame += 1;
         two.frame();
         let game = &mut two.games[0];
-        renderer.cfg = game.render_cfg;
+        super::follow_session(&mut renderer.cfg, game.render_cfg);
         let (clear, spray) = game.take_pending_spray();
         renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
         let began = Instant::now();

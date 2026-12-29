@@ -64,7 +64,9 @@ fn iceSurface(xz: vec2f, guess: u32) -> IceBed {
     return IceBed();
 }
 
-@compute @workgroup_size(8, 8)
+const ICE_SIDE = 8u;
+
+@compute @workgroup_size(ICE_SIDE, ICE_SIDE)
 fn settleIce(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) groups: vec3u,
              @builtin(local_invocation_id) id: vec3u, @builtin(local_invocation_index) i: u32) {
     let square = vec2i(floor((frame.eye.xz - .025) * 10.)) + vec2i(group.xy) - vec2i(groups.xy / 2u);
@@ -88,9 +90,9 @@ fn settleIce(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) group
 
     // First discard whole patches above/below the lens and outside the disc.
     if length(iceBed[4].p) > 2.6 { return; }
-    let seed = square * 8 + vec2i(id.xy);
+    let seed = square * i32(ICE_SIDE) + vec2i(id.xy);
     let dice = iceDice(seed, 0u);
-    let within = (vec2f(id.xy) + .015 + .97 * dice.xy) / 8.;
+    let within = (vec2f(id.xy) + .015 + .97 * dice.xy) / f32(ICE_SIDE);
     let xz = (vec2f(square) * .1 + .025 - frame.eye.xz) + within * .1;
     let guess = vec2u(clamp(floor((xz - iceBed[0].p.xz) / grid.z), vec2f(0.), vec2f(1.)));
     let bed = iceSurface(xz, guess.x + 2u * guess.y);
@@ -131,7 +133,14 @@ fn settleIce(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) group
     let axis = normalize(cross(up, vec3f(cos(spin), 0., sin(spin))));
     let kind = select(select(select(0., 1., pick.z > .17), 2., pick.z > .40), 3., pick.z > .63 || tossed > .5);
     let centre = p - up * (.058 * size);
-    let slot = atomicAdd(&iceDraw.count, 1u);
+    // Translucent facets can overlap. A still must blend them in lattice
+    // order, independent of which workgroup reaches this point first.
+    var slot: u32;
+    if frame.shot.w > .5 {
+        slot = (group.y * groups.x + group.x) * ICE_SIDE * ICE_SIDE + i;
+    } else {
+        slot = atomicAdd(&iceDraw.count, 1u);
+    }
     iceDraw.visible[slot] = IceGrain(vec4f(centre, size), vec4f(up, kind + .5 * pick.y), vec4f(axis, pick.w));
 }
 
@@ -147,6 +156,9 @@ struct IceFace {
                      @location(5) plate: vec3f, @location(6) plateN: vec3f,
                      @location(7) needle: vec3f, @location(8) needleN: vec3f,
                      @location(9) chip: vec3f, @location(10) chipN: vec3f) -> IceFace {
+    if centre.w == 0. {
+        return IceFace(vec4f(2.,2.,2.,1.), vec3f(0.), vec3f(0.), vec4f(0.));
+    }
     let tilt = fract(up.w) * 1.90 - .475;
     let normal = normalize(up.xyz + cross(axis.xyz, up.xyz) * tilt);
     let basis = mat3x3f(axis.xyz, normal, cross(axis.xyz, normal));

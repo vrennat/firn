@@ -99,7 +99,7 @@ pub(super) fn run(
     let mut pilot = Pilot::new(Plan::Glide, 17);
 
     let mut draw = |label: &str, session: &mut GameSession| -> Result<(), String> {
-        renderer.cfg = session.render_cfg;
+        super::follow_session(&mut renderer.cfg, session.render_cfg);
         if session.take_camera_cut() {
             renderer.camera_cut();
         }
@@ -257,7 +257,7 @@ pub(super) fn run_expedition(
     let mut pilot = Pilot::new(Plan::Glide, 7);
 
     let mut draw = |label: &str, session: &mut GameSession| -> Result<(), String> {
-        renderer.cfg = session.render_cfg;
+        super::follow_session(&mut renderer.cfg, session.render_cfg);
         let (clear, spray) = session.take_pending_spray();
         renderer.emit_spray(gpu, &*session.ride.hill, clear, &spray);
         let snap = session.last_snapshot.clone();

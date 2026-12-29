@@ -79,7 +79,7 @@ pub(super) fn run(
         game.step_frame(1. / hz, input, DVec2::ZERO, Default::default());
         renderer.others = locals.frame(&mut game, |i| renderer.skiers.fitting(i));
         seen += renderer.others.iter().filter(|s| s.fade > 0.5).count();
-        renderer.cfg = game.render_cfg;
+        super::follow_session(&mut renderer.cfg, game.render_cfg);
         if game.take_camera_cut() {
             renderer.camera_cut();
         }

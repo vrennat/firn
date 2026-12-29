@@ -16,6 +16,7 @@ pub(super) struct Crystals {
 // draw at the head of the instance buffer. One thread can add at most one grain.
 const GROUPS: u32 = 40;
 const SIDE: u32 = 8;
+const SITES: u32 = (GROUPS * SIDE).pow(2);
 const DRAW: u64 = size_of::<util::DrawIndirectArgs>() as u64;
 const STRIDE: u64 = 48;
 
@@ -66,10 +67,9 @@ impl Crystals {
             compilation_options: Default::default(),
             cache: None,
         });
-        let capacity = u64::from(GROUPS * SIDE).pow(2);
         let placed = d.create_buffer(&BufferDescriptor {
             label: Some("ice instances"),
-            size: DRAW + capacity * STRIDE,
+            size: DRAW + u64::from(SITES) * STRIDE,
             usage: BufferUsages::STORAGE
                 | BufferUsages::VERTEX
                 | BufferUsages::INDIRECT
@@ -138,9 +138,14 @@ impl Crystals {
         }
     }
 
-    pub(super) fn place(&self, enc: &mut CommandEncoder, scene: &BindGroup) {
-        // Only the instance count changes between pictures.
-        enc.clear_buffer(&self.placed, 4, Some(4));
+    pub(super) fn place(&self, enc: &mut CommandEncoder, scene: &BindGroup, frozen: bool) {
+        // For a still, reserve one slot per lattice site and clear the
+        // rejected sites too. Live frames only need an empty draw count.
+        if frozen {
+            enc.clear_buffer(&self.placed, DRAW, None);
+        } else {
+            enc.clear_buffer(&self.placed, 4, Some(4));
+        }
         let mut pass = enc.begin_compute_pass(&ComputePassDescriptor::default());
         pass.set_pipeline(&self.scatter);
         pass.set_bind_group(0, scene, &[]);
@@ -148,11 +153,15 @@ impl Crystals {
         pass.dispatch_workgroups(GROUPS, GROUPS, 1);
     }
 
-    pub(super) fn draw(&self, pass: &mut RenderPass) {
+    pub(super) fn draw(&self, pass: &mut RenderPass, frozen: bool) {
         pass.set_pipeline(&self.facets);
         pass.set_vertex_buffer(0, self.placed.slice(DRAW..));
         pass.set_vertex_buffer(1, self.shapes.slice(..));
-        pass.draw_indirect(&self.placed, 0);
+        if frozen {
+            pass.draw(0..VERTICES as u32, 0..SITES);
+        } else {
+            pass.draw_indirect(&self.placed, 0);
+        }
     }
 }
 

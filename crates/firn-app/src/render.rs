@@ -1031,6 +1031,10 @@ impl Renderer {
         let aloft = air.mean.normalize_or(DVec3::new(0.9, 0., -0.44)) * 11. + air.mean * 0.8;
         let drift = (aloft * s.time).as_vec3();
         let [fade, end] = self.trails.fine;
+        #[cfg(not(target_arch = "wasm32"))]
+        let frozen = self.still.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let frozen = false;
         let mut frame = Frame {
             sky,
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
@@ -1053,7 +1057,7 @@ impl Renderer {
                 0.,
                 f32::from(view.shot.helmet),
                 f32::from(self.cfg.snow_layers.transmission && !self.cfg.low && !night),
-                0.,
+                f32::from(frozen),
             ),
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, swell as f32, fade, end),
@@ -1109,7 +1113,7 @@ impl Renderer {
             && levels[0].z > 0.
             && view.eye.y - hill.height(view.eye.x, view.eye.z) < 5.;
         if crystals {
-            self.crystals.place(&mut enc, &self.groups[0]);
+            self.crystals.place(&mut enc, &self.groups[0], frozen);
         }
         self.size_targets(g, size);
         let t = self.targets.as_ref().unwrap();
@@ -1222,10 +1226,6 @@ impl Renderer {
             pass.set_bind_group(0, &self.groups[0], &[]);
             pass.set_bind_group(1, &self.light.group, &[]);
             pass.set_bind_group(2, &self.dye.group, &[]);
-            #[cfg(not(target_arch = "wasm32"))]
-            let frozen = self.still.is_some();
-            #[cfg(target_arch = "wasm32")]
-            let frozen = false;
             if !frozen {
                 self.clip.draw(&mut pass);
             }
@@ -1241,7 +1241,7 @@ impl Renderer {
             // A facet blends with the lit snow and writes depth. Both live
             // and photographic terrain must have supplied colour first.
             if crystals {
-                self.crystals.draw(&mut pass);
+                self.crystals.draw(&mut pass, frozen);
             }
             self.ranges.draw_forest(&mut pass);
             // Prepass already populated depth for terrain, ranges, skiers and props,

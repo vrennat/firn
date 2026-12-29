@@ -61,7 +61,7 @@ impl Play<'_> {
             self.game.screen,
             Screen::Loading { .. } | Screen::Places | Screen::MountainMap
         );
-        self.renderer.cfg = self.game.render_cfg;
+        super::follow_session(&mut self.renderer.cfg, self.game.render_cfg);
         if self.game.take_camera_cut() {
             self.renderer.camera_cut();
         }

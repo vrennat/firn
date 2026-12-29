@@ -31,7 +31,7 @@ use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
     ride::Ride,
-    settings::{GraphicsTier, SnowLayers},
+    settings::{GraphicsTier, Settings, SnowLayers},
 };
 use firn_sim::test_hill::Lane;
 use wgpu::*;
@@ -60,6 +60,15 @@ fn snow_layers(list: &str) -> Result<SnowLayers, String> {
         }
     }
     Ok(layers)
+}
+
+/// Follow the session's light, weather and budget, keeping the snow layers
+/// picked for this capture with --snow or render.ron across every frame.
+fn follow_session(cfg: &mut Settings, session: Settings) {
+    *cfg = Settings {
+        snow_layers: cfg.snow_layers,
+        ..session
+    };
 }
 
 pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
@@ -719,6 +728,9 @@ mod tests {
         let _ = photo(false);
         let ground = photo(false);
         let ice = photo(true);
+        let repeat = photo(true);
+        let differences = ice.iter().zip(&repeat).filter(|(a, b)| a != b).count();
+        assert_eq!(differences, 0, "ice changed on a second still exposure");
         let brightness = |p: &[u8; 4]| p[..3].iter().copied().map(u16::from).sum::<u16>();
         let mut changed = 0;
         let mut darkened = 0;
@@ -732,6 +744,27 @@ mod tests {
             darkened * 100 < changed,
             "{darkened} dark pixels among {changed} changed"
         );
+    }
+
+    #[test]
+    fn capture_keeps_its_snow_layers_when_the_session_changes() {
+        for selection in ["none", "crystals,settle", "all"] {
+            let layers = snow_layers(selection).unwrap();
+            let mut cfg = Settings {
+                snow_layers: layers,
+                ..Settings::default()
+            };
+            for storm in [0., 0.75, 1.] {
+                let session = Settings {
+                    storm,
+                    snow_layers: snow_layers("powder").unwrap(),
+                    ..Settings::default()
+                };
+                follow_session(&mut cfg, session);
+                assert_eq!(cfg.snow_layers, layers);
+                assert_eq!(cfg.storm, storm);
+            }
+        }
     }
 
     #[test]

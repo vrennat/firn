@@ -68,7 +68,7 @@ pub(super) fn run(
     let mut ui = UiOverlay::new_headless(gpu, texture.format());
     let mut session = GameSession::new_sync(settings, true)?;
     let mut draw = |label: &str, session: &mut GameSession, own: Option<View>| {
-        renderer.cfg = session.render_cfg;
+        super::follow_session(&mut renderer.cfg, session.render_cfg);
         if session.take_camera_cut() {
             renderer.camera_cut();
         }
