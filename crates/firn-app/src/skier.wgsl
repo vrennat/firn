@@ -24,6 +24,8 @@ struct Skier {
     // Opacity, spare, snow from a fall, wearer of the camera.
     state: vec4f,
     visibility: vec4f,
+    // Left, right, front and back at the hips and chest.
+    contactSnow: array<vec4f, 2>,
     bones: array<array<vec4f, 2>, 96>,
     table: array<Material, 31>,
     cloth: Cloth
@@ -53,7 +55,8 @@ struct Body {
     @location(5) @interpolate(perspective, centroid) state: vec4f,
     @location(6) @interpolate(flat) slot: u32,
     @location(7) @interpolate(perspective, centroid) ledge: f32,
-    @location(8) @interpolate(flat) visible: f32
+    @location(8) @interpolate(flat) visible: f32,
+    @location(9) @interpolate(perspective, centroid) contact: f32
 }
 
 fn turned(q: vec4f, v: vec3f) -> vec3f {
@@ -112,8 +115,13 @@ fn tousled(bind: vec3f, cloth: vec2f, long: f32, real: vec4f, j: vec4u, wt: vec4
     let p = skier.origin.xyz + place;
     // Cloth between two bones that have turned against each other crumples.
     let squeeze = saturate(16. * wt.x * wt.y * (1. - abs(near)));
+    // Bind normals keep the patch on the same face through a roll. Out
+    // on a sleeve, use its side of the body instead of the inner arm normal.
+    let coat = mix(skier.contactSnow[0], skier.contactSnow[1], smoothstep(.80, 1.14, pos.y));
+    let side = mix(n.x, sign(pos.x), smoothstep(.10, .32, abs(pos.x)));
+    let contact = dot(coat, max(vec4f(0.), vec4f(side, -side, n.z, -n.z)));
     return Body(onScreen(p), p, wind.n, pos, cloth, edge * vec4f(.25, .25, .25, 1.),
-        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w]);
+        vec4f(n.w * unshaded(place, wind.n, slot.x), f32(slot.y) / 255., squeeze, f32(slot.z)), slot.x, n.y, skier.visibility[slot.w], contact);
 }
 
 // Fades by leaving out samples, so that nothing has to be sorted.
@@ -644,7 +652,8 @@ struct Shade {
     // As the coat thins, body warmth clears the jacket and sleeves
     // before the shins. Keep the spray load on boots and skis.
     let warmth = smoothstep(.42, .96, t.bind.y) * (1. - smoothstep(1.48, 1.68, t.bind.y));
-    let remaining = max(0., skier.state.z - .22 * warmth) * (1. - .18 * warmth);
+    let crust = mix(min(t.contact, skier.state.z), skier.state.z, .16 + .84 * lowHem);
+    let remaining = max(0., crust - .22 * warmth) * (1. - .18 * warmth);
     let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * remaining;
     let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth);
     let load = max(loose, packed);

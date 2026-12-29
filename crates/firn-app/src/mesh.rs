@@ -56,6 +56,8 @@ pub struct SkinPose {
     pub snow_cling: f32,
     /// How much of it reached the whole body in a fall, also 0 to 1.
     pub packed_snow: f32,
+    /// Snow pressed into the left, right, front and back of the hips and chest.
+    pub contact_snow: [glam::Vec4; 2],
     /// The wind in the clothes.
     pub cloth: crate::character::cloth::Blown,
 }

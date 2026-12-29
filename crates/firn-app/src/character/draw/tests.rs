@@ -2,6 +2,39 @@ use super::*;
 use crate::character::{Bone, SKI_BONES, model::Model};
 use firn_sim::ski::SkiShape;
 
+#[test]
+fn contact_snow_and_the_bones_after_it_match_the_shader() {
+    use std::mem::offset_of;
+    use wgpu::naga::{TypeInner, front::wgsl::parse_str};
+
+    let source = concat!(
+        include_str!("../../lens.wgsl"),
+        include_str!("../../light.wgsl"),
+        include_str!("../../cloth.wgsl"),
+        include_str!("../../skier.wgsl")
+    );
+    let module = parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    let (_, skier) = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some("Skier"))
+        .unwrap();
+    let TypeInner::Struct { members, span } = &skier.inner else {
+        panic!("expected a skier uniform");
+    };
+    assert_eq!(*span as usize, size_of::<Skier>());
+    for (name, offset) in [
+        ("contactSnow", offset_of!(Skier, contact_snow)),
+        ("bones", offset_of!(Skier, bones)),
+    ] {
+        let member = members
+            .iter()
+            .find(|m| m.name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(member.offset as usize, offset, "{name}");
+    }
+}
+
 /// Skis of another length change only when their mesh is there. Until then those on the
 /// feet stay stiff: they are no measure for how others bend.
 #[test]
