@@ -910,7 +910,10 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_crash, "expected skier to actually collide with the finish support");
+        assert!(
+            saw_crash,
+            "expected skier to actually collide with the finish support"
+        );
         assert!(
             completed,
             "colliding with finish support from the run must count as Complete, arrival={:?}",
