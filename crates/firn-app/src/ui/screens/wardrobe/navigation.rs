@@ -9,6 +9,8 @@ pub(super) fn draw(
     room: &Wardrobe,
     bar: Rect,
     s: f32,
+    device: InputDevice,
+    pad: PadStyle,
 ) -> (Option<Dress>, f32) {
     let Some(current) = room.tab.section() else {
         return (None, bar.top());
@@ -40,6 +42,45 @@ pub(super) fn draw(
         .default_size(strip.size())
         .show(ctx, |ui| {
             ui.set_min_size(strip.size());
+            let strip = if current == Section::Face {
+                for (forward, glyph) in [
+                    (false, PromptGlyph::PrevOutfit),
+                    (true, PromptGlyph::NextOutfit),
+                ] {
+                    let x = if forward {
+                        strip.right() - 15. * s
+                    } else {
+                        strip.left() + 15. * s
+                    };
+                    let size = s * 0.9;
+                    let at = pos2(x, strip.center().y);
+                    let hit = ui
+                        .interact(
+                            Rect::from_center_size(at, vec2(30. * s, strip.height())),
+                            ui.scope_id().with(("face_page", forward)),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if hit.hovered() {
+                        ui.painter().rect_filled(hit.rect, 4., theme.panel_hi());
+                    }
+                    paint_badge(
+                        ui.painter(),
+                        theme,
+                        at - vec2(glyph.width(device, pad, size) * 0.5, 0.),
+                        glyph,
+                        device,
+                        pad,
+                        size,
+                    );
+                    if hit.clicked() {
+                        picked = Some(room.face_page(forward));
+                    }
+                }
+                strip.shrink2(vec2(34. * s, 0.))
+            } else {
+                strip
+            };
             let gap = 4. * s;
             let pitch = (strip.width() + gap) / parts.len() as f32;
             for (i, &tab) in parts.iter().enumerate() {
@@ -67,7 +108,7 @@ pub(super) fn draw(
                     );
                 }
                 let label = if tab == Tab::Body {
-                    "Build & face"
+                    "Proportions"
                 } else {
                     tab.label()
                 };

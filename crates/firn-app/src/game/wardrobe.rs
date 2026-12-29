@@ -2,13 +2,15 @@
 //! stands on a block of snow in front of the mountain meanwhile. The look
 //! itself is `settings.look`, so the next choice can be made while the last is being sewn.
 
+mod sculpt;
 mod sections;
+pub use sculpt::{FacePage, Feature};
 pub(crate) use sections::Section;
 
 use super::*;
 use crate::character::{
     draw::{Fitting, Shown},
-    look::{Body, DYES, Dye, FACES, Look, Part, Pattern, SKIN_TONES, presets},
+    look::{Body, DYES, Dye, FACES, Look, Part, Pattern, SKIN_TONES, Sculpt, presets},
     model::Model,
     people::bare_face,
 };
@@ -22,8 +24,14 @@ struct Tuning {
     sun_side: f64,
     direct: [f32; 3],
     ambient: [f32; 3],
+    face_fill: [f32; 3],
     exposure: f32,
     whole: Shot,
+    portrait: Shot,
+    detail: Shot,
+    eyes: Shot,
+    mouth: Shot,
+    profile: Shot,
     head: Shot,
     upper: Shot,
     back: Shot,
@@ -53,17 +61,11 @@ pub enum Tab {
     Looks,
     Share,
     Body,
+    Sculpt(FacePage),
     Part(Part),
 }
 
-const BODY: [Row; 6] = [
-    Row::Piece,
-    Row::Height,
-    Row::Build,
-    Row::Shape,
-    Row::Face,
-    Row::Skin,
-];
+const BODY: [Row; 4] = [Row::Piece, Row::Height, Row::Build, Row::Shape];
 
 impl Tab {
     /// The gear picker uses the same full-body fitting and colour tools as Skier.
@@ -73,6 +75,7 @@ impl Tab {
     pub fn all() -> impl Iterator<Item = Self> {
         [Self::Looks, Self::Body]
             .into_iter()
+            .chain(FacePage::ALL.map(Self::Sculpt))
             .chain(Part::ALL.map(Self::Part))
             .filter(|&tab| tab != Self::POLES)
     }
@@ -82,7 +85,7 @@ impl Tab {
             Self::Looks => "Looks",
             Self::Share => "Share outfit",
             Self::Body => "Body",
-            // Its rows are beards and buffs. The face itself is chosen with the body.
+            Self::Sculpt(page) => page.label(),
             Self::Part(Part::Face) => "Face cover",
             Self::Part(part) => part.label(),
         }
@@ -96,6 +99,7 @@ impl Tab {
                 .collect(),
             Self::Share => vec![Row::Copy, Row::Paste],
             Self::Body => BODY.to_vec(),
+            Self::Sculpt(page) => page.rows().to_vec(),
             Self::Part(part) => {
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
                 (part != Part::Poles)
@@ -140,6 +144,7 @@ pub enum Row {
     Build,
     Shape,
     Face,
+    Sculpt(Feature),
     Skin,
     Style,
     Pattern,
@@ -160,8 +165,9 @@ impl Row {
             (Self::Height, _) => "Height",
             (Self::Build, _) => "Build",
             (Self::Shape, _) => "Hips to shoulders",
-            (Self::Face, _) => "Features",
-            (Self::Skin, _) => "Skin",
+            (Self::Face, _) => "Base face",
+            (Self::Sculpt(feature), _) => feature.label(),
+            (Self::Skin, _) => "Skin tone",
             (Self::Style, _) => "Style",
             (Self::Pattern, _) => "Pattern",
             (Self::Dye(i), Tab::Part(part)) => part.dyes()[i],
@@ -181,6 +187,7 @@ impl Row {
         match (self, tab) {
             (Self::Height | Self::Build | Self::Shape, _) => Body::STEPS.into(),
             (Self::Face, _) => FACES.len(),
+            (Self::Sculpt(_), _) => Sculpt::STEPS.into(),
             (Self::Skin, _) => SKIN_TONES.len(),
             (Self::Style, Tab::Part(part)) => part.styles().len(),
             (Self::Pattern, Tab::Part(part)) => part.patterns().len(),
@@ -199,6 +206,7 @@ impl Row {
             (Self::Build, _) => look.body.build.into(),
             (Self::Shape, _) => look.body.shape.into(),
             (Self::Face, _) => look.features(),
+            (Self::Sculpt(feature), _) => look.sculpt.0[feature as usize].into(),
             (Self::Skin, _) => look.skin.into(),
             // Styles that are drawn alike are one here.
             (Self::Style, Tab::Part(part)) => look.drawn().part(part).style.into(),
@@ -220,6 +228,9 @@ impl Row {
             (Self::Build, _) => look.body.build = small,
             (Self::Shape, _) => look.body.shape = small,
             (Self::Face, _) => look.set_features(value),
+            (Self::Sculpt(feature), Tab::Sculpt(_)) => {
+                look.sculpt.0[feature as usize] = value.min(usize::from(Sculpt::STEPS - 1)) as u8;
+            }
             (Self::Skin, _) => {
                 let face = look.features();
                 look.skin = small;
@@ -248,6 +259,8 @@ pub enum Dress {
     /// Moves the focus to a row.
     Focus(usize),
     Set(Row, usize),
+    ResetFeature,
+    TurnFace,
     Random,
     Previous,
     Next,
@@ -383,9 +396,12 @@ pub struct Wardrobe {
     place: DVec3,
     ahead: DVec3,
     shot: Shot,
+    portrait: sculpt::Portrait,
     turn: f64,
     /// The side a part is seen from, until the skier has turned there.
     goal: Option<f64>,
+    /// A horizontal arrow also feeds the camera until the key is released.
+    navigating: bool,
     zoom: f64,
     /// When the skier last stood still on purpose.
     touched: f64,
@@ -446,7 +462,9 @@ impl Wardrobe {
             ahead: DVec3::new(ahead.x, 0., ahead.y),
             turn: shot.turn,
             shot,
+            portrait: Default::default(),
             goal: None,
+            navigating: false,
             zoom: 1.,
             touched: 0.,
             view,
@@ -468,13 +486,33 @@ impl Wardrobe {
     }
 
     pub fn zoom_by(&mut self, factor: f64) {
-        self.zoom = (self.zoom * factor).clamp(0.55, 1.35);
+        self.zoom = (self.zoom * factor).clamp(if self.on_face() { 0.8 } else { 0.55 }, 1.35);
+    }
+
+    pub fn side_on(&self) -> bool {
+        angle_to(0., self.goal.unwrap_or(self.turn)).abs() > 0.7
+    }
+
+    /// Triggers move between face pages without replacing the skier.
+    pub(crate) fn face_page(&self, forward: bool) -> Dress {
+        let tab = self.tab.next_part(if forward { 1 } else { -1 });
+        if self.row == 0 {
+            Dress::Browse(tab)
+        } else {
+            Dress::Tab(tab)
+        }
     }
 
     fn wanted(&self) -> Shot {
         let c = &self.cfg;
         match self.tab {
-            Tab::Body if self.on_face() => c.head,
+            Tab::Sculpt(page) => match page.rows().get(self.row) {
+                Some(Row::Sculpt(Feature::Chin | Feature::Bridge)) => c.profile,
+                Some(Row::Sculpt(Feature::Nose | Feature::Lines | Feature::Freckles)) => c.detail,
+                Some(Row::Sculpt(Feature::Mouth | Feature::Lips)) => c.mouth,
+                _ if page == FacePage::Eyes => c.eyes,
+                _ => c.portrait,
+            },
             Tab::Looks | Tab::Share | Tab::Body => c.whole,
             Tab::Part(part) => match part {
                 Part::Hair | Part::Headwear | Part::Eyewear | Part::Face | Part::Scarf => c.head,
@@ -490,20 +528,21 @@ impl Wardrobe {
 
     /// Whether the face itself is being chosen.
     fn on_face(&self) -> bool {
-        self.tab == Tab::Body && matches!(BODY.get(self.row), Some(Row::Face | Row::Skin))
+        matches!(self.tab, Tab::Sculpt(_))
     }
 
     /// What the skier has on in the picture: nothing before a face that is being chosen.
     fn fitted(&self, look: &Look) -> Look {
-        if self.tab == Tab::Part(Part::Hair) {
+        if self.on_face() || self.tab == Tab::Part(Part::Hair) {
             // Only the fitting preview changes. The rider keeps the helmet.
             let mut preview = bare_face(*look);
             if let Some(none) = Part::Headwear.styles().iter().find(|s| s.name == "None") {
                 preview.part_mut(Part::Headwear).style = none.like;
             }
+            if self.on_face() {
+                preview.part_mut(Part::Face).style = 0;
+            }
             preview
-        } else if self.on_face() {
-            bare_face(*look)
         } else {
             *look
         }
@@ -521,13 +560,14 @@ impl Wardrobe {
 
     /// Moves the focus, and the skier when another part of him is to be seen.
     fn focus(&mut self, row: usize) {
-        let before = self.on_face();
+        let before = self.wanted().turn;
         self.row = row;
         if self.tab == Tab::Looks && row < presets().len() {
             self.look_column = row % 2;
         }
-        if self.on_face() != before {
+        if self.on_face() && self.wanted().turn != before {
             self.goal = Some(self.wanted().turn);
+            self.zoom = 1.;
         }
     }
 
@@ -557,7 +597,7 @@ impl Wardrobe {
                 row
             }
             Tab::Share | Tab::POLES => 0,
-            Tab::Body | Tab::Part(_) => usize::from(!browse),
+            Tab::Body | Tab::Sculpt(_) | Tab::Part(_) => usize::from(!browse),
         };
         self.in_palette = false;
         self.zoom = 1.;
@@ -582,9 +622,20 @@ impl Wardrobe {
     fn advance(&mut self, look: &Look, dt: f64, still: bool) -> View {
         self.clock += dt;
         let want = self.wanted();
-        let ease = if still { 1. } else { 1. - (-dt * 6.).exp() };
+        let face = self.on_face();
+        let ease = if still {
+            1.
+        } else {
+            1. - (-dt * if face { 10. } else { 6. }).exp()
+        };
+        let size = f64::from(self.worn.as_ref().unwrap_or(look).body.scale());
+        let aim = if face {
+            self.portrait.target(self.place, self.ahead, size, want.at)
+        } else {
+            self.place + DVec3::Y * want.at * size
+        };
+        let target = self.portrait.follow(aim, ease);
         let s = &mut self.shot;
-        s.at += (want.at - s.at) * ease;
         s.away += (want.away - s.away) * ease;
         s.above += (want.above - s.above) * ease;
         if let Some(goal) = self.goal {
@@ -594,7 +645,7 @@ impl Wardrobe {
             if left.abs() < 0.02 {
                 self.goal = None;
             }
-        } else if self.clock - self.touched > self.cfg.rest && !still {
+        } else if !self.on_face() && self.clock - self.touched > self.cfg.rest && !still {
             self.turn += self.cfg.spin * dt;
         }
         // Before a face that is being chosen nothing is worn.
@@ -604,8 +655,6 @@ impl Wardrobe {
         }
         self.dt = dt;
 
-        let size = f64::from(self.worn.as_ref().unwrap_or(look).body.scale());
-        let target = self.place + DVec3::Y * self.shot.at * size;
         let [x, aspect] = self.stage.map(f64::from);
         // On a narrow stage, leave space for both sleeves and the tips of
         // the skis. The close-up still follows the player's own zoom.
@@ -636,13 +685,15 @@ impl GameSession {
         let room = self.wardrobe.as_mut()?;
         let toward = (-room.ahead.x).atan2(-room.ahead.z);
         let look = room.fitted(&self.settings.look);
-        Some(room.model.show(
+        let shown = room.model.show(
             fitting,
             &look,
             std::mem::take(&mut room.dt),
             room.place,
             toward + room.turn,
-        ))
+        );
+        room.portrait.observe(&shown);
+        Some(shown)
     }
 
     pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo, tab: Tab) {
@@ -669,12 +720,17 @@ impl GameSession {
             let to = &mut self.render_cfg;
             to.night = false;
             to.direct = room.cfg.direct;
-            to.ambient = room.cfg.ambient;
+            to.ambient = if room.on_face() {
+                room.cfg.face_fill
+            } else {
+                room.cfg.ambient
+            };
             to.exposure = room.cfg.exposure;
         }
     }
 
     fn show_model(&mut self, dt: f64) {
+        self.light_wardrobe();
         if let Some(room) = &mut self.wardrobe {
             let still = self.settings.reduced_motion;
             self.last_view = room.advance(&self.settings.look, dt, still);
@@ -685,7 +741,12 @@ impl GameSession {
         let Some(room) = &mut self.wardrobe else {
             return;
         };
-        room.turn_by(look.x * dt * 2.6);
+        // Menu repeats only fire periodically, but a held arrow contributes
+        // to look on every frame. Leave the right stick free between edits.
+        room.navigating = look.x != 0. && (room.navigating || actions.left || actions.right);
+        if !room.navigating {
+            room.turn_by(look.x * dt * 2.6);
+        }
         self.wardrobe_input(actions);
         if self.wardrobe.is_some() {
             self.show_model(dt);
@@ -704,6 +765,9 @@ impl GameSession {
         let count = row.count(tab);
         let to = |by: i32| {
             let now = row.value(tab, &self.settings.look) as i32;
+            if let Row::Sculpt(feature) = row {
+                return Dress::Set(row, feature.step(now as usize, by > 0));
+            }
             let last = count.max(1) as i32;
             let to = if row.is_slider() {
                 (now + by).clamp(0, last - 1)
@@ -729,12 +793,16 @@ impl GameSession {
         {
             let section = section.step(actions.tab_next);
             Some(Dress::Browse(room.last_in(section)))
+        } else if room.on_face() && actions.action_x {
+            Some(Dress::ResetFeature)
         } else if actions.action_x {
             Some(Dress::Random)
         } else if actions.action_y {
             Some(Dress::Undo)
         } else if actions.outfit_prev != actions.outfit_next {
-            Some(if actions.outfit_prev {
+            Some(if room.on_face() {
+                room.face_page(actions.outfit_next)
+            } else if actions.outfit_prev {
                 Dress::Previous
             } else {
                 Dress::Next
@@ -758,6 +826,7 @@ impl GameSession {
                     None
                 }
                 Row::Piece => Some(Dress::Focus(1)),
+                Row::Sculpt(_) => Some(Dress::TurnFace),
                 Row::Share => Some(Dress::Tab(Tab::Share)),
                 Row::Preset(_) => Some(Dress::Set(row, 0)),
                 Row::Copy => Some(Dress::Copy),
@@ -826,10 +895,31 @@ impl GameSession {
                     if !matches!(row, Row::Dye(_)) {
                         room.in_palette = false;
                     }
+                } else if matches!(row, Row::Sculpt(_)) {
+                    return;
                 }
                 let mut look = before;
                 row.set(room.tab, &mut look, value);
                 self.change_look(look, Some(row));
+            }
+            Dress::ResetFeature => {
+                if let Some(&row @ Row::Sculpt(_)) = room.tab.rows().get(room.row) {
+                    let mut look = before;
+                    row.set(room.tab, &mut look, 0);
+                    // Reset is one undo step even immediately after a drag.
+                    self.change_look(look, None);
+                }
+            }
+            Dress::TurnFace => {
+                if room.on_face() {
+                    room.goal = Some(if room.side_on() {
+                        0.
+                    } else {
+                        room.cfg.profile.turn
+                    });
+                    room.zoom = 1.;
+                    self.play_ui(UiSound::Move);
+                }
             }
             Dress::Random => {
                 // Not the skier who is there already.
@@ -1084,6 +1174,151 @@ mod tests {
     }
 
     #[test]
+    fn held_adjustments_do_not_turn_the_face_and_manual_orbit_recovers() {
+        let mut game = open();
+        game.settings.reduced_motion = true;
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Eyes)));
+        game.show_model(DT);
+        let original = game.wardrobe.as_ref().unwrap().turn;
+        for i in 0..48 {
+            game.step_wardrobe(
+                DT,
+                DVec2::X,
+                MenuActions {
+                    right: i == 0 || i >= 20 && i % 6 == 0,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 7);
+        assert_eq!(game.wardrobe.as_ref().unwrap().turn, original);
+        game.step_wardrobe(DT, DVec2::ZERO, MenuActions::default());
+        game.step_wardrobe(DT, DVec2::X, MenuActions::default());
+        assert!(game.wardrobe.as_ref().unwrap().turn > original);
+    }
+
+    #[test]
+    fn face_shortcuts_change_pages_without_replacing_an_outfit() {
+        let mut game = open();
+        game.dress(Dress::Random);
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
+        game.dress(Dress::Set(Row::Sculpt(Feature::Chin), 6));
+        let sculpted = game.settings.look;
+        let history = game.settings.outfits.clone();
+        press(&mut game, |a| a.outfit_next = true);
+        let room = game.wardrobe.as_ref().unwrap();
+        assert_eq!(room.tab, Tab::Sculpt(FacePage::Eyes));
+        assert_eq!(room.row, 1);
+        press(&mut game, |a| a.outfit_prev = true);
+        press(&mut game, |a| a.up = true);
+        press(&mut game, |a| a.outfit_prev = true);
+        let room = game.wardrobe.as_ref().unwrap();
+        assert_eq!(room.tab, Tab::Sculpt(FacePage::Skin));
+        assert_eq!(room.row, 0);
+        assert_eq!(game.settings.look, sculpted);
+        assert_eq!(game.settings.outfits, history);
+    }
+
+    #[test]
+    fn sculpting_each_feature_keeps_the_skier_and_undoes_one_gesture_at_a_time() {
+        let mut game = open();
+        let start = game.settings.look;
+        let mut covered = [false; 14];
+        for page in FacePage::ALL {
+            let tab = Tab::Sculpt(page);
+            game.dress(Dress::Tab(tab));
+            for (i, &row) in page.rows().iter().enumerate() {
+                let Row::Sculpt(feature) = row else { continue };
+                let slot = feature as usize;
+                assert!(!std::mem::replace(&mut covered[slot], true));
+                game.dress(Dress::Focus(i));
+                for _ in 0..10 {
+                    press(&mut game, |a| a.right = true);
+                }
+                let mut edited = start;
+                edited.sculpt.0[slot] = 7;
+                assert_eq!(game.settings.look, edited, "{feature:?}");
+                press(&mut game, |a| a.action_x = true);
+                assert_eq!(game.settings.look, start);
+                press(&mut game, |a| a.action_y = true);
+                assert_eq!(game.settings.look, edited);
+                press(&mut game, |a| a.action_y = true);
+                assert_eq!(game.settings.look, start);
+                press(&mut game, |a| a.left = true);
+                let first = if feature.bipolar() {
+                    3
+                } else if feature == Feature::Iris {
+                    7
+                } else {
+                    1
+                };
+                assert_eq!(row.value(tab, &game.settings.look), first);
+                for _ in 0..10 {
+                    press(&mut game, |a| a.left = true);
+                }
+                assert_eq!(row.value(tab, &game.settings.look), 1);
+                game.dress(Dress::Undo);
+                assert_eq!(game.settings.look, start);
+            }
+        }
+        assert!(covered.into_iter().all(|v| v));
+        assert!(game.settings.look.code().starts_with("F1"));
+    }
+
+    #[test]
+    fn sculpt_preview_keeps_the_edited_part_in_view_on_short_and_tall_skiers() {
+        use crate::character::{Bone, skeleton::Skeleton};
+        let mut game = open();
+        game.settings.reduced_motion = true;
+        for height in [0, Body::STEPS - 1] {
+            game.settings.look.body.height = height;
+            for (page, field, local, profile) in [
+                (FacePage::Shape, Feature::Jaw, [0., -0.035, 0.09], false),
+                (FacePage::Shape, Feature::Chin, [0., -0.035, 0.09], true),
+                (FacePage::Eyes, Feature::Spacing, [0., 0.07, 0.09], false),
+                (FacePage::NoseLips, Feature::Bridge, [0., 0.06, 0.11], true),
+                (FacePage::NoseLips, Feature::Mouth, [0., 0.01, 0.1], false),
+                (FacePage::Skin, Feature::Freckles, [0., 0.07, 0.09], false),
+            ] {
+                game.dress(Dress::Tab(Tab::Sculpt(page)));
+                let at = page
+                    .rows()
+                    .iter()
+                    .position(|&r| r == Row::Sculpt(field))
+                    .unwrap();
+                game.dress(Dress::Focus(at));
+                for (stage, aspect) in [(0.49, 4. / 3.), (0.47, 16. / 9.), (0.28, 21. / 9.)] {
+                    game.wardrobe.as_mut().unwrap().stage = [stage, aspect];
+                    game.show_model(DT);
+                    let shown = game.model(Fitting::default()).unwrap();
+                    game.show_model(DT);
+                    let pose = &shown.pose;
+                    let shape = firn_sim::ski::SkiShape::preset(shown.skis);
+                    let rig = Skeleton::fitted([shape.tail(), shape.tip()], shown.look.body);
+                    let joint = rig.world_bone_position(Bone::Head, pose.origin, &pose.bones);
+                    let rotation = rig.world_bone_rotation(Bone::Head, &pose.bones);
+                    for x in [-0.055, 0., 0.055] {
+                        let p = joint + rotation * (DVec3::from_array(local) + DVec3::X * x);
+                        let (u, v) = game.last_view.project_uv(p, aspect).unwrap();
+                        assert!(
+                            u > stage + 0.015 && u < 0.985 && (0.06..0.83).contains(&v),
+                            "{height} {field:?} {aspect} ({u}, {v})"
+                        );
+                    }
+                    let room = game.wardrobe.as_ref().unwrap();
+                    assert_eq!(room.side_on(), profile);
+                    let turn = room.turn;
+                    game.wardrobe
+                        .as_mut()
+                        .unwrap()
+                        .advance(&game.settings.look, 8., false);
+                    assert!((game.wardrobe.as_ref().unwrap().turn - turn).abs() < 0.001);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn whoever_chooses_a_face_sees_it() {
         let mut session = open();
         let mut look = Look::default();
@@ -1093,6 +1328,7 @@ mod tests {
         let room = session.wardrobe.as_ref().unwrap();
         assert_eq!(room.fitted(&look), look);
         let whole = room.wanted().away;
+        session.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
         session.dress(Dress::Set(Row::Face, 1));
         let worn = session.settings.look;
         let room = session.wardrobe.as_ref().unwrap();
@@ -1103,7 +1339,7 @@ mod tests {
         assert_eq!(seen.features(), 1);
         // He keeps what he has on, and has it on again after that.
         assert_eq!(worn.part(Part::Face), look.part(Part::Face));
-        session.dress(Dress::Focus(0));
+        session.dress(Dress::Tab(Tab::Body));
         let room = session.wardrobe.as_ref().unwrap();
         assert_eq!(room.fitted(&worn), worn);
         assert!(room.wanted().away == whole);

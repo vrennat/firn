@@ -1,6 +1,7 @@
 //! Let the skier fill the stage. A short section bar opens the parts in that
 //! group. Only the page of edits can scroll, leaving navigation in reach.
 mod navigation;
+mod sculpt;
 
 use super::*;
 use crate::{
@@ -24,6 +25,7 @@ pub(super) fn draw_wardrobe(
     };
     let mut picked = None;
     let poles = room.tab == Tab::POLES;
+    let face = matches!(room.tab, Tab::Sculpt(_));
     let screen = ctx.content_rect();
     // Leave room for the whole colour grid and the skier, even at large UI.
     let scale = scale.min(screen.height() / 590.).min(screen.width() / 985.);
@@ -55,7 +57,7 @@ pub(super) fn draw_wardrobe(
     ];
     let look = session.settings.look;
     let (at, count) = session.settings.outfits.position(look);
-    if !poles && count > 0 {
+    if !poles && !face && count > 0 {
         let w = (inner - 102. * scale).min(255. * scale);
         let area = Rect::from_min_size(
             pos2(title.x + inner - w, title.y - 2. * scale),
@@ -103,7 +105,7 @@ pub(super) fn draw_wardrobe(
     }
 
     let bar = Rect::from_min_size(title + vec2(0., 66.) * scale, vec2(inner, 32. * scale));
-    let (nav, top) = navigation::draw(ctx, theme, &room, bar, scale);
+    let (nav, top) = navigation::draw(ctx, theme, &room, bar, scale, device, session.pad_style());
     picked = nav.or(picked);
     let rows = Rect::from_min_max(
         pos2(title.x, top),
@@ -146,15 +148,25 @@ pub(super) fn draw_wardrobe(
         });
 
     let mut actions = Vec::new();
+    let row = room.tab.rows_for(&look)[room.row];
     if !poles {
         actions.push((PromptGlyph::Tabs, "Section", UiCommand::None));
     }
-    actions.push((PromptGlyph::Navigate, "Choose", UiCommand::None));
-    let row = room.tab.rows_for(&look)[room.row];
+    if face {
+        actions.push((PromptGlyph::Vertical, "Row", UiCommand::None));
+        actions.push((
+            PromptGlyph::Horizontal,
+            if row == Row::Piece { "Part" } else { "Adjust" },
+            UiCommand::None,
+        ));
+    } else {
+        actions.push((PromptGlyph::Navigate, "Choose", UiCommand::None));
+    }
     let confirm = match (row, room.tab) {
         (Row::Dye(_), _) if room.in_palette => Some("Done"),
         (Row::Dye(_), _) => Some("Colours"),
         (Row::Piece, _) => Some("Edit"),
+        (Row::Sculpt(_), _) => Some(if room.side_on() { "Front" } else { "Profile" }),
         (Row::Share, _) => Some("Open"),
         (Row::Preset(_), _) => Some("Wear"),
         (Row::Copy | Row::Paste, _) => Some("Select"),
@@ -171,7 +183,15 @@ pub(super) fn draw_wardrobe(
     if let Some(label) = confirm {
         actions.push((PromptGlyph::Confirm, label, UiCommand::ConfirmWardrobe));
     }
-    if !poles {
+    if face {
+        if matches!(row, Row::Sculpt(_)) && row.value(room.tab, &look) != 0 {
+            actions.push((
+                PromptGlyph::ActionX,
+                "Reset",
+                UiCommand::Dress(Dress::ResetFeature),
+            ));
+        }
+    } else if !poles {
         actions.push((
             PromptGlyph::ActionX,
             "Random",
@@ -352,6 +372,7 @@ impl Page<'_> {
             let chosen = match row {
                 Row::Piece => continue,
                 Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, i, focused),
+                Row::Sculpt(feature) => self.sculpt(ui, feature, i, focused),
                 Row::Skin => {
                     let heading = self.heading(ui, row, focused, None);
                     let tones = SKIN_TONES
@@ -564,8 +585,12 @@ impl Page<'_> {
         let tab = self.room.tab;
         let last = (row.count(tab) - 1) as f32;
         let now = row.value(tab, self.look);
-        let text = (row == Row::Height).then(|| height_text(self.look.body, self.units));
-        let heading = self.heading(ui, row, focused, text.as_deref());
+        let text = if row == Row::Height {
+            height_text(self.look.body, self.units)
+        } else {
+            format!("{} / {}", now + 1, row.count(tab))
+        };
+        let heading = self.heading(ui, row, focused, Some(&text));
         let height = if self.compact { 21. } else { 30. };
         let size = vec2(self.width, height * scale);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
