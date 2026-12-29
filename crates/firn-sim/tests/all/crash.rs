@@ -980,6 +980,7 @@ fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     for name in [
         "Edge-ColdPowder-13-21-l",
         "Tree-Ice-33-37-r",
+        "Tree-Ice-14-19-r",
         "LowSide-Ice-7-10-l",
     ] {
         let case = all.iter().find(|case| case.name == name).unwrap();
@@ -987,34 +988,31 @@ fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
         let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
         sim.topple(&case.start);
         let idle = InputFrame::default();
-        let mut fastest: f64 = 0.;
-        let mut dropping: f64 = 0.;
+        let n = ground.surface(0., 0.).normal();
+        let mut gloves = [DVec3::ZERO; 2];
         for _ in 0..8000 {
             sim.step(&ground, &idle);
             let rag = sim.fall().unwrap();
             if rag.at_rest() {
                 break;
             }
-            fastest = [6, 9]
-                .map(|i| rag.bodies()[i].velocity.length())
-                .into_iter()
-                .fold(0., f64::max);
-            let n = ground.surface(0., 0.).normal();
-            dropping = [6, 9]
-                .map(|i| -rag.bodies()[i].velocity.dot(n))
-                .into_iter()
-                .fold(0., f64::max);
+            gloves = [6, 9].map(|i| rag.bodies()[i].velocity);
         }
         assert!(sim.fall().unwrap().at_rest());
-        assert!(
-            fastest < 0.3,
-            "{name} froze a moving glove at {fastest:.3} m/s"
-        );
-        assert!(
-            dropping < 0.15,
-            "{name} froze a falling glove at {dropping:.3} m/s"
-        );
         let rest = sim.snapshot().ragdoll;
+        for (i, v) in [6, 9].into_iter().zip(gloves) {
+            let speed = v.length();
+            let drop = -v.dot(n);
+            assert!(speed < 0.3, "{name} froze a moving glove at {speed:.3} m/s");
+            assert!(drop < 0.15, "{name} froze a falling glove at {drop:.3} m/s");
+            // In these falls nothing supports a glove a whole forearm
+            // above the chest, even if its velocity has already gone to zero.
+            let high = (rest[i].p - rest[2].p).dot(n);
+            assert!(
+                high < 0.27,
+                "{name} left a glove {high:.3} m above the chest"
+            );
+        }
         for _ in 0..1000 {
             sim.step(&ground, &idle);
             assert_eq!(sim.snapshot().ragdoll, rest);
