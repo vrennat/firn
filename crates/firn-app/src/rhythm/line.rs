@@ -66,6 +66,7 @@ pub(super) struct Line {
     next: usize,
     right: Option<bool>,
     in_flight: bool,
+    grabbed_at: Option<f64>,
 }
 
 impl Line {
@@ -84,6 +85,7 @@ impl Line {
             next: 0,
             right: None,
             in_flight: false,
+            grabbed_at: None,
         }
     }
 
@@ -160,6 +162,7 @@ impl Line {
             self.last = None;
             self.chain = 0;
             self.direction = DVec2::ZERO;
+            self.grabbed_at = None;
             self.in_flight = false;
             return;
         }
@@ -168,6 +171,14 @@ impl Line {
             return;
         }
 
+        // A player may be opening up for the landing on this very beat.
+        // Accept a grab released a few frames early, only in the same air.
+        if s.mode != SkierMode::Airborne || lift {
+            self.grabbed_at = None;
+        }
+        if s.mode == SkierMode::Airborne && s.trick.grab.is_some() {
+            self.grabbed_at = Some(self.time);
+        }
         let carve = self.edge(s);
         let trick = s.events.iter().find_map(|e| match *e {
             SimEvent::Trick {
@@ -193,22 +204,33 @@ impl Line {
             .events
             .iter()
             .any(|e| matches!(e, SimEvent::RailOn { .. }));
-        let bank = self.in_flight && (landing || trick.is_some());
-        if landing || rail || trick.is_some() {
+        // Firn normally judges the trick a few tenths after contact. Upgrade
+        // that landing in place. The verdict never consumes another accent.
+        if !landing
+            && let Some(t) = trick
+            && let Some(link) = self.last.as_mut()
+            && link.action == Move::Land
+            && self.time - link.at < 1.2
+        {
+            link.action = Move::Trick(t);
+            let extra = link.action.base() - Move::Land.base();
+            self.score += extra;
+            link.points += extra;
+        }
+        let bank = self.in_flight && landing;
+        if landing || rail {
             self.in_flight = false;
         }
         let target = self.chart.accents.get(self.next).map(|a| a.at);
         let offset = target.map_or(f64::INFINITY, |at| self.time - at);
         // A hold is sampled on the accent itself. A discrete action may
         // arrive from either side. Each accent can be claimed only once.
-        let action = if let Some(t) = trick {
-            Move::Trick(t)
-        } else if pop {
+        let action = if pop {
             Move::Pop
         } else if rail {
             Move::Grind
         } else if landing {
-            Move::Land
+            trick.map_or(Move::Land, Move::Trick)
         } else if lift && (offset - TAKEOFF_DELAY).abs() <= WINDOW {
             Move::Launch
         } else if carve {
@@ -219,7 +241,7 @@ impl Line {
             } else {
                 Move::Grind
             }
-        } else if offset >= 0. && s.mode == SkierMode::Airborne && s.trick.grab.is_some() {
+        } else if offset >= 0. && self.grabbed_at.is_some_and(|at| self.time - at < 0.08) {
             Move::Grab
         } else if offset >= 0. && s.mode == SkierMode::Airborne && s.trick.on {
             Move::Spin
@@ -245,7 +267,11 @@ impl Line {
             self.in_flight |= matches!(action, Move::Launch | Move::Pop | Move::Spin | Move::Grab);
         }
         let multiplier = 1 + (self.chain.saturating_sub(1) / 3).min(5);
-        let points = (action.base() + if bank && timed { 200 } else { 0 }) * multiplier;
+        let points = if matches!(action, Move::Trick(_)) {
+            Move::Land.base() * multiplier + (action.base() - Move::Land.base())
+        } else {
+            action.base() * multiplier
+        } + if bank && timed { 200 * multiplier } else { 0 };
         self.score += points;
         self.last = Some(Link {
             at: self.time,
@@ -348,6 +374,32 @@ mod tests {
         assert_eq!(run.hits, 3);
         run.step(3.66, &s);
         assert_eq!(run.score, 1700);
+    }
+
+    #[test]
+    fn a_delayed_trick_verdict_cannot_take_the_next_beat() {
+        let mut run = line();
+        let mut s = turn(true);
+        s.events.push(SimEvent::Landing { speed: 4. });
+        run.step(1., &s);
+        let touchdown = run.last.unwrap();
+        assert_eq!(touchdown.action, Move::Land);
+        let trick = Trick {
+            flips: -1,
+            ..Default::default()
+        };
+        s.events = vec![SimEvent::Trick {
+            trick,
+            landed: Landed::Clean,
+        }];
+        run.step(1.85, &s);
+        run.step(1.90, &s);
+        assert_eq!(run.score, 750);
+        assert_eq!(run.last.unwrap().at, touchdown.at);
+        assert_eq!(run.last.unwrap().action, Move::Trick(trick));
+        assert_eq!(run.hits, 1);
+        run.step(1.98, &turn(false));
+        assert_eq!(run.hits, 2);
     }
 
     #[test]

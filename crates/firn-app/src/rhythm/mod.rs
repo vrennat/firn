@@ -6,6 +6,8 @@ mod decode;
 mod hud;
 mod line;
 mod player;
+#[cfg(test)]
+mod study;
 
 use crate::game::{GameSession, Screen};
 use chart::Chart;
