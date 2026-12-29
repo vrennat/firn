@@ -12,6 +12,9 @@ pub(super) struct Energy {
     pub bright: f32,
     /// Linear fade across long rests, independent of the accent detector.
     pub presence: f32,
+    /// Smoothed local push and its accumulated angle through the track.
+    pub gust: f32,
+    pub phase: f32,
 }
 
 impl Energy {
@@ -94,6 +97,8 @@ impl Energy {
             section: mix(a.section, b.section),
             bright: mix(a.bright, b.bright),
             presence: mix(a.presence, b.presence),
+            gust: mix(a.gust, b.gust),
+            phase: mix(a.phase, b.phase),
         }
     }
 }

@@ -1,6 +1,7 @@
 //! A map of playable attacks, in source seconds. There is no metronome
 //! running through the quiet parts, and no assumption of a fixed tempo.
 mod beats;
+mod sections;
 use super::{decode::Song, energy::Energy};
 
 pub(super) const HZ: usize = 100;
@@ -19,6 +20,7 @@ pub(super) struct Chart {
     pub accents: Vec<Accent>,
     pub beats: Vec<f64>,
     light: Vec<Energy>,
+    sections: Vec<sections::Section>,
 }
 
 impl Chart {
@@ -45,7 +47,7 @@ impl Chart {
             }
             rise.push(attack);
         }
-        let light = Energy::read(&levels, &rise, floor);
+        let mut light = Energy::read(&levels, &rise, floor);
         let mut accents = Vec::new();
         let mut first = 0;
         for (i, &amount) in rise.iter().enumerate() {
@@ -72,11 +74,31 @@ impl Chart {
         if beats.is_empty() {
             beats.extend(accents.iter().map(|a| a.at));
         }
+        cancel.check()?;
+        let sections = sections::read(&levels, &rise, floor, &beats, &accents);
+        // Integrate velocity once on the song clock. A beat carries the
+        // curtains forward instead of strobing the entire sky. Seeking
+        // to the same sample always returns exactly the same shapes.
+        let mut gust = 0_f32;
+        let mut angle = 0_f64;
+        for (i, e) in light.iter_mut().enumerate() {
+            let hit = beats::envelope(&beats, i as f64 / HZ as f64).max(0.42 * e.pulse);
+            gust += (hit - gust) * if hit > gust { 0.13 } else { 0.054 };
+            e.gust = gust;
+            e.phase = angle as f32;
+            let speed = (0.12 + e.section * 0.23 + gust * 1.34) * e.presence;
+            angle += speed as f64 / HZ as f64;
+        }
         Ok(Self {
             accents,
             light,
+            sections,
             beats,
         })
+    }
+
+    pub fn palette(&self, seconds: f64) -> [glam::Vec3; 2] {
+        sections::palette(&self.sections, seconds)
     }
 
     pub fn silent(&self) -> bool {
@@ -98,6 +120,7 @@ impl Chart {
             return Energy {
                 level: 0.,
                 pulse: 0.,
+                gust: 0.,
                 ..a
             };
         }

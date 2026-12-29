@@ -23,6 +23,8 @@ struct Lights {
     arches: array<vec4f,6>,
     gates: array<vec4f,8>,
     fork: vec4f,
+    sky: array<vec4f,2>,
+    snow: vec4f,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
@@ -80,11 +82,17 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let velocity = chip.velocity.xyz;
         let gravity = vec3f(0.,-9.81,0.);
         let path = chip.at.xyz - frame.eye.xyz + age*(velocity + .5*gravity*age);
-        let travel = velocity + gravity*age;
+        let metal=smoothstep(.65,.84,chip.velocity.w)*song.prism.x;
+        // Drag leaves hot metal behind the moving ski. Project its
+        // exposure relative to the rider so the streak fans out laterally.
+        let skier=vec3f(song.along.x,-.28,song.along.y)*song.feet.w;
+        let travel = velocity + gravity*age - metal*skier;
         let axis = normalize(cross(path,travel) + vec3f(.00001));
         let t = f32(along)*2.-1.;
-        let halfSize = (.013 + .011*chip.velocity.w)*(1.+1.2*song.prism.x);
-        let clip = onScreen(path + t*travel*.009 + u*halfSize*axis);
+        let radius=(.013+.011*chip.velocity.w)*(1.+.64*song.prism.x);
+        let halfSize = mix(radius,.028+.007*t,metal);
+        let exposure=.009+metal*(.009+.009*sin(116.*chip.velocity.w));
+        let clip = onScreen(path + t*travel*exposure + u*halfSize*axis);
         return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u,1.);
     }
     let ski = 1u + index / max(span,1u);
@@ -99,7 +107,8 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let light = song.tails[n].accent.x;
     let chain = song.tails[n].accent.w;
     let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .277*light + .055*chain;
-    let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age))*
+    // Grow from the ski base to full width over the first few metres.
+    let wide = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,.119,age))*
         (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
     let clip = onScreen(p + axis*(u*wide));
     // Interpolate distance and width separately. Using ±1 at each
@@ -312,24 +321,33 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let ice = mix(vec3f(.03,.62,1.),vec3f(.054,1.,.27),v.uv.w);
         let lime = vec3f(.51,1.,.33);
         let ink = mix(ice,lime,smoothstep(.65,.84,v.uv.w));
-        let tint = (ink*1.7 + .22*tip)*daylight();
-        return vec4f(tint,tip*visible*clear*mixIn*subject);
+        let metal=smoothstep(.65,.84,v.uv.w)*song.prism.x;
+        let along=1.-abs(v.uv.y);
+        let streak=brush(v.uv.x,.068+.096*along)*smoothstep(0.,.51,along);
+        let halo=brush(v.uv.x,.33)*along;
+        let hot=mix(vec3f(.99,.18,.008),vec3f(1.,.84,.16),smoothstep(.85,.99,v.uv.w));
+        let jet=hot*(1.04+.58*halo)+vec3f(.48,.27,.076)*streak;
+        let tint=mix(ink*1.7+.22*tip,jet,metal);
+        let alpha=mix(tip,min(1.,.96*streak+.22*halo),metal);
+        let free=mix(subject,smoothstep(.36,.87,length(w-song.body.xyz)),metal);
+        return vec4f(tint*daylight(),alpha*visible*clear*mixIn*free);
     }
     if v.ski != 0u {
         let u = abs(v.uv.x)/max(.0001,v.halfWidth);
         let age = max(0.,v.uv.y);
-        let tail = (1.-smoothstep(.04,1.035,age))*mix(smoothstep(0.,.022,age),1.,song.prism.x);
+        let tail = (1.-smoothstep(.04,1.035,age))*smoothstep(.0,.067,age);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
         let bright = brush(u,.128) + .51*brush(u,.395);
         let hot = v.uv.w;
-        let echo = brush(u-.39,.052)*song.reward.w;
+        let flare = .081*sin(age*14.+f32(v.ski)*2.+hot*3.7)*song.prism.x;
+        let echo = brush(u-.39-flare,.065)*song.reward.w;
         let lime = vec3f(.52,.97,.23);
         let spray = mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),f32(v.ski-1u));
         let ink = mix(spray,lime,v.uv.z*.82);
         let edge=select(-1.,1.,v.ski==2u);
         let lean=max(0.,song.body.w*edge);
         let c = ink*(.69+1.21*hot+(.32+.55*lean)*song.along.z) + vec3f(.22*brush(u,.068)+.44*echo);
-        let a = min(.94,bright+.42*echo+.16*song.prism.x*brush(u-.41,.11))*(1.-smoothstep(.67,1.,u));
+        let a = min(.94,bright+.42*echo+.18*song.prism.x*brush(u-.41-flare,.11))*(1.-smoothstep(.67,1.,u));
         let suit=.25+.75*smoothstep(.27,.8,length(w-song.body.xyz));
         return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,suit,song.prism.x));
     }

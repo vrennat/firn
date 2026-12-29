@@ -61,6 +61,10 @@ pub(super) struct Lights {
     gates: [Vec4; GATES],
     // Side hit alongside the next box. Lip, end and signed side.
     fork: Vec4,
+    // Colours of the current musical section with travel and local lift.
+    sky: [Vec4; 2],
+    // Actual snow tangent plane under the skier. Gradient and height.
+    snow: Vec4,
 }
 
 #[derive(Default)]
@@ -247,6 +251,8 @@ impl History {
             arches: [Vec4::ZERO; 6],
             gates: [Vec4::ZERO; GATES],
             fork: Vec4::ZERO,
+            sky: [Vec4::ZERO; 2],
+            snow: Vec4::ZERO,
         }
     }
 }
@@ -282,6 +288,20 @@ impl Lights {
             hill.arc.tangent(z) as f32,
         );
         self.counts.z = stage.fade;
+        let floor = hill.surface(self.feet.x as f64, self.feet.z as f64);
+        self.snow = Vec4::new(
+            floor.dhdx as f32,
+            floor.dhdz as f32,
+            floor.height as f32,
+            0.,
+        );
+        let [ice, hem] = line.chart.palette(if quiet { 0. } else { line.time });
+        let motion = if quiet {
+            Default::default()
+        } else {
+            line.chart.light(line.time)
+        };
+        self.sky = [ice.extend(motion.phase), hem.extend(motion.gust)];
         self.fork = hill.fork(z).map_or(Vec4::ZERO, |f| {
             Vec4::new(f.lip as f32, f.end as f32, f.side as f32, 0.)
         });

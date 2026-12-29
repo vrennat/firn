@@ -18,6 +18,7 @@ pub(super) struct Spray {
     chips: VecDeque<Shard>,
     left: f32,
     last: Option<f64>,
+    on_box: bool,
 }
 
 impl Spray {
@@ -38,12 +39,18 @@ impl Spray {
         let mut chips = [Shard::default(); COUNT];
         if s.mode == SkierMode::Crashed || s.velocity.length_squared() < 9. {
             self.chips.clear();
+            self.on_box = false;
             return (chips, 0);
         }
         let grind = s.grind.on;
         if grind {
-            self.left += dt * 105.;
+            let pulse = line.chart.light(line.time).pulse;
+            self.left += dt * (126. + 99. * pulse);
+            if !self.on_box {
+                self.left += 34.;
+            }
         }
+        self.on_box = grind;
         let n = impulse + self.left as usize;
         self.left = self.left.fract();
         let dir = line.direction;
@@ -57,19 +64,22 @@ impl Spray {
             };
             let ski = s.skis[usize::from(sign < 0.)];
             let at = if grind {
-                s.grind.at + side * rng.range(-0.14, 0.14)
+                s.grind.at + side * sign * rng.range(0.14, 0.39)
             } else {
                 ski.pose.p - ski.pose.forward() * rng.range(0.25, 0.72)
             };
             let lift = if grind {
-                rng.range(0.45, 2.9)
+                rng.range(1.6, 6.2)
             } else {
                 rng.range(1.4, 4.3)
             };
             let scale = if n >= 30 { 1.55 } else { 1. };
-            let velocity = s.velocity * rng.range(0.29, 0.72)
-                + DVec3::Y * lift
-                + side * (sign * rng.range(0.8, 4.8) * scale);
+            let (along, across) = if grind {
+                (rng.range(0.54, 0.86), rng.range(3.1, 9.8))
+            } else {
+                (rng.range(0.29, 0.72), rng.range(0.8, 4.8))
+            };
+            let velocity = s.velocity * along + DVec3::Y * lift + side * (sign * across * scale);
             let warmth = if grind {
                 rng.range(0.85, 1.)
             } else {
