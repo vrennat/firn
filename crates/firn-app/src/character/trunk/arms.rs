@@ -9,6 +9,7 @@ use super::{Trunk, snow::Snow};
 use crate::character::{
     clear::{self, Thick},
     joints::socket,
+    people::head_and_hand_scale,
     plant,
     skeleton::{RigidTransform, Skeleton},
 };
@@ -21,6 +22,47 @@ pub(super) struct Arm {
     held: Option<DVec3>,
     grip: Option<DVec3>,
     swing: DVec3,
+}
+
+impl Arm {
+    fn off_skis(
+        &self,
+        bases: [Option<Thick>; 2],
+        shoulder: DVec3,
+        elbow: DVec3,
+        wrist: DVec3,
+        dt: f64,
+    ) -> DQuat {
+        let mut turn = DQuat::IDENTITY.slerp(self.shoulder, (-20. * dt).exp());
+
+        // As the skier folds, the cuff or the back of the glove can meet
+        // a ski. Rotate from the shoulder so the wrist stays on the arm.
+        for base in bases.into_iter().flatten() {
+            let ski = [base.from, base.to];
+            let sleeve = [elbow, wrist].map(|to| shoulder + turn * to);
+            let (t, u) = closest(sleeve, ski);
+            let p = sleeve[0].lerp(sleeve[1], t);
+            let d = p - ski[0].lerp(ski[1], u);
+            let need = 0.135 - d.length();
+            if need > 0. {
+                let outward = (shoulder - ski[0]).reject_from(ski[1] - ski[0]);
+                let away = (d + 0.037 * outward.normalize_or_zero()).normalize_or_zero();
+                let axis = (p - shoulder).cross(away);
+                let correction = axis * (need / (axis.length_squared() + 0.014));
+                turn = DQuat::from_scaled_axis(correction.clamp_length_max(0.35)) * turn;
+            }
+        }
+        turn
+    }
+
+    fn follow(&mut self, turn: DQuat, dt: f64) {
+        let last = self.shoulder;
+        let turn = DQuat::from_scaled_axis(turn.to_scaled_axis().clamp_length_max(1.1));
+        let change = (turn * last.conjugate())
+            .to_scaled_axis()
+            .clamp_length_max(12. * dt);
+        self.shoulder = (DQuat::from_scaled_axis(change) * last).normalize();
+    }
 }
 
 /// Swing a point on the arm clear of a plane. The reach and the elbow
@@ -69,7 +111,6 @@ impl Trunk {
         if self.tree.is_some() || self.guiding {
             return self.sleeve(side, joint, upper, flex, skeleton, dt);
         }
-        self.arms[side] = Arm::default();
         let hinge = DQuat::from_rotation_x(-flex);
         // While skiing use the snow already sampled for this hand.
         // Once down, use the same support plane as the rest of the body.
@@ -81,20 +122,31 @@ impl Trunk {
         let elbow = upper * DVec3::NEG_Y * skeleton.upper_arm_len;
         let lower = upper * hinge;
         let cuff = elbow + lower * DVec3::NEG_Y * skeleton.forearm_len;
-        if firm == 0.
-            || (height + cuff.dot(up) > 0.20 * scale && height + elbow.dot(up) > 0.11 * scale)
-        {
-            return (upper, hinge);
-        }
-
-        let mut turn = DQuat::IDENTITY;
+        let arm = &mut self.arms[side];
+        let hand_scale = f64::from(head_and_hand_scale(scale as f32));
+        let mut turn = if slope.is_some() || firm == 0. {
+            *arm = Arm::default();
+            if firm == 0.
+                || (height + cuff.dot(up) > 0.20 * hand_scale
+                    && height + elbow.dot(up) > 0.11 * scale)
+            {
+                return (upper, hinge);
+            }
+            DQuat::IDENTITY
+        } else {
+            // Remember the swing around an attached ski. Contact with the
+            // snow below is immediate and need not be held for another frame.
+            let away = arm.off_skis(self.bases, joint.p, elbow, cuff, dt);
+            arm.follow(away, dt);
+            arm.shoulder
+        };
         let mut support = |to, radius: f64| {
-            outside(&mut turn, to, up, radius * scale - height, firm);
+            outside(&mut turn, to, up, radius - height, firm);
         };
         // A thin sleeve lets the elbow settle lower. Extra loft above
         // the shell compresses under the weight of the arm.
-        support(elbow, 0.082 + elbow_room.min(0.));
-        support(cuff, 0.055);
+        support(elbow, (0.082 + elbow_room.min(0.)) * scale);
+        support(cuff, 0.055 * scale);
         // The low point moves across the fingers and thumb as the palm
         // turns. Keep the elbow and wrist angles as the shoulder yields.
         let palm = lower * wrist;
@@ -104,7 +156,7 @@ impl Trunk {
             (DVec3::new(-0.004 * sign, -0.136, 0.042), 0.028),
             (DVec3::new(-0.014 * sign, -0.102, 0.077), 0.017),
         ] {
-            support(cuff + palm * offset * scale, radius);
+            support(cuff + palm * offset * hand_scale, radius * hand_scale);
         }
         let shoulder = joint.q.conjugate() * turn * upper;
         (joint.q * socket(shoulder, false, skeleton.limits), hinge)
@@ -158,26 +210,7 @@ impl Trunk {
         arm.bend += (bend - arm.bend).clamp(-7. * dt, 12. * dt);
         let hinge = DQuat::from_rotation_x(-(flex + arm.bend).min(skeleton.limits.elbow_flex.1));
         let wrist = elbow + upper * hinge * DVec3::NEG_Y * skeleton.forearm_len;
-        let last = arm.shoulder;
-        let mut turn = DQuat::IDENTITY.slerp(last, (-20. * dt).exp());
-
-        // As the skier folds, the cuff or the back of the glove can meet
-        // a ski. Rotate from the shoulder so the wrist stays on the arm.
-        for base in self.bases.into_iter().flatten() {
-            let ski = [base.from, base.to];
-            let sleeve = [elbow, wrist].map(|to| shoulder + turn * to);
-            let (t, u) = closest(sleeve, ski);
-            let p = sleeve[0].lerp(sleeve[1], t);
-            let d = p - ski[0].lerp(ski[1], u);
-            let need = 0.135 - d.length();
-            if need > 0. {
-                let outward = (shoulder - ski[0]).reject_from(ski[1] - ski[0]);
-                let away = (d + 0.037 * outward.normalize_or_zero()).normalize_or_zero();
-                let axis = (p - shoulder).cross(away);
-                let correction = axis * (need / (axis.length_squared() + 0.014));
-                turn = DQuat::from_scaled_axis(correction.clamp_length_max(0.35)) * turn;
-            }
-        }
+        let mut turn = arm.off_skis(self.bases, shoulder, elbow, wrist, dt);
 
         // The hand target is above the snow before the ragdoll blends
         // in. Leave room below the wrist for the knuckles and grip.
@@ -203,11 +236,7 @@ impl Trunk {
                 outside(&mut turn, to, out, need, 1.);
             }
         }
-        let turn = DQuat::from_scaled_axis(turn.to_scaled_axis().clamp_length_max(1.1));
-        let change = (turn * last.conjugate())
-            .to_scaled_axis()
-            .clamp_length_max(12. * dt);
-        arm.shoulder = (DQuat::from_scaled_axis(change) * last).normalize();
+        arm.follow(turn, dt);
         // Limit the combined swing of the torso, shoulder and pole hand.
         if let Some(previous) = arm.held
             && self.guiding
@@ -537,6 +566,64 @@ fn a_glove_can_support_the_handle_away_from_trees() {
         wrist_height(1.);
     }
     assert!(wrist_height(1.) > 0.095);
+}
+
+#[test]
+fn a_free_sleeve_still_clears_an_attached_ski_on_the_open_slope() {
+    let mut trunk = Trunk::default();
+    trunk.snow.up = DVec3::Y;
+    trunk.snow.firm = 1.;
+    let ski = Thick {
+        from: DVec3::new(-0.8, 0.35, 0.46),
+        to: DVec3::new(0.8, 0.35, 0.46),
+        thick: 0.096,
+    };
+    trunk.bases[0] = Some(ski);
+    let skeleton = Skeleton::default();
+    let joint = RigidTransform::new(DVec3::Y * 0.40, DQuat::IDENTITY);
+    let arm = FreeArm {
+        joint,
+        upper: DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2),
+        flex: 0.08,
+        wrist: DQuat::IDENTITY,
+        elbow_room: 0.,
+    };
+    let (upper, hinge) = trunk.free_arm(0, arm, &skeleton, None, 1. / 60.);
+    let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
+    let wrist = elbow + upper * hinge * DVec3::NEG_Y * skeleton.forearm_len;
+    let (t, u) = closest([elbow, wrist], [ski.from, ski.to]);
+    let room = elbow.lerp(wrist, t).distance(ski.from.lerp(ski.to, u));
+    assert!(room > 0.12, "sleeve to ski {room} m");
+}
+
+#[test]
+fn a_short_skiers_fingers_reach_farther_than_the_scaled_arm() {
+    use crate::character::look::Body;
+
+    let mut trunk = Trunk::default();
+    trunk.snow.up = DVec3::Y;
+    trunk.snow.firm = 1.;
+    let body = Body {
+        height: 0,
+        ..Body::default()
+    };
+    let skeleton = Skeleton::fitted([-0.88, 0.88], body);
+    let joint = RigidTransform::new(DVec3::Y * 0.40, DQuat::IDENTITY);
+    let wrist = DQuat::from_rotation_x(0.42);
+    let arm = FreeArm {
+        joint,
+        upper: DQuat::from_rotation_x(-0.81),
+        flex: 0.08,
+        wrist,
+        elbow_room: 0.,
+    };
+    let (upper, hinge) = trunk.free_arm(1, arm, &skeleton, None, 1. / 60.);
+    let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
+    let lower = upper * hinge;
+    let cuff = elbow + lower * DVec3::NEG_Y * skeleton.forearm_len;
+    // The outside tip of a mitten on the shortest body.
+    let tip = cuff + lower * wrist * DVec3::new(0.009, -0.149, -0.024);
+    assert!((0.0..0.015).contains(&tip.y), "fingers {tip:?}");
 }
 
 #[test]

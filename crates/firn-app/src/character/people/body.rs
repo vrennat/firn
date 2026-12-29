@@ -106,6 +106,11 @@ impl Slice {
     }
 }
 
+/// Heads and hands vary less with height than the long bones do.
+pub(in crate::character) fn head_and_hand_scale(scale: f32) -> f32 {
+    mix(1., scale, 0.45)
+}
+
 /// Measures of one skier at the size of 1.80 m.
 pub struct Form {
     /// From -1, slight, to 1, heavy.
@@ -157,7 +162,7 @@ impl Form {
             face: Traits::new(0, woman, body.girth()),
             sculpt: Sculpt::default(),
             scale,
-            small: mix(1., scale, 0.45),
+            small: head_and_hand_scale(scale),
             limb: 1. + 0.17 * body.girth(),
             shoulder: at([Bone::UpperArmL, Bone::UpperArmR]),
             elbow: at([Bone::ForearmL, Bone::ForearmR]),
