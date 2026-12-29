@@ -134,8 +134,15 @@ impl FinishTracker {
             || self.last.is_some_and(|(_, t)| snap.time < t);
         if again {
             self.reset();
-            self.last = Some((snap.com, snap.time));
-            return false;
+        }
+        let crashed = snap.mode == SkierMode::Crashed
+            || snap
+                .events
+                .iter()
+                .any(|e| matches!(e, SimEvent::Crash { .. }));
+        let approach = self.last_upright;
+        if !crashed {
+            self.last_upright = Some((snap.com, snap.time));
         }
         let Some((prev, prev_t)) = self.last.replace((snap.com, snap.time)) else {
             return false;
@@ -144,6 +151,7 @@ impl FinishTracker {
         let dt = (snap.time - prev_t).max(1e-3);
         let moved = prev.distance(snap.com);
         if moved > 8.0 && moved / dt > TELEPORT_SPEED_MPS {
+            self.last_upright = (!crashed).then_some((snap.com, snap.time));
             return false;
         }
 
@@ -164,11 +172,6 @@ impl FinishTracker {
             return false;
         }
 
-        let crashed = snap.mode == SkierMode::Crashed
-            || snap
-                .events
-                .iter()
-                .any(|e| matches!(e, SimEvent::Crash { .. }));
         let run_name = self
             .drop_names
             .get(active_drop)
@@ -186,24 +189,20 @@ impl FinishTracker {
             })
             .find_map(|hit_pos| {
                 self.goals.iter().find(|goal| {
-                    if self.crossed.contains(&goal.id)
-                        || goal.is_mid_route_for(active_drop)
-                        || !goal.is_support_hit(hit_pos)
-                    {
+                    let Some((up_pos, up_t)) = approach else {
                         return false;
-                    }
-                    if !crashed {
-                        let along = goal.signed_along(prev);
-                        (-6.0..1.5).contains(&along)
-                    } else if let Some((up_pos, up_t)) = self.last_upright {
-                        let dt_up = snap.time - up_t;
-                        let along = goal.signed_along(up_pos);
-                        (0.0..=SUPPORT_CRASH_WINDOW_S).contains(&dt_up)
-                            && (-6.0..1.5).contains(&along)
-                            && goal.support_dist_xz(up_pos) <= SUPPORT_APPROACH_MAX_M
-                    } else {
-                        false
-                    }
+                    };
+                    let along = goal.signed_along(up_pos);
+                    // A skier can edge back into a post from below at walking
+                    // speed. Check direction at the contact, not just proximity.
+                    !self.crossed.contains(&goal.id)
+                        && !self.faulted.contains(&goal.id)
+                        && !goal.is_mid_route_for(active_drop)
+                        && (-6.0..0.0).contains(&along)
+                        && goal.signed_along(snap.com) > along
+                        && (0.0..=SUPPORT_CRASH_WINDOW_S).contains(&(snap.time - up_t))
+                        && goal.support_dist_xz(up_pos) <= SUPPORT_APPROACH_MAX_M
+                        && goal.is_support_hit(hit_pos)
                 })
             });
         if let Some(goal) = support_hit_goal {
@@ -212,7 +211,6 @@ impl FinishTracker {
             let kind = goal.kind;
             let is_target = goal.finishes_drop(active_drop);
             self.crossed.push(goal_id);
-            self.faulted.retain(|&id| id != goal_id);
             self.arrival = Some(Arrival {
                 goal_id,
                 destination,
@@ -225,14 +223,7 @@ impl FinishTracker {
                 top_speed: stats.top_speed,
                 remaining: ARRIVAL_SECS,
             });
-            if !crashed {
-                self.last_upright = Some((snap.com, snap.time));
-            }
             return true;
-        }
-
-        if !crashed {
-            self.last_upright = Some((snap.com, snap.time));
         }
 
         if crashed {
@@ -853,6 +844,57 @@ mod tests {
             let arrival = ski_approach_and_verify(&world, drop, None);
             assert_eq!(arrival.outcome, ArrivalOutcome::Complete);
             assert!(arrival.is_target);
+        }
+    }
+
+    #[test]
+    fn finish_support_counts_only_a_fresh_downhill_approach() {
+        let world = World::build(mountain(HOME).unwrap()).unwrap();
+        let gate = world
+            .finishes()
+            .iter()
+            .find(|g| g.label == "Village Square")
+            .unwrap();
+        let forward = DVec3::new(gate.forward.x, 0., gate.forward.y);
+        let at = |along| gate.left_foot + forward * along + DVec3::Y * 0.8;
+        let stats = RunStats::default();
+        let mut tracker = FinishTracker {
+            goals: world.finishes().to_vec(),
+            ..Default::default()
+        };
+        for (from, to, mode, time, counts) in [
+            (0.84, 0.80, SkierMode::Skiing, 0.01, false),
+            (0.84, 0.80, SkierMode::Crashed, 0.01, false),
+            (-0.74, -0.78, SkierMode::Skiing, 0.01, false),
+            (-0.84, -0.80, SkierMode::Crashed, 0.01, true),
+            (-0.84, -0.80, SkierMode::Crashed, 0.26, false),
+            (-0.84, -0.80, SkierMode::Skiing, 0.01, true),
+        ] {
+            tracker.reset();
+            let first = Snapshot {
+                time: 1.,
+                com: at(from),
+                mode: SkierMode::Skiing,
+                ..Snapshot::default()
+            };
+            let hit = Snapshot {
+                time: 1. + time,
+                com: at(to),
+                mode,
+                events: vec![SimEvent::ObstacleHit {
+                    position: at(to),
+                    speed: 4.,
+                    rock: false,
+                }],
+                ..Snapshot::default()
+            };
+            assert!(!tracker.observe(7, &first, &stats, false));
+            assert_eq!(
+                tracker.observe(7, &hit, &stats, false),
+                counts,
+                "{from} to {to}, {mode:?} after {time}s"
+            );
+            assert_eq!(tracker.crossed_ids().contains(&gate.id), counts);
         }
     }
 
