@@ -24,6 +24,8 @@ const SHADOW: f32 = 245.;
 struct Kind {
     /// Meshes of each shape, from fine to coarse.
     shapes: Vec<Vec<usize>>,
+    /// Bottom of the mesh before placement, in model units.
+    low: f32,
     /// A ball around it, in units of the model: height of its middle and radius.
     middle: f32,
     radius: f32,
@@ -144,6 +146,16 @@ fn plant(model: Model) -> bool {
     )
 }
 
+// Cable clearance can raise the tower by more than the buried part of its
+// shaft. Extend only the vertices below the origin, leaving the sheaves fixed.
+fn seat_tower(mut t: Thing, low: f32) -> Thing {
+    if matches!(t.model, Model::GondolaTower | Model::Pylon) {
+        let bottom = f64::from(low) * t.size - t.sink;
+        t.root = t.root.max(bottom + 1.);
+    }
+    t
+}
+
 /// Rise per metre east and south in one number, for `slopeOf` in `objects.wgsl`.
 fn slope(tilt: DVec2) -> f32 {
     let step = |v: f64| (v * 256.).round().clamp(-1023., 1023.) as f32 + 1024.;
@@ -175,6 +187,7 @@ impl Scenery {
                 .collect();
             Kind {
                 shapes,
+                low,
                 middle: (low + high) * 0.5,
                 radius: wide.hypot((high - low) * 0.5),
             }
@@ -277,7 +290,8 @@ impl Scenery {
             let class = reach(t.model, self.tall(t)).log2() as i32;
             let key = (at.floor().as_ivec2().to_array(), class);
             let sapling = t.model == Model::Sapling;
-            cells.entry((sapling, key)).or_default().push(*t);
+            let placed = seat_tower(*t, self.kinds[t.model as usize].low);
+            cells.entry((sapling, key)).or_default().push(placed);
         }
         let (saplings, others): (Vec<_>, _) = cells.into_iter().partition(|(k, _)| k.0);
         let cell = |(_, things): (_, Vec<Thing>)| {
@@ -546,6 +560,34 @@ impl Scenery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raised_towers_reach_the_snow_without_moving_the_cable() {
+        for (model, size, rise) in [
+            (Model::GondolaTower, 1., 23.601608), // Freight Yard
+            (Model::Pylon, 0.8, 9.),
+        ] {
+            let mesh = models::scenery(model, 0, 0);
+            let low = mesh
+                .vertices
+                .iter()
+                .map(|v| v.position[1])
+                .fold(0., f32::min);
+            let mut t = Thing::new(model, DVec3::ZERO, DVec2::Y, size, 0);
+            assert_eq!(seat_tower(t, low), t);
+            t.sink = -rise;
+            let foot = DVec3::Y * f64::from(low);
+            assert!(t.point(foot).y > 0.);
+            let placed = seat_tower(t, low);
+            assert!((placed.point(foot).y + 1.).abs() < 1e-6);
+            for v in &mesh.vertices {
+                let p = Vec3::from(v.position).as_dvec3();
+                if p.y >= 0. {
+                    assert_eq!(placed.point(p), t.point(p));
+                }
+            }
+        }
+    }
 
     /// Playtest, 2026-12-24: "the birds just fly into the mountiain".
     #[test]
