@@ -16,6 +16,20 @@ pub const SILVER: Colour = [0.27, 0.235, 0.22, 0.35];
 pub const TIMBER: Colour = [0.15, 0.058, 0.026, 0.3];
 pub const PLANK: Colour = [0.3, 0.135, 0.055, 0.3];
 pub const MASONRY: Colour = [0.2, 0.19, 0.21, 0.4];
+/// Vertical architectural materials with low snow-stick so walls keep rich grain & contrast.
+pub const TIMBER_WALL: Colour = [0.11, 0.044, 0.018, 0.04];
+pub const PLANK_WALL: Colour = [0.27, 0.125, 0.046, 0.04];
+pub const LARCH_WARM: Colour = [0.34, 0.165, 0.062, 0.04];
+pub const STONE_WALL: Colour = [0.23, 0.22, 0.21, 0.06];
+pub const STONE_QUOIN: Colour = [0.31, 0.295, 0.275, 0.08];
+pub const SHUTTER_GREEN: Colour = [0.032, 0.115, 0.062, 0.05];
+pub const SHUTTER_RED: Colour = [0.38, 0.042, 0.028, 0.05];
+pub const IRON: Colour = [0.045, 0.048, 0.056, 0.05];
+pub const HEMP: Colour = [0.34, 0.24, 0.12, 0.04];
+pub const BELL_BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
+pub const BELL_RING: Colour = [0.74, 0.48, 0.14, 0.02];
+pub const BELL_DARK: Colour = [0.16, 0.095, 0.038, 0.02];
+pub const ROOF_SLATE: Colour = [0.09, 0.095, 0.11, 0.25];
 pub const PLASTER: Colour = [0.72, 0.66, 0.54, 0.1];
 pub const STEEL: Colour = [0.17, 0.22, 0.3, 0.3];
 pub const RUST: Colour = [0.27, 0.085, 0.03, 0.35];
@@ -46,11 +60,28 @@ fn mat_for(colour: Colour) -> PropMat {
         PropMat::Snow
     } else if colour == BARK || colour == TWIG || colour == SILVER {
         PropMat::Bark
-    } else if colour == TIMBER || colour == PLANK {
+    } else if colour == TIMBER
+        || colour == PLANK
+        || colour == TIMBER_WALL
+        || colour == PLANK_WALL
+        || colour == LARCH_WARM
+        || colour == SHUTTER_GREEN
+        || colour == SHUTTER_RED
+        || colour == HEMP
+    {
         PropMat::Timber
-    } else if colour == MASONRY {
+    } else if colour == MASONRY || colour == STONE_WALL || colour == STONE_QUOIN {
         PropMat::Masonry
-    } else if colour == STEEL || colour == RUST || colour == BRONZE {
+    } else if colour == ROOF_SLATE {
+        PropMat::Roof
+    } else if colour == STEEL
+        || colour == RUST
+        || colour == BRONZE
+        || colour == IRON
+        || colour == BELL_BRONZE
+        || colour == BELL_RING
+        || colour == BELL_DARK
+    {
         PropMat::Metal
     } else {
         PropMat::infer(colour)
@@ -210,7 +241,9 @@ impl Kit {
     pub fn block(&mut self, mid: Vec3, size: Vec3, yaw: f32, colour: Colour) {
         self.taper(mid, size, size.x, size.z, yaw, colour);
     }
-    /// A box whose top is `x` by `z`, with explicit PBR material, UVs and vertical corner AO.
+    /// A box whose top is `x` by `z`, with explicit PBR material, UVs, vertical corner AO,
+    /// and automatic grid subdivision on faces wider/taller than 1.6 m so curved Panini
+    /// wide-angle lens projection never bows a wall forward across recessed windows.
     pub fn taper(&mut self, mid: Vec3, size: Vec3, x: f32, z: f32, yaw: f32, colour: Colour) {
         let turn = spin(yaw);
         let half = size * 0.5;
@@ -226,82 +259,148 @@ impl Kit {
         let ring = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)];
         let uv_scale = 0.45;
         let low_ao = if mat == PropMat::Snow { 0.92 } else { 0.78 };
+        let max_seg = 1.6_f32;
         for i in 0..4 {
             let ((a, b), (c, d)) = (ring[i], ring[(i + 1) % 4]);
             let p0 = at(a, -1., b);
             let p1 = at(c, -1., d);
             let p2 = at(c, 1., d);
             let p3 = at(a, 1., b);
+            let w_len = p0.distance(p1).max(p3.distance(p2));
+            let h_len = size.y.abs();
+            let nx = ((w_len / max_seg).ceil() as usize).clamp(1, 12);
+            let ny = ((h_len / max_seg).ceil() as usize).clamp(1, 8);
             let span_w = p0.distance(p1) * uv_scale;
             let span_h = size.y * uv_scale;
-            self.face_mat(
-                mid,
-                [p0, p1, p2],
-                [[0., 0.], [span_w, 0.], [span_w, span_h]],
-                colour,
-                [low_ao, low_ao, 1.0],
-                [0.; 3],
-                mat,
-                0.,
-            );
-            self.face_mat(
-                mid,
-                [p0, p2, p3],
-                [[0., 0.], [span_w, span_h], [0., span_h]],
-                colour,
-                [low_ao, 1.0, 1.0],
-                [0.; 3],
-                mat,
-                0.,
-            );
+            let bilerp = |u: f32, v_t: f32| {
+                let bot = p0.lerp(p1, u);
+                let top = p3.lerp(p2, u);
+                bot.lerp(top, v_t)
+            };
+            for iy in 0..ny {
+                let v0 = iy as f32 / ny as f32;
+                let v1 = (iy + 1) as f32 / ny as f32;
+                let ao0 = low_ao + (1.0 - low_ao) * v0;
+                let ao1 = low_ao + (1.0 - low_ao) * v1;
+                for ix in 0..nx {
+                    let u0 = ix as f32 / nx as f32;
+                    let u1 = (ix + 1) as f32 / nx as f32;
+                    let q0 = bilerp(u0, v0);
+                    let q1 = bilerp(u1, v0);
+                    let q2 = bilerp(u1, v1);
+                    let q3 = bilerp(u0, v1);
+                    self.face_mat(
+                        mid,
+                        [q0, q1, q2],
+                        [
+                            [u0 * span_w, v0 * span_h],
+                            [u1 * span_w, v0 * span_h],
+                            [u1 * span_w, v1 * span_h],
+                        ],
+                        colour,
+                        [ao0, ao0, ao1],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    self.face_mat(
+                        mid,
+                        [q0, q2, q3],
+                        [
+                            [u0 * span_w, v0 * span_h],
+                            [u1 * span_w, v1 * span_h],
+                            [u0 * span_w, v1 * span_h],
+                        ],
+                        colour,
+                        [ao0, ao1, ao1],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                }
+            }
         }
         for y in [-1., 1.] {
             let pts = ring.map(|(a, b)| at(a, y, b));
             let ao = if y > 0. { 1.0 } else { 0.72 };
+            let nx = ((size.x.max(x) / max_seg).ceil() as usize).clamp(1, 12);
+            let nz = ((size.z.max(z) / max_seg).ceil() as usize).clamp(1, 12);
             let uw = size.x * uv_scale;
             let vh = size.z * uv_scale;
-            self.face_mat(
-                mid,
-                [pts[0], pts[1], pts[2]],
-                [[0., 0.], [uw, 0.], [uw, vh]],
-                colour,
-                [ao; 3],
-                [0.; 3],
-                mat,
-                0.,
-            );
-            self.face_mat(
-                mid,
-                [pts[0], pts[2], pts[3]],
-                [[0., 0.], [uw, vh], [0., vh]],
-                colour,
-                [ao; 3],
-                [0.; 3],
-                mat,
-                0.,
-            );
+            let bilerp = |u: f32, v_t: f32| {
+                let s0 = pts[0].lerp(pts[1], u);
+                let s1 = pts[3].lerp(pts[2], u);
+                s0.lerp(s1, v_t)
+            };
+            for iz in 0..nz {
+                let v0 = iz as f32 / nz as f32;
+                let v1 = (iz + 1) as f32 / nz as f32;
+                for ix in 0..nx {
+                    let u0 = ix as f32 / nx as f32;
+                    let u1 = (ix + 1) as f32 / nx as f32;
+                    let q0 = bilerp(u0, v0);
+                    let q1 = bilerp(u1, v0);
+                    let q2 = bilerp(u1, v1);
+                    let q3 = bilerp(u0, v1);
+                    self.face_mat(
+                        mid,
+                        [q0, q1, q2],
+                        [[u0 * uw, v0 * vh], [u1 * uw, v0 * vh], [u1 * uw, v1 * vh]],
+                        colour,
+                        [ao; 3],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    self.face_mat(
+                        mid,
+                        [q0, q2, q3],
+                        [[u0 * uw, v0 * vh], [u1 * uw, v1 * vh], [u0 * uw, v1 * vh]],
+                        colour,
+                        [ao; 3],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                }
+            }
         }
     }
     /// A straight bar with `n` sides from `a` to `b`, thinning from `r` to `s`.
+    /// Long bars (> 2.0 m) are segmented lengthwise so curved lens projection stays true.
     pub fn bar(&mut self, a: Vec3, b: Vec3, r: f32, s: f32, n: usize, colour: Colour) {
+        let len = (b - a).length();
         let axis = (b - a).normalize_or(Vec3::Y);
         let side = axis.any_orthonormal_vector();
         let up = axis.cross(side);
-        let ring = |p: Vec3, r: f32, i: usize| {
+        let ring = |p: Vec3, rad: f32, i: usize| {
             let t = (i as f32 + 0.5) * std::f32::consts::TAU / n as f32;
-            p + (side * t.cos() + up * t.sin()) * r
+            p + (side * t.cos() + up * t.sin()) * rad
         };
-        let mid = (a + b) * 0.5;
-        for i in 0..n {
-            let (p, q) = (ring(a, r, i), ring(a, r, i + 1));
-            let (o, m) = (ring(b, s, i), ring(b, s, i + 1));
-            if s > 0. {
-                self.quad(mid, [p, q, m, o], colour);
-                self.face(mid, [o, m, b], colour);
-            } else {
-                self.face(mid, [p, q, b], colour);
+        let segs = ((len / 2.0).ceil() as usize).clamp(1, 8);
+        for seg in 0..segs {
+            let t0 = seg as f32 / segs as f32;
+            let t1 = (seg + 1) as f32 / segs as f32;
+            let pa = a.lerp(b, t0);
+            let pb = a.lerp(b, t1);
+            let ra = r + (s - r) * t0;
+            let rb = r + (s - r) * t1;
+            let mid = (pa + pb) * 0.5;
+            for i in 0..n {
+                let (p, q) = (ring(pa, ra, i), ring(pa, ra, i + 1));
+                let (o, m) = (ring(pb, rb, i), ring(pb, rb, i + 1));
+                if rb > 0. {
+                    self.quad(mid, [p, q, m, o], colour);
+                    if seg + 1 == segs {
+                        self.face(mid, [o, m, pb], colour);
+                    }
+                } else {
+                    self.face(mid, [p, q, pb], colour);
+                }
+                if seg == 0 {
+                    self.face(mid, [q, p, pa], colour);
+                }
             }
-            self.face(mid, [q, p, a], colour);
         }
     }
     /// Smooth tapered bark/wood cylinder with cylindrical UVs and explicit PBR material & flex.
@@ -957,20 +1056,206 @@ impl Kit {
             }
         }
     }
-    /// Walls `size.x` by `size.z` up to `y`, with gables under a roof along x.
+    /// Smooth surface of revolution around the Y axis through `center`.
+    /// Each `profile` entry is `(y, radius, ao)` ordered from top to bottom (or bottom to top).
+    /// Set `inward = true` for hollow interior cavities (flips normals & winding inward).
+    #[allow(clippy::too_many_arguments)]
+    pub fn lathe(
+        &mut self,
+        center: Vec3,
+        profile: &[(f32, f32, f32)],
+        sides: usize,
+        colour: Colour,
+        mat: PropMat,
+        inward: bool,
+    ) {
+        if profile.len() < 2 || sides < 3 {
+            return;
+        }
+        // Compute smooth 2D outward profile normals `(nr, ny)` per station.
+        let mut pn = Vec::with_capacity(profile.len());
+        let flip = if inward { -1.0f32 } else { 1.0 };
+        for i in 0..profile.len() {
+            let (y0, r0, _) = profile[i.saturating_sub(1)];
+            let (y1, r1, _) = profile[(i + 1).min(profile.len() - 1)];
+            let dr = r1 - r0;
+            let dy = y1 - y0;
+            // For top-to-bottom profiles (`dy < 0`), outward normal is `(-dy, dr)`.
+            let raw = glam::Vec2::new(-dy, dr) * flip;
+            let n2 = if raw.length_squared() > 1e-8 {
+                raw.normalize()
+            } else {
+                glam::Vec2::new(flip, 0.0)
+            };
+            pn.push(n2);
+        }
+        let mut arc = vec![0.0f32; profile.len()];
+        for i in 1..profile.len() {
+            arc[i] = arc[i - 1]
+                + (profile[i].0 - profile[i - 1].0).hypot(profile[i].1 - profile[i - 1].1);
+        }
+        let ring = |i: usize, k: usize| -> (Vec3, Vec3, [f32; 2], f32) {
+            let ang = k as f32 * std::f32::consts::TAU / sides as f32;
+            let (ca, sa) = (ang.cos(), ang.sin());
+            let (y, r, ao) = profile[i];
+            let p = center + v(ca * r, y, sa * r);
+            let n2 = pn[i];
+            let n = v(ca * n2.x, n2.y, sa * n2.x).normalize_or(Vec3::Y);
+            (p, n, [k as f32 / sides as f32 * 2.0, arc[i] * 1.2], ao)
+        };
+        for i in 0..profile.len() - 1 {
+            for k in 0..sides {
+                let a0 = ring(i, k);
+                let a1 = ring(i, k + 1);
+                let b0 = ring(i + 1, k);
+                let b1 = ring(i + 1, k + 1);
+                let tris = if inward {
+                    [[a0, a1, b1], [a0, b1, b0]]
+                } else {
+                    [[a0, b1, a1], [a0, b0, b1]]
+                };
+                for t in tris {
+                    let area2 = (t[1].0 - t[0].0).cross(t[2].0 - t[0].0).length_squared();
+                    if area2 < 1e-10 {
+                        continue;
+                    }
+                    tri_ext(
+                        &mut self.mesh,
+                        [t[0].0, t[1].0, t[2].0],
+                        [t[0].1, t[1].1, t[2].1],
+                        [t[0].2, t[1].2, t[2].2],
+                        colour,
+                        [t[0].3, t[1].3, t[2].3],
+                        [0.0; 3],
+                        mat,
+                        0.0,
+                    );
+                }
+            }
+        }
+    }
+    /// Single alpine dressed-stone hearth chimney with metal flashing collar, stepped
+    /// stone stack, corbeled crown, open flue piers, slate rain hood and snow cap.
+    pub fn chimney(&mut self, x: f32, z: f32, base_y: f32, top_y: f32, width: f32, stone: Colour) {
+        let shaft_h = (top_y - base_y - 0.72).max(0.6);
+        let flash_w = width + 0.24;
+        self.block(v(x, base_y + 0.12, z), v(flash_w, 0.36, flash_w), 0., IRON);
+        self.block(
+            v(x, base_y + shaft_h * 0.5, z),
+            v(width, shaft_h, width),
+            0.,
+            stone,
+        );
+        let neck_y = base_y + shaft_h + 0.16;
+        let neck_w = width * 0.89;
+        self.block(v(x, neck_y, z), v(neck_w, 0.36, neck_w), 0., stone);
+        let crown_y = neck_y + 0.24;
+        let cap_col = if stone == SNOW { SNOW } else { STONE_QUOIN };
+        self.block(
+            v(x, crown_y, z),
+            v(width + 0.08, 0.16, width + 0.08),
+            0.,
+            cap_col,
+        );
+        let pier_off = width * 0.36;
+        let pier_w = (width * 0.16).clamp(0.12, 0.22);
+        let pier_y = crown_y + 0.24;
+        for px in [-pier_off, pier_off] {
+            for pz in [-pier_off, pier_off] {
+                self.block(
+                    v(x + px, pier_y, z + pz),
+                    v(pier_w, 0.38, pier_w),
+                    0.,
+                    cap_col,
+                );
+            }
+        }
+        let hood_y = pier_y + 0.24;
+        let hood_w = width + 0.16;
+        self.taper(
+            v(x, hood_y, z),
+            v(hood_w, 0.15, hood_w),
+            hood_w * 0.5,
+            hood_w * 0.5,
+            0.,
+            if stone == SNOW { SNOW } else { ROOF_SLATE },
+        );
+        self.taper(
+            v(x, hood_y + 0.11, z),
+            v(hood_w - 0.12, 0.11, hood_w - 0.12),
+            hood_w * 0.42,
+            hood_w * 0.42,
+            0.,
+            SNOW,
+        );
+    }
+
+    /// Walls `size.x` by `size.z` up to `y`, with subdivided gables under a roof along x
+    /// so curved lens projection stays flush behind recessed attic windows.
     pub fn walls(&mut self, y: f32, size: Vec3, colour: Colour) {
-        let low = -1.2;
+        let low = -1.4;
         self.block(
             v(0., (y + low) * 0.5, 0.),
             v(size.x, y - low, size.z),
             0.,
             colour,
         );
-        for x in [-0.5, 0.5] {
-            let x = x * size.x;
-            let z = size.z * 0.5;
+        let mat = mat_for(colour);
+        let uv_scale = 0.45;
+        let z_half = size.z * 0.5;
+        let rows = ((size.y.max(size.z) / 1.5).ceil() as usize).clamp(2, 6);
+        for sx in [-0.5_f32, 0.5] {
+            let x = sx * size.x;
             let mid = v(0., y, 0.);
-            self.face(mid, [v(x, y, -z), v(x, y, z), v(x, y + size.y, 0.)], colour);
+            let pt = |t_y: f32, t_z: f32| {
+                let half_z = z_half * (1.0 - t_y);
+                let py = y + size.y * t_y;
+                let pz = -half_z + 2.0 * half_z * t_z;
+                let uv = [(pz + z_half) * uv_scale, (py - low) * uv_scale];
+                let ao = 0.92 - 0.06 * t_y;
+                (v(x, py, pz), uv, ao)
+            };
+            for r in 0..rows {
+                let ty0 = r as f32 / rows as f32;
+                let ty1 = (r + 1) as f32 / rows as f32;
+                let cols_bot = rows - r;
+                for c in 0..cols_bot {
+                    let a = pt(ty0, c as f32 / cols_bot as f32);
+                    let b = pt(ty0, (c + 1) as f32 / cols_bot as f32);
+                    let top_cols = (cols_bot - 1).max(1);
+                    let d = pt(
+                        ty1,
+                        if r + 1 == rows {
+                            0.5
+                        } else {
+                            c.min(top_cols) as f32 / top_cols as f32
+                        },
+                    );
+                    self.face_mat(
+                        mid,
+                        [a.0, b.0, d.0],
+                        [a.1, b.1, d.1],
+                        colour,
+                        [a.2, b.2, d.2],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    if r + 1 < rows && c + 1 < cols_bot {
+                        let e = pt(ty1, (c + 1) as f32 / top_cols as f32);
+                        self.face_mat(
+                            mid,
+                            [b.0, e.0, d.0],
+                            [b.1, e.1, d.1],
+                            colour,
+                            [b.2, e.2, d.2],
+                            [0.; 3],
+                            mat,
+                            0.,
+                        );
+                    }
+                }
+            }
         }
     }
     /// One face with explicit UVs, per-vertex AO, flex weight, and PBR material.
@@ -1013,107 +1298,156 @@ impl Kit {
         );
     }
     /// A window or door on a wall that looks along +z (or -z), or along x when
-    /// `gable` is set. Glass panes carry explicit 0..1 UVs and `PropMat::Window`
-    /// for 3D parallax interior room mapping.
+    /// `gable` is set. Glass panes sit deeply recessed inside a 3D architectural
+    /// timber surround (lintel, jambs, sill, snow shelf, and physical 3D muntins)
+    /// so they catch sunlight cleanly with zero Z-fighting or pop-in.
     pub fn pane(&mut self, at: Vec3, w: f32, h: f32, gable: bool, colour: Colour, frame: Colour) {
-        let (size, rim) = if gable {
-            (v(0.1, h, w), v(0.07, h + 0.22, w + 0.22))
-        } else {
-            (v(w, h, 0.1), v(w + 0.22, h + 0.22, 0.07))
-        };
-        self.block(at, rim, 0., frame);
+        self.window_ex(at, w, h, gable, colour, frame, None);
+    }
+
+    /// Deeply recessed alpine window (or solid door) with optional open timber shutters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn window_ex(
+        &mut self,
+        at: Vec3,
+        w: f32,
+        h: f32,
+        gable: bool,
+        colour: Colour,
+        frame: Colour,
+        shutter: Option<Colour>,
+    ) {
         let is_glass = colour == WINDOW || colour == GLASS;
         if !is_glass {
+            let (size, rim) = if gable {
+                (v(0.12, h, w), v(0.16, h + 0.24, w + 0.24))
+            } else {
+                (v(w, h, 0.12), v(w + 0.24, h + 0.24, 0.16))
+            };
+            self.block(at, rim, 0., frame);
             self.block(at, size, 0., colour);
             return;
         }
-        // Timber sill and small snow ledge beneath each alpine window.
-        let sill_y = at.y - h * 0.5 - 0.11;
-        if sill_y > 0.35 {
-            if gable {
-                self.block(v(at.x, sill_y, at.z), v(0.24, 0.08, w + 0.30), 0., frame);
-                self.block(
-                    v(at.x, sill_y + 0.06, at.z),
-                    v(0.20, 0.06, w + 0.24),
-                    0.,
-                    SNOW,
-                );
-            } else {
-                self.block(v(at.x, sill_y, at.z), v(w + 0.30, 0.08, 0.24), 0., frame);
-                self.block(
-                    v(at.x, sill_y + 0.06, at.z),
-                    v(w + 0.24, 0.06, 0.20),
-                    0.,
-                    SNOW,
-                );
-            }
-        }
+        // Outward face normal from building center (`at.x` for gable, `at.z` for front/back).
+        let sign = if gable {
+            if at.x >= 0. { 1.0f32 } else { -1.0 }
+        } else if at.z >= 0. {
+            1.0
+        } else {
+            -1.0
+        };
+        let out = if gable { v(sign, 0., 0.) } else { v(0., 0., sign) };
+        let across = if gable { v(0., 0., 1.) } else { v(1., 0., 0.) };
+        let up = Vec3::Y;
+
         let hw = w * 0.5;
         let hh = h * 0.5;
-        let depth = 0.052;
-        if gable {
-            for s in [-1.0f32, 1.0] {
-                let x = at.x + s * depth;
-                let pts = [
-                    v(x, at.y - hh, at.z - hw * s),
-                    v(x, at.y - hh, at.z + hw * s),
-                    v(x, at.y + hh, at.z + hw * s),
-                    v(x, at.y + hh, at.z - hw * s),
-                ];
-                let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-                self.face_mat(
-                    at,
-                    [pts[0], pts[1], pts[2]],
-                    [uvs[0], uvs[1], uvs[2]],
-                    colour,
-                    [1.; 3],
-                    [0.; 3],
-                    PropMat::Window,
-                    0.,
-                );
-                self.face_mat(
-                    at,
-                    [pts[0], pts[2], pts[3]],
-                    [uvs[0], uvs[2], uvs[3]],
-                    colour,
-                    [1.; 3],
-                    [0.; 3],
-                    PropMat::Window,
-                    0.,
-                );
-            }
-        } else {
-            for s in [-1.0f32, 1.0] {
-                let z = at.z + s * depth;
-                let pts = [
-                    v(at.x - hw * s, at.y - hh, z),
-                    v(at.x + hw * s, at.y - hh, z),
-                    v(at.x + hw * s, at.y + hh, z),
-                    v(at.x - hw * s, at.y + hh, z),
-                ];
-                let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-                self.face_mat(
-                    at,
-                    [pts[0], pts[1], pts[2]],
-                    [uvs[0], uvs[1], uvs[2]],
-                    colour,
-                    [1.; 3],
-                    [0.; 3],
-                    PropMat::Window,
-                    0.,
-                );
-                self.face_mat(
-                    at,
-                    [pts[0], pts[2], pts[3]],
-                    [uvs[0], uvs[2], uvs[3]],
-                    colour,
-                    [1.; 3],
-                    [0.; 3],
-                    PropMat::Window,
-                    0.,
-                );
+        // Build a true recessed surround: outer jambs & head lintel project +0.18..0.22 m
+        // proud of `at`, while the glass sits safely recessed at +0.075 m proud of `at`
+        // (far enough from the wall behind to eliminate depth-buffer Z-fighting/pop-in).
+        let jamb_w = 0.12;
+        let jamb_d = 0.18;
+        let glass_off = 0.078;
+        let mut box_at = |c: Vec3, along_w: f32, along_h: f32, along_d: f32, col: Colour| {
+            let size = if gable {
+                v(along_d, along_h, along_w)
+            } else {
+                v(along_w, along_h, along_d)
+            };
+            self.block(c, size, 0., col);
+        };
+        // Dark recessed shadow back-plate just behind the glass so frame reveals are watertight.
+        box_at(at + out * (glass_off - 0.025), w + 0.06, h + 0.06, 0.04, BLACK);
+        // Left & right deep timber jamb casings.
+        for side in [-1.0f32, 1.0] {
+            box_at(
+                at + across * (side * (hw + jamb_w * 0.5)) + out * (jamb_d * 0.5),
+                jamb_w,
+                h + 0.04,
+                jamb_d,
+                frame,
+            );
+        }
+        // Heavy projecting head lintel with corbel overhang + subtle snow cap.
+        let head_c = at + up * (hh + 0.085) + out * 0.11;
+        box_at(head_c, w + jamb_w * 2.0 + 0.22, 0.16, 0.22, frame);
+        if at.y + hh > 0.8 {
+            box_at(
+                head_c + up * 0.10 + out * 0.01,
+                w + jamb_w * 2.0 + 0.16,
+                0.055,
+                0.19,
+                SNOW,
+            );
+        }
+        // Chunky projecting timber/stone sill + soft snow shelf.
+        let sill_c = at - up * (hh + 0.075) + out * 0.125;
+        box_at(sill_c, w + jamb_w * 2.0 + 0.24, 0.13, 0.25, frame);
+        if sill_c.y > 0.35 {
+            box_at(
+                sill_c + up * 0.085 + out * 0.015,
+                w + jamb_w * 2.0 + 0.16,
+                0.055,
+                0.20,
+                SNOW,
+            );
+        }
+        // Physical 3D timber muntin crossbars seated cleanly in front of the glass plane
+        // (eliminates 1-pixel shader mullion aliasing/pop-in and catches real sunlight!).
+        let muntin_c = at + out * (glass_off + 0.022);
+        box_at(muntin_c, 0.052, h + 0.02, 0.044, frame);
+        box_at(muntin_c, w + 0.02, 0.052, 0.044, frame);
+
+        // Optional open alpine wooden shutters flanking the casing with horizontal battens.
+        if let Some(scol) = shutter {
+            let sw = (w * 0.44).clamp(0.36, 0.54);
+            for side in [-1.0f32, 1.0] {
+                let sc = at + across * (side * (hw + jamb_w + sw * 0.5 + 0.02)) + out * 0.085;
+                box_at(sc, sw, h + 0.02, 0.055, scol);
+                // Top & bottom raised timber rail battens + dark wrought-iron hinge straps.
+                for ry in [-hh * 0.65, hh * 0.65] {
+                    box_at(sc + up * ry + out * 0.032, sw - 0.04, 0.075, 0.025, scol);
+                    box_at(
+                        sc + up * ry - across * (side * sw * 0.22) + out * 0.045,
+                        sw * 0.52,
+                        0.032,
+                        0.016,
+                        IRON,
+                    );
+                }
             }
         }
+
+        // Single outward-facing recessed glass plane with clean 0..1 UVs for parallax interior.
+        let right = up.cross(out).normalize_or(across);
+        let gc = at + out * glass_off;
+        let pts = [
+            gc - right * hw - up * hh,
+            gc + right * hw - up * hh,
+            gc + right * hw + up * hh,
+            gc - right * hw + up * hh,
+        ];
+        let uvs = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        self.face_mat(
+            gc - out,
+            [pts[0], pts[1], pts[2]],
+            [uvs[0], uvs[1], uvs[2]],
+            colour,
+            [1.; 3],
+            [0.; 3],
+            PropMat::Window,
+            0.,
+        );
+        self.face_mat(
+            gc - out,
+            [pts[0], pts[2], pts[3]],
+            [uvs[0], uvs[2], uvs[3]],
+            colour,
+            [1.; 3],
+            [0.; 3],
+            PropMat::Window,
+            0.,
+        );
     }
 }
 
