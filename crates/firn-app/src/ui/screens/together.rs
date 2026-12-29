@@ -174,13 +174,15 @@ pub(super) fn draw(
                 16.,
                 t.text_muted(),
             );
-        } else {
-            text(281., "Use a trusted network", 16., t.accent());
+        } else if menu
+            .get(focus)
+            .is_some_and(|item| item.command == UiCommand::Together(Action::Host))
+        {
             text(
-                308.,
-                "When you host, anyone on this network can take the open spot.",
-                16.,
-                t.text_muted(),
+                281.,
+                "Anyone on this network can join. Use a network you trust.",
+                18.,
+                t.accent(),
             );
         }
         if let Some(error) = &g.lobby.error {
@@ -190,6 +192,28 @@ pub(super) fn draw(
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
     let bar = action_bar(ctx, t, device, g.pad_style(), &actions, s);
     if bar != UiCommand::None { bar } else { command }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn only_host_shows_the_network_warning_before_selection() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.apply_command(UiCommand::OpenTogether);
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    let warning = |game: &mut GameSession| {
+        painted(&ctx, game, size, vec![])
+            .0
+            .into_iter()
+            .find(|(text, _)| text == "Anyone on this network can join. Use a network you trust.")
+    };
+    let (_, bounds) = warning(&mut game).expect("warn before starting a host");
+    assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(bounds));
+    game.lobby.focus = 1;
+    assert!(warning(&mut game).is_none());
+    game.apply_command(UiCommand::Together(Action::Address));
+    assert!(game.lobby.entering);
+    assert!(warning(&mut game).is_none());
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
