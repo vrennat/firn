@@ -1293,24 +1293,114 @@ pub fn gondola_tower(k: &mut Kit) {
     k.block(v(0., 9., 0.), v(1.1, 0.8, 1.1), 0.4, YELLOW);
 }
 
-/// Hangs from its origin, 4.4 m high in all. It looks along z.
+/// Hangs from the grip at the origin, looking along z.
 pub fn cabin(k: &mut Kit) {
-    k.bar(v(0., 0.12, 0.), v(0., -1.7, 0.), 0.06, 0.06, 5, BLACK);
+    use crate::mesh::PropMat;
+
+    const RUBBER: Colour = [0.018, 0.024, 0.032, 2.12];
+    const ENAMEL: Colour = [0.78, 0.042, 0.018, 2.3];
+    const TRIM: Colour = [0.66, 0.72, 0.76, 2.25];
+    const PANE: Colour = [0.064, 0.17, 0.258, 2.78];
+
     k.block(v(0., -0.02, 0.), v(0.3, 0.3, 0.9), 0., STEEL);
-    k.taper(v(0., -4., 0.), v(1.9, 0.9, 2.1), 2.2, 2.5, 0., RED);
-    k.taper(v(0., -2.95, 0.), v(2.2, 1.2, 2.5), 1.9, 2.1, 0., GLASS);
-    k.taper(v(0., -2.2, 0.), v(2.05, 0.34, 2.3), 1.2, 1.4, 0., RED);
-    k.block(v(0., -2., 0.), v(1.2, 0.14, 1.4), 0., SNOW);
-    for (x, z) in [(-1.06, -1.2), (1.06, -1.2), (1.06, 1.2), (-1.06, 1.2)] {
-        k.bar(
-            v(x, -3.55, z),
-            v(x * 0.88, -2.35, z * 0.86),
-            0.06,
-            0.06,
-            4,
-            RED,
-        );
+    k.bar(v(0., -0.1, 0.), v(0., -1.9, 0.), 0.092, 0.12, 4, RUBBER);
+    k.taper(v(0., -1.9, 0.), v(0.72, 0.32, 0.84), 0.24, 0.32, 0., STEEL);
+
+    // One skin all the way around. The short edges at +/-x split the doors
+    // through the sill and glass without laying strips over the windows.
+    let ring = |y, x: f32, z: f32| {
+        let (a, b) = (x - 0.33, z - 0.33);
+        [
+            v(-a, y, z),
+            v(a, y, z),
+            v(x, y, b),
+            v(x, y, 0.07),
+            v(x, y, -0.07),
+            v(x, y, -b),
+            v(a, y, -z),
+            v(-a, y, -z),
+            v(-x, y, -b),
+            v(-x, y, -0.07),
+            v(-x, y, 0.07),
+            v(-x, y, b),
+        ]
+    };
+    let floor = ring(-4.45, 0.78, 0.91);
+    let roof = ring(-2., 0.8, 0.94);
+    let inside = v(0., -3.2, 0.);
+    let mut low = floor;
+    for (high, panel, jamb) in [
+        (ring(-4.28, 0.96, 1.09), RUBBER, RUBBER),
+        (ring(-3.72, 1.1, 1.25), ENAMEL, RUBBER),
+        (ring(-3.6, 1.1, 1.25), TRIM, RUBBER),
+        (ring(-2.4, 1.01, 1.15), PANE, TRIM),
+        (ring(-2.22, 1.01, 1.15), ENAMEL, ENAMEL),
+        (roof, TRIM, TRIM),
+    ] {
+        // Share normals around the bevels so the sky rolls across the glass
+        // and paint. Keep the creases between bands sharp.
+        let n = low.len();
+        let normal = |i: usize| {
+            let a = (low[i] - low[(i + n - 1) % n]).normalize();
+            let b = (low[(i + 1) % n] - low[i]).normalize();
+            (a + b).cross(high[i] - low[i])
+        };
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let face = [low[i], low[j], high[j], high[i]];
+            let (a, b) = (normal(i), normal(j));
+            let normals = [a, b, b, a];
+            let colour = if matches!(i, 3 | 9) { jamb } else { panel };
+            // Darken the glass at the sill. Plain keeps the sheen without
+            // the world-space grain of metal or a building window's room.
+            let sill = if colour == PANE { 0.48 } else { 1. };
+            for tri in [[0, 1, 2], [0, 2, 3]] {
+                super::tri_ext(
+                    &mut k.mesh,
+                    tri.map(|p| face[p]),
+                    tri.map(|p| normals[p]),
+                    [[0.; 2]; 3],
+                    colour,
+                    tri.map(|p| if p < 2 { sill } else { 1. }),
+                    [0.; 3],
+                    PropMat::Plain,
+                    0.,
+                );
+            }
+        }
+        low = high;
     }
+    for (rim, colour) in [(floor, RUBBER), (roof, SNOW)] {
+        for i in 1..rim.len() - 1 {
+            k.face(inside, [rim[0], rim[i], rim[i + 1]], colour);
+        }
+    }
+}
+
+#[test]
+fn cabin_reaches_the_grip_without_a_gap() {
+    let mut k = Kit::new(0);
+    cabin(&mut k);
+    // Even distant cars use this mesh. Keep the original triangle budget.
+    let faces = k.mesh.indices.as_chunks::<3>().0;
+    assert!(faces.len() <= 204);
+
+    // The old hanger ended 23 cm above the roof. Check the vertical silhouette
+    // all the way from the floor to the cable, including the spaces between parts.
+    let mut spans: Vec<_> = faces
+        .iter()
+        .map(|face| {
+            let [a, b, c] = face.map(|i| k.mesh.vertices[i as usize].position[1]);
+            (a.min(b).min(c), a.max(b).max(c))
+        })
+        .collect();
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut top = -4.45_f32;
+    for (bottom, upper) in spans {
+        assert!(bottom <= top + 1e-4, "cabin gap from {top} to {bottom}");
+        top = top.max(upper);
+    }
+    assert!(top >= 0.);
 }
 
 /// A chough: wings up, level or down.
