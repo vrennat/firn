@@ -1639,6 +1639,22 @@ mod tests {
         press(game, KeyE);
         assert_eq!(game.options_tab, OptionsTab::Display);
         press(game, ArrowUp);
+        assert_eq!(focused(game), OptionId::ShowFps);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            press(game, ArrowRight);
+            assert!(game.settings.show_fps && game.settings.fps_only);
+            press(game, ArrowRight);
+            assert!(game.settings.show_fps && !game.settings.fps_only);
+            press(game, Enter);
+            assert!(!game.settings.show_fps);
+            press(game, ArrowUp);
+            assert_eq!(focused(game), OptionId::BuildLabel);
+            press(game, Enter);
+            assert!(game.settings.build_label_menus_only);
+            press(game, Enter);
+            assert!(!game.settings.build_label_menus_only);
+        }
         press(game, ArrowUp);
         assert_eq!(focused(game), OptionId::Resolution);
         for scale in [1., 0.85, 0.75, 0.67, 0.5, 0.5] {
