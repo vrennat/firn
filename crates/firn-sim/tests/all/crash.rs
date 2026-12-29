@@ -1039,6 +1039,55 @@ fn a_side_slide_ends_without_locking_the_elbows() {
 }
 
 #[test]
+fn a_long_slide_brings_the_free_arm_in_before_stopping() {
+    let ground = Plane::preset(11., SnowPreset::Ice);
+    let hill = DQuat::from_rotation_x(ground.slope);
+    let normal = hill * DVec3::Y;
+    for roll in [-0.52, 0.52] {
+        let entry = start(
+            normal * 0.87,
+            hill * DQuat::from_rotation_z(roll) * DQuat::from_rotation_x(-1.42),
+            hill * DVec3::new(0., -4., 13.),
+            DVec3::ZERO,
+        );
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&entry);
+        let mut sliding = 0;
+        let mut seen = Seen::default();
+        for tick in 1..=8000 {
+            sim.step(&ground, &InputFrame::default());
+            let rag = sim.fall().unwrap();
+            let b = rag.bodies();
+            let left = b[2].pose.left().dot(normal);
+            // The high glove must pass clear of the supporting elbow.
+            if tick >= 1500 && tick % 8 == 0 {
+                seen.note(sim.snapshot(), &ground, &sim.tiles);
+            }
+            if rag.time() > 1.5 && sim.snapshot().velocity.length() > 3. && left.abs() > 0.4 {
+                let high = if left > 0. { 6 } else { 9 };
+                let gap = (b[high].pose.p - b[2].pose.p).dot(normal);
+                assert!(gap < 0.32, "held glove {gap:.3} m above chest");
+                sliding += 1;
+            }
+            if rag.finished() {
+                break;
+            }
+        }
+        assert!(sliding > 500);
+        assert!(seen.inside < 0.01, "limb overlap {:.3} m", seen.inside);
+        let rag = sim.fall().unwrap();
+        assert!(rag.at_rest());
+        for hand in [6, 9] {
+            let height = rag.bodies()[hand].pose.p.dot(normal);
+            assert!(
+                (0.035..0.14).contains(&height),
+                "glove {hand} at {height:.3} m"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
     for name in [

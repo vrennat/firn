@@ -81,6 +81,8 @@ pub(super) struct Mind {
     first: [DQuat; N],
     /// Tumbling over and over 1, sliding 0.
     pub tumble: f64,
+    /// Seconds spent gliding since the last roll or loss of contact.
+    pub sliding: f64,
     /// Peak shin clearance above the hip this rest, up to one shin radius.
     pub raised: f64,
     /// On which side of the way ahead the face is while sliding out.
@@ -98,6 +100,7 @@ impl Mind {
         Self {
             first,
             tumble: 0.,
+            sliding: 0.,
             raised: 0.,
             side: 0.,
             tone: 1.,
@@ -159,8 +162,12 @@ impl Ragdoll {
         self.speed = w.velocity.length();
         let spin = w.spin.length();
         self.rested = if self.grip > 0.5 && spin < 3. {
+            if speed > self.tune.grip_speed {
+                self.mind.sliding += h;
+            }
             self.rested + h
         } else {
+            self.mind.sliding = 0.;
             0.
         };
         let on = smoothstep(t.rolling[0], t.rolling[1], spin);

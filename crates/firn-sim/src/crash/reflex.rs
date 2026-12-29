@@ -179,8 +179,19 @@ impl Ragdoll {
             * front
             * (1. - self.mind.tumble)
             * (1. - diving);
-        let running = smoothstep(0.7, 8., w.velocity.length());
+        let speed = w.velocity.length();
+        let running = smoothstep(0.7, 8., speed);
         let head_first = smoothstep(-0.2, 0.8, up.dot(self.mind.way)) * running;
+        // Wait for the roll onto a hip to hold. Keep the guard while
+        // heading into the snow or sliding head first.
+        let tilt = left.dot(n);
+        let sliding = smoothstep(0.18, 0.85, self.mind.sliding)
+            * smoothstep(0.63, 0.34, clearance)
+            * smoothstep(-0.04, 0.30, face.dot(n))
+            * smoothstep(0.16, 0.52, tilt.abs())
+            * (1. - self.mind.tumble)
+            * (1. - diving)
+            * (1. - head_first);
         let chin = DQuat::from_rotation_x(0.49 - 0.75 * front * (1. - diving))
             * DQuat::from_rotation_y(-side * 0.63);
         joints[3] = joints[3].slerp(chin, guard.max(front * 0.7));
@@ -205,6 +216,27 @@ impl Ragdoll {
             joints[arm] = joints[arm].slerp(q.slerp(cover, fold), strength);
             let elbow = 0.67 - 0.29 * catch + 1.04 * fold;
             joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-elbow), strength);
+            if sliding > 0. {
+                let (shoulder, bend, weight) = if sign * tilt > 0. {
+                    // Bring the free hand across the ribs as the need for
+                    // counterbalance fades. Give it back to the brace on contact.
+                    let pace = smoothstep(0.45, 15., speed);
+                    let tuck = DQuat::from_rotation_x(-0.65 - 0.15 * pace)
+                        * DQuat::from_rotation_z(sign * (-0.40 + 0.60 * pace))
+                        * DQuat::from_rotation_y(-sign * 0.90);
+                    (tuck, 1.1 + 0.4 * pace, sliding * (1. - load))
+                } else {
+                    // Keep braking on the low forearm. As the slide runs out,
+                    // reach ahead of the other glove and turn the hinge axis
+                    // normal to the slope. Both forearm and glove can lie flat.
+                    let down = chest.q.conjugate() * -n;
+                    let flat = DQuat::from_rotation_arc(sign * DVec3::X, down)
+                        * DQuat::from_rotation_x(-1.4);
+                    (flat, 0.7, sliding * smoothstep(6., 0.15, speed))
+                };
+                joints[arm] = joints[arm].slerp(shoulder, weight);
+                joints[arm + 1] = joints[arm + 1].slerp(DQuat::from_rotation_x(-bend), weight);
+            }
             if prone > 0. {
                 // Tuck the loaded elbow back under the ribs. The high
                 // arm stays farther forward, especially going head first.
