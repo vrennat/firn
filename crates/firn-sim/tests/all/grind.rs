@@ -551,6 +551,49 @@ fn a_held_stick_turns_all_the_way_round_and_runs_out_into_a_stance() {
 }
 
 #[test]
+fn steering_to_line_up_defaults_to_straight_on_boxes_and_across_on_rails() {
+    for (style, width) in [
+        (Style::Box, 1.15),
+        (Style::Table, 0.9),
+        (Style::Tube, 0.1),
+        (Style::Square, 0.15),
+    ] {
+        let hill = one(plan(style, width, 14.0));
+        for side in [-1.0, 1.0] {
+            let mut sim = Sim::new(&hill, start(0.0, 9.0), Setup::default());
+            let mut on = 0;
+            for _ in 0..2500 {
+                let g = &sim.skier.grind;
+                let approach = g.mode == Mode::Aim && -g.s / 9.0 < 0.24;
+                let hold = g.mode == Mode::On && on < 80;
+                sim.step(
+                    &hill,
+                    &keys(if approach || hold { side * 0.85 } else { 0.0 }, 0.0),
+                );
+                let snap = sim.snapshot();
+                if snap.grind.on {
+                    on += 1;
+                    if on == 400 {
+                        let target = if matches!(style, Style::Box | Style::Table) {
+                            0.0
+                        } else {
+                            -side * 90.0
+                        };
+                        let yaw = snap.grind.yaw.to_degrees();
+                        assert!(
+                            (yaw - target).abs() < 8.0,
+                            "{style:?}, {side}: {yaw:.1} degrees"
+                        );
+                        break;
+                    }
+                }
+            }
+            assert_eq!(on, 400, "{style:?} to {side}");
+        }
+    }
+}
+
+#[test]
 fn steering_onto_a_rail_turns_nobody_round() {
     let boxed = plan(Style::Box, 0.8, 14.0);
     let hills = [one(boxed.clone()), one(level(boxed))];

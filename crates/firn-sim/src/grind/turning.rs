@@ -81,8 +81,9 @@ impl Turning {
         (self.carries, self.caught, self.trails) = (false, false, false);
     }
 
-    /// A stick held on the way to a rail lays the skis across it, and that is all.
-    pub fn approach(&mut self, t: &GrindTuning, stick: f64) {
+    /// Hold the line on wide tops. On a narrow rail, approach steering picks
+    /// which side to face. Remember the hold so it isn't a tap at first contact.
+    pub fn approach(&mut self, t: &GrindTuning, stick: f64, narrow: bool) {
         let [press, release] = t.press;
         self.vague = fabs(stick) < t.hold[1];
         if fabs(stick) < release || stick * self.push < 0.0 {
@@ -90,7 +91,9 @@ impl Turning {
         }
         if self.push == 0.0 && fabs(stick) > press {
             (self.push, self.early) = (stick.signum(), true);
-            self.goal = self.from + self.push * QUARTER;
+            if narrow {
+                self.goal = self.from + self.push * QUARTER;
+            }
         }
     }
 

@@ -16,7 +16,8 @@ on, the heap of snow in front of it, its dye and what is drawn. Nothing is score
 | Tap left stick or A / D | One stance on to that side: a quarter turn on a wide top, half a turn on a thin one. Every further tap adds one, a tap the other way takes one back |
 | Hold left stick or A / D | The skis keep turning at an even rate, all the way round and on. Let go, and they run out into the next stance. Push the other way to brake and turn back |
 | Hold it from the lip, with a pop | The spin starts in the air and goes on on the rail. It is timed so that the skis come down about across a thin one |
-| Hold it from before the rail, without one, or push within 0.15 s after the first touch | That may only have been steering. The skis go across, and turn on once the stick has been over past 60% for 0.45 s on the rail. It makes no difference whether they come down on the rail or slide onto it straight from the snow |
+| Steer onto the feature without a pop | Skis stay straight on boxes and tables. On a thin rail they turn across it in the direction you steer. To keep rotating, hold past 60% for 0.45 s on the feature |
+| First press within 0.15 s after contact | Skis turn across. The same 0.45 s hold starts a spin |
 | Release Space or flick the right stick from down to up | Pop straight up, and back onto the rail if there is any left below. Load longer for a higher pop. The window runs from contact to 0.08 s after the end |
 | The same with the left stick or A / D held to a side | Pop off to that side, and a spin goes on. Near the end the jump goes straight on and only the spin goes along |
 | Slow down (S, Shift, left trigger) | Slow down |

@@ -426,7 +426,8 @@ impl Grind {
             if self.weight == 0.0 {
                 // Straight from the snow, with no moment in the air to get ready in.
                 self.take_over(s, rail.narrow());
-                self.turning.approach(&self.tune, -input.steer());
+                self.turning
+                    .approach(&self.tune, -input.steer(), rail.narrow());
             }
             self.turning.touch(&self.tune, self.popped);
             if rail.narrow() {
@@ -505,7 +506,9 @@ impl Grind {
         if rail.narrow() {
             return 0.0;
         }
-        let room = fmax(rail.half() - self.tune.stance[0] - 0.05, 0.0);
+        // Keep 15 cm outside the uphill boot for the ski and the last
+        // sideways drift as the feet settle into a straight slide.
+        let room = fmax(rail.half() - self.tune.stance[0] - 0.15, 0.0);
         clamp(side, -room, room)
     }
 
@@ -612,7 +615,7 @@ impl Grind {
             self.turning.early = false;
             self.turning.read(t, stick, narrow, dt);
         } else if self.due < 0.35 {
-            self.turning.approach(t, stick);
+            self.turning.approach(t, stick, narrow);
         }
         if narrow && self.due < 0.35 {
             self.turning.lie_across(side);
