@@ -96,6 +96,10 @@ impl Line {
             .take_while(|a| a.at <= self.time + PREVIEW)
     }
 
+    pub fn multiplier(&self) -> usize {
+        1 + (self.chain.saturating_sub(1) / 3).min(5)
+    }
+
     fn follow(&mut self, dt: f64, s: &Snapshot) {
         let velocity = s.velocity.xz();
         let heading = velocity.normalize_or(s.pelvis.forward().xz().normalize_or(DVec2::Y));
@@ -221,6 +225,33 @@ impl Line {
         if landing || rail {
             self.in_flight = false;
         }
+        // A rail can still be under the skis on the beat and release a
+        // few frames later. The pop gets priority over holding that slide.
+        // Likewise a loaded edge just before a jump. Upgrade in place.
+        let point = (s.skis[0].pose.p.xz() + s.skis[1].pose.p.xz()) * 0.5;
+        if let Some(old) = self.last {
+            let upgrade = match old.action {
+                Move::Slide | Move::Grind if pop => Some((Move::Pop, 0.)),
+                Move::Carve if lift => Some((Move::Launch, TAKEOFF_DELAY)),
+                _ => None,
+            };
+            if let Some((action, delay)) = upgrade {
+                let offset = old.offset + (self.time - old.at) - delay;
+                if offset.abs() <= WINDOW {
+                    let points = action.base() * self.multiplier();
+                    self.score += points - old.points;
+                    self.last = Some(Link {
+                        at: self.time,
+                        action,
+                        point,
+                        points,
+                        offset,
+                    });
+                    self.in_flight = true;
+                    return;
+                }
+            }
+        }
         let target = self.chart.accents.get(self.next).map(|a| a.at);
         let offset = target.map_or(f64::INFINITY, |at| self.time - at);
         // A hold is sampled on the accent itself. A discrete action may
@@ -266,7 +297,7 @@ impl Line {
             self.best = self.best.max(self.chain);
             self.in_flight |= matches!(action, Move::Launch | Move::Pop | Move::Spin | Move::Grab);
         }
-        let multiplier = 1 + (self.chain.saturating_sub(1) / 3).min(5);
+        let multiplier = if timed { self.multiplier() } else { 1 };
         let points = if matches!(action, Move::Trick(_)) {
             Move::Land.base() * multiplier + (action.base() - Move::Land.base())
         } else {
@@ -278,7 +309,7 @@ impl Line {
             offset,
             action,
             points,
-            point: (s.skis[0].pose.p.xz() + s.skis[1].pose.p.xz()) * 0.5,
+            point,
         });
     }
 }
@@ -374,6 +405,48 @@ mod tests {
         assert_eq!(run.hits, 3);
         run.step(3.66, &s);
         assert_eq!(run.score, 1700);
+    }
+
+    #[test]
+    fn popping_just_after_a_slide_upgrades_the_same_beat() {
+        let mut run = line();
+        let mut s = turn(true);
+        s.grind.on = true;
+        s.grind.yaw = 1.4;
+        s.grind.speed = 13.;
+        run.step(1., &s);
+        assert_eq!(run.last.unwrap().action, Move::Slide);
+        s.grind.on = false;
+        s.events.push(SimEvent::RailOff {
+            matter: firn_sim::grind::Matter::Plastic,
+            exit: Exit::Pop,
+        });
+        run.step(1.033, &s);
+        run.step(1.04, &s);
+        assert_eq!(run.last.unwrap().action, Move::Pop);
+        assert!((run.last.unwrap().offset - 0.033).abs() < 1e-5);
+        assert_eq!((run.score, run.hits, run.chain), (400, 1, 1));
+        s.events = vec![SimEvent::Landing { speed: 3. }];
+        run.step(1.65, &s);
+        assert_eq!((run.score, run.hits, run.chain), (700, 1, 1));
+    }
+
+    #[test]
+    fn lip_beats_the_edge_and_bonus_uses_no_multiplier() {
+        let mut run = line();
+        run.chain = 3;
+        run.step(1., &turn(true));
+        assert_eq!((run.multiplier(), run.score), (2, 200));
+        let mut s = turn(false);
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::Takeoff);
+        run.step(1.20, &s);
+        assert_eq!(run.last.unwrap().action, Move::Launch);
+        assert_eq!((run.score, run.hits), (400, 1));
+        s.mode = SkierMode::Skiing;
+        s.events = vec![SimEvent::Landing { speed: 3. }];
+        run.step(1.73, &s);
+        assert_eq!((run.score, run.hits), (700, 1));
     }
 
     #[test]
