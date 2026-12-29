@@ -32,6 +32,7 @@ enum Button {
     Dpad(Directions),
     Touchpad,
     Stick(&'static str, Directions),
+    StickClick(&'static str),
     Shoulder(&'static str),
     Trigger(&'static str),
     Menu,
@@ -122,7 +123,11 @@ impl PromptGlyph {
             | Self::SlowMo
             | Self::PhotoTools => One(Face(FaceButton::West)),
             Self::ActionY | Self::SetPin | Self::FreeOrbit => One(Face(FaceButton::North)),
-            Self::Pause | Self::PhotoReset | Self::MapStart => One(Menu),
+            Self::Pause | Self::PhotoReset => One(Menu),
+            Self::MapStart => One(StickClick(match pad {
+                PadStyle::Xbox => "RS",
+                PadStyle::PlayStation => "R3",
+            })),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Feedback => One(View),
             Self::Tabs => Pair(Shoulder(lb), Shoulder(rb)),
@@ -375,6 +380,10 @@ impl Icon<'_> {
                 }
             }
             Stick(name, direction) => self.stick(name, direction),
+            StickClick(name) => {
+                p.circle_filled(self.center, 11. * s, light);
+                self.label(self.center, name, 11., dark);
+            }
             Shoulder(name) | Trigger(name) => {
                 let side = if name.starts_with('L') { 1. } else { -1. };
                 let (profile, y): (&[(f32, f32)], _) = if matches!(button, Shoulder(_)) {

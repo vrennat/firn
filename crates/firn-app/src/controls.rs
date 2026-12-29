@@ -170,6 +170,7 @@ struct PadSnapshot {
     lb: bool,
     rb: bool,
     start: bool,
+    right_click: bool,
     select: bool,
     dpad_up: bool,
     dpad_down: bool,
@@ -179,7 +180,7 @@ struct PadSnapshot {
 }
 
 impl PadSnapshot {
-    fn buttons(self) -> [bool; 13] {
+    fn buttons(self) -> [bool; 14] {
         [
             self.south,
             self.east,
@@ -188,6 +189,7 @@ impl PadSnapshot {
             self.lb,
             self.rb,
             self.start,
+            self.right_click,
             self.select,
             self.dpad_up,
             self.dpad_down,
@@ -545,6 +547,7 @@ impl Controls {
                 lb: bp(LeftTrigger),
                 rb: bp(RightTrigger),
                 start: bp(Start),
+                right_click: bp(RightThumb),
                 select: bp(Select),
                 dpad_up: bp(DPadUp),
                 dpad_down: bp(DPadDown),
@@ -611,6 +614,7 @@ impl Controls {
                         rb: bp(5),
                         select: bp(8),
                         start: bp(9),
+                        right_click: bp(11),
                         dpad_up: bp(12),
                         dpad_down: bp(13),
                         dpad_left: bp(14),
@@ -886,7 +890,7 @@ impl Controls {
             ) - i8::from(
                 key_edge(ArrowUp) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             ),
-            map_start: key_edge(KeyG) || pad_edge(pad.start, self.prev_pad.start),
+            map_start: key_edge(KeyG) || pad_edge(pad.right_click, self.prev_pad.right_click),
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
         };
@@ -957,6 +961,28 @@ mod tests {
     }
 
     #[test]
+    fn map_menu_button_closes_without_abandoning_the_run() {
+        use crate::game::{GameSession, Screen, UiCommand};
+        let mut game = GameSession::new_sync(Default::default(), true).unwrap();
+        game.drop_in_sync().unwrap();
+        let index = game.settings.drop_index;
+        let spawn = game.ride.start();
+        game.apply_command(UiCommand::EnterMountainMap);
+        game.apply_command(UiCommand::MapRun(index + 1));
+        let mut controls = test_controls(HashSet::new());
+        let pad = PadSnapshot {
+            start: true,
+            ..Default::default()
+        };
+        let (input, look, actions) =
+            controls.frame_with_pad(pad, 1. / 60., InputOptions::default());
+        game.step_frame(1. / 60., input, look, actions);
+        assert_ne!(game.screen, Screen::MountainMap);
+        assert_eq!(game.settings.drop_index, index);
+        assert_eq!(game.ride.start(), spawn);
+    }
+
+    #[test]
     fn map_start_requires_a_fresh_press_and_does_not_repeat_on_snow() {
         use crate::game::{GameSession, Screen, UiCommand};
         let mut game = GameSession::new_sync(Default::default(), true).unwrap();
@@ -993,7 +1019,7 @@ mod tests {
             press(
                 KeyG,
                 PadSnapshot {
-                    start: true,
+                    right_click: true,
                     ..Default::default()
                 },
             );

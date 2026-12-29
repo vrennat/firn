@@ -410,8 +410,9 @@ of your skier. If a driver only exposes Xbox controls, use D-pad left.
 
 - D-pad up / down, the up and down arrows or a click on a run number previews its
   route and profile. This leaves the current run in place.
-- Choose **Go to start**, press `G` or press Start / Options to ski the selected
-  run from the top. You keep your tracks and waypoint. Restart uses that run’s pin.
+- Choose **Go to start**, press `G` or click the right stick (R3 / RS) to ski
+  the selected run from the top. You keep your tracks and waypoint. Restart
+  uses that run’s pin. Start / Options closes the map without moving you.
 - A / Cross / Enter marks the cursor. Right-click also works. Back on snow,
   follow the gold marker. Open the map and press the same button again to
   remove it. A waypoint lasts for one run and never moves your restart pin.

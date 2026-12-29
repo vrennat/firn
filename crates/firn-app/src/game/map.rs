@@ -134,17 +134,21 @@ impl GameSession {
             && self.map.ascent.is_none()
             && self.expedition.is_none()
             && !self.ride.is_playing_back()
+            && self.mapped_place().lines.get(self.map.selected).is_some()
             && self
                 .ride
                 .hill
                 .world()
-                .is_some_and(|world| self.map.selected < world.drop_points().len())
+                .is_some_and(|world| self.departure(world, self.map.selected).is_ok())
     }
 
     pub(super) fn start_map_run(&mut self) {
         let index = self.map.selected;
-        if self.can_start_map_run() && self.start_at_drop(index) {
-            self.show_banner(self.mapped_place().lines[index].0.clone(), 2.);
+        if self.can_start_map_run()
+            && let Some((name, _)) = self.mapped_place().lines.get(index)
+            && self.start_at_drop(index)
+        {
+            self.show_banner(name.clone(), 2.);
         }
     }
 
