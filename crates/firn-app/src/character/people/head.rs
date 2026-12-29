@@ -166,10 +166,11 @@ pub fn skin(w: &Wearer) -> Piece {
     }
     let form = w.form;
     let mut cage = Cage::default();
+    let face_point = form.face_point();
     // `lip` is a distance into the red, `lash` into dark hair, mm.
     let add = |cage: &mut Cage, p: Vec3, lip: f32, open: f32, lash: f32| -> u32 {
         let half = Vec3::new(p.x.abs(), p.y, p.z);
-        let mut q = form.face.moved(half);
+        let mut q = face_point(half);
         q.x *= if p.x < 0. { -1. } else { 1. };
         let mut c = point(q, Slot::Skin);
         // All three on the middle face, for what is drawn on it.

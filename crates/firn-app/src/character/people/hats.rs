@@ -678,7 +678,6 @@ fn pad(w: &Wearer, side: f32, out: &mut Piece) {
 
 /// Flat webbing from the pads under the chin, with its buckle.
 fn webbing(w: &Wearer, out: &mut Piece) {
-    let face = &w.form.face;
     let covered = !face::free(w);
     let half = [
         Vec3::new(75., 6., -4.),
@@ -687,7 +686,7 @@ fn webbing(w: &Wearer, out: &mut Piece) {
         Vec3::new(30., -50., 45.),
         Vec3::new(0., -57., 61.),
     ]
-    .map(|p| face.moved(p));
+    .map(w.form.face_point());
     let whole: Vec<Vec3> = (half.iter().copied())
         .chain(half[..4].iter().rev().map(|&p| p * Vec3::new(-1., 1., 1.)))
         .collect();

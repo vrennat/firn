@@ -3,7 +3,6 @@
 
 use super::body::Form;
 use super::head::{self, COLS};
-use super::traits::Traits;
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -21,7 +20,7 @@ impl Scalp {
     pub fn new(form: &Form) -> Self {
         // Keep the same scalp and drape as the original haircut. Edits to
         // the cheeks and jaw must not move the roots near the ears.
-        let skull = Traits::new(form.features, form.woman, form.girth);
+        let skull = form.skull();
         // Level lines from under the ears to the top.
         const LEVELS: usize = 30;
         let rings: Vec<Vec<Vec3>> = (0..LEVELS)
