@@ -33,6 +33,7 @@ pub(super) struct Lights {
     music: Vec4,
     // Midpoint between skis, horizontal travel speed.
     feet: Vec4,
+    // Centre of mass, then direction of the last successful post.
     body: Vec4,
     // Travel direction (xz), power of last link, link type.
     along: Vec4,
@@ -221,7 +222,13 @@ impl History {
             } else {
                 line.speed as f32
             }),
-            body: s.com.as_vec3().extend(0.),
+            body: s
+                .com
+                .as_vec3()
+                .extend(match line.last.map(|link| link.action) {
+                    Some(Move::Gate(side)) => side.sign() as f32,
+                    _ => 0.,
+                }),
             along,
             reward,
             lip,

@@ -97,7 +97,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     // Each attack travels down both ribbons as the skis move on.
     let light = song.tails[n].accent.x;
     let chain = song.tails[n].accent.w;
-    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .31*light + .055*chain;
+    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .277*light + .055*chain;
     let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age))*
         (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
     let clip = onScreen(p + axis*(u*wide));
@@ -192,7 +192,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     var color = vec3f(0.);
     let opened = song.music.x;
     let cold = mix(vec3f(.016,.35,1.),vec3f(.02,.56,1.),opened);
-    let mint = mix(vec3f(.017,.83,.54),vec3f(.18,1.,.29),opened);
+    let mint = mix(vec3f(.004,.53,.28),vec3f(.061,.635,.16),opened);
     for (var k=0u;k<9u;k++) {
         let a = song.waves[k];
         if a.z < .001 {break;}
@@ -202,27 +202,37 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             * (1.-smoothstep(1.65,2.4,a.x));
         let dy = z - a.y - edge*edge*2.4;
         let notch = .25+.75*smoothstep(.4,1.65,x);
-        let band = brush(dy,.154+min(foot*.47,.28));
-        let hair = brush(dy+.62,.043+min(foot*.38,.17));
-        let wing = brush(dy,.72)*.28;
+        let band = brush(dy,.128+min(foot*.47,.28));
+        let hair = brush(dy+.62,.041+min(foot*.33,.17));
+        let wing = brush(dy,.49)*.174;
         let paint = mix(cold,mint,smoothstep(.36,.57,a.w));
-        color += paint*vis*notch*(band+wing+hair*.49)*(.56+.38*a.z);
+        color += paint*vis*notch*(band+wing+hair*.49)*(.55+.31*a.z);
         // A new beat passes through the feet and rolls away sideways.
         // This is a moving ring on the snow, not a whole-screen flash.
         if a.x < 0. && a.x > -.43 {
             let age=-a.x;
             let wake=length(vec2f(x,z*.83))-(.38+age*25.);
-            let sweep=brush(wake,.18+age*.91+foot*.3)+.25*brush(wake+.83,.217+foot*.4);
-            let fade=smoothstep(0.,.055,age)*(1.-smoothstep(.16,.43,age));
-            color+=paint*sweep*fade*(.49+.29*a.z)*(1.-song.music.w);
+            let sweep=brush(wake,.12+age*.49+foot*.23)+.16*brush(wake+.79,.15+foot*.26);
+            let fade=smoothstep(0.,.073,age)*(1.-smoothstep(.16,.43,age));
+            // Keep the leading and trailing rims out of the skier's
+            // silhouette. A successful turn fills in just one flank.
+            let sides=.11+.89*smoothstep(.76,2.68,x);
+            color+=paint*sweep*fade*(.366+.224*a.z)*(1.-song.music.w)*sides;
         }
     }
-    if song.along.z > 0. {
+    // Mid-air scores travel on the ski ribbons. Projecting those
+    // circles onto the catch would make them vanish on touchdown.
+    if song.along.z > 0. && song.along.w != 2. {
         let age = song.reward.z;
-        let size = 5.+song.along.w*1.8;
+        let size = 5.+song.along.w*1.28;
         let dt = length(w.xz-song.reward.xy) - size*(1.-exp(-age*3.7));
-        let radius = brush(dt,.19+foot*.4)+.28*brush(dt-.88,.11+foot*.45);
-        color += song.along.z*radius*mix(mint,vec3f(.61,1.,.45),song.along.w/3.);
+        let radius = brush(dt,.166+foot*.39)+.239*brush(dt-.88,.108+foot*.36);
+        let turn=song.body.w;
+        let side=-dot(w.xz-song.reward.xy,across)*turn;
+        let flare=mix(cold,mint,.5+.5*turn);
+        let fill=mix(mint,vec3f(.61,1.,.45),song.along.w/3.);
+        let arc=select(.56*fill,flare*smoothstep(.39,1.47,side),abs(turn)>.5);
+        color += song.along.z*radius*arc;
     }
     return color;
 }
@@ -264,7 +274,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             let heat=mix(prismIce(),prismMint(),.5+.48*sin(q.z*.056+.041*q.y));
             let sweep=brush(sin(.19*(q.y-song.prism.w)+.065*span-.76*song.timing.x),.183);
             let color=shade.rgb+heat*(rim*(.056+.17*sweep)+.008*sweep)*
-                (.235+song.timing.w*.25+song.music.x*.25);
+                (.235+song.timing.w*.21+song.music.x*.25);
             shade=vec4f(color,visible);
         }
         if v.ski==7u {
@@ -312,7 +322,9 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let lime = vec3f(.52,.97,.23);
         let spray = mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),f32(v.ski-1u));
         let ink = mix(spray,lime,v.uv.z*.82);
-        let c = ink*(.64+1.42*hot+.48*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
+        let edge=select(-1.,1.,v.ski==2u);
+        let lean=max(0.,song.body.w*edge);
+        let c = ink*(.69+1.21*hot+(.32+.55*lean)*song.along.z) + vec3f(.22*brush(u,.068)+.44*echo);
         let a = min(.94,bright+.42*echo+.16*song.prism.x*brush(u-.41,.11))*(1.-smoothstep(.67,1.,u));
         let suit=.25+.75*smoothstep(.27,.8,length(w-song.body.xyz));
         return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,suit,song.prism.x));

@@ -85,6 +85,7 @@ fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
         stage.advance(&mut line, time, input, reduced);
         observe(frame, &mut stage, &line);
     }
+    assert_eq!((line.gates_hit, line.gates_total), (6, 6));
     println!("{} points, {} links", line.score, line.hits);
 }
 

@@ -41,7 +41,7 @@ fn polarLight(x:f32,y:f32,layer:f32)->vec3f {
     let silk=.54+.31*cos(k)+.15*sin(2.13*k-.83*t);
     let filaments=.51+.33*sin(k*4.74+3.*a)+.16*cos(k*8.32+t);
     let ray=.36+.33*silk+.31*filaments;
-    let height=.073+.102*band+.084*swell+.022*silk;
+    let height=.077+.103*band+.088*swell+.022*silk;
     let veil=smoothstep(-.025,.024,u)*exp(-max(u,0.)/height);
     let edge=brush(u-.011,.019)+.27*brush(u+.007,.046);
     let fold=brush(u-.041-.019*pleat,.044)*band;
@@ -212,8 +212,8 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
         }
         let near=1.-smoothstep(54.,145.,d);
         let fx=(contour(w,foot)*1.33)*(1.-body*.69);
-        let pool=reflection*(.18+1.51*pulse)*brush(length(delta),2.41);
-        snow+=(fx*.74+pool*.154)*song.timing.y*near;
+        let pool=reflection*(.23+.73*pulse)*brush(length(delta),2.15);
+        snow+=(fx*.68+pool*.115)*song.timing.y*near;
         snow=mix(snow,ice*.18+mint*.1,smoothstep(69.,190.,d));
         let suit=source/sun*1.09+ice*(.07+.16*pulse)*pow(saturate(1.-abs(dot(ray,n/max(length(n),1.e-7)))),3.);
         c=mix(c,mix(snow,suit,rider),ridge);
@@ -264,7 +264,7 @@ fn iceBlade(index:u32) -> Glider {
     if n==7u {p=base;}
     let h=saturate((p.y-y)/max(1.,summit-y));
     let primary=mix(prismIce(),prismMint(),smoothstep(.15,.82,j+.17*side));
-    let glow=.027+energy*.086+near*attack*.025;
+    let glow=.026+energy*.091+near*attack*.017;
     let face=select(.16,1.,inside);
     let edge=select(.06,1.,n==0u || n==1u);
     let tint=vec3f(.002,.013,.047)+primary*glow*(.11+h*h*.81)*face;
