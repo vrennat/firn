@@ -630,6 +630,7 @@ impl Sim {
         let direction = if backwards { -1. } else { 1. };
         let poles = !backwards && !input.buttons.has(Buttons::NO_POLES);
         let occupied = s.tricks.pivoting()
+            || input.slide().abs() > 0.1
             || s.ride.up.is_some()
             || s.ride.on() && s.control.sense.normal.y < 0.75
             || s.grind.touching()

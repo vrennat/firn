@@ -20,7 +20,8 @@ pub struct InputFrame {
     /// crouch pops.
     #[serde(default)]
     pub body: i16,
-    /// Right stick sideways. Positive is right. Picks a move in the air.
+    /// Right stick sideways. Positive is right. SLIDE assigns it to the
+    /// skis on snow. Otherwise it shifts the body or picks a move in the air.
     #[serde(default)]
     pub side: i16,
     /// Requested shift in support, positive towards the right boot.
@@ -49,6 +50,9 @@ impl Buttons {
     /// The skier left the poles behind. Kept on tape so pushes and hard
     /// stops do not depend on the wardrobe when the run is played back.
     pub const NO_POLES: Self = Self(32);
+    /// The right stick points the skis across the path. On this tick it
+    /// cannot also throw the body sideways or reach for a grab.
+    pub const SLIDE: Self = Self(64);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -178,7 +182,19 @@ impl InputFrame {
         f64::from(self.body) / 32_767.0
     }
     pub fn side(&self) -> f64 {
-        f64::from(self.side) / 32_767.0
+        if self.buttons.has(Buttons::SLIDE) {
+            0.0
+        } else {
+            f64::from(self.side) / 32_767.0
+        }
+    }
+    /// Requested ski angle across the path, expressed as a stick fraction.
+    pub fn slide(&self) -> f64 {
+        if self.buttons.has(Buttons::SLIDE) {
+            f64::from(self.side) / 32_767.0
+        } else {
+            0.0
+        }
     }
 
     /// The same input reflected left to right.
@@ -212,6 +228,22 @@ mod tests {
         assert!(read(&[32768, 0, 0]).is_none());
         assert!(read(&[0, 0]).is_none());
         assert!(read(&[0, 0, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn a_pivot_uses_the_recorded_stick_without_also_making_a_grab() {
+        let frame =
+            InputFrame::from_log(&[12_000, 0, 0, 0, i64::from(Buttons::SLIDE.0), 0, -24_000])
+                .unwrap();
+        assert!(frame.slide() < -0.7);
+        assert_eq!(frame.side(), 0.);
+        assert_eq!(frame.mirrored().slide(), -frame.slide());
+        let plain = InputFrame {
+            buttons: Buttons::default(),
+            ..frame
+        };
+        assert_eq!(plain.slide(), 0.);
+        assert_eq!(plain.side(), frame.slide());
     }
 
     #[test]

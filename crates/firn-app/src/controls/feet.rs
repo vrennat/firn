@@ -12,6 +12,9 @@ pub(super) struct Footwork {
     recently_turning: f64,
     inward: f64,
     release_brake: bool,
+    release_slide: bool,
+    release_pop: bool,
+    crouch: f64,
     air: Option<Flight>,
     // A gesture can start on the very frame on which the boots let go.
     grounded: Option<[DVec2; 2]>,
@@ -40,6 +43,7 @@ pub(super) struct Axes {
     pub lead: f64,
     /// The left thumb has separated from ski steering in flight.
     pub spin_request: bool,
+    pub slide: bool,
 }
 
 // On a circular stick the per-axis deadzone leaves a full diagonal
@@ -109,8 +113,24 @@ impl Footwork {
                 0.
             }
         };
-        let lift = shared(left.y, right.y);
-        let wedge = {
+        let (go, brake, lift) = if trigger_turns {
+            // The left thumb owns the pop from crouch to takeoff. A pitch
+            // held through touchdown must return to centre before loading it.
+            self.release_pop = left.y.abs() > 0.17 && (self.release_pop || self.air.is_some());
+            let lift = if self.release_pop || aloft {
+                0.
+            } else {
+                left.y
+            };
+            if !aloft {
+                self.crouch = if lift < -0.5 && left.x.abs() < 0.4 {
+                    0.25
+                } else {
+                    (self.crouch - dt.clamp(0., 0.05)).max(0.)
+                };
+            }
+            (0., f64::from(stop), lift)
+        } else {
             let inward = left.x.min(-right.x);
             let last = self.air.is_some();
             // Releasing a grab into the landing must not throw in a brake.
@@ -118,20 +138,14 @@ impl Footwork {
                 self.release_brake = true;
             }
             self.release_brake &= inward > 0.10;
-            self.wedge(
-                !trigger_turns && left.x * right.x > 0. && turn.abs() > 0.28,
+            let wedge = self.wedge(
+                left.x * right.x > 0. && turn.abs() > 0.28,
                 inward,
                 stop,
                 aloft,
                 dt.clamp(0., 0.05),
-            )
-        };
-        // Two Feet keeps Classic's speed axes, including at takeoff. The
-        // shoulder and a deliberate wedge still brake either layout.
-        let (go, brake) = if trigger_turns {
-            (0., wedge)
-        } else {
-            (rt, lt.max(wedge))
+            );
+            (rt, lt.max(wedge), shared(left.y, right.y))
         };
         let mut axes = Axes {
             turn,
@@ -149,23 +163,34 @@ impl Footwork {
                     // paired carve out of the trick input until the left
                     // thumb releases or reverses, even if the right lets go first.
                     spin: l.x.abs() < 0.17 || r.x.abs() < 0.17 && !looking,
-                    pitch: l.y.abs() < 0.17 || r.length_squared() < 0.20 * 0.20 && !looking,
+                    // Finishing a pop straight up is not a front flip.
+                    pitch: l.y.abs() < 0.17
+                        || self.crouch == 0. && r.length_squared() < 0.20 * 0.20 && !looking,
                     grab_ready: r.length_squared() < 0.20 * 0.20,
                     paired_flick: shared(l.y, r.y).abs() > 0.52 && r.x.abs() < 0.32,
                     reaching: false,
                 }
             });
             air.update(&mut axes, left, right, looking);
+            self.crouch = 0.;
         } else {
+            // Re-arm at centre after a grab or after looking around.
+            self.release_slide =
+                looking || right.x.abs() > 0.10 && (self.release_slide || self.air.is_some());
             self.air = None;
             self.grounded = Some([left, right]);
             let free = 1. - brake;
             if trigger_turns {
-                // The outside leg supports the turn. Keeping some tension in
-                // both hands adds support at a given steering difference.
-                axes.pressure = -turn * (0.55 + 0.45 * lt.min(rt)) * free;
-            }
-            if !looking {
+                if !self.release_slide && right.x.abs() > 0.10 && right.x.abs() > right.y.abs() {
+                    // Point the tips with the right thumb. The turning
+                    // finger sets the edge once the skis swing across.
+                    axes.body.x = right.x;
+                    axes.slide = true;
+                } else {
+                    // The outside leg supports an ordinary carve.
+                    axes.pressure = -turn * (0.55 + 0.45 * lt.min(rt)) * free;
+                }
+            } else if !looking {
                 axes.split = (left.x - right.x).clamp(-1., 1.) * free;
                 axes.lead = (left.y - right.y).clamp(-1., 1.) * free;
             }

@@ -743,6 +743,9 @@ impl Controls {
         if axes.spin_request {
             buttons = buttons.with(Buttons::AIR_SPIN);
         }
+        if axes.slide {
+            buttons = buttons.with(Buttons::SLIDE);
+        }
         if pad.south || k(Enter) > 0.5 {
             buttons = buttons.with(Buttons::POLE_PUSH);
         }

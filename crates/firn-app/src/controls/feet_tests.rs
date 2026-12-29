@@ -240,7 +240,12 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
     };
     let planted = c.frame_with_pad(boots, 0.01, ride).0;
     assert_eq!((planted.steer, planted.slow, planted.go), (0, 0, 0));
-    assert!(planted.split() < -0.3 && planted.lead() > 0.9);
+    assert_eq!(
+        (planted.split(), planted.lead(), planted.slide()),
+        (0., 0., 0.)
+    );
+    assert!(planted.body() > 0.75);
+    // The two sticks have different jobs here. Crossing them is not a wedge.
     let stop = c
         .frame_with_pad(
             PadSnapshot {
@@ -254,8 +259,14 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
         )
         .0;
     assert_eq!(
-        (stop.steer(), stop.slow(), stop.go(), stop.pressure()),
-        (1., 1., 0., 0.)
+        (
+            stop.steer(),
+            stop.slow(),
+            stop.go(),
+            stop.pressure(),
+            stop.slide()
+        ),
+        (1., 0., 0., 0., -1.)
     );
     let (stop, _, a) = c.frame_with_pad(
         PadSnapshot {
@@ -277,6 +288,82 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
         ride,
     );
     assert!(a.camera_cycle && go.go() == 1.);
+}
+
+#[test]
+fn trigger_turns_keeps_the_left_pop_out_of_the_flip_and_rearms_on_release() {
+    for hz in [30, 60, 120, 240] {
+        let mut c = test_controls(HashSet::new());
+        let dt = 1. / f64::from(hz);
+        let ride = skiing(SkiControls::TriggerTurns);
+        let air = InputOptions {
+            aloft: true,
+            ..ride
+        };
+        let down = PadSnapshot {
+            ly: -1.,
+            ..Default::default()
+        };
+        let up = PadSnapshot {
+            ly: 1.,
+            ..Default::default()
+        };
+        for _ in 0..hz * 2 / 5 {
+            assert_eq!(c.frame_with_pad(down, dt, ride).0.body(), -1.);
+        }
+        assert_eq!(c.frame_with_pad(up, dt, ride).0.body(), 1.);
+        for _ in 0..hz / 3 {
+            let held = c.frame_with_pad(up, dt, air).0;
+            assert_eq!((held.stance, held.body, held.side), (0, 0, 0));
+        }
+        c.frame_with_pad(PadSnapshot::default(), dt, air);
+        let flip = c.frame_with_pad(down, dt, air).0;
+        assert_eq!((flip.stance(), flip.body()), (-1., 0.));
+        assert_eq!(c.frame_with_pad(down, dt, ride).0.body, 0);
+        c.frame_with_pad(PadSnapshot::default(), dt, ride);
+        assert_eq!(c.frame_with_pad(down, dt, ride).0.body(), -1.);
+    }
+}
+
+#[test]
+fn a_slide_needs_a_fresh_right_thumb_after_a_grab_or_a_look() {
+    let ride = skiing(SkiControls::TriggerTurns);
+    let air = InputOptions {
+        aloft: true,
+        ..ride
+    };
+    for side in [-1., 1.] {
+        let mut c = test_controls(HashSet::new());
+        let pad = PadSnapshot {
+            rx: side,
+            ..Default::default()
+        };
+        let centre = PadSnapshot::default();
+        for leaving in [air, ride] {
+            c.frame_with_pad(centre, 0.01, ride);
+            let (held, look, _) = c.frame_with_pad(
+                PadSnapshot {
+                    lb: !leaving.aloft,
+                    ..pad
+                },
+                0.01,
+                leaving,
+            );
+            assert_eq!(held.slide(), 0.);
+            if leaving.aloft {
+                assert_eq!(held.side(), side);
+            } else {
+                assert!(look.x * side > 0.);
+            }
+            assert_eq!(c.frame_with_pad(pad, 0.01, ride).0.slide(), 0.);
+            c.frame_with_pad(centre, 0.01, ride);
+            let pivot = c.frame_with_pad(pad, 0.01, ride).0;
+            assert_eq!((pivot.slide(), pivot.side(), pivot.slow()), (side, 0., 0.));
+            assert_eq!(pivot.mirrored().slide(), -side);
+            assert_eq!(c.frame_with_pad(pad, 0.01, air).0.side(), 0.);
+            c.frame_with_pad(centre, 0.01, ride);
+        }
+    }
 }
 
 #[test]
@@ -512,7 +599,13 @@ fn a_new_pad_or_focus_cannot_inherit_an_armed_grab() {
 }
 
 #[test]
-fn paired_pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
+fn pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
+    for layout in [SkiControls::TwoFeet, SkiControls::TriggerTurns] {
+        ride_drop(layout);
+    }
+}
+
+fn ride_drop(layout: SkiControls) {
     let hill = TestHill::new(&SnowTuning::default());
     let start = Spawn {
         x: Lane::Drop.centre(),
@@ -551,7 +644,7 @@ fn paired_pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
                 };
                 let opt = InputOptions {
                     aloft,
-                    ..skiing(SkiControls::TwoFeet)
+                    ..skiing(layout)
                 };
                 let (rx, ry) = if (1880..2170).contains(&tick) {
                     match grab {
@@ -568,7 +661,11 @@ fn paired_pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
                     lx: x,
                     rx,
                     ly: y,
-                    ry,
+                    ry: if layout == SkiControls::TriggerTurns && y != 0. {
+                        0.
+                    } else {
+                        ry
+                    },
                     ..Default::default()
                 };
                 let until = (frame * 1000 + hz / 2) / hz;
@@ -596,7 +693,7 @@ fn paired_pop_deliberate_grabs_spin_and_overrotation_on_the_drop() {
             }
             assert!(jumped);
             eprintln!(
-                "drop {hz} Hz, {hold} ms, {grab:?}, {landed:?} {:?}",
+                "drop {layout:?} {hz} Hz, {hold} ms, {grab:?}, {landed:?} {:?}",
                 sim.snapshot().mode
             );
             match hold {

@@ -72,7 +72,8 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
             game.hints.cue = Some(cue);
             let pad = labels(&mut game, Gamepad, vec![]);
             let count = |word| pad.iter().filter(|s| s.as_str() == word).count();
-            assert_eq!(count("R"), 1, "{layout:?} {pad:?}");
+            let right = usize::from(cue != Cue::Pop || layout != SkiControls::TriggerTurns);
+            assert_eq!(count("R"), right, "{layout:?} {pad:?}");
             let left = match cue {
                 Cue::Pop => usize::from(layout != SkiControls::Classic),
                 Cue::Air => 2,

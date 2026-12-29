@@ -242,6 +242,97 @@ fn triggers_change_pressure_then_hold_a_different_height() {
     assert!(half > base && half < push && mid > rest + 0.02 && mid < long - 0.02);
 }
 
+fn moving(hill: &Plane, ski: SkiPreset, speed: f64) -> Sim {
+    let mut sim = Sim::new(
+        hill,
+        Spawn {
+            heading: DVec3::Z,
+            speed,
+            ..Spawn::default()
+        },
+        Setup {
+            ski,
+            ..Setup::default()
+        },
+    );
+    for _ in 0..550 {
+        sim.step(hill, &InputFrame::default());
+    }
+    sim
+}
+
+#[test]
+fn a_pivot_sets_the_angle_and_loading_the_edge_scrubs_speed() {
+    for (snow, slope, ski, speed) in [
+        (SnowPreset::FirmGroomed, 15., SkiPreset::AllMountain, 15.),
+        (SnowPreset::ColdPowder, 20., SkiPreset::Powder, 14.),
+    ] {
+        let hill = Plane::preset(slope, snow);
+        let start = moving(&hill, ski, speed);
+        for side in [-1., 1.] {
+            let sample = |pressure: f64| {
+                let mut sim = start.clone();
+                let input = InputFrame::from_axes(side * pressure, 0., 0., 0., Buttons::SLIDE)
+                    .with_body(0., side * 0.65);
+                for _ in 0..1200 {
+                    sim.step(&hill, &input);
+                    assert!(sim.skier.control.wedge < 0.01);
+                }
+                let angle = side * sim.skier.control.sense.skid.to_degrees();
+                let speed = sim.skier.velocity().length();
+                for _ in 0..1200 {
+                    sim.step(&hill, &InputFrame::default());
+                }
+                assert!(sim.fall().is_none());
+                let released = sim.skier.control.sense.skid.to_degrees();
+                eprintln!(
+                    "{snow:?} {side} {pressure}: {angle:.1} deg at {speed:.2} m/s, release {released:.1}"
+                );
+                assert!(released.abs() < 5.);
+                (angle, speed)
+            };
+            let attempts = [0., 0.5, 1.].map(sample);
+            for pair in attempts.windows(2) {
+                assert!(pair[0].1 > pair[1].1 + 0.75);
+            }
+            for (angle, _) in attempts {
+                if snow == SnowPreset::FirmGroomed {
+                    assert!((48.0..60.).contains(&angle));
+                    assert!((angle - attempts[0].0).abs() < 3.);
+                } else {
+                    // A buried ski can slash a little but cannot skid sideways as freely.
+                    assert!((5.0..25.).contains(&angle));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hockey_stop_works_on_either_side_of_a_loaded_carve() {
+    let hill = Plane::preset(15., SnowPreset::FirmGroomed);
+    let mut entry = moving(&hill, SkiPreset::AllMountain, 15.);
+    let carve = InputFrame::from_axes(1., 0., 0., 0., Buttons::default()).with_feet(-0.55, 0., 0.);
+    for _ in 0..1100 {
+        entry.step(&hill, &carve);
+    }
+    assert!(entry.skier.velocity().length() > 10.);
+    for side in [-1., 1.] {
+        let mut sim = entry.clone();
+        let input = InputFrame::from_axes(side, 0., 0., 0., Buttons::SLIDE).with_body(0., side);
+        let mut crossed = false;
+        for _ in 0..5000 {
+            sim.step(&hill, &input);
+            crossed |= sim.skier.control.sense.skid.to_degrees() * side > 45.;
+            if sim.skier.velocity().length() < 0.7 {
+                break;
+            }
+        }
+        assert!(crossed && sim.fall().is_none());
+        assert!(sim.skier.velocity().length() < 0.7);
+    }
+}
+
 #[test]
 fn easing_off_the_left_trigger_reengages_the_edge_with_the_stick_held() {
     let hill = Plane::preset(15., SnowPreset::FirmGroomed);

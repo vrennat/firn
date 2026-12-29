@@ -54,14 +54,14 @@ pub(super) fn draw_controls(
             &[
                 (Turn, "Squeeze left to turn left, right to turn right"),
                 (Go, "Push off or tuck for speed"),
-                (Slow, "Brake, or tip both sticks inward for a wedge"),
-                (SkiLead, "Slide one ski ahead of the other"),
+                (Slow, "Brake or stop"),
+                (Shift, "Pivot the skis across your path"),
                 (Pop, "Crouch, then flick up to pop"),
                 (Switch, "Ski backwards or face forward again"),
                 (SetPin, "Set a restart pin"),
                 (HoldRestart, restart),
             ],
-            "Trigger Turns   •   Release to glide. In the air, use the left stick to spin and the right to grab.",
+            "Trigger Turns   •   Pivot with the right stick. Squeeze the trigger on that side to dig in and slow down.",
         ),
         Guide::Skiing => (
             &[

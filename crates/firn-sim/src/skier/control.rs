@@ -279,6 +279,54 @@ impl Bite {
     }
 }
 
+/// With a separate pivot gesture, the thumb controls how far the skis
+/// swing across the path. The turning finger then sets the edge. This is
+/// a request to the balance controller, so a loaded ski still has to
+/// come flat before it can turn, and deep snow still limits the swing.
+struct Slide {
+    turn: f64,
+    brake: f64,
+    sweep: f64,
+    edge: f64,
+    slash: f64,
+}
+
+impl Slide {
+    fn read(input: &InputFrame, free: bool, f: &Sense, t: &SkierTuning) -> Self {
+        let steer = input.steer();
+        let slow = input.slow();
+        let aim = input.slide();
+        if !free || aim == 0.0 {
+            return Self {
+                turn: steer,
+                brake: slow,
+                sweep: 0.,
+                edge: 1.,
+                slash: 1.,
+            };
+        }
+        // Blend through the first third of the stick so a small check
+        // during a hard carve need not point the skis straight ahead first.
+        let sweep = smoothstep(0., 0.32, fabs(aim));
+        let turn = lerp(steer, aim, sweep);
+        let release = fmin(sweep, fabs(aim) / fmax(0.01, fabs(turn)));
+        // Keep a little edge even in a loose slide. Applying the full
+        // pressure before the skis have turned would lock them in the
+        // original carve. Measure progress against the shorter arc in powder.
+        let reach = lerp(1., t.slash, fmax(f.deep, f.soft));
+        let angle = fmax(0.18, t.skid[1] * fabs(aim) * reach);
+        let across = smoothstep(0.10, 0.70, f.skid * aim.signum() / angle);
+        let load = fmax(slow, aim.signum() * steer);
+        Self {
+            turn,
+            brake: fmax(slow, release),
+            sweep,
+            edge: lerp(1., 0.26 + 0.74 * load * across, sweep),
+            slash: lerp(1., 0.74 + 0.26 * load, sweep),
+        }
+    }
+}
+
 fn ease(dt: f64, time: f64) -> f64 {
     1.0 - exp(-dt / time)
 }
@@ -574,10 +622,12 @@ impl Controller {
         // Ski edges and lean live in the boot frame. Heading corrections,
         // skid and the stick belong to the direction of travel.
         let direction = s.tricks.direction();
-        let stick = ride.stick.unwrap_or_else(|| input.steer() * direction);
+        let free = ride.stick.is_none() && !grind.touching() && !s.tricks.pivoting();
+        let slide = Slide::read(input, free, &f, t);
+        let stick = ride.stick.unwrap_or(slide.turn * direction);
         // Pressure transfers through the hips more slowly than the ankles
         // roll. Do both at the solver clock so replays need only the inputs.
-        let footing = if ride.stick.is_none() && !grind.touching() && !s.tricks.pivoting() {
+        let footing = if free {
             ground * (1.0 - s.skate.share)
         } else {
             0.0
@@ -605,7 +655,7 @@ impl Controller {
             || trick.is_some()
             || s.tricks.settling()
             || legs.pop > 0.
-            || input.slow() >= 0.1
+            || slide.brake >= 0.1
         {
             0.
         } else if let Some(shapes) = terrain.shapes() {
@@ -629,7 +679,7 @@ impl Controller {
         let go = input.go();
         let slowing = self.held.step(
             &t.flight,
-            input.slow(),
+            slide.brake,
             (ground >= 0.5).then_some(f.speed * direction),
             dt,
         );
@@ -705,15 +755,16 @@ impl Controller {
         let [keep, start, change] = t.sideways;
         let bent = fabs(stick);
         self.sideways = flex > 0.02
-            && match self.braking {
-                false => bent > start || fabs(f.skid) > 0.4,
-                true if self.sideways => bent > keep || fabs(f.skid) > 0.3,
-                true => bent > change,
-            };
+            && (slide.sweep > 0.0
+                || match self.braking {
+                    false => bent > start || fabs(f.skid) > 0.4,
+                    true if self.sideways => bent > keep || fabs(f.skid) > 0.3,
+                    true => bent > change,
+                });
         self.braking = flex > 0.02;
         let to = f64::from(u8::from(self.sideways || !self.braking));
         self.aside += (to - self.aside) * ease(dt, 0.08);
-        let pivoting = smoothstep(0.0, 0.5, bent) * self.aside;
+        let pivoting = fmax(slide.sweep, smoothstep(0.0, 0.5, bent)) * self.aside;
         let stopping = flex * pivoting;
         // Skis swung sideways under a body that leans far over leave it nothing
         // to stand on. Come up first, then swing them.
@@ -733,6 +784,7 @@ impl Controller {
         let coming_up = fmax(stopping - self.drift, 0.0);
         // Once it has all but stopped, step round until it stands across.
         let slash = t.slash * smoothstep(1.0, 3.0, f.travel.length());
+        let slash = slash * slide.slash;
         let drift = self.drift * lerp(1.0, slash, mired) * (1.0 - standing);
         let flex = flex * (1.0 - standing);
         // The left trigger alone, with the skis pointed down the hill, is a
@@ -834,7 +886,8 @@ impl Controller {
         let [tips, legs] = t.commitment;
         let bias = clamp(tips * self.stance + legs * pressure, -1.0, 1.0);
         let intent = self.turn * (1.0 + (1.0 - fabs(self.turn)) * bias * (1.0 - self.drift));
-        let stick_edge = fabs(intent) * most_edge;
+        let set_edge = slide.edge;
+        let stick_edge = fabs(intent) * most_edge * set_edge;
         // What that edge holds with some grip in hand, per kilogram.
         let bite = Bite::new(t, f.grip, f.deep);
         // Grip felt for a moment is no reason to lean further.
@@ -919,7 +972,7 @@ impl Controller {
         // of the grip needed to hold a traverse.
         let budget = fmin(hold(most_edge), cap);
         let limit = fmax(budget, fabs(line));
-        let bank = clamp(line + intent * budget, -limit, limit);
+        let bank = clamp(line + intent * budget * set_edge, -limit, limit);
         let push = lerp(push, bank, buried);
         let turn = push - line;
 
@@ -1240,12 +1293,15 @@ impl Controller {
             skid_into,
         );
         let slash = self.drift * mired * fabs(stick) * set;
-        let stopping = [self.drift * (1.0 - mired) * sliding, slash];
+        let stopping = [
+            self.drift * (1.0 - mired) * sliding * set_edge,
+            slash * set_edge,
+        ];
         let across = [self.carried, t.carry[3] * throw];
         let guide = self.guide.step(
             &t.steady,
             &f,
-            intent * direction * (1.0 + tighter),
+            intent * direction * (1.0 + tighter) * set_edge,
             stopping,
             [across[0], across[1] + helped],
             dt,

@@ -96,6 +96,8 @@ impl PromptGlyph {
                 | Self::BothTurn
                 | Self::BothPop
                 | Self::BothStand
+                | Self::LeftPop
+                | Self::LeftStand
                 | Self::SkiLead
                 | Self::Pressure => One(Unbound),
                 Self::MountainMap => One(Key("M")),
@@ -130,6 +132,8 @@ impl PromptGlyph {
             Self::BothTurn => Chord(Stick("L", Across), Stick("R", Across)),
             Self::BothPop => Chord(Stick("L", Flick), Stick("R", Flick)),
             Self::BothStand => Chord(Stick("L", Up), Stick("R", Up)),
+            Self::LeftPop => One(Stick("L", Flick)),
+            Self::LeftStand => One(Stick("L", Up)),
             Self::SkiLead => Chord(Stick("L", Up), Stick("R", Down)),
             Self::MountainMap if pad == PadStyle::PlayStation => One(Touchpad),
             Self::MountainMap => One(Dpad(Left)),
@@ -632,6 +636,19 @@ mod tests {
             assert_eq!(binding(Turn, TriggerTurns), Pair(Trigger(l), Trigger(r)));
             assert_eq!(binding(Go, TriggerTurns), Confirm.binding(Gamepad, pad));
             assert_eq!(binding(Slow, TriggerTurns), NextShot.binding(Gamepad, pad));
+            assert_eq!(
+                binding(Pop, TriggerTurns),
+                One(Stick("L", Directions::Flick))
+            );
+            assert_eq!(
+                binding(Stand, TriggerTurns),
+                One(Stick("L", Directions::Up))
+            );
+            assert_eq!(
+                binding(Shift, TriggerTurns),
+                One(Stick("R", Directions::Across))
+            );
+            assert_eq!(binding(Pop, TwoFeet), BothPop.binding(Gamepad, pad));
             assert_eq!(binding(Turn, TwoFeet), BothTurn.binding(Gamepad, pad));
             for layout in [TwoFeet, TriggerTurns] {
                 for glyph in [Slow, Go, Turn, Pop, Camera, Grab, Spin] {
@@ -712,6 +729,8 @@ mod tests {
                     BothTurn,
                     BothPop,
                     BothStand,
+                    LeftPop,
+                    LeftStand,
                     SkiLead,
                     Pressure,
                     MountainMap,

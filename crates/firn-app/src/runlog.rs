@@ -921,7 +921,9 @@ mod tests {
             // Uneven frames, some too short for a tick, and a stick in motion.
             let dt = [0.0167, 0.0083, 0.0004, 0.031][i % 4];
             let steer = (i as f64 * 0.05).sin();
-            let buttons = if i % 50 == 6 {
+            let buttons = if (315..350).contains(&i) {
+                Buttons::SLIDE
+            } else if i % 50 == 6 {
                 Buttons::POLE_PUSH
             } else {
                 Buttons::default()
@@ -931,6 +933,7 @@ mod tests {
                 80..110 => (-1., 0.),
                 110..118 => (1., 0.),
                 128..146 => (0., 0.5),
+                315..350 => (0., -0.73),
                 _ => (0., 0.),
             };
             let input = InputFrame::from_axes(steer, 0.1, 0.3, 0.0, buttons).with_body(body, side);
