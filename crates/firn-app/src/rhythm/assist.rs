@@ -26,7 +26,9 @@ impl Assist {
         let x = request.steer();
         let y = request.stance();
         let mut buttons = request.buttons;
-        let left = ride.sim().unwrap().skier.control.flight.left;
+        if !s.grind.on {
+            self.rail = t;
+        }
         let lifted = s.mode == SkierMode::Airborne;
         let z = s.com.z;
         let big = hill
@@ -35,6 +37,10 @@ impl Assist {
             .any(|f| (f.lip - 9. ..f.catch + 15.).contains(&z));
         let mut out = request;
         if lifted && !s.grind.on {
+            let Some(sim) = ride.sim() else {
+                return request;
+            };
+            let left = sim.skier.control.flight.left;
             self.air = true;
             self.edge = 0.;
             // A small hop over a box, or a late nudge on landing, must
@@ -96,7 +102,6 @@ impl Assist {
             return InputFrame::from_axes(sweep, 0., 0., 0., buttons)
                 .with_body(if tail < 0.72 { request.body() } else { 0. }, 0.);
         }
-        self.rail = t;
         // Build the lean over several ticks so a left/right reversal
         // cannot fold a knee. Keep full travel between slalom posts.
         let settle = ((t - self.support) / 0.31 + 1.).clamp(0., 1.);

@@ -407,20 +407,7 @@ pub(super) fn arcade(
 /// the coloured interval when the skis line up between the poles.
 fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool, across: f64) {
     use super::slalom::{INNER, OUTER};
-    let cues = &line.chart.accents;
-    let first = cues.partition_point(|a| a.at < line.time - WINDOW);
-    let Some((dt, side, hit)) = cues[first..]
-        .iter()
-        .take_while(|a| a.at <= line.time + 1.12)
-        .find_map(|a| {
-            let side = a.gate?;
-            let dt = a.at - line.time;
-            let hit = line.last.is_some_and(|l| {
-                l.action == Move::Gate(side) && (l.at - l.offset - a.at).abs() < 0.001
-            });
-            (!hit || dt > -0.10).then_some((dt, side, hit))
-        })
-    else {
+    let Some((dt, side, hit)) = line.gate_cue() else {
         return;
     };
     let d = side.sign() as f32;

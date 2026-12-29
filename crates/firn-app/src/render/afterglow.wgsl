@@ -185,6 +185,9 @@ fn parkLight(w:vec3f, foot:f32) -> vec3f {
 // A pulse is a contour on the visible surface, timed relative to the
 // boots. Its distance varies with travel speed and shrinks to zero on beat.
 fn contour(w:vec3f,foot:f32)->vec3f {
+    if song.feet.w <= 0. || dot(song.along.xy,song.along.xy)<.5 {
+        return vec3f(0.);
+    }
     let delta = w.xz - song.feet.xz;
     let across = vec2f(song.along.y,-song.along.x);
     let x = abs(dot(delta,across));

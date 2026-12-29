@@ -69,6 +69,7 @@ pub(super) struct Line {
     pub score: usize,
     pub last: Option<Link>,
     next: usize,
+    last_gate_hit: Option<usize>,
     right: Option<bool>,
     trace: Trace,
     in_flight: bool,
@@ -91,6 +92,7 @@ impl Line {
             score: 0,
             last: None,
             next: 0,
+            last_gate_hit: None,
             right: None,
             trace: Trace::default(),
             in_flight: false,
@@ -108,11 +110,28 @@ impl Line {
 
     /// Don't leave an old “On beat” in the score strip after a miss.
     pub fn missed_gate(&self) -> Option<Side> {
-        let cue = self.chart.accents.get(self.next.checked_sub(1)?)?;
-        if self.time - cue.at > 0.72 || self.last.is_some_and(|l| l.at >= cue.at - WINDOW) {
+        let index = self.next.checked_sub(1)?;
+        let cue = self.chart.accents.get(index)?;
+        if self.time - cue.at > 0.72 || self.last_gate_hit == Some(index) {
             return None;
         }
         cue.gate
+    }
+
+    /// Hold the verdict from the actual crossing, including the last
+    /// few milliseconds of the late window. Never show a spent post twice.
+    pub fn gate_cue(&self) -> Option<(f64, Side, bool)> {
+        if let Some(link) = self.last
+            && let Move::Gate(side) = link.action
+        {
+            let dt = link.at - link.offset - self.time;
+            if self.time - link.at < 0.14 || dt > -0.10 {
+                return Some((dt, side, true));
+            }
+        }
+        self.upcoming()
+            .take_while(|a| a.at <= self.time + 1.12)
+            .find_map(|a| Some((a.at - self.time, a.gate?, false)))
     }
 
     pub fn multiplier(&self) -> usize {
@@ -193,7 +212,10 @@ impl Line {
             self.trace = Trace::default();
             self.last = None;
             self.chain = 0;
+            // The ridge is still drawn on a bail or a restart. A zero
+            // projection axis paints a single contour over the entire slope.
             self.direction = DVec2::ZERO;
+            self.follow(0., s);
             self.grabbed_at = None;
             self.in_flight = false;
             return;
@@ -324,7 +346,9 @@ impl Line {
             Move::Gate(side)
         } else if pop {
             Move::Pop
-        } else if rail {
+        } else if rail && !bank {
+            // A hop onto a box earns a grind. Bank a full flight as a
+            // landing so the next pop can still claim its own accent.
             Move::Grind
         } else if landing {
             trick.map_or(Move::Land, Move::Trick)
@@ -359,7 +383,10 @@ impl Line {
         if timed {
             self.next += 1;
             self.hits += 1;
-            self.gates_hit += usize::from(gate.is_some());
+            if gate.is_some() {
+                self.last_gate_hit = Some(self.next - 1);
+                self.gates_hit += 1;
+            }
             self.chain += 1;
             self.best = self.best.max(self.chain);
             self.in_flight |= matches!(action, Move::Launch | Move::Pop | Move::Spin | Move::Grab);
@@ -459,6 +486,21 @@ mod tests {
     }
 
     #[test]
+    fn a_late_crossing_gets_time_to_show_its_verdict() {
+        let mut run = line();
+        run.chart.accents[0].gate = Some(Side::Left);
+        cross(&mut run, 0.6, 0., -1., turn(false));
+        cross(&mut run, 0.99, -2.4, 0., turn(false));
+        cross(&mut run, 1.16, -2.4, 0., turn(false));
+        assert_eq!(run.hits, 1);
+        run.time = 1.28;
+        let (dt, side, hit) = run.gate_cue().unwrap();
+        assert!(hit && dt < -WINDOW && side == Side::Left);
+        run.time = 1.32;
+        assert!(run.gate_cue().is_none());
+    }
+
+    #[test]
     fn only_an_intentional_crossing_in_the_opening_counts() {
         use crate::rhythm::slalom::{INNER, OUTER};
         for (x, stick, expect) in [
@@ -538,6 +580,55 @@ mod tests {
         assert_eq!(run.hits, 2);
         assert_eq!(run.best, 1);
         assert_eq!(run.upcoming().count(), 0);
+    }
+
+    #[test]
+    fn an_offbeat_rail_landing_never_claims_the_next_pop() {
+        let mut run = line();
+        let mut s = turn(false);
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::Takeoff);
+        run.step(1.12, &s);
+        assert_eq!(run.hits, 1);
+        s.mode = SkierMode::Skiing;
+        s.grind.on = true;
+        s.grind.speed = 10.;
+        s.events = vec![
+            SimEvent::Landing { speed: 1. },
+            SimEvent::RailOn {
+                matter: firn_sim::grind::Matter::Plastic,
+                speed: 1.,
+            },
+        ];
+        run.step(1.75, &s);
+        assert_eq!(run.hits, 1);
+        s.grind.on = false;
+        s.mode = SkierMode::Airborne;
+        s.events = vec![SimEvent::RailOff {
+            matter: firn_sim::grind::Matter::Plastic,
+            exit: Exit::Pop,
+        }];
+        run.step(2., &s);
+        assert_eq!(run.last.unwrap().action, Move::Pop);
+        assert_eq!((run.hits, run.chain), (2, 2));
+        assert_eq!(
+            run.score,
+            Move::Launch.base() + Move::Land.base() + Move::Pop.base()
+        );
+    }
+
+    #[test]
+    fn a_bail_keeps_a_valid_axis_for_the_snow_pattern() {
+        let mut run = line();
+        let mut s = turn(true);
+        run.step(1., &s);
+        s.events = vec![SimEvent::Trick {
+            trick: Trick::default(),
+            landed: Landed::Bail,
+        }];
+        run.step(1.02, &s);
+        assert!(run.direction.is_normalized());
+        assert_eq!(run.chain, 0);
     }
 
     #[test]
