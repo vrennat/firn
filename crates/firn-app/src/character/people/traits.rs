@@ -11,6 +11,8 @@ pub struct Traits {
     /// Share by which the jaw is wider at its corners, and the chin.
     pub jaw: f32,
     pub chin: f32,
+    /// Extra width at the sides and under the mouth, independent of the lips.
+    jaw_width: f32,
     /// How much farther down and ahead the chin is.
     pub chin_at: [f32; 2],
     /// Share by which all below the eyes is longer.
@@ -46,6 +48,7 @@ pub struct Traits {
 const MIDDLE: Traits = Traits {
     jaw: 0.,
     chin: 0.,
+    jaw_width: 0.,
     chin_at: [0.; 2],
     long: 0.,
     edge: 1.2,
@@ -211,6 +214,7 @@ impl Traits {
         Self {
             jaw: of(|t| t.jaw) + 0.045 * girth,
             chin: of(|t| t.chin) + 0.03 * girth,
+            jaw_width: 0.,
             chin_at: std::array::from_fn(|i| mix(a.chin_at[i], b.chin_at[i], woman)),
             long: of(|t| t.long),
             edge: of(|t| t.edge) - 0.5 * girth,
@@ -242,9 +246,7 @@ impl Traits {
             t = Self::new(face, 0.5 + 0.5 * sculpt.offset(13), girth);
             t.neck = neck;
         }
-        let jaw = 0.12 * sculpt.offset(0);
-        t.jaw += jaw;
-        t.chin += 0.5 * jaw;
+        t.jaw_width = 0.12 * sculpt.offset(0);
         t.chin_at[1] += 6. * sculpt.offset(1);
         t.bone += 3.6 * sculpt.offset(2);
         t.eyes[2] += 3.2 * sculpt.offset(3);
@@ -273,6 +275,10 @@ impl Traits {
         let jaw = step(48., -5., p.y) * step(-75., -40., p.y) * step(-50., -10., p.z);
         let chin = step(4., -22., p.y) * step(-70., -46., p.y) * step(36., 58., p.z);
         q.x *= 1. + self.jaw * jaw + (self.chin - 0.5 * self.jaw) * chin * step(40., 10., p.x);
+        // The preset can shape the whole lower face. A jaw edit alone
+        // fades out at the corners of the mouth and below the lower lip.
+        let sides = step(27., 49., p.x).max(step(-3., -24., p.y));
+        q.x += p.x * jaw * sides * self.jaw_width;
         q.y -= self.chin_at[0] * chin;
         q.z += self.chin_at[1] * chin;
         // Its edge stands out from the ear to the chin, over a hollow.

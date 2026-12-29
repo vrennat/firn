@@ -27,6 +27,29 @@ fn inherited_landmarks_and_the_fit_of_the_neck_are_preserved() {
 }
 
 #[test]
+fn the_jaw_can_change_without_widening_the_mouth() {
+    let jaw = Vec3::new(53.5, -2., 3.);
+    let lip = Vec3::new(24.9, 10.1, 89.4);
+    for face in 0..FACES.len() {
+        let mut edits = Sculpt::default();
+        let mut last = 0.;
+        let inherited = Form::of(Body::default(), face, edits).face;
+        for step in 1..Sculpt::STEPS {
+            edits.0[0] = step;
+            let t = Form::of(Body::default(), face, edits).face;
+            assert_eq!(t.moved(lip), inherited.moved(lip));
+            let width = t.moved(jaw).x;
+            assert!(width > last, "face {face} step {step}");
+            last = width;
+        }
+        edits.0[8] = 7;
+        let wide = Form::of(Body::default(), face, edits).face;
+        assert!(wide.moved(lip).x > inherited.moved(lip).x + 2.);
+        assert_eq!(wide.moved(jaw).x, last);
+    }
+}
+
+#[test]
 fn each_landmark_reaches_the_worker_and_a_reused_closet() {
     let mut closet = Closet::default();
     let fit = |look: &Look| Shape::new(look, SkiPreset::AllMountain);
