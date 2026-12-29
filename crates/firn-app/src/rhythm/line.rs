@@ -605,6 +605,29 @@ mod tests {
     }
 
     #[test]
+    fn the_skis_can_change_edges_a_little_after_the_stick() {
+        for side in [Side::Left, Side::Right] {
+            let dir = side.sign();
+            for (at, expected) in [(0.49, 1), (0.74, 0)] {
+                let mut run = line();
+                run.chart.accents[0].gate = Some(side);
+                // The previous carve overlaps this push but expires before the post.
+                for (time, x, steer) in [
+                    (-0.66, 0.12, 0.42),
+                    (0.11, 3.22, 0.),
+                    (0.29, 1.47, 0.94),
+                    (at, 0.51, 0.94),
+                    (0.999, 2.48, 0.94),
+                    (1., 2.52, 0.94),
+                ] {
+                    cross(&mut run, time, dir * x, dir * steer, turn(dir > 0.));
+                }
+                assert_eq!(run.gates_hit, expected, "{side:?} reversal at {at}");
+            }
+        }
+    }
+
+    #[test]
     fn a_held_turn_cannot_rearm_when_the_course_recentres_the_skier() {
         let mut run = line();
         run.chart.accents[0].gate = Some(Side::Right);

@@ -43,11 +43,13 @@ pub(super) struct Trace {
     previous: Option<DVec2>,
     approach: [Vec<(f64, f64)>; 2],
     held: Option<Side>,
+    pressed_at: Option<f64>,
 }
 
 impl Trace {
     pub fn interrupt(&mut self, steer: f64) {
         self.previous = None;
+        self.pressed_at = None;
         for side in &mut self.approach {
             side.clear();
         }
@@ -78,15 +80,24 @@ impl Trace {
         cue: Option<Accent>,
     ) -> Option<Side> {
         let before = self.previous.replace(point);
-        // A landing or box can leave the skis off centre. Count travel
-        // from the new edge, even if the skier starts a little wide.
-        if self.push(steer) && point.x * steer.signum() < INNER {
-            // A small correction must not erase the distance already
-            // skied. Keep earlier, wider starts on their original clocks.
-            // A new start farther out supersedes every shorter approach.
-            let starts = &mut self.approach[usize::from(steer > 0.)];
-            starts.retain(|&(since, x)| now - since <= APPROACH && (point.x - x) * steer > 0.);
-            starts.push((now, point.x));
+        if self.push(steer) {
+            self.pressed_at = Some(now);
+        }
+        // The stick can change sides before the skis finish the old
+        // carve. Follow the inward roll, but keep the original clock.
+        if let (Some(press), Some(side)) = (self.pressed_at, self.held)
+            && now - press <= 0.25
+            && point.x * side.sign() < INNER
+        {
+            let starts = &mut self.approach[usize::from(side == Side::Right)];
+            let inward = |x: f64| (point.x - x) * side.sign() < 0.;
+            if starts.last().is_none_or(|&(t, x)| t != press || inward(x)) {
+                // Keep longer, unexpired traverses through small corrections.
+                starts.retain(|&(since, x)| {
+                    now - since <= APPROACH && (point.x - x) * side.sign() > 0.
+                });
+                starts.push((press, point.x));
+            }
         }
         let before = before?;
         let target = cue?;
@@ -98,6 +109,9 @@ impl Trace {
         let x = before.lerp(point, (z - before.y) / (point.y - before.y)).x;
         let valid = self.lined_up(now, x, side);
         self.approach[usize::from(side == Side::Right)].clear();
+        if self.held == Some(side) {
+            self.pressed_at = None;
+        }
         valid.then_some(side)
     }
 
