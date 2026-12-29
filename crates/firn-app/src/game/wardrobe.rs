@@ -223,7 +223,13 @@ impl Row {
     fn set(self, tab: Tab, look: &mut Look, value: usize) {
         let small = value as u8;
         match (self, tab) {
-            (Self::Preset(i), _) => *look = presets()[i].look,
+            (Self::Preset(i), _) => {
+                let kit = presets()[i].look;
+                // Ready-made skiers are starting points. Once the player
+                // edits a person, the same cards become clothing changes.
+                let untouched = presets().iter().any(|p| on_skier(p.look, *look) == p.look);
+                *look = if untouched { kit } else { on_skier(kit, *look) };
+            }
             (Self::Height, _) => look.body.height = small,
             (Self::Build, _) => look.body.build = small,
             (Self::Shape, _) => look.body.shape = small,
@@ -280,8 +286,17 @@ fn with_poles(mut outfit: Look, worn: Look) -> Look {
     outfit
 }
 
+fn on_skier(mut outfit: Look, skier: Look) -> Look {
+    outfit.body = skier.body;
+    outfit.face = skier.face;
+    outfit.sculpt = skier.sculpt;
+    outfit.skin = skier.skin;
+    *outfit.part_mut(Part::Hair) = skier.part(Part::Hair);
+    outfit
+}
+
 pub(crate) fn same_outfit(a: Look, b: Look) -> bool {
-    with_poles(a, b) == b
+    with_poles(on_skier(a, b), b) == b
 }
 
 /// A roll saves both its result and any custom look it would replace.
@@ -927,7 +942,9 @@ impl GameSession {
                 room.seed = room.seed.rotate_left(17);
                 // What is locked stays as it was, in the history as well.
                 let look = with_poles(
-                    self.settings.progress.fit(Look::random(room.seed), before),
+                    self.settings
+                        .progress
+                        .fit(on_skier(Look::random(room.seed), before), before),
                     before,
                 );
                 self.settings.outfits.keep(before);
@@ -936,7 +953,7 @@ impl GameSession {
             }
             Dress::Previous | Dress::Next => {
                 if let Some(look) = self.settings.outfits.browse(before, command == Dress::Next) {
-                    self.change_look(look, None);
+                    self.change_look(on_skier(look, before), None);
                 }
             }
             Dress::Undo => match room.past.pop() {
@@ -1057,6 +1074,41 @@ mod tests {
             if absent {
                 assert_eq!(game.ride.snapshot().control.stroke, 0.);
             }
+        }
+    }
+
+    #[test]
+    fn trying_on_kits_keeps_the_skier_after_a_face_or_body_edit() {
+        for face in [true, false] {
+            let mut game = open();
+            game.dress(Dress::Random);
+            let mut original = game.settings.look;
+            if face {
+                original.sculpt.0[2] = 6;
+                original.sculpt.0[12] = 3;
+            } else {
+                original.body.height = 15;
+                original.body.build = 1;
+            }
+            game.settings.look = original;
+            for dress in [
+                Dress::Set(Row::Preset(1), 0),
+                Dress::Random,
+                Dress::Previous,
+                Dress::Next,
+            ] {
+                game.dress(dress);
+                let worn = game.settings.look;
+                assert_eq!(worn.body, original.body);
+                assert_eq!(worn.sculpt, original.sculpt);
+                assert_eq!(worn.skin, original.skin);
+                assert_eq!(worn.face, original.face);
+                assert_eq!(worn.part(Part::Hair), original.part(Part::Hair));
+            }
+            let saved = UserSettings::from_ron_recover(&game.settings.to_ron().unwrap());
+            assert_eq!(saved.look, game.settings.look);
+            game.wear_code(&presets()[2].look.code());
+            assert_eq!(game.settings.look.sculpt, presets()[2].look.sculpt);
         }
     }
 
