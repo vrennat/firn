@@ -296,7 +296,12 @@ pub fn skin(w: &Wearer) -> Piece {
         c.cloth = Vec2::new(p.x, p.y) * 0.001;
         c
     });
+    // Up close, keep the even grid of the first subdivision. Thinning a
+    // second pass back to size leaves long facets over the cheeks and jaw.
+    // A full beard needs the finer grid to grow its edge from.
+    let bearded = w.style(Part::Face) == face::BEARD;
     let (rounds, target) = match w.detail {
+        Detail::Close if !bearded => (1, 4300),
         Detail::Close => (2, 3700),
         Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
@@ -345,7 +350,7 @@ pub fn skin(w: &Wearer) -> Piece {
         let ear = bump(((p.y - 60.) / 26.).hypot((p.z + 8.) / 17.));
         c.p -= c.n * (deep * behind.max(step(158., 172., p.y)) + 0.0045 * ear);
     }
-    let beard = if w.style(Part::Face) == face::BEARD {
+    let beard = if bearded {
         grown(w.detail, &mut out)
     } else {
         Piece::default()
