@@ -475,10 +475,11 @@ impl Skier {
         let brace = if landing {
             smoothstep(0.94, 0.61, alignment)
         } else {
-            // A dip tips the chest at least 45° toward the surface. Leave
-            // the legs to absorb landings with 2.5 m/s or more still to take.
+            // Look for a fold toward the tips. A sideways lean to set
+            // the edges in a hard stop is not a forward compression.
+            // Leave the legs to absorb impacts of 2.5 m/s and above.
             let impact = smoothstep(0.0, 2.5, self.control.flight.hit());
-            let tipped = smoothstep(0.71, 0.57, chest.dot(self.control.sense.normal));
+            let tipped = smoothstep(0.70, 0.82, chest.dot(self.control.sense.heading));
             2.0 * grounded * (1.0 - impact) * tipped * smoothstep(0.82, 0.71, alignment)
         };
         let bend = bend - axis * (2.0 * self.tune.waist_servo[1] * brace * fmax(0.0, closing));
