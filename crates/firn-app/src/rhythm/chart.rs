@@ -1,8 +1,8 @@
 //! A map of playable attacks, in source seconds. There is no metronome
 //! running through the quiet parts, and no assumption of a fixed tempo.
-use super::decode::Song;
+use super::{decode::Song, energy::Energy};
 
-const HZ: usize = 100;
+pub(super) const HZ: usize = 100;
 /// Even on a fast track, leave time for the skier to set another edge.
 const TURN: usize = 68;
 
@@ -15,7 +15,7 @@ pub(super) struct Accent {
 
 pub(super) struct Chart {
     pub accents: Vec<Accent>,
-    light: Vec<f32>,
+    light: Vec<Energy>,
 }
 
 impl Chart {
@@ -25,8 +25,6 @@ impl Chart {
         let floor = (peak * 0.009).max(0.0003);
         let mut bed = [0.0_f32; 3];
         let mut rise = Vec::with_capacity(levels.len());
-        let mut light = Vec::with_capacity(levels.len());
-        let mut glow = 0.0;
         for level in &levels {
             let mut attack = 0.0;
             for i in 0..3 {
@@ -38,11 +36,8 @@ impl Chart {
                 bed[i] += alpha * (level[i] - bed[i]);
             }
             rise.push(attack);
-            let power = level.iter().sum::<f32>();
-            let target = ((power - floor) / peak.max(floor)).clamp(0., 1.).sqrt();
-            glow += (target - glow) * if target > glow { 0.085 } else { 0.025 };
-            light.push(glow);
         }
+        let light = Energy::read(&levels, &rise, floor);
         let mut accents = Vec::new();
         let mut first = 0;
         for (i, &amount) in rise.iter().enumerate() {
@@ -68,17 +63,19 @@ impl Chart {
     }
 
     pub fn silent(&self) -> bool {
-        self.light.iter().all(|v| *v == 0.)
+        self.light.iter().all(|v| v.level == 0.)
     }
 
-    pub fn light(&self, seconds: f64) -> f32 {
-        if seconds < 0. {
-            return 0.;
-        }
-        self.light
-            .get((seconds * HZ as f64) as usize)
-            .copied()
-            .unwrap_or_default()
+    pub fn light(&self, seconds: f64) -> Energy {
+        let tick = seconds.max(0.) * HZ as f64;
+        let Some((&a, rest)) = self
+            .light
+            .get(tick as usize..)
+            .and_then(|slice| slice.split_first())
+        else {
+            return Energy::default();
+        };
+        Energy::between(a, rest.first().copied().unwrap_or(a), tick.fract() as f32)
     }
 }
 
@@ -136,8 +133,8 @@ mod tests {
                     assert!((0.25..=1.0).contains(&a.strength));
                     assert!((0.0..=1.0).contains(&a.bright));
                 }
-                assert!(chart.light(1.45) > 0.01);
-                assert!(chart.light(9.9) < 0.001);
+                assert!(chart.light(1.45).level > 0.01);
+                assert!(chart.light(9.9).level < 0.001);
             }
         }
     }
@@ -150,7 +147,7 @@ mod tests {
         };
         let quiet = Chart::read(&song);
         assert!(quiet.accents.is_empty());
-        assert_eq!(quiet.light(0.5), 0.);
+        assert_eq!(quiet.light(0.5).level, 0.);
         for pair in song.frames.iter_mut().step_by(12000) {
             *pair = [30000; 2];
         }

@@ -3,6 +3,7 @@
 //! GameSession, multiplayer, settings, run files or the feedback log.
 mod chart;
 mod decode;
+mod energy;
 mod hud;
 mod line;
 mod player;
