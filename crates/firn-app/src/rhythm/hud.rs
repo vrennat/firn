@@ -326,7 +326,7 @@ pub(super) fn arcade(
     } else if let Some(link) = line.last.filter(|l| line.time - l.at < 1.16) {
         (award(link), frost)
     } else if line.time < 4. {
-        ("Tap toward each flag on beat".into(), bright)
+        ("Carve between matching poles".into(), bright)
     } else {
         (
             format!("Best {}    ·    J   Exit Afterglow", line.best),
@@ -336,7 +336,16 @@ pub(super) fn arcade(
     p.with_clip_rect(Rect::from_min_max(left, at(253., 88.)))
         .text(at(14., 69.), Align2::LEFT_CENTER, message, font(15.), ink);
     if s.mode == SkierMode::Skiing && !s.grind.on {
-        slalom(&p, line, screen, scale, game.settings.reduced_motion);
+        let bindings = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+        let across = stage.hill.arc.x(bindings.z) - bindings.x;
+        slalom(
+            &p,
+            line,
+            screen,
+            scale,
+            game.settings.reduced_motion,
+            across,
+        );
     }
     let units = game.settings.units;
     let pace = units.speed_text(s.velocity.length());
@@ -394,9 +403,10 @@ pub(super) fn arcade(
     p.text(end(15., 53.), Align2::RIGHT_CENTER, label, font(16.), color);
 }
 
-/// Keep the next push in view without making the player read the score
-/// strip. The outer tick meets the chevrons on the beat.
-fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool) {
+/// The small dot follows the bindings relative to the ridge. It reaches
+/// the coloured interval when the skis line up between the poles.
+fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool, across: f64) {
+    use super::slalom::{INNER, OUTER};
     let cues = &line.chart.accents;
     let first = cues.partition_point(|a| a.at < line.time - WINDOW);
     let Some((dt, side, hit)) = cues[first..]
@@ -420,12 +430,15 @@ fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool) {
     let white = Color32::from_rgb(240, 252, 255);
     let dark = Color32::from_rgba_unmultiplied(3, 20, 39, 211);
     let hot = dt <= WINDOW;
+    let distance = across * side.sign();
+    let lined_up = (INNER..=OUTER).contains(&distance);
     let label = match line.last.filter(|_| hit) {
         Some(l) if l.offset.abs() < 0.08 => "ON BEAT",
         Some(l) if l.offset < 0. => "EARLY",
         Some(_) => "LATE",
-        None if d < 0. => "TAP LEFT",
-        None => "TAP RIGHT",
+        None if lined_up => "HOLD LINE",
+        None if d < 0. => "CARVE LEFT",
+        None => "CARVE RIGHT",
     };
     let fill = if hit { ice } else { dark };
     let ink = if hit {
@@ -459,7 +472,15 @@ fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool) {
         ));
     }
     if !reduced && !hit {
-        let remaining = (dt as f32 / 0.54).clamp(0., 1.);
+        let unit = 78. / OUTER as f32;
+        let lane = |x| at(unit * x, 29.);
+        p.line_segment([lane(-5.3), lane(5.3)], (6. * scale, dark));
+        p.line_segment([lane(INNER as f32), lane(OUTER as f32)], (5. * scale, ice));
+        p.line_segment([at(0., 25.), at(0., 33.)], (1.4 * scale, white));
+        let dot = lane((distance as f32).clamp(-5.3, 5.3));
+        p.circle_filled(dot, 6.7 * scale, dark);
+        p.circle_filled(dot, 4.5 * scale, if lined_up { ice } else { white });
+        let remaining = (dt as f32 / 0.76).clamp(0., 1.);
         let end = 78. + 66. * remaining;
         p.add(egui::Shape::line(
             vec![at(end, -18.), at(end + 18., 0.), at(end, 18.)],

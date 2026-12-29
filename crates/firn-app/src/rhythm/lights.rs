@@ -279,21 +279,21 @@ impl Lights {
             hill.arc.tangent(z) as f32,
         );
         self.counts.z = stage.fade;
-        // Music time fixes the crossing. Draw from the whole chart so
-        // an early successful tap doesn't make its flag disappear.
+        // The binding midpoint must cross the illuminated opening.
+        // Keep it fixed on the snow, even if the rider veers away.
+        use super::slalom::{INNER, OUTER, plane};
         let cues = &line.chart.accents;
-        let first = cues.partition_point(|a| a.at < line.time - 0.18);
+        let first = cues.partition_point(|a| a.at < line.time - 0.28);
         let on_snow = cues[first..]
             .iter()
             .take_while(|a| a.at < line.time + 2.5)
-            .filter_map(|a| a.gate.map(|side| (a.at - line.time, side.sign())));
-        for (slot, (dt, side)) in self.gates.iter_mut().rev().zip(on_snow) {
-            let at = z + dt * super::slope::PACE;
-            let follow = 1. - smooth((dt * 1.45) as f32) as f64;
-            let drift = (stage.snap.com.x - hill.arc.x(z)) * follow;
-            let x = hill.arc.x(at) + drift - side * 2.32;
+            .filter_map(|a| a.gate.map(|side| (plane(a.at), side.sign())));
+        self.gates.fill(Vec4::ZERO);
+        for (slot, (at, side)) in self.gates.iter_mut().rev().zip(on_snow) {
+            let x = hill.arc.x(at) - side * INNER;
             *slot = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, side as f32);
         }
+        self.counts.w = (OUTER - INNER) as f32;
         // Carry every measured pulse through the valley, including
         // beats spent holding a grab. A slalom ribbon matches its flag.
         let beats = &line.chart.beats;
@@ -352,7 +352,7 @@ impl Lights {
             }
         }
         if quiet {
-            self.counts = Vec4::new(0., 0., stage.fade, 0.);
+            self.counts = Vec4::new(0., 0., stage.fade, self.counts.w);
             self.timing = Vec4::ZERO;
             self.music = Vec4::new(0., 0., self.music.z, self.music.w);
             self.along.z = 0.;
@@ -383,5 +383,40 @@ impl Lights {
             return 3 + geometry;
         }
         3 + geometry + self.counts.x as u32 * 12 + self.counts.y as u32 * 6
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rhythm::{Chart, Stage, decode::Song, slalom};
+
+    #[test]
+    fn snow_markers_stay_put_when_the_player_moves() {
+        let mut song = Song {
+            rate: 8000,
+            frames: vec![[0; 2]; 8000 * 6],
+        };
+        for i in 1..6 {
+            song.frames[8000 * i] = [24000; 2];
+        }
+        let mut chart = Chart::read(&song);
+        chart.beats = vec![0.5, 1.4, 2.3];
+        chart.accents.clear();
+        let (mut stage, mut line) = Stage::course(chart, 6.);
+        line.time = 0.25;
+        let mut lights = History::default().next(&stage.ride, &stage.snap, &line);
+        lights.course(&stage, &line, false);
+        let fixed = lights.gates;
+        assert_eq!(fixed.iter().filter(|g| g.w != 0.).count(), 3);
+        let one = fixed[GATES - 1];
+        assert!((one.z as f64 - slalom::plane(0.5)).abs() < 1e-4);
+        assert!((one.x as f64 - stage.hill.arc.x(one.z as f64) - slalom::INNER).abs() < 1e-4);
+        stage.snap.com.x += 3.;
+        stage.snap.com.z += 1.7;
+        line.time += 0.15;
+        lights.course(&stage, &line, true);
+        assert_eq!(lights.gates, fixed);
+        assert_eq!(lights.counts.w, (slalom::OUTER - slalom::INNER) as f32);
     }
 }

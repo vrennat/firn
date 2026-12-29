@@ -133,6 +133,35 @@ fn ridgeWidth(z:f32)->f32 {
     return max(width-5.1*air, abs(song.body.x-song.bend.z)+4.6);
 }
 
+// The opening and its approach stay on the snow even when the show is
+// off. A short fan of three chevrons leads to the binding crossing line.
+fn slalomTrack(w:vec3f, foot:f32) -> vec3f {
+    var light=vec3f(0.);
+    for(var j=0u;j<8u;j++){
+        let g=song.gates[j];
+        let a=g.z-w.z;
+        if g.w==0. || a < -2.4 || a>18. {continue;}
+        let ink=select(vec3f(.022,.50,1.),vec3f(.012,1.,.40),g.w>0.);
+        let mist=vec3f(.64,.94,1.);
+        let span=song.counts.w;
+        let drift=axisX(w.z)-axisX(g.z);
+        let u=(g.x+drift-w.x)*g.w;
+        let to=smoothstep(0.,17.5,a);
+        let x=u-span*.5+to*2.38;
+        let width=span*(.5-.29*to);
+        let inside=1.-smoothstep(width-.06,width+.09,abs(x));
+        let wash=smoothstep(-2.3,-.25,a)*(1.-smoothstep(11.,18.,a));
+        let approach=wash*(.064*inside+.224*brush(abs(x)-width,.092+foot*.2));
+        let chevron=abs(fract((a-.8-abs(x)*.79)/4.8)-.5)*4.8;
+        let arrow=brush(chevron,.215+foot*.24)*(1.-smoothstep(.49,1.18,abs(x)))*wash;
+        let threshold=inside*(brush(a,.19+foot*.45)+.22*brush(a,.81));
+        let halo=brush(a,.48)*brush(abs(x)-width,.56);
+        let fade=1.-smoothstep(57.,90.,g.z-song.feet.z);
+        light+=fade*(ink*(approach+.44*arrow+.49*threshold+.57*halo)+mist*(.19*threshold+.11*arrow));
+    }
+    return light;
+}
+
 fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
     let amt=song.prism.y;
     let wide=song.music.x;
@@ -209,6 +238,9 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
             let mark=brush(catchZ+max(0.,x-1.)*.54,.5+foot*.45)*smoothstep(1.,2.3,x);
             snow+=vec3f(.22,.75,1.)*(.23+.13*amt)*(gate*kick+lipMark);
             snow+=vec3f(.23,1.,.64)*(.52+.14*amt)*(gate*landing+mark);
+        }
+        if d<105. && x<8. {
+            snow+=slalomTrack(w,foot);
         }
         let near=1.-smoothstep(54.,145.,d);
         let fx=(contour(w,foot)*1.33)*(1.-body*.69);
@@ -404,51 +436,52 @@ fn spindrift(index:u32) -> Glider {
     return Glider(pos,vec4f(edge,t,c,alpha),7u,1.);
 }
 
-// A two-pole cloth panel anchored across the real track. Positive stick
-// travel is screen right, i.e. toward negative world X in the chase view.
+// The uprights and their scoring plane share world Z. One end of
+// the pennant points toward the required side of the ridge.
 fn post(index:u32) -> Glider {
     let flag=song.gates[index/6u];
     if flag.w==0. {return Glider(vec4f(0.,0.,0.,1.),vec4f(0.),8u,1.);}
     let j=index%6u;
-    let x=select(-.31,2.24,j==1u || j==3u || j==5u);
-    let y=select(-.12,2.91,j==2u || j>=4u);
-    let along=song.bend.x*song.bend.y*sin(flag.z*song.bend.y)*x*flag.w;
-    let p=flag.xyz+vec3f(-flag.w*x,y-.22*along,along);
-    let dt=(flag.z-song.body.z)/36.;
+    let x=select(-.37,song.counts.w+.37,j==1u || j==3u || j==5u);
+    let y=select(-.17,3.84,j==2u || j>=4u);
+    let p=flag.xyz+vec3f(-flag.w*x,y,0.);
+    let dt=(flag.z-song.feet.z)/36.;
     return Glider(onScreen(p-frame.eye.xyz),vec4f(x,y,dt,flag.w),8u,1.);
 }
 
 fn pennant(uv:vec4f, pixel:f32) -> vec4f {
+    let span=song.counts.w;
     let x=uv.x;
     let y=uv.y;
     let beat=brush(uv.z,.112)*song.prism.y;
-    let ink=select(vec3f(.014,.225,.74),vec3f(.006,.44,.253),uv.w>0.);
+    let ink=select(vec3f(.018,.25,.81),vec3f(.006,.51,.26),uv.w>0.);
     let hem=select(vec3f(.08,.69,1.),vec3f(.3,1.,.52),uv.w>0.);
-    let snow=vec3f(.83,.98,1.);
+    let snow=vec3f(.89,.98,1.);
     let night=vec3f(.006,.025,.065);
-    let mast=min(abs(x),abs(x-1.91));
-    let postWidth=.048+.011*(1.-saturate(y/2.7));
-    let edge=max(max(mast-postWidth,y-2.69),-y-.1);
+    let mast=min(abs(x),abs(x-span));
+    let postWidth=.059+.022*(1.-saturate(y/3.5));
+    let edge=max(max(mast-postWidth,y-3.56),-y-.15);
     let pole=1.-smoothstep(-pixel,pixel,edge);
-    let cap=smoothstep(2.46,2.49,y);
-    let tape=1.-smoothstep(.043,.067,min(abs(y-.57),abs(y-.74)));
+    let cap=smoothstep(3.31,3.34,y);
+    let tape=1.-smoothstep(.061,.085,min(abs(y-.53),min(abs(y-.83),abs(y-2.24))));
     let stripe=mix(ink,snow,max(tape,cap));
-    var color=mix(night,stripe,.46+.54*brush(mast,.032))+cap*beat*hem;
-    let wave=sin(5.*x+song.timing.x*3.)*x*(1.91-x);
-    let v=y-1.7-.046*wave;
-    let w=max(abs(v)-.66,abs(x-.955)-.955);
+    var color=mix(night,stripe,.59+.56*brush(mast,.044))+cap*beat*hem;
+    let u=x/span;
+    let wave=sin(6.8*u+song.timing.x*2.9)*u*(1.-u);
+    let v=y-2.92-.14*wave;
+    let w=max(abs(v)-.49,abs(x-.5*span)-.5*span);
     let cloth=1.-smoothstep(-pixel,pixel,w);
-    // White chevrons distinguish the cues even in monochrome.
-    let inset=x- (.51-abs(v))*.84;
-    let mark=max(abs(v)-.46,min(abs(inset-.49),abs(inset-1.08))-.15);
+    let inset=x-(.42-abs(v))*.87-.5*span;
+    let mark=max(abs(v)-.35,abs(abs(inset+.18)-.31)-.14);
     let arrow=1.-smoothstep(-pixel,pixel,mark);
     let outline=1.-smoothstep(.026,.026+pixel,abs(w));
-    var bib=ink*(.52+.19*wave+.28*x+.28*beat);
-    bib=mix(bib,night,.39*brush(w+.105,.071));
+    let slash=brush(abs(inset)-1.59,.071);
+    var bib=ink*(.59+.63*wave+.22*u+.22*beat)+hem*slash*.63;
+    bib=mix(bib,night,.4*brush(w+.105,.069));
     bib=mix(bib,hem,outline);
-    bib=mix(bib,snow*(.99+.37*beat),arrow);
+    bib=mix(bib,snow*(1.13+.26*beat),arrow);
     color=mix(color,bib,cloth);
-    let lit=brush(mast,.12)*(1.-smoothstep(2.62,2.87,y))*(.15+.28*beat)*song.prism.y;
-    let fade=smoothstep(-.11,.032,uv.z)*(1.-smoothstep(1.78,2.49,uv.z));
+    let lit=brush(mast,.14)*(1.-smoothstep(3.3,3.74,y))*(.18+.28*beat)*song.prism.y;
+    let fade=smoothstep(-.095,.014,uv.z)*(1.-smoothstep(1.78,2.46,uv.z));
     return vec4f(mix(hem,color,max(pole,cloth)),fade*max(lit,max(pole,cloth)));
 }
