@@ -8,6 +8,7 @@ use glam::DVec2;
 // pole and the outer banner sit on the same plane as the scoring line.
 pub(super) const INNER: f64 = 1.25;
 pub(super) const OUTER: f64 = 4.55;
+const APPROACH: f64 = 1.4;
 const SWEEP: f64 = 0.78;
 
 pub(super) fn plane(at: f64) -> f64 {
@@ -40,14 +41,16 @@ impl Side {
 #[derive(Default)]
 pub(super) struct Trace {
     previous: Option<DVec2>,
-    approach: [Option<(f64, f64)>; 2],
+    approach: [Vec<(f64, f64)>; 2],
     held: Option<Side>,
 }
 
 impl Trace {
     pub fn interrupt(&mut self, steer: f64) {
         self.previous = None;
-        self.approach = [None; 2];
+        for side in &mut self.approach {
+            side.clear();
+        }
         self.push(steer);
     }
 
@@ -78,7 +81,12 @@ impl Trace {
         // A landing or box can leave the skis off centre. Count travel
         // from the new edge, even if the skier starts a little wide.
         if self.push(steer) && point.x * steer.signum() < INNER {
-            self.approach[usize::from(steer > 0.)] = Some((now, point.x));
+            // A small correction must not erase the distance already
+            // skied. Keep earlier, wider starts on their original clocks.
+            // A new start farther out supersedes every shorter approach.
+            let starts = &mut self.approach[usize::from(steer > 0.)];
+            starts.retain(|&(since, x)| now - since <= APPROACH && (point.x - x) * steer > 0.);
+            starts.push((now, point.x));
         }
         let before = before?;
         let target = cue?;
@@ -89,19 +97,17 @@ impl Trace {
         }
         let x = before.lerp(point, (z - before.y) / (point.y - before.y)).x;
         let valid = self.lined_up(now, x, side);
-        self.approach[usize::from(side == Side::Right)] = None;
+        self.approach[usize::from(side == Side::Right)].clear();
         valid.then_some(side)
     }
 
     // The HUD and the crossing judge agree about whether the skier
     // has traversed into this opening on a fresh edge.
     pub fn lined_up(&self, now: f64, x: f64, side: Side) -> bool {
-        let Some((since, start)) = self.approach[usize::from(side == Side::Right)] else {
-            return false;
-        };
         (INNER..=OUTER).contains(&(x * side.sign()))
-            && (x - start) * side.sign() >= 0.75
-            && now - since <= 1.4
+            && self.approach[usize::from(side == Side::Right)]
+                .iter()
+                .any(|&(since, start)| now - since <= APPROACH && (x - start) * side.sign() >= 0.75)
     }
 }
 

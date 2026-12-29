@@ -418,7 +418,7 @@ fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool, acr
     let dark = Color32::from_rgba_unmultiplied(3, 20, 39, 211);
     let hot = dt <= WINDOW;
     let distance = across * side.sign();
-    let lined_up = hit || line.lined_up(across, side);
+    let lined_up = hit || line.lined_up(across, side, dt);
     let label = match line.last.filter(|_| hit) {
         Some(l) if l.offset.abs() < 0.08 => "ON BEAT",
         Some(l) if l.offset < 0. => "EARLY",

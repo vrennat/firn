@@ -134,8 +134,9 @@ impl Line {
             .find_map(|a| Some((a.at - self.time, a.gate?, false)))
     }
 
-    pub fn lined_up(&self, across: f64, side: Side) -> bool {
-        self.trace.lined_up(self.time, across, side)
+    pub fn lined_up(&self, across: f64, side: Side, until_gate: f64) -> bool {
+        self.trace
+            .lined_up(self.time + until_gate.max(0.), across, side)
     }
 
     pub fn multiplier(&self) -> usize {
@@ -460,12 +461,39 @@ mod tests {
     fn hold_line_requires_a_live_traverse_into_the_opening() {
         let mut run = line();
         cross(&mut run, 0.3, -2.2, 0., turn(false));
-        assert!(!run.lined_up(-2.2, Side::Left), "automatic steering");
+        assert!(!run.lined_up(-2.2, Side::Left, 0.), "automatic steering");
         cross(&mut run, 0.4, -0.9, -1., turn(false));
-        assert!(run.lined_up(-2.2, Side::Left));
-        assert!(!run.lined_up(2.2, Side::Right));
+        assert!(run.lined_up(-2.2, Side::Left, 0.));
+        assert!(!run.lined_up(2.2, Side::Right, 0.));
+        run.time = 1.7;
+        assert!(
+            !run.lined_up(-2.2, Side::Left, 0.2),
+            "expires before the gate"
+        );
         run.time = 1.81;
-        assert!(!run.lined_up(-2.2, Side::Left), "held too long");
+        assert!(!run.lined_up(-2.2, Side::Left, 0.), "held too long");
+    }
+
+    #[test]
+    fn nudging_the_same_edge_preserves_distance_without_refreshing_the_clock() {
+        for side in [Side::Left, Side::Right] {
+            let dir = side.sign();
+            for (start_time, finish, hits) in [(0.2, 1.85, 1), (-0.6, 1.85, 0), (-0.6, 2.2, 1)] {
+                let mut run = line();
+                run.chart.accents[0].gate = Some(side);
+                for (t, x, steer) in [
+                    (start_time, 0., 1.),
+                    (0.54, 1.1, 0.),
+                    (0.6, 1.2, 1.),
+                    (0.999, finish, 0.),
+                    (1., finish, 0.),
+                ] {
+                    cross(&mut run, t, dir * x, dir * steer, turn(dir > 0.));
+                }
+                assert_eq!(run.gates_hit, hits, "{side:?} {start_time} to {finish}");
+                assert!(!run.lined_up(dir * finish, side, 0.), "spent gate");
+            }
+        }
     }
 
     #[test]
