@@ -975,6 +975,31 @@ fn a_skier_on_their_back_lets_the_free_boot_and_the_ski_drop() {
 }
 
 #[test]
+fn a_skier_unfolding_both_skis_in_powder_does_not_freeze_mid_drop() {
+    let ground = Plane::preset(5., SnowPreset::ColdPowder);
+    let hill = DQuat::from_rotation_x(ground.slope);
+    let normal = hill * DVec3::Y;
+    let entry = start(
+        normal * 1.4,
+        hill * DQuat::from_rotation_z(0.1) * DQuat::from_rotation_x(-2.8),
+        normal * -6.,
+        DVec3::ZERO,
+    );
+    let mut rag = Ragdoll::from_skier(&entry);
+    let (mut tiles, mut spray) = (SnowTiles::default(), Spray::default());
+    for _ in 0..12500 {
+        rag.step(&ground, &mut tiles, &mut spray, TICK, |_| {});
+        if rag.finished() {
+            break;
+        }
+    }
+    assert_eq!(rag.attached(), [true; 2]);
+    let high = rag.boot(0).p.dot(normal).max(rag.boot(1).p.dot(normal));
+    assert!(high < 0.18, "stopped with a boot {high:.3} m up");
+    assert!(rag.at_rest());
+}
+
+#[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
     for name in [

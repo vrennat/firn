@@ -412,9 +412,14 @@ impl Ragdoll {
         self.quiet >= self.tune.sleep_seconds
     }
     pub fn finished(&self) -> bool {
-        // Let an in-progress sleep check finish instead of timing out
-        // a stationary rig a few ticks before it would settle.
-        self.at_rest() || (self.quiet == 0. && self.late(0.8))
+        // Two attached skis can still be coming down as the torso sinks
+        // into powder. Give that tuck up to half a timeout more to unfold.
+        // Get-up requests still use the original deadline in ready().
+        let unfolding = self.mind.raised > 0.
+            && self.attached == [true; 2]
+            && self.elapsed < 1.5 * self.tune.timeout;
+        // Let an in-progress sleep check finish before forcing a stop.
+        self.at_rest() || (self.quiet == 0. && !unfolding && self.late(0.8))
     }
 
     /// Long enough down, on the snow and slower than `speed`. Somebody who still
