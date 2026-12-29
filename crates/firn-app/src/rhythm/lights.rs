@@ -10,6 +10,7 @@ use firn_sim::snapshot::{SkierMode, Snapshot};
 use glam::{DVec2, Vec3Swizzles, Vec4};
 use std::collections::VecDeque;
 
+mod shards;
 const N: usize = 72;
 // At most 1 + floor((2.4 s preview + 0.55 s release) / 0.68 s) accents.
 const WAVES: usize = 5;
@@ -41,11 +42,14 @@ pub(super) struct Lights {
     // Time to arrival, distance, strength, timbre.
     waves: [Vec4; WAVES],
     tails: [Pair; N],
+    counts: Vec4,
+    chips: [shards::Shard; shards::COUNT],
 }
 
 #[derive(Default)]
 pub(super) struct History {
     samples: VecDeque<Pair>,
+    spray: shards::Spray,
     rail: f32,
     air: f32,
     time: f32,
@@ -81,6 +85,7 @@ impl History {
             || last.is_some_and(|p| p.left.truncate().distance(s.com.as_vec3()) > 8.)
         {
             self.samples.clear();
+            self.spray = shards::Spray::default();
             self.rail = 0.;
             self.air = 0.;
         }
@@ -109,7 +114,15 @@ impl History {
     pub fn next(&mut self, game: &GameSession, line: &Line) -> Lights {
         let s = &game.last_snapshot;
         let time = line.time as f32;
+        let dt = (time - self.time).clamp(0., 0.08);
         let tails = self.sample(s, time);
+        let (chips, count) = self.spray.tick(dt, line, s);
+        let segments = self
+            .samples
+            .iter()
+            .take(N - 1)
+            .take_while(|p| time - p.left.w < 1.12)
+            .count();
         let foot = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
         let origin = foot.xz();
         let mut waves = [Vec4::ZERO; WAVES];
@@ -177,6 +190,8 @@ impl History {
             rail,
             waves,
             tails,
+            counts: Vec4::new(segments as f32, count as f32, 0., 0.),
+            chips,
         }
     }
 }
@@ -204,15 +219,6 @@ impl Lights {
         if self.feet.w == 0. {
             return 3;
         }
-        let n = self
-            .tails
-            .iter()
-            .skip(1)
-            .take_while(|p| {
-                let age = self.timing.x - p.left.w;
-                age >= 0. && age < 1.12
-            })
-            .count();
-        3 + n as u32 * 2 * 6
+        3 + self.counts.x as u32 * 12 + self.counts.y as u32 * 6
     }
 }

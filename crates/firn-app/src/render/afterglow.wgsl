@@ -1,6 +1,7 @@
 // Afterglow. First triangle is the mountain. The remaining triangles
 // sweep the two ski tails through the same lens and depth buffer.
 struct Pair { left: vec4f, right: vec4f }
+struct Shard { at: vec4f, velocity: vec4f }
 struct Lights {
     timing: vec4f, // clock, opacity, level, nearby attack
     music: vec4f, // wide energy, treble share, grind, flight
@@ -12,6 +13,8 @@ struct Lights {
     rail: array<vec4f,2>,
     waves: array<vec4f,5>,
     tails: array<Pair,72>,
+    counts: vec4f,
+    chips: array<Shard,128>,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
@@ -25,7 +28,12 @@ struct Glider {
 
 fn strand(i:u32, ski:u32) -> vec3f {
     let sample = song.tails[i];
-    let tail = select(sample.left.xyz, sample.right.xyz, ski == 2u);
+    let a = song.tails[max(i,1u)-1u];
+    let b = song.tails[min(i+1u,71u)];
+    let prev = select(a.left.xyz,a.right.xyz,ski == 2u);
+    let next = select(b.left.xyz,b.right.xyz,ski == 2u);
+    let at = select(sample.left.xyz, sample.right.xyz, ski == 2u);
+    let tail = mix(at,(prev+next)*.5,select(.42,0.,i == 0u));
     let elapsed = max(0.,song.timing.x-sample.left.w);
     let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
     let spread = 1.-exp(-elapsed*7.);
@@ -41,11 +49,25 @@ fn strand(i:u32, ski:u32) -> vec3f {
         return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.), 0u);
     }
     let index = i-3u;
-    let ski = 1u + ((index / 6u) % 2u);
     let j = index % 6u;
     let along = select(0u, 1u, j == 2u || j >= 4u);
-    let n = index / 12u + along;
     let u = select(-1., 1., j == 1u || j == 3u || j == 5u);
+    let span = u32(song.counts.x)*6u;
+    if index >= span*2u {
+        let chip = song.chips[(index-span*2u)/6u];
+        let age = max(0.,song.timing.x-chip.at.w);
+        let velocity = chip.velocity.xyz;
+        let gravity = vec3f(0.,-9.81,0.);
+        let path = chip.at.xyz - frame.eye.xyz + age*(velocity + .5*gravity*age);
+        let travel = velocity + gravity*age;
+        let axis = normalize(cross(path,travel) + vec3f(.00001));
+        let t = f32(along)*2.-1.;
+        let halfSize = .013 + .011*chip.velocity.w;
+        let clip = onScreen(path + t*travel*.009 + u*halfSize*axis);
+        return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u);
+    }
+    let ski = 1u + index / max(span,1u);
+    let n = (index % max(span,1u))/6u + along;
     let p = strand(n,ski)-frame.eye.xyz;
     let v = strand(max(n,1u)-1u,ski)-strand(min(n+1u,71u),ski);
     let across = cross(v,p);
@@ -182,6 +204,17 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let foot = min(1.,length(fwidth(w.xz)));
     let mixIn = song.timing.y;
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
+    if v.ski == 3u {
+        let age = v.uv.z;
+        let tip = saturate(1.-dot(v.uv.xy,v.uv.xy));
+        let visible = smoothstep(.0,.042,age)*(1.-smoothstep(.09,.58,age));
+        let clear = (1.-smoothstep(.015,.08,1./v.pos.w-d))*smoothstep(.8,2.6,1./v.pos.w);
+        let ice = mix(vec3f(.03,.62,1.),vec3f(.87,.26,.84),v.uv.w);
+        let amber = vec3f(1.,.44,.04);
+        let ink = mix(ice,amber,smoothstep(.65,.84,v.uv.w));
+        let tint = (ink*1.7 + .22*tip)*daylight();
+        return vec4f(tint,tip*visible*clear*mixIn*subject);
+    }
     if v.ski != 0u {
         let u = abs(v.uv.x);
         let age = max(0.,v.uv.y);
@@ -198,7 +231,9 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     }
     let source = textureLoad(original,pixel,0).rgb;
     let local = source*mix(vec3f(.12,.265,.58),vec3f(.32,.151,.49),song.music.x);
-    let clean = mix(source,local,.97*subject);
+    let above = smoothstep(.09,.36,w.y-song.feet.y);
+    let wearer = (1.-subject)*max(above,song.music.w);
+    let clean = mix(local,source,saturate(wearer+.02));
     var c = valley(source,normalize(p),length(p));
     c = mix(clean,c,smoothstep(38.,176.,d));
     if d<146. && song.feet.w>0. {
@@ -212,14 +247,15 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let snow = ground*min(clearance,1.)*near;
         let paint = contour(w,foot)+parkLight(w,foot);
         let sat = mix(vec3f(.005,.24,.48),vec3f(.62,.024,.16),song.music.x);
-        let pool = brush(length(delta),2.2)*sat*(.24+song.timing.w);
+        let accent = .65*song.timing.w+.35*song.timing.z;
+        let pool = brush(length(delta),2.8)*sat*(.19+accent*.88);
         let x = dot(delta.xz,vec2f(song.along.y,-song.along.x));
         let edge = smoothstep(3.2,11.,abs(x))*(1.-smoothstep(30.,68.,abs(x)));
         let phase = w.y*.65 + .75*sin(.24*x+.045*w.z) + song.timing.x*.88;
         let line = brush(sin(phase),.089);
         let facet = .12+.14*sin(phase*.5)+.38*line;
         let frost = mix(vec3f(.006,.42,.58),vec3f(.56,.011,.30),song.music.x);
-        let reflected = facet * edge * frost;
+        let reflected = facet * edge * frost * (.77+.58*song.timing.z);
         c += (paint*.76+pool+reflected)*snow*subject*(daylight()*.73+min(linearLight(c),daylight())*.36);
     }
     return vec4f(mix(source,c,mixIn),1.);
