@@ -387,6 +387,7 @@ impl Skier {
         let drift = self.ride.drift() - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
+        let rebound = self.rebound(&grind);
 
         for i in 0..2 {
             let leg = self.legs[i];
@@ -397,7 +398,8 @@ impl Skier {
                 force: -leg.force
                     + (hand.hold - hand.push) * 0.5
                     + (hand.guide + drift) * foot.mass
-                    + turn[2 + i].0,
+                    + turn[2 + i].0
+                    + if i == 0 { rebound } else { -rebound },
                 torque: leg.boot_torque - (foot.pose.point(ANKLE) - foot.com()).cross(leg.force)
                     + hand.skis * 0.5
                     + turn[2 + i].1
@@ -457,6 +459,35 @@ impl Skier {
             on_pelvis.1 + hand.pelvis + turn[1].1,
             dt,
         );
+    }
+
+    /// A lip can kick one ski up even when both legs are shortening
+    /// together. The usual damping along the legs misses that separation.
+    /// Resist only the opening motion, through both foot centres, so the
+    /// pair loses energy without gaining momentum or a turning impulse.
+    fn rebound(&self, grind: &Grind) -> DVec3 {
+        // At lower speeds let the feet follow separate bumps as usual.
+        let sense = &self.control.sense;
+        if sense.speed <= 25. || self.skis[0].report.contact == self.skis[1].report.contact {
+            return DVec3::ZERO;
+        }
+        let [left, right] = &self.feet;
+        let gap = right.com() - left.com();
+        let height = gap.dot(sense.normal);
+        let high = usize::from(height > 0.);
+        if height.abs() <= 0.20
+            || self.skis[high].report.contact
+            || self.skate.share > 0.
+            || self.tricks.pivoting()
+            || self.ride.on()
+            || grind.mode != crate::grind::Mode::Free
+        {
+            return DVec3::ZERO;
+        }
+        let axis = gap.normalize();
+        let opening = (right.velocity - left.velocity).dot(axis);
+        let catch = smoothstep(0.20, 0.40, height.abs()) * smoothstep(25., 32., sense.speed);
+        axis * (self.tune.leg_each * catch * 0.75 * clamp(opening, 0., 1.))
     }
 
     /// The ground can lift the hips faster than the shoulders follow.
