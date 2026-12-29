@@ -88,11 +88,20 @@ impl Trace {
             return None;
         }
         let x = before.lerp(point, (z - before.y) / (point.y - before.y)).x;
-        let (since, start) = self.approach[usize::from(side == Side::Right)].take()?;
-        ((INNER..=OUTER).contains(&(x * side.sign()))
+        let valid = self.lined_up(now, x, side);
+        self.approach[usize::from(side == Side::Right)] = None;
+        valid.then_some(side)
+    }
+
+    // The HUD and the crossing judge agree about whether the skier
+    // has traversed into this opening on a fresh edge.
+    pub fn lined_up(&self, now: f64, x: f64, side: Side) -> bool {
+        let Some((since, start)) = self.approach[usize::from(side == Side::Right)] else {
+            return false;
+        };
+        (INNER..=OUTER).contains(&(x * side.sign()))
             && (x - start) * side.sign() >= 0.75
-            && now - since <= 1.4)
-            .then_some(side)
+            && now - since <= 1.4
     }
 }
 

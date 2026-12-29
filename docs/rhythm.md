@@ -18,11 +18,11 @@ ten minutes and 128 MiB. A silent or unreadable replacement leaves an active
 track playing. Use a regular file on disk. If a cloud shortcut or link fails,
 copy the downloaded audio into a local folder and drop that copy.
 
-The first 1.5 seconds are a silent run-up. Watch for the next flag.
-**Tap toward its arrows on the beat** as it reaches your boots. Blue points
-left and green points right. A direct reversal counts as a new tap. Let
-the stick return to centre between taps if you prefer. A missed post costs
-the chain and leaves you upright. The speed panel keeps your post count.
+The first 1.5 seconds are a silent run-up. Start carving **before** the
+beat. Aim to pass between the striped poles on the beat, blue to the left
+and green to the right. The dot follows your bindings. When it lights up
+and you see **Hold line**, keep that line through the opening. Missing a
+gate breaks the chain and leaves you upright.
 
 The ridge carries you toward each box or jump. Lime edges mark a grind,
 ice blue marks takeoff and mint marks the landing. You can keep the
@@ -30,7 +30,7 @@ controls neutral through any of them or go for a bigger score.
 
 | Move | Keyboard | Classic controller |
 | --- | --- | --- |
-| Slalom or carve | Tap A or D | Tap the left stick toward the arrows |
+| Slalom or carve | Steer with A or D | Steer with the left stick |
 | Slide sideways on a box | Tap A or D as you get on | Push the left stick sideways at entry |
 | Pop off a [grind](rails.md) | Hold Space, then release | Flick the right stick from down to up |
 | Spin or backflip on a [jump](freestyle.md) | Press A or D to spin, S to flip back once airborne | Push the left stick sideways or back once airborne |
@@ -57,8 +57,9 @@ speed, line and takeoff as usual. The arcs move over the existing snow.
 ## Link moves
 
 The upper strip shows a chevron for each slalom turn and a diamond for
-an open accent. For a post, make a fresh push on loaded skis within 180 ms
-of the beat. The steering assist and a held turn earn no post points.
+an open accent. For a gate, start a fresh turn and cross the opening on
+your skis within 180 ms of the beat. You can reverse directly into the next
+turn. Steering assist and holding one direction earn no gate points.
 On an open accent, turn, launch, grind, pop or land within 180 ms. A slide,
 rotation or grab held across it also counts. Each accent scores once. Popping
 can upgrade a slide on the same beat. A short hop onto a box counts as one

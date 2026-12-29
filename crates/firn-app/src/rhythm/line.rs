@@ -134,6 +134,10 @@ impl Line {
             .find_map(|a| Some((a.at - self.time, a.gate?, false)))
     }
 
+    pub fn lined_up(&self, across: f64, side: Side) -> bool {
+        self.trace.lined_up(self.time, across, side)
+    }
+
     pub fn multiplier(&self) -> usize {
         1 + (self.chain.saturating_sub(1) / 3).min(5)
     }
@@ -450,6 +454,18 @@ mod tests {
             ski.pose.p = DVec3::new(arc.x(z) - x, 0., z);
         }
         run.riding(time, &s, Some((stick, arc)));
+    }
+
+    #[test]
+    fn hold_line_requires_a_live_traverse_into_the_opening() {
+        let mut run = line();
+        cross(&mut run, 0.3, -2.2, 0., turn(false));
+        assert!(!run.lined_up(-2.2, Side::Left), "automatic steering");
+        cross(&mut run, 0.4, -0.9, -1., turn(false));
+        assert!(run.lined_up(-2.2, Side::Left));
+        assert!(!run.lined_up(2.2, Side::Right));
+        run.time = 1.81;
+        assert!(!run.lined_up(-2.2, Side::Left), "held too long");
     }
 
     #[test]
