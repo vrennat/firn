@@ -515,6 +515,8 @@ pub struct Tricks {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Pivot {
     to_switch: bool,
+    #[serde(default)]
+    again: bool,
     side: f64,
     elapsed: f64,
 }
@@ -522,17 +524,26 @@ struct Pivot {
 impl Skier {
     pub(crate) fn begin_pivot(&mut self, stick: f64) {
         let f = &self.control.sense;
-        if self.tune.tricks.switch
-            && !self.tricks.on
-            && self.tricks.pivot.is_none()
-            && self.tricks.down.is_none()
-            && !self.ride.on()
-            && self.grind.mode == Mode::Free
-            && f.contact[0] + f.contact[1] >= 0.5
-            && fabs(f.speed) > 1.5
+        if !self.tune.tricks.switch
+            || self.tricks.on
+            || self.tricks.down.is_some()
+            || self.ride.on()
+            || self.grind.mode != Mode::Free
+            || f.contact[0] + f.contact[1] < 0.5
         {
+            return;
+        }
+        if let Some(mut p) = self.tricks.pivot {
+            // Remember one fresh press, never a held button. While the skis
+            // are sideways their forward speed can be close to zero.
+            if self.tune.link_pivots && self.velocity().length() > 1.5 {
+                p.again = true;
+                self.tricks.pivot = Some(p);
+            }
+        } else if fabs(f.speed) > 1.5 {
             self.tricks.pivot = Some(Pivot {
                 to_switch: !self.tricks.switch,
+                again: false,
                 side: if stick < -0.1 { -1.0 } else { 1.0 },
                 elapsed: 0.0,
             });
@@ -569,6 +580,19 @@ impl Tricks {
         let mut left = wrap_angle(target - yaw);
         if fabs(left) > 2.0 {
             left = p.side * fabs(left);
+        }
+        // Advance the target before braking. Keep both the turn direction
+        // and the released edges as the tips pass the fall line.
+        if p.again
+            && fabs(left) < 1.0
+            && path.length() > 1.5
+            && s.grind.mode == Mode::Free
+            && s.control.sense.support > 0.35
+        {
+            p.to_switch = !p.to_switch;
+            p.again = false;
+            p.elapsed = 0.05;
+            left += p.side * PI;
         }
         let whole = Whole::of(s);
         let rate = -whole.spin.dot(n);

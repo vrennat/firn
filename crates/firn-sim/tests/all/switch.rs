@@ -362,3 +362,76 @@ fn a_held_switch_stop_keeps_the_skis_across_the_slide() {
         }
     }
 }
+
+#[test]
+fn a_second_tap_keeps_the_skis_rotating_through_switch() {
+    for side in [-1., 1.] {
+        let hill = Plane::preset(12., SnowPreset::FirmGroomed);
+        let mut sim = on(&hill, 17.);
+        let mut was = sim.snapshot().boots[0].forward();
+        let mut turned = 0.;
+        let mut gap = 0;
+        for t in 0..2400 {
+            let tap = matches!(t, 400 | 665);
+            let buttons = if tap {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            sim.step(
+                &hill,
+                &InputFrame::from_axes(if tap { side } else { 0. }, 0., 0., 0., buttons),
+            );
+            let snap = sim.snapshot();
+            assert_eq!(snap.mode, SkierMode::Skiing, "at {t} ms");
+            let now = snap.boots[0].forward();
+            let delta = was
+                .cross(now)
+                .dot(hill.surface(0., 0.).normal())
+                .atan2(was.dot(now));
+            assert!(delta.abs() < 0.03, "sudden change {delta} at {t} ms");
+            if t > 400 {
+                turned += delta;
+                if (2.7..3.6).contains(&turned.abs()) && delta.abs() < 0.002 {
+                    gap += 1;
+                }
+            }
+            was = now;
+        }
+        assert!(
+            (5.8..6.7).contains(&turned.abs()),
+            "turn {turned}, side {side}"
+        );
+        assert!(gap < 20, "stalled for {gap} ms");
+        assert!(!sim.skier.tricks.in_switch());
+        assert!(travel(&sim) > 0.95);
+    }
+}
+
+#[test]
+fn a_burst_during_one_pivot_only_queues_one_more_half_turn() {
+    let hill = Plane::preset(12., SnowPreset::FirmGroomed);
+    for link in [false, true] {
+        let mut sim = on(&hill, 17.);
+        sim.skier.tune.link_pivots = link;
+        for t in 0..2500 {
+            let tap = matches!(t, 400 | 452 | 496 | 536);
+            let buttons = if tap {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            sim.step(&hill, &InputFrame::from_axes(0., 0., 0., 0., buttons));
+            assert_eq!(sim.snapshot().mode, SkierMode::Skiing);
+            if t >= 1800 {
+                assert!(travel(&sim).abs() > 0.95, "still turning at {t} ms");
+                assert_eq!(sim.skier.tricks.in_switch(), !link);
+            }
+        }
+        assert!(if link {
+            travel(&sim) > 0.95
+        } else {
+            travel(&sim) < -0.95
+        });
+    }
+}

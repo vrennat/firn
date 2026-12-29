@@ -295,6 +295,10 @@ pub struct SkierTuning {
     pub flight: FlightTuning,
     pub pop: PopTuning,
     pub tricks: TrickTuning,
+    /// A fresh tap during a pivot can carry it into the next half turn.
+    /// Older recordings ignored taps until both skis had settled.
+    #[serde(default)]
+    pub link_pivots: bool,
     /// Speeds from which going means a tuck, and only that, m/s.
     pub tuck_from: [f64; 2],
     /// How much sooner to fold into a tuck when running down a steep pitch,
@@ -523,6 +527,7 @@ impl Default for SkierTuning {
             flight: FlightTuning::default(),
             pop: PopTuning::default(),
             tricks: TrickTuning::default(),
+            link_pivots: true,
             tuck_from: [8.5, 11.0],
             descent_tuck: 1.25,
             carve_tuck: 0.3,
