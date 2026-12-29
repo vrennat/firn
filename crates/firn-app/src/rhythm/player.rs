@@ -157,7 +157,7 @@ struct Tape {
     sent: u64,
     gain: f32,
     last: [f32; 2],
-    brake: Option<u64>,
+    impact: Option<u64>,
     low: [f32; 2],
 }
 
@@ -171,7 +171,7 @@ impl Tape {
             sent: 0,
             gain: 0.,
             last: [0.; 2],
-            brake: None,
+            impact: None,
             low: [0.; 2],
         }
     }
@@ -184,24 +184,22 @@ impl Tape {
         }
         let at = (n - self.lead) as f64 / self.rate as f64;
         let dry = self.sample(at);
-        let Some(start) = self.brake else {
+        let Some(start) = self.impact else {
             return dry;
         };
         let elapsed = (n - start) as f64 / self.rate as f64;
-        if elapsed >= 1.0 {
-            self.brake = None;
+        if elapsed >= 0.28 {
+            self.impact = None;
             return dry;
         }
-        // The bail plays a slowing, darkening copy under a crossfade.
-        // The main head never pauses or jumps to recover lost beats.
+        // A little of the treble drops out as the skis hit the snow.
+        // Both paths use this exact sample, including on the next beat.
         let t = elapsed as f32;
-        let wet = (t / 0.024).min(1.) * ((1. - t) / 0.55).min(1.);
-        let slow = self.sample(at - 0.38 * elapsed * elapsed);
-        let cutoff = 360. + 7800. * (1. - (3. * t).min(1.)).powi(2);
-        let blend = 1. - (-std::f32::consts::TAU * cutoff / self.rate as f32).exp();
+        let wet = 0.38 * (t / 0.023).min(1.) * ((0.28 - t) / 0.20).min(1.);
+        let blend = 1. - (-std::f32::consts::TAU * 1150. / self.rate as f32).exp();
         std::array::from_fn(|c| {
-            self.low[c] += blend * (slow[c] - self.low[c]);
-            dry[c] + wet * (0.8 * self.low[c] - dry[c])
+            self.low[c] += blend * (dry[c] - self.low[c]);
+            dry[c] + wet * (0.82 * self.low[c] - dry[c])
         })
     }
 
@@ -237,7 +235,7 @@ impl Tape {
             0.
         } else {
             if clock.bail.swap(false, Ordering::Relaxed) {
-                self.brake = Some(self.sent.max(self.lead));
+                self.impact = Some(self.sent.max(self.lead));
                 self.low = self.last;
             }
             clock.level * f32::from_bits(gain).clamp(0., 1.)
@@ -319,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bail_filters_the_music_and_rejoins_the_original_beat() {
+    fn a_fall_softens_the_attack_without_retiming_the_track() {
         let rate = 8000u32;
         let make = || {
             Tape::new(
@@ -345,9 +343,11 @@ mod tests {
         b.bail.store(true, Ordering::Relaxed);
         dry.fill(&mut reference, 1, &a, 2_000_000, 0);
         wet.fill(&mut actual, 1, &b, 2_000_000, 0);
-        assert!(actual[2800..3400].iter().all(|v| v.abs() < 0.12));
-        assert!(reference[2800..3400].iter().all(|v| v.abs() > 0.20));
-        assert_eq!(actual[8000..], reference[8000..]);
+        assert!(reference[240..480].iter().all(|v| v.abs() > 0.20));
+        for (a, b) in actual[240..480].iter().zip(&reference[240..480]) {
+            assert!((0.62..0.90).contains(&(a / b)), "attenuation and phase");
+        }
+        assert_eq!(actual[2240..], reference[2240..]);
         assert_eq!(wet.sent, dry.sent);
         assert_eq!(
             a.position(3_250_000).unwrap(),
