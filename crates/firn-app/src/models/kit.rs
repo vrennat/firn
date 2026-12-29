@@ -1336,7 +1336,11 @@ impl Kit {
         } else {
             -1.0
         };
-        let out = if gable { v(sign, 0., 0.) } else { v(0., 0., sign) };
+        let out = if gable {
+            v(sign, 0., 0.)
+        } else {
+            v(0., 0., sign)
+        };
         let across = if gable { v(0., 0., 1.) } else { v(1., 0., 0.) };
         let up = Vec3::Y;
 
@@ -1357,7 +1361,13 @@ impl Kit {
             self.block(c, size, 0., col);
         };
         // Dark recessed shadow back-plate just behind the glass so frame reveals are watertight.
-        box_at(at + out * (glass_off - 0.025), w + 0.06, h + 0.06, 0.04, BLACK);
+        box_at(
+            at + out * (glass_off - 0.025),
+            w + 0.06,
+            h + 0.06,
+            0.04,
+            BLACK,
+        );
         // Left & right deep timber jamb casings.
         for side in [-1.0f32, 1.0] {
             box_at(

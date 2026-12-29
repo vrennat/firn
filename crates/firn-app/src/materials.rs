@@ -307,7 +307,8 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     let shift = hash2(row, 3, 51);
                     // Occasional staggered vertical butt joint between boards.
                     let butt_u = (u * 2.0 + shift * 2.0).fract();
-                    let butt = smoothstep(0.0, 0.015, butt_u) * smoothstep(0.0, 0.015, 1.0 - butt_u);
+                    let butt =
+                        smoothstep(0.0, 0.015, butt_u) * smoothstep(0.0, 0.015, 1.0 - butt_u);
                     let board_id = hash2(row, (u * 2.0 + shift * 2.0).floor() as i32, 81);
                     let warp = (fbm(u + shift, v * 0.5, 4, 8, 59) - 0.5) * 0.35;
                     let ring_wave = ((pv * 2.8 + warp * 9.0 + fbm(u + shift, v, 6, 24, 61) * 4.5)
@@ -379,8 +380,10 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     let ci = ru.floor() as i32;
                     let fu = ru.fract();
                     let j = (fbm(u, v, 16, 16, 149) - 0.5) * 0.11;
-                    let mu = smoothstep(0.015, 0.075, fu + j) * smoothstep(0.015, 0.075, 1.0 - fu - j);
-                    let mv = smoothstep(0.025, 0.11, fv + j) * smoothstep(0.025, 0.11, 1.0 - fv - j);
+                    let mu =
+                        smoothstep(0.015, 0.075, fu + j) * smoothstep(0.015, 0.075, 1.0 - fu - j);
+                    let mv =
+                        smoothstep(0.025, 0.11, fv + j) * smoothstep(0.025, 0.11, 1.0 - fv - j);
                     let block = mu * mv;
                     let stone_id = hash2(ci.rem_euclid(cols as i32), r_mod, 163);
                     let hue_id = hash2(ci.rem_euclid(cols as i32), r_mod + 19, 173);
@@ -396,7 +399,8 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                     let mortar = 0.52 + 0.08 * chip;
                     let r_ch = mortar * (1.0 - block) + stone_val * warm * block;
                     let g_ch = mortar * 0.98 * (1.0 - block) + stone_val * 0.97 * block;
-                    let b_ch = mortar * 0.94 * (1.0 - block) + stone_val * (1.02 - 0.10 * (hue_id - 0.5)) * block;
+                    let b_ch = mortar * 0.94 * (1.0 - block)
+                        + stone_val * (1.02 - 0.10 * (hue_id - 0.5)) * block;
                     albedo[i] = [byte(r_ch), byte(g_ch), byte(b_ch), 255];
                 }
                 // 4: Glacial ice facets & internal veins

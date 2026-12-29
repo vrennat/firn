@@ -13,17 +13,33 @@ pub fn hut(k: &mut Kit, rime: bool) {
         let frost = [0.62, 0.72, 0.85, 1.];
         (frost, frost, frost, SNOW, None)
     } else {
-        (STONE_WALL, LARCH_WARM, TIMBER_WALL, ROOF_SLATE, Some(SHUTTER_RED))
+        (
+            STONE_WALL,
+            LARCH_WARM,
+            TIMBER_WALL,
+            ROOF_SLATE,
+            Some(SHUTTER_RED),
+        )
     };
     let size = v(6.6, 1.9, 4.4);
     k.walls(2.5, size, wood);
     // Deeply grounded stone foundation base (y = -1.6 .. 1.05).
     k.block(v(0., -0.28, 0.), v(6.95, 2.66, 4.75), 0., stone);
-    k.block(v(0., 1.08, 0.), v(7.06, 0.12, 4.86), 0., if rime { stone } else { STONE_QUOIN });
+    k.block(
+        v(0., 1.08, 0.),
+        v(7.06, 0.12, 4.86),
+        0.,
+        if rime { stone } else { STONE_QUOIN },
+    );
     // Corner timber posts & projecting gable purlins.
     for sx in [-1.0f32, 1.0] {
         for sz in [-1.0f32, 1.0] {
-            k.block(v(sx * 3.28, 1.82, sz * 2.18), v(0.22, 1.54, 0.22), 0., frame);
+            k.block(
+                v(sx * 3.28, 1.82, sz * 2.18),
+                v(0.22, 1.54, 0.22),
+                0.,
+                frame,
+            );
         }
         for (py, pz) in [(4.28, 0.), (3.32, -1.1), (3.32, 1.1)] {
             k.block(v(sx * 3.62, py, pz), v(0.90, 0.16, 0.16), 0., frame);
@@ -78,7 +94,11 @@ pub fn refuge(k: &mut Kit) {
         for sz in [-1.0f32, 1.0] {
             for row in 0..6 {
                 let y = 0.28 + row as f32 * 0.45;
-                let (qw, qd) = if row % 2 == 0 { (0.68, 0.44) } else { (0.44, 0.68) };
+                let (qw, qd) = if row % 2 == 0 {
+                    (0.68, 0.44)
+                } else {
+                    (0.44, 0.68)
+                };
                 k.block(
                     v(sx * (7.56 - qw * 0.5), y, sz * (4.11 - qd * 0.5)),
                     v(qw, 0.40, qd),
@@ -95,7 +115,12 @@ pub fn refuge(k: &mut Kit) {
     // Structural dark-spruce corner posts, intermediate pilasters, and floor-line tie beam.
     for sx in [-1.0f32, 1.0] {
         for sz in [-1.0f32, 1.0] {
-            k.block(v(sx * 7.22, 4.08, sz * 3.77), v(0.28, 2.66, 0.28), 0., TIMBER_WALL);
+            k.block(
+                v(sx * 7.22, 4.08, sz * 3.77),
+                v(0.28, 2.66, 0.28),
+                0.,
+                TIMBER_WALL,
+            );
         }
         // Gable-end vertical framing posts dividing the facade into rhythmic bays.
         for sz in [-0.95_f32, 0.95] {
@@ -163,13 +188,14 @@ pub fn refuge(k: &mut Kit) {
             );
         }
         // Projecting carved timber purlin beams & ridge beam extending out to the gable eaves.
-        for (py, pz) in [(8.76, 0.), (7.02, -1.9), (7.02, 1.9), (5.28, -3.72), (5.28, 3.72)] {
-            k.block(
-                v(sx * 7.95, py, pz),
-                v(1.48, 0.22, 0.20),
-                0.,
-                TIMBER_WALL,
-            );
+        for (py, pz) in [
+            (8.76, 0.),
+            (7.02, -1.9),
+            (7.02, 1.9),
+            (5.28, -3.72),
+            (5.28, 3.72),
+        ] {
+            k.block(v(sx * 7.95, py, pz), v(1.48, 0.22, 0.20), 0., TIMBER_WALL);
             // Angled timber corbel bracket supporting each projecting purlin.
             k.bar(
                 v(sx * 7.26, py - 0.58, pz),
@@ -204,7 +230,14 @@ pub fn refuge(k: &mut Kit) {
                 for sx in [-1.18_f32, 1.18] {
                     k.block(v(x + sx, 2.08, 4.22), v(0.10, 0.30, 0.24), 0., IRON);
                     k.block(v(x + sx, 1.94, 4.30), v(0.16, 0.24, 0.16), 0., LAMP);
-                    k.taper(v(x + sx, 2.11, 4.30), v(0.24, 0.10, 0.24), 0.06, 0.06, 0., IRON);
+                    k.taper(
+                        v(x + sx, 2.11, 4.30),
+                        v(0.24, 0.10, 0.24),
+                        0.06,
+                        0.06,
+                        0.,
+                        IRON,
+                    );
                 }
                 continue;
             }
@@ -222,7 +255,15 @@ pub fn refuge(k: &mut Kit) {
     for sx in [-1.0f32, 1.0] {
         for z in [-1.85_f32, 1.85] {
             // Raised ground-floor stone-framed windows (cleanly above uphill snowdrifts).
-            k.window_ex(v(sx * 7.50, 2.04, z), 1.08, 0.88, true, WINDOW, STONE_QUOIN, None);
+            k.window_ex(
+                v(sx * 7.50, 2.04, z),
+                1.08,
+                0.88,
+                true,
+                WINDOW,
+                STONE_QUOIN,
+                None,
+            );
             // Upper-floor shuttered timber windows.
             k.window_ex(
                 v(sx * 7.25, 4.18, z),
@@ -260,7 +301,14 @@ pub fn refuge(k: &mut Kit) {
     for i in 0..7 {
         let bx = -6.2 + 12.4 * i as f32 / 6.;
         k.block(v(bx, 2.86, 4.58), v(0.16, 0.18, 1.72), 0., TIMBER_WALL);
-        k.bar(v(bx, 2.04, 4.02), v(bx, 2.82, 5.18), 0.085, 0.085, 4, TIMBER_WALL);
+        k.bar(
+            v(bx, 2.04, 4.02),
+            v(bx, 2.82, 5.18),
+            0.085,
+            0.085,
+            4,
+            TIMBER_WALL,
+        );
     }
     // Balcony front & side railings with stout newel posts and vertical alpine slats.
     k.block(v(0., 3.96, 5.34), v(13.6, 0.11, 0.14), 0., TIMBER_WALL);
@@ -345,12 +393,33 @@ pub fn refuge(k: &mut Kit) {
         k.block(v(tx - 0.65, 0.92, tz - 0.16), v(0.75, 0.04, 0.36), 0., SNOW);
         // Heavy A-frame timber trestle legs & lower stretcher anchored cleanly to the deck.
         for lx in [-0.84_f32, 0.84] {
-            k.bar(v(tx + lx, 0.15, tz - 0.60), v(tx + lx, 0.84, tz - 0.26), 0.068, 0.068, 4, TIMBER_WALL);
-            k.bar(v(tx + lx, 0.15, tz + 0.60), v(tx + lx, 0.84, tz + 0.26), 0.068, 0.068, 4, TIMBER_WALL);
+            k.bar(
+                v(tx + lx, 0.15, tz - 0.60),
+                v(tx + lx, 0.84, tz - 0.26),
+                0.068,
+                0.068,
+                4,
+                TIMBER_WALL,
+            );
+            k.bar(
+                v(tx + lx, 0.15, tz + 0.60),
+                v(tx + lx, 0.84, tz + 0.26),
+                0.068,
+                0.068,
+                4,
+                TIMBER_WALL,
+            );
             // Horizontal bench bearer beam across each A-frame.
             k.block(v(tx + lx, 0.44, tz), v(0.12, 0.11, 1.66), 0., TIMBER_WALL);
             // Diagonal under-table stabilizer brace.
-            k.bar(v(tx + lx * 0.45, 0.44, tz), v(tx + lx, 0.82, tz), 0.055, 0.055, 4, TIMBER_WALL);
+            k.bar(
+                v(tx + lx * 0.45, 0.44, tz),
+                v(tx + lx, 0.82, tz),
+                0.055,
+                0.055,
+                4,
+                TIMBER_WALL,
+            );
         }
         k.block(v(tx, 0.38, tz), v(1.88, 0.10, 0.11), 0., TIMBER_WALL);
         // Parallel attached alpine timber side benches (warm wood fully legible against snow).
@@ -401,7 +470,11 @@ pub fn barn(k: &mut Kit) {
 /// Village alpine chalet: dressed-stone base, plastered ground floor, oiled timber
 /// upper story, single corbeled stone chimney, shuttered recessed windows & balcony.
 pub fn chalet(k: &mut Kit, tint: Colour) {
-    let wood = if tint == TIMBER { TIMBER_WALL } else { LARCH_WARM };
+    let wood = if tint == TIMBER {
+        TIMBER_WALL
+    } else {
+        LARCH_WARM
+    };
     let trim = TIMBER_WALL;
     let shutter = if tint == TIMBER {
         Some(SHUTTER_RED)
@@ -419,7 +492,13 @@ pub fn chalet(k: &mut Kit, tint: Colour) {
         for sz in [-1.0f32, 1.0] {
             k.block(v(sx * 4.58, 3.74, sz * 3.78), v(0.24, 2.38, 0.24), 0., trim);
         }
-        for (py, pz) in [(7.84, 0.), (6.36, -1.85), (6.36, 1.85), (4.88, -3.72), (4.88, 3.72)] {
+        for (py, pz) in [
+            (7.84, 0.),
+            (6.36, -1.85),
+            (6.36, 1.85),
+            (4.88, -3.72),
+            (4.88, 3.72),
+        ] {
             k.block(v(sx * 5.20, py, pz), v(1.36, 0.18, 0.18), 0., trim);
         }
         k.block(v(sx * 4.64, 6.62, 0.), v(0.16, 0.16, 2.8), 0., trim);
@@ -467,7 +546,15 @@ pub fn chalet(k: &mut Kit, tint: Colour) {
     }
     // Attic gable window cleanly tucked beneath the collar beam.
     for s in [-1.0f32, 1.0] {
-        k.window_ex(v(4.60 * s, 5.76, 0.), 1.04, 0.92, true, WINDOW, trim, shutter);
+        k.window_ex(
+            v(4.60 * s, 5.76, 0.),
+            1.04,
+            0.92,
+            true,
+            WINDOW,
+            trim,
+            shutter,
+        );
     }
 }
 
@@ -490,7 +577,14 @@ pub fn church(k: &mut Kit) {
         k.pane(v(-7., 11.4, z), 1.3, 2., false, BLACK, STONE_QUOIN);
         k.block(v(-7., 8.9, z), v(1.7, 1.7, 0.12), 0.785, BELL_RING);
         for x in [-2.4, 0.6, 3.6] {
-            k.pane(v(x, 2.9, z.signum() * 3.20), 0.92, 2.4, false, WINDOW, STONE_QUOIN);
+            k.pane(
+                v(x, 2.9, z.signum() * 3.20),
+                0.92,
+                2.4,
+                false,
+                WINDOW,
+                STONE_QUOIN,
+            );
         }
     }
     for x in [-9.12, -4.88] {
@@ -509,7 +603,14 @@ pub fn bell(k: &mut Kit) {
         // Deeply rooted lower masonry base covering main post & splayed raker footings.
         k.block(v(x, -0.62, 0.), v(1.10, 2.40, 2.48), 0., STONE_WALL);
         // Chamfered dressed-stone cap plinth + snow shoulder cushions.
-        k.taper(v(x, 0.72, 0.), v(0.92, 0.36, 2.04), 0.78, 1.88, 0., STONE_QUOIN);
+        k.taper(
+            v(x, 0.72, 0.),
+            v(0.92, 0.36, 2.04),
+            0.78,
+            1.88,
+            0.,
+            STONE_QUOIN,
+        );
         for sz in [-0.74_f32, 0.74] {
             k.block(v(x, 0.94, sz), v(0.68, 0.08, 0.34), 0., SNOW);
         }
@@ -575,14 +676,28 @@ pub fn bell(k: &mut Kit) {
         k.block(v(gx, 4.74, 0.), v(0.16, 0.16, 1.84), 0., TIMBER_WALL);
         k.block(v(gx, 5.20, 0.), v(0.14, 0.88, 0.14), 0., TIMBER_WALL);
         for sz in [-1.0f32, 1.0] {
-            k.bar(v(gx, 4.66, sz * 0.96), v(gx, 5.68, 0.), 0.08, 0.08, 4, TIMBER_WALL);
+            k.bar(
+                v(gx, 4.66, sz * 0.96),
+                v(gx, 5.68, 0.),
+                0.08,
+                0.08,
+                4,
+                TIMBER_WALL,
+            );
         }
     }
     // Small wrought-iron ridge finial accent.
     k.bar(v(0., 5.86, 0.), v(0., 6.14, 0.), 0.032, 0.010, 6, IRON);
 
     // 4. Carved hardwood headstock / yoke beam + iron trunnion axle & pillow-block bearings.
-    k.taper(v(0., 4.46, 0.), v(1.56, 0.26, 0.34), 1.24, 0.26, 0., LARCH_WARM);
+    k.taper(
+        v(0., 4.46, 0.),
+        v(1.56, 0.26, 0.34),
+        1.24,
+        0.26,
+        0.,
+        LARCH_WARM,
+    );
     // Wrought-iron clamping straps around the headstock.
     for x in [-0.36_f32, 0.0, 0.36] {
         k.block(v(x, 4.46, 0.), v(0.065, 0.30, 0.38), 0., IRON);
@@ -655,8 +770,17 @@ pub fn bell(k: &mut Kit) {
         false,
     );
     // Burnished brighter bronze highlight rings along the shoulder inscription band & sound bow.
-    for &(y, r) in &[(4.01_f32, 0.484), (3.92, 0.494), (2.92, 0.916), (2.84, 0.946)] {
-        let band = [(y + 0.022, r - 0.008, 0.95), (y, r, 1.0), (y - 0.022, r - 0.008, 0.88)];
+    for &(y, r) in &[
+        (4.01_f32, 0.484),
+        (3.92, 0.494),
+        (2.92, 0.916),
+        (2.84, 0.946),
+    ] {
+        let band = [
+            (y + 0.022, r - 0.008, 0.95),
+            (y, r, 1.0),
+            (y - 0.022, r - 0.008, 0.88),
+        ];
         k.lathe(
             Vec3::ZERO,
             &band,
@@ -1069,7 +1193,12 @@ pub fn station(k: &mut Kit) {
     k.block(v(3.6, 1.45, -3.8), v(2.42, 2.60, 2.42), 0., LARCH_WARM);
     for dx in [-1.20_f32, 1.20] {
         for dz in [-1.20_f32, 1.20] {
-            k.block(v(3.6 + dx, 1.45, -3.8 + dz), v(0.18, 2.66, 0.18), 0., TIMBER_WALL);
+            k.block(
+                v(3.6 + dx, 1.45, -3.8 + dz),
+                v(0.18, 2.66, 0.18),
+                0.,
+                TIMBER_WALL,
+            );
         }
     }
     k.block(v(3.6, 2.82, -3.8), v(2.96, 0.18, 2.96), 0., TIMBER_WALL);

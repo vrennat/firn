@@ -898,8 +898,14 @@ mod tests {
                 assert_eq!(mesh.indices.len() % 3, 0, "{model:?} bad index count");
                 let mut min_y = f32::INFINITY;
                 for v in &mesh.vertices {
-                    assert!(v.position.iter().all(|x| x.is_finite()), "{model:?} NaN pos");
-                    assert!(v.normal.iter().all(|x| x.is_finite()), "{model:?} NaN normal");
+                    assert!(
+                        v.position.iter().all(|x| x.is_finite()),
+                        "{model:?} NaN pos"
+                    );
+                    assert!(
+                        v.normal.iter().all(|x| x.is_finite()),
+                        "{model:?} NaN normal"
+                    );
                     min_y = min_y.min(v.position[1]);
                 }
                 assert!(
@@ -907,7 +913,9 @@ mod tests {
                     "{model:?} foundation must root deeply into slopes, min_y={min_y}"
                 );
                 assert!(
-                    mesh.indices.iter().all(|&i| (i as usize) < mesh.vertices.len()),
+                    mesh.indices
+                        .iter()
+                        .all(|&i| (i as usize) < mesh.vertices.len()),
                     "{model:?} index out of bounds"
                 );
             }
@@ -918,7 +926,11 @@ mod tests {
         let bronze_verts = bell
             .vertices
             .iter()
-            .filter(|v| v.meta[2] == PropMat::Metal as u8 as f32 && v.position[1] > 2.7 && v.position[1] < 4.3)
+            .filter(|v| {
+                v.meta[2] == PropMat::Metal as u8 as f32
+                    && v.position[1] > 2.7
+                    && v.position[1] < 4.3
+            })
             .count();
         assert!(
             bronze_verts >= 800,
@@ -933,7 +945,10 @@ mod tests {
             .vertices
             .iter()
             .any(|v| v.position[0] < -2.0 && v.position[1] > 9.9);
-        assert!(!left_chimney, "Refuge should have only one chimney (at x=+3.8)");
+        assert!(
+            !left_chimney,
+            "Refuge should have only one chimney (at x=+3.8)"
+        );
         let right_chimney = refuge
             .vertices
             .iter()
@@ -961,13 +976,17 @@ mod tests {
                 }
             }
         }
-        assert!(windows >= 60, "expected recessed Refuge windows, got {windows} verts");
+        assert!(
+            windows >= 60,
+            "expected recessed Refuge windows, got {windows} verts"
+        );
 
         // Wall triangles on Refuge must be subdivided (<= 2.5 m edges) so curved Panini
         // wide-angle lens projection never bows a wall forward across recessed windows.
         for tri in refuge.indices.as_chunks::<3>().0 {
             let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| refuge.vertices[i as usize]);
-            if a.meta[2] == PropMat::Timber as u8 as f32 || a.meta[2] == PropMat::Masonry as u8 as f32
+            if a.meta[2] == PropMat::Timber as u8 as f32
+                || a.meta[2] == PropMat::Masonry as u8 as f32
             {
                 let pa = Vec3::from(a.position);
                 let pb = Vec3::from(b.position);
