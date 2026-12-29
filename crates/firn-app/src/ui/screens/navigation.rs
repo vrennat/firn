@@ -502,6 +502,54 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
 }
 
 #[test]
+fn base_face_previews_and_their_names_select_the_same_shape() {
+    use crate::{
+        character::look::FACES,
+        game::wardrobe::{Dress, Row},
+    };
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    game.settings.look.sculpt.0[0] = 6;
+    let original = game.settings.look;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    click_label(&ctx, &mut game, size, "Skier");
+    click_label(&ctx, &mut game, size, "Face");
+    wardrobe_shapes(&ctx, screen, &mut game, InputDevice::KeyboardMouse);
+    let shapes = wardrobe_shapes(&ctx, screen, &mut game, InputDevice::KeyboardMouse);
+    for (i, name) in FACES.iter().enumerate() {
+        let label = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == *name => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let icon = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Path(p) if p.closed && p.points.len() > 8 => {
+                    Some(Rect::from_points(&p.points))
+                }
+                _ => None,
+            })
+            .filter(|r| r.y_range().contains(label.center().y) && r.right() < label.left())
+            .max_by(|a, b| a.right().total_cmp(&b.right()))
+            .expect(name);
+        for point in [icon.center(), label.center()] {
+            let cmd = click_at(&ctx, &mut game, size, point);
+            assert_eq!(cmd, UiCommand::Dress(Dress::Set(Row::Face, i)));
+            game.apply_command(cmd);
+            assert_eq!(game.settings.look.features(), i);
+            assert_eq!(game.settings.look.sculpt, original.sculpt);
+        }
+    }
+}
+
+#[test]
 fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
     let mut game = session();
     let ctx = egui::Context::default();

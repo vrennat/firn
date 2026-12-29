@@ -371,7 +371,8 @@ impl Page<'_> {
             let top = ui.cursor().top();
             let chosen = match row {
                 Row::Piece => continue,
-                Row::Style | Row::Pattern | Row::Face => self.chips(ui, row, i, focused),
+                Row::Style | Row::Pattern => self.chips(ui, row, i, focused),
+                Row::Face => self.base_faces(ui, i, focused),
                 Row::Sculpt(feature) => self.sculpt(ui, feature, i, focused),
                 Row::Skin => {
                     let heading = self.heading(ui, row, focused, None);
@@ -469,7 +470,7 @@ impl Page<'_> {
         let names: Vec<&str> = match (row, self.room.tab) {
             (Row::Style, Tab::Part(part)) => part.styles().iter().map(|s| s.name).collect(),
             (Row::Pattern, Tab::Part(part)) => part.patterns().iter().map(|p| p.label()).collect(),
-            _ => FACES.to_vec(),
+            _ => unreachable!("only style and pattern rows use chips"),
         };
         let chosen = row.value(self.room.tab, self.look);
         let mut picked = heading.clicked().then_some(Dress::Focus(i));

@@ -53,7 +53,91 @@ fn value_text(feature: Feature, look: &Look) -> String {
     format!("{} / 6", step - 1)
 }
 
+/// Paired outlines from crown to chin. Keep the jaw, length and cheeks
+/// distinct even at the smallest scale, without implying a skin tone.
+fn silhouette(p: &egui::Painter, centre: Pos2, face: usize, s: f32, ink: Color32) {
+    // Temple width, jaw width and drop, chin width and length.
+    let (temple, jaw, drop, chin, length) = [
+        (10., 8., 6., 3., 13.),    // Even
+        (11., 10.5, 8., 6., 12.),  // Broad
+        (8.5, 7., 7., 3., 15.),    // Long
+        (11.5, 10., 6., 4., 11.5), // Round
+    ][face];
+    let side = [
+        (temple * 0.46, -length * 0.93),
+        (temple * 0.85, -length * 0.67),
+        (temple, -length * 0.34),
+        (temple, 0.),
+        (jaw, drop),
+        ((jaw + chin) * 0.5, length - 2.5),
+        (chin, length - 0.5),
+    ];
+    let at = |x, y| centre + vec2(x, y) * s;
+    let outline = [at(0., -length)]
+        .into_iter()
+        .chain(side.map(|(x, y)| at(x, y)))
+        .chain([at(0., length)])
+        .chain(side.into_iter().rev().map(|(x, y)| at(-x, y)))
+        .collect();
+    p.add(Shape::convex_polygon(
+        outline,
+        ink.gamma_multiply(0.12),
+        Stroke::new(1.4 * s, ink),
+    ));
+    for d in [-1., 1.] {
+        p.line_segment(
+            [at(d * 2.5, -1.), at(d * 6., -1.5)],
+            Stroke::new(1.3 * s, ink),
+        );
+    }
+    p.line_segment([at(-2.5, 5.), at(2.5, 5.)], Stroke::new(s, ink));
+}
+
 impl Page<'_> {
+    pub(super) fn base_faces(&self, ui: &mut Ui, index: usize, focused: bool) -> Option<Dress> {
+        let (s, theme) = (self.scale, self.theme);
+        let heading = self.heading(ui, Row::Face, focused, None);
+        let mut picked = heading.clicked().then_some(Dress::Focus(index));
+        let gap = ui.spacing().item_spacing.x;
+        let pitch = (self.width + gap) / FACES.len() as f32;
+        let height = if self.compact { 41. } else { 47. };
+        let (strip, _) = ui.allocate_exact_size(vec2(self.width, height * s), egui::Sense::hover());
+        for (i, name) in FACES.iter().enumerate() {
+            let rect = Rect::from_min_size(
+                strip.min + vec2(i as f32 * pitch, 0.),
+                vec2(pitch - gap, strip.height()),
+            );
+            let hit = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("base_face", i)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (fill, ink) = if i == self.look.features() {
+                (theme.accent(), theme.text_dark())
+            } else if hit.hovered() {
+                (theme.panel_hi(), theme.text_primary())
+            } else {
+                (theme.well(), theme.text_primary())
+            };
+            let p = ui.painter();
+            p.rect_filled(rect, 5. * s, fill);
+            silhouette(p, rect.left_center() + vec2(23. * s, 0.), i, s, ink);
+            p.text(
+                rect.left_center() + vec2(45. * s, 0.),
+                Align2::LEFT_CENTER,
+                name,
+                FontId::proportional(14. * s),
+                ink,
+            );
+            if hit.clicked() {
+                picked = Some(Dress::Set(Row::Face, i));
+            }
+        }
+        picked
+    }
+
     pub(super) fn sculpt(
         &self,
         ui: &mut Ui,
