@@ -539,11 +539,14 @@ fn release(angle: f64, rate: f64, left: f64, released: bool) -> f64 {
         return 1.20 + 0.27 * single;
     }
     let end = back - rate / TAU * left;
-    let fast = ((end - 0.96) / 0.16).clamp(0., 1.);
-    let slow = ((0.94 - end) / 0.13).clamp(0., 1.);
-    let open = ((back - 0.56) / 0.18).clamp(0., 1.);
+    // The inverted skier slows briefly even on a good arc. Leave a
+    // band for that slowdown before drawing the knees back in. Spread
+    // through the inversion so the skis can still reach for the slope.
+    let fast = ((end - 0.90) / 0.14).clamp(0., 1.);
+    let slow = ((0.84 - end) / 0.12).clamp(0., 1.);
+    let open = ((back - 0.42) / 0.18).clamp(0., 1.);
     let compact = ((back - 0.20) / 0.28).clamp(0., 1.);
-    1.20 + (0.27 + 0.27 * fast * open - 0.22 * slow * compact) * single
+    1.20 + (0.27 + 0.47 * fast * open - 0.22 * slow * compact) * single
 }
 
 // In the steep runout a compressed skier can fold over the tips or
@@ -639,7 +642,7 @@ mod tests {
     fn a_slow_backflip_opens_less_and_a_fast_one_more() {
         use std::f64::consts::TAU;
         let opening = |turn, speed| release(-TAU * turn, -TAU * speed, 1., true);
-        let ready = opening(0.70, 0.25);
+        let ready = opening(0.70, 0.17);
         assert!(opening(0.70, 0.08) < ready);
         assert!(opening(0.70, 0.42) > ready);
         assert_eq!(opening(0., 0.), ready);
@@ -772,12 +775,37 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_second_to_release_a_double_flip_on_the_biggest_air() {
-        use crate::rhythm::Stage;
+    fn a_quarter_second_to_release_grabbed_singles_and_doubles() {
+        use crate::rhythm::{Stage, chart::Accent};
         use firn_sim::{input::Buttons, skier::Landed};
-        for hz in [30_usize, 60, 120] {
-            let chart = accents(12, &[5.5, 10.6]);
-            let (mut stage, mut line) = Stage::course(chart, 12.);
+        for (hz, span, flips) in [
+            (30_usize, 5.10, -2),
+            (60, 5.10, -2),
+            (120, 5.10, -2),
+            (30, 3.28, -1),
+            (60, 4.18, -1),
+            (120, 4.24, -1),
+            (170, 4.12, -1),
+        ] {
+            // Save the highest-ranked lift for later so we can vary the
+            // first single all the way up to the second-flip threshold.
+            let (mut stage, mut line) = if flips == -2 {
+                Stage::course(accents(12, &[5.5, 10.6]), 12.)
+            } else {
+                let mut chart = accents(26, &[]);
+                chart.accents = [(5.5, 0.96), (5.5 + span, 0.5), (19., 1.)]
+                    .map(|(at, strength)| Accent {
+                        at,
+                        strength,
+                        bright: 0.4,
+                        gate: None,
+                    })
+                    .to_vec();
+                let (stage, line) = Stage::course(chart, 26.);
+                let planned = 3.18 + stage.hill.flights[0].size * 1.92;
+                assert!((planned - span).abs() < 0.01);
+                (stage, line)
+            };
             let mut open = None;
             let mut clean = false;
             for frame in 1..=13 * hz {
@@ -804,10 +832,10 @@ mod tests {
                 assert_ne!(stage.snap.mode, SkierMode::Crashed, "t={t:.3}");
                 clean |= stage.snap.events.iter().any(|event| {
                     matches!(event, SimEvent::Trick { trick, landed: Landed::Clean }
-                    if trick.flips == -2 && trick.grab.is_some())
+                    if trick.flips == flips && trick.grab.is_some())
                 });
             }
-            assert!(open.is_some() && clean, "{hz} Hz");
+            assert!(open.is_some() && clean, "{hz} Hz, {span} s");
         }
     }
 
