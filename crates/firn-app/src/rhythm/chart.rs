@@ -75,6 +75,15 @@ impl Chart {
         else {
             return Energy::default();
         };
+        if seconds < 0. {
+            // Anticipate the section during count-in, hold the attack
+            // itself for the instant it is heard.
+            return Energy {
+                level: 0.,
+                pulse: 0.,
+                ..a
+            };
+        }
         Energy::between(a, rest.first().copied().unwrap_or(a), tick.fract() as f32)
     }
 }
@@ -136,6 +145,28 @@ mod tests {
                 assert!(chart.light(1.45).level > 0.01);
                 assert!(chart.light(9.9).level < 0.001);
             }
+        }
+    }
+
+    #[test]
+    fn count_in_has_no_attack_and_a_long_rest_brings_back_daylight() {
+        let mut song = Song {
+            rate: 8000,
+            frames: vec![[0; 2]; 8 * 8000],
+        };
+        song.frames[0] = [30_000; 2];
+        song.frames[7 * 8000] = [30_000; 2];
+        let chart = Chart::read(&song);
+        assert_eq!(chart.light(-0.02).pulse, 0.);
+        assert_eq!(chart.light(-0.02).level, 0.);
+        assert!(chart.light(0.01).pulse > 0.1);
+        assert_eq!(chart.light(0.4).presence, 1.);
+        assert_eq!(chart.light(3.5).presence, 0.);
+        assert!(chart.light(5.4).presence > 0.3);
+        assert_eq!(chart.light(6.8).presence, 1.);
+        assert_eq!(chart.accents.len(), 2);
+        for pair in chart.light.windows(2) {
+            assert!((pair[1].presence - pair[0].presence).abs() < 0.007);
         }
     }
 

@@ -10,6 +10,8 @@ pub(super) struct Energy {
     pub pulse: f32,
     pub section: f32,
     pub bright: f32,
+    /// Linear fade across long rests, independent of the accent detector.
+    pub presence: f32,
 }
 
 impl Energy {
@@ -56,6 +58,26 @@ impl Energy {
             now.level += (envelope - now.level) * if now.level < envelope { 0.21 } else { 0.025 };
             out.push(now);
         }
+        // Hold through short gaps. Over a longer rest, return to daylight
+        // and start rebuilding the view ahead of the next sound.
+        let mut nearest = usize::MAX;
+        for (v, e) in power.iter().zip(&mut out) {
+            nearest = if v.x > 0. {
+                0
+            } else {
+                nearest.saturating_add(1)
+            };
+            e.presence = presence(nearest);
+        }
+        nearest = usize::MAX;
+        for (v, e) in power.iter().zip(&mut out).rev() {
+            nearest = if v.x > 0. {
+                0
+            } else {
+                nearest.saturating_add(1)
+            };
+            e.presence = e.presence.max(presence(nearest));
+        }
         out
     }
 
@@ -66,8 +88,13 @@ impl Energy {
             pulse: mix(a.pulse, b.pulse),
             section: mix(a.section, b.section),
             bright: mix(a.bright, b.bright),
+            presence: mix(a.presence, b.presence),
         }
     }
+}
+
+fn presence(distance: usize) -> f32 {
+    ((2.4 - distance as f32 / HZ as f32) / 1.5).clamp(0., 1.)
 }
 
 fn blur(input: &[Vec2], radius: usize) -> Vec<Vec2> {

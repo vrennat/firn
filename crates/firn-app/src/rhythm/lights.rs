@@ -3,7 +3,6 @@
 use super::{
     GameSession, Line,
     line::{Move, PREVIEW},
-    player::LEAD,
 };
 use crate::game::places::places;
 use firn_sim::snapshot::{SkierMode, Snapshot};
@@ -53,6 +52,7 @@ pub(super) struct History {
     rail: f32,
     air: f32,
     time: f32,
+    start: Option<f32>,
 }
 
 fn smooth(x: f32) -> f32 {
@@ -115,6 +115,10 @@ impl History {
         let s = &game.last_snapshot;
         let time = line.time as f32;
         let dt = (time - self.time).clamp(0., 0.08);
+        if time < self.time {
+            self.start = None;
+        }
+        let age = time - *self.start.get_or_insert(time);
         let tails = self.sample(s, time);
         let (chips, count) = self.spray.tick(dt, line, s);
         let segments = self
@@ -138,8 +142,9 @@ impl History {
             *wave = Vec4::new(dt as f32, (dt * line.speed) as f32, a.strength, a.bright);
         }
         let energy = line.chart.light(line.time);
-        let opacity =
-            smooth((time + LEAD as f32) / 1.2) * smooth((line.duration as f32 - time) / 0.85);
+        let opacity = smooth(age / 1.2)
+            * smooth(energy.presence)
+            * smooth((line.duration as f32 - time) / 0.85);
         let mut along = line.direction.as_vec2().extend(0.).extend(0.);
         let mut reward = Vec4::ZERO;
         if let Some(link) = line.last {
