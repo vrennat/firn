@@ -457,3 +457,37 @@ fn the_ski_that_lands_first_takes_the_heavier_hit() {
         assert!(sides[1 - i].low > 0.);
     }
 }
+
+#[test]
+fn glide_along_the_groomer_is_quiet_until_the_skis_cross_the_ribs() {
+    let cfg = HapticsConfig::from_ron(super::DEFAULT_HAPTICS_RON).unwrap();
+    for hz in [30, 60, 120, 240] {
+        let mut mix = HapticMix::new();
+        let dt = 1. / hz as f32;
+        let mut ski = base_ski(SurfaceKind::Groomed, 0.55);
+        ski.load = 420.;
+        ski.edge_angle = 0.;
+        ski.slip_speed = 0.12;
+        ski.side_force = 2.;
+        let straight = snap_with_skis(ski, ski, 23.);
+        let mut peak = 0_f32;
+        for _ in 0..hz {
+            let f = mix.step(&straight, dt, &cfg, None);
+            peak = peak.max(f.left.high).max(f.right.high);
+        }
+        assert!(peak < 0.005, "{hz} Hz straight glide reached {peak}");
+        ski.slip_speed = 1.6;
+        let across = snap_with_skis(ski, ski, 23.);
+        let mut peak = 0_f32;
+        for _ in 0..hz {
+            let f = mix.step(&across, dt, &cfg, None);
+            peak = peak.max(f.left.high).max(f.right.high);
+        }
+        assert!(peak > 0.02, "{hz} Hz crossing the ribs reached only {peak}");
+        for _ in 0..hz / 2 {
+            mix.step(&straight, dt, &cfg, None);
+        }
+        let f = mix.step(&straight, dt, &cfg, None);
+        assert!(f.left.high < 0.005 && f.right.high < 0.005);
+    }
+}

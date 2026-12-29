@@ -531,7 +531,11 @@ impl HapticMix {
             let rib_wave = (1.0 - co.pulse_depth)
                 + co.pulse_depth * (0.5 + 0.5 * (self.corduroy_phase[idx] * TAU).sin());
             let speed_factor = ((speed - co.min_speed_ms) / 14.0).clamp(0.0, 1.0);
-            high += co.high_gain * speed_factor * load_norm.min(1.0) * rib_wave;
+            // The ribs run along the groomer. A flat ski gliding along
+            // them should go quiet. Bring back the texture as it slips
+            // sideways across them, independently of edge and impact cues.
+            let across = ((slip_speed - 0.25) / 1.25).clamp(0., 1.);
+            high += co.high_gain * speed_factor * load_norm.min(1.0) * rib_wave * across;
         }
 
         // D. Grip warning: urgent high-frequency flutter right before edge washout (`grip_used -> 1`).
