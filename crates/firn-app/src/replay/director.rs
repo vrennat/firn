@@ -1112,7 +1112,7 @@ impl Director {
                 };
                 let look_dir = (base_dir - DVec3::Y * 0.22).normalize();
                 let mount = snap.upper.point(DVec3::new(0.0, p.height_m, p.ahead_m));
-                let mut pos = crate::camera::helmet_eye(snap, mount, look_dir);
+                let mut pos = crate::camera::helmet_eye(snap, mount, look_dir, DVec3::Y);
                 pos.y = pos.y.max(terrain.height(pos.x, pos.z) + min_clear);
                 let target = pos + look_dir * 12.0;
                 (pos, target)
