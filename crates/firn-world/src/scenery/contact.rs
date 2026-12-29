@@ -139,9 +139,7 @@ impl Thing {
                 if self.model == Model::Chalet {
                     chimney(2.6, -1., 7., 8.5, 0.5);
                 } else {
-                    for x in [-4.6, 3.8] {
-                        chimney(x, -1.2, 8.8, 10.9, 0.65);
-                    }
+                    chimney(3.8, -1.2, 8.8, 10.9, 0.65);
                 }
             }
             Model::Church => {

@@ -296,26 +296,40 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                         255,
                     ];
                 }
-                // 1: Weathered alpine timber / planks
+                // 1: Oiled alpine larch timber planks (V-groove courses, cathedral grain, warm tone variance)
                 1 => {
-                    let planks = 6.0;
+                    let planks = 8.0;
                     let pv = v * planks;
                     let row = pv.floor() as i32;
                     let fv = pv.fract();
-                    let seam = smoothstep(0.0, 0.06, fv) * smoothstep(0.0, 0.06, 1.0 - fv);
-                    let shift = hash2(row, 0, 51);
-                    let grain = fbm(u + shift, v * 0.4, 4, 32, 61);
-                    let fine = tnoise(u + shift, v, 8, 64, 73);
-                    let h = seam * (0.55 + 0.30 * grain + 0.15 * fine);
-                    let tint = 0.82 + 0.26 * (hash2(row, 7, 81) - 0.5) + 0.24 * (grain - 0.5);
-                    let shade = tint * (0.58 + 0.42 * seam);
+                    // Crisp tongue-and-groove V-bevel seam between horizontal planks.
+                    let seam = smoothstep(0.0, 0.08, fv) * smoothstep(0.0, 0.08, 1.0 - fv);
+                    let shift = hash2(row, 3, 51);
+                    // Occasional staggered vertical butt joint between boards.
+                    let butt_u = (u * 2.0 + shift * 2.0).fract();
+                    let butt = smoothstep(0.0, 0.015, butt_u) * smoothstep(0.0, 0.015, 1.0 - butt_u);
+                    let board_id = hash2(row, (u * 2.0 + shift * 2.0).floor() as i32, 81);
+                    let warp = (fbm(u + shift, v * 0.5, 4, 8, 59) - 0.5) * 0.35;
+                    let ring_wave = ((pv * 2.8 + warp * 9.0 + fbm(u + shift, v, 6, 24, 61) * 4.5)
+                        * std::f32::consts::TAU)
+                        .sin()
+                        * 0.5
+                        + 0.5;
+                    let grain = fbm(u + shift, v * 0.35, 6, 36, 67);
+                    let fine = tnoise(u + shift, v, 12, 64, 73);
+                    let wood = 0.48 * grain + 0.32 * ring_wave + 0.20 * fine;
+                    let bevel = seam * (0.45 + 0.55 * butt);
+                    let h = bevel * (0.42 + 0.42 * wood + 0.16 * seam);
+                    let board_tone = 0.78 + 0.34 * (board_id - 0.5);
+                    let warmth = 0.94 + 0.12 * (board_id - 0.5);
+                    let shade = board_tone * (0.76 + 0.34 * wood) * (0.48 + 0.52 * bevel);
                     height[i] = h;
-                    rough[i] = (0.86 - 0.18 * grain + 0.12 * (1.0 - seam)).clamp(0.5, 0.98);
-                    ao[i] = 0.48 + 0.52 * seam;
+                    rough[i] = (0.80 - 0.20 * wood + 0.14 * (1.0 - bevel)).clamp(0.45, 0.96);
+                    ao[i] = 0.42 + 0.58 * bevel;
                     albedo[i] = [
-                        byte(shade * 1.0),
-                        byte(shade * 0.95),
-                        byte(shade * 0.88),
+                        byte(shade * 1.04 * warmth),
+                        byte(shade * 0.92),
+                        byte(shade * 0.78 / warmth),
                         255,
                     ];
                 }
@@ -345,30 +359,45 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                         255,
                     ];
                 }
-                // 3: Coursed stone masonry
+                // 3: Coursed alpine fieldstone & dressed granite ashlar masonry
                 3 => {
-                    let rows = 8.0;
-                    let cols = 4.0;
-                    let rv = v * rows;
+                    // Irregular coursed heights (alternating narrow & tall alpine stone courses).
+                    let rows = 10.0;
+                    let v_warp = v + (tnoise(u, v, 8, 8, 141) - 0.5) * 0.014;
+                    let rv = v_warp * rows;
                     let ri = rv.floor() as i32;
-                    let ru = u * cols + if ri % 2 != 0 { 0.5 } else { 0.0 };
+                    let fv = rv.fract();
+                    // Vary stone count per course (4..6) so masonry looks hand-laid, never brick-grid.
+                    let r_mod = ri.rem_euclid(10);
+                    let cols = match r_mod {
+                        0 | 5 => 4.0,
+                        2 | 7 => 6.0,
+                        _ => 5.0,
+                    };
+                    let row_off = hash2(r_mod, 11, 151);
+                    let ru = (u + row_off) * cols;
                     let ci = ru.floor() as i32;
                     let fu = ru.fract();
-                    let fv = rv.fract();
-                    let j = (tnoise(u, v, 16, 16, 149) - 0.5) * 0.08;
-                    let mu = smoothstep(0.02, 0.09, fu + j) * smoothstep(0.02, 0.09, 1.0 - fu - j);
-                    let mv = smoothstep(0.04, 0.14, fv + j) * smoothstep(0.04, 0.14, 1.0 - fv - j);
+                    let j = (fbm(u, v, 16, 16, 149) - 0.5) * 0.11;
+                    let mu = smoothstep(0.015, 0.075, fu + j) * smoothstep(0.015, 0.075, 1.0 - fu - j);
+                    let mv = smoothstep(0.025, 0.11, fv + j) * smoothstep(0.025, 0.11, 1.0 - fv - j);
                     let block = mu * mv;
-                    let stone_id =
-                        hash2(ci.rem_euclid(cols as i32), ri.rem_euclid(rows as i32), 163);
-                    let tex = fbm(u, v, 16, 16, 179);
-                    let h = block * (0.62 + 0.25 * tex + 0.13 * stone_id);
-                    let shade = (0.72 + 0.32 * (stone_id - 0.5) + 0.22 * (tex - 0.5))
-                        * (0.48 + 0.52 * block);
-                    height[i] = h;
-                    rough[i] = (0.92 - 0.15 * block * tex).clamp(0.55, 0.98);
-                    ao[i] = 0.38 + 0.62 * block;
-                    albedo[i] = [byte(shade), byte(shade * 0.99), byte(shade * 0.98), 255];
+                    let stone_id = hash2(ci.rem_euclid(cols as i32), r_mod, 163);
+                    let hue_id = hash2(ci.rem_euclid(cols as i32), r_mod + 19, 173);
+                    let tex = fbm(u, v, 20, 20, 179);
+                    let chip = tnoise(u, v, 40, 40, 191);
+                    let face_bevel = (block * (0.58 + 0.28 * tex + 0.14 * chip)).clamp(0.0, 1.0);
+                    height[i] = face_bevel;
+                    rough[i] = (0.90 - 0.18 * block * tex + 0.08 * (1.0 - block)).clamp(0.54, 0.98);
+                    ao[i] = 0.50 + 0.50 * block;
+                    // Subtle warm buff granite / cool slate mineral mix, warm recessed lime mortar.
+                    let stone_val = 0.72 + 0.34 * (stone_id - 0.5) + 0.22 * (tex - 0.5);
+                    let warm = 0.94 + 0.14 * (hue_id - 0.5);
+                    let mortar = 0.52 + 0.08 * chip;
+                    let r_ch = mortar * (1.0 - block) + stone_val * warm * block;
+                    let g_ch = mortar * 0.98 * (1.0 - block) + stone_val * 0.97 * block;
+                    let b_ch = mortar * 0.94 * (1.0 - block) + stone_val * (1.02 - 0.10 * (hue_id - 0.5)) * block;
+                    albedo[i] = [byte(r_ch), byte(g_ch), byte(b_ch), 255];
                 }
                 // 4: Glacial ice facets & internal veins
                 4 => {

@@ -50,55 +50,307 @@ pub fn hut(k: &mut Kit, rime: bool) {
     }
 }
 
-/// Half way up: two floors of lit windows over a sun deck.
+/// Half way up: Bell House alpine lodge — dressed-stone ground floor, oiled larch
+/// timber upper stories, single corbeled stone hearth chimney, recessed shuttered
+/// windows, cantilevered timber balcony, grounded sun-deck and handcrafted tables.
 pub fn refuge(k: &mut Kit) {
     let size = v(14.5, 3.6, 7.6);
-    k.walls(5.3, size, PLANK);
-    k.block(v(0., 0.7, 0.), v(14.9, 4., 8.), 0., MASONRY);
-    k.roof(5.3, size, 1.1, RUST, 0.6);
-    for x in [-4.6, 3.8] {
-        k.block(v(x, 9.2, -1.2), v(1.2, 4.2, 1.2), 0., MASONRY);
-        k.block(v(x, 11.4, -1.2), v(1.4, 0.25, 1.4), 0., SNOW);
+    // Upper oiled larch timber walls with continuous gable UVs.
+    k.walls(5.3, size, LARCH_WARM);
+    // Deeply rooted dressed-stone ground floor plinth (y = -2.4 .. 2.75).
+    k.block(v(0., 0.18, 0.), v(15.0, 5.16, 8.1), 0., STONE_WALL);
+    // Alternating cut-stone corner quoins on all four stone plinth corners (above y = 0.06).
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            for row in 0..6 {
+                let y = 0.28 + row as f32 * 0.45;
+                let (qw, qd) = if row % 2 == 0 { (0.68, 0.44) } else { (0.44, 0.68) };
+                k.block(
+                    v(sx * (7.56 - qw * 0.5), y, sz * (4.11 - qd * 0.5)),
+                    v(qw, 0.40, qd),
+                    0.,
+                    STONE_QUOIN,
+                );
+            }
+        }
     }
-    for (row, y) in [(0, 1.5), (1, 4.1)] {
+    // Projecting stone/timber water-table belt course between masonry and upper timber.
+    k.block(v(0., 2.74, 0.), v(15.32, 0.18, 8.42), 0., STONE_QUOIN);
+    k.block(v(0., 2.86, 0.), v(15.22, 0.08, 8.32), 0., TIMBER_WALL);
+
+    // Structural dark-spruce corner posts, intermediate pilasters, and floor-line tie beam.
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            k.block(v(sx * 7.22, 4.08, sz * 3.77), v(0.28, 2.66, 0.28), 0., TIMBER_WALL);
+        }
+        // Gable-end vertical framing posts dividing the facade into rhythmic bays.
+        for sz in [-0.95_f32, 0.95] {
+            k.block(v(sx * 7.26, 4.08, sz), v(0.14, 2.52, 0.16), 0., TIMBER_WALL);
+        }
+    }
+    for x in [-4.2_f32, -1.4, 1.4, 4.2] {
+        for sz in [-1.0f32, 1.0] {
+            k.block(v(x, 4.08, sz * 3.81), v(0.16, 2.52, 0.12), 0., TIMBER_WALL);
+        }
+    }
+    // Horizontal eaves tie-beam wrapping the timber story at y = 5.26.
+    k.block(v(0., 5.26, 0.), v(14.82, 0.22, 7.92), 0., TIMBER_WALL);
+
+    // Deep overhanging chalet gable roof in dark alpine slate/wood shakes + thick snow pillow.
+    k.roof(5.3, size, 1.35, ROOF_SLATE, 0.58);
+
+    // Exposed dark-timber rafter tails along front & back eaves under the overhang.
+    for sz in [-1.0f32, 1.0] {
+        for i in 0..13 {
+            let rx = -7.8 + 15.6 * i as f32 / 12.;
+            k.bar(
+                v(rx, 5.24, sz * 3.75),
+                v(rx, 4.06, sz * 5.02),
+                0.08,
+                0.075,
+                4,
+                TIMBER_WALL,
+            );
+        }
+    }
+
+    // Authentic alpine gable trusswork & projecting carved purlin beams on BOTH gable ends.
+    for sx in [-1.0f32, 1.0] {
+        let gx = sx * 7.31;
+        // Heavy gable collar beam & central king post framing the attic window.
+        k.block(v(gx, 7.52, 0.), v(0.22, 0.20, 3.2), 0., TIMBER_WALL);
+        k.block(v(gx, 8.20, 0.), v(0.20, 1.35, 0.20), 0., TIMBER_WALL);
+        // Angled principal gable braces & diagonal struts under the eaves.
+        for sz in [-1.0f32, 1.0] {
+            k.bar(
+                v(gx, 5.30, sz * 3.72),
+                v(gx, 8.82, 0.),
+                0.11,
+                0.11,
+                4,
+                TIMBER_WALL,
+            );
+            k.bar(
+                v(gx, 7.52, 0.),
+                v(gx, 8.20, sz * 0.95),
+                0.08,
+                0.08,
+                4,
+                TIMBER_WALL,
+            );
+            // Outer rake bargeboard framing the projecting roof gable.
+            k.bar(
+                v(sx * 8.62, 4.04, sz * 5.10),
+                v(sx * 8.62, 8.95, 0.),
+                0.10,
+                0.10,
+                4,
+                TIMBER_WALL,
+            );
+        }
+        // Projecting carved timber purlin beams & ridge beam extending out to the gable eaves.
+        for (py, pz) in [(8.76, 0.), (7.02, -1.9), (7.02, 1.9), (5.28, -3.72), (5.28, 3.72)] {
+            k.block(
+                v(sx * 7.95, py, pz),
+                v(1.48, 0.22, 0.20),
+                0.,
+                TIMBER_WALL,
+            );
+            // Angled timber corbel bracket supporting each projecting purlin.
+            k.bar(
+                v(sx * 7.26, py - 0.58, pz),
+                v(sx * 8.25, py - 0.08, pz),
+                0.075,
+                0.075,
+                4,
+                TIMBER_WALL,
+            );
+        }
+    }
+
+    // Single sensible alpine stone hearth chimney aligned with the world smoke plume at (3.8, 11.4, -1.2).
+    let (cx, cz) = (3.8_f32, -1.2_f32);
+    // Dark metal roof flashing collar where the chimney pierces the shingle slope.
+    k.block(v(cx, 8.05, cz), v(1.54, 0.42, 1.54), 0., IRON);
+    // Tapered dressed-stone chimney shaft with stone shoulder setback.
+    k.block(v(cx, 9.25, cz), v(1.30, 2.35, 1.30), 0., STONE_WALL);
+    k.block(v(cx, 10.45, cz), v(1.16, 0.52, 1.16), 0., STONE_WALL);
+    // Corbeled projecting stone crown.
+    k.block(v(cx, 10.78, cz), v(1.38, 0.18, 1.38), 0., STONE_QUOIN);
+    // Four corner flue piers supporting an open-sided alpine slate rain hood.
+    for px in [-0.46_f32, 0.46] {
+        for pz in [-0.46_f32, 0.46] {
+            k.block(v(cx + px, 11.06, cz + pz), v(0.20, 0.44, 0.20), 0., STONE_QUOIN);
+        }
+    }
+    k.taper(v(cx, 11.34, cz), v(1.46, 0.16, 1.46), 0.72, 0.72, 0., ROOF_SLATE);
+    k.taper(v(cx, 11.46, cz), v(1.32, 0.12, 1.32), 0.62, 0.62, 0., SNOW);
+
+    // Front (+z) and back (-z) recessed windows, shutters, and grand lodge entry porch.
+    for (row, y) in [(0, 1.68), (1, 4.10)] {
         for i in 0..5 {
             let x = -5.6 + 2.8 * i as f32;
             if row == 0 && i == 2 {
-                k.pane(v(x, 1.25, 4.04), 1.5, 2.3, false, DOOR, PLANK);
+                // Paneled alpine timber lodge entry door with transom lite & pitched porch canopy.
+                k.block(v(x, 1.30, 4.10), v(1.76, 2.52, 0.18), 0., STONE_QUOIN);
+                k.block(v(x, 1.24, 4.12), v(1.42, 2.34, 0.14), 0., TIMBER_WALL);
+                // Upper glazed transom pane in the door.
+                k.pane(v(x, 1.98, 4.14), 0.88, 0.52, false, WINDOW, TIMBER_WALL);
+                // Wrought-iron hinge straps & pull handle.
+                for hy in [0.65_f32, 1.45] {
+                    k.block(v(x - 0.42, hy, 4.21), v(0.54, 0.06, 0.03), 0., IRON);
+                }
+                k.block(v(x + 0.48, 1.10, 4.22), v(0.06, 0.26, 0.08), 0., IRON);
+                // Twin warm wrought-iron wall sconces flanking the doorway.
+                for sx in [-1.18_f32, 1.18] {
+                    k.block(v(x + sx, 2.08, 4.22), v(0.10, 0.30, 0.24), 0., IRON);
+                    k.block(v(x + sx, 1.94, 4.30), v(0.16, 0.24, 0.16), 0., LAMP);
+                    k.taper(v(x + sx, 2.11, 4.30), v(0.24, 0.10, 0.24), 0.06, 0.06, 0., IRON);
+                }
                 continue;
             }
-            let z = if row == 0 { 4.04 } else { 3.84 };
-            k.pane(v(x, y, z), 1.2, 1.25, false, WINDOW, PLANK);
-            k.pane(v(x, y, -z), 1.1, 1.1, false, WINDOW, PLANK);
-            for s in [-0.92, 0.92] {
-                k.block(v(x + s, y, z + 0.03), v(0.46, 1.35, 0.08), 0., RED);
-            }
+            let z = if row == 0 { 4.05 } else { 3.80 };
+            let frame = if row == 0 { STONE_QUOIN } else { TIMBER_WALL };
+            let shutter = if row == 1 { Some(SHUTTER_GREEN) } else { None };
+            let front_glass = if row == 1 && i == 4 { GLASS } else { WINDOW };
+            let back_glass = if (row + i) % 3 == 0 { GLASS } else { WINDOW };
+            k.window_ex(v(x, y, z), 1.16, 1.20, false, front_glass, frame, shutter);
+            k.window_ex(v(x, y, -z), 1.08, 1.12, false, back_glass, frame, shutter);
         }
     }
-    for x in [-7.48, 7.48] {
-        for z in [-1.9, 1.9] {
-            k.pane(v(x, 2., z), 1.1, 1.2, true, WINDOW, PLANK);
-            k.pane(v(x * 0.973, 4.3, z), 1.1, 1.2, true, WINDOW, PLANK);
+
+    // Gable ends (x = ±7.50 stone ground floor, x = ±7.25 upper larch story & attic).
+    for sx in [-1.0f32, 1.0] {
+        for z in [-1.85_f32, 1.85] {
+            // Raised ground-floor stone-framed windows (cleanly above uphill snowdrifts).
+            k.window_ex(v(sx * 7.50, 1.88, z), 1.12, 1.04, true, WINDOW, STONE_QUOIN, None);
+            // Upper-floor shuttered timber windows.
+            k.window_ex(
+                v(sx * 7.25, 4.18, z),
+                1.16,
+                1.22,
+                true,
+                WINDOW,
+                TIMBER_WALL,
+                Some(SHUTTER_GREEN),
+            );
         }
-        k.pane(v(x * 0.973, 6.7, 0.), 1.2, 1.2, true, WINDOW, PLANK);
+        // Featured twin-pane attic gable window framed cleanly under the collar beam.
+        k.window_ex(
+            v(sx * 7.25, 6.46, 0.),
+            1.52,
+            1.14,
+            true,
+            WINDOW,
+            TIMBER_WALL,
+            Some(SHUTTER_GREEN),
+        );
     }
-    // The balcony, and the deck with its railing and benches.
-    k.block(v(0., 3., 4.6), v(13.4, 0.16, 1.5), 0., TIMBER);
-    k.block(v(0., 3.95, 5.3), v(13.4, 0.12, 0.1), 0., TIMBER);
-    k.block(v(0., 3.13, 4.7), v(13.2, 0.14, 1.2), 0., SNOW);
-    k.block(v(0., -0.35, 7.4), v(12.4, 0.9, 6.), 0., TIMBER);
-    k.block(v(0., 0.16, 7.4), v(12.2, 0.14, 5.8), 0., SNOW);
-    for i in 0..10 {
-        let x = -6. + 12. * i as f32 / 9.;
-        k.bar(v(x, 0.1, 10.2), v(x, 1.15, 10.2), 0.05, 0.05, 4, TIMBER);
-        k.bar(v(x, 2.9, 5.3), v(x, 4., 5.3), 0.05, 0.05, 4, TIMBER);
+
+    // Cantilevered upper front timber balcony with angled knee brackets & slatted balustrade.
+    k.block(v(0., 2.98, 4.62), v(13.6, 0.18, 1.62), 0., TIMBER_WALL);
+    k.block(v(0., 3.12, 4.68), v(13.3, 0.13, 1.32), 0., SNOW);
+    // Projecting floor joists & diagonal brackets anchoring the balcony back to the stone wall.
+    for i in 0..7 {
+        let bx = -6.2 + 12.4 * i as f32 / 6.;
+        k.block(v(bx, 2.86, 4.58), v(0.16, 0.18, 1.72), 0., TIMBER_WALL);
+        k.bar(v(bx, 2.04, 4.02), v(bx, 2.82, 5.18), 0.085, 0.085, 4, TIMBER_WALL);
     }
-    k.block(v(0., 1.15, 10.2), v(12.3, 0.1, 0.12), 0., TIMBER);
-    for x in [-3.6, 3.6] {
-        k.block(v(x, 0.85, 7.8), v(2.4, 0.1, 0.9), 0., PLANK);
-        k.bar(v(x, 0.2, 7.8), v(x, 3., 7.8), 0.05, 0.05, 5, STEEL);
-        // Closed parasols.
-        k.bar(v(x, 1.4, 7.8), v(x, 3.1, 7.8), 0.24, 0., 6, ORANGE);
+    // Balcony front & side railings with stout newel posts and vertical alpine slats.
+    k.block(v(0., 3.96, 5.34), v(13.6, 0.11, 0.14), 0., TIMBER_WALL);
+    k.block(v(0., 4.05, 5.34), v(13.4, 0.06, 0.12), 0., SNOW);
+    k.block(v(0., 3.22, 5.34), v(13.4, 0.08, 0.08), 0., TIMBER_WALL);
+    for i in 0..7 {
+        let bx = -6.72 + 13.44 * i as f32 / 6.;
+        k.block(v(bx, 3.52, 5.34), v(0.14, 1.06, 0.14), 0., TIMBER_WALL);
+    }
+    for i in 0..25 {
+        let bx = -6.4 + 12.8 * i as f32 / 24.;
+        k.block(v(bx, 3.58, 5.34), v(0.10, 0.72, 0.045), 0., LARCH_WARM);
+    }
+    for sx in [-6.72_f32, 6.72] {
+        k.block(v(sx, 3.96, 4.62), v(0.14, 0.11, 1.56), 0., TIMBER_WALL);
+        k.block(v(sx, 3.22, 4.62), v(0.08, 0.08, 1.50), 0., TIMBER_WALL);
+        for k_s in 0..3 {
+            let bz = 4.18 + k_s as f32 * 0.42;
+            k.block(v(sx, 3.58, bz), v(0.045, 0.72, 0.10), 0., LARCH_WARM);
+        }
+    }
+
+    // Grounded alpine sun-deck on a deep dressed-stone mountain terrace retaining plinth
+    // (preserves skiable surface at y = 0.23, z = 4.4..10.4, x = ±6.2 and grounds cleanly on steep slopes).
+    k.block(v(0., -1.35, 7.35), v(12.3, 2.86, 6.0), 0., STONE_WALL);
+    // Proud dressed-stone terrace buttress piers around the perimeter, anchored deep to y = -2.8.
+    for i in 0..5 {
+        let px = -6.05 + 12.1 * i as f32 / 4.;
+        k.block(v(px, -1.35, 10.22), v(0.56, 2.94, 0.46), 0., STONE_QUOIN);
+    }
+    for sx in [-6.12_f32, 6.12] {
+        for pz in [5.4_f32, 7.8] {
+            k.block(v(sx, -1.35, pz), v(0.42, 2.94, 0.56), 0., STONE_QUOIN);
+        }
+    }
+    // Timber deck coping & snow cap sitting flush atop the stone terrace (y = 0.08..0.23).
+    k.block(v(0., 0.11, 7.35), v(12.56, 0.10, 6.24), 0., TIMBER_WALL);
+    k.block(v(0., 0.175, 7.35), v(12.2, 0.11, 5.9), 0., SNOW);
+
+    // Alpine timber front terrace balustrade (z = 10.2) with stout newel posts & corner returns
+    // (leaves z = 4.4..8.8 open at both ends and center lane skiable).
+    k.block(v(0., 1.15, 10.2), v(12.44, 0.12, 0.16), 0., TIMBER_WALL);
+    k.block(v(0., 1.24, 10.2), v(12.30, 0.07, 0.13), 0., SNOW);
+    k.block(v(0., 0.68, 10.2), v(12.24, 0.09, 0.09), 0., LARCH_WARM);
+    k.block(v(0., 0.30, 10.2), v(12.24, 0.09, 0.09), 0., TIMBER_WALL);
+    for i in 0..7 {
+        let px = -6.12 + 12.24 * i as f32 / 6.;
+        k.block(v(px, 0.66, 10.2), v(0.18, 1.18, 0.18), 0., TIMBER_WALL);
+        k.block(v(px, 1.28, 10.2), v(0.22, 0.07, 0.22), 0., STONE_QUOIN);
+        k.block(v(px, 1.34, 10.2), v(0.18, 0.06, 0.18), 0., SNOW);
+    }
+    for i in 0..25 {
+        let px = -5.85 + 11.7 * i as f32 / 24.;
+        k.block(v(px, 0.72, 10.2), v(0.085, 0.80, 0.05), 0., LARCH_WARM);
+    }
+    // Short corner return wing railings at outer corners (z = 8.95..10.2) framing the terrace.
+    for sx in [-6.12_f32, 6.12] {
+        k.block(v(sx, 0.66, 8.98), v(0.18, 1.18, 0.18), 0., TIMBER_WALL);
+        k.block(v(sx, 1.28, 8.98), v(0.22, 0.07, 0.22), 0., STONE_QUOIN);
+        k.block(v(sx, 1.15, 9.59), v(0.16, 0.12, 1.28), 0., TIMBER_WALL);
+        k.block(v(sx, 0.68, 9.59), v(0.09, 0.09, 1.22), 0., LARCH_WARM);
+        k.block(v(sx, 0.30, 9.59), v(0.09, 0.09, 1.22), 0., TIMBER_WALL);
+    }
+
+    // Handcrafted alpine A-frame timber picnic tables with attached side benches at x = ±3.6, z = 7.8.
+    for tx in [-3.6_f32, 3.6] {
+        let tz = 7.8_f32;
+        // Three-plank thick oiled larch tabletop + gentle snow dusting.
+        for pz in [-0.30_f32, 0.0, 0.30] {
+            k.block(v(tx, 0.85, tz + pz), v(2.38, 0.085, 0.26), 0., LARCH_WARM);
+        }
+        k.block(v(tx, 0.92, tz), v(2.26, 0.055, 0.82), 0., SNOW);
+        // Heavy A-frame timber trestle legs & lower stretcher anchored cleanly to the deck.
+        for lx in [-0.84_f32, 0.84] {
+            k.bar(v(tx + lx, 0.15, tz - 0.58), v(tx + lx, 0.83, tz - 0.24), 0.065, 0.065, 4, TIMBER_WALL);
+            k.bar(v(tx + lx, 0.15, tz + 0.58), v(tx + lx, 0.83, tz + 0.24), 0.065, 0.065, 4, TIMBER_WALL);
+            // Horizontal bench bearer beam across each A-frame.
+            k.block(v(tx + lx, 0.44, tz), v(0.11, 0.10, 1.62), 0., TIMBER_WALL);
+            // Diagonal under-table stabilizer brace.
+            k.bar(v(tx + lx * 0.45, 0.44, tz), v(tx + lx, 0.82, tz), 0.05, 0.05, 4, TIMBER_WALL);
+        }
+        k.block(v(tx, 0.38, tz), v(1.86, 0.09, 0.10), 0., TIMBER_WALL);
+        // Parallel attached alpine timber side benches.
+        for bz in [-0.72_f32, 0.72] {
+            k.block(v(tx, 0.52, tz + bz), v(2.34, 0.075, 0.34), 0., LARCH_WARM);
+            k.block(v(tx, 0.575, tz + bz), v(2.22, 0.04, 0.28), 0., SNOW);
+        }
+    }
+
+    // Timber ski racks tucked flush against the lodge stone wall (clear of the skiable deck lane).
+    for rx in [-2.15_f32, 2.15] {
+        for sx in [-0.78_f32, 0.78] {
+            k.block(v(rx + sx, 0.78, 4.34), v(0.11, 1.32, 0.11), 0., TIMBER_WALL);
+        }
+        k.block(v(rx, 1.24, 4.38), v(1.76, 0.09, 0.12), 0., LARCH_WARM);
+        k.block(v(rx, 0.34, 4.44), v(1.76, 0.08, 0.24), 0., TIMBER_WALL);
     }
 }
 
@@ -178,45 +430,243 @@ pub fn church(k: &mut Kit) {
     }
 }
 
-/// The bell the drop is named for: a bronze bell in an oak frame on two cairns.
+/// The Bell House bell: a 24-sided hollow cast bronze alpine bell with inscription
+/// mouldings, arched crown canons, counterweighted hardwood headstock, spoked iron
+/// ringing wheel, lathed internal cast-iron clapper, and a pitched timber belfry
+/// seated on stepped dressed-stone plinths.
 pub fn bell(k: &mut Kit) {
-    for x in [-1.45, 1.45] {
-        let before = k.mesh.vertices.len();
-        super::stone::cairn(k, 0.3);
-        k.shift(before, v(x, 0., 0.));
-        k.block(v(x, 2.4, 0.), v(0.3, 4.4, 0.3), 0., PLANK);
-        k.bar(v(x, 1.1, 0.95), v(x, 2.9, 0.), 0.09, 0.09, 4, PLANK);
-        k.bar(v(x, 1.1, -0.95), v(x, 2.9, 0.), 0.09, 0.09, 4, PLANK);
-        k.bar(v(x, 3.5, 0.), v(x * 0.45, 4.4, 0.), 0.09, 0.09, 4, PLANK);
-    }
-    k.block(v(0., 4.55, 0.), v(3.9, 0.34, 0.36), 0., PLANK);
-    k.block(v(0., 4.8, 0.), v(4., 0.2, 0.5), 0., SNOW);
-    // Bolt the crown to the beam. The gap shows against the sky at the bell.
-    k.bar(v(0., 4.27, 0.), v(0., 4.44, 0.), 0.11, 0.11, 6, BLACK);
-    let rings = [
-        (4.3, 0.12),
-        (4.1, 0.42),
-        (3.99, 0.45),
-        (3.94, 0.49),
-        (3.9, 0.46),
-        (3.4, 0.55),
-        (2.95, 0.72),
-        (2.82, 0.88),
-        (2.8, 0.92),
-        (2.75, 0.9),
-    ];
-    for w in rings.windows(2) {
+    // 1. Stepped dressed-stone plinth pedestals & mortise-and-tenon alpine timber bents.
+    for sx in [-1.0f32, 1.0] {
+        let x = sx * 1.62;
+        // Deeply rooted lower masonry base covering main post & splayed raker footings.
+        k.block(v(x, -0.62, 0.), v(1.10, 2.40, 2.48), 0., STONE_WALL);
+        // Chamfered dressed-stone cap plinth + snow shoulder cushions.
+        k.taper(v(x, 0.72, 0.), v(0.92, 0.36, 2.04), 0.78, 1.88, 0., STONE_QUOIN);
+        for sz in [-0.74_f32, 0.74] {
+            k.block(v(x, 0.94, sz), v(0.68, 0.08, 0.34), 0., SNOW);
+        }
+        // Dark wrought-iron post-base shoe anchor.
+        k.block(v(x, 1.00, 0.), v(0.34, 0.24, 0.34), 0., IRON);
+        // Main heavy oiled larch belfry post.
+        k.block(v(x, 2.80, 0.), v(0.28, 3.74, 0.28), 0., TIMBER_WALL);
+        // Front & rear battered raker struts with horizontal tie-bar & wrought-iron bolts.
+        for sz in [-1.0f32, 1.0] {
+            k.bar(
+                v(x, 0.86, sz * 0.86),
+                v(x, 3.65, sz * 0.14),
+                0.095,
+                0.09,
+                4,
+                TIMBER_WALL,
+            );
+            k.block(v(x, 0.94, sz * 0.86), v(0.24, 0.14, 0.24), 0., IRON);
+        }
+        k.block(v(x, 1.72, 0.), v(0.18, 0.16, 1.38), 0., TIMBER_WALL);
+        // Heavy interior angled knee brace up to the twin head beams + iron gusset plate.
         k.bar(
-            v(0., w[0].0, 0.),
-            v(0., w[1].0, 0.),
-            w[0].1,
-            w[1].1,
-            10,
-            BRONZE,
+            v(x - sx * 0.10, 3.45, 0.),
+            v(x - sx * 0.82, 4.46, 0.),
+            0.095,
+            0.095,
+            4,
+            TIMBER_WALL,
+        );
+        k.block(v(x - sx * 0.14, 4.42, 0.), v(0.18, 0.34, 0.38), 0., IRON);
+    }
+
+    // 2. Twin heavy timber head tie-beams carrying the bell's iron trunnion bearings.
+    for sz in [-0.25_f32, 0.25] {
+        k.block(v(0., 4.54, sz), v(4.24, 0.28, 0.18), 0., TIMBER_WALL);
+    }
+    for x in [-1.62_f32, 1.62] {
+        k.block(v(x, 4.56, 0.), v(0.34, 0.26, 0.92), 0., TIMBER_WALL);
+    }
+
+    // 3. Pitched alpine timber gable belfry roof (ridge at y = 5.64, well clear of 6.3 m test ceiling).
+    let roof_size = v(3.96, 0.92, 1.88);
+    k.roof(4.68, roof_size, 0.42, ROOF_SLATE, 0.26);
+    // Open alpine gable rafters & ridge beam visible underneath the belfry eaves.
+    k.block(v(0., 5.54, 0.), v(4.74, 0.18, 0.16), 0., TIMBER_WALL);
+    for sx in [-1.0f32, 1.0] {
+        let gx = sx * 1.92;
+        k.block(v(gx, 4.74, 0.), v(0.16, 0.16, 2.04), 0., TIMBER_WALL);
+        k.block(v(gx, 5.14, 0.), v(0.14, 0.78, 0.14), 0., TIMBER_WALL);
+        for sz in [-1.0f32, 1.0] {
+            k.bar(v(gx, 4.66, sz * 1.12), v(gx, 5.56, 0.), 0.08, 0.08, 4, TIMBER_WALL);
+        }
+    }
+    // Small wrought-iron ridge finial accent.
+    k.bar(v(0., 5.78, 0.), v(0., 6.08, 0.), 0.035, 0.012, 6, IRON);
+
+    // 4. Carved hardwood headstock / yoke beam + iron trunnion axle & pillow-block bearings.
+    k.taper(v(0., 4.46, 0.), v(1.56, 0.26, 0.34), 1.24, 0.26, 0., LARCH_WARM);
+    // Wrought-iron clamping straps around the headstock.
+    for x in [-0.36_f32, 0.0, 0.36] {
+        k.block(v(x, 4.46, 0.), v(0.065, 0.30, 0.38), 0., IRON);
+    }
+    // Horizontal steel trunnion axle resting on twin bearing blocks on the head beams.
+    k.smooth_bar(
+        v(-1.12, 4.46, 0.),
+        v(1.12, 4.46, 0.),
+        0.048,
+        0.048,
+        10,
+        IRON,
+        super::super::mesh::PropMat::Metal,
+        [0., 0.],
+    );
+    for x in [-1.08_f32, 1.08] {
+        k.block(v(x, 4.54, 0.), v(0.16, 0.26, 0.64), 0., IRON);
+    }
+
+    // 5. Arched cast-bronze crown canons (4 mounting loops) joining bell crown to headstock.
+    for i in 0..4 {
+        let a = i as f32 * TAU * 0.25 + 0.35;
+        let d = v(a.cos(), 0., a.sin());
+        k.smooth_bar(
+            v(0., 4.18, 0.) + d * 0.26,
+            v(0., 4.35, 0.) + d * 0.14,
+            0.055,
+            0.050,
+            7,
+            BELL_BRONZE,
+            super::super::mesh::PropMat::Metal,
+            [0., 0.],
         );
     }
-    k.bar(v(0., 2.78, 0.), v(0., 2.45, 0.), 0.1, 0.17, 6, BLACK);
-    k.bar(v(0., 2.45, 0.), v(0.1, 0.9, 0.), 0.022, 0.022, 3, RED);
+    k.block(v(0., 4.26, 0.), v(0.18, 0.26, 0.18), 0., IRON);
+
+    // 6. High-fidelity 24-segment smooth lathed cast bronze bell (outer profile + raised
+    // shoulder/sound-bow casting rings + hollow dark patinated interior cavity).
+    const BELL_OUTER: &[(f32, f32, f32)] = &[
+        (4.24, 0.04, 0.88),
+        (4.21, 0.24, 0.90),
+        (4.15, 0.38, 0.92),
+        (4.06, 0.44, 0.94),
+        // Raised double shoulder inscription bands.
+        (4.02, 0.475, 0.98),
+        (3.98, 0.455, 0.86),
+        (3.93, 0.485, 0.98),
+        (3.88, 0.460, 0.88),
+        // Graceful concave campanile waist.
+        (3.72, 0.485, 0.92),
+        (3.52, 0.535, 0.94),
+        (3.32, 0.615, 0.95),
+        (3.15, 0.725, 0.96),
+        (2.98, 0.845, 0.97),
+        // Raised sound-bow casting beads.
+        (2.92, 0.905, 1.00),
+        (2.88, 0.890, 0.86),
+        (2.84, 0.935, 1.00),
+        // Flared lip & thick rim bottom returning inward.
+        (2.77, 0.965, 0.98),
+        (2.73, 0.945, 0.82),
+        (2.73, 0.855, 0.65),
+    ];
+    k.lathe(
+        Vec3::ZERO,
+        BELL_OUTER,
+        24,
+        BELL_BRONZE,
+        super::super::mesh::PropMat::Metal,
+        false,
+    );
+    const BELL_INNER: &[(f32, f32, f32)] = &[
+        (4.12, 0.04, 0.32),
+        (4.06, 0.31, 0.34),
+        (3.86, 0.37, 0.36),
+        (3.48, 0.44, 0.42),
+        (3.12, 0.62, 0.50),
+        (2.88, 0.78, 0.58),
+        (2.73, 0.855, 0.65),
+    ];
+    k.lathe(
+        Vec3::ZERO,
+        BELL_INNER,
+        24,
+        BELL_DARK,
+        super::super::mesh::PropMat::Metal,
+        true,
+    );
+
+    // 7. Smooth lathed cast-iron internal clapper aligned to the sound-bow strike line.
+    const CLAPPER: &[(f32, f32, f32)] = &[
+        (4.06, 0.032, 0.45),
+        (3.12, 0.034, 0.60),
+        (3.02, 0.072, 0.78),
+        (2.92, 0.132, 0.92),
+        (2.84, 0.145, 0.95),
+        (2.75, 0.115, 0.86),
+        (2.68, 0.056, 0.76),
+        (2.54, 0.032, 0.78),
+        (2.47, 0.058, 0.84),
+        (2.43, 0.020, 0.70),
+    ];
+    k.lathe(
+        Vec3::ZERO,
+        CLAPPER,
+        12,
+        IRON,
+        super::super::mesh::PropMat::Metal,
+        false,
+    );
+
+    // 8. Spoked cast-iron ringing wheel mounted on the right headstock trunnion + natural hemp pull rope.
+    let wx = 0.88_f32;
+    let wy = 4.46_f32;
+    let wr = 0.62_f32;
+    let wheel_segs = 16usize;
+    for i in 0..wheel_segs {
+        let a0 = i as f32 * TAU / wheel_segs as f32;
+        let a1 = (i + 1) as f32 * TAU / wheel_segs as f32;
+        let p0 = v(wx, wy + a0.sin() * wr, a0.cos() * wr);
+        let p1 = v(wx, wy + a1.sin() * wr, a1.cos() * wr);
+        k.bar(p0, p1, 0.034, 0.034, 5, IRON);
+    }
+    for i in 0..6 {
+        let a = i as f32 * TAU / 6.;
+        k.bar(
+            v(wx, wy, 0.),
+            v(wx, wy + a.sin() * wr, a.cos() * wr),
+            0.022,
+            0.022,
+            4,
+            TIMBER_WALL,
+        );
+    }
+    // Natural braided hemp ringing rope descending from the wheel rim & clapper lanyard.
+    k.smooth_bar(
+        v(wx, wy - wr * 0.15, wr),
+        v(wx * 0.88, 1.25, wr * 0.65),
+        0.022,
+        0.024,
+        6,
+        HEMP,
+        super::super::mesh::PropMat::Timber,
+        [0., 0.],
+    );
+    // Wrapped handle knot at bottom of the pull rope.
+    k.smooth_bar(
+        v(wx * 0.88, 1.25, wr * 0.65),
+        v(wx * 0.86, 0.96, wr * 0.60),
+        0.040,
+        0.032,
+        6,
+        SHUTTER_RED,
+        super::super::mesh::PropMat::Timber,
+        [0., 0.],
+    );
+    // Subtle central hemp lanyard under the clapper matching the contact marker.
+    k.smooth_bar(
+        v(0., 2.45, 0.),
+        v(0.08, 0.95, 0.),
+        0.018,
+        0.020,
+        5,
+        HEMP,
+        super::super::mesh::PropMat::Timber,
+        [0., 0.],
+    );
 }
 /// A lattice mast, 30 m high, red and white, with a light on top.
 pub fn mast(k: &mut Kit) {
