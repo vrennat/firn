@@ -506,19 +506,74 @@ impl Slope {
             0.
         };
         let dv = TICK * DVec3::new(tether, grade * acceleration + lift + cushion, acceleration);
-        let turns = s.trick.turned[1].abs() / std::f64::consts::TAU;
+        let spread = release(
+            s.trick.turned[1],
+            s.trick.rate[1],
+            sim.skier.control.flight.left,
+            input.stance().abs() < 0.18,
+        );
         let skier = &mut sim.skier;
+        catch_edge(skier, if loaded { grade } else { 0. });
         skier.tune.tricks.thumb = warning;
-        // Opening up resists over-rotation on a single. Ease back to
-        // normal inertia as the rider commits to the second rotation.
-        let single = ((1.35 - turns) / 0.20).clamp(0., 1.);
-        skier.tune.tricks.opens[1] = 1.20 + 0.27 * single;
+        skier.tune.tricks.opens[1] = spread;
         skier.upper.velocity += dv;
         skier.pelvis.velocity += dv;
         for boot in &mut skier.feet {
             boot.velocity += dv;
         }
         input
+    }
+}
+
+/// How far to spread on release, as a multiplier of inertia. Use
+/// the skier's actual angular speed and the solver's time to snow.
+/// Coming up short calls for staying compact. A fast backflip needs
+/// room to slow down after the skis pass overhead. Give the rider
+/// normal inertia again once committed to a second rotation.
+fn release(angle: f64, rate: f64, left: f64, released: bool) -> f64 {
+    use std::f64::consts::TAU;
+    let back = -angle / TAU;
+    let single = ((1.35 - back.abs()) / 0.20).clamp(0., 1.);
+    // Keep the release cue stable while the stick is held.
+    if !released || back <= 0.20 || single == 0. {
+        return 1.20 + 0.27 * single;
+    }
+    let end = back - rate / TAU * left;
+    let fast = ((end - 0.96) / 0.16).clamp(0., 1.);
+    let slow = ((0.94 - end) / 0.13).clamp(0., 1.);
+    let open = ((back - 0.56) / 0.18).clamp(0., 1.);
+    let compact = ((back - 0.20) / 0.28).clamp(0., 1.);
+    1.20 + (0.27 + 0.27 * fast * open - 0.22 * slow * compact) * single
+}
+
+// In the steep runout a compressed skier can fold over the tips or
+// fall off the outside edge before the ordinary stance recovers.
+// Only help on loaded snow. Keep full control in flight and on boxes.
+fn catch_edge(skier: &mut firn_sim::skier::Skier, grade: f64) {
+    let normal = firn_sim::skier::SteadyTuning::default();
+    let steep = ((GRADE - grade) / 0.05).clamp(0., 1.);
+    skier.tune.steady.body = normal.body;
+    if steep == 0. {
+        return;
+    }
+    // Give the existing torso controller room to resist a deep bend.
+    // A rotation of the whole skier doesn't flex the waist.
+    let bend = skier.upper.pose.up().dot(skier.pelvis.pose.up());
+    let brace = ((0.90 - bend) * 6.).clamp(0., 1.);
+    skier.tune.steady.body += steep * brace * 840.;
+
+    // Place the skis under the falling body. Anticipate about 100 ms
+    // of lateral drift over a metre of stance. The equal reaction on
+    // the trunk leaves the velocity of the centre of mass unchanged.
+    let sense = &skier.control.sense;
+    let lean = sense.lean + 0.1 * sense.offset_rate.x;
+    let slip = ((lean.abs() - 0.30) / 0.21).clamp(0., 1.);
+    let impulse = sense.right * (TICK * 230. * steep * slip * lean.signum());
+    let reaction = impulse / (skier.pelvis.mass + skier.upper.mass);
+    skier.upper.velocity -= reaction;
+    skier.pelvis.velocity -= reaction;
+    for boot in &mut skier.feet {
+        boot.velocity += impulse * (0.5 / boot.mass);
     }
 }
 
@@ -578,6 +633,43 @@ mod tests {
             frames[start..start + 12].fill([24_000; 2]);
         }
         Chart::read(&Song { rate: 8000, frames })
+    }
+
+    #[test]
+    fn a_slow_backflip_opens_less_and_a_fast_one_more() {
+        use std::f64::consts::TAU;
+        let opening = |turn, speed| release(-TAU * turn, -TAU * speed, 1., true);
+        let ready = opening(0.70, 0.25);
+        assert!(opening(0.70, 0.08) < ready);
+        assert!(opening(0.70, 0.42) > ready);
+        assert_eq!(opening(0., 0.), ready);
+        assert_eq!(release(-TAU * 0.70, -TAU * 0.42, 1., false), ready);
+        assert_eq!(opening(-0.70, -0.42), ready);
+        assert_eq!(opening(1.50, 0.48), 1.20);
+    }
+
+    #[test]
+    fn recovering_an_edge_preserves_linear_momentum_and_leaves_a_flat_run_alone() {
+        let hill = Arc::new(Slope::new(&mut accents(6, &[]), 6.));
+        let mut ride = hill.ride();
+        let skier = &mut ride.sim_mut().unwrap().skier;
+        let initial = skier.velocity();
+        let boot = skier.feet[0].velocity;
+        let torso = skier.upper.velocity;
+        let right = -DVec3::X;
+        skier.control.sense.right = right;
+        skier.control.sense.lean = 0.52;
+        catch_edge(skier, GRADE);
+        assert_eq!(skier.feet[0].velocity, boot);
+        assert_eq!(skier.upper.velocity, torso);
+        catch_edge(skier, -0.48);
+        assert!((skier.feet[0].velocity - boot).dot(right) > 0.);
+        assert!((skier.upper.velocity - torso).dot(right) < 0.);
+        assert!(skier.velocity().distance(initial) < 1e-10);
+        skier.control.sense.lean = -0.52;
+        catch_edge(skier, -0.48);
+        assert!(skier.feet[0].velocity.distance(boot) < 1e-10);
+        assert!(skier.upper.velocity.distance(torso) < 1e-10);
     }
 
     #[test]
