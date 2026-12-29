@@ -9,6 +9,9 @@ use firn_sim::{
 };
 use glam::{DVec2, DVec3};
 
+mod capture;
+mod import;
+
 const RATE: u32 = 48_000;
 const HZ: usize = 60;
 

@@ -202,6 +202,21 @@ impl Tape {
     }
 }
 
+/// Only exercised with the test fixture's diagnostic clicks.
+#[cfg(test)]
+pub(super) fn monitor(song: Song) -> Vec<i16> {
+    let mut output = vec![0_i16; 2 * (song.frames.len() + (LEAD * f64::from(song.rate)) as usize)];
+    let rate = song.rate;
+    let mut tape = Tape::new(song, rate);
+    let clock = Transport::new();
+    clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
+    for block in output.chunks_mut(512) {
+        let due = tape.sent * 1_000_000 / tape.rate;
+        tape.fill(block, 2, &clock, due);
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

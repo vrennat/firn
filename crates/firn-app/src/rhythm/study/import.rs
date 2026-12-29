@@ -1,0 +1,114 @@
+//! Device test stays muted. It supplies its own short clicks and never
+//! opens the player's settings or playlist.
+use super::*;
+use crate::rhythm::{Rhythm, decode::open};
+use crate::settings::TEST_HILL;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use winit::keyboard::KeyCode;
+
+fn wave(out: &Path, silent: bool) -> PathBuf {
+    let Song { rate, mut frames } = Run::Carve.clicks();
+    if silent {
+        frames.fill([0; 2]);
+    }
+    let file = out.join(if silent { "silence.wav" } else { "accents.wav" });
+    let bytes = frames.len() as u32 * 4;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend_from_slice(&(bytes + 36).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
+    wav.extend_from_slice(b"\x04\0\x10\0data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+    for [l, r] in frames {
+        wav.extend_from_slice(&l.to_le_bytes());
+        wav.extend_from_slice(&r.to_le_bytes());
+    }
+    use std::io::Write;
+    std::fs::File::create_new(&file)
+        .unwrap()
+        .write_all(&wav)
+        .unwrap();
+    file
+}
+
+fn wait_loading(r: &mut Rhythm, g: &mut GameSession) {
+    let until = Instant::now() + Duration::from_secs(8);
+    while r.loading.is_some() {
+        assert!(Instant::now() < until, "import timed out");
+        std::thread::sleep(Duration::from_millis(10));
+        r.frame(g, true, true);
+    }
+}
+
+#[test]
+#[ignore = "requires a default audio output, ffmpeg, and an empty test folder"]
+fn local_drop() {
+    let out = PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let clicks = wave(&out, false);
+    let silence = wave(&out, true);
+    let mp3 = out.join("accents.mp3");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-n", "-i"])
+        .arg(&clicks)
+        .args(["-c:a", "libmp3lame", "-b:a", "192k"])
+        .arg(&mp3)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for input in [&clicks, &mp3] {
+        let song = open(input).unwrap();
+        let chart = Chart::read(&song);
+        let expected = Run::Carve.ticks();
+        assert_eq!(chart.accents.len(), expected.len());
+        let offsets: Vec<_> = expected
+            .iter()
+            .zip(&chart.accents)
+            .map(|(t, a)| ((a.at + LEAD - t) * 1000.).round() as i64)
+            .collect();
+        println!("offsets in ms {offsets:?}");
+        assert!(offsets.iter().all(|&n| n.abs() <= 40));
+    }
+
+    let mut settings = UserSettings::default();
+    settings.choose_place(TEST_HILL);
+    settings.volumes.master = 0.;
+    let mut g = GameSession::new_sync(settings, false).unwrap();
+    let mut r = Rhythm::default();
+    r.file(&mut g, mp3);
+    wait_loading(&mut r, &mut g);
+    let clock = |r: &Rhythm| r.song.as_ref().expect("output stream").1.time().unwrap();
+    std::thread::sleep(Duration::from_millis(160));
+    assert_eq!(clock(&r), -LEAD);
+    g.drop_in_sync().unwrap();
+    let advance = |r: &mut Rhythm, g: &mut GameSession, duration| {
+        let until = Instant::now() + Duration::from_millis(duration);
+        while Instant::now() < until {
+            r.frame(g, true, true);
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    };
+    advance(&mut r, &mut g, 2050);
+    let start = clock(&r);
+    println!("muted stream after 2.05s {start:.3}");
+    assert!(start > 0.02 && start < 0.68);
+    g.focus_lost();
+    advance(&mut r, &mut g, 260);
+    let paused = clock(&r);
+    advance(&mut r, &mut g, 215);
+    assert_eq!(clock(&r), paused);
+    r.file(&mut g, silence);
+    wait_loading(&mut r, &mut g);
+    assert_eq!(clock(&r), paused);
+    assert!(g.status_banner.as_ref().unwrap().0.contains("silent"));
+    r.key(&mut g, KeyCode::KeyG);
+    assert!(r.quiet);
+    r.key(&mut g, KeyCode::KeyJ);
+    assert!(r.song.is_none());
+    r.file(&mut g, clicks);
+    r.key(&mut g, KeyCode::KeyJ);
+    wait_loading(&mut r, &mut g);
+    assert!(r.song.is_none());
+}
