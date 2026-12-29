@@ -11,7 +11,7 @@ struct Lights {
     reward: vec4f,
     lip: vec4f,
     rail: array<vec4f,2>,
-    waves: array<vec4f,5>,
+    waves: array<vec4f,9>,
     tails: array<Pair,72>,
     counts: vec4f,
     chips: array<Shard,128>,
@@ -21,6 +21,7 @@ struct Lights {
     bases: array<vec4f,4>,
     ridges: array<vec4f,28>,
     arches: array<vec4f,6>,
+    gates: array<vec4f,8>,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
@@ -59,12 +60,13 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let arches=select(0u,6u*32u*6u,song.prism.y>.5);
     let curtains=select(0u,2u*100u*6u,song.prism.y>.5);
     let wind=select(0u,12u*18u*6u,song.prism.y>.5);
-    let scenery=select(0u,icicles+arches+curtains+wind,song.prism.x>.5);
+    let scenery=select(0u,icicles+arches+curtains+wind+8u*6u,song.prism.x>.5);
     if i-3u<scenery {
         if i-3u<icicles {return iceBlade(i-3u);}
         if i-3u<icicles+arches {return iceBow(i-3u-icicles);}
         if i-3u<icicles+arches+curtains {return boreal(i-3u-icicles-arches);}
-        return spindrift(i-3u-icicles-arches-curtains);
+        if i-3u<icicles+arches+curtains+wind {return spindrift(i-3u-icicles-arches-curtains);}
+        return post(i-3u-icicles-arches-curtains-wind);
     }
     let index = i-3u-scenery;
     let j = index % 6u;
@@ -191,7 +193,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let opened = song.music.x;
     let cold = mix(vec3f(.01,.85,.87),vec3f(.12,.50,1.),opened);
     let warm = mix(vec3f(.89,.045,.72),vec3f(1.,.096,.25),opened);
-    for (var k=0u;k<5u;k++) {
+    for (var k=0u;k<9u;k++) {
         let a = song.waves[k];
         if a.z < .001 {break;}
         let width = 6.2 + 1.7*max(a.x,0.);
@@ -227,6 +229,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let dx = dpdx(w);
     let dy = dpdy(w);
     let foot = min(1.,length(fwidth(w.xz)));
+    let panelPixel=clamp(.57*length(fwidth(v.uv.xy)),.002,.073);
     let mixIn = song.timing.y*(1.-song.counts.z);
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
     if v.ski >= 4u {
@@ -240,6 +243,10 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let gap=length(relative-ray*dot(ray,relative));
         let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
+        if v.ski==8u {
+            shade=pennant(v.uv,panelPixel);
+            shade.w*=smoothstep(.36,.83,gap);
+        }
         if v.ski==4u {
             let q=frame.eye.xyz+look/v.pos.w;
             let span=q.z-song.body.z;

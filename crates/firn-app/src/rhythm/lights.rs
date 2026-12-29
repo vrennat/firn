@@ -11,8 +11,9 @@ use std::collections::VecDeque;
 
 mod shards;
 const N: usize = 72;
-// At most 1 + floor((2.4 s preview + 0.55 s release) / 0.68 s) accents.
-const WAVES: usize = 5;
+// Up to 2.4 s ahead plus 0.55 s of wake, at least 349 ms apart.
+const WAVES: usize = 9;
+const GATES: usize = 8;
 
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -55,6 +56,8 @@ pub(super) struct Lights {
     bases: [Vec4; 4],
     ridges: [Vec4; 28],
     arches: [Vec4; 6],
+    // Base of each slalom post in world space, then requested direction.
+    gates: [Vec4; GATES],
 }
 
 #[derive(Default)]
@@ -233,6 +236,7 @@ impl History {
             bases: [Vec4::ZERO; 4],
             ridges: [Vec4::ZERO; 28],
             arches: [Vec4::ZERO; 6],
+            gates: [Vec4::ZERO; GATES],
         }
     }
 }
@@ -268,6 +272,21 @@ impl Lights {
             hill.arc.tangent(z) as f32,
         );
         self.counts.z = stage.fade;
+        // Music time fixes the crossing. Draw from the whole chart so
+        // an early successful tap doesn't make its flag disappear.
+        let cues = &line.chart.accents;
+        let first = cues.partition_point(|a| a.at < line.time - 0.18);
+        let on_snow = cues[first..]
+            .iter()
+            .take_while(|a| a.at < line.time + 2.5)
+            .filter_map(|a| a.gate.map(|side| (a.at - line.time, side.sign())));
+        for (slot, (dt, side)) in self.gates.iter_mut().rev().zip(on_snow) {
+            let at = z + dt * super::slope::PACE;
+            let follow = 1. - smooth((dt * 1.45) as f32) as f64;
+            let drift = (stage.snap.com.x - hill.arc.x(z)) * follow;
+            let x = hill.arc.x(at) + drift - side * 2.32;
+            *slot = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, side as f32);
+        }
         // World-locked rows. Only the invisible row behind the camera
         // recycles as the skier passes. Each reads its own time on the song.
         for (i, row) in self.ridges.iter_mut().enumerate() {
@@ -321,7 +340,9 @@ impl Lights {
             let arches = self.arches.len() as u32 * 32 * 6;
             let curtains = 2 * 100 * 6;
             let wind = 12 * 18 * 6;
+            let flags = GATES as u32 * 6;
             crystals
+                + flags
                 + if self.prism.y > 0. {
                     arches + curtains + wind
                 } else {

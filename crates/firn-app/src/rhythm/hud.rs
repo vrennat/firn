@@ -13,7 +13,8 @@ use crate::{
 use egui::{Align2, Color32, Context, FontId, Id, LayerId, Order, Painter, Rect, vec2};
 
 const ICE: Color32 = Color32::from_rgb(108, 239, 232);
-const ROSE: Color32 = Color32::from_rgb(255, 148, 199);
+const MINT: Color32 = Color32::from_rgb(113, 255, 178);
+const GLACIER: Color32 = Color32::from_rgb(117, 203, 255);
 
 impl Rhythm {
     pub fn paint(&self, ctx: &Context, theme: &UiTheme, game: &GameSession) {
@@ -85,7 +86,7 @@ impl Rhythm {
                 Align2::RIGHT_CENTER,
                 label,
                 FontId::proportional(14. * scale),
-                ROSE,
+                MINT,
             );
             text(53., 16., theme.text_primary(), help);
             text(77., 14., theme.text_muted(), keys);
@@ -202,7 +203,7 @@ pub(super) fn score(ctx: &Context, theme: &UiTheme, game: &GameSession, line: &L
         p.line_segment([at(x(0.), 40.), at(x(0.), 56.)], (2.0 * scale, ICE));
         for a in line.upcoming() {
             let t = a.at - line.time;
-            let ink = if a.bright > 0.46 { ROSE } else { ICE };
+            let ink = if a.bright > 0.46 { MINT } else { ICE };
             p.circle_filled(at(x(t), 48.), (3.4 + 1.9 * a.strength) * scale, ink);
         }
     }
@@ -235,8 +236,8 @@ pub(super) fn arcade(
     let s = &stage.snap;
     let bright = Color32::from_rgb(243, 250, 255);
     let dim = Color32::from_rgb(167, 194, 224);
-    let gold = Color32::from_rgb(255, 202, 102);
-    let bg = Color32::from_rgba_unmultiplied(8, 10, 34, 202);
+    let frost = Color32::from_rgb(188, 255, 192);
+    let bg = Color32::from_rgba_unmultiplied(3, 19, 39, 202);
     let left = screen.min + vec2(22., if game.settings.show_fps { 70. } else { 19. }) * scale;
     let right = screen.right_top() + vec2(-22., 19.) * scale;
     let at = |x, y| left + vec2(x, y) * scale;
@@ -281,9 +282,25 @@ pub(super) fn arcade(
         );
         p.line_segment([at(x(0.), 38.), at(x(0.), 54.)], (2. * scale, bright));
         for a in line.upcoming() {
-            let ink = if a.bright > 0.46 { ROSE } else { ICE };
+            let ink = match a.gate {
+                Some(super::slalom::Side::Left) => GLACIER,
+                Some(super::slalom::Side::Right) => MINT,
+                None => ICE,
+            };
             let x = x(a.at - line.time);
             let r = 3. + a.strength * 2.65;
+            if let Some(side) = a.gate {
+                let d = side.sign() as f32 * r;
+                p.add(egui::Shape::line(
+                    vec![
+                        at(x - d * 0.6, 46. - r),
+                        at(x + d * 0.5, 46.),
+                        at(x - d * 0.6, 46. + r),
+                    ],
+                    (2.6 * scale, ink),
+                ));
+                continue;
+            }
             p.add(egui::Shape::convex_polygon(
                 vec![
                     at(x - r, 46.),
@@ -299,9 +316,9 @@ pub(super) fn arcade(
     let (message, ink) = if let Some((message, _)) = &game.status_banner {
         (message.clone(), bright)
     } else if let Some(link) = line.last.filter(|l| line.time - l.at < 1.16) {
-        (award(link), gold)
+        (award(link), frost)
     } else if line.time < 4. {
-        ("Turn, pop or grab on beat".into(), bright)
+        ("Tap toward each flag on beat".into(), bright)
     } else {
         (
             format!("Best {}    ·    J   Exit Afterglow", line.best),
@@ -310,13 +327,16 @@ pub(super) fn arcade(
     };
     p.with_clip_rect(Rect::from_min_max(left, at(253., 88.)))
         .text(at(14., 69.), Align2::LEFT_CENTER, message, font(15.), ink);
+    if s.mode == SkierMode::Skiing && !s.grind.on {
+        slalom(&p, line, screen, scale, game.settings.reduced_motion);
+    }
     let units = game.settings.units;
     let pace = units.speed_text(s.velocity.length());
     let air = stage.snap.mode == SkierMode::Airborne;
     let (label, color) = if s.mode == SkierMode::Crashed {
-        ("Rejoining".into(), ROSE)
+        ("Rejoining".into(), MINT)
     } else if air && stage.let_go() {
-        ("LET GO".into(), gold)
+        ("LET GO".into(), frost)
     } else if air {
         let height = (s.com.y - stage.hill.height(s.com.x, s.com.z) - 0.8).max(0.);
         let [spin, flip] = s
@@ -333,14 +353,14 @@ pub(super) fn arcade(
             ICE,
         )
     } else if s.grind.on {
-        ("Grind   /   Pop off".into(), gold)
+        ("Grind   /   Pop off".into(), frost)
     } else if stage
         .hill
         .flights
         .iter()
         .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
     {
-        ("Launch".into(), gold)
+        ("Launch".into(), frost)
     } else {
         ("Afterglow".into(), ICE)
     };
@@ -359,4 +379,79 @@ pub(super) fn arcade(
         bright,
     );
     p.text(end(15., 53.), Align2::RIGHT_CENTER, label, font(16.), color);
+}
+
+/// Keep the next push in view without making the player read the score
+/// strip. The outer tick meets the chevrons on the beat.
+fn slalom(p: &Painter, line: &Line, screen: Rect, scale: f32, reduced: bool) {
+    let cues = &line.chart.accents;
+    let first = cues.partition_point(|a| a.at < line.time - WINDOW);
+    let Some((dt, side, hit)) = cues[first..]
+        .iter()
+        .take_while(|a| a.at <= line.time + 1.12)
+        .find_map(|a| {
+            let side = a.gate?;
+            let dt = a.at - line.time;
+            let hit = line.last.is_some_and(|l| {
+                l.action == Move::Gate(side) && (l.at - l.offset - a.at).abs() < 0.001
+            });
+            (!hit || dt > -0.10).then_some((dt, side, hit))
+        })
+    else {
+        return;
+    };
+    let d = side.sign() as f32;
+    let center = screen.center_bottom() - vec2(0., 55.) * scale;
+    let at = |x, y| center + vec2(x * d, y) * scale;
+    let ice = if d < 0. { GLACIER } else { MINT };
+    let white = Color32::from_rgb(240, 252, 255);
+    let dark = Color32::from_rgba_unmultiplied(3, 20, 39, 211);
+    let hot = dt <= WINDOW;
+    let label = match line.last.filter(|_| hit) {
+        Some(l) if l.offset.abs() < 0.08 => "ON BEAT",
+        Some(l) if l.offset < 0. => "EARLY",
+        Some(_) => "LATE",
+        None if d < 0. => "TAP LEFT",
+        None => "TAP RIGHT",
+    };
+    let fill = if hit { ice } else { dark };
+    let ink = if hit {
+        Color32::from_rgb(3, 24, 44)
+    } else {
+        white
+    };
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            at(-86., -21.),
+            at(67., -21.),
+            at(88., 0.),
+            at(67., 21.),
+            at(-86., 21.),
+        ],
+        fill,
+        egui::Stroke::NONE,
+    ));
+    p.text(
+        at(-13., 0.),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(18. * scale),
+        ink,
+    );
+    for x in [46., 58.] {
+        let color = if hit || hot { ink } else { ice };
+        p.add(egui::Shape::line(
+            vec![at(x, -10.), at(x + 10., 0.), at(x, 10.)],
+            (4. * scale, color),
+        ));
+    }
+    if !reduced && !hit {
+        let remaining = (dt as f32 / 0.54).clamp(0., 1.);
+        let end = 78. + 66. * remaining;
+        p.add(egui::Shape::line(
+            vec![at(end, -18.), at(end + 18., 0.), at(end, 18.)],
+            (3.5 * scale, ice),
+        ));
+        p.line_segment([at(-86., -20.), at(-86., 20.)], (3. * scale, ice));
+    }
 }
