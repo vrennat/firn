@@ -74,7 +74,7 @@ pub(super) fn draw_skiing(
             screen.left() + u * screen.width(),
             screen.top() + v * screen.height(),
         );
-        paint_world_beacon(
+        paint_finish_beacon(
             ctx,
             theme,
             px,
@@ -311,6 +311,66 @@ fn paint_arrival(
         detail_galley,
         accent,
     );
+}
+
+/// Paints a stemless, high-contrast approach marker above the active finish portal.
+fn paint_finish_beacon(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    pos: Pos2,
+    label: &str,
+    detail: &str,
+    color: Color32,
+    scale: f32,
+) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::unique("finish_beacon"),
+    ));
+    let r = 6.5 * scale;
+    let diamond = vec![
+        pos2(pos.x, pos.y - r),
+        pos2(pos.x + r, pos.y),
+        pos2(pos.x, pos.y + r),
+        pos2(pos.x - r, pos.y),
+    ];
+    painter.add(Shape::convex_polygon(
+        diamond,
+        color,
+        Stroke::new(1.5 * scale, theme.text_dark()),
+    ));
+
+    if label.is_empty() && detail.is_empty() {
+        return;
+    }
+    let tag = if detail.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label}  {detail}")
+    };
+    let screen = ctx.content_rect().shrink(6. * scale);
+    let galley = painter.layout(
+        tag,
+        FontId::proportional(13. * scale),
+        theme.text_primary(),
+        (screen.width() - 22. * scale).max(1.),
+    );
+    let size = galley.size() + vec2(22., 10.) * scale;
+    let half = size.x * 0.5;
+    let center = pos2(
+        pos.x.max(screen.left() + half).min(screen.right() - half),
+        (pos.y - r - 17. * scale).max(screen.top() + size.y * 0.5),
+    );
+    let pill = Rect::from_center_size(center, size);
+    let rim = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 145);
+    painter.rect_filled(pill, 5., theme.panel_bg());
+    painter.rect_stroke(
+        pill,
+        5.,
+        Stroke::new(1.0 * scale, rim),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(center - galley.size() * 0.5, galley, Color32::WHITE);
 }
 
 /// Use travel over the snow, even when skiing switch. Ignore drift at rest
