@@ -348,7 +348,22 @@ pub(super) fn arcade(
         );
     }
     let units = game.settings.units;
-    let pace = units.speed_text(s.velocity.length());
+    let speed_panel = |color: Color32| {
+        panel(vec![
+            end(158., 0.),
+            end(0., 0.),
+            end(0., 71.),
+            end(173., 71.),
+        ]);
+        p.line_segment([end(0., 0.), end(0., 71.)], (3. * scale, color));
+        p.text(
+            end(15., 21.),
+            Align2::RIGHT_CENTER,
+            units.speed_text(s.velocity.length()),
+            FontId::monospace(25. * scale),
+            bright,
+        );
+    };
     let air = stage.snap.mode == SkierMode::Airborne;
     let (label, color) = if s.mode == SkierMode::Crashed {
         ("Rejoining".into(), MINT)
@@ -377,15 +392,36 @@ pub(super) fn arcade(
         .iter()
         .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
     {
-        ("Spin ↔   Flip ↕".into(), frost)
+        speed_panel(frost);
+        // The HUD font doesn't include the direction arrows.
+        for (x, name, axis) in [(104., "Spin", vec2(1., 0.)), (36., "Flip", vec2(0., 1.))] {
+            p.text(end(x, 53.), Align2::RIGHT_CENTER, name, font(16.), frost);
+            let center = end(x - 14., 53.);
+            let half = axis * (8. * scale);
+            for offset in [half, -half] {
+                p.arrow(center - offset, offset * 2., (1.6 * scale, frost));
+            }
+        }
+        return;
     } else if let Some(f) = stage.hill.fork(s.com.z)
         && (0. ..78.).contains(&(f.lip - s.com.z))
     {
-        if f.side < 0. {
-            ("← Air    ·    Grind".into(), ICE)
+        speed_panel(ICE);
+        let air_left = f.side < 0.;
+        let (inset, text) = if air_left {
+            (15., "Air    ·    Grind")
         } else {
-            ("Grind    ·    Air →".into(), ICE)
-        }
+            (40., "Grind    ·    Air")
+        };
+        let bounds = p.text(end(inset, 53.), Align2::RIGHT_CENTER, text, font(16.), ICE);
+        let (edge, dir) = if air_left {
+            (bounds.left_center(), -1.)
+        } else {
+            (bounds.right_center(), 1.)
+        };
+        let step = vec2(dir * scale, 0.);
+        p.arrow(edge + step * 6., step * 19., (1.8 * scale, ICE));
+        return;
     } else if line.gates_total > 0 {
         (
             format!("Slalom   {} / {}", line.gates_hit, line.gates_total),
@@ -394,20 +430,7 @@ pub(super) fn arcade(
     } else {
         ("Afterglow".into(), ICE)
     };
-    panel(vec![
-        end(158., 0.),
-        end(0., 0.),
-        end(0., 71.),
-        end(173., 71.),
-    ]);
-    p.line_segment([end(0., 0.), end(0., 71.)], (3. * scale, color));
-    p.text(
-        end(15., 21.),
-        Align2::RIGHT_CENTER,
-        pace,
-        FontId::monospace(25. * scale),
-        bright,
-    );
+    speed_panel(color);
     p.text(end(15., 53.), Align2::RIGHT_CENTER, label, font(16.), color);
 }
 
