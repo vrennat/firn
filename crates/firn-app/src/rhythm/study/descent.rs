@@ -103,6 +103,71 @@ fn course() {
 }
 
 #[test]
+fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
+    let mut history = crate::rhythm::lights::History::default();
+    let mut landings = 0;
+    let mut still = None;
+    run(true, |frame, stage, line| {
+        let view = stage.view;
+        assert_eq!((view.roll, view.fov, view.shot.shutter), (0., 60., 0.));
+        let delta = stage.snap.com - view.eye;
+        assert!((delta.x.hypot(delta.z) - 5.45).abs() < 1e-6);
+        landings += stage
+            .snap
+            .events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Landing { .. }))
+            .count();
+        if frame.is_multiple_of(15) {
+            let mut lights = history.next(&stage.ride, &stage.snap, line);
+            lights.course(stage, line, false);
+            let active = lights.vertices();
+            lights.course(stage, line, true);
+            assert!(active > lights.vertices());
+            assert_eq!(*still.get_or_insert(lights.vertices()), lights.vertices());
+        }
+    });
+    assert!(landings >= 2);
+}
+
+#[test]
+fn delayed_draw_and_rejoin_keep_the_music_clock() {
+    let duration = Run::Flow.length() as f64 - LEAD;
+    let chart = Chart::read(&Run::Flow.clicks());
+    let mut stage = Stage::new(&chart, duration);
+    let mut line = Line::new(chart, duration);
+    let neutral = InputFrame::default();
+    let mut time = -LEAD;
+    for step in 0..60 {
+        // Miss a few frames, then redraw the same device timestamp.
+        time += if step == 24 { 0.62 } else { 0.041 };
+        stage.advance(&mut line, time, neutral, false);
+        if step == 24 {
+            assert!(line.time < time, "bounded work on the stalled frame");
+        }
+    }
+    let tick = stage.snap.tick;
+    stage.advance(&mut line, time, neutral, false);
+    assert_eq!(stage.snap.tick, tick);
+    assert!((line.time - time).abs() < 1e-8);
+    let reset = InputFrame {
+        buttons: Buttons::RESTART,
+        ..Default::default()
+    };
+    time += 0.04;
+    stage.advance(&mut line, time, reset, false);
+    let entry = stage.ride.start().0;
+    for _ in 0..6 {
+        time += 0.04;
+        stage.advance(&mut line, time, reset, false);
+        assert_eq!(stage.ride.start().0, entry, "held restart fires only once");
+        assert_ne!(stage.snap.mode, SkierMode::Crashed);
+        assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0021);
+        assert!((stage.snap.com.z / crate::rhythm::slope::PACE - time - LEAD).abs() < 0.1);
+    }
+}
+
+#[test]
 #[ignore = "needs a GPU and an explicit private output directory"]
 fn pictures() {
     use crate::{

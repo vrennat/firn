@@ -55,11 +55,15 @@ fn strand(i:u32, ski:u32) -> vec3f {
         return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.), 0u);
     }
     let icicles=28u*4u*18u;
-    let arches=6u*32u*6u;
-    let scenery=select(0u,icicles+arches,song.prism.x>.5);
+    let arches=select(0u,6u*32u*6u,song.prism.y>.5);
+    let curtains=select(0u,2u*100u*6u,song.prism.y>.5);
+    let wind=select(0u,12u*18u*6u,song.prism.y>.5);
+    let scenery=select(0u,icicles+arches+curtains+wind,song.prism.x>.5);
     if i-3u<scenery {
         if i-3u<icicles {return iceBlade(i-3u);}
-        return iceBow(i-3u-icicles);
+        if i-3u<icicles+arches {return iceBow(i-3u-icicles);}
+        if i-3u<icicles+arches+curtains {return boreal(i-3u-icicles-arches);}
+        return spindrift(i-3u-icicles-arches-curtains);
     }
     let index = i-3u-scenery;
     let j = index % 6u;
@@ -226,6 +230,12 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let front=1./v.pos.w-d;
         let solid=(1.-smoothstep(-.19,.31,abs(w.x-axisX(w.z))-ridgeWidth(w.z)))*(1.-smoothstep(120.,220.,d));
         let blocked=smoothstep(.0,.083,front)*solid;
+        // In a side-on view a fold can cross the helmet. Let the colour
+        // breathe behind the skier, including when upside down.
+        let relative=song.body.xyz-frame.eye.xyz;
+        let ray=normalize(look);
+        let gap=length(relative-ray*dot(ray,relative));
+        let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
         if v.ski==4u {
             let q=frame.eye.xyz+look/v.pos.w;
@@ -238,13 +248,26 @@ fn contour(w:vec3f,foot:f32)->vec3f {
                 (.38+song.timing.w*.52+song.music.x*.35);
             shade=vec4f(color,visible);
         }
+        if v.ski==7u {
+            let edge=abs(v.uv.x);
+            let tail=1.-abs(v.uv.y);
+            let spark=brush(edge,.083+.21*tail)*tail;
+            let ice=mix(vec3f(.14,.74,1.),vec3f(1.,.22,.5),v.uv.z);
+            let color=mix(ice,vec3f(1.,.55,.08),song.music.z);
+            let alpha=spark*min(1.,v.uv.w)*smoothstep(.38,.86,length(xy))*song.timing.y;
+            shade=vec4f(color*(.67+.69*spark),alpha);
+        }
+        if v.ski==6u {
+            shade=shimmer(v.uv);
+            shade.w*=.16+.84*clear;
+        }
         if v.ski==5u {
             let arc=abs(v.uv.x);
             let fire=mix(prismIce(),prismRose(),v.uv.y);
             let strands=brush(arc,.087)+brush(arc-.49,.035)*.55;
             let halo=brush(arc,.45)*.4;
             shade=vec4f(fire*(.71+strands*.78+.48*song.timing.w)+.45*strands,
-                min(1.,strands+halo)*v.uv.w);
+                min(1.,strands+halo)*v.uv.w*(.31+.69*clear));
         }
         return vec4f(shade.rgb*daylight(),(1.-blocked)*shade.w*(1.-song.counts.z));
     }
@@ -272,7 +295,8 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let ink = mix(spray,amber,v.uv.z*.82);
         let c = ink*(.78+1.14*hot+.37*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
         let a = min(.94,bright+.42*echo+.16*song.prism.x*brush(u-.41,.11))*(1.-smoothstep(.67,1.,u));
-        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,1.,song.prism.x));
+        let suit=.25+.75*smoothstep(.27,.8,length(w-song.body.xyz));
+        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,suit,song.prism.x));
     }
     let source = textureLoad(original,pixel,0).rgb;
     if song.prism.x>.5 {

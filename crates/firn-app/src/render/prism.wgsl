@@ -284,3 +284,105 @@ fn iceBow(index:u32) -> Glider {
     let tint=.5+.47*sin(angle*3.+k*.74+song.timing.x*.77);
     return Glider(onScreen(p-frame.eye.xyz),vec4f(edge,tint,away,band),5u);
 }
+
+// A pair of curtains folds up out of the valley. Interpolate the same
+// fixed rows as the ice so the lower folds stay on the bend through turns.
+// Lift them clear of the snow on the big gaps.
+fn boreal(index:u32) -> Glider {
+    let side=select(-1.,1.,index>=600u);
+    let j=index%6u;
+    let k=(index%600u)/6u+select(0u,1u,j==2u||j>=4u);
+    let i=min(24u,k/4u)+1u;
+    let t=f32(k-(i-1u)*4u)*.25;
+    let edge=select(-1.,1.,j==1u||j==3u||j==5u);
+    let p=song.ridges[i-1u];
+    let a=song.ridges[i];
+    let b=song.ridges[i+1u];
+    let q=song.ridges[i+2u];
+    let z=mix(a.x,b.x,t);
+    let h=a.y+.5*t*((b.y-p.y)+t*((2.*p.y-5.*a.y+4.*b.y-q.y)+t*(3.*(a.y-b.y)-p.y+q.y)));
+    let f=song.flight;
+    let u=saturate((z-f.x)/max(1.,f.z-f.x));
+    let lift=sin(u*3.141593)*step(1.,f.z-f.x);
+    let peak=mix(20.,38.,saturate((f.z-f.x-117.)/58.));
+    let stamp=song.timing.x;
+    let turn=.047*z+side*1.22+song.prism.z*6.-.43*stamp;
+    let fold=.4*sin(.083*z+side*2.+stamp*.38)+sin(turn);
+    let swell=song.music.x;
+    let thick=1.83+1.55*swell+lift*1.65;
+    let x=axisX(z)+side*(18.7+3.4*cos(turn)+lift*3.8+edge*thick*sin(turn*.74));
+    let y=h+3.5+3.08*fold+2.6*swell+lift*peak*.78+edge*thick;
+    let color=.5+.49*sin(turn*.37+side*1.47+stamp*.55);
+    return Glider(onScreen(vec3f(x,y,z)-frame.eye.xyz),vec4f(edge,color,z-song.body.z,side),6u);
+}
+
+// Each passing accent sends a soft crest through the curtain ahead.
+// A successful move carries a second, gold thread out along the bend.
+fn shimmer(uv:vec4f) -> vec4f {
+    let t=song.timing.x;
+    let span=uv.z;
+    let open=smoothstep(-68.,-34.,span)*(1.-smoothstep(110.,275.,span));
+    let knot=.39*sin(span*.056+1.28*t+uv.w);
+    let d=uv.x;
+    let rim=brush(d,.055)+.75*brush(d+knot,.036)+.47*brush(d-knot-.31,.026);
+    let cloud=.34*brush(d,.45)+.21*brush(d+knot,.19);
+    var wave=0.;
+    var color=mix(prismIce(),prismRose(),uv.y);
+    for(var k=0u;k<5u;k++) {
+        let a=song.waves[k];
+        if a.z<.001 { break; }
+        // The highlighted fold closes on the skis, then fans away.
+        let front=max(a.x*38.,-a.x*143.);
+        let near=brush(span-front-d*4.4,9.);
+        let power=smoothstep(-.55,-.24,a.x)*(1.-smoothstep(1.1,2.,a.x));
+        let heat=near*power*(.67+.33*a.z);
+        color=mix(color,mix(vec3f(.014,.89,.99),vec3f(.96,.045,.54),smoothstep(.31,.53,a.w)),heat*.72);
+        wave+=heat;
+    }
+    let reward=brush(span-song.reward.z*117.,8.)*song.along.z;
+    let bloom=min(1.,.19+wave+.14*song.timing.w);
+    let vivid=color*color*(1.23+.48*bloom);
+    let shine=(.21+.94*bloom+.28*song.music.x)*vivid+.095*rim*bloom;
+    let success=vec3f(1.,.42,.04)*reward*(.36+rim*.78);
+    let alpha=(rim+cloud)*(.24+.18*song.music.x+.42*bloom+.28*reward)*open;
+    let soft=1.-smoothstep(.7,.996,abs(d));
+    return vec4f(shine+success,min(.84,alpha)*soft*song.timing.y);
+}
+
+// Wind catches the light in the space between the two curtains. Each
+// needle belongs to a fixed pocket of air, long enough to trace parallax
+// through a banking camera. It fades before reaching the lens.
+fn spindrift(index:u32) -> Glider {
+    let particle=index/6u;
+    let row=song.ridges[15u+particle/18u];
+    let seed=vec2f(row.x,f32(particle%18u)+song.prism.z);
+    let side=select(-1.,1.,particle%2u!=0u);
+    let a=prismNoise(seed);
+    let b=prismNoise(seed+31.);
+    let c=prismNoise(seed-17.);
+    let z=row.x+(a-.5)*19.;
+    let f=song.flight;
+    let u=saturate((z-f.x)/max(1.,f.z-f.x));
+    let lift=sin(u*3.141593)*step(1.,f.z-f.x);
+    let gap=mix(18.,38.,saturate((f.z-f.x-117.)/58.));
+    let h=row.y-.28*(z-row.x)+lift*gap;
+    let x=axisX(z)+side*(5.25+10.8*c);
+    let wind=sin(.073*z+song.timing.x*1.42+8.*a);
+    let y=h+1.81+14.*b-6.*lift+wind*.63;
+    let p=vec3f(x,y,z)-frame.eye.xyz;
+    let dist=length(p);
+    let span=z-song.body.z;
+    let energy=song.timing.w;
+    let fast=.18+.32*song.music.x+.18*energy+.68*song.music.w+.43*song.along.z;
+    let j=index%6u;
+    let edge=select(-1.,1.,j==1u||j==3u||j==5u);
+    let t=select(-1.,1.,j==2u||j>=4u);
+    let toward=normalize(vec3f(song.bend.w+.14*wind,-.30+.13*wind,1.));
+    let across=normalize(cross(p,toward)+vec3f(.00001));
+    let halfWidth=.022+.05*b+.0018*dist;
+    let tail=(.31+1.24*c)*(.39+fast);
+    let pos=onScreen(p+edge*across*halfWidth+t*toward*tail);
+    let alpha=smoothstep(4.8,9.,dist)*(1.-smoothstep(31.,68.,dist))*
+        smoothstep(-40.,-21.,span)*(.26+.46*fast)*(.5+.5*a);
+    return Glider(pos,vec4f(edge,t,c,alpha),7u);
+}

@@ -315,8 +315,18 @@ impl Lights {
 
     pub fn vertices(&self) -> u32 {
         let geometry = if self.prism.x > 0. {
-            // Four crystals per row, plus six open arches on the approach.
-            self.ridges.len() as u32 * 4 * 18 + self.arches.len() as u32 * 32 * 6
+            // Four crystals per row. Open arches and two strips of
+            // aurora have no geometry at all in reduced motion.
+            let crystals = self.ridges.len() as u32 * 4 * 18;
+            let arches = self.arches.len() as u32 * 32 * 6;
+            let curtains = 2 * 100 * 6;
+            let wind = 12 * 18 * 6;
+            crystals
+                + if self.prism.y > 0. {
+                    arches + curtains + wind
+                } else {
+                    0
+                }
         } else {
             0
         };
