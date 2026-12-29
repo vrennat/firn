@@ -499,14 +499,12 @@ impl Net {
             return "Your friend has other snow settings, so you cannot meet".into();
         }
         // Only names this game knows are shown, never what was sent.
-        let place = match firn_world::mountain(&theirs.place) {
-            Some(m) => &m.name,
-            None if theirs.place == crate::settings::TEST_HILL => "the Test Hill",
-            None => return "Your friend is on a mountain you do not have".into(),
-        };
+        if theirs.place != firn_world::HOME {
+            return "Ask your friend to start on Alderhorn with the same version of Firn".into();
+        }
         let weather = game.weather_presets.get(usize::from(theirs.weather));
         let weather = weather.map_or("Custom", |w| &w.name);
-        format!("Your friend is on {place}, {weather}. Go there to meet")
+        format!("Your friend is on Alderhorn. Choose {weather} to meet")
     }
 }
 

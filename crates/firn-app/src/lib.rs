@@ -25,7 +25,7 @@ mod shell;
 mod ui;
 mod version;
 
-/// Where to start instead of the shared mountain.
+/// A drop on the shared mountain or a scene for offline capture.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Choice {
     place: Option<String>,
@@ -608,6 +608,22 @@ mod wisps;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retiring_a_mountain_restores_the_players_alderhorn_run() {
+        let mut settings = settings::UserSettings {
+            drop_index: 12,
+            ..Default::default()
+        };
+        settings.choose_place("sidetrack");
+        settings.drop_index = 3;
+        let saved = settings.to_ron().unwrap();
+        let mut returning = settings::UserSettings::from_ron_recover(&saved);
+        Choice::default().apply(&mut returning);
+        assert_eq!(returning.place, firn_world::HOME);
+        assert_eq!(returning.drop_index, 12);
+        assert_eq!(returning.drops.get("sidetrack"), Some(&3));
+    }
 
     #[test]
     fn the_command_line_picks_a_place() {

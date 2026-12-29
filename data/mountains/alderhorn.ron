@@ -69,13 +69,13 @@
         ),
         (
             name: "Freight Yard",
-            note: "Follow the floodlights. Five progressive jumps on the left and a full box-to-steel jib yard on the right",
+            note: "Five jumps grow taller on the left. Start on a wide box and work up to the steel rails on the right",
             at: (1872,1780), freestyle: true, itinerary: true,
             line: [(1872,1850),(1872,2002),(1872,2152),(1872,2350),(1872,2510),(1840,2640),(1790,2770),(1724,2890),(1684,2990),(1664,3060)],
         ),
         (
             name: "Spillway",
-            note: "Superpipe into a winding gully, finished with an exit hip and rainbow rail into the park junction",
+            note: "Ride the superpipe into a winding gully. Take the hip or the arched rail at the exit",
             at: (1982,1780), freestyle: true,
             line: [(1982,1890),(1982,2175),(1982,2260),(1982,2470),(1958,2582),(1898,2694),(1790,2770),(1724,2890),(1684,2990),(1664,3060)],
             run: Some((width:24,bank:1.2,even:35,clear:Some(34),groomed:true,pitch:Some((5,28)))),
@@ -102,7 +102,7 @@
         ),
         (
             name: "Juniper Park",
-            note: "Beginner progression and creative flow. Butter boxes, Snow Globe bowl, hip, quarterpipe and rollers",
+            note: "Start on low boxes and small jumps. Try the Snow Globe bowl, hip and quarterpipe farther down",
             at: (2027,1780), freestyle: true,
             line: [(2047,1840),(2058,1900),(2058,2040),(2058,2200),(2058,2340),(2054,2444),(2021,2544),(1968,2620),(1898,2694),(1790,2770),(1724,2890),(1684,2990),(1664,3060)],
             run: Some((width:22,bank:1.6,mouth:Some((28,2.2,954)),even:38,clear:Some(34),groomed:true,pitch:Some((5,28)))),

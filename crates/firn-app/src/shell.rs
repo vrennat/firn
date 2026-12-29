@@ -1831,6 +1831,14 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     assert_eq!(session.screen, Screen::Overview);
     assert!(session.parks_only && session.lists_drop(session.settings.drop_index));
     assert_eq!(session.ride.place(), firn_world::HOME);
+    for _ in 0..24 {
+        session.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
     capture(
         "02-parks",
         &mut session,

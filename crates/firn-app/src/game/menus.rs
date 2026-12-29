@@ -272,7 +272,7 @@ impl GameSession {
         }
         if !cfg!(target_arch = "wasm32") {
             items.insert(
-                2,
+                3,
                 MenuItem::new("Ski together", UiCommand::OpenTogether, Tone::Normal),
             );
         }
