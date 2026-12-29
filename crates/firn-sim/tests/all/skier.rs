@@ -2016,19 +2016,29 @@ fn one_ski_rebounding_in_a_fast_turn_stays_with_its_partner() {
             };
             sim.step(&hill, &input);
         }
-        let f = sim.skier.control.sense;
-        sim.skier.feet[outside].velocity += f.normal * 5. - f.right * (turn * 2.);
-        let (mut height, mut gap) = (0_f64, 0_f64);
-        for _ in 0..500 {
-            sim.step(&hill, &steer);
-            assert!(sim.fall().is_none());
-            let s = &sim.skier;
-            let apart = s.ankle(outside) - s.ankle(1 - outside);
-            height = height.max(apart.dot(s.control.sense.normal));
-            gap = gap.max(apart.length());
+        // Change edges over the bigger lip. The boots can stay close
+        // even as the free tip dives and its tail swings up.
+        for (kick, next) in [(5., steer), (6., stick(-turn, 0., 0.))] {
+            let mut sim = sim.clone();
+            let f = sim.skier.control.sense;
+            sim.skier.feet[outside].velocity += f.normal * kick - f.right * (turn * 2.);
+            let (mut height, mut gap, mut angle) = (0_f64, 0_f64, 0_f64);
+            for _ in 0..500 {
+                sim.step(&hill, &next);
+                assert!(sim.fall().is_none());
+                let s = &sim.skier;
+                let apart = s.ankle(outside) - s.ankle(1 - outside);
+                if !s.skis[outside].report.contact && s.skis[1 - outside].report.contact {
+                    height = height.max(apart.dot(s.control.sense.normal));
+                }
+                gap = gap.max(apart.length());
+                let [a, b] = s.feet.each_ref().map(|foot| foot.pose.forward());
+                angle = angle.max(a.angle_between(b).to_degrees());
+            }
+            assert!(height > 0.15, "outside ski never lifted: {height:.3} m");
+            assert!(gap < 0.70, "ankles spread {gap:.3} m in turn {turn}");
+            assert!(angle < 19., "skis opened {angle:.1}° in turn {turn}");
         }
-        assert!(height > 0.15, "outside ski never lifted: {height:.3} m");
-        assert!(gap < 0.70, "ankles spread {gap:.3} m in turn {turn}");
     }
 }
 

@@ -311,7 +311,8 @@ impl Skier {
         let mut control = core::mem::take(&mut self.control);
         let drive = control.drive(self, input, &grind, scene.terrain, dt);
         self.control = control;
-        let drive = grind.drive(self, drive);
+        let mut drive = grind.drive(self, drive);
+        let rebound = self.rebound(&grind, &mut drive.torque);
         self.drive = drive;
         self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
 
@@ -387,7 +388,6 @@ impl Skier {
         let drift = self.ride.drift() - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
-        let rebound = self.rebound(&grind);
 
         for i in 0..2 {
             let leg = self.legs[i];
@@ -460,9 +460,9 @@ impl Skier {
 
     /// A lip can kick one ski up even when both legs are shortening
     /// together. The usual damping along the legs misses that separation.
-    /// Resist only the opening motion, through both foot centres, so the
-    /// pair loses energy without gaining momentum or a turning impulse.
-    fn rebound(&self, grind: &Grind) -> DVec3 {
+    /// Brace the raised boot through the leg and return the force on the
+    /// left foot. The right foot takes the opposite force.
+    fn rebound(&self, grind: &Grind, torque: &mut [DVec3; 2]) -> DVec3 {
         // At lower speeds let the feet follow separate bumps as usual.
         let sense = &self.control.sense;
         if sense.speed <= 25. || self.skis[0].report.contact == self.skis[1].report.contact {
@@ -481,9 +481,23 @@ impl Skier {
         {
             return DVec3::ZERO;
         }
+        let catch = smoothstep(0.20, 0.40, height.abs()) * smoothstep(25., 32., sense.speed);
+
+        // On a deep edge some of the steering effort pitches the ski.
+        // The unloaded boot has lost its usual damping. Calm its pitch
+        // and resist the tip diving below the other ski's line.
+        let foot = &self.feet[high];
+        let other = self.feet[1 - high].pose.forward();
+        let dive = foot.pose.forward().cross(other).dot(sense.right);
+        let rate = foot.spin.dot(sense.right);
+        let brace = self.tune.nose[1] * fmax(0., dive) - self.tune.boot_damp[0] * rate;
+        let limit = self.tune.boot_flex;
+        torque[high] += sense.right * (catch * clamp(brace, -limit, limit));
+
+        // Resist only the opening motion, through both foot centres, so the
+        // pair loses energy without gaining momentum or a turning impulse.
         let axis = gap.normalize();
         let opening = (right.velocity - left.velocity).dot(axis);
-        let catch = smoothstep(0.20, 0.40, height.abs()) * smoothstep(25., 32., sense.speed);
         axis * (self.tune.leg_each * catch * 0.75 * clamp(opening, 0., 1.))
     }
 
