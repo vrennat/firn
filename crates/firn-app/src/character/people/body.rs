@@ -116,7 +116,7 @@ pub struct Form {
     pub scale: f32,
     pub small: f32,
     /// The original face the scalp and hair are fitted to.
-    pub features: usize,
+    features: usize,
     pub face: Traits,
     pub sculpt: Sculpt,
     pub limb: f32,
@@ -161,6 +161,25 @@ impl Form {
         form.face = Traits::sculpted(face, form.woman, form.girth, sculpt);
         form.sculpt = sculpt;
         form
+    }
+
+    pub fn skull(&self) -> Traits {
+        Traits::new(self.features, self.woman, self.girth)
+    }
+
+    /// In front of an ear the hair lies close to the temple, and the chin
+    /// strap starts at the pad. Taper face edits into that fixed surface.
+    pub fn face_point(&self) -> impl Fn(Vec3) -> Vec3 + '_ {
+        let skull = self.skull();
+        move |p| {
+            let temple = step(53., 69., p.x) * step(66., 43., p.z);
+            let q = self.face.moved(p);
+            if temple > 0. && self.sculpt != Sculpt::default() {
+                q.lerp(skull.moved(p), temple)
+            } else {
+                q
+            }
+        }
     }
 
     /// The trunk at a height: pelvis and glutes, waist, rib cage, shoulders.

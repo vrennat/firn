@@ -208,6 +208,26 @@ fn lenses_and_coverings_clear_edited_faces() {
 }
 
 #[test]
+fn the_temple_and_the_top_of_the_chin_strap_stay_on_the_skull() {
+    let pad = Vec3::new(75., 6., -4.);
+    let temple = Vec3::new(71.5, 60., 35.);
+    let cheek = Vec3::new(65., 58., 60.);
+    for face in 0..FACES.len() {
+        let base = Form::of(Body::default(), face, Sculpt::default());
+        let mut edits = Sculpt::default();
+        for step in [1, 7] {
+            edits.0[0] = step;
+            edits.0[2] = step;
+            let form = Form::of(Body::default(), face, edits);
+            let fit = form.face_point();
+            assert_eq!(fit(pad), base.face.moved(pad));
+            assert_eq!(fit(temple), base.face.moved(temple));
+            assert!(fit(cheek).distance(base.face.moved(cheek)) > 2.);
+        }
+    }
+}
+
+#[test]
 fn fitted_gear_follows_the_face_but_the_haircut_stays_in_place() {
     let mut closet = Closet::default();
     for (hair, hat, glasses) in [(3, 6, 2), (4, 0, 0), (5, 2, 3)] {
