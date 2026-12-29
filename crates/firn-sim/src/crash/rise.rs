@@ -458,7 +458,17 @@ impl Ragdoll {
         let hand = from[6 + 3 * low].p;
         let across = goal[SKI].left() * if low == 0 { 1. } else { -1. };
         let place = floor(spawn.x, spawn.z);
-        let beside = place + across * 0.42 + goal[SKI].forward() * 0.12;
+        // With both boots pinned and the low ski overturned, plant
+        // beside the binding so the rising tip can pass the forearm.
+        let back = smoothstep(0., 0.5, from[2].forward().dot(self.mind.normal));
+        let roll = back * smoothstep(0.25, 0.65, left.abs());
+        let tilted = if lost.contains(&true) {
+            0.
+        } else {
+            smoothstep(0., -0.08, from[SKI + low].up().dot(self.mind.normal))
+        };
+        let ahead = 0.12 * (1. - roll * tilted);
+        let beside = place + across * 0.42 + goal[SKI].forward() * ahead;
         // Keep a nearby print. Reach again if the body has to roll over.
         let brace = beside + (hand - beside).with_y(0.).clamp_length_max(0.12);
         let way = glide.normalize_or(spawn.heading);
@@ -629,6 +639,15 @@ impl Ragdoll {
             pelvis.p += r.drift * coast;
             pelvis.q = DQuat::from_scaled_axis(r.spin * coast) * pelvis.q;
         }
+        // Swing a tucked hand around the hip. Taking the shortest
+        // rotation straight to the crouch can cut through the pelvis.
+        let free = 4 + 3 * (1 - r.low);
+        let hand = r.from[free + 2].p - r.from[0].p;
+        let radius = self.tune.width(0);
+        let tucked = smoothstep(0., -0.5 * radius, hand.dot(r.from[2].up()))
+            * smoothstep(radius, 0., hand.dot(r.from[2].left()).abs());
+        let arc = ease(0., 0.18) * (1. - ease(0.18, 0.45));
+        let outward = 0.24 * tucked * arc;
         let joint = |i: usize| {
             let arm = 4 + 3 * r.low;
             let blend = if (arm..arm + 3).contains(&i) {
@@ -637,7 +656,12 @@ impl Ragdoll {
                 down
             };
             let q = r.joints[0][i].slerp(crouch[i], blend);
-            q.slerp(r.joints[1][i], up)
+            let q = q.slerp(r.joints[1][i], up);
+            if i == free && outward > 0. {
+                DQuat::from_rotation_z(-side * outward) * q
+            } else {
+                q
+            }
         };
         let deep = r.deep * (1. - ease(0., 0.48));
         let over = |p: DVec3, room: f64| (terrain.height(p.x, p.z) + room - deep - p.y) * n.y;

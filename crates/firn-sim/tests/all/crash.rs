@@ -1164,6 +1164,34 @@ fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
 }
 
 #[test]
+fn a_tucked_hand_clears_the_hip_on_the_way_up() {
+    let case = cases()
+        .into_iter()
+        .find(|c| c.name == "Tips-FirmGroomed-7-9-l")
+        .unwrap();
+    let mut rested = false;
+    let seen = ski_out(&case, 4., |sim| {
+        rested |= sim.fall().is_some_and(Ragdoll::at_rest);
+    });
+    assert!(rested && seen.up_again);
+    assert!(seen.inside < 0.01, "limb overlap {:.3} m", seen.inside);
+}
+
+#[test]
+fn bracing_beside_a_tipped_ski_leaves_the_forearm_clear() {
+    let case = cases()
+        .into_iter()
+        .find(|c| c.name == "Edge-ColdPowder-13-21-l")
+        .unwrap();
+    let mut rested = false;
+    let seen = ski_out(&case, 4., |sim| {
+        rested |= sim.fall().is_some_and(Ragdoll::at_rest);
+    });
+    assert!(rested && seen.up_again);
+    assert!(seen.pierced < 0.02, "ski overlap {:.3} m", seen.pierced);
+}
+
+#[test]
 fn a_pole_push_carries_the_motion_of_the_falling_hips_into_the_rise() {
     let x = firn_sim::test_hill::Lane::Groomed.centre();
     let z = 60.;
