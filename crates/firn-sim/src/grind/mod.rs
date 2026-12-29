@@ -504,6 +504,15 @@ impl Grind {
                     blow = fmax(blow, foot.velocity.dot(f.along));
                 }
                 self.blow = fmax(self.blow, blow);
+                // A fast hit on the plank edge still trips the skier. Only
+                // push sideways once the shin reaches below the board.
+                // Shoving a boot grazing the top kicks both feet sideways
+                // on the way off a table, even at walking speed.
+                if room > rail.half() + self.tune.shin
+                    && high > -rail.seat_height() - Rail::SEAT_THICKNESS
+                {
+                    continue;
+                }
                 let [firm, damp, most] = self.tune.fend;
                 let into = fmax(-foot.velocity.dot(f.left) * out, 0.0);
                 let push = firm * (room - fabs(side)) + damp * into;

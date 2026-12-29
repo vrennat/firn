@@ -535,15 +535,44 @@ mod tests {
         Rail::build(&plan, &|_, z| -0.1 * z, 3.0, 8.0, DVec3::Z)
     }
 
-    #[test]
-    fn the_bench_only_catches_low_legs_and_the_nearest_falling_body() {
+    fn picnic_table() -> Rail {
         let plan = Plan {
             style: Style::Table,
             width: 0.8,
             height: 0.72,
             ..kinked().plan
         };
-        let rail = Rail::build(&plan, &|_, _| 0., 0., 0., DVec3::Z);
+        Rail::build(&plan, &|_, _| 0., 0., 0., DVec3::Z)
+    }
+
+    #[test]
+    fn a_bench_graze_does_not_shove_the_skier_but_a_hard_strike_can_trip_them() {
+        let rail = picnic_table();
+        let f = rail.at(2.);
+        let shape = crate::ski::SkiShape::preset(Default::default());
+        let mut skier = crate::skier::Skier::new(&shape, Default::default(), &Default::default());
+        skier.pelvis.pose.p = f.p;
+        skier.feet[1].pose.p = f.p + f.up;
+        for sign in [-1., 1.] {
+            let out = f.left * sign;
+            let seat = f.p + out * rail.seat_offset() - f.up * rail.seat_height();
+            let mut hit = |depth: f64, speed: f64| {
+                skier.feet[0].pose.p = seat - f.up * depth;
+                skier.feet[0].velocity = -out * speed;
+                let mut grind = crate::grind::Grind::default();
+                grind.bump(&skier, core::slice::from_ref(&rail));
+                (grind.blow > grind.tune.trip, grind.pull.dot(out))
+            };
+            assert_eq!(hit(-0.01, 7.), (false, 0.));
+            assert_eq!(hit(0.02, 1.), (false, 0.));
+            assert_eq!(hit(0.02, 7.), (true, 0.));
+            assert!(hit(0.08, 1.).1 > 0.);
+        }
+    }
+
+    #[test]
+    fn the_bench_only_catches_low_legs_and_the_nearest_falling_body() {
+        let rail = picnic_table();
         let f = rail.at(2.);
         for sign in [-1., 1.] {
             let side = sign * rail.seat_offset();
