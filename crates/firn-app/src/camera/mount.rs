@@ -19,8 +19,19 @@ pub(super) struct Mount {
     // orientation to distinguish actual rotation from a change of support.
     q: DQuat,
     chest: Option<DQuat>,
+    trick_neck: Option<DQuat>,
     look: DVec2,
     shoulder: f64,
+}
+
+/// When the lens turns past the cheek it must travel with the head.
+/// Pivoting in front of a bent chest would look through the near sleeve.
+pub(crate) fn helmet_eye(s: &Snapshot, eye: DVec3, direction: DVec3) -> DVec3 {
+    let level = direction.with_y(0.);
+    let across = smoothstep(0.6, 0., level.dot(s.upper.forward()))
+        * smoothstep(0.9, 0.45, direction.dot(s.upper.forward()));
+    let beyond = level / level.length().max(0.45);
+    eye.lerp(s.upper.p + DVec3::Y * 0.33 + beyond * 0.28, across)
 }
 
 impl Camera {
@@ -39,13 +50,28 @@ impl Camera {
         let helmet = self.mode == Mode::Helmet;
         let chest = s.upper.q;
         let carrying = s.trick.on || s.mode == SkierMode::Airborne;
+        let backwards = helmet && s.upper.forward().dot(s.velocity.with_y(0.)) < -1.2;
+        if !s.trick.on {
+            self.mount.trick_neck = None;
+        }
         let target = if self.reduced_motion && carrying {
             self.facing() * DQuat::from_rotation_x(-rig.tilt.to_radians())
-        } else if carrying {
-            // Keep the optical axis in the skier's frame. Euler yaw and
-            // pitch would reverse at the top of a flip.
+        } else if s.trick.on {
+            // Carry the neck turn through a trick. Re-evaluating which end
+            // leads in mid-air would reverse the view halfway through a spin.
+            let neck = if let Some(q) = self.mount.trick_neck {
+                q
+            } else if backwards {
+                chest.conjugate() * self.mount.on_snow(s, slope, rig, helmet, false)
+            } else {
+                DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
+            };
+            self.mount.trick_neck = Some(neck);
+            chest * neck
+        } else if carrying && !backwards {
             chest * DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
         } else {
+            // Keep looking over the shoulder on a straight switch jump.
             self.mount
                 .on_snow(s, slope, rig, helmet, self.reduced_motion)
         };
@@ -72,16 +98,17 @@ impl Camera {
             * DQuat::from_rotation_x(-self.mount.look.y - tilt.x)
             * DQuat::from_rotation_z(tilt.y);
 
-        // Keep the mount local to the skier. First-person clothing is
-        // masked in the skin pass, so the waist can't shove the eye forwards.
-        let arm = s.upper.p - s.com + s.upper.up() * rig.up - s.upper.left() * rig.side
+        let forward = q * DVec3::Z;
+        let mut arm = s.upper.p - s.com + s.upper.up() * rig.up - s.upper.left() * rig.side
             + s.upper.forward() * rig.back;
+        if helmet {
+            arm = helmet_eye(s, s.com + arm, forward) - s.com;
+        }
         if !self.ready || rig.carry == 0. {
             self.drag = arm;
         }
         self.drag += (arm - self.drag) * (1. - (-dt * rig.carry).exp());
         let eye = s.com + self.drag + s.upper.up() * (rig.press * tilt.x);
-        let forward = q * DVec3::Z;
         let roll = if self.reduced_motion {
             0.0
         } else {
@@ -114,7 +141,14 @@ impl Mount {
         }
         let switch = smoothstep(-0.18, -0.95, ahead.dot(path));
         let toward = if helmet { 0.41 } else { 0.08 };
-        let shoulder = self.shoulder * if helmet { 2.34 } else { 0.76 };
+        // Follow the run-out even across dead backwards. Unwrap around the
+        // chosen shoulder so a cut onto the same pose faces the same way.
+        let shoulder = if helmet {
+            let back = self.shoulder * std::f64::consts::PI;
+            back + wrap_angle(angle - back)
+        } else {
+            self.shoulder * 0.76
+        };
         let gaze = angle.clamp(-1.25, 1.25) * toward * (1. - switch) + shoulder * switch;
         let heading = yaw + gaze * smoothstep(0.5, 2., speed);
         let ground = slope + rig.level * (-slope).max(0.);
@@ -175,6 +209,75 @@ impl Mount {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ride::Ride;
+    use firn_sim::test_hill::Lane;
+
+    #[test]
+    fn switch_helmet_looks_past_either_shoulder_on_a_cut_and_while_turning() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.velocity = DVec3::new(0., -4., 19.);
+        for sign in [-1., 1.] {
+            let mut camera = Camera {
+                mode: Mode::Helmet,
+                ..Default::default()
+            };
+            let mut last = None;
+            for i in 0..=240 {
+                // Cross dead backwards and return over the same shoulder.
+                let yaw = sign * (3.35 - (i as f64 - 120.).abs() * 3.35 / 120.);
+                s.upper.q = DQuat::from_rotation_y(yaw) * DQuat::from_rotation_x(0.6);
+                s.upper.p = s.com + s.upper.up() * 0.32;
+                let v = camera.update(&s, &*ride.hill, 1. / 60., Default::default(), DVec2::ZERO);
+                if let Some((eye, aim)) = last {
+                    assert!(v.eye.distance(eye) < 0.10, "step {i}");
+                    assert!(v.direction.angle_between(aim) < 0.11, "step {i}");
+                }
+                last = Some((v.eye, v.direction));
+                if (yaw.abs() - std::f64::consts::PI).abs() < 0.22 {
+                    let mut cut = Camera {
+                        mode: Mode::Helmet,
+                        ..Default::default()
+                    };
+                    let seek = cut.update(&s, &*ride.hill, 0., Default::default(), DVec2::ZERO);
+                    for view in [v, seek] {
+                        let eye = view.eye - s.upper.p;
+                        assert!(eye.z > 0.18 && eye.length() < 0.5, "step {i} {eye:?}");
+                        assert!(view.direction.with_y(0.).normalize().z > 0.95, "step {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switch_helmet_keeps_the_landing_in_sight_through_takeoff_and_touchdown() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.velocity = DVec3::new(0., -3., 20.);
+        s.upper.q = DQuat::from_rotation_y(3.0) * DQuat::from_rotation_x(0.6);
+        let mut camera = Camera {
+            mode: Mode::Helmet,
+            ..Default::default()
+        };
+        for frame in 0..180 {
+            s.mode = if (15..135).contains(&frame) {
+                SkierMode::Airborne
+            } else {
+                SkierMode::Skiing
+            };
+            if frame == 70 {
+                camera.reset_cut();
+            }
+            s.trick.on = (100..135).contains(&frame);
+            let view = camera.update(&s, &*ride.hill, 1. / 60., Default::default(), DVec2::ZERO);
+            assert!(
+                view.direction.with_y(0.).normalize().z > 0.95,
+                "frame {frame}"
+            );
+            assert!(view.eye.z > s.upper.p.z + 0.18, "frame {frame}");
+        }
+    }
 
     #[test]
     fn landing_flex_is_stronger_on_the_chest_and_recovers_at_any_frame_rate() {
