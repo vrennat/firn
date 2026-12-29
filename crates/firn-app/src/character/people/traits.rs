@@ -15,6 +15,8 @@ pub struct Traits {
     jaw_width: f32,
     /// How much farther down and ahead the chin is.
     pub chin_at: [f32; 2],
+    /// Extra reach of the whole chin, including its underside.
+    projection: f32,
     /// Share by which all below the eyes is longer.
     pub long: f32,
     /// How sharp the edge of the jaw is from the ear to the chin.
@@ -22,6 +24,8 @@ pub struct Traits {
     /// Fullness of the cheeks, and how far the cheekbones stand out.
     pub cheek: f32,
     pub bone: f32,
+    /// Carry a pronounced cheekbone farther into the cheek.
+    broad_arch: bool,
     /// Ridge over the eyes.
     pub ridge: f32,
     /// Nose: share by which it is wider, longer by, higher bridge by, tip up by, and share
@@ -30,6 +34,9 @@ pub struct Traits {
     /// Shares by which the lips are fuller and the mouth is wider.
     pub lips: f32,
     pub mouth: f32,
+    /// At the stops the skin around the corners has to move too.
+    stretch: f32,
+    pout: f32,
     /// Eyes: how far the upper lid is raised, how much higher the outer corner is,
     /// farther apart by, and how much of a fold hides the upper lid, 0 to 1.
     pub eyes: [f32; 4],
@@ -50,14 +57,18 @@ const MIDDLE: Traits = Traits {
     chin: 0.,
     jaw_width: 0.,
     chin_at: [0.; 2],
+    projection: 0.,
     long: 0.,
     edge: 1.2,
     cheek: 0.,
     bone: 0.,
+    broad_arch: false,
     ridge: 0.,
     nose: [0.; 5],
     lips: 0.,
     mouth: 0.,
+    stretch: 0.,
+    pout: 0.,
     eyes: [0.; 4],
     lashes: 0.2,
     brows: [4.4, 0., 0.],
@@ -214,7 +225,6 @@ impl Traits {
         Self {
             jaw: of(|t| t.jaw) + 0.045 * girth,
             chin: of(|t| t.chin) + 0.03 * girth,
-            jaw_width: 0.,
             chin_at: std::array::from_fn(|i| mix(a.chin_at[i], b.chin_at[i], woman)),
             long: of(|t| t.long),
             edge: of(|t| t.edge) - 0.5 * girth,
@@ -230,6 +240,7 @@ impl Traits {
             age: of(|t| t.age),
             freckles: of(|t| t.freckles),
             neck: of(|t| t.neck) - 0.05 * girth,
+            ..MIDDLE
         }
     }
 
@@ -246,9 +257,19 @@ impl Traits {
             t = Self::new(face, 0.5 + 0.5 * sculpt.offset(13), girth);
             t.neck = neck;
         }
-        t.jaw_width = 0.12 * sculpt.offset(0);
+        // Keep both fine adjustments on either side of centre. Only the
+        // stops reach past the usual range, with room for a longer profile
+        // in front than between the chin and the neck.
+        let end = |i: usize, low: f32, high: f32| match sculpt.0[i] {
+            1 => low,
+            7 => high,
+            _ => 0.,
+        };
+        t.jaw_width = 0.12 * sculpt.offset(0) + end(0, -0.19, 0.24);
         t.chin_at[1] += 6. * sculpt.offset(1);
-        t.bone += 3.6 * sculpt.offset(2);
+        t.projection = end(1, -15., 26.);
+        t.bone += 3.6 * sculpt.offset(2) + end(2, -10., 10.);
+        t.broad_arch = matches!(sculpt.0[2], 1 | 7);
         t.eyes[2] += 3.2 * sculpt.offset(3);
         t.eyes[0] += 1.8 * sculpt.offset(4);
         t.brows[1] += 4.5 * sculpt.offset(5);
@@ -256,6 +277,8 @@ impl Traits {
         t.nose[2] += 4.5 * sculpt.offset(7);
         t.mouth += 0.14 * sculpt.offset(8);
         t.lips += 0.48 * sculpt.offset(9);
+        t.stretch = end(8, -0.36, 0.36);
+        t.pout = end(9, -1., 1.);
         for (step, amount) in [(sculpt.0[10], &mut t.age), (sculpt.0[11], &mut t.freckles)] {
             if step != 0 {
                 *amount = f32::from(step - 1) / 6.;
@@ -278,9 +301,18 @@ impl Traits {
         // The preset can shape the whole lower face. A jaw edit alone
         // fades out at the corners of the mouth and below the lower lip.
         let sides = step(27., 49., p.x).max(step(-3., -24., p.y));
-        q.x += p.x * jaw * sides * self.jaw_width;
+        let wide = if self.jaw_width.abs() > 0.12 {
+            step(62., -4., p.y) * step(-74., -43., p.y) * step(-50., -10., p.z)
+        } else {
+            jaw
+        };
+        q.x += p.x * wide * sides * self.jaw_width;
         q.y -= self.chin_at[0] * chin;
         q.z += self.chin_at[1] * chin;
+        if self.projection != 0. {
+            let tip = step(1., -30., p.y) * step(-72., -45., p.y) * step(5., 85., p.z);
+            q.z += self.projection * tip;
+        }
         // Its edge stands out from the ear to the chin, over a hollow.
         let rim = curve(
             &[(-20., 3.), (3., -2.), (34., -21.), (62., -35.), (87., -43.)],
@@ -293,7 +325,12 @@ impl Traits {
         // Cheeks fill out to the side and ahead.
         let cheek = near(46., 20., 40., 46.) * front;
         q += Vec3::new(0.75, 0., 0.66) * (self.cheek * cheek);
-        q += Vec3::new(0.85, 0., 0.5) * (self.bone * near(62., 55., 26., 22.));
+        let arch = if self.broad_arch {
+            near(61., 53., 34., 37.)
+        } else {
+            near(62., 55., 26., 22.)
+        };
+        q += Vec3::new(0.85, 0., 0.5) * (self.bone * arch);
         q.z += self.ridge * near(20., 95., 46., 17.) * front;
         // The nose.
         let [wide, long, high, up, flat] = self.nose;
@@ -312,6 +349,21 @@ impl Traits {
         q.x *= 1. + self.mouth * mouth;
         q.y += self.lips * mouth * (p.y - 8.2) * 0.5 * step(27., 14., p.x);
         q.z += self.lips * mouth * 2.0 * step(24., 8., p.x);
+        if self.stretch != 0. || self.pout != 0. {
+            // Spread a very wide mouth into the cheek, carrying its
+            // corners with it. Keep the vermilion border off the nose.
+            let around = step(-20., 3., p.y) * step(33., 15., p.y) * front;
+            // Give the corners room on a pinched jaw as well.
+            let reach = if self.jaw_width < 0. && self.stretch > 0. {
+                61.
+            } else {
+                52.
+            };
+            q.x += self.stretch * p.x * step(reach, 25., p.x) * around;
+            let full = step(25., 10., p.x) * around * self.pout;
+            q.y += full * (p.y - 8.2) * 0.35;
+            q.z += full * if full > 0. { 7. } else { 3. };
+        }
         // All below the eyes, down to the foot of the neck.
         let low = (68. - p.y).max(0.);
         q.y -= self.long * low * step(-112., -50., p.y);
