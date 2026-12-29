@@ -20,7 +20,7 @@ mod gates;
 mod groundwork;
 mod photos;
 mod render;
-#[cfg(all(test, feature = "rhythm", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
 mod rhythm;
 mod ride;
 mod shell;

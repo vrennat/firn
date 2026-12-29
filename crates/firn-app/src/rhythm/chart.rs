@@ -67,7 +67,14 @@ impl Chart {
         Self { accents, light }
     }
 
+    pub fn silent(&self) -> bool {
+        self.light.iter().all(|v| *v == 0.)
+    }
+
     pub fn light(&self, seconds: f64) -> f32 {
+        if seconds < 0. {
+            return 0.;
+        }
         self.light
             .get((seconds * HZ as f64) as usize)
             .copied()

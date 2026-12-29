@@ -182,6 +182,8 @@ struct Game {
     net: Option<crate::net::Net>,
     locals: crate::net::local::Locals,
     audio: Option<AudioEngine>,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    rhythm: crate::rhythm::Rhythm,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
     cursor: SkiCursor,
@@ -307,6 +309,8 @@ impl Game {
             net: None,
             locals: Default::default(),
             audio: None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            rhythm: Default::default(),
             haptics,
             input: Controls::new(),
             cursor: SkiCursor::default(),
@@ -372,6 +376,8 @@ impl Game {
     }
 
     fn shutdown(&mut self) {
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm.suspend();
         self.cursor.release(&*self.window);
         self.haptics.set_paused(true);
         self.haptics.sink_mut().stop();
@@ -464,6 +470,8 @@ impl Game {
         // Out of sight nothing waits for the screen: do not run in circles.
         #[cfg(not(target_arch = "wasm32"))]
         if self.gone() {
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            self.rhythm.suspend();
             self.cursor.release(&*self.window);
             std::thread::sleep(std::time::Duration::from_millis(16));
             return;
@@ -495,6 +503,8 @@ impl Game {
             // The same, as a Mac says it.
             #[cfg(not(target_arch = "wasm32"))]
             Frame::Occluded => {
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                self.rhythm.suspend();
                 self.cursor.release(&*self.window);
                 std::thread::sleep(std::time::Duration::from_millis(16));
                 return;
@@ -698,6 +708,12 @@ impl Game {
                 net.follow(&mut self.session.ride);
             }
         }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm.frame(
+            &mut self.session,
+            self.focused && !self.cursor.occluded && !self.cursor.suspended && !note_frozen,
+            offline,
+        );
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
@@ -931,6 +947,10 @@ impl Game {
                     }
                     #[cfg(target_arch = "wasm32")]
                     let _ = session;
+                    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                    if !tuning_open && !note_frozen {
+                        self.rhythm.paint(ctx, &ui_theme, session);
+                    }
                     self.cursor.apply_icon(ctx);
                 },
             )
@@ -1187,6 +1207,8 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if let Some(g) = self.game.borrow_mut().as_mut() {
             g.cursor.suspended = true;
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            g.rhythm.suspend();
             g.cursor.release(&*g.window);
         }
     }
@@ -1317,6 +1339,19 @@ impl ApplicationHandler for App {
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
         g.cursor.on_window_event(&*g.window, &event);
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        match &event {
+            // Keep local paths out of UI state and the feedback recorder.
+            WindowEvent::DroppedFile(file) => {
+                if g.net.is_none() && !g.tuning_open {
+                    g.rhythm.file(&mut g.session, file.clone());
+                }
+                return;
+            }
+            WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled => return,
+            WindowEvent::Focused(false) | WindowEvent::Occluded(true) => g.rhythm.suspend(),
+            _ => {}
+        }
 
         if matches!(
             &event,
@@ -1394,6 +1429,10 @@ impl ApplicationHandler for App {
                     let block_keys = false;
                     if event.state.is_pressed() {
                         if g.focused && !event.repeat && !block_keys && !consumed {
+                            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                            if !g.tuning_open {
+                                g.rhythm.key(&mut g.session, key);
+                            }
                             g.input.key_event(key, true);
                         }
                     } else {
