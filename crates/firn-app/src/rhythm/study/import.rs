@@ -123,9 +123,23 @@ fn local_drop() {
     assert!(r.song.is_some());
     r.frame(&mut g, true, false);
     assert!(r.song.is_none(), "joining another skier");
-    r.file(&mut g, clicks);
+    r.file(&mut g, clicks.clone());
     assert!(r.loading.is_some());
     g.apply_command(crate::game::UiCommand::QuitToTitle);
     wait_loading(&mut r, &mut g);
     assert!(r.song.is_none(), "quit while importing");
+
+    r.file(&mut g, clicks);
+    wait_loading(&mut r, &mut g);
+    assert!(r.song.is_some(), "armed at the title");
+    g.drop_in_sync().unwrap();
+    let start = Instant::now();
+    while r.song.is_some() {
+        assert!(start.elapsed().as_secs() < 16);
+        r.frame(&mut g, true, true);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    assert!(start.elapsed().as_secs_f64() >= 10.9);
+    assert_eq!(g.screen, crate::game::Screen::Skiing);
+    assert!(g.status_banner.as_ref().unwrap().0.contains("Best chain"));
 }

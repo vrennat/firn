@@ -312,7 +312,12 @@ mod tests {
             clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
             let mut block = vec![0.0_f32; 4 * device as usize * 2 + 4];
             tape.fill(&mut block, 4, &clock, 50_000);
-            let peak = block.chunks_exact(4).position(|s| s[0] > 0.35).unwrap();
+            let peak = block
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .position(|s| s[0] > 0.35)
+                .unwrap();
             assert_eq!(peak, device as usize * 2);
             assert!(block[4 * peak + 1] < -0.35);
             assert_eq!(&block[4 * peak + 2..], &[0., 0.]);
