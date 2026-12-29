@@ -714,6 +714,9 @@ impl Game {
             self.focused && !self.cursor.occluded && !self.cursor.suspended && !note_frozen,
             offline,
         );
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm
+            .light(&self.session, &mut self.renderer.afterglow);
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();

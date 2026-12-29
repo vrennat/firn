@@ -1,0 +1,226 @@
+// Afterglow. First triangle is the mountain. The remaining triangles
+// sweep the two ski tails through the same lens and depth buffer.
+struct Pair { left: vec4f, right: vec4f }
+struct Lights {
+    timing: vec4f, // clock, opacity, level, nearby attack
+    music: vec4f, // wide energy, treble share, grind, flight
+    feet: vec4f,
+    body: vec4f,
+    along: vec4f,
+    reward: vec4f,
+    lip: vec4f,
+    rail: array<vec4f,2>,
+    waves: array<vec4f,5>,
+    tails: array<Pair,72>,
+}
+@group(0) @binding(1) var original: texture_2d<f32>;
+@group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
+@group(0) @binding(3) var<uniform> song: Lights;
+
+struct Glider {
+    @builtin(position) pos: vec4f,
+    @location(0) uv: vec4f,
+    @location(1) @interpolate(flat) ski: u32,
+}
+
+fn strand(i:u32, ski:u32) -> vec3f {
+    let sample = song.tails[i];
+    let tail = select(sample.left.xyz, sample.right.xyz, ski == 2u);
+    let elapsed = max(0.,song.timing.x-sample.left.w);
+    let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
+    let spread = 1.-exp(-elapsed*7.);
+    let air = song.music.w;
+    let fan = spread*(.12 + .26*abs(song.body.w) + .24*sample.right.w) +
+        air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
+    return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed,0.);
+}
+
+@vertex fn emit(@builtin(vertex_index) i:u32) -> Glider {
+    if i < 3u {
+        let xy = vec2f(f32(i & 1u)*4.-1., f32(i >> 1u)*4.-1.);
+        return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.), 0u);
+    }
+    let index = i-3u;
+    let ski = 1u + ((index / 6u) % 2u);
+    let j = index % 6u;
+    let along = select(0u, 1u, j == 2u || j >= 4u);
+    let n = index / 12u + along;
+    let u = select(-1., 1., j == 1u || j == 3u || j == 5u);
+    let p = strand(n,ski)-frame.eye.xyz;
+    let v = strand(max(n,1u)-1u,ski)-strand(min(n+1u,71u),ski);
+    let across = cross(v,p);
+    let axis = across / max(.0001,length(across));
+    let age = song.timing.x-song.tails[n].left.w;
+    let rail = song.tails[n].right.w;
+    let light = song.timing.w;
+    let spread = .148 + .042*song.music.w + .053*rail + .028*song.along.z + .045*light;
+    let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age));
+    let clip = onScreen(p + axis*(u*wide));
+    return Glider(clip,vec4f(u,age,rail,wide),ski);
+}
+
+fn linearLight(c:vec3f) -> f32 {return dot(c,vec3f(.213,.715,.072));}
+fn brush(distance:f32, width:f32) -> f32 {
+    let x = distance / max(.001,width);
+    return 1. / (1. + x*x);
+}
+
+// Broken bands of colour suspended at different depths in the valley.
+// Reconstruct the direction including Firn's lens so the folds turn with
+// the mountain. There is no screen wobble or change to the field of view.
+fn valley(c:vec3f, ray:vec3f, d:f32) -> vec3f {
+    let open = song.music.x;
+    let clock = song.timing.x;
+    let deep = smoothstep(18.,215.,d);
+    let exposed = smoothstep(800.,4200.,d);
+    let y = ray.y;
+    let u = ray.x*3.2 - ray.z*1.7 + .058*clock;
+    let fold = sin(2.4*u + .15*clock + 1.3*sin(1.4*u))*.083;
+    let ridge = .05 + .10*sin(u-.12*clock) + fold;
+    let lift = y - ridge - open*.072;
+    let b = brush(lift,.105);
+    let l = brush(lift+.09+.068*sin(u*2.65+clock*.17),.045);
+    let veil = brush(lift-.12+.11*sin(u*1.9),.21);
+    let thread = .5 + .5*sin(21.*u + 4.8*fold + 2.3*sin(7.*u + y*3.));
+    let ice = mix(vec3f(.002,.32,1.),vec3f(.002,1.,.55),song.music.y);
+    let blossom = mix(vec3f(.79,.001,.49),vec3f(1.,.09,.012),.48+.45*sin(1.73*u));
+    let aurora = mix(ice,blossom,open);
+    let rim = mix(vec3f(.34,.04,.94),vec3f(.05,.62,.86),open);
+    let lum = linearLight(c);
+    let scale = daylight();
+    let rift = brush(lift+.008+.03*sin(u*3.),.014);
+    let frill = brush(lift+.037+.03*sin(u*3.),.0035);
+    let streaks = pow(thread,3.);
+    let field = (.08 + .34*streaks)*b*aurora + (.28*l + .032*veil)*rim +
+        (.22*rift + .11*frill)*aurora;
+    let snow = c*mix(vec3f(.054,.18,.49),vec3f(.31,.073,.32),open);
+    let sky = vec3f(.009,.006,.042) + vec3f(.012,.017,.057)*saturate(.8-y);
+    let haze = field*(.18+.81*exposed) + .025*b*aurora;
+    let shaded = mix(snow,sky*(.45*scale+.55*lum),exposed*.98);
+    let scattered = haze*(scale*.46+min(lum,scale*1.25));
+    let mist = .08*brush(y+.16,.055)*aurora*(.4*scale+lum);
+    return mix(c,shaded+scattered+mist,deep);
+}
+
+// The launch and rails are the existing features. Split light along either
+// edge leaves the approach, the surface of the lip and the runout visible.
+fn parkLight(w:vec3f, foot:f32) -> vec3f {
+    var c = vec3f(0.);
+    let pulse = song.timing.w;
+    let halfWidth = length(song.lip.zw);
+    if halfWidth > .01 {
+        let axis = song.lip.zw/halfWidth;
+        let q = w.xz - song.lip.xy;
+        let x = abs(dot(q,axis));
+        let z = dot(q,vec2f(-axis.y,axis.x));
+        let ramp = smoothstep(-23.,-11.,z)*(1.-smoothstep(-.12,1.1,z));
+        let trail = brush(x-halfWidth*.86,.105+foot*.44)*ramp;
+        let tip = brush(z,.14+foot*.6)*smoothstep(.45,1.8,x)*(1.-smoothstep(halfWidth-.2,halfWidth+.3,x));
+        c += vec3f(1.,.29,.043)*(.72+.64*pulse)*(trail+tip);
+    }
+    let r = song.rail[0];
+    let lengthRail = song.rail[1].w;
+    if lengthRail > .01 {
+        let end = song.rail[1].xyz;
+        let dir = normalize(end-r.xyz);
+        let f = clamp(dot(w-r.xyz,dir),0.,lengthRail);
+        let delta = w-r.xyz-dir*f;
+        let track = abs(length(delta.xz)-r.w);
+        let run = brush(track,.092+foot*.32)*brush(delta.y,.48);
+        let flow = .8+.2*cos(f*1.8-7.*song.timing.x);
+        c += vec3f(.08,.83,1.)*run*flow*(.58+pulse*.46+song.music.z*.66);
+    }
+    return c;
+}
+
+// A pulse is a contour on the visible surface, timed relative to the
+// boots. Its distance varies with travel speed and shrinks to zero on beat.
+fn contour(w:vec3f,foot:f32)->vec3f {
+    let delta = w.xz - song.feet.xz;
+    let across = vec2f(song.along.y,-song.along.x);
+    let x = abs(dot(delta,across));
+    let z = dot(delta,song.along.xy);
+    var color = vec3f(0.);
+    let opened = song.music.x;
+    let cold = mix(vec3f(.01,.85,.87),vec3f(.12,.50,1.),opened);
+    let warm = mix(vec3f(.89,.045,.72),vec3f(1.,.096,.25),opened);
+    for (var k=0u;k<5u;k++) {
+        let a = song.waves[k];
+        if a.z < .001 {break;}
+        let width = 6.2 + 1.7*max(a.x,0.);
+        let edge = x/width;
+        let vis = (1.-smoothstep(.78,1.,edge))*smoothstep(-.55,-.06,a.x)
+            * (1.-smoothstep(1.65,2.4,a.x));
+        let dy = z - a.y - edge*edge*2.4;
+        let notch = .25+.75*smoothstep(.4,1.65,x);
+        let band = brush(dy,.11+min(foot*.47,.28));
+        let hair = brush(dy+.62,.043+min(foot*.38,.17));
+        let wing = brush(dy,.72)*.28;
+        let paint = mix(cold,warm,smoothstep(.36,.57,a.w));
+        color += paint*vis*notch*(band+wing+hair*.52)*(.71+.42*a.z);
+    }
+    if song.along.z > 0. {
+        let age = song.reward.z;
+        let size = 5.+song.along.w*1.8;
+        let dt = length(w.xz-song.reward.xy) - size*(1.-exp(-age*3.7));
+        let radius = brush(dt,.19+foot*.4)+.28*brush(dt-.88,.11+foot*.45);
+        color += song.along.z*radius*mix(warm,vec3f(1.,.58,.1),song.along.w/3.);
+    }
+    return color;
+}
+
+@fragment fn afterglow(v:Glider) -> @location(0) vec4f {
+    let pixel = vec2i(v.pos.xy);
+    let z = textureLoad(mountainDepth,pixel,0);
+    let d = .06/max(z,.00001);
+    let xy = (v.pos.xy/vec2f(textureDimensions(mountainDepth))-.5)*vec2f(2.,-2.);
+    let look = lookAlong(xy);
+    let p = look*d;
+    let w = p+frame.eye.xyz;
+    let dx = dpdx(w);
+    let dy = dpdy(w);
+    let foot = min(1.,length(fwidth(w.xz)));
+    let mixIn = song.timing.y;
+    let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
+    if v.ski != 0u {
+        let u = abs(v.uv.x);
+        let age = max(0.,v.uv.y);
+        let tail = (1.-smoothstep(.04,1.035,age))*smoothstep(0.,.022,age);
+        let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
+        let bright = brush(u,.12) + .41*brush(u,.4);
+        let hot = song.timing.w;
+        let amber = vec3f(1.,.24,.003);
+        let spray = mix(vec3f(.002,.61,1.),vec3f(1.,.003,.26),f32(v.ski-1u));
+        let ink = mix(spray,amber,v.uv.z*.82);
+        let c = ink*(.93+.59*hot+.37*song.along.z) + vec3f(.22*brush(u,.068));
+        let a = min(.94,bright)*(1.-smoothstep(.67,1.,u));
+        return vec4f(c*daylight(),a*tail*mixIn*hidden*subject);
+    }
+    let source = textureLoad(original,pixel,0).rgb;
+    let local = source*mix(vec3f(.12,.265,.58),vec3f(.32,.151,.49),song.music.x);
+    let clean = mix(source,local,.97*subject);
+    var c = valley(source,normalize(p),length(p));
+    c = mix(clean,c,smoothstep(38.,176.,d));
+    if d<146. && song.feet.w>0. {
+        let delta = w-song.feet.xyz;
+        let near = 1.-smoothstep(73.,139.,d);
+        let n = cross(dx,dy);
+        let ground = smoothstep(.32,.88,abs(n.y)/max(length(n),.0000001));
+        // Preserve the skier and the centre of the landing.
+        let clearance = smoothstep(.46,1.22,length(delta.xz))
+            + .65*(1.-smoothstep(.08,.45,delta.y));
+        let snow = ground*min(clearance,1.)*near;
+        let paint = contour(w,foot)+parkLight(w,foot);
+        let sat = mix(vec3f(.005,.24,.48),vec3f(.62,.024,.16),song.music.x);
+        let pool = brush(length(delta),2.2)*sat*(.24+song.timing.w);
+        let x = dot(delta.xz,vec2f(song.along.y,-song.along.x));
+        let edge = smoothstep(3.2,11.,abs(x))*(1.-smoothstep(30.,68.,abs(x)));
+        let phase = w.y*.65 + .75*sin(.24*x+.045*w.z) + song.timing.x*.88;
+        let line = brush(sin(phase),.089);
+        let facet = .12+.14*sin(phase*.5)+.38*line;
+        let frost = mix(vec3f(.006,.42,.58),vec3f(.56,.011,.30),song.music.x);
+        let reflected = facet * edge * frost;
+        c += (paint*.76+pool+reflected)*snow*subject*(daylight()*.73+min(linearLight(c),daylight())*.36);
+    }
+    return vec4f(mix(source,c,mixIn),1.);
+}

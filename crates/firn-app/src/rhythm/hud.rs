@@ -121,7 +121,13 @@ fn award(link: Link) -> String {
         Move::Spin => "Rotation",
         Move::Grab => "Grab",
         Move::Land => "Landed",
-        Move::Trick(t) => return format!("{}  +{}", t.name(), link.points),
+        Move::Trick(t) => {
+            let mut name = t.name();
+            if let Some(cap) = name.get_mut(..1) {
+                cap.make_ascii_uppercase();
+            }
+            return format!("{name}  +{}", link.points);
+        }
     };
     let timing = if link.offset.abs() > WINDOW {
         "Bonus"
@@ -186,7 +192,7 @@ pub(super) fn score(ctx: &Context, theme: &UiTheme, game: &GameSession, line: &L
         p.line_segment([at(x(0.), 40.), at(x(0.), 56.)], (2.0 * scale, ICE));
         for a in line.upcoming() {
             let t = a.at - line.time;
-            let ink = if a.bright > 0.2 { ROSE } else { ICE };
+            let ink = if a.bright > 0.46 { ROSE } else { ICE };
             p.circle_filled(at(x(t), 48.), (3.4 + 1.9 * a.strength) * scale, ink);
         }
     }

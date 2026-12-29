@@ -5,7 +5,10 @@ mod chart;
 mod decode;
 mod energy;
 mod hud;
+mod lights;
 mod line;
+mod show;
+pub(crate) use show::Show;
 mod player;
 #[cfg(test)]
 mod study;
@@ -77,6 +80,14 @@ impl Rhythm {
             }
             Err(_) => message(game, "Couldn’t open music."),
         }
+    }
+
+    pub fn light(&self, game: &GameSession, show: &mut Show) {
+        let paint = !self.quiet && live(game);
+        show.frame(
+            game,
+            self.song.as_ref().filter(|_| paint).map(|(line, _)| line),
+        );
     }
 
     pub fn suspend(&self) {

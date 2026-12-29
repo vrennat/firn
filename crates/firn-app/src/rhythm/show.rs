@@ -1,0 +1,137 @@
+//! Optional HDR pass after the real geometry and before Firn's usual post
+//! processing. No changes to the scene layout, metering or camera. A quiet
+//! run resolves straight to the usual target and never executes this pass.
+use super::{
+    GameSession, Line,
+    lights::{History, Lights},
+};
+use crate::{
+    post::{HDR, Targets},
+    render::{Gpu, attachment, bind, buffer, pipeline, shader, texture},
+};
+use wgpu::*;
+
+#[derive(Default)]
+pub(crate) struct Show {
+    history: History,
+    lights: Option<Lights>,
+    pass: Option<Pass>,
+}
+
+struct Pass {
+    pipeline: RenderPipeline,
+    params: Buffer,
+    bound: Option<Bound>,
+}
+
+struct Bound {
+    id: u64,
+    scene: TextureView,
+    group: BindGroup,
+}
+
+impl Show {
+    pub(super) fn frame(&mut self, g: &GameSession, line: Option<&Line>) {
+        self.lights = if let Some(line) = line.filter(|_| !g.settings.reduced_motion) {
+            Some(self.history.next(g, line))
+        } else {
+            self.history = History::default();
+            None
+        };
+    }
+
+    pub fn resolve<'a>(&'a mut self, gpu: &Gpu, t: &'a Targets, frame: &Buffer) -> &'a TextureView {
+        let Some(lights) = &self.lights else {
+            return &t.hdr;
+        };
+        let pass = self.pass.get_or_insert_with(|| Pass::new(&gpu.device));
+        if pass.bound.as_ref().is_none_or(|b| b.id != t.id) {
+            pass.bind(&gpu.device, t, frame);
+        }
+        gpu.queue
+            .write_buffer(&pass.params, 0, bytemuck::bytes_of(lights));
+        &pass.bound.as_ref().unwrap().scene
+    }
+
+    pub fn draw(&self, encoder: &mut CommandEncoder, t: &Targets) {
+        let (Some(lights), Some(pass)) = (&self.lights, &self.pass) else {
+            return;
+        };
+        let bound = pass.bound.as_ref().unwrap();
+        let mut draw = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Afterglow"),
+            color_attachments: &[attachment(&t.hdr, None, LoadOp::Clear(Color::BLACK))],
+            ..Default::default()
+        });
+        draw.set_pipeline(&pass.pipeline);
+        draw.set_bind_group(0, &bound.group, &[]);
+        draw.draw(0..lights.vertices(), 0..1);
+    }
+}
+
+impl Pass {
+    fn new(d: &Device) -> Self {
+        let shader = shader(
+            d,
+            concat!(
+                include_str!("../light.wgsl"),
+                include_str!("../render/afterglow.wgsl")
+            ),
+        );
+        let mut state = ColorTargetState::from(HDR);
+        state.blend = Some(BlendState::ALPHA_BLENDING);
+        Self {
+            pipeline: pipeline(
+                d,
+                &shader,
+                None,
+                "emit",
+                Some(("afterglow", state)),
+                &[],
+                None,
+                1,
+            ),
+            params: buffer(d, size_of::<Lights>(), BufferUsages::UNIFORM),
+            bound: None,
+        }
+    }
+
+    fn bind(&mut self, d: &Device, t: &Targets, frame: &Buffer) {
+        let scene = texture(
+            d,
+            "Afterglow input",
+            t.size[0],
+            t.size[1],
+            1,
+            HDR,
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
+        let group = bind(
+            d,
+            &self.pipeline.get_bind_group_layout(0),
+            &[
+                frame.as_entire_binding(),
+                BindingResource::TextureView(&scene),
+                BindingResource::TextureView(&t.depth),
+                self.params.as_entire_binding(),
+            ],
+        );
+        self.bound = Some(Bound {
+            id: t.id,
+            scene,
+            group,
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn afterglow_pipeline() {
+    let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+    let mut pass = Pass::new(&g.device);
+    let targets = Targets::new(&g.device, [512, 288]);
+    let camera = buffer(&g.device, 8192, BufferUsages::UNIFORM);
+    pass.bind(&g.device, &targets, &camera);
+}

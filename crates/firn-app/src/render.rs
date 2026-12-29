@@ -338,6 +338,8 @@ struct FarMap {
 pub const SHARE: u32 = 5;
 
 pub struct Renderer {
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) afterglow: crate::rhythm::Show,
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
     animator: crate::character::Animator,
@@ -500,6 +502,8 @@ impl Renderer {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             still: None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            afterglow: Default::default(),
             animator,
             poles: Default::default(),
             pose: Default::default(),
@@ -1203,14 +1207,14 @@ impl Renderer {
             self.timer.as_ref(),
             picture.shaded(),
         );
+        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
+        let hdr = &t.hdr;
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let hdr = self.afterglow.resolve(g, t, &self.frames[0]);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(3)),
-                color_attachments: &[attachment(
-                    &t.msaa,
-                    Some(&t.hdr),
-                    LoadOp::Clear(Color::BLACK),
-                )],
+                color_attachments: &[attachment(&t.msaa, Some(hdr), LoadOp::Clear(Color::BLACK))],
                 depth_stencil_attachment: depth_view(&t.depth, LoadOp::Load),
                 ..Default::default()
             });
@@ -1256,12 +1260,14 @@ impl Renderer {
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(19)),
-                color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
+                color_attachments: &[attachment(hdr, None, LoadOp::Load)],
                 ..Default::default()
             });
             self.particles
                 .draw_puffs(&g.device, &mut pass, t, &self.groups[0], &self.light);
         }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.afterglow.draw(&mut enc, t);
         self.post.run(
             g,
             &mut enc,
