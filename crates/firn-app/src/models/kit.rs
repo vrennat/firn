@@ -241,7 +241,9 @@ impl Kit {
     pub fn block(&mut self, mid: Vec3, size: Vec3, yaw: f32, colour: Colour) {
         self.taper(mid, size, size.x, size.z, yaw, colour);
     }
-    /// A box whose top is `x` by `z`, with explicit PBR material, UVs and vertical corner AO.
+    /// A box whose top is `x` by `z`, with explicit PBR material, UVs, vertical corner AO,
+    /// and automatic grid subdivision on faces wider/taller than 1.6 m so curved Panini
+    /// wide-angle lens projection never bows a wall forward across recessed windows.
     pub fn taper(&mut self, mid: Vec3, size: Vec3, x: f32, z: f32, yaw: f32, colour: Colour) {
         let turn = spin(yaw);
         let half = size * 0.5;
@@ -257,82 +259,148 @@ impl Kit {
         let ring = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)];
         let uv_scale = 0.45;
         let low_ao = if mat == PropMat::Snow { 0.92 } else { 0.78 };
+        let max_seg = 1.6_f32;
         for i in 0..4 {
             let ((a, b), (c, d)) = (ring[i], ring[(i + 1) % 4]);
             let p0 = at(a, -1., b);
             let p1 = at(c, -1., d);
             let p2 = at(c, 1., d);
             let p3 = at(a, 1., b);
+            let w_len = p0.distance(p1).max(p3.distance(p2));
+            let h_len = size.y.abs();
+            let nx = ((w_len / max_seg).ceil() as usize).clamp(1, 12);
+            let ny = ((h_len / max_seg).ceil() as usize).clamp(1, 8);
             let span_w = p0.distance(p1) * uv_scale;
             let span_h = size.y * uv_scale;
-            self.face_mat(
-                mid,
-                [p0, p1, p2],
-                [[0., 0.], [span_w, 0.], [span_w, span_h]],
-                colour,
-                [low_ao, low_ao, 1.0],
-                [0.; 3],
-                mat,
-                0.,
-            );
-            self.face_mat(
-                mid,
-                [p0, p2, p3],
-                [[0., 0.], [span_w, span_h], [0., span_h]],
-                colour,
-                [low_ao, 1.0, 1.0],
-                [0.; 3],
-                mat,
-                0.,
-            );
+            let bilerp = |u: f32, v_t: f32| {
+                let bot = p0.lerp(p1, u);
+                let top = p3.lerp(p2, u);
+                bot.lerp(top, v_t)
+            };
+            for iy in 0..ny {
+                let v0 = iy as f32 / ny as f32;
+                let v1 = (iy + 1) as f32 / ny as f32;
+                let ao0 = low_ao + (1.0 - low_ao) * v0;
+                let ao1 = low_ao + (1.0 - low_ao) * v1;
+                for ix in 0..nx {
+                    let u0 = ix as f32 / nx as f32;
+                    let u1 = (ix + 1) as f32 / nx as f32;
+                    let q0 = bilerp(u0, v0);
+                    let q1 = bilerp(u1, v0);
+                    let q2 = bilerp(u1, v1);
+                    let q3 = bilerp(u0, v1);
+                    self.face_mat(
+                        mid,
+                        [q0, q1, q2],
+                        [
+                            [u0 * span_w, v0 * span_h],
+                            [u1 * span_w, v0 * span_h],
+                            [u1 * span_w, v1 * span_h],
+                        ],
+                        colour,
+                        [ao0, ao0, ao1],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    self.face_mat(
+                        mid,
+                        [q0, q2, q3],
+                        [
+                            [u0 * span_w, v0 * span_h],
+                            [u1 * span_w, v1 * span_h],
+                            [u0 * span_w, v1 * span_h],
+                        ],
+                        colour,
+                        [ao0, ao1, ao1],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                }
+            }
         }
         for y in [-1., 1.] {
             let pts = ring.map(|(a, b)| at(a, y, b));
             let ao = if y > 0. { 1.0 } else { 0.72 };
+            let nx = ((size.x.max(x) / max_seg).ceil() as usize).clamp(1, 12);
+            let nz = ((size.z.max(z) / max_seg).ceil() as usize).clamp(1, 12);
             let uw = size.x * uv_scale;
             let vh = size.z * uv_scale;
-            self.face_mat(
-                mid,
-                [pts[0], pts[1], pts[2]],
-                [[0., 0.], [uw, 0.], [uw, vh]],
-                colour,
-                [ao; 3],
-                [0.; 3],
-                mat,
-                0.,
-            );
-            self.face_mat(
-                mid,
-                [pts[0], pts[2], pts[3]],
-                [[0., 0.], [uw, vh], [0., vh]],
-                colour,
-                [ao; 3],
-                [0.; 3],
-                mat,
-                0.,
-            );
+            let bilerp = |u: f32, v_t: f32| {
+                let s0 = pts[0].lerp(pts[1], u);
+                let s1 = pts[3].lerp(pts[2], u);
+                s0.lerp(s1, v_t)
+            };
+            for iz in 0..nz {
+                let v0 = iz as f32 / nz as f32;
+                let v1 = (iz + 1) as f32 / nz as f32;
+                for ix in 0..nx {
+                    let u0 = ix as f32 / nx as f32;
+                    let u1 = (ix + 1) as f32 / nx as f32;
+                    let q0 = bilerp(u0, v0);
+                    let q1 = bilerp(u1, v0);
+                    let q2 = bilerp(u1, v1);
+                    let q3 = bilerp(u0, v1);
+                    self.face_mat(
+                        mid,
+                        [q0, q1, q2],
+                        [[u0 * uw, v0 * vh], [u1 * uw, v0 * vh], [u1 * uw, v1 * vh]],
+                        colour,
+                        [ao; 3],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    self.face_mat(
+                        mid,
+                        [q0, q2, q3],
+                        [[u0 * uw, v0 * vh], [u1 * uw, v1 * vh], [u0 * uw, v1 * vh]],
+                        colour,
+                        [ao; 3],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                }
+            }
         }
     }
     /// A straight bar with `n` sides from `a` to `b`, thinning from `r` to `s`.
+    /// Long bars (> 2.0 m) are segmented lengthwise so curved lens projection stays true.
     pub fn bar(&mut self, a: Vec3, b: Vec3, r: f32, s: f32, n: usize, colour: Colour) {
+        let len = (b - a).length();
         let axis = (b - a).normalize_or(Vec3::Y);
         let side = axis.any_orthonormal_vector();
         let up = axis.cross(side);
-        let ring = |p: Vec3, r: f32, i: usize| {
+        let ring = |p: Vec3, rad: f32, i: usize| {
             let t = (i as f32 + 0.5) * std::f32::consts::TAU / n as f32;
-            p + (side * t.cos() + up * t.sin()) * r
+            p + (side * t.cos() + up * t.sin()) * rad
         };
-        let mid = (a + b) * 0.5;
-        for i in 0..n {
-            let (p, q) = (ring(a, r, i), ring(a, r, i + 1));
-            let (o, m) = (ring(b, s, i), ring(b, s, i + 1));
-            if s > 0. {
-                self.quad(mid, [p, q, m, o], colour);
-                self.face(mid, [o, m, b], colour);
-            } else {
-                self.face(mid, [p, q, b], colour);
+        let segs = ((len / 2.0).ceil() as usize).clamp(1, 8);
+        for seg in 0..segs {
+            let t0 = seg as f32 / segs as f32;
+            let t1 = (seg + 1) as f32 / segs as f32;
+            let pa = a.lerp(b, t0);
+            let pb = a.lerp(b, t1);
+            let ra = r + (s - r) * t0;
+            let rb = r + (s - r) * t1;
+            let mid = (pa + pb) * 0.5;
+            for i in 0..n {
+                let (p, q) = (ring(pa, ra, i), ring(pa, ra, i + 1));
+                let (o, m) = (ring(pb, rb, i), ring(pb, rb, i + 1));
+                if rb > 0. {
+                    self.quad(mid, [p, q, m, o], colour);
+                    if seg + 1 == segs {
+                        self.face(mid, [o, m, pb], colour);
+                    }
+                } else {
+                    self.face(mid, [p, q, pb], colour);
+                }
+                if seg == 0 {
+                    self.face(mid, [q, p, pa], colour);
+                }
             }
-            self.face(mid, [q, p, a], colour);
         }
     }
     /// Smooth tapered bark/wood cylinder with cylindrical UVs and explicit PBR material & flex.
@@ -1122,7 +1190,8 @@ impl Kit {
         );
     }
 
-    /// Walls `size.x` by `size.z` up to `y`, with gables under a roof along x.
+    /// Walls `size.x` by `size.z` up to `y`, with subdivided gables under a roof along x
+    /// so curved lens projection stays flush behind recessed attic windows.
     pub fn walls(&mut self, y: f32, size: Vec3, colour: Colour) {
         let low = -1.4;
         self.block(
@@ -1133,23 +1202,60 @@ impl Kit {
         );
         let mat = mat_for(colour);
         let uv_scale = 0.45;
-        let z = size.z * 0.5;
-        let v_base = (y - low) * uv_scale;
-        let v_peak = (y + size.y - low) * uv_scale;
-        let u_span = size.z * uv_scale;
+        let z_half = size.z * 0.5;
+        let rows = ((size.y.max(size.z) / 1.5).ceil() as usize).clamp(2, 6);
         for sx in [-0.5_f32, 0.5] {
             let x = sx * size.x;
             let mid = v(0., y, 0.);
-            self.face_mat(
-                mid,
-                [v(x, y, -z), v(x, y, z), v(x, y + size.y, 0.)],
-                [[0., v_base], [u_span, v_base], [u_span * 0.5, v_peak]],
-                colour,
-                [0.92, 0.92, 0.86],
-                [0.; 3],
-                mat,
-                0.,
-            );
+            let pt = |t_y: f32, t_z: f32| {
+                let half_z = z_half * (1.0 - t_y);
+                let py = y + size.y * t_y;
+                let pz = -half_z + 2.0 * half_z * t_z;
+                let uv = [(pz + z_half) * uv_scale, (py - low) * uv_scale];
+                let ao = 0.92 - 0.06 * t_y;
+                (v(x, py, pz), uv, ao)
+            };
+            for r in 0..rows {
+                let ty0 = r as f32 / rows as f32;
+                let ty1 = (r + 1) as f32 / rows as f32;
+                let cols_bot = rows - r;
+                for c in 0..cols_bot {
+                    let a = pt(ty0, c as f32 / cols_bot as f32);
+                    let b = pt(ty0, (c + 1) as f32 / cols_bot as f32);
+                    let top_cols = (cols_bot - 1).max(1);
+                    let d = pt(
+                        ty1,
+                        if r + 1 == rows {
+                            0.5
+                        } else {
+                            c.min(top_cols) as f32 / top_cols as f32
+                        },
+                    );
+                    self.face_mat(
+                        mid,
+                        [a.0, b.0, d.0],
+                        [a.1, b.1, d.1],
+                        colour,
+                        [a.2, b.2, d.2],
+                        [0.; 3],
+                        mat,
+                        0.,
+                    );
+                    if r + 1 < rows && c + 1 < cols_bot {
+                        let e = pt(ty1, (c + 1) as f32 / top_cols as f32);
+                        self.face_mat(
+                            mid,
+                            [b.0, e.0, d.0],
+                            [b.1, e.1, d.1],
+                            colour,
+                            [b.2, e.2, d.2],
+                            [0.; 3],
+                            mat,
+                            0.,
+                        );
+                    }
+                }
+            }
         }
     }
     /// One face with explicit UVs, per-vertex AO, flex weight, and PBR material.

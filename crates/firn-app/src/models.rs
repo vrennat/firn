@@ -962,5 +962,22 @@ mod tests {
             }
         }
         assert!(windows >= 60, "expected recessed Refuge windows, got {windows} verts");
+
+        // Wall triangles on Refuge must be subdivided (<= 2.5 m edges) so curved Panini
+        // wide-angle lens projection never bows a wall forward across recessed windows.
+        for tri in refuge.indices.as_chunks::<3>().0 {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| refuge.vertices[i as usize]);
+            if a.meta[2] == PropMat::Timber as u8 as f32 || a.meta[2] == PropMat::Masonry as u8 as f32
+            {
+                let pa = Vec3::from(a.position);
+                let pb = Vec3::from(b.position);
+                let pc = Vec3::from(c.position);
+                let max_e = pa.distance(pb).max(pb.distance(pc)).max(pc.distance(pa));
+                assert!(
+                    max_e <= 2.6,
+                    "wall triangle edge {max_e:.2}m is too long for curved lens projection"
+                );
+            }
+        }
     }
 }

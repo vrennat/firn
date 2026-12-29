@@ -333,25 +333,29 @@ pub fn refuge(k: &mut Kit) {
     // Handcrafted alpine A-frame timber picnic tables with attached side benches at x = ±3.6, z = 7.8.
     for tx in [-3.6_f32, 3.6] {
         let tz = 7.8_f32;
-        // Three-plank thick oiled larch tabletop + gentle snow dusting.
+        // Three-plank thick oiled larch tabletop framed by dark timber end cleats (kept clear
+        // of full snow cover so warm wood planks read unmistakably against the snow deck).
         for pz in [-0.30_f32, 0.0, 0.30] {
-            k.block(v(tx, 0.85, tz + pz), v(2.38, 0.085, 0.26), 0., LARCH_WARM);
+            k.block(v(tx, 0.86, tz + pz), v(2.40, 0.095, 0.27), 0., LARCH_WARM);
         }
-        k.block(v(tx, 0.92, tz), v(2.26, 0.055, 0.82), 0., SNOW);
+        for ex in [-1.14_f32, 1.14] {
+            k.block(v(tx + ex, 0.83, tz), v(0.10, 0.11, 0.90), 0., TIMBER_WALL);
+        }
+        // Modest wind-swept snow patch on one corner of the table.
+        k.block(v(tx - 0.65, 0.92, tz - 0.16), v(0.75, 0.04, 0.36), 0., SNOW);
         // Heavy A-frame timber trestle legs & lower stretcher anchored cleanly to the deck.
         for lx in [-0.84_f32, 0.84] {
-            k.bar(v(tx + lx, 0.15, tz - 0.58), v(tx + lx, 0.83, tz - 0.24), 0.065, 0.065, 4, TIMBER_WALL);
-            k.bar(v(tx + lx, 0.15, tz + 0.58), v(tx + lx, 0.83, tz + 0.24), 0.065, 0.065, 4, TIMBER_WALL);
+            k.bar(v(tx + lx, 0.15, tz - 0.60), v(tx + lx, 0.84, tz - 0.26), 0.068, 0.068, 4, TIMBER_WALL);
+            k.bar(v(tx + lx, 0.15, tz + 0.60), v(tx + lx, 0.84, tz + 0.26), 0.068, 0.068, 4, TIMBER_WALL);
             // Horizontal bench bearer beam across each A-frame.
-            k.block(v(tx + lx, 0.44, tz), v(0.11, 0.10, 1.62), 0., TIMBER_WALL);
+            k.block(v(tx + lx, 0.44, tz), v(0.12, 0.11, 1.66), 0., TIMBER_WALL);
             // Diagonal under-table stabilizer brace.
-            k.bar(v(tx + lx * 0.45, 0.44, tz), v(tx + lx, 0.82, tz), 0.05, 0.05, 4, TIMBER_WALL);
+            k.bar(v(tx + lx * 0.45, 0.44, tz), v(tx + lx, 0.82, tz), 0.055, 0.055, 4, TIMBER_WALL);
         }
-        k.block(v(tx, 0.38, tz), v(1.86, 0.09, 0.10), 0., TIMBER_WALL);
-        // Parallel attached alpine timber side benches.
-        for bz in [-0.72_f32, 0.72] {
-            k.block(v(tx, 0.52, tz + bz), v(2.34, 0.075, 0.34), 0., LARCH_WARM);
-            k.block(v(tx, 0.575, tz + bz), v(2.22, 0.04, 0.28), 0., SNOW);
+        k.block(v(tx, 0.38, tz), v(1.88, 0.10, 0.11), 0., TIMBER_WALL);
+        // Parallel attached alpine timber side benches (warm wood fully legible against snow).
+        for bz in [-0.74_f32, 0.74] {
+            k.block(v(tx, 0.53, tz + bz), v(2.38, 0.085, 0.35), 0., LARCH_WARM);
         }
     }
 
