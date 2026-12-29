@@ -21,7 +21,7 @@ use winit::{
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{CursorGrabMode, Window, WindowId},
 };
 
 pub fn now() -> f64 {
@@ -35,6 +35,105 @@ pub fn now() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window().unwrap().performance().unwrap().now() * 0.001
+    }
+}
+
+trait CursorWindow {
+    fn grab(&self, mode: CursorGrabMode) -> bool;
+    fn visible(&self, visible: bool);
+}
+
+impl CursorWindow for Window {
+    fn grab(&self, mode: CursorGrabMode) -> bool {
+        (mode == CursorGrabMode::None || self.has_focus()) && self.set_cursor_grab(mode).is_ok()
+    }
+
+    fn visible(&self, visible: bool) {
+        self.set_cursor_visible(visible);
+    }
+}
+
+/// The OS can stop reporting cursor positions while grabbed. Use one motion
+/// source per drag so the same movement never turns the camera twice.
+#[derive(Default)]
+struct SkiCursor {
+    hidden: bool,
+    inside: bool,
+    occluded: bool,
+    suspended: bool,
+    grab: Option<CursorGrabMode>,
+    dragging: bool,
+    last: Option<(f64, f64)>,
+}
+
+impl SkiCursor {
+    fn wanted(&self, session: &GameSession, focused: bool, tuning: bool) -> bool {
+        focused
+            && !self.occluded
+            && !self.suspended
+            && !tuning
+            && !session.quit_requested
+            && session.screen == Screen::Skiing
+            && session.camera.mode != crate::camera::Mode::Scout
+            && !session.holds_skiers()
+            && session.confirm.is_none()
+            && session.last_snapshot.mode != firn_sim::snapshot::SkierMode::Crashed
+            && !session
+                .expedition
+                .as_ref()
+                .is_some_and(|e| e.outcome.is_some())
+            && !(session.settings.button_hints
+                && matches!(session.hints.cue, Some(crate::game::hints::Cue::Lift(_))))
+    }
+
+    fn sync(&mut self, window: &impl CursorWindow, hide: bool) {
+        if self.hidden != hide {
+            self.drag(false);
+            self.hidden = hide;
+            window.visible(!hide);
+        }
+        // Browser pointer lock requires a user gesture. Only hide over the canvas.
+        if hide && self.inside && !cfg!(target_arch = "wasm32") {
+            use CursorGrabMode::{Confined, Locked};
+            // Do not keep requesting an unsupported grab every frame.
+            self.grab.get_or_insert_with(|| {
+                [Locked, Confined]
+                    .into_iter()
+                    .find(|&mode| window.grab(mode))
+                    .unwrap_or(CursorGrabMode::None)
+            });
+        } else if let Some(mode) = self.grab
+            && (mode == CursorGrabMode::None || window.grab(CursorGrabMode::None))
+        {
+            self.grab = None;
+        }
+    }
+
+    fn apply_icon(&self, ctx: &egui::Context) {
+        // egui-winit can restore its own cursor on re-entry or after a hover.
+        if self.hidden {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+    }
+
+    fn drag(&mut self, pressed: bool) {
+        self.dragging = pressed;
+        self.last = None;
+    }
+
+    fn relative(&self) -> bool {
+        // Windows also pins a confined cursor to the centre while hidden.
+        self.hidden
+            && (self.grab == Some(CursorGrabMode::Locked)
+                || cfg!(windows) && self.grab == Some(CursorGrabMode::Confined))
+    }
+
+    fn moved(&mut self, at: (f64, f64)) -> Option<(f64, f64)> {
+        if !self.dragging || self.relative() {
+            return None;
+        }
+        let (x, y) = self.last.replace(at)?;
+        Some((at.0 - x, at.1 - y))
     }
 }
 
@@ -58,8 +157,7 @@ struct Game {
     audio: Option<AudioEngine>,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
-    pointer_dragging: bool,
-    last_cursor: Option<(f64, f64)>,
+    cursor: SkiCursor,
     #[cfg(not(target_arch = "wasm32"))]
     tuning: crate::panel::TuningPanel,
     #[cfg(not(target_arch = "wasm32"))]
@@ -184,8 +282,7 @@ impl Game {
             audio: None,
             haptics,
             input: Controls::new(),
-            pointer_dragging: false,
-            last_cursor: None,
+            cursor: SkiCursor::default(),
             #[cfg(not(target_arch = "wasm32"))]
             tuning: crate::panel::TuningPanel::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -218,6 +315,26 @@ impl Game {
         self.tuning_open = !self.tuning_open;
     }
 
+    fn sync_cursor(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let tuning = self.tuning_open;
+        #[cfg(target_arch = "wasm32")]
+        let tuning = false;
+        let hide = self.cursor.wanted(&self.session, self.focused, tuning);
+        self.cursor.sync(&*self.window, hide);
+    }
+
+    fn release_cursor(&mut self) {
+        self.cursor.drag(false);
+        self.cursor.sync(&*self.window, false);
+    }
+
+    fn mouse_look(&mut self, (dx, dy): (f64, f64)) {
+        if dx != 0. || dy != 0. {
+            self.input.add_mouse_look(dx * 0.012, -dy * 0.012);
+        }
+    }
+
     fn unlock_audio(&mut self) {
         if let Some(engine) = &mut self.audio {
             engine.unlock();
@@ -233,6 +350,7 @@ impl Game {
     }
 
     fn shutdown(&mut self) {
+        self.release_cursor();
         self.haptics.set_paused(true);
         self.haptics.sink_mut().stop();
         self.session.flush_settings(&*self.storage);
@@ -324,6 +442,7 @@ impl Game {
         // Out of sight nothing waits for the screen: do not run in circles.
         #[cfg(not(target_arch = "wasm32"))]
         if self.gone() {
+            self.release_cursor();
             std::thread::sleep(std::time::Duration::from_millis(16));
             return;
         }
@@ -354,6 +473,7 @@ impl Game {
             // The same, as a Mac says it.
             #[cfg(not(target_arch = "wasm32"))]
             Frame::Occluded => {
+                self.release_cursor();
                 std::thread::sleep(std::time::Duration::from_millis(16));
                 return;
             }
@@ -520,6 +640,8 @@ impl Game {
         if !note_frozen {
             self.session.step_frame(dt, sim_input, look, actions);
         }
+        // Release for keyboard and controller transitions before rendering the UI.
+        self.sync_cursor();
         let framing = self.session.photo.is_some();
         let hold_skiers = self.session.holds_skiers();
         #[cfg(not(target_arch = "wasm32"))]
@@ -786,7 +908,8 @@ impl Game {
                             logbook.show(ctx, &ui_theme, session, device, note_pad_actions, None);
                     }
                     #[cfg(target_arch = "wasm32")]
-                    let _ = (ctx, session);
+                    let _ = session;
+                    self.cursor.apply_icon(ctx);
                 },
             )
         };
@@ -818,6 +941,8 @@ impl Game {
         if !note_frozen {
             self.session.apply_command(ui_cmd);
         }
+        // Clicks and closing Notes can change screens in this same frame.
+        self.sync_cursor();
         // Controller and pointer commands can each start a run this frame.
         #[cfg(not(target_arch = "wasm32"))]
         if preparing_drop && self.session.screen == Screen::Skiing {
@@ -1037,8 +1162,18 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if let Some(g) = self.game.borrow_mut().as_mut() {
+            g.cursor.suspended = true;
+            g.release_cursor();
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.started {
+            if let Some(g) = self.game.borrow_mut().as_mut() {
+                g.cursor.suspended = false;
+            }
             return;
         }
         self.started = true;
@@ -1128,6 +1263,22 @@ impl ApplicationHandler for App {
         wasm_bindgen_futures::spawn_local(init);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event
+            && let Some(g) = self.game.borrow_mut().as_mut()
+            && g.cursor.dragging
+            && g.cursor.relative()
+        {
+            g.mouse_look(delta);
+        }
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) {
             if let Some(g) = self.game.borrow_mut().as_mut() {
@@ -1174,22 +1325,32 @@ impl ApplicationHandler for App {
                 #[cfg(not(target_arch = "wasm32"))]
                 g.adopt_fullscreen();
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                if button == winit::event::MouseButton::Right {
-                    g.pointer_dragging = state == ElementState::Pressed && !consumed;
-                    if !g.pointer_dragging {
-                        g.last_cursor = None;
-                    }
-                }
+            WindowEvent::MouseInput {
+                state,
+                button: winit::event::MouseButton::Right,
+                ..
+            } => {
+                g.cursor
+                    .drag(g.focused && state == ElementState::Pressed && !consumed);
+            }
+            WindowEvent::CursorEntered { .. } => g.cursor.inside = true,
+            WindowEvent::CursorLeft { .. } => {
+                g.cursor.inside = false;
+                g.cursor.last = None;
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if g.pointer_dragging {
-                    if let Some((lx, ly)) = g.last_cursor {
-                        let dx = (position.x - lx) * 0.012;
-                        let dy = -(position.y - ly) * 0.012;
-                        g.input.add_mouse_look(dx, dy);
-                    }
-                    g.last_cursor = Some((position.x, position.y));
+                g.cursor.inside = position.x >= 0.
+                    && position.y >= 0.
+                    && position.x < f64::from(g.cfg.width)
+                    && position.y < f64::from(g.cfg.height);
+                if let Some(delta) = g.cursor.moved((position.x, position.y)) {
+                    g.mouse_look(delta);
+                }
+            }
+            WindowEvent::Occluded(occluded) => {
+                g.cursor.occluded = occluded;
+                if occluded {
+                    g.release_cursor();
                 }
             }
             WindowEvent::Focused(focused) => {
@@ -1201,8 +1362,7 @@ impl ApplicationHandler for App {
                 // Also discard buttons pressed while this window was inactive.
                 g.input.clear_on_focus_loss();
                 if !focused {
-                    g.pointer_dragging = false;
-                    g.last_cursor = None;
+                    g.release_cursor();
                     g.session.ride.clear_pending_buttons();
                     g.session.focus_lost();
                     // A hidden window may not redraw again until focus returns.
@@ -2362,6 +2522,161 @@ fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[derive(Default)]
+    struct CursorProbe {
+        supports: Option<CursorGrabMode>,
+        grabs: RefCell<Vec<CursorGrabMode>>,
+        visible: RefCell<Vec<bool>>,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl CursorWindow for CursorProbe {
+        fn grab(&self, mode: CursorGrabMode) -> bool {
+            self.grabs.borrow_mut().push(mode);
+            mode == CursorGrabMode::None || Some(mode) == self.supports
+        }
+        fn visible(&self, visible: bool) {
+            self.visible.borrow_mut().push(visible);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn skiing_hides_the_system_pointer_until_pause() {
+        use crate::{
+            game::UiCommand,
+            ui::{screens::draw_screen, theme::UiTheme},
+        };
+        use CursorGrabMode::{Locked, None as Free};
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        let ctx = egui::Context::default();
+        let theme = UiTheme::load_embedded();
+        let window = CursorProbe {
+            supports: Some(Locked),
+            ..Default::default()
+        };
+        let mut pointer = SkiCursor {
+            inside: true,
+            ..Default::default()
+        };
+        let mut cursor = |game: &mut GameSession, device| {
+            pointer.sync(&window, pointer.wanted(game, true, false));
+            let mut frame = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 720.),
+                    )),
+                    events: vec![egui::Event::PointerMoved(egui::pos2(640., 360.))],
+                    ..Default::default()
+                },
+                |ctx| {
+                    draw_screen(ctx, &theme, game, device, 1.);
+                    pointer.apply_icon(ctx);
+                },
+            );
+            frame.textures_delta.clear();
+            frame.platform_output.cursor_icon
+        };
+        game.apply_command(UiCommand::DropTestHill);
+        assert_eq!(game.screen, Screen::Skiing);
+        for device in [InputDevice::Gamepad, InputDevice::KeyboardMouse] {
+            assert_eq!(cursor(&mut game, device), egui::CursorIcon::None);
+        }
+        game.apply_command(UiCommand::Pause);
+        assert_ne!(
+            cursor(&mut game, InputDevice::KeyboardMouse),
+            egui::CursorIcon::None
+        );
+        assert_eq!(*window.grabs.borrow(), [Locked, Free]);
+        assert_eq!(*window.visible.borrow(), [false, true]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cursor_follows_active_skiing_and_clickable_overlays() {
+        use crate::game::{Confirm, UiCommand, hints::Cue, photo};
+        use firn_sim::snapshot::SkierMode;
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        let cursor = SkiCursor::default();
+        let skiing = |game: &GameSession| cursor.wanted(game, true, false);
+        assert!(!skiing(&game));
+        game.apply_command(UiCommand::DropTestHill);
+        assert!(skiing(&game));
+        assert!(!cursor.wanted(&game, false, false));
+        assert!(!cursor.wanted(&game, true, true));
+        game.status_banner = Some(("Helmet".into(), 1.));
+        game.last_snapshot.mode = SkierMode::Airborne;
+        game.hints.cue = Some(Cue::Air);
+        assert!(skiing(&game));
+        game.last_snapshot.mode = SkierMode::Crashed;
+        assert!(!skiing(&game));
+        game.last_snapshot.mode = SkierMode::Skiing;
+        game.settings.button_hints = true;
+        game.hints.cue = Some(Cue::Lift(0));
+        assert!(!skiing(&game));
+        game.settings.button_hints = false;
+        assert!(skiing(&game));
+        game.note_open = true;
+        assert!(!skiing(&game));
+        game.note_open = false;
+        game.confirm = Some(Confirm::Leave);
+        assert!(!skiing(&game));
+        game.confirm = None;
+        game.apply_command(UiCommand::EnterMountainMap);
+        assert!(!skiing(&game));
+        game.apply_command(UiCommand::Back);
+        assert!(skiing(&game));
+        game.controller_lost();
+        assert!(!skiing(&game));
+        game.apply_command(UiCommand::Photo(photo::Command::Open));
+        assert!(game.photo.is_some() && !skiing(&game));
+        game.apply_command(UiCommand::Back);
+        game.apply_command(UiCommand::Resume);
+        assert!(skiing(&game));
+        game.camera.mode = crate::camera::Mode::Scout;
+        assert!(!skiing(&game));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn mouse_look_uses_one_source_and_releases_without_a_stale_drag() {
+        use CursorGrabMode::{Confined, Locked, None as Free};
+        for supports in [Some(Locked), Some(Confined), None] {
+            let window = CursorProbe {
+                supports,
+                ..Default::default()
+            };
+            let mut cursor = SkiCursor::default();
+            cursor.sync(&window, true);
+            assert!(window.grabs.borrow().is_empty(), "outside the game");
+            cursor.inside = true;
+            cursor.sync(&window, true);
+            cursor.sync(&window, true);
+            assert_eq!(cursor.moved((1., 2.)), None);
+            cursor.drag(true);
+            assert_eq!(cursor.moved((1., 2.)), None);
+            let raw = supports == Some(Locked) || cfg!(windows) && supports == Some(Confined);
+            assert_eq!(cursor.relative(), raw);
+            assert_eq!(cursor.moved((4., 1.)), (!raw).then_some((3., -1.)));
+            cursor.sync(&window, false);
+            cursor.sync(&window, false);
+            assert!(!cursor.dragging && !cursor.relative());
+            assert_eq!(
+                *window.grabs.borrow(),
+                match supports {
+                    Some(Locked) => vec![Locked, Free],
+                    Some(Confined) => vec![Locked, Confined, Free],
+                    _ => vec![Locked, Confined],
+                }
+            );
+            cursor.drag(true);
+            assert_eq!(cursor.moved((450., 200.)), None);
+            assert_eq!(cursor.moved((455., 201.)), Some((5., 1.)));
+        }
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
