@@ -10,6 +10,56 @@ fn riding() -> GameSession {
 }
 
 #[test]
+fn the_first_drop_teaches_skiing_without_a_flash_of_the_departure_lift() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.apply_command(UiCommand::DropIn);
+    let start = game.last_snapshot.com;
+    let lift = game.nearby_lift().expect("station beside the first drop");
+    for frame in 1..=330 {
+        game.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        if (30..=255).contains(&frame) {
+            assert_eq!(game.hints.cue, Some(Cue::Start), "frame {frame}");
+            assert_eq!(game.hints.opacity, 1.);
+        }
+        assert!(
+            !matches!(game.hints.cue, Some(Cue::Lift(_))),
+            "frame {frame}"
+        );
+    }
+    assert!(game.nearby_lift().is_none());
+    assert_eq!(game.hints.cue, None);
+    // Returning to the same platform should offer a ride as usual.
+    game.last_snapshot.com = start;
+    for _ in 0..24 {
+        game.step_hints(1. / 60.);
+    }
+    assert_eq!(game.hints.cue, Some(Cue::Lift(lift.drop)));
+}
+
+#[test]
+fn stopping_at_the_drop_offers_a_ride_and_boarding_never_needs_the_hint() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.apply_command(UiCommand::DropIn);
+    let lift = game.nearby_lift().unwrap();
+    let brake = InputFrame::from_axes(0., 0., 0., 1., Default::default());
+    for _ in 0..150 {
+        game.step_frame(1. / 60., brake, DVec2::ZERO, Default::default());
+    }
+    assert_eq!(game.hints.cue, Some(Cue::Lift(lift.drop)));
+    game.drop_in_sync().unwrap();
+    game.settings.reduced_motion = false;
+    game.step_hints(1. / 60.);
+    assert_eq!(game.hints.cue, Some(Cue::Start));
+    game.apply_command(UiCommand::Gondola);
+    assert_eq!(game.map.ascent.unwrap().lift.drop, lift.drop);
+}
+
+#[test]
 fn short_wall_hops_have_no_flash_of_air_controls() {
     let mut game = riding();
     game.ride.sim_mut().unwrap().skier.ride.stick = Some(0.);

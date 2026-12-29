@@ -272,7 +272,6 @@ impl GameSession {
     }
 
     pub(super) fn finish_enter_skiing(&mut self) {
-        self.hints = Default::default();
         self.slide = None;
         self.trick_note = None;
         self.finishes.place(&self.ride);
@@ -310,6 +309,7 @@ impl GameSession {
         self.stats.record(&self.last_snapshot);
         self.replay_buffer.record(&self.last_snapshot, &[], &[]);
         self.set_screen(Screen::Skiing);
+        self.hints = hints::Hints::at_drop(self.nearby_lift().map(|l| l.drop));
     }
 
     /// Enters Scout free-flight camera above the currently selected drop point.

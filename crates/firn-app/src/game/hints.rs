@@ -31,6 +31,7 @@ pub(crate) struct Hints {
     landing_wait: f32,
     landed_switch: bool,
     intro_done: bool,
+    departure_lift: Option<usize>,
     slow_time: f32,
     air_time: f32,
     air_done: bool,
@@ -45,6 +46,13 @@ pub(crate) fn ease(t: f32) -> f32 {
 }
 
 impl Hints {
+    pub(super) fn at_drop(lift: Option<usize>) -> Self {
+        Self {
+            departure_lift: lift,
+            ..Default::default()
+        }
+    }
+
     /// Repeating the same line shouldn't replay the drop-in instructions.
     pub(super) fn restart(&mut self) {
         *self = Self {
@@ -197,6 +205,14 @@ impl GameSession {
         } else if speed > 2.5 || hints.slow_time <= 0.35 {
             hints.slow_time = 0.;
         }
+        // Some drops start inside a boarding area. Teach skiing while
+        // leaving it, but offer the lift if the skier stops or comes back.
+        if hints.slow_time > 0.35
+            || (snap.mode == SkierMode::Skiing && lift.map(|l| l.drop) != hints.departure_lift)
+        {
+            hints.departure_lift = None;
+        }
+        let lift = lift.filter(|l| Some(l.drop) != hints.departure_lift);
         // Only coach a deliberate crouch. On a wall the skier must
         // actually be climbing, not traversing or coming back down.
         hints.crouch_time = if snap.control.draw > 0.45
