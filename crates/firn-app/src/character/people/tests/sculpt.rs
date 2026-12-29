@@ -78,3 +78,85 @@ fn paint_changes_without_ordering_a_new_head() {
         }
     }
 }
+
+#[test]
+fn both_irises_remain_visible_between_the_lids() {
+    let mut closet = Closet::default();
+    let mut look = bare(Look::default());
+    for face in 0..FACES.len() {
+        look.set_features(face);
+        for (spacing, opening, balance) in [(1, 1, 1), (7, 1, 7), (1, 7, 7), (7, 7, 1)] {
+            look.sculpt.0[3] = spacing;
+            look.sculpt.0[4] = opening;
+            look.sculpt.0[13] = balance;
+            let form = Form::of(look.body, face, look.sculpt);
+            for detail in [Detail::Close, Detail::Near] {
+                let mesh = closet.parts(&look, detail, &[Part::Face]);
+                let eyes = Cloth::new(&mesh, &[Slot::Eye]);
+                let skin = Cloth::new(&mesh, &[Slot::Skin]);
+                for side in body::SIDES {
+                    let x = (32. + form.face.eyes[2]) * side;
+                    for dx in [-2., 0., 2.] {
+                        let p = form.sized_head(head::at(Vec3::new(x + dx, 71., 0.)));
+                        let iris = eyes.farthest(p, Vec3::Z);
+                        let lid = skin.farthest(p, Vec3::Z);
+                        assert!(
+                            iris > lid,
+                            "face {face} {detail:?} {:?} at {p}: iris {iris}, lid {lid}",
+                            look.sculpt
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pinch the sockets while widening the nose, and stretch them on a narrow face.
+// The lenses and the covering must still stay in front of the skin.
+#[test]
+fn lenses_and_coverings_clear_edited_faces() {
+    let mut closet = Closet::default();
+    let high = [7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1];
+    for (face, steps) in [
+        (0, high),
+        (1, high),
+        (1, [7; 14]),
+        (2, [1; 14]),
+        (2, high),
+        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
+    ] {
+        let mut look = bare(Look::default());
+        look.set_features(face);
+        look.sculpt = Sculpt(steps);
+        let form = Form::of(look.body, face, look.sculpt);
+        for detail in [Detail::Close, Detail::Near] {
+            for (glasses, cover) in [(0, 0), (1, 0), (2, 0), (4, 2), (4, 3)] {
+                look.part_mut(Part::Eyewear).style = glasses;
+                look.part_mut(Part::Face).style = cover;
+                let mesh = closet.parts(&look, detail, &[Part::Face, Part::Eyewear]);
+                let layer = if cover == 0 { Slot::Lens } else { Slot::Face };
+                let over = Cloth::new(&mesh, &[layer]);
+                let under = Cloth::new(&mesh, &[Slot::Skin]);
+                let mut checks = 0;
+                let (low, top) = if cover == 0 { (35, 110) } else { (-38, 51) };
+                for x in (-60..=60).step_by(4) {
+                    for y in (low..top).step_by(4) {
+                        let p = form.sized_head(head::at(Vec3::new(x as f32, y as f32, 0.)));
+                        let outer = over.farthest(p, Vec3::Z);
+                        let skin = under.farthest(p, Vec3::Z);
+                        if outer > 0. && skin > 0. {
+                            let gap = outer - skin;
+                            assert!(
+                                gap > 0.,
+                                "face {face} {detail:?} glasses {glasses} cover {cover} at {x},{y}: {gap}"
+                            );
+                            checks += 1;
+                        }
+                    }
+                }
+                assert!(checks > 120, "only {checks} over {layer:?}");
+            }
+        }
+    }
+}
