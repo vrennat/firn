@@ -1996,6 +1996,42 @@ fn a_hard_landing_folds_the_legs() {
     );
 }
 
+/// A crust lip kicks the outside ski up and out while the inside ski
+/// still tracks the slope. Allow the rebound, but arrest the split.
+#[test]
+fn one_ski_rebounding_in_a_fast_turn_stays_with_its_partner() {
+    let hill = Plane::preset(38., SnowPreset::Crust);
+    for (outside, turn) in [(0, 1.), (1, -1.)] {
+        let setup = Setup {
+            ski: SkiPreset::Powder,
+            ..Setup::default()
+        };
+        let mut sim = stand(&hill, DVec3::Z, 35., setup);
+        let steer = stick(turn, 0., 0.);
+        for i in 0..600 {
+            let input = if i < 200 {
+                InputFrame::default()
+            } else {
+                steer
+            };
+            sim.step(&hill, &input);
+        }
+        let f = sim.skier.control.sense;
+        sim.skier.feet[outside].velocity += f.normal * 5. - f.right * (turn * 2.);
+        let (mut height, mut gap) = (0_f64, 0_f64);
+        for _ in 0..500 {
+            sim.step(&hill, &steer);
+            assert!(sim.fall().is_none());
+            let s = &sim.skier;
+            let apart = s.ankle(outside) - s.ankle(1 - outside);
+            height = height.max(apart.dot(s.control.sense.normal));
+            gap = gap.max(apart.length());
+        }
+        assert!(height > 0.15, "outside ski never lifted: {height:.3} m");
+        assert!(gap < 0.70, "ankles spread {gap:.3} m in turn {turn}");
+    }
+}
+
 #[test]
 fn a_bump_cannot_drive_one_boot_through_the_other() {
     use firn_sim::test_hill::{Lane, TestHill};
