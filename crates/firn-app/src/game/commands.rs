@@ -137,17 +137,27 @@ impl GameSession {
                 self.settings_dirty = true;
                 self.apply_command(UiCommand::GoOverview);
             }
-            UiCommand::GoOverview => {
+            UiCommand::GoOverview | UiCommand::GoParks => {
+                self.parks_only = cmd == UiCommand::GoParks
+                    && self
+                        .settings
+                        .mountain()
+                        .is_some_and(|m| m.drops.iter().any(|d| d.freestyle));
+                if !self.lists_drop(self.settings.drop_index)
+                    && let Some(first) = (0..self.drop_infos.len()).find(|&i| self.lists_drop(i))
+                {
+                    self.settings.drop_index = first;
+                }
                 self.overview_return = if self.screen == Screen::Pause {
                     self.live_view = self.last_view;
                     OverviewOrigin::Pause(menus::PausedRun::capture(self))
                 } else {
                     #[cfg(not(target_arch = "wasm32"))]
                     self.end_input_session();
-                    if self.screen == Screen::Title {
-                        OverviewOrigin::Title
-                    } else {
+                    if self.screen == Screen::Places {
                         OverviewOrigin::Places
+                    } else {
+                        OverviewOrigin::Title
                     }
                 };
                 self.overview_tab = OverviewTab::DropPoint;
@@ -326,6 +336,9 @@ impl GameSession {
             }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
+                if !self.lists_drop(i) {
+                    return;
+                }
                 self.scroll_to_focus = true;
                 self.settings.drop_index = i.min(self.drop_infos.len() - 1);
                 self.settings_dirty = true;

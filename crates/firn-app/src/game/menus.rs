@@ -89,8 +89,8 @@ impl PausedRun {
 
 #[derive(Default)]
 pub(crate) enum OverviewOrigin {
-    Title,
     #[default]
+    Title,
     Places,
     Pause(Box<PausedRun>),
 }
@@ -244,11 +244,22 @@ impl GameSession {
         )
     }
 
+    /// Always use the actual mountain index, including in the short park
+    /// list. Pins, lift stops and replays share the same drop numbers.
+    pub fn lists_drop(&self, i: usize) -> bool {
+        !self.parks_only
+            || self
+                .settings
+                .mountain()
+                .and_then(|m| m.drops.get(i))
+                .is_some_and(|drop| drop.freestyle)
+    }
+
     pub fn title_items(&self) -> Vec<MenuItem> {
         let mut items = vec![
             MenuItem::new("Drop in", UiCommand::DropIn, Tone::Normal),
             MenuItem::new("Choose a run", UiCommand::GoOverview, Tone::Normal),
-            MenuItem::new("Legacy archive", UiCommand::GoPlaces, Tone::Normal),
+            MenuItem::new("Terrain parks", UiCommand::GoParks, Tone::Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Tone::Normal),
             MenuItem::new("Controls", UiCommand::OpenControls, Tone::Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Tone::Normal),
@@ -497,7 +508,12 @@ impl GameSession {
                     let count = self.drop_infos.len();
                     if (actions.up || actions.down) && count > 1 {
                         let step = if actions.down { 1 } else { count - 1 };
-                        self.settings.drop_index = (self.settings.drop_index + step) % count;
+                        for _ in 0..count {
+                            self.settings.drop_index = (self.settings.drop_index + step) % count;
+                            if self.lists_drop(self.settings.drop_index) {
+                                break;
+                            }
+                        }
                         self.settings_dirty = true;
                         self.play_ui(UiSound::Move);
                     }

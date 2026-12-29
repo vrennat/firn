@@ -1823,66 +1823,25 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::Gamepad,
     )?;
 
-    // 2. Where to ski, then the overview framing the 3D mountain and selected drop point.
-    let mountains = session
-        .title_items()
-        .iter()
-        .position(|item| item.command == UiCommand::GoPlaces)
-        .unwrap();
-    for _ in 0..mountains {
-        session.step_frame(
-            dt,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions {
-                down: true,
-                ..Default::default()
-            },
-        );
-    }
-    session.step_frame(
-        dt,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(session.screen, Screen::Places);
-    for (place, name) in crate::game::places::places()
-        .iter()
-        .zip(["02-places", "02-next-place"])
-    {
-        assert_eq!(
-            place.id,
-            crate::game::places::places()[session.places_focus].id
-        );
-        capture(
-            name,
-            &mut session,
-            &mut renderer,
-            &mut ui,
-            InputDevice::Gamepad,
-        )?;
-        let down = MenuActions {
-            down: true,
-            ..Default::default()
-        };
-        session.step_frame(dt, InputFrame::default(), DVec2::ZERO, down);
-    }
-    session.apply_command(UiCommand::SelectPlace(0));
-    session.step_frame(
-        dt,
-        InputFrame::default(),
-        DVec2::ZERO,
-        MenuActions {
-            confirm: true,
-            ..Default::default()
-        },
-    );
-    // The first archive entry now loads a different mountain from the title.
+    // 2. Start from the player-facing park shortcut and check that both
+    // the list and the general run picker stay on the same mountain.
+    session.apply_command(UiCommand::GoParks);
     crate::capture::menus::wait_for_place(&mut session)?;
+    assert_eq!(session.screen, Screen::Overview);
+    assert!(session.parks_only && session.lists_drop(session.settings.drop_index));
+    assert_eq!(session.ride.place(), firn_world::HOME);
+    capture(
+        "02-parks",
+        &mut session,
+        &mut renderer,
+        &mut ui,
+        InputDevice::Gamepad,
+    )?;
+    session.apply_command(UiCommand::Back);
+    assert_eq!(session.screen, Screen::Title);
+    session.apply_command(UiCommand::GoOverview);
+    crate::capture::menus::wait_for_place(&mut session)?;
+    assert!(!session.parks_only);
     assert_eq!(session.screen, Screen::Overview);
     for _ in 0..24 {
         session.step_frame(
@@ -1927,7 +1886,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         InputDevice::KeyboardMouse,
     )?;
 
-    // Switch back to Bluebird powder on Blue Amphitheatre and drop in.
+    // Switch back to Bluebird powder on White Pines and drop in.
     session.apply_command(UiCommand::SelectWeather(0));
     session.apply_command(UiCommand::SelectDrop(3));
     session.drop_in_sync()?;

@@ -65,7 +65,7 @@ pub(super) fn draw_overview(
         // Draw sibling drop lines softly first, then the active drop line crisp on top.
         for pass in 0..2 {
             for idx in 0..world.drop_points().len() {
-                if (idx == selected) != (pass == 1) {
+                if !session.lists_drop(idx) || (idx == selected) != (pass == 1) {
                     continue;
                 }
                 let dp = &world.drop_points()[idx];
@@ -228,6 +228,11 @@ pub(super) fn draw_overview(
                 .settings
                 .mountain()
                 .map_or("Test Hill", |m| m.name.as_str());
+            let place = if session.parks_only {
+                "Terrain parks"
+            } else {
+                place
+            };
             let width = inner_w - 20. * scale;
             let title = ui.painter().layout_no_wrap(
                 place.to_owned(),
@@ -321,7 +326,10 @@ fn runs(
     let mut cmd = UiCommand::None;
     // A short viewport should end on whole rows when the focus wraps to the
     // top or bottom. Round the pitch once so fractional scale cannot add up.
-    let count = session.drop_infos.len() as f32;
+    let count = (0..session.drop_infos.len())
+        .filter(|&i| session.lists_drop(i))
+        .count()
+        .max(1) as f32;
     let gap = ui.spacing().item_spacing.y;
     let slots = ((body_h + gap) / (26. * scale + gap))
         .floor()
@@ -330,7 +338,7 @@ fn runs(
     let row_h = pitch - gap;
     let list_h = slots * pitch - gap;
     egui::ScrollArea::vertical()
-        .id_salt("runs")
+        .id_salt(("runs", session.parks_only))
         .auto_shrink(false)
         .animated(false)
         .min_scrolled_height(list_h)
@@ -338,6 +346,9 @@ fn runs(
         .show(ui, |ui| {
             ui.set_width(width - 8. * scale);
             for (i, info) in session.drop_infos.iter().enumerate() {
+                if !session.lists_drop(i) {
+                    continue;
+                }
                 let selected = session.settings.drop_index == i;
                 let response =
                     choice_row(ui, theme, vec2(width - 12. * scale, row_h), selected, scale);

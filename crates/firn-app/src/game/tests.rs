@@ -167,6 +167,54 @@ fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
 }
 
 #[test]
+fn park_shortcut_cycles_real_alderhorn_drops_and_exits_to_the_full_list() {
+    let mut g = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    assert!(
+        g.title_items()
+            .iter()
+            .any(|item| item.command == UiCommand::GoParks)
+    );
+    assert!(
+        !g.title_items()
+            .iter()
+            .any(|item| item.command == UiCommand::GoPlaces)
+    );
+    g.apply_command(UiCommand::GoParks);
+    assert_eq!(g.screen, Screen::Overview);
+    let park_ids: Vec<_> = (0..g.drop_infos.len())
+        .filter(|&i| g.lists_drop(i))
+        .collect();
+    let names: Vec<_> = park_ids
+        .iter()
+        .map(|&i| g.drop_infos[i].name.clone())
+        .collect();
+    assert!(names.contains(&"Freight Yard".to_owned()));
+    assert!(names.contains(&"Spillway".to_owned()));
+    assert!(names.contains(&"Juniper Park".to_owned()));
+    let first = park_ids[0];
+    assert_eq!(g.settings.drop_index, first);
+    g.apply_command(UiCommand::SelectDrop(0));
+    assert_eq!(g.settings.drop_index, first);
+    for &i in park_ids.iter().rev() {
+        g.step_overview(
+            0.016,
+            DVec2::ZERO,
+            MenuActions {
+                up: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g.settings.drop_index, i);
+    }
+    g.apply_command(UiCommand::Back);
+    assert_eq!(g.screen, Screen::Title);
+    g.apply_command(UiCommand::GoOverview);
+    assert_eq!(g.settings.place, firn_world::HOME);
+    assert!((0..g.drop_infos.len()).all(|i| g.lists_drop(i)));
+    assert_eq!(g.settings.drop_index, first);
+}
+
+#[test]
 fn going_to_another_mountain_loads_it_and_lets_go_of_the_last() {
     let mut settings = UserSettings::default();
     settings.choose_place("firn");

@@ -69,7 +69,20 @@ impl Choice {
                 _ => break,
             }
         }
-        if let (Some(id), Some(drop)) = (&choice.place, choice.drop) {
+        // Old runs can still be studied offline. Play, including LAN and
+        // windowed smoke tests, always uses the shared mountain.
+        let offline = matches!(
+            rest.first().map(String::as_str),
+            Some("--capture" | "--review")
+        );
+        let id = choice.place.as_deref().unwrap_or(firn_world::HOME);
+        if !offline && id != firn_world::HOME {
+            return Err(format!(
+                "The playable mountain is Alderhorn. Use --mountain {}.",
+                firn_world::HOME
+            ));
+        }
+        if let Some(drop) = choice.drop {
             let drops = firn_world::mountain(id).map_or(1, |m| m.drops.len());
             if drop >= drops {
                 return Err(format!("{id} has drops 1 to {drops}"));
@@ -79,8 +92,8 @@ impl Choice {
     }
 
     fn apply(&self, settings: &mut settings::UserSettings) {
-        // A new day starts on the same mountain, even after visiting the
-        // archive. Keep the last drop and pins there for the next visit.
+        // A save from an older build may still name a retired mountain.
+        // Switch normally so its pins and the last Alderhorn drop survive.
         let id = self.place.as_deref().unwrap_or(firn_world::HOME);
         if id != settings.place {
             settings.choose_place(id);
@@ -97,11 +110,8 @@ impl Choice {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn find_mountain(id: &str) -> Result<&'static std::sync::Arc<firn_world::Mountain>, String> {
-    firn_world::mountain(id).ok_or_else(|| {
-        let all = firn_world::mountains().iter().map(|m| m.id.as_str());
-        let all = all.collect::<Vec<_>>().join(", ");
-        format!("no mountain {id}. There are: {all}")
-    })
+    firn_world::mountain(id)
+        .ok_or_else(|| format!("Unknown mountain {id}. Try --mountain {}", firn_world::HOME))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -132,7 +142,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain id, --drop number, --test-hill, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
+            "expected --mountain alderhorn, --drop number, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
                 .into(),
         ),
     }
@@ -612,23 +622,37 @@ mod tests {
         };
         let at = |place: &str, drop, rest: &str| Ok((place.into(), drop, rest.into()));
         assert_eq!(
-            started("--mountain firn --drop 2 --smoke 5"),
-            at("firn", 1, "--smoke 5")
+            started("--mountain alderhorn --drop 2 --smoke 5"),
+            at(firn_world::HOME, 1, "--smoke 5")
         );
         let way = |line: &str| Choice::parse(&args(line)).unwrap().0.way;
         assert_eq!(way("--drop 6"), None);
         assert_eq!(way("--host --drop 6"), Some(net::Way::Host));
         assert_eq!(
-            way("--mountain firn --join 192.168.1.20"),
+            way("--mountain alderhorn --join 192.168.1.20"),
             Some(net::Way::Join("192.168.1.20".into()))
         );
         assert_eq!(started("--drop 6"), at(firn_world::HOME, 5, ""));
-        assert_eq!(started("--test-hill"), at(settings::TEST_HILL, 0, ""));
+        assert!(started("--test-hill").is_err());
+        assert!(started("--drop 999").is_err());
+        for place in firn_world::mountains()
+            .iter()
+            .filter(|m| m.id != firn_world::HOME)
+        {
+            for mode in ["", " --host", " --join 192.168.1.20", " --smoke 5"] {
+                assert!(started(&format!("--mountain {}{mode}", place.id)).is_err());
+            }
+        }
+        assert!(started("--mountain firn --capture character").is_ok());
         assert_eq!(
             started("--review run.csv"),
             at(firn_world::HOME, 0, "--review run.csv")
         );
-        assert!(started("--mountain atlantis").unwrap_err().contains("firn"));
+        assert!(
+            started("--mountain atlantis")
+                .unwrap_err()
+                .contains(firn_world::HOME)
+        );
         assert!(started("--mountain firn --drop 99").is_err());
         assert!(started("--drop 0").is_err());
     }

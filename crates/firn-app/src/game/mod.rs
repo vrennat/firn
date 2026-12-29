@@ -291,6 +291,7 @@ pub enum UiCommand {
     /// Goes to the place in focus and picks a specific drop on it.
     ChoosePlaceDrop(usize),
     GoOverview,
+    GoParks,
     /// Straight onto the Test Hill, for captures and tests.
     #[cfg(not(target_arch = "wasm32"))]
     DropTestHill,
@@ -400,6 +401,7 @@ pub struct GameSession {
     pub places_focus: usize,
     pub places_tab: PlacesTab,
     pub overview_tab: OverviewTab,
+    pub parks_only: bool,
     pub(crate) gear_row: GearRow,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -535,6 +537,7 @@ impl GameSession {
             places_focus: 0,
             places_tab: PlacesTab::All,
             overview_tab: OverviewTab::DropPoint,
+            parks_only: false,
             gear_row: GearRow::Skis,
             pause_focus: 0,
             removed_pin: None,
