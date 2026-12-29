@@ -351,6 +351,12 @@ impl Wardrobe {
         });
         let (low, high) = across.fold((f64::MAX, f64::MIN), |(l, h), y| (l.min(y), h.max(y)));
         let place = middle - ahead * (half.length() + 60.);
+        // The off-map ridge can be higher than the slopes behind the skier.
+        // Clear it all the way back to the camera at the narrowest framing.
+        let height = (0..=8).fold(low + (high - low) * 0.62, |height, i| {
+            let p = place - ahead * (8. * f64::from(i));
+            height.max(crate::range::surface(hill, p.x, p.y).height)
+        });
         let shot = cfg.whole;
         Self {
             tab: Tab::default(),
@@ -367,7 +373,7 @@ impl Wardrobe {
             changed: None,
             clock: 0.,
             seed: crate::shell::now().to_bits(),
-            place: DVec3::new(place.x, low + (high - low) * 0.62 + 20., place.y),
+            place: DVec3::new(place.x, height + 20., place.y),
             ahead: DVec3::new(ahead.x, 0., ahead.y),
             turn: shot.turn,
             shot,
