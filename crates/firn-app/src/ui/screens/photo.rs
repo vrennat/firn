@@ -123,10 +123,12 @@ pub(super) fn draw(
             );
             let mut adjust = |x, glyph, label, value: f64, [low, high]: [f64; 2]| {
                 let width = paint_badge(&p, theme, pos2(left(x), y), glyph, device, pad, s);
+                // A level replay camera can carry a tiny negative roll.
+                let degrees = if value.abs() < 0.05 { 0. } else { value };
                 p.text(
                     pos2(left(x + 8.) + width, y),
                     Align2::LEFT_CENTER,
-                    format!("{label}  {value:.1}°"),
+                    format!("{label}  {degrees:.1}°"),
                     FontId::proportional(15. * s),
                     theme.text_primary(),
                 );

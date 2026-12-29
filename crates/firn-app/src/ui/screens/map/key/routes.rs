@@ -15,12 +15,7 @@ impl Legend<'_> {
         let index = g.map.preview_run();
         let at = |y| r.min + vec2(0., y) * s;
         self.text(at(19.), &place.name, 30., t.text_primary());
-        let subtitle = format!(
-            "{}    {} / {}",
-            place.lines_are,
-            index + 1,
-            place.lines.len()
-        );
+        let subtitle = format!("{}  {}/{}", place.lines_are, index + 1, place.lines.len());
         self.text(at(57.), subtitle, 16., t.text_muted());
         let mut action = UiCommand::None;
         if g.map.ascent.is_none() {
