@@ -1088,6 +1088,29 @@ fn a_long_slide_brings_the_free_arm_in_before_stopping() {
 }
 
 #[test]
+fn a_hand_cannot_fold_through_the_opposite_arm_in_powder() {
+    let all = cases();
+    for name in ["Landing-ColdPowder-36-38-l", "Landing-ColdPowder-36-38-r"] {
+        let case = all.iter().find(|case| case.name == name).unwrap();
+        let ground = case.ground();
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&case.start);
+        let mut seen = Seen::default();
+        for tick in 0..8000 {
+            sim.step(&ground, &InputFrame::default());
+            if tick % 8 == 0 {
+                seen.note(sim.snapshot(), &ground, &sim.tiles);
+            }
+            if sim.fall().unwrap().finished() {
+                break;
+            }
+        }
+        assert!(sim.fall().unwrap().at_rest());
+        assert!(seen.inside < 0.01, "{name} overlap {:.3} m", seen.inside);
+    }
+}
+
+#[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
     for name in [

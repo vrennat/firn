@@ -3,7 +3,7 @@ use super::*;
 use crate::math::{closest, fmin};
 
 /// Parts that can meet. Neighbours along a limb are kept apart by their joint.
-const PAIRS: [(usize, usize); 69] = [
+const PAIRS: [(usize, usize); 73] = [
     // Legs.
     (10, 12),
     (11, 13),
@@ -39,6 +39,11 @@ const PAIRS: [(usize, usize); 69] = [
     (8, 3),
     (5, 8),
     (6, 9),
+    // A hand folding across the chest can catch either side of the opposite elbow.
+    (6, 7),
+    (9, 4),
+    (6, 8),
+    (9, 5),
     (6, 10),
     (9, 12),
     (6, 12),
