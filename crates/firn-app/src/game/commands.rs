@@ -2,6 +2,7 @@
 
 use super::places::{Place, places};
 use super::*;
+use crate::character::look::Part;
 
 impl GameSession {
     fn return_to(&self) -> ReturnTo {
@@ -187,7 +188,7 @@ impl GameSession {
             UiCommand::OpenWardrobe => {
                 self.play_ui(UiSound::Select);
                 let return_to = self.return_to();
-                self.open_wardrobe(return_to);
+                self.open_wardrobe(return_to, wardrobe::Tab::Looks);
             }
             UiCommand::Dress(dress) => self.dress(dress),
             UiCommand::ConfirmWardrobe => self.wardrobe_input(MenuActions {
@@ -353,6 +354,22 @@ impl GameSession {
                 self.settings.ski = ski;
                 self.settings_dirty = true;
                 self.play_ui(UiSound::Move);
+            }
+            UiCommand::SelectPoles(i) => {
+                if i >= Part::Poles.styles().len()
+                    || !wardrobe::Row::Style.offered(Part::Poles, i, self.settings.progress)
+                {
+                    return;
+                }
+                self.gear_row = GearRow::Poles;
+                self.settings.look.part_mut(Part::Poles).style = i as u8;
+                self.settings_dirty = true;
+                self.play_ui(UiSound::Move);
+            }
+            UiCommand::PreviewPoles => {
+                self.gear_row = GearRow::Poles;
+                self.play_ui(UiSound::Select);
+                self.open_wardrobe(ReturnTo::Overview, wardrobe::Tab::POLES);
             }
             UiCommand::SelectTimeOfDay(tod) => {
                 self.gear_row = GearRow::Light;

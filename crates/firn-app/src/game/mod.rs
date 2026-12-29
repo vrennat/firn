@@ -170,11 +170,12 @@ impl PlacesTab {
     }
 }
 
-/// Moving between the two rows never edits the other choice.
+/// Changing focus leaves the selected equipment and light alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GearRow {
     #[default]
     Skis,
+    Poles,
     Light,
 }
 
@@ -312,6 +313,8 @@ pub enum UiCommand {
     SelectOverviewTab(OverviewTab),
     SelectWeather(usize),
     SelectSki(SkiPreset),
+    SelectPoles(usize),
+    PreviewPoles,
     SelectTimeOfDay(TimeOfDay),
     Pause,
     Resume,

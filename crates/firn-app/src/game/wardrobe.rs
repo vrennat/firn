@@ -66,11 +66,15 @@ const BODY: [Row; 6] = [
 ];
 
 impl Tab {
+    /// The gear picker uses the same full-body fitting and colour tools as Skier.
+    pub const POLES: Self = Self::Part(Part::Poles);
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn all() -> impl Iterator<Item = Self> {
         [Self::Looks, Self::Body]
             .into_iter()
             .chain(Part::ALL.map(Self::Part))
+            .filter(|&tab| tab != Self::POLES)
     }
 
     pub fn label(self) -> &'static str {
@@ -94,8 +98,10 @@ impl Tab {
             Self::Body => BODY.to_vec(),
             Self::Part(part) => {
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
-                [Row::Piece, Row::Style]
+                (part != Part::Poles)
+                    .then_some(Row::Piece)
                     .into_iter()
+                    .chain([Row::Style])
                     .chain(pattern)
                     .chain((0..part.dyes().len()).map(Row::Dye))
                     .collect()
@@ -105,8 +111,8 @@ impl Tab {
 
     /// Empty hands have no shaft, grip or basket to recolour.
     pub fn rows_for(self, look: &Look) -> Vec<Row> {
-        if self == Self::Part(Part::Poles) && !look.has_poles() {
-            vec![Row::Piece, Row::Style]
+        if self == Self::POLES && !look.has_poles() {
+            vec![Row::Style]
         } else {
             self.rows()
         }
@@ -254,6 +260,17 @@ pub enum Dress {
 const ONE_CHANGE: f64 = 0.7;
 const UNDO_STEPS: usize = 100;
 
+/// Saves and share codes still contain a complete look. Trying on an
+/// outfit keeps the equipment selected for the run, including its colours.
+fn with_poles(mut outfit: Look, worn: Look) -> Look {
+    *outfit.part_mut(Part::Poles) = worn.part(Part::Poles);
+    outfit
+}
+
+pub(crate) fn same_outfit(a: Look, b: Look) -> bool {
+    with_poles(a, b) == b
+}
+
 /// A roll saves both its result and any custom look it would replace.
 /// The worn look determines the position, including after Undo or a restart.
 /// Browsing and editing never discard newer rolls.
@@ -278,7 +295,10 @@ impl Outfits {
     pub fn position(&self, look: Look) -> (usize, usize) {
         let count = self.0.len();
         (
-            self.0.iter().position(|&l| l == look).unwrap_or(count),
+            self.0
+                .iter()
+                .position(|&l| same_outfit(l, look))
+                .unwrap_or(count),
             count,
         )
     }
@@ -384,7 +404,7 @@ impl Wardrobe {
         let shot = cfg.whole;
         let row = presets()
             .iter()
-            .position(|p| p.look == settings.look)
+            .position(|p| same_outfit(p.look, settings.look))
             .unwrap_or(0);
         Self {
             tab: Tab::default(),
@@ -493,8 +513,8 @@ impl Wardrobe {
     }
 
     fn fit_focus(&mut self, look: &Look) {
-        if self.tab == Tab::Part(Part::Poles) && !look.has_poles() && self.row > 1 {
-            self.focus(1);
+        if self.tab == Tab::POLES && !look.has_poles() {
+            self.focus(0);
             self.in_palette = false;
         }
     }
@@ -502,17 +522,22 @@ impl Wardrobe {
     fn open(&mut self, tab: Tab, browse: bool, look: &Look) {
         let previous = self.tab;
         self.tab = tab;
-        if tab != Tab::Share {
-            self.last_tab[tab.section() as usize] = tab;
+        if tab != Tab::Share
+            && let Some(section) = tab.section()
+        {
+            self.last_tab[section as usize] = tab;
         }
         self.row = match tab {
             Tab::Looks if previous == Tab::Share => presets().len(),
             Tab::Looks => {
-                let row = presets().iter().position(|p| p.look == *look).unwrap_or(0);
+                let row = presets()
+                    .iter()
+                    .position(|p| same_outfit(p.look, *look))
+                    .unwrap_or(0);
                 self.look_column = row % 2;
                 row
             }
-            Tab::Share => 0,
+            Tab::Share | Tab::POLES => 0,
             Tab::Body | Tab::Part(_) => usize::from(!browse),
         };
         self.in_palette = false;
@@ -601,8 +626,11 @@ impl GameSession {
         ))
     }
 
-    pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo) {
-        let room = Wardrobe::new(&self.settings, &*self.ride.hill, self.last_view);
+    pub(super) fn open_wardrobe(&mut self, return_to: ReturnTo, tab: Tab) {
+        let mut room = Wardrobe::new(&self.settings, &*self.ride.hill, self.last_view);
+        if tab != room.tab {
+            room.open(tab, false, &self.settings.look);
+        }
         self.wardrobe = Some(Box::new(room));
         self.set_screen(Screen::Wardrobe { return_to });
         self.sync_settings_to_subsystems();
@@ -677,8 +705,10 @@ impl GameSession {
         let command = if actions.back {
             self.apply_command(UiCommand::Back);
             return;
-        } else if actions.tab_prev != actions.tab_next {
-            let section = tab.section().step(actions.tab_next);
+        } else if actions.tab_prev != actions.tab_next
+            && let Some(section) = tab.section()
+        {
+            let section = section.step(actions.tab_next);
             Some(Dress::Browse(room.last_in(section)))
         } else if actions.action_x {
             Some(Dress::Random)
@@ -741,10 +771,22 @@ impl GameSession {
             return;
         };
         let before = self.settings.look;
+        // Only the run picker can open the pole fitting. Outfit shortcuts
+        // must not roll, paste or browse a different skier while it is open.
+        if matches!(command, Dress::Tab(Tab::POLES) | Dress::Browse(Tab::POLES))
+            || room.tab == Tab::POLES
+                && !matches!(
+                    command,
+                    Dress::Focus(_) | Dress::Set(Row::Style | Row::Dye(_), _) | Dress::Undo
+                )
+        {
+            return;
+        }
         match command {
             Dress::Tab(tab) | Dress::Browse(tab) => {
                 let browse = matches!(command, Dress::Browse(_));
-                if tab != room.tab || (tab.section() != Section::Looks && browse != (room.row == 0))
+                if tab != room.tab
+                    || (tab.section() != Some(Section::Looks) && browse != (room.row == 0))
                 {
                     room.open(tab, browse, &before);
                     self.scroll_to_focus = true;
@@ -775,7 +817,10 @@ impl GameSession {
                 room.seed = room.seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1;
                 room.seed = room.seed.rotate_left(17);
                 // What is locked stays as it was, in the history as well.
-                let look = self.settings.progress.fit(Look::random(room.seed), before);
+                let look = with_poles(
+                    self.settings.progress.fit(Look::random(room.seed), before),
+                    before,
+                );
                 self.settings.outfits.keep(before);
                 self.settings.outfits.keep(look);
                 self.change_look(look, None);
@@ -828,6 +873,11 @@ impl GameSession {
 
     fn change_look(&mut self, look: Look, row: Option<Row>) {
         let before = self.settings.look;
+        let look = if self.wardrobe.as_ref().is_some_and(|w| w.tab == Tab::POLES) {
+            look
+        } else {
+            with_poles(look, before)
+        };
         let look = self.settings.progress.fit(look, before);
         if look == before {
             return;
@@ -863,9 +913,9 @@ mod tests {
 
     #[test]
     fn poles_can_stay_in_the_lodge_and_come_back_with_their_colours() {
-        let mut game = open();
-        let tab = Tab::Part(Part::Poles);
-        game.dress(Dress::Tab(tab));
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.apply_command(UiCommand::PreviewPoles);
+        let tab = Tab::POLES;
         let none = Part::Poles
             .styles()
             .iter()
@@ -876,14 +926,15 @@ mod tests {
         assert!(before.has_poles());
         game.dress(Dress::Set(Row::Style, none));
         assert!(!game.settings.look.has_poles());
-        assert_eq!(tab.rows_for(&game.settings.look), [Row::Piece, Row::Style]);
+        assert_eq!(tab.rows_for(&game.settings.look), [Row::Style]);
         game.dress(Dress::Undo);
         assert_eq!(game.settings.look, before);
         assert_eq!(tab.rows_for(&before), tab.rows());
 
         // The simulation, the game log and a tape must see the same kit.
+        game.apply_command(UiCommand::Back);
+        assert_eq!(game.screen, Screen::Overview);
         game.screen = Screen::Skiing;
-        game.wardrobe = None;
         let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::default());
         for absent in [true, false] {
             game.settings.look = before;
@@ -901,11 +952,38 @@ mod tests {
     }
 
     #[test]
+    fn changing_outfits_keeps_the_poles_chosen_with_the_skis() {
+        let mut game = open();
+        let mut poles = game.settings.look.part(Part::Poles);
+        poles.style = Part::Poles
+            .styles()
+            .iter()
+            .position(|s| s.name == "None")
+            .unwrap() as u8;
+        poles.dyes.swap(0, 1);
+        *game.settings.look.part_mut(Part::Poles) = poles;
+        game.dress(Dress::Set(Row::Preset(1), 0));
+        assert!(same_outfit(game.settings.look, presets()[1].look));
+        assert_eq!(game.settings.look.part(Part::Poles), poles);
+        for change in [Dress::Random, Dress::Previous, Dress::Next, Dress::Undo] {
+            game.dress(change);
+            assert_eq!(game.settings.look.part(Part::Poles), poles);
+        }
+        let saved = game.settings.to_ron().unwrap();
+        assert_eq!(
+            UserSettings::from_ron_recover(&saved)
+                .look
+                .part(Part::Poles),
+            poles
+        );
+    }
+
+    #[test]
     fn arrows_follow_the_buttons_while_the_model_changes() {
         let mut game = open();
         let first = game.settings.look;
         game.wardrobe.as_mut().unwrap().worn = Some(first);
-        for part in Part::ALL {
+        for part in Part::ALL.into_iter().filter(|&part| part != Part::Poles) {
             let tab = Tab::Part(part);
             game.dress(Dress::Tab(tab));
             let offered: Vec<_> = (0..part.styles().len())
@@ -920,7 +998,9 @@ mod tests {
                 assert_eq!(Row::Style.value(tab, &game.settings.look), next);
             }
         }
-        game.dress(Dress::Tab(Tab::Part(Part::Poles)));
+        game.apply_command(UiCommand::Back);
+        game.apply_command(UiCommand::PreviewPoles);
+        game.wardrobe.as_mut().unwrap().worn = Some(first);
         press(&mut game, |a| a.right = true);
         let room = game.wardrobe.as_mut().unwrap();
         assert_eq!(room.worn, Some(first));
@@ -1073,14 +1153,15 @@ mod tests {
     fn a_code_dresses_the_skier_and_a_broken_one_changes_nothing() {
         let mut session = open();
         let friend = Look::random(77);
+        let dressed = with_poles(friend, session.settings.look);
         session.wear_code(&format!("  {}\n", friend.code()));
-        assert_eq!(session.settings.look, friend);
+        assert_eq!(session.settings.look, dressed);
         let long = "F1".repeat(5000);
         for bad in ["", "F1", "hello", "\u{1F3BF}\u{0}", long.as_str()] {
             session.wear_code(bad);
-            assert_eq!(session.settings.look, friend, "{bad:.20}");
+            assert_eq!(session.settings.look, dressed, "{bad:.20}");
         }
         session.dress(Dress::Undo);
-        assert_ne!(session.settings.look, friend);
+        assert_ne!(session.settings.look, dressed);
     }
 }

@@ -5,7 +5,7 @@ mod navigation;
 use super::*;
 use crate::{
     character::look::{Body, DYES, FACES, Look, Part, SKIN_TONES, presets},
-    game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe},
+    game::wardrobe::{Dress, PALETTE_COLUMNS, Row, Tab, Wardrobe, same_outfit},
     settings::Units,
     ui::prompts::{PadStyle, paint_badge},
 };
@@ -23,6 +23,7 @@ pub(super) fn draw_wardrobe(
         return UiCommand::None;
     };
     let mut picked = None;
+    let poles = room.tab == Tab::POLES;
     let screen = ctx.content_rect();
     // Leave room for the whole colour grid and the skier, even at large UI.
     let scale = scale.min(screen.height() / 590.).min(screen.width() / 985.);
@@ -38,7 +39,7 @@ pub(super) fn draw_wardrobe(
     bg.text(
         title,
         Align2::LEFT_TOP,
-        "Skier",
+        if poles { "Poles" } else { "Skier" },
         FontId::proportional(27. * scale),
         theme.text_primary(),
     );
@@ -54,7 +55,7 @@ pub(super) fn draw_wardrobe(
     ];
     let look = session.settings.look;
     let (at, count) = session.settings.outfits.position(look);
-    if count > 0 {
+    if !poles && count > 0 {
         let w = (inner - 102. * scale).min(255. * scale);
         let area = Rect::from_min_size(
             pos2(title.x + inner - w, title.y - 2. * scale),
@@ -78,10 +79,12 @@ pub(super) fn draw_wardrobe(
         };
         let name = presets()
             .iter()
-            .find(|p| p.look == worn)
+            .find(|p| same_outfit(p.look, worn))
             .map_or("Custom", |p| p.name.as_str());
         let note = if room.gave_up {
             small
+        } else if poles {
+            format!("{}   /   {small}", session.settings.ski.name())
         } else {
             format!("{name}   /   {small}")
         };
@@ -142,10 +145,11 @@ pub(super) fn draw_wardrobe(
                 });
         });
 
-    let mut actions = vec![
-        (PromptGlyph::Tabs, "Section", UiCommand::None),
-        (PromptGlyph::Navigate, "Choose", UiCommand::None),
-    ];
+    let mut actions = Vec::new();
+    if !poles {
+        actions.push((PromptGlyph::Tabs, "Section", UiCommand::None));
+    }
+    actions.push((PromptGlyph::Navigate, "Choose", UiCommand::None));
     let row = room.tab.rows_for(&look)[room.row];
     let confirm = match (row, room.tab) {
         (Row::Dye(_), _) if room.in_palette => Some("Done"),
@@ -167,12 +171,14 @@ pub(super) fn draw_wardrobe(
     if let Some(label) = confirm {
         actions.push((PromptGlyph::Confirm, label, UiCommand::ConfirmWardrobe));
     }
-    actions.extend([
-        (
+    if !poles {
+        actions.push((
             PromptGlyph::ActionX,
             "Random",
             UiCommand::Dress(Dress::Random),
-        ),
+        ));
+    }
+    actions.extend([
         (PromptGlyph::ActionY, "Undo", UiCommand::Dress(Dress::Undo)),
         (
             PromptGlyph::Back,
@@ -386,7 +392,7 @@ impl Page<'_> {
                 }
             }
             if part == Part::Skis {
-                self.note(ui, "Change ski performance under Skis & light.");
+                self.note(ui, "Choose skis and poles under Skis & light.");
             } else if part == Part::Hair {
                 self.note(ui, "Headwear is hidden in this preview.");
             }
@@ -612,7 +618,7 @@ impl Page<'_> {
                     let size = vec2(w, height * scale);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let worn = preset.is_some_and(|p| p.look == *self.look);
+                    let worn = preset.is_some_and(|p| same_outfit(p.look, *self.look));
                     let fill = if focused || response.hovered() {
                         theme.panel_hi()
                     } else {

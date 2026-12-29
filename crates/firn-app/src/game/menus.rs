@@ -1,6 +1,7 @@
 //! Keyboard and controller navigation for the menus.
 
 use super::*;
+use crate::character::look::{Choice, Part};
 
 /// Keep the pointer ranges and directional controls in sync.
 pub(crate) fn weather_sliders(
@@ -47,6 +48,7 @@ pub(crate) struct PausedRun {
     custom: CustomWeather,
     light: TimeOfDay,
     ski: SkiPreset,
+    poles: Choice,
 }
 
 impl PausedRun {
@@ -59,6 +61,7 @@ impl PausedRun {
             custom: game.settings.custom_weather,
             light: game.settings.time_of_day,
             ski: game.settings.ski,
+            poles: game.settings.look.part(Part::Poles),
         })
     }
 
@@ -68,6 +71,7 @@ impl PausedRun {
         settings.custom_weather = self.custom;
         settings.time_of_day = self.light;
         settings.ski = self.ski;
+        *settings.look.part_mut(Part::Poles) = self.poles;
     }
 
     pub(super) fn resume(self, game: &mut GameSession) {
@@ -505,16 +509,19 @@ impl GameSession {
     }
 
     fn step_gear(&mut self, actions: MenuActions) {
+        if actions.outfit_next {
+            self.apply_command(UiCommand::PreviewPoles);
+            return;
+        }
         if actions.up != actions.down {
-            let row = if actions.up {
-                GearRow::Skis
-            } else {
-                GearRow::Light
+            let row = match (self.gear_row, actions.down) {
+                (GearRow::Skis, true) | (GearRow::Light, false) => GearRow::Poles,
+                (GearRow::Poles, true) => GearRow::Light,
+                (GearRow::Poles, false) => GearRow::Skis,
+                _ => return,
             };
-            if row != self.gear_row {
-                self.gear_row = row;
-                self.play_ui(UiSound::Move);
-            }
+            self.gear_row = row;
+            self.play_ui(UiSound::Move);
             return;
         }
         if actions.left == actions.right {
@@ -529,6 +536,17 @@ impl GameSession {
                     i = next(i, skis.len());
                     if self.settings.progress.ski(skis[i]) {
                         self.apply_command(UiCommand::SelectSki(skis[i]));
+                        break;
+                    }
+                }
+            }
+            GearRow::Poles => {
+                let styles = Part::Poles.styles();
+                let mut i = usize::from(self.settings.look.part(Part::Poles).style);
+                for _ in styles {
+                    i = next(i, styles.len());
+                    if wardrobe::Row::Style.offered(Part::Poles, i, self.settings.progress) {
+                        self.apply_command(UiCommand::SelectPoles(i));
                         break;
                     }
                 }

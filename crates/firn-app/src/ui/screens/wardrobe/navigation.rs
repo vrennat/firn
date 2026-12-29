@@ -10,7 +10,9 @@ pub(super) fn draw(
     bar: Rect,
     s: f32,
 ) -> (Option<Dress>, f32) {
-    let current = room.tab.section();
+    let Some(current) = room.tab.section() else {
+        return (None, bar.top());
+    };
     let mut picked = None;
     egui::Area::new(egui::Id::unique("wardrobe_sections"))
         .fade_in(false)
