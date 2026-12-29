@@ -49,8 +49,9 @@ impl Default for RiseTuning {
     }
 }
 
-/// Fractions of the rise at which the first toe bears weight and
-/// the last heel locks.
+/// Fractions of the rise when a free boot starts aiming for its binding,
+/// the first toe bears weight and the last heel locks.
+const LINE_UP: f64 = 0.26;
 const TOE_IN: f64 = 0.51;
 const BACK: f64 = 0.72;
 
@@ -119,7 +120,7 @@ impl Ragdoll {
 
     /// How far a free leg has come from its folded pose to the binding.
     pub fn lining_up(rise: f64) -> f64 {
-        smoothstep(0.26, 0.48, rise)
+        smoothstep(LINE_UP, 0.48, rise)
     }
 
     /// Weight coming onto the feet as the heels press down.
@@ -830,21 +831,8 @@ impl Ragdoll {
                 let start = fmax(across, ease(turn + 0.08, turn + 0.25));
                 let max_turn = most * start * 0.81;
                 let mut q = turn_on_snow(old[ski].q, goal.q, n, room, max_turn);
-                // When the other ski is off, the leg must roll over before
-                // the sole can lie flat. Let the cuff guide an overturned
-                // ski already pointing the right way. A backward ski still
-                // needs the full sweep around the snow normal.
-                if r.lost[1 - i] && part < TOE_IN {
-                    let from = r.from[ski];
-                    let guide = smoothstep(0., -0.5, from.up().dot(n))
-                        * smoothstep(0., 0.5, from.forward().dot(goal.forward()))
-                        * (1. - ease(0.32, TOE_IN));
-                    if guide > 0. {
-                        let shin = self.bodies[shank].pose.q;
-                        let cuff = self.joints[ski - 1].limit.project(shin.conjugate() * q);
-                        let aim = q.slerp(flatten(shin * cuff, n, room), guide);
-                        q = turn_on_snow(old[ski].q, aim, n, room, max_turn);
-                    }
+                if let Some(aim) = self.cuff_aim(r, i, part, n, room, q) {
+                    q = turn_on_snow(old[ski].q, aim, n, room, max_turn);
                 }
                 self.bodies[ski].pose = Pose::new(ankle - q * ANKLE, q);
             }
@@ -861,6 +849,42 @@ impl Ragdoll {
                 ski.p = ski.p.lerp(ankle - ski.q * ANKLE, seat);
             }
         }
+    }
+
+    /// With the other ski off, roll an overturned ski with the shin.
+    /// A backward ski needs the full sweep around the snow normal.
+    fn cuff_aim(
+        &self,
+        r: &Rise,
+        i: usize,
+        part: f64,
+        n: DVec3,
+        room: f64,
+        q: DQuat,
+    ) -> Option<DQuat> {
+        if !r.lost[1 - i] || part >= TOE_IN {
+            return None;
+        }
+        let ski = SKI + i;
+        let from = r.from[ski];
+        let guide = smoothstep(0., -0.5, from.up().dot(n))
+            * smoothstep(0., 0.5, from.forward().dot(r.to[ski].forward()))
+            * (1. - smoothstep(0.32, TOE_IN, part));
+        if guide <= 0. {
+            return None;
+        }
+        let shin = self.bodies[SHANK[i]].pose.q;
+        let cuff = self.joints[ski - 1].limit.project(shin.conjugate() * q);
+        let boot = shin * cuff;
+        // Let the tip level as the free boot lines up. Restore the cuff's
+        // pull gradually from 8 to 16 degrees past the stop.
+        let strain = 2. * (boot.conjugate() * q).xyz().length();
+        let give =
+            smoothstep(Self::SKI_RETURN[0], LINE_UP, part) * (1. - smoothstep(0.14, 0.28, strain));
+        if give >= 1. {
+            return None;
+        }
+        Some(q.slerp(flatten(boot, n, room), guide * (1. - give)))
     }
 
     /// Bend the elbow to the distance of the print, then turn the whole

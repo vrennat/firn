@@ -1302,6 +1302,7 @@ fn a_single_inverted_ski_rolls_with_the_shin_on_the_way_up() {
         let ground = case.ground();
         let mut inverted = false;
         let mut worst = 0_f64;
+        let mut pitch = 0_f64;
         let seen = ski_out(&case, 4., |sim| {
             let s = sim.snapshot();
             if s.rise > 0. {
@@ -1309,6 +1310,11 @@ fn a_single_inverted_ski_rolls_with_the_shin_on_the_way_up() {
                 let n = ground.surface(s.com.x, s.com.z).normal();
                 inverted |= fall.attached() == [true, false] && s.skis[0].pose.up().dot(n) < -0.4;
                 worst = worst.max(fall.limit_error());
+                // The attached ski can still be on edge when the other
+                // binding arrives, but its tip must no longer dig down.
+                if s.rise >= Ragdoll::SKI_RETURN[1] {
+                    pitch = pitch.max(s.skis[0].pose.forward().dot(n).abs());
+                }
             }
         });
         assert!(inverted && seen.up_again, "{name}");
@@ -1316,6 +1322,8 @@ fn a_single_inverted_ski_rolls_with_the_shin_on_the_way_up() {
         // forcing the ankle over 60 degrees past the cuff stop.
         let degrees = 2. * (0.5 * worst).asin().to_degrees();
         assert!(degrees < 20., "{name}: {degrees:.1}° past the limit");
+        let tilt = pitch.asin().to_degrees();
+        assert!(tilt < 1., "{name}: ski pitched {tilt:.1}° at the step");
         assert!(seen.pierced < 0.02, "{name}: ski crossed the body");
     }
 }
