@@ -15,6 +15,7 @@ use super::field::{bump, mix, noise, step};
 use super::hats::HEAD;
 use super::material::Slot;
 use super::sew::{Corner, Piece};
+use super::traits::Traits;
 use super::{Detail, Wearer, cover, eyewear, face, hats};
 use crate::character::look::Part;
 use glam::{Vec2, Vec3};
@@ -657,7 +658,7 @@ pub fn ears(w: &Wearer) -> Piece {
 }
 
 /// Where the skin is, mm, in column `k` of [`COLS`] at height `y`.
-pub fn place(form: &Form, k: usize, y: f32) -> Vec3 {
+pub fn place(face: &Traits, k: usize, y: f32) -> Vec3 {
     let (c, side) = if k > HALF { (COLS - k, -1.) } else { (k, 1.) };
     let last = ROWS.len() - 1;
     // The row after the last one lies on the dome.
@@ -673,5 +674,5 @@ pub fn place(form: &Form, k: usize, y: f32) -> Vec3 {
     let high = b.y - a.y;
     let (from, to) = (way(row(r.max(2) - 2), b) * high, way(a, row(r + 1)) * high);
     let p = a.lerp(b, t) + ((from - b + a) * (1. - t) + (b - a - to) * t) * (t * (1. - t));
-    form.face.moved(p) * Vec3::new(side, 1., 1.)
+    face.moved(p) * Vec3::new(side, 1., 1.)
 }

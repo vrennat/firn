@@ -175,13 +175,14 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     let deep = 1. - smoothstep(.03, .22, m.main.r);
     c = mix(c, lip + vec3f(.044, .014, .014) * deep, .62 * inside(edge.x, line.x + .0018));
     // Freckles over nose and cheeks.
-    if m.pattern < 0. {
+    let freckles = -min(m.pattern, m.folds);
+    if freckles > 0. {
         let where_ = smoothstep(.052, .018, x) * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
         // One dot in each square of 3 mm, somewhere in it and of any size.
         let square = floor(uv * 330.);
         let own = vec2f(hash(square), hash(square + 37.));
         let spots = smoothstep(.30, .12, length(uv * 330. - square - .3 - .4 * own) * (1. + 1.6 * own.x)) * own.y;
-        c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * -m.pattern * fine);
+        c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * freckles * fine);
     }
     // The nostrils: two small soft hollows, drawn where they are and not by the mesh.
     let hole = length((vec2f(x, edge.z) - vec2f(.0076, .1090)) / vec2f(.0034, .0062));

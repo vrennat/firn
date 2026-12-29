@@ -109,13 +109,15 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let bare = Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
         .gloss(shine)
         .face(&form.face);
+    // Inherited faces with a beard have always hidden preset freckles.
+    let keep_freckles = look.sculpt.0[11] != 0;
     vec![
         (
             Slot::Skin,
             match choice.style {
-                STUBBLE => bare.stubble(0.9),
+                STUBBLE => bare.stubble(0.9, keep_freckles),
                 // It shows at the edge of the long hairs.
-                BEARD => bare.stubble(1.65),
+                BEARD => bare.stubble(1.65, keep_freckles),
                 _ => bare,
             },
         ),

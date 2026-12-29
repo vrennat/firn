@@ -103,6 +103,29 @@ fn paint_changes_without_ordering_a_new_head() {
 }
 
 #[test]
+fn freckles_can_be_edited_with_a_beard_or_stubble() {
+    for style in [1, 4] {
+        let mut look = bare(Look::default());
+        look.part_mut(Part::Face).style = style;
+        look.set_features(0);
+        look.body.shape = 0;
+        let inherited = table(&look, SkiPreset::AllMountain);
+        let mut seen = Vec::new();
+        for step in 1..Sculpt::STEPS {
+            look.sculpt.0[11] = step;
+            let paint = table(&look, SkiPreset::AllMountain);
+            let skin = paint[Slot::Skin as usize];
+            if step == 1 {
+                assert_eq!(skin, inherited[Slot::Skin as usize]);
+            }
+            assert_eq!(paint[Slot::Face as usize], inherited[Slot::Face as usize]);
+            assert!(!seen.contains(&skin), "style {style} step {step}");
+            seen.push(skin);
+        }
+    }
+}
+
+#[test]
 fn both_irises_remain_visible_between_the_lids() {
     let mut closet = Closet::default();
     let mut look = bare(Look::default());
@@ -179,6 +202,35 @@ fn lenses_and_coverings_clear_edited_faces() {
                     }
                 }
                 assert!(checks > 120, "only {checks} over {layer:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fitted_gear_follows_the_face_but_the_haircut_stays_in_place() {
+    let mut closet = Closet::default();
+    for (hair, hat, glasses) in [(3, 6, 2), (4, 0, 0), (5, 2, 3)] {
+        let mut look = bare(with(Part::Hair, hair));
+        look.part_mut(Part::Headwear).style = hat;
+        look.part_mut(Part::Eyewear).style = glasses;
+        let haircut = |look: &Look| Closet::default().parts(look, Detail::Close, &[Part::Hair]);
+        let original = haircut(&look);
+        assert!(!original.vertices.is_empty(), "hair {hair}, hat {hat}");
+        let fitted = |closet: &mut Closet, look: &Look| {
+            closet.parts(look, Detail::Close, &[Part::Headwear, Part::Eyewear])
+        };
+        let before = fitted(&mut closet, &look);
+        for step in [1, 7] {
+            look.sculpt = Sculpt([step; 14]);
+            assert!(original == haircut(&look), "hair {hair}, step {step}");
+            let worn = fitted(&mut closet, &look);
+            assert!(
+                worn == fitted(&mut Closet::default(), &look),
+                "stale gear, hat {hat} glasses {glasses} step {step}"
+            );
+            if step == 7 && glasses != 3 {
+                assert!(worn != before, "unchanged glasses {glasses}");
             }
         }
     }
