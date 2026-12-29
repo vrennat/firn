@@ -359,8 +359,12 @@ impl Objects {
             if dist > 210. && p.dot(direction.as_vec3()) < -scale {
                 return;
             }
-            let c = p + glam::Vec3::Y * (scale * 0.5);
-            let r = scale * if tree { 0.65 } else { 1.15 } + 0.5;
+            let (middle, r) = if tree {
+                (scale * 0.5, scale * 0.65 + 0.5)
+            } else {
+                models::rock_bounds(shape - 3, scale)
+            };
+            let c = p + glam::Vec3::Y * middle;
             let hidden = planes.iter().any(|pl| pl.truncate().dot(c) + pl.w < -r);
             // Beside the picture it can still throw a shadow into it.
             let map = first_map(sun, c, r);
@@ -518,7 +522,7 @@ fn is_far_tree(prop: usize) -> bool {
 /// as high is twice as far, so that all of them are as large on the picture when they
 /// change. The last version is a picture of the tree.
 const TREES: [[f32; 2]; 3] = [[17., 23.], [41., 51.], [76., 96.]];
-/// The same for a rock of any size.
+/// The same for a rock of radius 1 m.
 const ROCKS: [[f32; 2]; 3] = [[20., 24.], [45., 53.], [87., 103.]];
 
 /// From where to where each of the four versions covers what is drawn of a tree or a rock
@@ -528,7 +532,10 @@ fn versions(tree: bool, dist: f32, size: f32, fade: f32) -> [(f32, f32); 4] {
         // The highest are few and would take a lot of triangles.
         (TREES, dist * 14. / size.clamp(4., 16.))
     } else {
-        (ROCKS, dist)
+        // A large rock can fill the skier's line well before a small one.
+        // Keep the original bands for small stones and cap the work at the
+        // largest boulder radius. The fade into the ground is independent.
+        (ROCKS, dist / size.clamp(1., 2.5))
     };
     let mut low = 0.;
     std::array::from_fn(|i| {
@@ -555,6 +562,18 @@ pub fn clear_of(p: glam::Vec3, arm: glam::Vec3, room: f32, soft: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rock_detail_tracks_angular_size_without_changing_coverage() {
+        for d in [22., 49., 95.] {
+            let one = versions(false, d, 1., 0.75);
+            assert_eq!(versions(false, d, 0.75, 0.75), one);
+            assert_eq!(versions(false, d * 2., 2., 0.75), one);
+            assert_eq!(versions(false, d * 2.5, 3., 0.75), one);
+            assert_eq!(one.iter().filter(|(lo, hi)| hi > lo).count(), 2);
+            assert_eq!(one[3].1, 0.75);
+        }
+    }
 
     #[test]
     fn only_a_tree_between_the_camera_and_the_rider_fades() {

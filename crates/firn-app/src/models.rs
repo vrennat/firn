@@ -5,6 +5,7 @@ mod kit;
 mod plants;
 mod stone;
 use crate::mesh::*;
+pub(crate) use boulder::bounds as rock_bounds;
 use firn_sim::{
     math::Pcg32,
     terrain::{Obstacle, ObstacleKind},
