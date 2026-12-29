@@ -8,7 +8,7 @@ use firn_sim::{
     pilot::{Pilot, Plan},
     sim::{Sim, Spawn},
     ski::SkiPreset,
-    snapshot::Snapshot,
+    snapshot::{SkierMode, Snapshot},
     test_hill::{LENGTH, Lane},
 };
 use glam::{DVec2, DVec3, Vec3Swizzles};
@@ -115,6 +115,16 @@ impl Piste {
             })
     }
 
+    // A skier well uphill and losing ground can give their slot to the
+    // next arrival. Keep a racer who can still catch up, even on a bend.
+    pub fn passed(&self, at: usize, player: &Snapshot, other: &Snapshot) -> bool {
+        let along = self.direction(at);
+        player.mode == SkierMode::Skiing
+            && (player.com - other.com).xz().dot(along) > 36.
+            && player.velocity.xz().dot(along)
+                > RACER.speed.max(other.velocity.xz().dot(along) + 3.)
+    }
+
     // Do not come into existence on a tree, a rail or an unmarked bank.
     pub fn start(
         &self,
@@ -122,19 +132,22 @@ impl Piste {
         from: usize,
         style: Style,
         first: bool,
-        player: DVec2,
-    ) -> Option<(usize, Spawn)> {
-        // Fast skiers catch up from behind. A new, slower skier enters
-        // in the distance, never materialising beside the player.
-        let behind = if first {
-            style.delay > 0
-        } else {
-            style.speed > 17.
-        };
+        player: &Snapshot,
+        mixed: bool,
+        occupied: &[Option<DVec2>],
+    ) -> Option<(usize, Spawn, Style)> {
+        // At speed even the racer belongs downhill. Only the two
+        // immediate starters may join close to the player.
+        let grid = first && style.delay == 0;
+        let behind = !grid
+            && style.speed > 17.
+            && (!mixed || player.velocity.xz().dot(self.direction(from)) < style.speed);
         let place = if behind {
             from.saturating_sub(32)
+        } else if grid {
+            from + style.ahead
         } else {
-            from + style.ahead + if first { 0 } else { 106 }
+            from + style.join
         };
         for add in [0, 5, 12, 20] {
             let k = if behind {
@@ -150,12 +163,17 @@ impl Piste {
                 let p = self.offset(k, shift);
                 let minimum = if behind {
                     20.
-                } else if first {
+                } else if grid {
                     7.
                 } else {
                     95.
                 };
-                if p.distance(player) < minimum
+                let distance = p.distance(player.com.xz());
+                if distance < minimum
+                    || occupied
+                        .iter()
+                        .flatten()
+                        .any(|q| p.distance_squared(*q) < 10. * 10.)
                     || !hill.bounds().contains(p.x, p.y)
                     || hill.world().is_some_and(|w| !w.groomed(p.x, p.y))
                 {
@@ -163,19 +181,37 @@ impl Piste {
                 }
                 let mut clear = true;
                 hill.obstacles(p.x, p.y, 3., &mut |_| clear = false);
-                let clear = clear && self.available(hill, p);
-                if clear && hill.surface(p.x, p.y).normal().y >= style.max_pitch.to_radians().cos()
-                {
-                    return Some((
-                        k,
-                        Spawn {
-                            x: p.x,
-                            z: p.y,
-                            heading: DVec3::new(f.x, 0., f.y),
-                            speed: style.launch,
-                        },
-                    ));
+                if !clear || !self.available(hill, p) {
+                    continue;
                 }
+                let surface = hill.surface(p.x, p.y);
+                if mixed && (player.com.y - surface.height).hypot(distance) > 150. {
+                    continue;
+                }
+                // On a steep traverse, fill the empty place in Mixed with
+                // an experienced skier. Never send a learner down it.
+                let normal = surface.normal().y;
+                let pilot = if normal >= style.max_pitch.to_radians().cos() {
+                    style
+                } else if mixed && !grid && normal >= CRUISER.max_pitch.to_radians().cos() {
+                    Style {
+                        lane: style.lane,
+                        look: style.look,
+                        ..CRUISER
+                    }
+                } else {
+                    continue;
+                };
+                return Some((
+                    k,
+                    Spawn {
+                        x: p.x,
+                        z: p.y,
+                        heading: DVec3::new(f.x, 0., f.y),
+                        speed: pilot.launch,
+                    },
+                    pilot,
+                ));
             }
         }
         None
@@ -190,6 +226,8 @@ pub(super) struct Style {
     pub skis: SkiPreset,
     pub delay: u64,
     ahead: usize,
+    /// Metres ahead when joining a descent already in progress.
+    join: usize,
     lane: f64,
     launch: f64,
     speed: f64,
@@ -207,6 +245,7 @@ const LEARNER: Style = Style {
     skis: SkiPreset::AllMountain,
     delay: 0,
     ahead: 25,
+    join: 131,
     lane: 5.6,
     launch: 5.,
     speed: 9.0,
@@ -222,6 +261,7 @@ const CRUISER: Style = Style {
     skis: SkiPreset::AllMountain,
     delay: 0,
     ahead: 12,
+    join: 118,
     lane: -5.3,
     launch: 6.,
     speed: 14.5,
@@ -237,6 +277,7 @@ const RACER: Style = Style {
     skis: SkiPreset::Carver,
     delay: 2500,
     ahead: 5,
+    join: 110,
     lane: 2.2,
     launch: 12.5,
     speed: 22.,
@@ -258,7 +299,14 @@ pub(super) fn styles(mode: LocalSkiers) -> &'static [Style] {
             ahead: 14,
             ..RACER
         }],
-        LocalSkiers::Mixed => &[LEARNER, CRUISER, RACER],
+        LocalSkiers::Mixed => &[
+            Style {
+                join: 98,
+                ..LEARNER
+            },
+            CRUISER,
+            RACER,
+        ],
     }
 }
 

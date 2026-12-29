@@ -330,3 +330,89 @@ fn three_skiers_take_different_lines_and_turn_at_different_speeds() {
     );
     assert!(cuts > 200);
 }
+
+#[test]
+fn fast_descent_has_two_skiers_in_view_on_the_steep_groomer() {
+    let mut g = game(UserSettings::default().local_skiers);
+    g.ride.restart(Some(Spawn {
+        x: firn_sim::test_hill::Lane::Groomed.centre(),
+        z: 180.,
+        heading: glam::DVec3::Z,
+        speed: 33.,
+    }));
+    g.camera.reset_cut();
+    let mut locals = Locals::default();
+    let mut seen = 0;
+    let mut cost = Vec::new();
+    for _ in 0..120 {
+        g.step_frame(
+            1. / 120.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        let start = std::time::Instant::now();
+        let shown = frame(&mut locals, &mut g);
+        cost.push(start.elapsed().as_secs_f64() * 1000.);
+        let view = g.view();
+        for (drawn, (_, s)) in shown.iter().zip(locals.nearby()) {
+            if drawn.fade > 0.5
+                && s.com.z > g.last_snapshot.com.z
+                && view
+                    .project_uv(s.com, 1.6)
+                    .is_some_and(|(x, y)| (0. ..=1.).contains(&x) && (0. ..=1.).contains(&y))
+            {
+                seen += 1;
+            }
+        }
+    }
+    cost.sort_by(f64::total_cmp);
+    let mean = cost.iter().sum::<f64>() / cost.len() as f64;
+    let variance = cost.iter().map(|ms| (ms - mean).powi(2)).sum::<f64>() / cost.len() as f64;
+    println!(
+        "{seen} skier frames in 120 frames, locals wall time mean {mean:.3} ms, sd {:.3}, p95 {:.3}",
+        variance.sqrt(),
+        cost[113]
+    );
+    // A learner alone cannot enter this 25 degree section and the racer
+    // is still waiting. With only one cruiser the maximum would be 120.
+    assert!(seen > 200, "{seen}");
+}
+
+#[test]
+fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
+    let g = game(LocalSkiers::Mixed);
+    let hill = &g.ride.hill;
+    let piste = Piste::for_run(hill, 0).unwrap();
+    let mut player = g.ride.snapshot().clone();
+    player.com.x = firn_sim::test_hill::Lane::Groomed.centre();
+    player.com.z = 180.;
+    player.com.y = hill.height(player.com.x, player.com.z) + 1.;
+    player.velocity = glam::DVec3::Z * 33.;
+    let mut occupied = [None; 3];
+    for (i, &style) in styles(LocalSkiers::Mixed).iter().enumerate() {
+        let (_, spawn, _) = piste
+            .start(hill, 180, style, false, &player, true, &occupied)
+            .unwrap();
+        let at = DVec2::new(spawn.x, spawn.z);
+        assert!(at.y - player.com.z >= 95.);
+        assert!(occupied.iter().flatten().all(|q| at.distance(*q) >= 10.));
+        occupied[i] = Some(at);
+    }
+    // Block the preferred start, including when the old skier is fading.
+    let cruiser = styles(LocalSkiers::Cruiser)[0];
+    let (_, next, _) = piste
+        .start(hill, 180, cruiser, false, &player, true, &occupied[1..2])
+        .unwrap();
+    assert!(DVec2::new(next.x, next.z).distance(occupied[1].unwrap()) >= 10.);
+    let solo = |mode| piste.start(hill, 180, styles(mode)[0], false, &player, false, &[]);
+    assert!(solo(LocalSkiers::Learner).is_none());
+    assert!(solo(LocalSkiers::Racer).unwrap().1.z < player.com.z);
+    let mut other = player.clone();
+    other.com.z -= 40.;
+    assert!(!piste.passed(180, &player, &other));
+    other.velocity.z = 14.;
+    assert!(piste.passed(180, &player, &other));
+    other.com.z += 20.;
+    assert!(!piste.passed(180, &player, &other));
+}

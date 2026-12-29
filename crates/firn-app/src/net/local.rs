@@ -19,7 +19,7 @@ use firn_sim::{
     snapshot::{SimEvent, Snapshot},
     snow::Thrown,
 };
-use glam::Vec3Swizzles;
+use glam::{DVec2, Vec3Swizzles};
 use guide::{Guide, Neighbour, Piste, Style, styles};
 
 /// Match the 20 Hz guest track recorder, independently of rendering.
@@ -106,17 +106,28 @@ impl SkierSlot {
         }
     }
 
-    fn arrive(&mut self, ride: &Ride, piste: &Piste, at: usize, tick: u64, from_start: bool) {
+    fn arrive(
+        &mut self,
+        ride: &Ride,
+        piste: &Piste,
+        at: usize,
+        tick: u64,
+        from_start: bool,
+        mixed: bool,
+        occupied: &[Option<DVec2>],
+    ) {
         if self.skier.is_some() || tick < self.next || self.partner.at().is_some() {
             return;
         }
         self.next = tick + 1500;
-        let Some((k, spawn)) = piste.start(
+        let Some((k, spawn, pilot)) = piste.start(
             &ride.hill,
             at,
             self.style,
             from_start && self.visits == 0 && tick <= self.style.delay + 500,
-            ride.snapshot().com.xz(),
+            ride.snapshot(),
+            mixed,
+            occupied,
         ) else {
             return;
         };
@@ -130,7 +141,7 @@ impl SkierSlot {
         self.visits += 1;
         self.spray = Spray::default();
         self.skier = Some(Box::new(Skier::new(
-            &ride.hill, player, self.style, k, spawn, tick,
+            &ride.hill, player, pilot, k, spawn, tick,
         )));
     }
 
@@ -140,7 +151,7 @@ impl SkierSlot {
         }
     }
 
-    fn receive(&mut self, piste: &Piste, tick: u64, player: &Snapshot) {
+    fn receive(&mut self, piste: &Piste, tick: u64, player: &Snapshot, passed: bool) {
         let Some(skier) = &mut self.skier else {
             return;
         };
@@ -149,10 +160,17 @@ impl SkierSlot {
         let gap = s.com.distance(player.com);
         // Finish the line, or make room for a new skier once this one
         // has skied out of range. Never join the two sets of tracks.
-        if skier.guide.finished(s, piste) || gap > 155. {
+        if passed || skier.guide.finished(s, piste) || gap > 155. {
             self.partner.leave();
             self.skier = None;
-            self.next = tick + if gap > 110. { 2300 } else { 8500 };
+            self.next = tick
+                + if passed {
+                    500
+                } else if gap > 110. {
+                    2300
+                } else {
+                    8500
+                };
         }
     }
 }
@@ -199,9 +217,34 @@ impl Group {
         if self.piste.distance(player.com.xz(), self.at) > 28. {
             self.at = self.piste.nearest(player.com.xz(), None);
         }
-        if self.piste.distance(player.com.xz(), self.at) < 16. {
-            for slot in &mut self.skiers {
-                slot.arrive(ride, &self.piste, self.at, from, self.from_start);
+        let mixed = self.skiers.len() > 1;
+        let distance = self.piste.distance(player.com.xz(), self.at);
+        if distance < 16.
+            || (mixed
+                && distance < 28.
+                && ride
+                    .hill
+                    .world()
+                    .is_some_and(|w| w.groomed(player.com.x, player.com.z)))
+        {
+            // Reserve both fading skiers and those joining on this frame.
+            let mut occupied = [None; 3];
+            for (place, slot) in occupied.iter_mut().zip(&self.skiers) {
+                *place = slot.partner.at().map(|at| at.xz());
+            }
+            for (i, slot) in self.skiers.iter_mut().enumerate() {
+                slot.arrive(
+                    ride,
+                    &self.piste,
+                    self.at,
+                    from,
+                    self.from_start,
+                    mixed,
+                    &occupied,
+                );
+                if let Some(skier) = &slot.skier {
+                    occupied[i] = Some(skier.sim.snapshot().com.xz());
+                }
             }
         }
         // Every pilot sees the same instant. Nobody knows the input or
@@ -238,7 +281,12 @@ impl Group {
             worker.finish(slot);
         }
         for slot in &mut self.skiers {
-            slot.receive(piste, clock, player);
+            let passed = mixed
+                && slot
+                    .skier
+                    .as_ref()
+                    .is_some_and(|skier| piste.passed(self.at, player, skier.sim.snapshot()));
+            slot.receive(piste, clock, player, passed);
         }
         for slot in &mut self.skiers {
             ride.follow(slot.tracks.drain(..).map(|s| (s, true)));
