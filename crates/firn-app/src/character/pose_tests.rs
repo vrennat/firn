@@ -704,6 +704,43 @@ fn an_empty_glove_brushes_the_snow_before_the_fall() {
 }
 
 #[test]
+fn empty_hands_trail_a_change_of_direction_and_settle() {
+    let swing = |sign: f64| {
+        let mut s = on_snow(0.);
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+        let view = flat();
+        let mut out = [[DVec3::ZERO; 2]; 2];
+        for frame in 0..108 {
+            s.tick += 1;
+            s.time += view.dt;
+            let seconds = f64::from((frame - 42).clamp(0, 15)) * view.dt;
+            s.velocity = DVec3::new(sign * seconds * 9., 0., 20.);
+            let pose = anim.update(&s, &view);
+            if frame != 57 && frame != 107 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let rot = |b| sk.world_bone_rotation(b, &pose.bones);
+            for (side, [_, elbow, wrist, fingers, _]) in ARMS.into_iter().enumerate() {
+                let axis = rot(wrist) * DVec3::NEG_Y;
+                assert!(axis.angle_between(rot(elbow) * DVec3::NEG_Y) < 0.35);
+                assert!(rot(wrist).angle_between(rot(fingers)) < 1e-5);
+                out[usize::from(frame == 107)][side] = axis;
+            }
+        }
+        out
+    };
+    let [left, after_left] = swing(1.);
+    let [right, after_right] = swing(-1.);
+    for i in 0..2 {
+        let lag = right[i].x - left[i].x;
+        assert!((0.08..0.45).contains(&lag), "side {i}, lag {lag}");
+        assert!(after_left[i].distance(after_right[i]) < 0.01);
+    }
+}
+
+#[test]
 fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
     let grade: f64 = 0.34;
     let slope = DQuat::from_rotation_x(grade);

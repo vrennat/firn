@@ -1899,7 +1899,16 @@ impl Animator {
                 // snow and straighten the wrists in line with the sleeves.
                 let roll = 0.45 * loose + 1.10 * tucked;
                 let bend = 0.22 * loose - 0.14 * (1. - tucked);
-                DQuat::from_rotation_y(-sign * roll) * DQuat::from_rotation_x(bend)
+                let rest = DQuat::from_rotation_y(-sign * roll) * DQuat::from_rotation_x(bend);
+                // A loose glove hangs under gravity and trails a change
+                // of direction. Bend about the wrist, keeping the palm
+                // and fingers together. The sleeve is already sprung.
+                let swing = loose * (1. - flight.aloft);
+                let velocity = spine3_tf.q * self.hand_springs[side_idx].vel / scale;
+                let pull = (DVec3::NEG_Y * 9.81 - self.filtered_accel) * 0.014 - velocity * 0.10;
+                let lower = upper * DQuat::from_rotation_x(-elbow);
+                let lag = (rest * DVec3::NEG_Y).cross(lower.conjugate() * pull);
+                DQuat::from_scaled_axis(lag.clamp_length_max(0.24) * swing) * rest
             };
             let follow = 1. - (-dt / WRIST_SECS).exp();
             self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();
