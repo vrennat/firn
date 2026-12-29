@@ -431,6 +431,28 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
         }
     }
 
+    // Test every rail on Boilerplate at realistic mountain speeds (10, 18, and 22 m/s,
+    // i.e. pace 1.0, 1.8, 2.2 over the 10 m/s mountain baseline) so fast Boilerplate
+    // approaches never fly clean over rainbow or park rails.
+    for (idx, rail) in w.rails().iter().enumerate() {
+        if rail.at(0.0).p.x < 1830.0 {
+            continue;
+        }
+        let name = &rail.plan.name;
+        for pace in [1.0, 1.8, 2.2] {
+            let ride = attempt(&w, idx, &Entry { pace, ..Entry::default() }, |_, _| {});
+            let reached = ride.on.unwrap_or(-99.0) + ride.slid;
+            assert!(
+                ride.fell.is_none()
+                    && ride.on.is_some()
+                    && reached > 0.9 * rail.length()
+                    && ride.slid >= 2.0,
+                "alderhorn/{name} on Boilerplate (pace={pace}, ~{:.0} m/s): {ride:?}",
+                pace * 10.0
+            );
+        }
+    }
+
     // Test every rail on winter snow for clearance, height above snow, spacing, and real rideability.
     w.apply_with_workers(&presets()[0], &SnowTuning::default(), 1);
     let rails = w.rails();
