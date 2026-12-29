@@ -71,7 +71,7 @@ fn save_failed(reason: String) -> String {
     format!("Photo not saved — {reason}")
 }
 
-fn rgba(image: &Texture, pixels: &mut [u8]) {
+pub(crate) fn rgba(image: &Texture, pixels: &mut [u8]) {
     if image.format().remove_srgb_suffix() == TextureFormat::Bgra8Unorm {
         for px in pixels.as_chunks_mut::<4>().0 {
             px.swap(0, 2);

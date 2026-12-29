@@ -213,7 +213,11 @@ pub(super) fn draw_controls(
                 (Feedback, "Write a feedback note"),
                 (Pause, "Pause"),
             ],
-            "Preview your starting view in Camera settings. Replay includes all six views.",
+            if cfg!(target_arch = "wasm32") {
+                "Preview your starting view in Camera settings. Replay includes all six views."
+            } else {
+                "Replay includes all six cameras. Save clip writes a silent MP4 to Pictures/Firn."
+            },
         ),
     };
 

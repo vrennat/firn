@@ -385,7 +385,7 @@ fn developed(q: Whole) -> vec4f {
         if coc > 0.4 {
             // Replay blur is measured in display pixels. A six-pixel blur on
             // a half-size scene would otherwise cover twelve after enlargement.
-            let radius = coc / cfg.more.z;
+            let radius = coc / max(cfg.more.z, 0.0001);
             var acc = c;
             var wsum = 1.0;
             for (var i = 0; i < 8; i++) {

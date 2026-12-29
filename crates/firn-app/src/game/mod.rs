@@ -12,6 +12,8 @@ pub mod loader;
 pub mod lobby;
 pub(crate) mod map;
 mod menus;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod movie;
 pub use menus::{Confirm, Guide, MenuItem, Tone};
 pub(crate) use menus::{OverviewOrigin, weather_sliders};
 pub(crate) mod photo;
@@ -318,6 +320,8 @@ pub enum UiCommand {
     ReplayScrub(f64),
     #[cfg(not(target_arch = "wasm32"))]
     ReplaySaveClip,
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplayShowClip,
     #[cfg(not(target_arch = "wasm32"))]
     ReplayCancelClip,
     ExitReplay,

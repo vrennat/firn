@@ -126,6 +126,51 @@ impl ReplayPlayer {
         }
     }
 
+    /// Find a window in viewing time. A director can change speed mid-shot.
+    /// March with the same clock as step, so the final frame cannot loop or
+    /// borrow a pose from another run on either side of a restart.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn movie_range(&self, fps: u32, seconds: u32) -> Option<(f64, usize)> {
+        let segment = self.clip.sample_snapshot(self.replay_time)?.segment_id;
+        let frames = &self.clip.snapshots;
+        let mut time = frames.iter().find(|s| s.segment_id == segment)?.record_time;
+        let end = frames
+            .iter()
+            .rfind(|s| s.segment_id == segment)?
+            .record_time;
+        let limit = (fps * seconds) as usize;
+        let mut times = std::collections::VecDeque::with_capacity(limit);
+        let mut after = 0;
+        let step = 1. / f64::from(fps);
+        // A ring holds only the last window. Bound work even for a broken clock.
+        for _ in 0..60_000 {
+            if time > end {
+                break;
+            }
+            if times.len() == limit {
+                times.pop_front();
+            }
+            times.push_back(time);
+            if time >= self.replay_time {
+                after += 1;
+                if after >= limit / 2 && times.len() == limit {
+                    break;
+                }
+            }
+            let speed = self
+                .manual_speed
+                .unwrap_or_else(|| self.plan.speed_at(time));
+            if !speed.is_finite() || time + step * speed <= time {
+                return None;
+            }
+            time += step * speed;
+        }
+        if times.len() < 2 || time < self.replay_time.min(end) {
+            return None;
+        }
+        Some((*times.front()?, times.len()))
+    }
+
     pub fn clip(&self) -> &ReplayClip {
         &self.clip
     }

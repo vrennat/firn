@@ -342,6 +342,7 @@ output when it cannot distinguish two pads of the same model.
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
 | Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `O` |
+| Save replay clip (native) | Click right stick | R3 | `G` |
 | Mountain map | D-pad left | Press touchpad or D-pad left | `M` |
 | Board a nearby gondola | D-pad right | D-pad right | `L` |
 | Clear tracks dialog on the map | `RB` | `R1` | `C` |
@@ -365,6 +366,18 @@ takes longer to start rotating. In a pipe, steer left up one wall and right up t
 Centre the stick to coast or steer down the pipe to leave the line.
 
 ### Replay and photo mode
+
+To share a jump, open Replay, tap its mark on the timeline and choose a
+camera. Click **Save clip**, press `G` or click the right stick. Firn saves
+up to 12 seconds around that moment in **Pictures/Firn**. Click the saved
+message to show the file. Back cancels an export. Both paths return to the
+same frame and camera.
+
+The silent H.264 MP4 keeps the selected speed and framing. Firn renders
+60 frames per second at up to 1920×1080, even if the game is running at a
+lower resolution. A restart ends the shot. The file omits overlays, feedback
+and music. On Linux, clip export needs FFmpeg with libx264 installed in
+`/usr/bin` or `/usr/local/bin`.
 
 Choose **Photo mode** from Pause, or press `V` while paused. In a replay,
 drag the timeline to pause on a moment. Step one recorded frame at a time

@@ -280,3 +280,20 @@ fn a_result_stays_on_screen_beside_the_skier_and_leaves_save_available() {
         }
     }
 }
+
+#[test]
+fn clicking_a_saved_notice_only_requests_the_gallery() {
+    let mut game = paused();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.playback.clip = ClipState::Saved("Saved to Pictures/Firn/Firn-123.mp4".into());
+    let action = if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else {
+        "Show in folder"
+    };
+    click_label(&ctx, &mut game, size, action);
+    assert!(game.playback.show_clip);
+    assert!(matches!(game.playback.clip, ClipState::Saved(_)));
+    assert!(game.replay_player.as_ref().unwrap().is_paused());
+}

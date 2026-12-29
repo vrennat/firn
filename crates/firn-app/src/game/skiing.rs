@@ -418,7 +418,7 @@ impl GameSession {
         self.playback.wake();
     }
 
-    fn present_replay(&mut self, dt: f64) {
+    pub(super) fn present_replay(&mut self, dt: f64) {
         if let Some(player) = &mut self.replay_player {
             let stepped = player.step(dt, &*self.ride.hill);
             if let Some(frame) = stepped {
@@ -451,7 +451,9 @@ impl GameSession {
                     }
                     _ => View::from_replay(&frame),
                 };
-                self.race.follow(&self.last_snapshot, &frame.snapshot);
+                if !self.playback.exporting() {
+                    self.race.follow(&self.last_snapshot, &frame.snapshot);
+                }
                 self.last_snapshot = frame.snapshot.clone();
                 self.last_replay_frame = Some(frame);
             }
@@ -540,7 +542,7 @@ impl GameSession {
         }
     }
 
-    fn queue_replay_marks(&mut self, frame: &ReplayFrame) {
+    pub(super) fn queue_replay_marks(&mut self, frame: &ReplayFrame) {
         let Some(player) = &self.replay_player else {
             return;
         };
@@ -612,7 +614,7 @@ impl GameSession {
         self.pending_marks.extend(added);
     }
 
-    fn queue_replay_spray(&mut self, frame: &ReplayFrame) {
+    pub(super) fn queue_replay_spray(&mut self, frame: &ReplayFrame) {
         const SPRAY_BACKFILL_S: f64 = 1.8;
         let Some(player) = &self.replay_player else {
             return;

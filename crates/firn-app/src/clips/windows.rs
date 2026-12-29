@@ -4,7 +4,7 @@ use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
 
 use ::windows::{
     Win32::{
-        Foundation::{ERROR_PROC_NOT_FOUND, HMODULE},
+        Foundation::{E_UNEXPECTED, ERROR_PROC_NOT_FOUND, HMODULE},
         Media::MediaFoundation::*,
         System::{
             Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
@@ -38,7 +38,14 @@ impl Encoder {
         }
         // The caller owns the fresh staging directory and publishes only after finish.
         let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
-        if name.contains(&0) || path.try_exists().map_err(|e| e.to_string())? {
+        use std::path::{Component, Prefix};
+        if name.contains(&0)
+            || !path.is_absolute()
+            || !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+            || path.components().any(|c| matches!(c, Component::ParentDir))
+            || path.extension().is_none_or(|ext| ext != "mp4")
+            || !matches!(path.symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        {
             return Err("Invalid or existing Windows clip path".into());
         }
         name.push(0);
@@ -63,7 +70,10 @@ impl Encoder {
         if rgba.len() != self.nv12.len() / 3 * 8 {
             return Err("Wrong RGBA frame size for Windows clip".into());
         }
-        let next = self.frames.checked_add(1).ok_or("Clip too long")?;
+        if self.frames >= self.fps * 12 {
+            return Err("Clip too long".into());
+        }
+        let next = self.frames + 1;
         let start = timestamp(self.frames, self.fps);
         let duration = timestamp(next, self.fps) - start;
         to_nv12(rgba, self.width, &mut self.nv12);
@@ -238,8 +248,8 @@ impl MediaFoundation {
                 Ok(ty)
             };
             let output = video(&MFVideoFormat_H264)?;
-            let bitrate = if height <= 720 { 8_000_000 } else { 12_000_000 };
-            output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate * (fps / 30))?;
+            let bitrate = 6_000_000;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
             let stream = writer.AddStream(&output)?;
             let input = video(&MFVideoFormat_NV12)?;
@@ -262,7 +272,12 @@ impl MediaFoundation {
             (self.create_buffer)(len, &mut raw).ok()?;
             let buffer = IMFMediaBuffer::from_abi(raw)?;
             let mut dest = null_mut();
-            buffer.Lock(&mut dest, None, None)?;
+            let mut capacity = 0;
+            buffer.Lock(&mut dest, Some(&mut capacity), None)?;
+            if dest.is_null() || capacity < len {
+                buffer.Unlock()?;
+                return Err(Error::from_hresult(E_UNEXPECTED));
+            }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
             buffer.Unlock()?;
             buffer.SetCurrentLength(len)?;

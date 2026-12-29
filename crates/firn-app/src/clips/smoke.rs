@@ -1,0 +1,94 @@
+//! Opt-in packaged-app check. Save a second of the shell's actual replay to
+//! the explicit scenario output folder and verify the transport was restored.
+use super::*;
+use crate::game::UiCommand;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+pub(crate) fn save(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    game: &mut GameSession,
+    format: TextureFormat,
+    folder: &Path,
+) -> Result<(), String> {
+    let pose = |g: &GameSession| {
+        (
+            g.replay_player
+                .as_ref()
+                .map(|p| (p.replay_time(), p.is_paused())),
+            g.last_snapshot.time,
+            g.last_view.eye,
+            g.ride.snapshot().time,
+        )
+    };
+    let before = pose(game);
+    let size = [640, 360];
+    let preview = texture(
+        &gpu.device,
+        "clip display",
+        size[0],
+        size[1],
+        1,
+        format,
+        1,
+        TextureUsages::RENDER_ATTACHMENT,
+    );
+    let target = preview.create_view(&Default::default());
+    let mut clips = Clips::default();
+    game.apply_command(UiCommand::ReplaySaveClip);
+    if game.playback.clip != ClipState::Requested {
+        return Err("No replay for clip".into());
+    }
+    clips.start(gpu, game, format, size, folder.to_owned(), 1)?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut frames = 0;
+    while let Some(job) = &clips.job {
+        if Instant::now() >= deadline {
+            return Err("Clip check timed out".into());
+        }
+        if job.draw {
+            if game.take_camera_cut() {
+                renderer.camera_cut();
+            }
+            let (distance, aperture) = game.focus();
+            renderer.set_dof(distance, aperture);
+            let view = game.view();
+            let marks = game.take_pending_marks();
+            let (clear, spray) = game.take_pending_spray();
+            renderer.emit_spray(gpu, &*game.ride.hill, clear, &spray);
+            clips.draw(gpu, renderer, &target, size, |r, image, size| {
+                r.draw_with_snow(
+                    gpu,
+                    image,
+                    size,
+                    &mut game.ride,
+                    &game.last_snapshot,
+                    view,
+                    Some(marks),
+                    game.replay_tiles.as_mut(),
+                );
+            });
+            frames += 1;
+        } else {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        gpu.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| e.to_string())?;
+        clips.advance(gpu, game, format, size);
+    }
+    if pose(game) != before {
+        return Err("Clip changed the replay position".into());
+    }
+    if let ClipState::Failed(error) = &game.playback.clip {
+        return Err(error.clone());
+    }
+    if frames != FPS || clips.latest.is_none_or(|path| !path.is_file()) {
+        return Err(format!("Incomplete replay clip with {frames} frames"));
+    }
+    println!("Saved {frames} replay frames and restored the camera");
+    Ok(())
+}

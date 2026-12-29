@@ -555,6 +555,20 @@ impl GameSession {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
+            UiCommand::ReplayShowClip => {
+                if self.screen == Screen::Replay
+                    && self
+                        .playback
+                        .notice(false)
+                        .is_some_and(|(_, failed, _)| !failed)
+                    && self.photo.is_none()
+                    && !self.note_open
+                    && self.confirm.is_none()
+                {
+                    self.playback.show_clip = true;
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             UiCommand::ReplaySaveClip => {
                 let ready = self.screen == Screen::Replay
                     && self.confirm.is_none()

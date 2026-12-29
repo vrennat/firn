@@ -12,6 +12,8 @@ pub use firn_world;
 mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
+#[cfg(not(target_arch = "wasm32"))]
+mod clips;
 mod controls;
 mod finishes;
 mod flags;
@@ -163,7 +165,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain alderhorn, --drop number, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
+            "expected --mountain alderhorn, --drop number, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--clip] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
                 .into(),
         ),
     }

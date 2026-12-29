@@ -171,6 +171,8 @@ struct Game {
     gpu: Gpu,
     renderer: Renderer,
     photos: crate::photos::Photos,
+    #[cfg(not(target_arch = "wasm32"))]
+    clips: crate::clips::Clips,
     ui: UiOverlay,
     session: GameSession,
     storage: Box<dyn Storage>,
@@ -298,6 +300,8 @@ impl Game {
             gpu,
             renderer,
             photos: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            clips: Default::default(),
             ui,
             session,
             storage,
@@ -513,7 +517,7 @@ impl Game {
         };
         let time = now();
         let was_framing = self.session.photo.is_some();
-        let held_detail = self.session.holds_detail();
+        let held_detail = self.session.holds_detail() || self.session.playback.exporting();
         if time >= self.check && !held_detail {
             self.check = time + 1.;
             self.reload[0].update("render.ron", &mut self.session.render_cfg);
@@ -654,13 +658,24 @@ impl Game {
         #[cfg(all(not(feature = "rhythm"), not(target_arch = "wasm32")))]
         let ridge = None;
         #[cfg(not(target_arch = "wasm32"))]
-        let note_pad_actions = self.logbook.input(
-            &mut self.session,
-            &self.input,
-            &mut actions,
-            [self.cfg.width, self.cfg.height],
-            ridge,
-        );
+        let note_pad_actions = if self.session.playback.exporting() {
+            if actions.back {
+                self.session
+                    .apply_command(crate::game::UiCommand::ReplayCancelClip);
+            }
+            actions = MenuActions::default();
+            look = DVec2::ZERO;
+            sim_input = InputFrame::default();
+            MenuActions::default()
+        } else {
+            self.logbook.input(
+                &mut self.session,
+                &self.input,
+                &mut actions,
+                [self.cfg.width, self.cfg.height],
+                ridge,
+            )
+        };
         let note_frozen = self.session.note_open;
         #[cfg(not(target_arch = "wasm32"))]
         if !note_frozen && !was_framing && actions.tuning_toggle {
@@ -680,7 +695,7 @@ impl Game {
         {
             self.logbook.input_ms = ((sim_t0 - time) * 1000.) as f32;
         }
-        let advance_session = !note_frozen;
+        let advance_session = !note_frozen && !self.session.playback.exporting();
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         let advance_session = advance_session
             && !self
@@ -689,6 +704,13 @@ impl Game {
         if advance_session {
             self.session.step_frame(dt, sim_input, look, actions);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.clips.advance(
+            &self.gpu,
+            &mut self.session,
+            self.cfg.format,
+            [self.cfg.width, self.cfg.height],
+        );
         // Release for keyboard and controller transitions before rendering the UI.
         self.sync_cursor();
         let framing = self.session.photo.is_some();
@@ -796,7 +818,10 @@ impl Game {
         let ui_sounds = self.session.drain_ui_sounds();
         let finish_chime = self.session.take_finish_chime();
         let knocks = self.session.race.take_knocks();
-        let audio_paused = !self.focused || note_frozen || self.session.wants_paused_audio();
+        let audio_paused = !self.focused
+            || note_frozen
+            || self.session.playback.exporting()
+            || self.session.wants_paused_audio();
         if let Some(engine) = &mut self.audio {
             engine.set_volumes(self.session.settings.volumes.to_mix(audio_paused));
             for snd in ui_sounds {
@@ -919,16 +944,24 @@ impl Game {
             if framing {
                 self.renderer.cfg.glass = 0.;
             }
-            self.renderer.draw_with_snow(
-                &self.gpu,
-                &target,
-                [self.cfg.width, self.cfg.height],
-                &mut self.session.ride,
-                &snap,
-                view,
-                override_marks,
-                replay_tiles,
-            );
+            let size = [self.cfg.width, self.cfg.height];
+            let scene = |renderer: &mut Renderer, output: &wgpu::TextureView, size| {
+                renderer.draw_with_snow(
+                    &self.gpu,
+                    output,
+                    size,
+                    &mut self.session.ride,
+                    &snap,
+                    view,
+                    override_marks,
+                    replay_tiles,
+                );
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            self.clips
+                .draw(&self.gpu, &mut self.renderer, &target, size, scene);
+            #[cfg(target_arch = "wasm32")]
+            scene(&mut self.renderer, &target, size);
             self.renderer.cfg.glass = glass;
             if let Some(room) = &mut self.session.wardrobe {
                 room.worn = self.renderer.skiers.worn();
@@ -1619,6 +1652,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     use wgpu::*;
 
     let mut out = std::path::PathBuf::from("evidence/11");
+    let mut movie = false;
     let mut overview_only = false;
     let mut map_place = None;
     let mut menus = false;
@@ -1631,6 +1665,10 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--clip" => {
+                movie = true;
+                i += 1;
+            }
             "--settings" => {
                 options = true;
                 i += 1;
@@ -2327,6 +2365,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
         &mut ui,
         InputDevice::Gamepad,
     )?;
+    if movie {
+        crate::clips::smoke::save(&gpu, &mut renderer, &mut session, format, &out)?;
+    }
     session.apply_command(UiCommand::ExitReplay);
     assert_eq!(session.screen, Screen::Skiing);
 

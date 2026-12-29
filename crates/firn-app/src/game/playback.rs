@@ -30,6 +30,8 @@ pub(crate) struct Playback {
     pub moments: Vec<Moment>,
     #[cfg(not(target_arch = "wasm32"))]
     pub clip: ClipState,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub show_clip: bool,
     /// How long the result of the last export has been on screen, s.
     #[cfg(not(target_arch = "wasm32"))]
     notice_age: f32,

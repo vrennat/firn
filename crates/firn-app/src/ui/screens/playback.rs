@@ -83,7 +83,9 @@ pub(super) fn draw_replay(
         (UiCommand::None, false)
     };
     #[cfg(not(target_arch = "wasm32"))]
-    clip::draw_notice(ctx, theme, session, &at, seeking);
+    if clip::draw_notice(ctx, theme, session, &at, seeking) {
+        return UiCommand::ReplayShowClip;
+    }
     #[cfg(target_arch = "wasm32")]
     let _ = seeking;
     command
@@ -329,6 +331,9 @@ fn timeline(
     (start, duration, now): (f64, f64, f64),
 ) -> (UiCommand, bool) {
     let (s, track) = (at.s, at.track);
+    if track.width() < 1. || duration <= 0. {
+        return (UiCommand::None, false);
+    }
     let response = ui
         .interact(
             track.expand2(vec2(8. * s, 0.)),
@@ -415,6 +420,9 @@ fn timeline(
     let text = p.layout_no_wrap(label, FontId::proportional(14. * s), theme.text_primary());
     // Stay beside the pointer, but inside the panel at both ends.
     let half = text.size().x * 0.5 + 10. * s;
+    if at.panel.left() + half > at.panel.right() - half {
+        return (UiCommand::None, false);
+    }
     let center = pos2(
         x(time).clamp(at.panel.left() + half, at.panel.right() - half),
         at.panel.top() - 19. * s,

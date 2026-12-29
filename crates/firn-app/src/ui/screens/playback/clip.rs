@@ -147,10 +147,10 @@ pub(super) fn draw_notice(
     session: &GameSession,
     at: &Layout,
     seeking: bool,
-) {
+) -> bool {
     let reduced = session.settings.reduced_motion;
     let Some((text, failed, opacity)) = session.playback.notice(reduced) else {
-        return;
+        return false;
     };
     let s = at.s;
     let mut p = ctx.layer_painter(egui::LayerId::new(
@@ -166,7 +166,16 @@ pub(super) fn draw_notice(
     );
     job.wrap.max_rows = 4;
     let text = p.layout_job(job);
-    let size = text.size() + vec2(50., 16.) * s;
+    let action = if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else {
+        "Show in folder"
+    };
+    let extra = if failed { 0. } else { 23. * s };
+    let size = vec2(
+        text.size().x.max(115. * s) + 50. * s,
+        text.size().y + 16. * s + extra,
+    );
     let bottom = at.panel.top() - if seeking { 38. } else { 8. } * s;
     let plate = Rect::from_min_max(
         pos2(at.panel.right() - size.x, bottom - size.y),
@@ -174,7 +183,7 @@ pub(super) fn draw_notice(
     );
     p.rect_filled(plate, 6., theme.panel_bg());
     // The shape tells success from failure without the colour.
-    let mark = plate.left_center() + vec2(19., 0.) * s;
+    let mark = plate.left_top() + vec2(19., 17.) * s;
     let point = |x: f32, y: f32| mark + vec2(x, y) * s;
     if failed {
         let stroke = Stroke::new(2. * s, theme.accent_alert());
@@ -187,11 +196,34 @@ pub(super) fn draw_notice(
         ));
     }
     p.galley(
-        pos2(
-            plate.left() + 34. * s,
-            plate.center().y - text.size().y * 0.5,
-        ),
+        pos2(plate.left() + 34. * s, plate.top() + 8. * s),
         text,
         theme.text_primary(),
     );
+    if failed {
+        return false;
+    }
+    let clicked = egui::Area::new(egui::Id::unique("reveal_clip"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(plate.min)
+        .constrain(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.allocate_exact_size(plate.size(), egui::Sense::click())
+                .1
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+        })
+        .inner;
+    p.text(
+        plate.left_bottom() + vec2(34., -8.) * s,
+        Align2::LEFT_BOTTOM,
+        action,
+        FontId::proportional(15. * s),
+        if clicked.hovered() {
+            theme.text_primary()
+        } else {
+            theme.accent()
+        },
+    );
+    clicked.clicked()
 }
