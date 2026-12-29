@@ -42,6 +42,7 @@ impl Energy {
         let mut out = Vec::with_capacity(levels.len());
         let mut envelope = 0_f32;
         let mut peak = 0_f32;
+        let mut reference = 2.2_f32;
         for ((v, window), &onset) in power.iter().zip(wide).zip(rise) {
             // Limit how quickly *all* of the wide field can change. Even
             // a row of impulses cannot blink the valley on and off.
@@ -52,7 +53,11 @@ impl Energy {
             now.bright += (bright - now.bright).clamp(-0.013, 0.013);
             // No thresholded on/off switch. Brief transient details decay
             // into one another. Only nearby ribbons use the short envelope.
-            peak = (peak * 0.925).max((onset * 0.45).min(1.));
+            // A dense mix can get louder while its individual attacks
+            // get smaller. Follow recent contrast over a few seconds.
+            // The floor keeps background noise from lighting every pulse.
+            reference = (reference * 0.995).max(onset).clamp(0.74, 2.2);
+            peak = (peak * 0.925).max((onset / reference).min(1.));
             envelope = (envelope * 0.962).max((v.x / high).sqrt().min(1.));
             now.pulse += (peak - now.pulse) * if now.pulse < peak { 0.35 } else { 0.07 };
             now.level += (envelope - now.level) * if now.level < envelope { 0.21 } else { 0.025 };
@@ -137,4 +142,18 @@ fn short_accents_and_the_valley_move_at_separate_speeds() {
         assert!((pair[0].section - pair[1].section).abs() < 0.01201);
         assert!((pair[0].bright - pair[1].bright).abs() < 0.01301);
     }
+}
+
+#[test]
+fn local_transients_stay_distinct_in_a_sustained_section() {
+    let bands = vec![[0.3, 0.24, 0.18]; 1000];
+    let mut rise = vec![0.; bands.len()];
+    for i in (0..800).step_by(50) {
+        rise[i] = if i < 200 { 2.0 } else { 0.66 };
+    }
+    let energy = Energy::read(&bands, &rise, 0.001);
+    assert!(energy[605].pulse > 0.55);
+    assert!(energy[645].pulse < 0.2);
+    assert!(energy[605].section > 0.99 && energy[645].section > 0.99);
+    assert!(energy[950].pulse < 0.001);
 }

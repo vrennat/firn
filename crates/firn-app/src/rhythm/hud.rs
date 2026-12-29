@@ -160,7 +160,11 @@ pub(super) fn score(ctx: &Context, theme: &UiTheme, game: &GameSession, line: &L
     p.text(
         at(224., 23.),
         Align2::RIGHT_CENTER,
-        format!("{} linked", line.chain),
+        if line.multiplier() > 1 {
+            format!("{} linked   ×{}", line.chain, line.multiplier())
+        } else {
+            format!("{} linked", line.chain)
+        },
         body.clone(),
         ICE,
     );

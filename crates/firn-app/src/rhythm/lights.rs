@@ -19,6 +19,8 @@ const WAVES: usize = 5;
 struct Pair {
     left: Vec4,
     right: Vec4,
+    // Local attack, steering, flight and chain at the instant of emission.
+    accent: Vec4,
 }
 
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -60,7 +62,7 @@ fn smooth(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
-fn pair(s: &Snapshot, t: f32, rail: f32) -> Pair {
+fn pair(s: &Snapshot, t: f32, rail: f32, accent: Vec4) -> Pair {
     let tail = |i: usize| {
         let ski = &s.skis[i];
         let node = ski.nodes[0];
@@ -72,11 +74,12 @@ fn pair(s: &Snapshot, t: f32, rail: f32) -> Pair {
     Pair {
         left: tail(0).extend(t),
         right: tail(1).extend(rail),
+        accent,
     }
 }
 
 impl History {
-    fn sample(&mut self, s: &Snapshot, t: f32) -> [Pair; N] {
+    fn sample(&mut self, s: &Snapshot, t: f32, pulse: f32, chain: f32) -> [Pair; N] {
         let dt = t - self.time;
         self.time = t;
         let last = self.samples.front();
@@ -94,7 +97,8 @@ impl History {
         self.rail += (u8::from(s.grind.on) as f32 - self.rail) * rate;
         self.air += (u8::from(s.mode == SkierMode::Airborne) as f32 - self.air) * rate;
         // Interpolate at display rate but retain enough history at 144 Hz.
-        let now = pair(s, t, self.rail);
+        let accent = Vec4::new(pulse, s.control.stick.abs() as f32, self.air, chain);
+        let now = pair(s, t, self.rail, accent);
         if self
             .samples
             .front()
@@ -119,7 +123,9 @@ impl History {
             self.start = None;
         }
         let age = time - *self.start.get_or_insert(time);
-        let tails = self.sample(s, time);
+        let energy = line.chart.light(line.time);
+        let chain = (line.chain as f32 / 8.).min(1.);
+        let tails = self.sample(s, time, energy.pulse, chain);
         let (chips, count) = self.spray.tick(dt, line, s);
         let segments = self
             .samples
@@ -141,7 +147,6 @@ impl History {
             }
             *wave = Vec4::new(dt as f32, (dt * line.speed) as f32, a.strength, a.bright);
         }
-        let energy = line.chart.light(line.time);
         let opacity = smooth(age / 1.2)
             * smooth(energy.presence)
             * smooth((line.duration as f32 - time) / 0.85);
@@ -149,11 +154,7 @@ impl History {
         let mut reward = Vec4::ZERO;
         if let Some(link) = line.last {
             let age = (line.time - link.at) as f32;
-            reward = link
-                .point
-                .as_vec2()
-                .extend(age)
-                .extend((line.chain as f32 / 8.).min(1.));
+            reward = link.point.as_vec2().extend(age).extend(chain);
             along.z = (1. - smooth(age / 0.85)) * smooth(age / 0.10);
             along.w = match link.action {
                 Move::Carve => 0.,
@@ -188,7 +189,7 @@ impl History {
             } else {
                 line.speed as f32
             }),
-            body: s.com.as_vec3().extend(s.control.stick as f32),
+            body: s.com.as_vec3().extend(0.),
             along,
             reward,
             lip,

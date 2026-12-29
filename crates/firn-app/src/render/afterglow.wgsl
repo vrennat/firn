@@ -1,6 +1,6 @@
 // Afterglow. First triangle is the mountain. The remaining triangles
 // sweep the two ski tails through the same lens and depth buffer.
-struct Pair { left: vec4f, right: vec4f }
+struct Pair { left: vec4f, right: vec4f, accent: vec4f }
 struct Shard { at: vec4f, velocity: vec4f }
 struct Lights {
     timing: vec4f, // clock, opacity, level, nearby attack
@@ -37,8 +37,8 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let elapsed = max(0.,song.timing.x-sample.left.w);
     let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
     let spread = 1.-exp(-elapsed*7.);
-    let air = song.music.w;
-    let fan = spread*(.12 + .26*abs(song.body.w) + .24*sample.right.w) +
+    let air = mix(song.music.w,sample.accent.z,.44);
+    let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w) +
         air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
     return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed,0.);
 }
@@ -74,11 +74,13 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let axis = across / max(.0001,length(across));
     let age = song.timing.x-song.tails[n].left.w;
     let rail = song.tails[n].right.w;
-    let light = song.timing.w;
-    let spread = .148 + .042*song.music.w + .053*rail + .028*song.along.z + .045*light;
+    // Each attack travels down both ribbons as the skis move on.
+    let light = song.tails[n].accent.x;
+    let chain = song.tails[n].accent.w;
+    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .146*light + .055*chain;
     let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age));
     let clip = onScreen(p + axis*(u*wide));
-    return Glider(clip,vec4f(u,age,rail,wide),ski);
+    return Glider(clip,vec4f(u,age,rail,light),ski);
 }
 
 fn linearLight(c:vec3f) -> f32 {return dot(c,vec3f(.213,.715,.072));}
@@ -105,7 +107,8 @@ fn valley(c:vec3f, ray:vec3f, d:f32) -> vec3f {
     let veil = brush(lift-.12+.11*sin(u*1.9),.21);
     let thread = .5 + .5*sin(21.*u + 4.8*fold + 2.3*sin(7.*u + y*3.));
     let ice = mix(vec3f(.002,.32,1.),vec3f(.002,1.,.55),song.music.y);
-    let blossom = mix(vec3f(.79,.001,.49),vec3f(1.,.09,.012),.48+.45*sin(1.73*u));
+    let drift = .42*sin(1.73*u + .32*clock + 3.*song.music.y);
+    let blossom = mix(vec3f(.61,.001,.76),vec3f(1.,.105,.016),.52+drift);
     let aurora = mix(ice,blossom,open);
     let rim = mix(vec3f(.34,.04,.94),vec3f(.05,.62,.86),open);
     let lum = linearLight(c);
@@ -113,7 +116,8 @@ fn valley(c:vec3f, ray:vec3f, d:f32) -> vec3f {
     let rift = brush(lift+.008+.03*sin(u*3.),.014);
     let frill = brush(lift+.037+.03*sin(u*3.),.0035);
     let streaks = pow(thread,3.);
-    let field = (.08 + .34*streaks)*b*aurora + (.28*l + .032*veil)*rim +
+    let curtain = .29 + .085*song.timing.z;
+    let field = (.08 + curtain*streaks)*b*aurora + (.28*l + .032*veil)*rim +
         (.22*rift + .11*frill)*aurora;
     let snow = c*mix(vec3f(.054,.18,.49),vec3f(.31,.073,.32),open);
     let sky = vec3f(.009,.006,.042) + vec3f(.012,.017,.057)*saturate(.8-y);
@@ -221,12 +225,13 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let tail = (1.-smoothstep(.04,1.035,age))*smoothstep(0.,.022,age);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
         let bright = brush(u,.12) + .41*brush(u,.4);
-        let hot = song.timing.w;
+        let hot = v.uv.w;
+        let echo = brush(u-.39,.052)*song.reward.w;
         let amber = vec3f(1.,.24,.003);
         let spray = mix(vec3f(.002,.61,1.),vec3f(1.,.003,.26),f32(v.ski-1u));
         let ink = mix(spray,amber,v.uv.z*.82);
-        let c = ink*(.93+.59*hot+.37*song.along.z) + vec3f(.22*brush(u,.068));
-        let a = min(.94,bright)*(1.-smoothstep(.67,1.,u));
+        let c = ink*(.78+1.14*hot+.37*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
+        let a = min(.94,bright+.42*echo)*(1.-smoothstep(.67,1.,u));
         return vec4f(c*daylight(),a*tail*mixIn*hidden*subject);
     }
     let source = textureLoad(original,pixel,0).rgb;
@@ -247,7 +252,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let snow = ground*min(clearance,1.)*near;
         let paint = contour(w,foot)+parkLight(w,foot);
         let sat = mix(vec3f(.005,.24,.48),vec3f(.62,.024,.16),song.music.x);
-        let accent = .65*song.timing.w+.35*song.timing.z;
+        let accent = .85*song.timing.w+.15*song.timing.z;
         let pool = brush(length(delta),2.8)*sat*(.19+accent*.88);
         let x = dot(delta.xz,vec2f(song.along.y,-song.along.x));
         let edge = smoothstep(3.2,11.,abs(x))*(1.-smoothstep(30.,68.,abs(x)));
@@ -255,8 +260,10 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let line = brush(sin(phase),.089);
         let facet = .12+.14*sin(phase*.5)+.38*line;
         let frost = mix(vec3f(.006,.42,.58),vec3f(.56,.011,.30),song.music.x);
-        let reflected = facet * edge * frost * (.77+.58*song.timing.z);
-        c += (paint*.76+pool+reflected)*snow*subject*(daylight()*.73+min(linearLight(c),daylight())*.36);
+        let shimmer = mix(frost,frost.bgr,.32*song.timing.w);
+        let reflected = facet * edge * shimmer * (.77+.42*song.timing.z+.32*song.timing.w);
+        let ink = paint*.76*subject+(pool+reflected)*(1.-wearer);
+        c += ink*snow*(daylight()*.73+min(linearLight(c),daylight())*.36);
     }
     return vec4f(mix(source,c,mixIn),1.);
 }
