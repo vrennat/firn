@@ -253,7 +253,7 @@ impl Line {
                 self.chart.accents.get(self.next).copied(),
             )
         } else {
-            self.trace = Trace::default();
+            self.trace.interrupt(steering.map_or(0., |(x, _)| x));
             None
         };
         let trick = s.events.iter().find_map(|e| match *e {
@@ -546,6 +546,30 @@ mod tests {
             cross(&mut run, 1., -2., -1., s);
             assert_eq!(run.gates_hit, 0, "case {i}");
         }
+    }
+
+    #[test]
+    fn allow_a_wide_exit_from_a_box_but_require_an_actual_traverse() {
+        for (start, end, hit) in [(0.8, 1.4, 0), (0.8, 1.65, 1), (1.6, 2.6, 0)] {
+            let mut run = line();
+            run.chart.accents[0].gate = Some(Side::Right);
+            cross(&mut run, 0.4, start, 1., turn(true));
+            cross(&mut run, 0.999, end, 1., turn(true));
+            cross(&mut run, 1., end, 1., turn(true));
+            assert_eq!(run.gates_hit, hit);
+        }
+    }
+
+    #[test]
+    fn a_held_turn_cannot_rearm_when_the_course_recentres_the_skier() {
+        let mut run = line();
+        run.chart.accents[0].gate = Some(Side::Right);
+        cross(&mut run, -0.65, 0., 1., turn(true));
+        cross(&mut run, 0.1, 1.6, 1., turn(true));
+        cross(&mut run, 0.5, 0., 1., turn(true));
+        cross(&mut run, 0.999, 2., 1., turn(true));
+        cross(&mut run, 1., 2., 1., turn(true));
+        assert_eq!(run.gates_hit, 0);
     }
 
     #[test]

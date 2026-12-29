@@ -31,14 +31,14 @@ impl Pilot {
             }
             self.next_turn = t + 0.45;
             let z = s.com.z;
-            if let Some((i, _)) = slope
+            if let Some((i, flight)) = slope
                 .flights
                 .iter()
                 .enumerate()
                 .find(|(_, f)| z > f.lip && z < f.catch + 22.)
                 && self.release.is_none_or(|release| t < release)
             {
-                if i % 2 == 1 {
+                if i % 2 == 1 || flight.size > 0.9 {
                     return input(0., -1., free).with_body(0., -1.);
                 }
                 return input(if i % 3 == 0 { 1. } else { -1. }, 0., Buttons::AIR_SPIN)

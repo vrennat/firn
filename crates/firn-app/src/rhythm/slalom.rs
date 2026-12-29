@@ -40,10 +40,30 @@ impl Side {
 #[derive(Default)]
 pub(super) struct Trace {
     previous: Option<DVec2>,
-    approach: [Option<f64>; 2],
+    approach: [Option<(f64, f64)>; 2],
+    held: Option<Side>,
 }
 
 impl Trace {
+    pub fn interrupt(&mut self, steer: f64) {
+        self.previous = None;
+        self.approach = [None; 2];
+        self.push(steer);
+    }
+
+    // Require another deliberate edge after a box, lift or long hold.
+    // Moving straight across neutral into the other turn also counts.
+    fn push(&mut self, x: f64) -> bool {
+        if x.abs() < 0.13 {
+            self.held = None;
+        }
+        if x.abs() < 0.24 {
+            return false;
+        }
+        let side = if x > 0. { Side::Right } else { Side::Left };
+        self.held.replace(side) != Some(side)
+    }
+
     /// Coordinates are across the bent course (positive to screen
     /// right) and down it. Judge the actual crossing between solver
     /// ticks, never the player's position after passing the pole.
@@ -55,8 +75,10 @@ impl Trace {
         cue: Option<Accent>,
     ) -> Option<Side> {
         let before = self.previous.replace(point);
-        if steer.abs() >= 0.24 && point.x * steer.signum() <= 0.4 {
-            self.approach[usize::from(steer > 0.)] = Some(now);
+        // A landing or box can leave the skis off centre. Count travel
+        // from the new edge, even if the skier starts a little wide.
+        if self.push(steer) && point.x * steer.signum() < INNER {
+            self.approach[usize::from(steer > 0.)] = Some((now, point.x));
         }
         let before = before?;
         let target = cue?;
@@ -66,8 +88,11 @@ impl Trace {
             return None;
         }
         let x = before.lerp(point, (z - before.y) / (point.y - before.y)).x;
-        let since = self.approach[usize::from(side == Side::Right)].take()?;
-        ((INNER..=OUTER).contains(&(x * side.sign())) && now - since <= 1.4).then_some(side)
+        let (since, start) = self.approach[usize::from(side == Side::Right)].take()?;
+        ((INNER..=OUTER).contains(&(x * side.sign()))
+            && (x - start) * side.sign() >= 0.75
+            && now - since <= 1.4)
+            .then_some(side)
     }
 }
 
