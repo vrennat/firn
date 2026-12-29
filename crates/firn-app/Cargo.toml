@@ -41,8 +41,13 @@ arboard = { version = "3.7.0", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 crc32fast = "=1.5.6"
-# Same WinRT types and features already linked by gilrs on Windows.
-windows = { version = "=0.62.2", default-features = false, features = ["Gaming_Input"] }
+# WinRT controllers and the optional Media Foundation clip encoder.
+windows = { version = "=0.62.2", default-features = false, features = [
+    "Gaming_Input",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+] }
 windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
