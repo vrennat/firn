@@ -1,4 +1,5 @@
 //! Faceted mountain props.
+mod boulder;
 mod built;
 mod kit;
 mod plants;
@@ -344,41 +345,7 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
     let seed = shape as u64 * 13;
     let ice = [0.84, 0.94, 1., 1.];
     if shape >= 3 {
-        // Sculpted stratified granite forest boulders with concave facets, cavity AO, and snow caps.
-        let h = [0.76, 1.32, 0.98][shape - 3];
-        let mut k = kit::Kit::new(seed + 71);
-        let subdiv = [2, 1, 0, 0][lod];
-        k.blob = [80, 20, 8, 8][lod];
-        let rock_col =
-            |g: f32| kit::mix([0.042, 0.052, 0.084, 0.18], [0.22, 0.18, 0.15, 0.35], g * g);
-        let dip = k.range(-0.24, 0.24);
-        let roll = k.range(-0.18, 0.18);
-        let pose = glam::Mat3::from_rotation_z(dip) * glam::Mat3::from_rotation_x(roll);
-        k.rooted_rock(
-            Vec3::new(0., h * 0.34, 0.),
-            Vec3::new(1.02, h * 0.68, 0.94),
-            pose,
-            subdiv,
-            0.22,
-            &rock_col,
-            ice,
-            false,
-        );
-        if lod <= 1 {
-            // Secondary interlocking shoulder boulder for organic multi-block silhouettes.
-            let side_pose = glam::Mat3::from_rotation_y(1.3) * pose;
-            k.rooted_rock(
-                Vec3::new(0.46, h * 0.18, -0.28),
-                Vec3::new(0.56, h * 0.42, 0.52),
-                side_pose,
-                subdiv.saturating_sub(1),
-                0.15,
-                &rock_col,
-                ice,
-                false,
-            );
-        }
-        return k.mesh;
+        return boulder::rock(shape - 3, lod);
     } else {
         let width = RADII[shape];
         let pine = [
