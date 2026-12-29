@@ -369,8 +369,9 @@ Centre the stick to coast or steer down the pipe to leave the line.
 Choose **Photo mode** from Pause, or press `V` while paused. In a replay,
 drag the timeline to pause on a moment. Step one recorded frame at a time
 with D-pad left / right or `,` / `.`. Choose **Photo**, press D-pad down or
-press `V` to take the current camera with you. Back returns to the same
-pause menu or replay, including whether it was playing.
+press `V` to take the current camera with you. Photo mode shows the clip
+time and keeps your Free orbit framing, including any pan. **Back to replay**
+or `V` returns to the same frame and camera. A paused replay stays paused.
 
 In a replay, press `O` or Y / Triangle to take over the current view. Free
 orbit follows the skier without turning when they turn. Pan with WASD or the

@@ -34,6 +34,7 @@ pub(super) fn draw(
         size,
     );
     let camera = &photo.camera;
+    let replay = session.replay_player.as_ref();
     let view = camera.view;
     let pad = session.pad_style();
     let controls = [
@@ -72,7 +73,15 @@ pub(super) fn draw(
         ),
         (PromptGlyph::PhotoReset, "Reset", Photo(Reset)),
         (PromptGlyph::PhotoTools, "Hide tools", Photo(Hide)),
-        (PromptGlyph::Back, "Back", UiCommand::Back),
+        (
+            PromptGlyph::Back,
+            if replay.is_some() {
+                "Back to replay"
+            } else {
+                "Back"
+            },
+            UiCommand::Back,
+        ),
     ];
     let movement = ActionRow::new(ctx, theme, device, pad, &controls, s);
     let commands = ActionRow::new(ctx, theme, device, pad, &actions, s);
@@ -93,8 +102,20 @@ pub(super) fn draw(
             } else {
                 "Free camera".into()
             };
+            let mut label = pos2(left(22.), y);
+            if let Some(player) = replay {
+                let t = player.replay_time() - player.clip().start_time();
+                p.text(
+                    label + vec2(0., 9. * s),
+                    Align2::LEFT_CENTER,
+                    format!("{t:.3} s"),
+                    FontId::monospace(13. * s),
+                    theme.text_muted(),
+                );
+                label.y -= 8. * s;
+            }
             p.text(
-                pos2(left(22.), y),
+                label,
                 Align2::LEFT_CENTER,
                 mode,
                 FontId::proportional(16. * s),
@@ -199,9 +220,15 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     assert_eq!(game.screen, Screen::Pause);
     click(&mut game, "Watch replay");
     click(&mut game, "Pause");
+    let start = game.replay_player.as_ref().unwrap().clip().start_time();
+    game.apply_command(UiCommand::ReplayScrub(start + 0.375));
     click(&mut game, "Photo");
     assert!(game.photo.is_some());
-    click(&mut game, "Back");
+    let (lines, _) = painted(&ctx, &mut game, size, vec![]);
+    assert!(lines.iter().any(|(s, _)| s == "0.375 s"));
+    click(&mut game, "Back to replay");
     assert_eq!(game.screen, Screen::Replay);
-    assert!(game.replay_player.as_ref().unwrap().is_paused());
+    let player = game.replay_player.as_ref().unwrap();
+    assert!(player.is_paused());
+    assert_eq!(player.replay_time(), start + 0.375);
 }

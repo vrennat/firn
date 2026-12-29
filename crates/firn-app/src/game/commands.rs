@@ -58,6 +58,9 @@ impl GameSession {
             match cmd {
                 UiCommand::Back => {
                     self.photo = None;
+                    if self.screen == Screen::Replay {
+                        self.playback.wake();
+                    }
                     self.camera_cut_needed = true;
                     self.play_ui(UiSound::Back);
                 }

@@ -147,6 +147,11 @@ impl ReplayPlayer {
         self.orbit.entered_at.is_some()
     }
 
+    /// Photo mode inherits the active pivot, never a previous orbit's pan.
+    pub(crate) fn orbit_pan(&self) -> Option<DVec3> {
+        self.is_free_orbit().then_some(self.orbit.pan)
+    }
+
     pub fn set_reduced_motion(&mut self, enabled: bool) {
         self.reduced_motion = enabled;
     }

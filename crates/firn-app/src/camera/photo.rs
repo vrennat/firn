@@ -13,33 +13,42 @@ pub(crate) struct Lens {
     pub orbit: bool,
     target: DVec3,
     initial: View,
+    initial_orbit: Option<DVec3>,
 }
 
 impl Lens {
-    pub fn new(mut view: View, skier: &Snapshot) -> Self {
+    pub fn new(mut view: View, skier: &Snapshot, orbit_pan: Option<DVec3>) -> Self {
         // Retain the actual projection, including the bend of a worn lens.
         view.shot.shutter = 0.;
         view.shot.glass = 0.;
+        let chest = skier_chest_world(skier);
+        let initial_orbit = orbit_pan.map(|pan| chest + pan);
         Self {
             initial: view,
             view,
-            orbit: false,
-            target: skier_chest_world(skier),
+            orbit: initial_orbit.is_some(),
+            target: initial_orbit.unwrap_or(chest),
+            initial_orbit,
         }
     }
 
     pub fn reset(&mut self) {
         self.view = self.initial;
-        self.orbit = false;
+        self.orbit = self.initial_orbit.is_some();
+        if let Some(target) = self.initial_orbit {
+            self.target = target;
+        }
     }
 
     pub fn distance(&self) -> f64 {
         self.target.distance(self.view.eye)
     }
 
-    pub fn toggle_orbit(&mut self, hill: &dyn Terrain) {
+    pub fn toggle_orbit(&mut self, skier: &Snapshot, hill: &dyn Terrain) {
         self.orbit = !self.orbit;
         if self.orbit {
+            // Explicitly choosing Orbit skier recentres even a panned replay.
+            self.target = skier_chest_world(skier);
             // From a body-mounted lens pull back outside the model. Otherwise
             // hold the eye still and aim it at the skier, even in a fall.
             if self.distance() < 0.8 || self.view.shot.worn > 0. {

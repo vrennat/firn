@@ -280,6 +280,73 @@ fn paused_replay() -> GameSession {
 }
 
 #[test]
+fn camera_handoff_keeps_the_panned_replay_orbit_until_explicitly_reframed() {
+    let mut g = paused_replay();
+    g.apply_command(UiCommand::ReplayToggleOrbit);
+    for _ in 0..6 {
+        let pan = InputFrame::from_axes(0.8, 0.3, 0., 0., Buttons::default());
+        g.step_frame(1. / 60., pan, DVec2::ZERO, Default::default());
+    }
+    let frame = g.last_replay_frame.as_ref().unwrap();
+    let at = frame.replay_time;
+    let source = g.view();
+    let target = source.eye + source.direction * f64::from(frame.focus_distance);
+    let chest = skier_chest_world(&g.last_snapshot);
+    assert!(target.distance(chest) > 0.1);
+    let aimed = |v: View, point: DVec3| {
+        assert!(v.direction.dot((point - v.eye).normalize()) > 0.99999);
+    };
+    g.apply_command(UiCommand::Photo(Open));
+    for _ in 0..2 {
+        assert!(g.photo.as_ref().unwrap().camera.orbit);
+        assert_eq!(g.view().eye, source.eye);
+        assert_eq!(g.view().direction, source.direction);
+        g.step_frame(0.05, Default::default(), DVec2::X, Default::default());
+        assert_ne!(g.view().eye, source.eye);
+        aimed(g.view(), target);
+        g.apply_command(UiCommand::Photo(Orbit));
+        g.apply_command(UiCommand::Photo(Orbit));
+        aimed(g.view(), chest);
+        g.apply_command(UiCommand::Photo(Reset));
+    }
+    g.apply_command(UiCommand::Back);
+    idle(&mut g);
+    let p = g.replay_player.as_ref().unwrap();
+    assert!(p.is_paused() && p.is_free_orbit());
+    assert_eq!(p.replay_time(), at);
+    assert_eq!(view(g.view()), view(source));
+}
+
+#[test]
+fn replay_photo_shortcut_returns_to_the_same_instant_with_transport_visible() {
+    let mut g = carve();
+    g.enter_replay();
+    for _ in 0..180 {
+        idle(&mut g);
+    }
+    assert_eq!(g.playback.opacity(false), 0.);
+    let at = g.replay_player.as_ref().unwrap().replay_time();
+    let toggle = MenuActions {
+        photo: PhotoInput {
+            open: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    g.step_frame(0.05, Default::default(), DVec2::ZERO, toggle);
+    assert!(g.photo.is_some());
+    idle(&mut g);
+    g.step_frame(0.05, Default::default(), DVec2::ZERO, toggle);
+    assert!(g.photo.is_none());
+    let p = g.replay_player.as_ref().unwrap();
+    assert!(!p.is_paused());
+    assert_eq!(p.replay_time(), at);
+    assert_eq!(g.playback.opacity(false), 1.);
+    idle(&mut g);
+    assert!(g.replay_player.as_ref().unwrap().replay_time() > at);
+}
+
+#[test]
 fn camera_handoff_to_orbit_and_back_retains_the_held_director_shot() {
     let mut g = carve();
     g.enter_replay();

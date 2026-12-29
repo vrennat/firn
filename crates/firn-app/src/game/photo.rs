@@ -38,8 +38,12 @@ impl GameSession {
             {
                 return;
             }
+            let pan = self
+                .replay_player
+                .as_ref()
+                .and_then(ReplayPlayer::orbit_pan);
             self.photo = Some(Photo {
-                camera: Lens::new(self.last_view, &self.last_snapshot),
+                camera: Lens::new(self.last_view, &self.last_snapshot, pan),
                 grid: false,
                 fine: false,
                 hidden: false,
@@ -52,7 +56,9 @@ impl GameSession {
         }
         let Some(photo) = &mut self.photo else { return };
         match command {
-            Orbit => photo.camera.toggle_orbit(&*self.ride.hill),
+            Orbit => photo
+                .camera
+                .toggle_orbit(&self.last_snapshot, &*self.ride.hill),
             Fine => photo.fine = !photo.fine,
             Grid => photo.grid = !photo.grid,
             Hide => photo.hidden = !photo.hidden,
@@ -66,7 +72,7 @@ impl GameSession {
 
     pub(super) fn step_photo(&mut self, dt: f64, input: InputFrame, look: DVec2, a: MenuActions) {
         use Command::*;
-        if a.back {
+        if a.back || (a.photo.open && self.screen == Screen::Replay) {
             self.apply_command(UiCommand::Back);
             return;
         }
