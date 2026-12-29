@@ -1225,9 +1225,6 @@ impl Renderer {
             if !frozen {
                 self.clip.draw(&mut pass);
             }
-            if crystals {
-                self.crystals.draw(&mut pass);
-            }
             self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
             self.wall_tracks.draw(&mut pass);
             if !frozen {
@@ -1236,6 +1233,11 @@ impl Renderer {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(still) = &self.still {
                 still.draw(&g.device, &mut pass, &self.clip, &self.ranges);
+            }
+            // A facet blends with the lit snow and writes depth. Both live
+            // and photographic terrain must have supplied colour first.
+            if crystals {
+                self.crystals.draw(&mut pass);
             }
             self.ranges.draw_forest(&mut pass);
             // Prepass already populated depth for terrain, ranges, skiers and props,

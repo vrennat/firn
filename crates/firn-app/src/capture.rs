@@ -692,6 +692,49 @@ mod tests {
     const SIZE: [u32; 2] = [480, 300];
 
     #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_close_photo_keeps_the_snow_beneath_translucent_ice() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let format = TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = Renderer::new(&gpu, format);
+        GraphicsTier::High.apply(&mut renderer.cfg);
+        let mut ride = Ride::new(Lane::Powder);
+        let s = ride.advance(0., Default::default());
+        let x = Lane::Powder.centre();
+        let z = 50.;
+        let view = crate::camera::View {
+            eye: DVec3::new(x, ride.hill.height(x, z) + 0.22, z),
+            direction: DVec3::new(0.3, -0.9, 0.4).normalize(),
+            fov: 55.,
+            ..Default::default()
+        };
+        let mut photo = |crystals| {
+            renderer.cfg.snow_layers.crystals = crystals;
+            renderer.camera_cut();
+            let shot = renderer.photograph(&gpu, format, [1280, 720], &mut ride, &s, view, None);
+            read_pixels(&gpu, &shot, shot.size())
+        };
+        // Warm the terrain window before isolating the contribution of the
+        // facets. These transmit most of the colour of the surface below.
+        let _ = photo(false);
+        let ground = photo(false);
+        let ice = photo(true);
+        let brightness = |p: &[u8; 4]| p[..3].iter().copied().map(u16::from).sum::<u16>();
+        let mut changed = 0;
+        let mut darkened = 0;
+        for (a, b) in ground.as_chunks::<4>().0.iter().zip(ice.as_chunks::<4>().0) {
+            let (snow, facet) = (brightness(a), brightness(b));
+            changed += usize::from(snow.abs_diff(facet) > 3 * 6);
+            darkened += usize::from(snow > 3 * 128 && facet * 2 < snow);
+        }
+        assert!(changed > 100, "ice should be visible in the close-up");
+        assert!(
+            darkened * 100 < changed,
+            "{darkened} dark pixels among {changed} changed"
+        );
+    }
+
+    #[test]
     fn snow_layers_are_independent_and_old_files_default_to_enabled() {
         let all = snow_layers("all").unwrap();
         assert_eq!(all, crate::settings::Settings::default().snow_layers);
