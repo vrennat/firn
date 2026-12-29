@@ -5,6 +5,7 @@
 //! the near shadow map as well. What others hide or what would only fill the
 //! lens is left out, for the cost is in the pixels painted over and over.
 mod powder;
+mod sluff;
 
 use crate::{
     camera::View,
@@ -17,7 +18,7 @@ use crate::{
 use firn_sim::{
     air::Air,
     snapshot::{RagdollBone, SkierMode, Snapshot},
-    snow::{FINGERS, Sluff, Spray, Thrown},
+    snow::{FINGERS, SkiMark, Sluff, Spray, Thrown},
     terrain::Terrain,
 };
 use glam::{DVec2, DVec3, Vec3, Vec4};
@@ -87,6 +88,8 @@ pub struct Particles {
     front_shadow: RenderPipeline,
     tumble: RenderPipeline,
     sliding: bool,
+    lofting: bool,
+    wake: sluff::Wake,
     drift: RenderPipeline,
     sources: Buffer,
     streams: u32,
@@ -348,6 +351,8 @@ impl Particles {
             streams: 0,
             rocks: Vec::new(),
             sliding: false,
+            lofting: false,
+            wake: Default::default(),
             falling: make("falling", "falling_paint", &soft_lit, soft.clone(), None, 1),
             shaken: make("shaken", "shaken_paint", &soft_lit, soft.clone(), None, 1),
             loads: 0,
@@ -424,6 +429,9 @@ impl Particles {
 
     pub fn clear(&mut self) {
         self.powder.clear();
+        self.wake = Default::default();
+        self.sliding = false;
+        self.lofting = false;
         self.count = 0;
         self.cursor = 0;
         self.landed = f64::NEG_INFINITY;
@@ -545,17 +553,37 @@ impl Particles {
 
     /// The solid front, its shadow and the trailing powder read the same
     /// heads. The tiles hold the cut and the fallen debris, even on replay.
-    pub fn sluff(&mut self, q: &Queue, eye: DVec3, slide: &Sluff) {
-        self.sliding = slide.mass() > 0.;
+    pub fn sluff<'a>(
+        &mut self,
+        q: &Queue,
+        eye: DVec3,
+        slide: &Sluff,
+        hill: &dyn Terrain,
+        time: f64,
+        marks: impl Iterator<Item = (&'a SkiMark, f32)>,
+        reset: bool,
+    ) {
+        // A full release owns all three fronts and the airborne fines.
+        // Smaller cuts use only the banks and their tumbling grains.
+        self.lofting = slide.mass() > 0.;
+        if reset {
+            self.wake = Default::default();
+        }
+        let wake = self.wake.fronts(hill, eye, time, marks);
+        let data = if self.lofting {
+            slide.fingers.map(|f| {
+                [
+                    (f.position - eye).as_vec3().extend(f.mass as f32),
+                    f.velocity.as_vec3().extend(0.),
+                ]
+            })
+        } else {
+            wake
+        };
+        self.sliding = data.iter().any(|f| f[0].w > 0.);
         if !self.sliding {
             return;
         }
-        let data = slide.fingers.map(|f| {
-            [
-                (f.position - eye).as_vec3().extend(f.mass as f32),
-                f.velocity.as_vec3().extend(0.),
-            ]
-        });
         q.write_buffer(
             &self.sources,
             ((1 + 3 * (SOURCES + LOADS)) * size_of::<Vec4>()) as u64,
@@ -751,7 +779,7 @@ impl Particles {
             pass.set_pipeline(&self.shaken);
             pass.draw_indexed(0..6, 0, 0..self.loads * 3);
         }
-        if self.sliding {
+        if self.lofting {
             pass.set_pipeline(&self.tumble);
             pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 32);
         }

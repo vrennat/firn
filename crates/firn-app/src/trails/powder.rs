@@ -17,6 +17,11 @@ use std::collections::{HashMap, VecDeque};
 pub(crate) struct PrintTimes(VecDeque<f32>);
 
 impl PrintTimes {
+    /// Long replay seeks retain timestamps for just the newest marks.
+    pub fn timed<'a>(&'a self, marks: &'a [SkiMark]) -> impl Iterator<Item = (&'a SkiMark, f32)> {
+        marks.iter().rev().zip(self.0.iter().rev().copied()).rev()
+    }
+
     /// Append only the slices made since the previous tick. A reset
     /// discards the previous stamps with the corresponding marks.
     pub fn tick(&mut self, count: usize, time: f64) {

@@ -913,7 +913,6 @@ impl Renderer {
         let hill = &**whole_hill;
         let replaying = override_tiles.is_some();
         let tiles = override_tiles.unwrap_or(live_tiles);
-        self.particles.sluff(&g.queue, view.eye, &tiles.sluff);
         self.particles.emit(&g.queue, hill, spray, s.time);
         self.particles
             .emit_timed(&g.queue, hill, sprayed.into_iter());
@@ -934,6 +933,15 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let rings_done = crate::shell::now();
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
+        self.particles.sluff(
+            &g.queue,
+            view.eye,
+            &tiles.sluff,
+            hill,
+            s.time,
+            print_times.timed(&marks[..timed_marks]),
+            wiped,
+        );
         self.trails.evolve(
             tiles,
             &marks[..timed_marks],
