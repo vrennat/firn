@@ -20,17 +20,19 @@ pub(crate) fn weather_sliders(
 /// Browsers close the game by closing the tab.
 const CAN_QUIT: bool = !cfg!(target_arch = "wasm32");
 
-/// Pages of the controls reference. The active page never changes bindings.
+/// Pages of Help. Basics answers questions about the game, the others list
+/// the controls. The active page never changes bindings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Guide {
     #[default]
+    Basics,
     Skiing,
     Tricks,
     Camera,
 }
 
 impl Guide {
-    pub const ALL: [Self; 3] = [Self::Skiing, Self::Tricks, Self::Camera];
+    pub const ALL: [Self; 4] = [Self::Basics, Self::Skiing, Self::Tricks, Self::Camera];
 
     pub(super) fn adjacent(self, forward: bool) -> Self {
         let i = Self::ALL.iter().position(|page| *page == self).unwrap();
@@ -261,7 +263,7 @@ impl GameSession {
             MenuItem::new("Choose a run", UiCommand::GoOverview, Tone::Normal),
             MenuItem::new("Terrain parks", UiCommand::GoParks, Tone::Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Tone::Normal),
-            MenuItem::new("Controls", UiCommand::OpenControls, Tone::Normal),
+            MenuItem::new("Help", UiCommand::OpenControls, Tone::Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Tone::Normal),
         ];
         if self.company.is_none() {
@@ -299,7 +301,7 @@ impl GameSession {
                 MenuItem::new("Resume", UiCommand::Resume, Normal),
                 MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
                 MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
-                MenuItem::new("Controls", UiCommand::OpenControls, Normal),
+                MenuItem::new("Help", UiCommand::OpenControls, Normal),
                 MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
                 MenuItem::new(
                     "End expedition",
@@ -333,7 +335,7 @@ impl GameSession {
             MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
             MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
             MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
-            MenuItem::new("Controls", UiCommand::OpenControls, Normal),
+            MenuItem::new("Help", UiCommand::OpenControls, Normal),
             MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
             MenuItem::new("Leave run", UiCommand::Ask(Confirm::Leave), Danger),
         ]

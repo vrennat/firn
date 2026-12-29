@@ -189,7 +189,12 @@ impl GameSession {
                     _ => (self.return_to(), false),
                 };
                 self.controls_from_settings = from_settings;
-                self.guide = Guide::default();
+                // View controls in Settings goes straight to the bindings.
+                self.guide = if from_settings {
+                    Guide::Skiing
+                } else {
+                    Guide::Basics
+                };
                 self.set_screen(Screen::Controls { return_to });
             }
             UiCommand::SelectGuide(page) => {

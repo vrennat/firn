@@ -316,7 +316,11 @@ pub(crate) fn run(
     assert_eq!(game.screen, Screen::Title);
     game.apply_command(OpenControls);
     game.transition_t = 1.;
-    for (name, page) in [("13a-tricks", Guide::Tricks), ("13a-camera", Guide::Camera)] {
+    for (name, page) in [
+        ("13a-basics", Guide::Basics),
+        ("13a-tricks", Guide::Tricks),
+        ("13a-camera", Guide::Camera),
+    ] {
         game.apply_command(SelectGuide(page));
         capture(name, game, KeyboardMouse)?;
     }

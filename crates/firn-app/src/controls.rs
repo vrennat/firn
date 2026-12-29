@@ -1339,12 +1339,16 @@ mod tests {
                 UiCommand::GoOverview
             );
             game.apply_command(UiCommand::OpenControls);
+            assert_eq!(game.guide, Guide::Basics);
             press(&mut game, ArrowRight);
-            assert_eq!(game.guide, Guide::Tricks);
+            assert_eq!(game.guide, Guide::Skiing);
             press(&mut game, KeyE);
-            assert_eq!(game.guide, Guide::Camera);
-            press(&mut game, ArrowLeft);
             assert_eq!(game.guide, Guide::Tricks);
+            press(&mut game, ArrowLeft);
+            assert_eq!(game.guide, Guide::Skiing);
+            press(&mut game, KeyQ);
+            press(&mut game, KeyQ);
+            assert_eq!(game.guide, Guide::Camera);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
             check_together(&mut game, &mut press);
@@ -1389,8 +1393,9 @@ mod tests {
             );
             press(&mut game, Enter);
             assert!(matches!(game.screen, Screen::Controls { .. }));
+            assert_eq!(game.guide, Guide::Basics);
             press(&mut game, KeyE);
-            assert_eq!(game.guide, Guide::Tricks);
+            assert_eq!(game.guide, Guide::Skiing);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Pause);
             assert_eq!(
@@ -1607,6 +1612,7 @@ mod tests {
         press(game, KeyE);
         press(game, KeyY);
         assert!(matches!(game.screen, Screen::Controls { .. }));
+        assert_eq!(game.guide, crate::game::Guide::Skiing);
         press(game, Escape);
         assert_eq!(game.options_tab, OptionsTab::Controls);
         press(game, KeyE);

@@ -226,6 +226,9 @@ fn guide_returns_to_controls_settings_then_title() {
     click(&mut game, "Settings");
     click(&mut game, "Controls");
     click(&mut game, "View controls");
+    assert_eq!(game.guide, Guide::Skiing);
+    click(&mut game, "Basics");
+    assert_eq!(game.guide, Guide::Basics);
     click(&mut game, "Tricks & rails");
     assert_eq!(game.guide, Guide::Tricks);
     click(&mut game, "Camera & menus");
@@ -1081,7 +1084,7 @@ fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused()
 }
 
 #[test]
-fn pause_controls_returns_to_same_row_and_preserves_the_run() {
+fn pause_help_returns_to_same_row_and_preserves_the_run() {
     let mut game = session();
     game.settings.ui_size = UiSize::Large;
     let ctx = egui::Context::default();
@@ -1091,7 +1094,8 @@ fn pause_controls_returns_to_same_row_and_preserves_the_run() {
     game.focus_lost();
     let tick = game.last_snapshot.tick;
     let alpha = game.hints.opacity;
-    click_label(&ctx, &mut game, size, "Controls");
+    click_label(&ctx, &mut game, size, "Help");
+    assert_eq!(game.guide, Guide::Basics);
     click_label(&ctx, &mut game, size, "Camera & menus");
     ski(&mut game, 100);
     click_label(&ctx, &mut game, size, "Done");
