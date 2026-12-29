@@ -635,12 +635,16 @@ impl Page<'_> {
                 for (column, &row) in cells.iter().enumerate() {
                     let at = line * columns + column;
                     let focused = self.room.row == at;
-                    let (preset, height) = match row {
-                        Row::Preset(i) => (Some(&presets()[i]), 48.0),
-                        _ => (None, 34.0),
+                    let preset = match row {
+                        Row::Preset(i) => Some(&presets()[i]),
+                        _ => None,
                     };
-                    let w = if row == Row::Share { self.width } else { width };
-                    let size = vec2(w, height * scale);
+                    let height = if self.room.tab == Tab::Looks {
+                        48.
+                    } else {
+                        34.
+                    };
+                    let size = vec2(width, height * scale);
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     let worn = preset.is_some_and(|p| same_outfit(p.look, *self.look));
@@ -679,6 +683,12 @@ impl Page<'_> {
                     );
                     if let Some(preset) = preset {
                         self.colours_of(ui, &preset.look, rect);
+                    } else if row == Row::Share {
+                        let at = rect.right_center() - vec2(18. * scale, 0.);
+                        ui.painter().add(Shape::line(
+                            vec![at - vec2(4., 5.) * scale, at, at + vec2(-4., 5.) * scale],
+                            Stroke::new(1.6 * scale, theme.accent()),
+                        ));
                     }
                     if focused && self.scroll && !self.room.in_palette {
                         response.scroll_to_me(None);

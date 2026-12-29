@@ -386,7 +386,7 @@ impl From<Outfits> for Vec<String> {
 pub struct Wardrobe {
     pub tab: Tab,
     last_tab: [Tab; Section::ALL.len()],
-    /// Preserve the column when crossing the full-width Share outfit button.
+    /// Return to the same column when Share is on a line of its own.
     look_column: usize,
     pub worn: Option<Look>,
     /// The chosen look cannot be made, so that one stays on.

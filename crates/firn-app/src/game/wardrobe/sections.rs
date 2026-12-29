@@ -86,20 +86,16 @@ impl Wardrobe {
         self.last_tab[section as usize]
     }
 
-    /// One full-width sharing button below the two-column grid. Moving
-    /// sideways stays in the pair. Vertical movement preserves the column.
+    /// Share occupies the next cell after the presets. When it has a row to
+    /// itself, remember the column we came from for the trip back up.
     pub(super) fn next_look(&self, down: i32, rows: &[Row]) -> usize {
         let share = rows.len() - 1;
         let i = self.row;
         if down == 0 {
             let paired = i ^ 1;
-            return if i < share && paired < share {
-                paired
-            } else {
-                i
-            };
+            return if paired <= share { paired } else { i };
         }
-        if i == share {
+        if i == share && share.is_multiple_of(2) {
             let last = share.saturating_sub(1);
             return if down < 0 {
                 if last % 2 == self.look_column {
@@ -112,8 +108,13 @@ impl Wardrobe {
             };
         }
         if down > 0 {
-            (i + 2).min(share)
+            if share % 2 == 1 {
+                (i + 2) % rows.len()
+            } else {
+                (i + 2).min(share)
+            }
         } else {
+            // Up from the top row remains a shortcut to sharing.
             i.checked_sub(2).unwrap_or(share)
         }
     }

@@ -270,6 +270,74 @@ fn sharing_is_optional_and_closes_back_on_the_same_outfit() {
 }
 
 #[test]
+fn share_outfit_stays_in_its_grid_cell_and_can_be_reached_sideways() {
+    use crate::game::wardrobe::{Dress, Row, Tab};
+    let mut game = session();
+    game.apply_command(UiCommand::OpenWardrobe);
+    game.apply_command(UiCommand::Dress(Dress::Tab(Tab::Looks)));
+    game.transition_t = 1.;
+    let rows = Tab::Looks.rows();
+    let last = rows.len() - 1;
+    game.apply_command(UiCommand::Dress(Dress::Focus(last)));
+    for (size, ui_size) in [
+        (vec2(800., 450.), UiSize::Large),
+        (vec2(1512., 949.), UiSize::Normal),
+        (vec2(2560., 1440.), UiSize::Large),
+    ] {
+        game.settings.ui_size = ui_size;
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let frame = |game: &mut GameSession| {
+            wardrobe_shapes(&ctx, screen, game, InputDevice::KeyboardMouse)
+        };
+        frame(&mut game);
+        let shapes = frame(&mut game);
+        let cell = |row: Row| {
+            let label = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == row.label(Tab::Looks) => Some(t.pos),
+                    _ => None,
+                })
+                .unwrap();
+            shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.rect.contains(label) => Some(r.rect),
+                    _ => None,
+                })
+                .min_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap()
+        };
+        let share = cell(Row::Share);
+        let above = cell(rows[last - 2]);
+        assert!(
+            (share.left() - above.left()).abs() < 1.,
+            "{size}: {share:?}"
+        );
+        assert!(
+            (share.right() - above.right()).abs() < 1.,
+            "{size}: {share:?} vs {above:?}"
+        );
+    }
+    if last % 2 == 1 {
+        for (left, expected) in [(true, last - 1), (false, last)] {
+            game.step_frame(
+                1. / 60.,
+                Default::default(),
+                glam::DVec2::ZERO,
+                MenuActions {
+                    left,
+                    right: !left,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(game.wardrobe.as_ref().unwrap().row, expected);
+        }
+    }
+}
+
+#[test]
 fn skier_keeps_the_grid_column_and_worn_look_on_reentry() {
     let mut game = session();
     let ctx = egui::Context::default();
@@ -333,6 +401,29 @@ fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
     assert!(!room.in_palette);
 }
 
+fn wardrobe_shapes(
+    ctx: &egui::Context,
+    screen: Rect,
+    game: &mut GameSession,
+    device: InputDevice,
+) -> Vec<egui::epaint::ClippedShape> {
+    let theme = UiTheme::load_embedded();
+    let mut output = ctx.run_pass(
+        egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        },
+        |ctx| {
+            let scale = UiTheme::scale_for(screen, game.settings.ui_size);
+            theme.apply_to_ctx(ctx, scale);
+            draw_screen(ctx, &theme, game, device, scale);
+        },
+    );
+    // Layout-only passes have no renderer to consume font uploads.
+    output.textures_delta.clear();
+    output.shapes
+}
+
 #[test]
 fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
     use crate::{
@@ -360,23 +451,7 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
         ] {
             game.set_controller(Some("Controller"), pad);
             let ctx = egui::Context::default();
-            let theme = UiTheme::load_embedded();
-            let frame = |game: &mut GameSession| {
-                let mut output = ctx.run_pass(
-                    egui::RawInput {
-                        screen_rect: Some(screen),
-                        ..Default::default()
-                    },
-                    |ctx| {
-                        let scale = UiTheme::scale_for(screen, game.settings.ui_size);
-                        theme.apply_to_ctx(ctx, scale);
-                        draw_screen(ctx, &theme, game, device, scale);
-                    },
-                );
-                // Layout-only passes have no renderer to consume font uploads.
-                output.textures_delta.clear();
-                output.shapes
-            };
+            let frame = |game: &mut GameSession| wardrobe_shapes(&ctx, screen, game, device);
             for page in FacePage::ALL {
                 let tab = Tab::Sculpt(page);
                 game.apply_command(UiCommand::Dress(Dress::Tab(tab)));
