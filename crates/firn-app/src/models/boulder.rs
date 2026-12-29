@@ -8,9 +8,21 @@ fn ramp(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+// Match Obstacle::axis. Only the tall variant has a vertical segment.
+fn rise(kind: usize) -> f32 {
+    if kind == 1 { 0.35 } else { 0. }
+}
+
+/// Centre height and radius for view and shadow culling, in metres.
+/// The underside can be exposed on a steep slope. Enclose both ends
+/// of the capsule, allowing a centimetre for rounding at a view plane.
+pub(crate) fn bounds(kind: usize, radius: f32) -> (f32, f32) {
+    let mid = 0.5 * rise(kind) * radius;
+    (mid, radius + mid + 0.01)
+}
+
 pub(super) fn rock(kind: usize, lod: usize) -> PropMesh {
-    // Match Obstacle::axis. Only the tall variant has a vertical segment.
-    let rise = if kind == 1 { 0.35 } else { 0. };
+    let rise = rise(kind);
     let mut kit = Kit::new(110 + kind as u64 * 13);
     // Choose the fracture planes and bedding before tessellation, so that
     // each coarser mesh samples the very same ledges as the close one.
@@ -85,6 +97,22 @@ pub(super) fn rock(kind: usize, lod: usize) -> PropMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_plane_cannot_cut_off_the_downhill_side() {
+        for kind in 0..3 {
+            for lod in 0..4 {
+                let mesh = rock(kind, lod);
+                for radius in [0.75, 2.5] {
+                    let (mid, bound) = bounds(kind, radius);
+                    for v in &mesh.vertices {
+                        let p = Vec3::from_array(v.position) * radius;
+                        assert!(p.distance(Vec3::Y * mid) <= bound);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn stone_and_snow_follow_the_solid_obstacle_at_every_distance() {
