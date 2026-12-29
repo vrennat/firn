@@ -54,7 +54,14 @@ fn show(what: &str) {
     const NO_TERMINAL: u32 = 0x0800_0000;
     let show = "Add-Type -AssemblyName System.Windows.Forms;
         [void][System.Windows.Forms.MessageBox]::Show($env:FIRN_SAYS, 'Firn')";
-    let _ = Command::new("powershell")
+    let Some(root) = std::env::var_os("SystemRoot").map(PathBuf::from) else {
+        return;
+    };
+    if !root.is_absolute() {
+        return;
+    }
+    let shell = root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let _ = Command::new(shell)
         .args(["-NoProfile", "-Command", show])
         .env("FIRN_SAYS", what)
         .creation_flags(NO_TERMINAL)

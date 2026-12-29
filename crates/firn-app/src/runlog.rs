@@ -31,8 +31,9 @@ use crate::ride::{Change, Ride, place_of};
 
 /// Older runs are deleted past this many.
 const KEEP: usize = 40;
-/// Bytes of one file, some hours of skiing. What comes after that is not written down.
-const LARGEST: usize = 1 << 30;
+/// Limit automatic logs to 512 MiB including the run in progress.
+const TOTAL: u64 = 512 << 20;
+const LARGEST: usize = 128 << 20;
 
 /// The parts that are written down.
 pub const PARTS: [(&str, Bone); 22] = [
@@ -185,11 +186,11 @@ impl RunLog {
         }
         let (start, spawn, again) = game.ride.start();
         let frame = std::mem::replace(&mut self.frame, game.ride.frame());
-        if start == self.start && (frame == self.frame || self.size > LARGEST) {
+        if start == self.start && (frame == self.frame || self.size >= LARGEST) {
             // The ride stood still since, as in a menu, or the file is full.
             return;
         }
-        if again && self.size > LARGEST {
+        if again && self.size >= LARGEST {
             self.start = start;
             return;
         }
@@ -214,6 +215,12 @@ impl RunLog {
             };
         }
         row(&mut self.line, game, at);
+        if self.line.len() > LARGEST.saturating_sub(self.size) {
+            // Stop at the last complete frame so the file still replays.
+            self.size = LARGEST;
+            self.flush();
+            return;
+        }
         self.size += self.line.len();
         if let Some(out) = &mut self.out
             && let Err(e) = out.write_all(self.line.as_bytes())
@@ -251,7 +258,7 @@ impl RunLog {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |t| t.as_millis());
-            std::fs::File::create(self.dir.join(format!("run-{now}.csv")))
+            std::fs::File::create_new(self.dir.join(format!("run-{now}.csv")))
         });
         match made {
             Ok(file) => {
@@ -271,17 +278,32 @@ impl Drop for RunLog {
 }
 
 fn prune(dir: &Path) -> std::io::Result<()> {
-    let mut runs: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            name.starts_with("run-") && name.ends_with(".csv")
-        })
-        .collect();
-    runs.sort();
-    let extra = (runs.len() + 1).saturating_sub(KEEP);
-    for old in &runs[..extra] {
-        std::fs::remove_file(old)?;
+    let mut runs = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(stamp) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("run-"))
+            .and_then(|n| n.strip_suffix(".csv"))
+            .filter(|n| n.bytes().all(|c| c.is_ascii_digit()))
+            .and_then(|n| n.parse::<u128>().ok())
+        else {
+            continue;
+        };
+        if entry.file_type()?.is_file() {
+            runs.push((stamp, entry.path(), entry.metadata()?.len()));
+        }
+    }
+    // Reserve a complete new file. Keep a continuous stretch of recent
+    // history and leave player-named exports and links alone.
+    runs.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+    let mut used = LARGEST as u64;
+    for (index, (_, path, size)) in runs.into_iter().enumerate() {
+        used = used.saturating_add(size);
+        if index >= KEEP - 1 || used > TOTAL {
+            std::fs::remove_file(path)?;
+        }
     }
     Ok(())
 }
@@ -745,7 +767,7 @@ impl Seen {
 
 /// Skis a logged run again, as it was and with the gains of this build.
 pub fn review(path: &Path) -> Result<(), String> {
-    // The game stops writing a little after the largest size.
+    // Leave headroom for recordings made with an earlier limit.
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > 2 * LARGEST as u64 {
         return Err("the log is too large".into());
@@ -1075,6 +1097,27 @@ mod tests {
         assert_eq!(new.mountain().unwrap().unwrap().0.id, "firn");
         let gone = header("place:\"atlantis\",");
         assert!(gone.mountain().err().unwrap().contains("atlantis"));
+    }
+
+    #[test]
+    fn large_automatic_logs_leave_room_for_the_next_run() {
+        let dir = std::env::temp_dir().join(format!("firn-log-budget-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let entries = ["run-9.csv", "run-10.csv", "run-11.csv", "run-12.csv"];
+        for name in entries {
+            std::fs::File::create_new(dir.join(name))
+                .unwrap()
+                .set_len(128 << 20)
+                .unwrap();
+        }
+        let custom = dir.join("run-my-favourite.csv");
+        std::fs::write(&custom, "saved").unwrap();
+        prune(&dir).unwrap();
+        let retained = entries.map(|name| dir.join(name).exists());
+        let saved = std::fs::read_to_string(custom).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(retained, [false, true, true, true]);
+        assert_eq!(saved, "saved");
     }
 
     #[test]

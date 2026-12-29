@@ -464,7 +464,10 @@ User settings (including saved pins and your skier's look) are stored in:
 
 Native builds automatically write one CSV per skiing run (with RON header/start
 comments, body/ski positions, skier and steadying-hand telemetry, and exact
-per-tick inputs), keeping the 40 newest `run-<timestamp>.csv` files in:
+per-tick inputs). Firn keeps up to 40 recent `run-<timestamp>.csv` files,
+reserving 128 MiB of its 512 MiB budget for each new run. To keep a log,
+give it a custom name or move it out of the folder. Automatic logs live in the
+following folders.
 
 - **macOS:** `~/Library/Application Support/Firn/runs/`
 - **Linux:** `$XDG_CONFIG_HOME/firn/runs/` (or `~/.config/firn/runs/`)
