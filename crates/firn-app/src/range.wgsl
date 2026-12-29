@@ -45,7 +45,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
 struct Crown {
     @builtin(position) pos:vec4f,
     @location(0) shade:vec3f,
-    @location(1) branch:vec3f,
+    @location(1) @interpolate(perspective,centroid) branch:vec3f,
     @location(2) fades:vec3f,
 }
 @vertex fn crown(@location(0) tree:vec4f,@builtin(vertex_index) vertex:u32)->Crown {
@@ -82,7 +82,10 @@ struct Needles {
     let detail=v.fades.z;
     let branch=v.branch.xy;
     let tuft=field(branch*vec2f(3.,13.)+v.branch.z*142.).x-.5;
-    let limbs=1.-smoothstep(.31,.93,abs(branch.x)/max(.05,1.-branch.y)+tuft*.68*detail);
+    let stem=max(.05,1.-branch.y);
+    let width=max(.31*stem,.43*fwidth(branch.x));
+    let twig=stem*(.62-tuft*.68*detail);
+    let limbs=1.-smoothstep(twig-width,twig+width,abs(branch.x));
     let foot=smoothstep(-.15,.17,branch.y+tuft*.27);
     let opacity=limbs*(.11+.89*foot);
     // Use the samples the nearer tree gives up in objects.wgsl's coverage.
