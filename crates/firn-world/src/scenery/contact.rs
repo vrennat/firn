@@ -366,9 +366,18 @@ impl Props {
         for goal in goals {
             let top_y = goal.beam_y + 1.4;
             for foot in [goal.left_foot, goal.right_foot] {
+                let cap_y = foot.y + crate::finishes::PYLON_PLINTH_HEIGHT;
                 add(Contact {
                     kind: Barrier,
-                    axis: [foot - DVec3::Y * 0.5, DVec3::new(foot.x, top_y, foot.z)],
+                    axis: [foot - DVec3::Y * 0.5, DVec3::new(foot.x, cap_y, foot.z)],
+                    radius: crate::finishes::PYLON_PLINTH_RADIUS,
+                });
+                add(Contact {
+                    kind: Barrier,
+                    axis: [
+                        DVec3::new(foot.x, cap_y, foot.z),
+                        DVec3::new(foot.x, top_y, foot.z),
+                    ],
                     radius: crate::finishes::PYLON_RADIUS,
                 });
             }

@@ -100,7 +100,11 @@ pub(super) fn draw_skiing(
         && session.camera.mode != CamMode::Scout
         && let Some(arrival) = session.finishes.arrival()
         && (session.last_snapshot.mode != SkierMode::Crashed
-            || arrival.outcome == crate::game::finishes::ArrivalOutcome::Crashed)
+            || matches!(
+                arrival.outcome,
+                crate::game::finishes::ArrivalOutcome::Complete
+                    | crate::game::finishes::ArrivalOutcome::Crashed
+            ))
     {
         paint_arrival(&fg, theme, session, arrival, scale);
     }

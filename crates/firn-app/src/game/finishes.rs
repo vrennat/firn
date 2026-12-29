@@ -18,6 +18,11 @@ const REARM_UPHILL_M: f64 = 40.0;
 const REARM_FAULT_M: f64 = 6.0;
 /// Implied speed above which a move over >8 m is treated as a teleport/rewind discontinuity, m/s.
 const TELEPORT_SPEED_MPS: f64 = 120.0;
+/// Max time after last upright tick that a direct finish-support collision counts as finishing, s.
+const SUPPORT_CRASH_WINDOW_S: f64 = 0.25;
+/// Max horizontal distance from a support at the last upright tick to treat a support hit as
+/// approaching from the run (rejects earlier unrelated falls tumbling into a pylon), m.
+const SUPPORT_APPROACH_MAX_M: f64 = 4.5;
 
 /// Outcome of crossing a finish portal or its finish plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +57,8 @@ pub struct FinishTracker {
     goals: Vec<FinishGoal>,
     drop_names: Vec<String>,
     last: Option<(DVec3, f64)>,
+    /// Most recent upright (non-crashed) position and timestamp in the current run.
+    last_upright: Option<(DVec3, f64)>,
     /// Goal IDs cleanly completed in the current run (drive celebratory portal glow).
     crossed: Vec<usize>,
     /// Goal IDs crossed while crashed or bypassed wide (prevents repeat spam, never grants a win).
@@ -63,6 +70,7 @@ impl FinishTracker {
     /// Clears per-run state for a fresh drop-in, restart, pin respawn or lift unload.
     pub fn reset(&mut self) {
         self.last = None;
+        self.last_upright = None;
         self.crossed.clear();
         self.faulted.clear();
         self.arrival = None;
@@ -165,6 +173,67 @@ impl FinishTracker {
             .drop_names
             .get(active_drop)
             .map_or("Run", String::as_str);
+
+        // 0. Direct physical contact with a finish support while approaching cleanly from
+        // the run counts as completing the finish (even if the impact topples the skier),
+        // without granting wins to unrelated earlier crashes that tumble into a pylon.
+        let support_hit_goal = snap
+            .events
+            .iter()
+            .filter_map(|e| match *e {
+                SimEvent::ObstacleHit { position, .. } => Some(position),
+                _ => None,
+            })
+            .find_map(|hit_pos| {
+                self.goals.iter().find(|goal| {
+                    if self.crossed.contains(&goal.id)
+                        || goal.is_mid_route_for(active_drop)
+                        || !goal.is_support_hit(hit_pos)
+                    {
+                        return false;
+                    }
+                    if !crashed {
+                        let along = goal.signed_along(prev);
+                        (-6.0..1.5).contains(&along)
+                    } else if let Some((up_pos, up_t)) = self.last_upright {
+                        let dt_up = snap.time - up_t;
+                        let along = goal.signed_along(up_pos);
+                        (0.0..=SUPPORT_CRASH_WINDOW_S).contains(&dt_up)
+                            && (-6.0..1.5).contains(&along)
+                            && goal.support_dist_xz(up_pos) <= SUPPORT_APPROACH_MAX_M
+                    } else {
+                        false
+                    }
+                })
+            });
+        if let Some(goal) = support_hit_goal {
+            let goal_id = goal.id;
+            let destination = goal.label.clone();
+            let kind = goal.kind;
+            let is_target = goal.finishes_drop(active_drop);
+            self.crossed.push(goal_id);
+            self.faulted.retain(|&id| id != goal_id);
+            self.arrival = Some(Arrival {
+                goal_id,
+                destination,
+                run_name: run_name.to_owned(),
+                kind,
+                is_target,
+                outcome: ArrivalOutcome::Complete,
+                time: stats.time,
+                vertical: stats.vertical,
+                top_speed: stats.top_speed,
+                remaining: ARRIVAL_SECS,
+            });
+            if !crashed {
+                self.last_upright = Some((snap.com, snap.time));
+            }
+            return true;
+        }
+
+        if !crashed {
+            self.last_upright = Some((snap.com, snap.time));
+        }
 
         if crashed {
             // Sliding across a finish while down gives clear feedback without granting a win.
@@ -785,5 +854,167 @@ mod tests {
             assert_eq!(arrival.outcome, ArrivalOutcome::Complete);
             assert!(arrival.is_target);
         }
+    }
+
+    #[test]
+    fn colliding_with_finish_support_from_run_counts_while_unrelated_crashes_do_not() {
+        use firn_sim::sim::{Sim, Spawn};
+
+        let mut world = World::build(mountain(HOME).unwrap()).unwrap();
+        world.apply_conditions(&firn_sim::weather::presets()[3], &Default::default());
+        let village = world
+            .finishes()
+            .iter()
+            .find(|g| g.label == "Village Square")
+            .expect("Village Square finish")
+            .clone();
+
+        // 1. Real-physics run: upright skier approaches Village Square on Freight Yard
+        // (drop 7) straight into the left pylon support -> impact must count as Complete.
+        let fwd3 = DVec3::new(village.forward.x, 0.0, village.forward.y);
+        let start_pos = village.left_foot - fwd3 * 22.0;
+        let spawn = Spawn {
+            x: start_pos.x,
+            z: start_pos.z,
+            heading: fwd3,
+            speed: 19.0,
+        };
+        let setup = Setup::in_weather(
+            firn_sim::ski::SkiPreset::AllMountain,
+            &firn_sim::weather::presets()[3],
+        );
+        let mut sim = Sim::new(&world, spawn, setup);
+        let mut tracker = FinishTracker {
+            ground: 1,
+            goals: world.finishes().to_vec(),
+            drop_names: world
+                .mountain()
+                .drops
+                .iter()
+                .map(|d| d.name.clone())
+                .collect(),
+            ..Default::default()
+        };
+        let mut stats = RunStats::default();
+        let mut saw_crash = false;
+        let mut completed = false;
+        for _ in 0..3500 {
+            sim.step(&world, &firn_sim::input::InputFrame::default());
+            let snap = sim.snapshot();
+            stats.record(snap);
+            if snap.mode == SkierMode::Crashed {
+                saw_crash = true;
+            }
+            if tracker.observe(7, snap, &stats, false) {
+                completed = true;
+                break;
+            }
+        }
+        assert!(saw_crash, "expected skier to actually collide with the finish support");
+        assert!(
+            completed,
+            "colliding with finish support from the run must count as Complete, arrival={:?}",
+            tracker.arrival()
+        );
+        assert_eq!(tracker.crossed_ids(), &[village.id]);
+        assert_eq!(tracker.arrival().unwrap().outcome, ArrivalOutcome::Complete);
+        assert_eq!(tracker.arrival().unwrap().destination, "Village Square");
+
+        // 2. Unrelated fall 12 m uphill that tumbles into the support later must NOT count.
+        tracker.reset();
+        let uphill_far = village.left_foot - fwd3 * 12.0;
+        let at_support = village.left_foot - fwd3 * 0.4 + DVec3::Y * 0.8;
+        let s_up = Snapshot {
+            time: 10.0,
+            com: uphill_far,
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        let s_fall = Snapshot {
+            time: 10.05,
+            com: uphill_far + fwd3 * 0.6,
+            mode: SkierMode::Crashed,
+            events: vec![SimEvent::Crash { energy: 120.0 }],
+            ..Snapshot::default()
+        };
+        let s_slide_hit = Snapshot {
+            time: 10.9,
+            com: at_support,
+            mode: SkierMode::Crashed,
+            events: vec![SimEvent::ObstacleHit {
+                position: at_support,
+                speed: 9.0,
+                rock: false,
+            }],
+            ..Snapshot::default()
+        };
+        let s_slide_past = Snapshot {
+            time: 11.0,
+            com: village.left_foot + fwd3 * 1.0,
+            mode: SkierMode::Crashed,
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(7, &s_up, &stats, false));
+        assert!(!tracker.observe(7, &s_fall, &stats, false));
+        assert!(!tracker.observe(7, &s_slide_hit, &stats, false));
+        assert!(!tracker.observe(7, &s_slide_past, &stats, false));
+        assert!(tracker.crossed_ids().is_empty());
+        assert_eq!(tracker.arrival().unwrap().outcome, ArrivalOutcome::Crashed);
+
+        // 3. Approaching backwards from downhill into the back of a support must NOT count.
+        tracker.reset();
+        let back0 = Snapshot {
+            time: 20.0,
+            com: village.left_foot + fwd3 * 3.0,
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        let back1 = Snapshot {
+            time: 20.1,
+            com: village.left_foot + fwd3 * 0.5,
+            mode: SkierMode::Skiing,
+            events: vec![SimEvent::ObstacleHit {
+                position: village.left_foot + fwd3 * 0.4 + DVec3::Y * 0.8,
+                speed: 4.0,
+                rock: false,
+            }],
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(7, &back0, &stats, false));
+        assert!(!tracker.observe(7, &back1, &stats, false));
+        assert!(tracker.crossed_ids().is_empty());
+
+        // 4. Mid-route support hit on Bell House during Top to Town (drop 11) must NOT finish early.
+        let bell = world
+            .finishes()
+            .iter()
+            .find(|g| g.label == "Bell House")
+            .unwrap()
+            .clone();
+        let bell_fwd = DVec3::new(bell.forward.x, 0.0, bell.forward.y);
+        tracker.reset();
+        let b0 = Snapshot {
+            time: 30.0,
+            com: bell.left_foot - bell_fwd * 1.5,
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        let b1 = Snapshot {
+            time: 30.05,
+            com: bell.left_foot - bell_fwd * 0.4,
+            mode: SkierMode::Crashed,
+            events: vec![
+                SimEvent::Crash { energy: 140.0 },
+                SimEvent::ObstacleHit {
+                    position: bell.left_foot + DVec3::Y * 0.8,
+                    speed: 14.0,
+                    rock: false,
+                },
+            ],
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(11, &b0, &stats, false));
+        assert!(!tracker.observe(11, &b1, &stats, false));
+        assert!(tracker.crossed_ids().is_empty());
     }
 }

@@ -16,8 +16,12 @@ use glam::{DVec2, DVec3};
 pub const CLEARANCE: f64 = 7.0;
 /// Lateral forgiveness outside the inner pylon face when crossing at speed, m.
 pub const EDGE_FORGIVENESS: f64 = 1.6;
-/// Outer pylon column radius used for both geometry and physical contact, m.
+/// Outer pylon upper column radius used for both geometry and physical contact, m.
 pub const PYLON_RADIUS: f64 = 0.36;
+/// Dressed-stone pier base radius matched between finish geometry and physical contact, m.
+pub const PYLON_PLINTH_RADIUS: f64 = 0.56;
+/// Height of the stone pier base above snow before the timber A-frame rises, m.
+pub const PYLON_PLINTH_HEIGHT: f64 = 1.18;
 /// Distance inside the map edge that pylon centres stay clear of, m.
 const EDGE_MARGIN: f64 = 10.0;
 /// Uphill distances for flanking approach wayfinder pennants, m.
@@ -116,6 +120,28 @@ impl FinishGoal {
     pub fn crossed(&self, prev: DVec3, curr: DVec3) -> bool {
         self.crossed_plane(prev, curr, self.half_width + EDGE_FORGIVENESS)
             .is_some()
+    }
+
+    /// Minimum horizontal distance from `pos` to either finish pylon support centre, m.
+    #[inline]
+    pub fn support_dist_xz(&self, pos: DVec3) -> f64 {
+        let dl = hypot(pos.x - self.left_foot.x, pos.z - self.left_foot.z);
+        let dr = hypot(pos.x - self.right_foot.x, pos.z - self.right_foot.z);
+        dl.min(dr)
+    }
+
+    /// Returns `true` when an obstacle impact at `pos` is physically on one of this
+    /// portal's two finish supports (stone plinth or upright pylon).
+    pub fn is_support_hit(&self, pos: DVec3) -> bool {
+        const HIT_MARGIN: f64 = 0.65;
+        let reach = PYLON_PLINTH_RADIUS + HIT_MARGIN;
+        for foot in [self.left_foot, self.right_foot] {
+            let d = hypot(pos.x - foot.x, pos.z - foot.z);
+            if d <= reach && (foot.y - 1.0..=self.beam_y + 1.8).contains(&pos.y) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether `drop` terminates at this goal.
@@ -811,6 +837,12 @@ mod tests {
         assert!(!goal.crossed(at(-2.0, 17.0, 100.0), at(2.0, 17.0, 100.0)));
         // Teleporting far above the arch never triggers.
         assert!(!goal.crossed(at(-2.0, 0.0, 125.0), at(2.0, 0.0, 125.0)));
+        // Support contact detects impacts on either pylon plinth/post, not open snow.
+        assert!(goal.is_support_hit(at(-0.4, 14.0, 101.0)));
+        assert!(goal.is_support_hit(at(0.2, -14.3, 104.5)));
+        assert!(!goal.is_support_hit(at(0.0, 0.0, 101.0)));
+        assert!(!goal.is_support_hit(at(-4.0, 14.0, 101.0)));
+        assert!(!goal.is_support_hit(at(0.0, 14.0, 115.0)));
     }
 
     #[test]
