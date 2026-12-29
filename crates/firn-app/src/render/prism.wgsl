@@ -115,11 +115,13 @@ fn glacierSky(ray:vec3f) -> vec3f {
     return c*(.16+.41*smoothstep(.32,.92,linearLight(c)));
 }
 
+fn axisX(z:f32)->f32 {return song.bend.x*(1.-cos(z*song.bend.y));}
+
 fn ridgeWidth(z:f32)->f32 {
     let f=song.flight;
     let air=smoothstep(-26.,20.,z-f.x)*(1.-smoothstep(-43.,-6.,z-f.z))*step(.1,f.z-f.x);
     let width=12.6+1.35*sin(.032*z+song.prism.z*16.);
-    return max(width-5.1*air, abs(song.body.x)+4.6);
+    return max(width-5.1*air, abs(song.body.x-song.bend.z)+4.6);
 }
 
 fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
@@ -131,7 +133,7 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
     let drift=song.timing.x;
     let pulse=song.timing.w*song.timing.y;
     let z=w.z;
-    let x=abs(w.x);
+    let x=abs(w.x-axisX(w.z));
     let bank=ridgeWidth(z)-x;
     let ridge=smoothstep(-.025-foot*.24,.025+foot*.24,bank)*(1.-smoothstep(115.,225.,d));
     var c=vec3f(0.);
@@ -176,9 +178,10 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
             let lengthBox=song.rail[1].z-r.z;
             let a=w.z-r.z;
             let onBox=smoothstep(-1.2,.07,a)*(1.-smoothstep(lengthBox-.1,lengthBox+.27,a));
-            let core=(1.-smoothstep(r.w-.04,r.w+.15,x))*onBox;
+            let boxX=x;
+            let core=(1.-smoothstep(r.w-.04,r.w+.15,boxX))*onBox;
             snow=mix(snow,vec3f(.007,.007,.019)+vec3f(.82,.091,.011)*(.061+.04*repeatZ),core);
-            snow+=onBox*brush(x-r.w,.092+foot*.46)*vec3f(1.,.35,.004)*(.89+.6*pulse);
+            snow+=onBox*brush(boxX-r.w,.092+foot*.46)*vec3f(1.,.35,.004)*(.89+.6*pulse);
         }
         let ramp=song.flight;
         if ramp.z>0. {
@@ -193,7 +196,7 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
             snow+=vec3f(.11,1.,.7)*(.68+.28*amt)*(gate*landing+mark);
         }
         let near=1.-smoothstep(54.,145.,d);
-        let fx=(contour(w,foot)*1.33+parkLight(w,foot))*(1.-body*.69);
+        let fx=(contour(w,foot)*1.33)*(1.-body*.69);
         let pool=reflection*(.34+.67*pulse)*brush(length(delta),2.8);
         snow+=(fx*.67+pool*.21)*song.timing.y*near;
         snow=mix(snow,ice*.18+rose*.1,smoothstep(69.,190.,d));
@@ -216,7 +219,7 @@ fn iceBlade(index:u32) -> Glider {
     let j=prismNoise(seed+5.);
     let z=row.x + (u-.5)*10.;
     let width=(5.+v*10.)*(1.-.62*inner);
-    let x=side*(39.+32.*u+width-inner*26.);
+    let x=axisX(z)+side*(39.+32.*u+width-inner*26.);
     let span=z-song.body.z;
     let attack=song.timing.w*song.timing.y;
     let energy=clamp(.61*row.z+.25*song.music.x+.14*row.w,0.,1.);
@@ -272,7 +275,7 @@ fn iceBow(index:u32) -> Glider {
     let angle=(t/32.-.5)*3.24;
     let r=13.2+1.05*k+edge*(1.01+.46*song.timing.w);
     let nudge=sin(.91*k+song.timing.x*.29)*.69;
-    let p=vec3f(r*sin(angle)+nudge,marker.y+r*cos(angle),marker.x-1.1*cos(angle));
+    let p=vec3f(axisX(marker.x)+r*sin(angle)+nudge,marker.y+r*cos(angle),marker.x-1.1*cos(angle));
     let away=length(p-frame.eye.xyz);
     let span=marker.x-song.body.z;
     let opacity=smoothstep(-6.,8.,span)*(1.-smoothstep(125.,232.,span));

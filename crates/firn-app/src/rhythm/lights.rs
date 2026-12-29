@@ -47,6 +47,8 @@ pub(super) struct Lights {
     chips: [shards::Shard; shards::COUNT],
     // Generated course only. Mode, animation, seed, ground beneath subject.
     prism: Vec4,
+    // Width and spatial frequency of the bend, current offset, tangent.
+    bend: Vec4,
     // Launch z and elevation, landing z and elevation.
     flight: Vec4,
     // Two ski bases, their forward axes, then the valley's ice formations.
@@ -194,7 +196,10 @@ impl History {
             .iter()
             .filter_map(|r| {
                 let top = r.at(0.).p;
-                let d = top.distance_squared(foot);
+                let end = r.at(r.length()).p;
+                let span = end - top;
+                let at = ((foot - top).dot(span) / span.length_squared().max(0.01)).clamp(0., 1.);
+                let d = (top + at * span).distance_squared(foot);
                 (d < 85. * 85.).then_some((d, r, top))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -223,6 +228,7 @@ impl History {
             counts: Vec4::new(segments as f32, count as f32, 0., 0.),
             chips,
             prism: Vec4::ZERO,
+            bend: Vec4::ZERO,
             flight: Vec4::ZERO,
             bases: [Vec4::ZERO; 4],
             ridges: [Vec4::ZERO; 28],
@@ -255,6 +261,12 @@ impl Lights {
         let hill = &*stage.hill;
         let z = stage.snap.com.z;
         self.prism = Vec4::new(1., f32::from(!quiet), stage.seed, hill.height(0., z) as f32);
+        self.bend = Vec4::new(
+            hill.arc.width as f32,
+            hill.arc.frequency as f32,
+            hill.arc.x(z) as f32,
+            hill.arc.tangent(z) as f32,
+        );
         self.counts.z = stage.fade;
         // World-locked rows. Only the invisible row behind the camera
         // recycles as the skier passes. Each reads its own time on the song.
@@ -281,7 +293,12 @@ impl Lights {
                 f.catch as f32,
                 hill.height(0., f.catch) as f32,
             );
-            self.lip = Vec4::new(0., f.lip as f32, 8.5, 0.);
+            self.lip = Vec4::new(
+                hill.arc.x(f.lip) as f32,
+                f.lip as f32,
+                8.5,
+                -8.5 * hill.arc.tangent(f.lip) as f32,
+            );
             for (i, arch) in self.arches.iter_mut().enumerate() {
                 let at = f.lip - 23. * i as f64;
                 *arch = Vec4::new(at as f32, hill.height(0., at) as f32, f.size as f32, 1.);

@@ -81,12 +81,14 @@ impl Stage {
         } else {
             0.
         };
+        let x = x + self.hill.arc.x(z);
+        let heading = DVec3::new(self.hill.arc.tangent(z), 0., 1.);
         let slope = self.hill.surface(x, z).dhdz;
         self.ride.restart(Some(Spawn {
             x,
             z,
-            heading: DVec3::Z,
-            speed: PACE * (1. + slope * slope).sqrt(),
+            heading,
+            speed: PACE * (heading.length_squared() + slope * slope).sqrt(),
         }));
         self.snap = self.ride.snapshot().clone();
         self.chase = Chase::default();
@@ -147,6 +149,7 @@ impl Stage {
     ) {
         if self.cut {
             renderer.camera_cut();
+            renderer.new_skier();
         }
         renderer.others.clear();
         renderer.stand(&[]);

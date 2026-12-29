@@ -16,6 +16,7 @@ struct Lights {
     counts: vec4f,
     chips: array<Shard,128>,
     prism: vec4f,
+    bend: vec4f,
     flight: vec4f,
     bases: array<vec4f,4>,
     ridges: array<vec4f,28>,
@@ -223,7 +224,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
     if v.ski >= 4u {
         let front=1./v.pos.w-d;
-        let solid=(1.-smoothstep(-.19,.31,abs(w.x)-ridgeWidth(w.z)))*(1.-smoothstep(120.,220.,d));
+        let solid=(1.-smoothstep(-.19,.31,abs(w.x-axisX(w.z))-ridgeWidth(w.z)))*(1.-smoothstep(120.,220.,d));
         let blocked=smoothstep(.0,.083,front)*solid;
         var shade=v.uv;
         if v.ski==4u {

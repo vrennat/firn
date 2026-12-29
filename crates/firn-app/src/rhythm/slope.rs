@@ -66,7 +66,26 @@ pub(super) struct Flight {
     pub size: f64,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Bends {
+    pub width: f64,
+    pub frequency: f64,
+}
+
+impl Bends {
+    pub fn x(self, z: f64) -> f64 {
+        self.width * (1. - (z * self.frequency).cos())
+    }
+    pub fn tangent(self, z: f64) -> f64 {
+        self.width * self.frequency * (z * self.frequency).sin()
+    }
+    fn bend(self, z: f64) -> f64 {
+        self.width * self.frequency.powi(2) * (z * self.frequency).cos()
+    }
+}
+
 pub(crate) struct Slope {
+    pub(super) arc: Bends,
     profile: ContactProfile,
     knots: Vec<Knot>,
     rails: Vec<Rail>,
@@ -124,6 +143,12 @@ impl Slope {
 
     fn cut(takeoffs: &[(f64, f64)], duration: f64, chart: &Chart) -> Self {
         let end = (LEAD + duration) * PACE;
+        // A 30 m sweep in just under seven seconds at cruise. The snow,
+        // the rail legs, the steering assist and the lights all share it.
+        let arc = Bends {
+            width: 15.,
+            frequency: 0.013,
+        };
         let mut knots = vec![Knot {
             z: 0.,
             y: 1800.,
@@ -136,7 +161,7 @@ impl Slope {
             let z = (LEAD + at) * PACE - 3.45;
             let from = knots.last().copied().unwrap();
             let start = from.extend(z - 111.);
-            Self::bridge(&mut rails, &knots, from.z, start.z, chart);
+            Self::bridge(&mut rails, &knots, from.z, start.z, chart, arc);
             let lip = start.turn(z, 0.17 + size * 0.065);
             let edge = lip.turn(z + 1.5, -1.14);
             let distance = 117. + 58. * size;
@@ -160,8 +185,9 @@ impl Slope {
                 size,
             });
         }
-        Self::bridge(&mut rails, &knots, knots.last().unwrap().z, end, chart);
+        Self::bridge(&mut rails, &knots, knots.last().unwrap().z, end, chart, arc);
         Self {
+            arc,
             knots,
             rails,
             flights,
@@ -170,7 +196,14 @@ impl Slope {
         }
     }
 
-    fn bridge(rails: &mut Vec<Rail>, knots: &[Knot], from: f64, to: f64, chart: &Chart) {
+    fn bridge(
+        rails: &mut Vec<Rail>,
+        knots: &[Knot],
+        from: f64,
+        to: f64,
+        chart: &Chart,
+        arc: Bends,
+    ) {
         // The nose and the first loaded ski are a few metres apart.
         // Reserve a run-up and space to pop off before the next kicker.
         let cues = || chart.accents.iter().map(|a| (a.at + LEAD) * PACE);
@@ -186,16 +219,29 @@ impl Slope {
                 .filter(|&x| x > z + 37. && x < limit)
                 .next_back()
                 .unwrap_or(limit);
-            let long = (end - z) * (1. + GRADE * GRADE).sqrt();
+            let tangent = arc.tangent(z);
+            let pitch = |t: f64| (GRADE / (1. + t * t).sqrt()).atan().to_degrees();
+            let up = |at: f64| pitch(arc.tangent(at)) - pitch(tangent);
+            let len = (end - z) / 8.;
+            let legs = (0..8)
+                .map(|i| {
+                    let a = z + len * i as f64;
+                    let b = a + len;
+                    Leg {
+                        long: len
+                            * (1. + GRADE * GRADE + arc.tangent((a + b) * 0.5).powi(2)).sqrt(),
+                        up: up(a),
+                        to: Some(up(b)),
+                        turn: (arc.tangent(b).atan() - arc.tangent(a).atan()).to_degrees(),
+                    }
+                })
+                .collect();
             let plan = Plan {
                 name: "Prism".into(),
                 style: Style::Box,
                 width: 2.6,
                 height: 0.38,
-                legs: vec![Leg {
-                    long,
-                    ..Leg::default()
-                }],
+                legs,
                 round: 0.9,
                 lip: LipPlan {
                     run: 18.,
@@ -208,9 +254,9 @@ impl Slope {
             rails.push(Rail::build(
                 &plan,
                 &|_, z| sample(knots, z).y,
-                0.,
+                arc.x(z),
                 z,
-                DVec3::Z,
+                DVec3::new(tangent, 0., 1.),
             ));
             after = end + 92.;
         }
@@ -270,6 +316,11 @@ impl Slope {
             .iter()
             .find(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
             .map_or(0., |flight| 12. + 16. * flight.size);
+        let dx = s.com.x - self.arc.x(s.com.z);
+        let side = v.x - v.z * self.arc.tangent(s.com.z);
+        // Matching the arc at speed needs lateral acceleration x″(z)·v_z².
+        let bend = self.arc.bend(s.com.z) * v.z * v.z;
+        let bank = bend * 0.095;
         let tether = if loaded {
             // Steering back onto the line works through the edges. A
             // transverse force here would lever the skier over the skis.
@@ -280,18 +331,18 @@ impl Slope {
                 .map_or(1., |f| {
                     0.18 + 0.82 * ((f.lip - s.com.z - 102.) / 36.).clamp(0., 1.)
                 });
-            let guide = (s.com.x * 0.077 + v.x * 0.142).clamp(-0.94, 0.94);
+            let guide = (dx * 0.077 + side * 0.142 - bank).clamp(-0.94, 0.94);
             // Give both skis time to settle on impact. Just before a rail
             // taper the last metre of input if the nose is in reach.
             let near_box = self
                 .nose(s.com.z)
-                .is_some_and(|rail| rail.lip().top.z - s.com.z < 39.75 && s.com.x.abs() < 3.);
+                .is_some_and(|rail| rail.lip().top.z - s.com.z < 39.75 && dx.abs() < 3.);
             let catch = self
                 .flights
                 .iter()
                 .any(|f| (-16. ..28.).contains(&(s.com.z - f.catch)));
             let guide = if near_box {
-                (s.com.x * 0.22 + v.x * 0.19).clamp(-0.45, 0.45)
+                (dx * 0.22 + side * 0.19 - bank).clamp(-0.45, 0.45)
             } else {
                 guide
             };
@@ -307,7 +358,7 @@ impl Slope {
             input.steer = (32767. * weight * (steer + guide).clamp(-0.66, 0.66)).round() as i16;
             0.
         } else if !s.grind.on {
-            (-s.com.x * 0.65 - v.x * 1.3).clamp(-4., 4.)
+            (bend - dx * 0.65 - side * 1.3).clamp(-6., 6.)
         } else {
             0.
         };
@@ -330,8 +381,8 @@ impl Terrain for Slope {
             dhdx: 0.,
             dhdz: base.grade,
         };
-        if x.abs() < 4.
-            && let Some(rail) = self.nose(z)
+        if let Some(rail) = self.nose(z)
+            && (z - rail.lip().top.z).abs() < 24.
         {
             let lip = rail.lip().snow(x, z);
             point.height += lip.height;
@@ -394,6 +445,23 @@ mod tests {
             assert!(hill.surface(0., f.catch).dhdz < -0.4);
         }
         assert!(Slope::new(&accents(6, &[]), 6.).rails().is_empty());
+    }
+
+    #[test]
+    fn curved_boxes_stay_under_the_visible_line() {
+        // Use the real rail builder on both halves of a sweeping bend.
+        let times: Vec<_> = (0..30).map(|i| i as f64 + 0.3).collect();
+        let hill = Slope::cut(&[], 30., &accents(30, &times));
+        assert!(hill.rails().len() >= 4);
+        for rail in hill.rails() {
+            for sample in 0..=24 {
+                let p = rail.at(rail.length() * sample as f64 / 24.).p;
+                let miss = (p.x - hill.arc.x(p.z)).abs();
+                assert!(miss < 0.1, "rail is {miss:.3} m off at {p:?}");
+                let rise = p.y - super::sample(&hill.knots, p.z).y;
+                assert!((rise - 0.38).abs() < 0.08, "height {rise:.3} at {p:?}");
+            }
+        }
     }
 
     #[test]
