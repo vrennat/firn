@@ -39,7 +39,7 @@ pub(crate) struct Stage {
 
 impl Stage {
     pub(super) fn course(mut chart: Chart, duration: f64) -> (Self, Line) {
-        let mut hill = Slope::new(&chart, duration);
+        let mut hill = Slope::new(&mut chart, duration);
         let seed = chart
             .accents
             .iter()

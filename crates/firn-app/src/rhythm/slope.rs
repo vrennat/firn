@@ -102,19 +102,34 @@ pub(crate) struct Slope {
 }
 
 impl Slope {
-    pub(super) fn new(chart: &Chart, duration: f64) -> Self {
+    pub(super) fn new(chart: &mut Chart, duration: f64) -> Self {
         // Choose launches by contrast, so a lift into a loud passage wins
         // over one more onset inside it. Keep enough flat snow to grind.
+        let rate = |at: f64, strength: f32| {
+            let after = chart.light(at + 1.).section;
+            let lift = after - chart.light(at - 1.).section;
+            (at, strength + 1.7 * lift + 0.3 * after, lift)
+        };
         let mut candidates = chart
             .accents
             .iter()
             .filter(|a| a.at >= 3. && a.at + 4. < duration)
-            .map(|a| {
-                let lift = chart.light(a.at + 1.).section - chart.light(a.at - 1.).section;
-                let rank = a.strength + 1.7 * lift + 0.3 * chart.light(a.at + 1.).section;
-                (a.at, rank, lift)
-            })
+            .map(|a| rate(a.at, a.strength))
             .collect::<Vec<_>>();
+        // Prefer a change in instrumentation even at steady volume.
+        // Leave room for the longest flight (5.1 s) and the verdict.
+        // Keep a local attack if it already plays on this beat.
+        const CHANGE: f32 = 0.65;
+        for at in chart.changes().filter(|t| *t >= 3. && *t + 5.4 < duration) {
+            if let Some((_, rank, _)) = candidates
+                .iter_mut()
+                .find(|(t, _, _)| (*t - at).abs() <= super::line::WINDOW)
+            {
+                *rank += CHANGE;
+            } else if chart.light(at).presence > 0.5 && chart.light(at + 0.8).presence > 0.5 {
+                candidates.push(rate(at, 0.52 + CHANGE));
+            }
+        }
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut takeoffs: Vec<(f64, f64)> = Vec::new();
         // Choose the strongest lifts first, leaving room for boxes.
@@ -163,6 +178,9 @@ impl Slope {
             }
         }
         takeoffs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(at, _) in &takeoffs {
+            chart.mark_takeoff(at);
+        }
         Self::cut(&takeoffs, duration, chart)
     }
 
@@ -564,8 +582,8 @@ mod tests {
 
     #[test]
     fn terrain_is_continuous_and_each_gradient_matches_the_snow() {
-        let chart = accents(34, &[0.5, 1.3, 2.1, 6., 10.9, 24., 27.5, 31.]);
-        let hill = Slope::new(&chart, 34.);
+        let mut chart = accents(34, &[0.5, 1.3, 2.1, 6., 10.9, 24., 27.5, 31.]);
+        let hill = Slope::new(&mut chart, 34.);
         assert_eq!(hill.flights.len(), 2);
         assert!((hill.flights[0].size - hill.flights[1].size).abs() > 0.2);
         assert!(hill.knots.windows(2).all(|ab| ab[0].z < ab[1].z));
@@ -578,7 +596,7 @@ mod tests {
             assert!(f.lip < f.catch);
             assert!(hill.surface(0., f.catch).dhdz < -0.4);
         }
-        assert!(Slope::new(&accents(6, &[]), 6.).rails().is_empty());
+        assert!(Slope::new(&mut accents(6, &[]), 6.).rails().is_empty());
     }
 
     #[test]
@@ -632,7 +650,7 @@ mod tests {
                 0.5
             };
         }
-        let hill = Slope::new(&chart, 31.);
+        let hill = Slope::new(&mut chart, 31.);
         assert_eq!(hill.flights.len(), 3);
         assert!(hill.knots.windows(2).all(|ab| ab[0].z < ab[1].z));
         for pair in hill.flights.windows(2) {
@@ -703,8 +721,8 @@ mod tests {
 
     #[test]
     fn neutral_sticks_clear_the_largest_gap_at_the_music_clock() {
-        let chart = accents(14, &[0.5, 1.8, 2.6, 6., 11.1]);
-        let slope = Arc::new(Slope::new(&chart, 14.));
+        let mut chart = accents(14, &[0.5, 1.8, 2.6, 6., 11.1]);
+        let slope = Arc::new(Slope::new(&mut chart, 14.));
         let mut ride = slope.ride();
         let mut peak = 0_f64;
         let mut rail = false;

@@ -101,6 +101,30 @@ impl Chart {
         sections::palette(&self.sections, seconds)
     }
 
+    pub(super) fn changes(&self) -> impl Iterator<Item = f64> + '_ {
+        self.sections.iter().skip(1).map(|s| s.at)
+    }
+
+    // Sometimes a section change lands on a beat without a strong
+    // transient. Only promote that beat if it got an actual takeoff.
+    // Replace a nearby pickup so the two scoring windows cannot overlap.
+    pub(super) fn mark_takeoff(&mut self, at: f64) {
+        let width = 2. * super::line::WINDOW;
+        let i = self.accents.partition_point(|a| a.at < at - width);
+        if self.accents.get(i).is_some_and(|a| a.at == at) {
+            return;
+        }
+        let end = self.accents.partition_point(|a| a.at <= at + width);
+        let e = self.light(at);
+        let launch = Accent {
+            at,
+            strength: 0.76 + 0.24 * e.level,
+            bright: e.bright,
+            gate: None,
+        };
+        self.accents.splice(i..end, [launch]);
+    }
+
     pub fn silent(&self) -> bool {
         self.light.iter().all(|v| v.level == 0.)
     }
@@ -165,6 +189,42 @@ fn bands(song: &Song, cancel: &super::Cancel) -> Result<Vec<[f32; 3]>, &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rhythm::{Slope, player::LEAD, slope::PACE};
+
+    #[test]
+    fn a_change_without_a_peak_gets_a_jump_and_just_one_scoring_window() {
+        let event = |at| Accent {
+            at,
+            strength: 0.8,
+            bright: 0.6,
+            gate: None,
+        };
+        // A change of timbre at constant level. The two pickups
+        // straddle it, close enough that either could steal the jump.
+        let mut chart = Chart {
+            accents: vec![event(5.65), event(6.35), event(11.1)],
+            beats: vec![6.],
+            light: vec![
+                Energy {
+                    level: 0.7,
+                    section: 0.55,
+                    presence: 1.,
+                    ..Default::default()
+                };
+                15 * HZ
+            ],
+            sections: vec![
+                sections::Section { at: 0., palette: 0 },
+                sections::Section { at: 6., palette: 1 },
+            ],
+        };
+        let hill = Slope::new(&mut chart, 15.);
+        assert_eq!(hill.flights.len(), 1);
+        assert!((hill.flights[0].lip / PACE - LEAD - 6.).abs() < 0.1);
+        let times = chart.accents.iter().map(|a| a.at).collect::<Vec<_>>();
+        assert_eq!(times, [6., 11.1]);
+        assert_eq!(chart.accents[1].strength, 0.8);
+    }
 
     #[test]
     fn clicks_survive_gain_stereo_and_a_change_of_pace_then_go_quiet() {
