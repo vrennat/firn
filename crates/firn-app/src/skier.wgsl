@@ -307,7 +307,10 @@ fn shell(m: Material, kind: u32, bind: vec3f, edge: vec2f, w: f32, line: vec2f) 
 
 // Colours of a piece. `at` is metres around and along it, `bind` its place on
 // the standing skier, `w` the width of a pixel and `line` that of its edges, m.
-fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line: vec2f, real: f32) -> vec3f {
+fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> vec3f {
+    let bind = piece.bind;
+    let at = piece.cloth;
+    let edge = piece.edge.xy;
     let kind = u32(m.pattern + .5);
     if kind >= 8u {
         return shell(m, kind - 8u, bind, edge, w, line);
@@ -320,8 +323,13 @@ fn painted_cloth(m: Material, bind: vec3f, at: vec2f, edge: vec2f, w: f32, line:
     var three = 0.;
     switch kind {
         case 1u: {
-            // Blocks that meet at a slant, thin trim between them.
-            let d = q.y + .42 * q.x;
+            // Cut the blocks from one print. The coordinates around a sleeve
+            // or the chest wrap at a seam, so the two sides would never meet.
+            // Ease the diagonal out over the arms so it wraps around each cuff.
+            let across = .19 * (2. * smoothstep(-.27, .27, bind.x) - 1.);
+            // Jacket, hood and trousers in the material table.
+            let sewn = piece.slot == 9u || piece.slot == 10u || piece.slot == 13u;
+            let d = select(q.y + .42 * q.x, (bind.y + .42 * across) / size, sewn);
             let k = abs(fract(d / .30) - .5) * .30;
             two = inside(k - .078, soft);
             three = inside(.0055 - abs(k - .078), soft);
@@ -543,7 +551,7 @@ struct Shade {
     } else if weave == EYE {
         dye = gazing(m, t.cloth, w);
     } else {
-        dye = painted_cloth(m, t.bind, t.cloth, t.edge.xy, w, max(line.xy, vec2f(.35 * pixel)), real.y);
+        dye = painted_cloth(m, t, w, max(line.xy, vec2f(.35 * pixel)), real.y);
     }
     var gloss = saturate(m.gloss);
     let seam = abs(t.edge.z);
