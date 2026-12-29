@@ -10,6 +10,7 @@ mod lights;
 mod line;
 mod player;
 mod show;
+mod slalom;
 mod slope;
 mod stage;
 #[cfg(test)]
@@ -91,8 +92,12 @@ impl Rhythm {
                 if chart.silent() {
                     return Err("This track is silent. Choose another.");
                 }
-                let stage = generate.then(|| Box::new(Stage::new(&chart, duration)));
-                let line = Line::new(chart, duration);
+                let (line, stage) = if generate {
+                    let (stage, line) = Stage::course(chart, duration);
+                    (line, Some(Box::new(stage)))
+                } else {
+                    (Line::new(chart, duration), None)
+                };
                 Ok((line, Player::start(song)?, stage))
             });
         match job {

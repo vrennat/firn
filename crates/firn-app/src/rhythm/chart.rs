@@ -12,6 +12,7 @@ pub(super) struct Accent {
     pub at: f64,
     pub strength: f32,
     pub bright: f32,
+    pub gate: Option<super::slalom::Side>,
 }
 
 pub(super) struct Chart {
@@ -56,6 +57,7 @@ impl Chart {
             let [bass, middle, treble] = levels[i];
             accents.push(Accent {
                 at: i as f64 / HZ as f64,
+                gate: None,
                 strength: (amount / 6.).clamp(0.25, 1.),
                 bright: (treble + 0.32 * middle) / (bass + middle + treble + floor),
             });

@@ -184,7 +184,7 @@ impl History {
             reward = link.point.as_vec2().extend(age).extend(chain);
             along.z = (1. - smooth(age / 0.85)) * smooth(age / 0.10);
             along.w = match link.action {
-                Move::Carve => 0.,
+                Move::Gate(_) | Move::Carve => 0.,
                 Move::Slide | Move::Grind | Move::Pop => 1.,
                 Move::Land | Move::Trick(_) => 3.,
                 _ => 2.,

@@ -31,6 +31,7 @@ impl Spray {
             Move::Land | Move::Trick(_) => 62,
             Move::Grind | Move::Pop | Move::Slide => 28,
             Move::Launch => 36,
+            Move::Gate(_) => 32,
             Move::Carve => 15,
             Move::Grab | Move::Spin => 0,
         });
@@ -49,7 +50,11 @@ impl Spray {
         let side = DVec3::new(dir.y, 0., -dir.x);
         let mut rng = Pcg32::new(s.tick, 212);
         for _ in 0..n {
-            let sign = if rng.unit() > 0.5 { 1. } else { -1. };
+            let sign = match linked.map(|link| link.action) {
+                Some(Move::Gate(direction)) => direction.sign(),
+                _ if rng.unit() > 0.5 => 1.,
+                _ => -1.,
+            };
             let ski = s.skis[usize::from(sign < 0.)];
             let at = if grind {
                 s.grind.at + side * rng.range(-0.14, 0.14)

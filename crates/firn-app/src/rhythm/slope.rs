@@ -481,12 +481,11 @@ mod tests {
 
     #[test]
     fn a_quarter_second_to_release_a_double_flip_on_the_biggest_air() {
-        use crate::rhythm::{Line, Stage};
+        use crate::rhythm::Stage;
         use firn_sim::{input::Buttons, skier::Landed};
         for hz in [30_usize, 60, 120] {
             let chart = accents(12, &[5.5, 10.6]);
-            let mut stage = Stage::new(&chart, 12.);
-            let mut line = Line::new(chart, 12.);
+            let (mut stage, mut line) = Stage::course(chart, 12.);
             let mut open = None;
             let mut clean = false;
             for frame in 1..=13 * hz {

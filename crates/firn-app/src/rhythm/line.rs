@@ -2,6 +2,7 @@
 //! simulation, replay, progression, snow, camera or run clock.
 use super::chart::{Accent, Chart};
 use super::player::LEAD;
+use super::slalom::{Side, Stick};
 use firn_sim::{
     grind::Exit,
     skier::{Landed, Trick},
@@ -16,6 +17,7 @@ const TAKEOFF_DELAY: f64 = 0.12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Move {
+    Gate(Side),
     Carve,
     Launch,
     Grind,
@@ -31,7 +33,7 @@ impl Move {
     fn base(self) -> usize {
         match self {
             Self::Carve => 100,
-            Self::Launch | Self::Grind => 200,
+            Self::Gate(_) | Self::Launch | Self::Grind => 200,
             Self::Slide | Self::Land | Self::Spin => 300,
             Self::Pop | Self::Grab => 400,
             Self::Trick(t) => {
@@ -65,6 +67,7 @@ pub(super) struct Line {
     pub last: Option<Link>,
     next: usize,
     right: Option<bool>,
+    stick: Stick,
     in_flight: bool,
     grabbed_at: Option<f64>,
 }
@@ -84,6 +87,7 @@ impl Line {
             last: None,
             next: 0,
             right: None,
+            stick: Stick::default(),
             in_flight: false,
             grabbed_at: None,
         }
@@ -132,10 +136,11 @@ impl Line {
     }
 
     pub fn step(&mut self, now: f64, s: &Snapshot) {
-        self.riding(now, s, true);
+        self.riding(now, s, None);
     }
 
-    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: bool) {
+    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: Option<f64>) {
+        let tap = steering.and_then(|x| self.stick.tap(x));
         let dt = (now - self.time).clamp(0., 0.1);
         self.time = self.time.max(now);
         let lift = s.events.contains(&SimEvent::Takeoff);
@@ -152,7 +157,7 @@ impl Line {
             .chart
             .accents
             .get(self.next)
-            .is_some_and(|a| self.time > a.at + WINDOW + wait)
+            .is_some_and(|a| self.time > a.at + WINDOW + if a.gate.is_none() { wait } else { 0. })
         {
             self.chain = 0;
             self.next += 1;
@@ -197,7 +202,7 @@ impl Line {
         }
         // Automatic steering can set a real edge. Only the player
         // can claim the turn for it.
-        let carve = steering && self.edge(s);
+        let carve = steering.is_none_or(|x| x.abs() > 0.08) && self.edge(s);
         let trick = s.events.iter().find_map(|e| match *e {
             SimEvent::Trick {
                 trick,
@@ -274,11 +279,20 @@ impl Line {
                 }
             }
         }
-        let target = self.chart.accents.get(self.next).map(|a| a.at);
-        let offset = target.map_or(f64::INFINITY, |at| self.time - at);
-        // A hold is sampled on the accent itself. A discrete action may
-        // arrive from either side. Each accent can be claimed only once.
-        let action = if pop {
+        let target = self.chart.accents.get(self.next);
+        let offset = target.map_or(f64::INFINITY, |a| self.time - a.at);
+        let gate = target.and_then(|a| a.gate);
+        // Posts need an intentional turn on loaded skis. Neither
+        // automatic steering, carrying an edge nor a previous jump
+        // can claim one. A linked landing can still pay its bonus.
+        let action = if let Some(side) = gate
+            && !bank
+        {
+            if tap != Some(side) || s.grind.on || s.mode != SkierMode::Skiing || off_snow {
+                return;
+            }
+            Move::Gate(side)
+        } else if pop {
             Move::Pop
         } else if rail {
             Move::Grind
@@ -306,7 +320,7 @@ impl Line {
         } else {
             offset
         };
-        let timed = offset.abs() <= WINDOW;
+        let timed = offset.abs() <= WINDOW && (gate.is_none() || matches!(action, Move::Gate(_)));
         // Carry a linked launch or grab to its actual touchdown, even
         // between accents. No second beat or multiplier for the bonus.
         if !timed && !bank {
@@ -364,6 +378,51 @@ mod tests {
             ski.load = 360.;
         }
         s
+    }
+
+    #[test]
+    fn a_post_needs_a_new_push_to_the_shown_side_on_snow() {
+        let mut run = line();
+        for (a, side) in run
+            .chart
+            .accents
+            .iter_mut()
+            .zip([Side::Left, Side::Right, Side::Left])
+        {
+            a.gate = Some(side);
+        }
+        let on_snow = turn(true);
+        run.riding(0.70, &on_snow, Some(-1.));
+        run.riding(0.98, &on_snow, Some(-0.22));
+        run.riding(1.00, &on_snow, Some(-0.85));
+        run.riding(1.01, &on_snow, Some(0.8));
+        assert_eq!(run.hits, 0, "early hold, noise and wrong side");
+        run.riding(1.08, &on_snow, Some(-0.8));
+        assert_eq!(run.last.unwrap().action, Move::Gate(Side::Left));
+        run.riding(1.91, &turn(false), Some(0.4));
+        assert_eq!((run.hits, run.chain, run.score), (2, 2, 400));
+        let mut air = on_snow.clone();
+        air.mode = SkierMode::Airborne;
+        run.riding(2.94, &air, Some(-1.));
+        run.riding(3., &on_snow, Some(-1.));
+        run.riding(3.01, &on_snow, Some(0.));
+        run.riding(3.20, &on_snow, Some(-1.));
+        assert_eq!((run.hits, run.chain), (2, 0));
+    }
+
+    #[test]
+    fn a_post_cannot_be_collected_by_assists_or_a_landing_bonus() {
+        let mut run = line();
+        run.chart.accents[0].gate = Some(Side::Right);
+        run.riding(0.99, &turn(true), Some(0.));
+        run.in_flight = true;
+        let mut touching = turn(false);
+        touching.events.push(SimEvent::Landing { speed: 4. });
+        run.riding(1., &touching, Some(0.));
+        assert_eq!((run.hits, run.score), (0, Move::Land.base()));
+        run.riding(1.07, &turn(true), Some(0.56));
+        assert_eq!(run.last.unwrap().action, Move::Gate(Side::Right));
+        assert_eq!(run.hits, 1);
     }
 
     #[test]

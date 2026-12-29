@@ -33,8 +33,8 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
-    pub(super) fn new(chart: &Chart, duration: f64) -> Self {
-        let hill = Arc::new(Slope::new(chart, duration));
+    pub(super) fn course(mut chart: Chart, duration: f64) -> (Self, Line) {
+        let hill = Arc::new(Slope::new(&chart, duration));
         let ride = hill.ride();
         let seed = chart
             .accents
@@ -43,7 +43,8 @@ impl Stage {
             .map(|a| a.at as f32 + 2. * a.bright)
             .sum::<f32>()
             .fract();
-        Self {
+        super::slalom::place(&mut chart, &hill, duration);
+        let stage = Self {
             snap: ride.snapshot().clone(),
             ride,
             hill,
@@ -57,7 +58,8 @@ impl Stage {
             release_until: None,
             cut: true,
             fade: 0.,
-        }
+        };
+        (stage, Line::new(chart, duration))
     }
 
     pub(super) fn let_go(&self) -> bool {
@@ -134,7 +136,7 @@ impl Stage {
         self.snap.events.clear();
         let mut events = Vec::new();
         let mut due = false;
-        let steering = input.steer().abs() > 0.08;
+        let steering = Some(input.steer());
         while end - self.clock > 1e-9 {
             let piece = (end - self.clock).min(0.05);
             self.clock += piece;

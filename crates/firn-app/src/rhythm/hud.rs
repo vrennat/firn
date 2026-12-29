@@ -117,6 +117,8 @@ fn painter(ctx: &Context) -> Painter {
 
 fn award(link: Link) -> String {
     let label = match link.action {
+        Move::Gate(super::slalom::Side::Left) => "Left",
+        Move::Gate(super::slalom::Side::Right) => "Right",
         Move::Carve => "Carve",
         Move::Launch => "Takeoff",
         Move::Grind => "Grind",

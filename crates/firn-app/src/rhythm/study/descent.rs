@@ -12,7 +12,7 @@ pub(super) struct Pilot {
 }
 
 impl Pilot {
-    pub(super) fn input(&mut self, stage: &Stage, t: f64) -> InputFrame {
+    pub(super) fn input(&mut self, stage: &Stage, line: &Line, t: f64) -> InputFrame {
         let s = &stage.snap;
         let slope = &stage.hill;
         let input = |turn, stance, buttons| InputFrame::from_axes(turn, stance, 0., 0., buttons);
@@ -47,6 +47,25 @@ impl Pilot {
             return InputFrame::default();
         }
         self.release = None;
+        // Turn with the player-facing cue. Hold each push for 170 ms
+        // and go through neutral well ahead of the following beat.
+        let i = line.chart.accents.partition_point(|a| a.at < t - 0.16);
+        if let Some(cue) = line.chart.accents[i..]
+            .iter()
+            .take_while(|a| a.at - t < 0.43)
+            .find(|a| a.gate.is_some())
+        {
+            let side = cue.gate.unwrap();
+            return input(
+                if cue.at - t <= 0.01 {
+                    0.92 * side.sign()
+                } else {
+                    0.
+                },
+                0.,
+                free,
+            );
+        }
         if t > self.next_turn {
             return input(0.48 * (3.08 * t).sin(), 0., free);
         }
@@ -58,12 +77,11 @@ fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
     let mut pilot = Pilot::default();
     let duration = Run::Flow.length() as f64 - LEAD;
     let chart = Chart::read(&Run::Flow.clicks());
-    let mut stage = Stage::new(&chart, duration);
-    let mut line = Line::new(chart, duration);
+    let (mut stage, mut line) = Stage::course(chart, duration);
     println!("Flights {:?}", stage.hill.flights);
     for frame in 1..=Run::Flow.length() * HZ {
         let time = frame as f64 / HZ as f64 - LEAD;
-        let input = pilot.input(&stage, time);
+        let input = pilot.input(&stage, &line, time);
         stage.advance(&mut line, time, input, reduced);
         observe(frame, &mut stage, &line);
     }
@@ -75,9 +93,22 @@ fn course() {
     let mut peak = 0_f64;
     let mut rails = 0;
     let mut tricks = 0;
+    let mut gates = Vec::new();
+    let mut last_hit = 0;
     let mut previous = crate::camera::View::default();
     run(false, |frame, stage, line| {
         let s = &stage.snap;
+        if line.hits != last_hit {
+            last_hit = line.hits;
+            if let Some(link) = line.last
+                && let Move::Gate(side) = link.action
+            {
+                assert!(link.offset.abs() < 0.04);
+                assert_eq!(s.mode, SkierMode::Skiing);
+                assert!(!s.grind.on);
+                gates.push(side);
+            }
+        }
         peak = peak.max(s.com.y - stage.hill.height(s.com.x, s.com.z));
         assert_ne!(s.mode, SkierMode::Crashed, "t={} {:?}", line.time, s.com);
         assert!((line.time + LEAD - stage.ride.snapshot().time).abs() <= 0.0011);
@@ -103,7 +134,8 @@ fn course() {
     });
     println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
     assert!(peak > 26.);
-    assert_eq!((tricks, rails), (2, 3));
+    assert_eq!((tricks, rails, gates.len()), (2, 3, 6));
+    assert!(gates.windows(2).all(|pair| pair[0] != pair[1]));
 }
 
 #[test]
@@ -112,8 +144,7 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
         let song = Run::Flow.clicks();
         let chart = Chart::read(&song);
         let duration = Run::Flow.length() as f64 - LEAD;
-        let mut stage = Stage::new(&chart, duration);
-        let mut line = Line::new(chart, duration);
+        let (mut stage, mut line) = Stage::course(chart, duration);
         let mut rails = 0;
         let mut tricks = 0;
         let mut carves = [false; 2];
@@ -187,8 +218,7 @@ fn box_contact_and_score_do_not_depend_on_display_rate() {
     for hz in [30, 60, 144] {
         let duration = Run::Flow.length() as f64 - LEAD;
         let chart = Chart::read(&Run::Flow.clicks());
-        let mut stage = Stage::new(&chart, duration);
-        let mut line = Line::new(chart, duration);
+        let (mut stage, mut line) = Stage::course(chart, duration);
         for i in 1..=hz * 2 {
             stage.advance(
                 &mut line,
@@ -208,8 +238,7 @@ fn box_contact_and_score_do_not_depend_on_display_rate() {
 fn delayed_draw_and_rejoin_keep_the_music_clock() {
     let duration = Run::Flow.length() as f64 - LEAD;
     let chart = Chart::read(&Run::Flow.clicks());
-    let mut stage = Stage::new(&chart, duration);
-    let mut line = Line::new(chart, duration);
+    let (mut stage, mut line) = Stage::course(chart, duration);
     let neutral = InputFrame::default();
     let mut time = -LEAD;
     for step in 0..60 {
