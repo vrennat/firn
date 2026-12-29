@@ -22,22 +22,36 @@ fn rangeVertex(world:vec3f,n:vec3f,slope:f32)->Summit{
 }
 fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let w=s.p+frame.eye.xyz;
-    let n=normalize(mix(normalize(s.n),geom*sign(geom.y),.29));
-    // Far ranges are lit from higher up than the mountain. Around a bare one, where
-    // no forest hides the change, it comes slowly.
     let half=.5*frame.baked.y;
-    let off=length(max(abs(w.xz-half)-half,vec2f(0)));
-    let high=max(mix(0.,.49,max(1.-bareLand(),smoothstep(0.,1800.,off))),frame.sun.y);
-    let key=normalize(vec3f(frame.sun.x,high,frame.sun.z));
-    // The stored horizon is a rise per metre. Follow the light as it
-    // moves instead of leaving the same faces in midday shadow.
-    let elevation=key.y/max(.05,length(key.xz));
-    let sun=(1.-smoothstep(elevation-.12,elevation+.13,s.horizon))*cloudShade(s.p);
-    let diffuse=saturate(dot(n,key)*1.13);
-    let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y);
-    let snow=bounce+vec3f(1.03,1.,.97)*sun*(.09+.91*diffuse)*frame.direct.rgb;
+    let edge=abs(w.xz-half)-half;
+    // Follow the same skylight and shadows as the snow on the clipmap.
+    // Ease into the higher light of the surrounding ranges at the boundary.
+    let inside=select(0.,smoothstep(0.,150.,-max(edge.x,edge.y)),frame.baked.z>0.);
+    let n=normalize(mix(normalize(s.n),geom*sign(geom.y),.29*(1.-inside)));
+    let land=terrainMap4(s.p);
+    let cloud=cloudShade(s.p);
+    var sun=0.;
+    var snow=vec3f(0.);
+    if inside<1. {
+        let off=length(max(edge,vec2f(0)));
+        let high=max(mix(0.,.49,max(1.-bareLand(),smoothstep(0.,1800.,off))),frame.sun.y);
+        let key=normalize(vec3f(frame.sun.x,high,frame.sun.z));
+        // The stored horizon is a rise per metre.
+        let elevation=key.y/max(.05,length(key.xz));
+        sun=(1.-smoothstep(elevation-.12,elevation+.13,s.horizon))*cloud;
+        let diffuse=saturate(dot(n,key)*1.13);
+        let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y);
+        snow=bounce+vec3f(1.03,1.,.97)*sun*(.09+.91*diffuse)*frame.direct.rgb;
+    }
+    if inside>0. {
+        let ray=mix((1.-land.x)*cloud,1.,veiled());
+        let sky=frame.ambient.rgb*skyPast(land)*(.10+1.05*skyOn(n));
+        let light=frame.direct.rgb*ray*sunOn(dot(n,frame.sun.xyz));
+        sun=mix(sun,ray,inside);
+        snow=mix(snow,(sky+light)*vec3f(.89,.972,1.),inside);
+    }
     let c=alpineFace(w,n,sun,snow,1.,.045,dpdx(s.p),dpdy(s.p));
-    return vec4f(rangeAir(s.p,c,n),1.);
+    return vec4f(rangeAir(s.p,c,n,land.xyz),1.);
 }
 
 // The last model fades from 750 to 850 m. Keep its position and height
