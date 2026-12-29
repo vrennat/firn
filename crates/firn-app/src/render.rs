@@ -1136,6 +1136,10 @@ impl Renderer {
             hill,
             self.timer.as_ref(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.still.is_some() {
+            self.particles.order_still(&mut enc);
+        }
         let shadow_slots = [0u32, 1, 18];
         let shadow_rings = [3usize, 5, 6];
         for i in (0..3).filter(|_| storm < SHADOWLESS) {

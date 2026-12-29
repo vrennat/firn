@@ -643,3 +643,40 @@ fn count() -> u32 {
         order[atomicAdd(&bins[slice(puffs[id.x].p.xyz)], 1u)] = id.x;
     }
 }
+
+// Two puffs blended in either order can differ by a code value in the PNG.
+// Compare the snow itself, since its slot depends on GPU scheduling.
+fn nearer(i: u32, j: u32) -> bool {
+    let a = puffs[i].p;
+    let b = puffs[j].p;
+    let da = dot(a.xyz, cfg.ahead.xyz);
+    let db = dot(b.xyz, cfg.ahead.xyz);
+    if da != db {return da < db;}
+    let left = array(a, puffs[i].info, puffs[i].v);
+    let right = array(b, puffs[j].info, puffs[j].v);
+    for (var k = 0u; k < 3u; k++) {
+        for (var c = 0u; c < 4u; c++) {
+            if left[k][c] != right[k][c] {return left[k][c] < right[k][c];}
+        }
+    }
+    return false;
+}
+
+// After scatter the counters point just past each slice. One invocation
+// per disjoint slice. Only still exports need this exact back-to-front pass.
+@compute @workgroup_size(1) fn orderStill(@builtin(global_invocation_id) id: vec3u) {
+    var first = 0u;
+    if id.x > 0u {first = atomicLoad(&bins[id.x - 1u]);}
+    let end = atomicLoad(&bins[id.x]);
+    for (var gap = (end - first) / 2u; gap > 0u; gap /= 2u) {
+        for (var i = first + gap; i < end; i++) {
+            let item = order[i];
+            var j = i;
+            while j >= first + gap && nearer(order[j - gap], item) {
+                order[j] = order[j - gap];
+                j -= gap;
+            }
+            order[j] = item;
+        }
+    }
+}

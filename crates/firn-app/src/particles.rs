@@ -35,7 +35,7 @@ const FLAKE: usize = 48;
 /// shaders, and the side of one, m.
 const CELLS: [usize; 3] = [64, 32, 64];
 const CELL: f64 = 0.15;
-const BINS: u64 = 256 * 4;
+const DEPTH_SLICES: usize = 256;
 /// Alpha of the picture behind solid spray, below 0. `post.wgsl` knows it too.
 const VEIL: f64 = 7.;
 
@@ -108,6 +108,8 @@ pub struct Particles {
     params: Buffer,
     /// Places the pieces, lights the puffs, and sorts them in two steps.
     steps: [ComputePipeline; 4],
+    #[cfg(not(target_arch = "wasm32"))]
+    photo_order: ComputePipeline,
     inputs: BindGroup,
     empty: BindGroup,
     drawn: BindGroup,
@@ -185,7 +187,7 @@ impl Particles {
         let params = buffer(d, 13 * size_of::<Vec4>(), BufferUsages::UNIFORM);
         let cells = CELLS.iter().product::<usize>();
         let grid = buffer(d, 32 + 4 * cells, BufferUsages::STORAGE);
-        let bins = buffer(d, BINS as usize, BufferUsages::STORAGE);
+        let bins = buffer(d, DEPTH_SLICES * size_of::<u32>(), BufferUsages::STORAGE);
         let order = buffer(d, PUFFS * 4, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
         let stored = |read_only| BindingType::Buffer {
             ty: BufferBindingType::Storage { read_only },
@@ -212,7 +214,7 @@ impl Particles {
             ),
         );
         let powder = powder::Powder::new(d, &shared, &transport);
-        let steps = ["spawn", "shade", "sum", "sort"].map(|entry| {
+        let compute = |entry: &str| {
             d.create_compute_pipeline(&ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&stages(d, &[&shared])),
@@ -221,7 +223,8 @@ impl Particles {
                 compilation_options: Default::default(),
                 cache: None,
             })
-        });
+        };
+        let steps = ["spawn", "shade", "sum", "sort"].map(compute);
         let inputs = bind(
             d,
             &shared,
@@ -410,6 +413,8 @@ impl Particles {
             params,
             empty: bind(d, &dummy, &[]),
             steps,
+            #[cfg(not(target_arch = "wasm32"))]
+            photo_order: compute("orderStill"),
             inputs,
             cursor: 0,
             count: 0,
@@ -657,6 +662,18 @@ impl Particles {
         if powder {
             self.powder.transport(&mut pass);
         }
+    }
+
+    /// Resolve ties left by the parallel scatter before blending a saved photo.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn order_still(&self, enc: &mut CommandEncoder) {
+        if self.count == 0 {
+            return;
+        }
+        let mut pass = enc.begin_compute_pass(&ComputePassDescriptor::default());
+        pass.set_bind_group(0, &self.inputs, &[]);
+        pass.set_pipeline(&self.photo_order);
+        pass.dispatch_workgroups(DEPTH_SLICES as u32, 1, 1);
     }
 
     /// Shadows of the body of the spray, into the near cascade.
@@ -1236,6 +1253,42 @@ mod tests {
 
     fn sun() -> Vec3 {
         Vec3::new(0.6, 0.6, 0.5).normalize()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn still_spray_keeps_its_order_across_opposite_scatter_orders() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        p.count = 1;
+        let write = |b: &Buffer, bytes: &[u8]| gpu.queue.write_buffer(b, 0, bytes);
+        let mut cfg = [Vec4::ZERO; 13];
+        cfg[7] = Vec4::Z;
+        write(&p.params, bytemuck::cast_slice(&cfg));
+        // Two disjoint depth slices with empty bins between them. The
+        // second pair shares a centre but has different optical depth.
+        let mut bins = [5u32; DEPTH_SLICES];
+        bins[..3].fill(3);
+        write(&p.bins, bytemuck::cast_slice(&bins));
+        let mut puffs = [[Vec4::ZERO; 4]; 5];
+        for (puff, z) in puffs.iter_mut().zip([4., 4.02, 4.01, 2., 2.]) {
+            puff[0].z = z;
+        }
+        puffs[4][1].x = 0.5;
+        write(&p.pieces[0], bytemuck::cast_slice(&puffs));
+        for scattered in [[0u32, 1, 2, 3, 4], [2, 1, 0, 4, 3]] {
+            write(&p.pieces[2], bytemuck::cast_slice(&scattered));
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            p.order_still(&mut enc);
+            let out = buffer(&gpu.device, size_of_val(&scattered), BufferUsages::MAP_READ);
+            enc.copy_buffer_to_buffer(&p.pieces[2], 0, &out, 0, out.size());
+            gpu.queue.submit([enc.finish()]);
+            out.map_async(MapMode::Read, .., |r| r.unwrap());
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            let ordered = out.get_mapped_range(..).unwrap();
+            assert_eq!(bytemuck::cast_slice::<_, u32>(&ordered), &[1, 2, 0, 4, 3]);
+        }
     }
 
     #[test]
