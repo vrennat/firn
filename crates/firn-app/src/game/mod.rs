@@ -1,6 +1,7 @@
 //! Top-level game flow, state machine, attract pilot, map and replay,
 //! and pause-exact session controller (SPEC section 14).
 
+mod attract;
 mod commands;
 mod company;
 pub mod expedition;
@@ -22,6 +23,7 @@ mod skiing;
 pub use skiing::TURNED_OVER;
 mod stats;
 pub mod wardrobe;
+use attract::AttractPilot;
 use runs::fallback_drop_infos;
 use stats::{RunStats, Slide};
 pub mod trail;
@@ -244,34 +246,6 @@ pub struct RunProfile {
     pub level: Option<firn_world::park::parts::Level>,
     /// Equally spaced samples, in metres above sea level.
     pub heights: [f32; 65],
-}
-
-/// Simple deterministic attract-mode pilot producing real [`InputFrame`]s so the
-/// Title screen showcases live real-physics skiing.
-#[derive(Clone, Copy, Debug, Default)]
-struct AttractPilot {
-    clock: f64,
-    crash_wait: f64,
-}
-
-impl AttractPilot {
-    fn input(&mut self, snap: &Snapshot, dt: f64) -> InputFrame {
-        self.clock += dt;
-        if snap.mode == SkierMode::Crashed {
-            self.crash_wait += dt;
-            let press = match self.crash_wait {
-                // For the one who cannot get up.
-                10.0.. => Buttons::RESTART,
-                1.5..1.7 => Buttons::POLE_PUSH,
-                _ => Buttons::default(),
-            };
-            return InputFrame::from_axes(0.0, 0.0, 0.0, 0.0, press);
-        }
-        self.crash_wait = 0.0;
-        let steer = (self.clock * 1.15).sin() * 0.42;
-        let stance = 0.12 + 0.08 * (self.clock * 2.3).cos();
-        InputFrame::from_axes(steer, stance, 0.0, 0.0, Buttons::default())
-    }
 }
 
 /// Actions requested by clicking UI widgets (merged with gamepad/keyboard navigation).

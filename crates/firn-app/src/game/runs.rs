@@ -351,6 +351,7 @@ impl GameSession {
         let Ok(spawn) = self.departure(&world, drop) else {
             return;
         };
+        self.attract = AttractPilot::default();
         self.drop_infos = build_drop_infos(&world);
         self.ride = Ride::real_mountain(
             world,

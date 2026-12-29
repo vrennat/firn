@@ -379,14 +379,18 @@ impl GameSession {
     }
 
     fn step_attract(&mut self, dt_clamped: f64) {
-        // Live attract scene: real physics skier carving down the mountain.
-        let pilot_input = self.attract.input(&self.last_snapshot, dt_clamped);
-        let snap = self.ride.advance(dt_clamped, pilot_input);
+        let drop = self.settings.drop_index;
+        let pilot = &mut self.attract;
+        let snap = self
+            .ride
+            .advance_driven(dt_clamped, |ride| pilot.input(ride, drop), |_| {});
         if leaving(&*self.ride.hill, &snap) {
-            let spawn = self.ride.spawn();
-            self.ride.restart(Some(spawn));
+            self.ride.restart(Some(self.ride.spawn()));
+            self.attract = AttractPilot::default();
+            self.last_snapshot = self.ride.snapshot().clone();
+        } else {
+            self.last_snapshot = snap;
         }
-        self.last_snapshot = snap;
         self.camera.set_mode(
             if self.settings_preview && self.options_tab == OptionsTab::Camera {
                 CamMode::from_preset(self.settings.camera)
