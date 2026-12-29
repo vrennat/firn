@@ -205,3 +205,19 @@ fn the_photo_camera_can_take_over_the_paused_ridge() {
         "The paused ridge still covers the photo camera"
     );
 }
+
+#[test]
+fn a_ridge_built_while_paused_starts_with_the_skier_in_view() {
+    let song = Run::Carve.clicks();
+    let (stage, _) = crate::rhythm::Stage::course(
+        Chart::read(&song),
+        song.frames.len() as f64 / f64::from(song.rate),
+    );
+    let to_rider = stage.snap.com - stage.view.eye;
+    assert!(
+        to_rider.length() < 30.,
+        "skier is {:.2} m from camera",
+        to_rider.length()
+    );
+    assert!(to_rider.normalize().dot(stage.view.direction) > 0.9);
+}

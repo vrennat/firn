@@ -45,12 +45,17 @@ impl Stage {
         hill.turns = super::slalom::place(&mut chart, &hill, duration);
         let hill = Arc::new(hill);
         let ride = hill.ride();
+        let line = Line::new(chart, duration);
+        // A replacement track can finish loading while paused. Frame the
+        // start before any simulation step. Leave the playing chase fresh
+        // so its first step still honours the chosen motion setting.
+        let view = Chase::default().follow(&hill, ride.snapshot(), &line, 0., true);
         let stage = Self {
             snap: ride.snapshot().clone(),
             ride,
             hill,
             seed,
-            view: View::default(),
+            view,
             chase: Chase::default(),
             assist: Default::default(),
             clock: -LEAD,
@@ -60,7 +65,7 @@ impl Stage {
             cut: true,
             fade: 0.,
         };
-        (stage, Line::new(chart, duration))
+        (stage, line)
     }
 
     pub(super) fn let_go(&self) -> bool {
