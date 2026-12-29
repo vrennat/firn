@@ -565,6 +565,7 @@ impl Ragdoll {
                     .bodies
                     .iter()
                     .all(|b| b.velocity.length_squared() < 2.25 * still)
+                && !self.lowering_limb()
             {
                 self.quiet += h;
                 if self.at_rest() {
@@ -577,6 +578,19 @@ impl Ragdoll {
                 self.quiet = 0.;
             }
         }
+    }
+
+    // A raised glove or shin can descend slowly enough to pass the
+    // whole-body sleep test for the entire quiet interval. Give it time
+    // to come down. A knee propped up by a ski can still rest in place.
+    fn lowering_limb(&self) -> bool {
+        let n = self.mind.normal;
+        let dropping = |part: usize, root: usize| {
+            let b = &self.bodies[part];
+            (b.pose.p - self.bodies[root].pose.p).dot(n) > self.tune.radii[root]
+                && b.velocity.dot(n) < -0.5 * self.tune.sleep_speed
+        };
+        dropping(6, 2) || dropping(9, 2) || SHANK.into_iter().any(|leg| dropping(leg, 0))
     }
 
     /// A blow knocks the strength out for a moment.
