@@ -156,7 +156,7 @@ pub type Table = [Material; SLOTS];
 
 pub fn table(look: &Look, skis: SkiPreset) -> Table {
     let look = look.sanitized().drawn();
-    let form = Form::of(look.body, look.features());
+    let form = Form::of(look.body, look.features(), look.sculpt);
     let mut table = [Material::default(); SLOTS];
     let paint = KINDS.iter().flat_map(|k| (k.paint)(&look, &form));
     for (slot, material) in paint.chain([plinth::paint()]) {

@@ -86,8 +86,20 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
         [0.085, 0.125, 0.165],
         [0.075, 0.090, 0.045],
     ];
-    let own = EYES[look.features()];
-    let iris = std::array::from_fn(|i| mix(EYES[1][i], own[i], step(0.12, 0.34, light)));
+    // Explicit iris colours are independent of the complexion.
+    let iris = match look.sculpt.0[12] {
+        1 => [0.040, 0.017, 0.008], // dark brown
+        2 => [0.235, 0.108, 0.023], // amber
+        3 => [0.140, 0.112, 0.040], // hazel
+        4 => [0.049, 0.142, 0.074], // green
+        5 => [0.129, 0.151, 0.159], // grey
+        6 => [0.056, 0.164, 0.295], // blue
+        7 => [0.016, 0.055, 0.152], // deep blue
+        _ => {
+            let own = EYES[look.features()];
+            std::array::from_fn(|i| mix(EYES[1][i], own[i], step(0.12, 0.34, light)))
+        }
+    };
     let hair = look.part(Part::Hair).dyes[0].linear();
     // Skin shows between the hairs at the edge of a full beard.
     let choice = look.part(Part::Face);

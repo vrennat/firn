@@ -1,7 +1,8 @@
 //! What makes a face somebody's own: a few numbers that move the points of the middle
-//! face in `head.rs`. A player chooses one of four, each as a man and as a woman.
+//! face in `head.rs`. Each of the four starting faces can be shaped further.
 
 use super::field::{bump, curve, mix, step};
+use crate::character::look::Sculpt;
 use glam::{Vec2, Vec3};
 
 /// Differences from the middle face, in mm where nothing else is said.
@@ -226,6 +227,39 @@ impl Traits {
             freckles: of(|t| t.freckles),
             neck: of(|t| t.neck) - 0.05 * girth,
         }
+    }
+
+    /// Shape the same landmarks that the lids, eyes, beard and chin strap follow.
+    pub fn sculpted(face: usize, woman: f32, girth: f32, sculpt: Sculpt) -> Self {
+        let mut t = Self::new(face, woman, girth);
+        if sculpt == Sculpt::default() {
+            return t;
+        }
+        if sculpt.0[13] != 0 {
+            // The middle step is a balanced face even on either extreme of body
+            // shape. The collar still needs the original neck.
+            let neck = t.neck;
+            t = Self::new(face, 0.5 + 0.5 * sculpt.offset(13), girth);
+            t.neck = neck;
+        }
+        let jaw = 0.12 * sculpt.offset(0);
+        t.jaw += jaw;
+        t.chin += 0.5 * jaw;
+        t.chin_at[1] += 6. * sculpt.offset(1);
+        t.bone += 3.6 * sculpt.offset(2);
+        t.eyes[2] += 3.2 * sculpt.offset(3);
+        t.eyes[0] += 1.8 * sculpt.offset(4);
+        t.brows[1] += 4.5 * sculpt.offset(5);
+        t.nose[0] += 0.18 * sculpt.offset(6);
+        t.nose[2] += 4.5 * sculpt.offset(7);
+        t.mouth += 0.14 * sculpt.offset(8);
+        t.lips += 0.48 * sculpt.offset(9);
+        for (step, amount) in [(sculpt.0[10], &mut t.age), (sculpt.0[11], &mut t.freckles)] {
+            if step != 0 {
+                *amount = f32::from(step - 1) / 6.;
+            }
+        }
+        t
     }
 
     /// Where a point of the left half of the middle face lies on this one.

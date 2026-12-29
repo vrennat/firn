@@ -449,7 +449,7 @@ pub(in crate::character) fn draped(look: &Look) -> Option<Drape> {
     }
     let ski = SkiShape::preset(SkiPreset::default());
     let w = Wearer {
-        form: &Form::of(look.body, look.features()),
+        form: &Form::of(look.body, look.features(), look.sculpt),
         detail: Detail::Near,
         skeleton: &Skeleton::fitted([ski.tail(), ski.tip()], look.body),
         ski: &ski,

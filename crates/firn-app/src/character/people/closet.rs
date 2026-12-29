@@ -4,6 +4,7 @@ use super::{
     Body, Coat, Detail, Form, KINDS, Look, OnceLock, PARTS, Part, Skeleton, SkiPreset, SkiShape,
     Wearer,
 };
+use crate::character::look::Sculpt;
 use crate::mesh::{SkinMesh, SkinVertex};
 use std::collections::VecDeque;
 
@@ -14,6 +15,7 @@ pub(in crate::character) struct Shape {
     body: Body,
     /// Which of the faces: a new skin tone may bring another one too.
     face: usize,
+    sculpt: Sculpt,
     styles: [u8; PARTS],
     pub(in crate::character) skis: SkiPreset,
 }
@@ -23,6 +25,7 @@ impl Shape {
     pub fn look(self) -> Look {
         let mut look = Look {
             body: self.body,
+            sculpt: self.sculpt,
             ..Default::default()
         };
         look.set_features(self.face);
@@ -36,9 +39,20 @@ impl Shape {
         let look = look.sanitized().drawn();
         let mut styles = look.parts.map(|p| p.style);
         styles[Part::Skis as usize] = 0;
+        // Brows, lines, freckles and irises are paint. The neutral step
+        // leaves each landmark in place except for the facial balance.
+        let mut sculpt = look.sculpt;
+        sculpt.0[5] = 0;
+        sculpt.0[10..=12].fill(0);
+        for step in &mut sculpt.0[..10] {
+            if *step == 4 {
+                *step = 0;
+            }
+        }
         Self {
             body: look.body,
             face: look.features(),
+            sculpt,
             styles,
             skis,
         }
@@ -52,6 +66,7 @@ struct Key {
     body: Body,
     /// Which face, for all that looks at [`Part::Face`].
     face: usize,
+    sculpt: Sculpt,
     styles: [u8; PARTS],
     skis: SkiPreset,
 }
@@ -107,7 +122,7 @@ impl Sewing {
         Self {
             shape,
             detail,
-            form: Form::of(shape.body, shape.face),
+            form: Form::of(shape.body, shape.face, shape.sculpt),
             skeleton: Skeleton::fitted([ski.tail(), ski.tip()], shape.body),
             ski,
             coat: OnceLock::new(),
@@ -125,7 +140,12 @@ impl Sewing {
     /// Adds one piece. Returns true once the whole skier is ready.
     pub fn step(&mut self, closet: &mut Closet) -> bool {
         let piece = self.next;
-        let Some(&(needs, make)) = KINDS.iter().flat_map(|k| k.pieces).nth(piece) else {
+        let Some((part, &(needs, make))) = Part::ALL
+            .into_iter()
+            .zip(&KINDS)
+            .flat_map(|(part, kind)| kind.pieces.iter().map(move |entry| (part, entry)))
+            .nth(piece)
+        else {
             return true;
         };
         let key = Key {
@@ -136,6 +156,13 @@ impl Sewing {
                 self.shape.face
             } else {
                 0
+            },
+            // A jacket or hair may depend on a face covering. Only the
+            // head itself, helmet strap and glasses follow the landmarks.
+            sculpt: if matches!(part, Part::Face | Part::Headwear | Part::Eyewear) {
+                self.shape.sculpt
+            } else {
+                Sculpt::default()
             },
             styles: Part::ALL.map(|part| {
                 if needs.contains(&part) {
@@ -223,6 +250,7 @@ mod tests {
             detail: Detail::Far,
             body: Body::default(),
             face: 0,
+            sculpt: Sculpt::default(),
             styles: [0; PARTS],
             skis: SkiPreset::default(),
         };
