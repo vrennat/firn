@@ -1144,3 +1144,41 @@ fn a_full_correction_can_override_the_pull_in_the_last_metres() {
         );
     }
 }
+
+#[test]
+fn a_switch_approach_yields_in_the_direction_of_travel() {
+    // Pivot before reaching the box. The skis face uphill, but left and
+    // right stick input and the lateral pull are relative to travel.
+    for turn in [-1., 1.] {
+        let hill = Garden::new(6., &[(0., 28., level(plan(Style::Box, 0.8, 12.)))]);
+        let mut sim = Sim::new(&hill, start(0., 11.), Setup::default());
+        let mut aimed = 0;
+        for step in 0..3500 {
+            let z = sim.snapshot().com.z;
+            if z > 27.1 {
+                break;
+            }
+            let input = if (250..1750).contains(&step) {
+                let pivot = if step < 350 { turn * 0.2 } else { 0. };
+                InputFrame::from_axes(pivot, 0., 0., 0., Buttons::SWITCH)
+            } else if z > 24.8 {
+                keys(-turn, 0.)
+            } else {
+                InputFrame::default()
+            };
+            sim.step(&hill, &input);
+            if z > 24.8 && sim.skier.grind.mode == Mode::Aim {
+                aimed += 1;
+            }
+        }
+        let s = sim.snapshot();
+        assert!(s.com.z > 27.1 && sim.skier.tricks.in_switch());
+        assert!(aimed > 120);
+        // The recorded edge is in the boot frame, reversed in switch.
+        assert!(
+            s.control.stick * turn > 0.98,
+            "switch steer {}",
+            s.control.stick
+        );
+    }
+}

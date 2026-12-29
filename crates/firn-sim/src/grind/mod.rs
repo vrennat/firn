@@ -568,9 +568,10 @@ impl Grind {
         // Keep the magnet for a neutral approach. Ease the force and
         // the matching steering assist together when the player is
         // actively turning against it, right up to contact.
-        let correction = if s.tricks.in_switch() { -stick } else { stick };
-        let release = if !airborne && correction * pull < 0. {
-            smoothstep(0.35, 1., fabs(correction)) * clamp(s.tune.rail_yield, 0., 1.)
+        // Both stick and pull are already relative to travel. Only
+        // the steer helper above projects back into the boot frame.
+        let release = if !airborne && stick * pull < 0. {
+            smoothstep(0.35, 1., fabs(stick)) * clamp(s.tune.rail_yield, 0., 1.)
         } else {
             0.
         };
