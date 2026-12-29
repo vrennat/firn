@@ -63,7 +63,10 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
 struct Crown {
     @builtin(position) pos:vec4f,
     @location(0) shade:vec3f,
-    @location(1) @interpolate(perspective,centroid) branch:vec3f,
+    // Measure the twig width between pixel centres. A centroid can move
+    // between covered samples at a silhouette, changing fwidth and the
+    // coverage mask even when the camera and the tree are still.
+    @location(1) branch:vec3f,
     @location(2) fades:vec3f,
 }
 @vertex fn crown(@location(0) tree:vec4f,@builtin(vertex_index) vertex:u32)->Crown {
