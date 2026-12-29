@@ -30,7 +30,8 @@ if ($LASTEXITCODE) { throw 'rc.exe failed' }
 $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
 $folders = "'--remap-path-prefix=$PWD=firn', '--remap-path-prefix=$cargo=cargo', '--remap-path-prefix=$target=build'"
 # No terminal opens behind the game. `cargo build` still makes a program for terminals.
-cargo --config "target.x86_64-pc-windows-msvc.rustflags=[$folders]" rustc --locked --release -p firn-app --bin firn-app --target-dir $target -- `
+$features = if ($env:FIRN_PREVIEW -eq '1') { 'rhythm' } else { '' }
+cargo --config "target.x86_64-pc-windows-msvc.rustflags=[$folders]" rustc --locked --release -p firn-app --bin firn-app "--features=$features" --target-dir $target -- `
     -C "link-arg=$target\Firn.res" -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup `
     -C 'link-arg=/PDBALTPATH:%_PDB%' -C "link-arg=/PDB:$PWD\dist\$name.pdb"
 if ($LASTEXITCODE) { throw 'The build failed' }

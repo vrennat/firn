@@ -6,6 +6,13 @@ identifies the commit in the game and ships with a SHA-256 checksum alongside it
 For a source archive without Git metadata, set `FIRN_COMMIT` to the first eight
 hexadecimal digits of the source commit before building.
 
+## Preview builds
+
+Set `FIRN_PREVIEW=1` for the entire packaging process, including notarization.
+This adds [Afterglow](../docs/rhythm.md), includes the decoder notices and
+marks screenshots with **Preview** beside the base version and commit. Leave
+the variable unset for a standard build. Neither build includes music.
+
 ## Credits
 
 Packaging needs Python 3.9 or later with the standard library. Run

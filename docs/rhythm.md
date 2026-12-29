@@ -75,7 +75,7 @@ separate from the ordinary run. A file dropped during free skiing leaves
 that physics alone.
 
 Music, paths, timing maps and rhythm scores stay out of settings, run files
-and network messages. The normal build omits this feature.
+and network messages. Native preview packages include this feature. Standard packages omit it.
 
 ## Repeatable tests
 

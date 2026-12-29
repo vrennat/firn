@@ -41,7 +41,9 @@ text = text.replace("@VERSION@", sys.argv[1]).replace("@BUILD@", sys.argv[2])
 Path("dist/Firn.rc").write_text(text, encoding="ascii")
 PY
 x86_64-w64-mingw32-windres -I . -i dist/Firn.rc -O coff -o dist/Firn.res
-cargo rustc --locked --release -p firn-app --bin firn-app --target "$triple" -- \
+features=""
+if [[ ${FIRN_PREVIEW:-} == 1 ]]; then features=rhythm; fi
+cargo rustc --locked --release -p firn-app --bin firn-app --features="$features" --target "$triple" -- \
     -C link-arg=-mwindows -C "link-arg=$PWD/dist/Firn.res"
 exe="$target/$triple/release/firn-app.exe"
 x86_64-w64-mingw32-objcopy --only-keep-debug "$exe" dist/Firn.debug

@@ -18,7 +18,9 @@ mkdir -p "$target"
 build_dir=$(cd "$target" && pwd -P)
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=firn"$'\x1f'"--remap-path-prefix=$cargo_home=cargo"$'\x1f'"--remap-path-prefix=$build_dir=build"
-cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
+features=""
+if [[ ${FIRN_PREVIEW:-} == 1 ]]; then features=rhythm; fi
+cargo build --locked --release -p firn-app --bin firn-app --features="$features" --target-dir "$target"
 name=Firn-Linux-$(uname -m)
 bundle=dist/firn
 binary=$bundle/bin/firn

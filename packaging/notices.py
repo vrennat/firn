@@ -6,6 +6,7 @@ third-party Python packages or dependencies beyond the installed toolchain.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -26,12 +27,13 @@ def command(*args):
 
 def crates(target):
     # cargo tree selects the actual feature graph for firn-app alone.
+    features = ["--features", "firn-app/rhythm"] if os.environ.get("FIRN_PREVIEW") == "1" else []
     tree = command("cargo", "tree", "--offline", "--locked", "-p", "firn-app",
                    "--target", target, "--edges", "normal,build",
-                   "--prefix", "none", "--format", "{p}")
+                   "--prefix", "none", "--format", "{p}", *features)
     wanted = {tuple(row.split()[:2]) for row in tree.splitlines()}
     graph = json.loads(command("cargo", "metadata", "--offline", "--locked",
-                               "--format-version", "1", "--filter-platform", target))
+                               "--format-version", "1", "--filter-platform", target, *features))
     for pkg in sorted(graph["packages"], key=lambda p: p["id"]):
         pair = pkg["name"], "v" + pkg["version"]
         if pair not in wanted:
