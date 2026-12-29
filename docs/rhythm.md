@@ -27,9 +27,12 @@ and green to the right. The dot follows your bindings. When it lights up
 and you see **Hold line**, keep that line through the opening. Missing a
 gate breaks the chain and leaves you upright.
 
-The ridge carries you toward each box or jump. Lime edges mark a grind,
-ice blue marks takeoff and mint marks the landing. You can keep the
-controls neutral through any of them or go for a bigger score.
+At a box, follow the blue **Air** arrow to take the side jump, stay
+between the lime edges for a grind, or steer to the opposite side for
+open snow. The jump can be on either side. Mint marks the landing.
+
+On a controller, each gate, rail contact or landing gives a short pulse.
+Pausing clears it.
 
 | Move | Keyboard | Classic controller |
 | --- | --- | --- |
