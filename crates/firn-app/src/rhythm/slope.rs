@@ -480,30 +480,41 @@ mod tests {
     fn a_quarter_second_to_release_a_double_flip_on_the_biggest_air() {
         use crate::rhythm::{Line, Stage};
         use firn_sim::{input::Buttons, skier::Landed};
-        let chart = accents(12, &[5.5, 10.6]);
-        let mut stage = Stage::new(&chart, 12.);
-        let mut line = Line::new(chart, 12.);
-        let mut open = None;
-        let mut clean = false;
-        for frame in 1..=13 * 60 {
-            let t = frame as f64 / 60. - LEAD;
-            let s = &stage.snap;
-            if s.trick.due {
-                open.get_or_insert(frame + 15);
-            }
-            let input = if s.mode == SkierMode::Airborne && open.is_none_or(|after| frame < after) {
-                InputFrame::from_axes(0., -1., 0., 0., Buttons::default()).with_body(0., -1.)
-            } else {
-                InputFrame::default()
-            };
-            stage.advance(&mut line, t, input, false);
-            assert_ne!(stage.snap.mode, SkierMode::Crashed, "t={t:.3}");
-            clean |= stage.snap.events.iter().any(|event| {
-                matches!(event, SimEvent::Trick { trick, landed: Landed::Clean }
+        for hz in [30_usize, 60, 120] {
+            let chart = accents(12, &[5.5, 10.6]);
+            let mut stage = Stage::new(&chart, 12.);
+            let mut line = Line::new(chart, 12.);
+            let mut open = None;
+            let mut clean = false;
+            for frame in 1..=13 * hz {
+                let t = frame as f64 / hz as f64 - LEAD;
+                let s = &stage.snap;
+                if stage.let_go() {
+                    open.get_or_insert(frame + hz.div_ceil(4));
+                }
+                // The first prompt was visible on the previous draw.
+                if open.is_some_and(|at| frame < at) {
+                    assert!(stage.let_go(), "cue ended early at {hz} Hz, t={t:.3}");
+                }
+                let input = if s.mode == SkierMode::Airborne
+                    && open.is_none_or(|after| frame < after)
+                {
+                    InputFrame::from_axes(0., -1., 0., 0., Buttons::default()).with_body(0., -1.)
+                } else {
+                    InputFrame::default()
+                };
+                stage.advance(&mut line, t, input, false);
+                if open.is_some_and(|at| frame >= at) {
+                    assert!(!stage.let_go(), "cue after release at {hz} Hz");
+                }
+                assert_ne!(stage.snap.mode, SkierMode::Crashed, "t={t:.3}");
+                clean |= stage.snap.events.iter().any(|event| {
+                    matches!(event, SimEvent::Trick { trick, landed: Landed::Clean }
                     if trick.flips == -2 && trick.grab.is_some())
-            });
+                });
+            }
+            assert!(open.is_some() && clean, "{hz} Hz");
         }
-        assert!(open.is_some() && clean);
     }
 
     #[test]

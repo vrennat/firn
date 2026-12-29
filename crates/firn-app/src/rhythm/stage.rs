@@ -26,6 +26,7 @@ pub(crate) struct Stage {
     clock: f64,
     down: f64,
     restart: bool,
+    release_until: Option<f64>,
     cut: bool,
     pub(super) fade: f32,
 }
@@ -51,9 +52,14 @@ impl Stage {
             clock: -LEAD,
             down: 0.,
             restart: false,
+            release_until: None,
             cut: true,
             fade: 0.,
         }
+    }
+
+    pub(super) fn let_go(&self) -> bool {
+        self.release_until.is_some()
     }
 
     pub fn controls(&self) -> (bool, bool, bool) {
@@ -96,6 +102,7 @@ impl Stage {
             self.fade = 1.;
         }
         self.down = 0.;
+        self.release_until = None;
         self.cut = true;
     }
 
@@ -120,10 +127,15 @@ impl Stage {
         let end = self.clock + dt;
         self.snap.events.clear();
         let mut events = Vec::new();
+        let mut due = false;
         while end - self.clock > 1e-9 {
             let piece = (end - self.clock).min(0.05);
             self.clock += piece;
-            self.snap = self.ride.advance(piece, input);
+            // A valid release can pass between two display frames.
+            // Read every solver tick, leaving the input and pose untouched.
+            self.snap = self.ride.advance_observed(piece, input, |snap| {
+                due |= snap.mode == SkierMode::Airborne && snap.trick.due;
+            });
             line.riding(self.clock, &self.snap, input.steer().abs() > 0.08);
             events.append(&mut self.snap.events);
             if self.snap.mode == SkierMode::Crashed {
@@ -133,6 +145,18 @@ impl Stage {
             }
         }
         self.snap.events = events;
+        let held = [input.steer(), input.stance(), input.body(), input.side()]
+            .iter()
+            .any(|v| v.abs() > 0.1);
+        if !held || self.snap.mode != SkierMode::Airborne {
+            self.release_until = None;
+        } else if due {
+            // Hold the first cue long enough to read. Do not extend it
+            // every tick, or keep asking after the player has let go.
+            self.release_until.get_or_insert(self.clock + 0.25);
+        } else if self.release_until.is_some_and(|until| self.clock >= until) {
+            self.release_until = None;
+        }
         if self.down > 0.38 {
             self.fade = ease((self.down - 0.38) / 0.42) as f32;
         }

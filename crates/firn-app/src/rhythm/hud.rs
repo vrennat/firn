@@ -313,7 +313,7 @@ pub(super) fn arcade(
     let air = stage.snap.mode == SkierMode::Airborne;
     let (label, color) = if s.mode == SkierMode::Crashed {
         ("Rejoining".into(), ROSE)
-    } else if air && s.trick.due {
+    } else if air && stage.let_go() {
         ("LET GO".into(), gold)
     } else if air {
         let height = (s.com.y - stage.hill.height(s.com.x, s.com.z) - 0.8).max(0.);

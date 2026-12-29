@@ -1,11 +1,8 @@
 //! Closed-loop player for the abstract run. Same audio clock, snow,
 //! controls and renderer used after a drop at the title.
 use super::*;
-use crate::rhythm::{Slope, Stage};
-use firn_sim::{
-    snapshot::{SimEvent, Snapshot},
-    terrain::Terrain,
-};
+use crate::rhythm::Stage;
+use firn_sim::{snapshot::SimEvent, terrain::Terrain};
 
 #[derive(Default)]
 pub(super) struct Pilot {
@@ -15,7 +12,9 @@ pub(super) struct Pilot {
 }
 
 impl Pilot {
-    pub(super) fn input(&mut self, s: &Snapshot, t: f64, slope: &Slope) -> InputFrame {
+    pub(super) fn input(&mut self, stage: &Stage, t: f64) -> InputFrame {
+        let s = &stage.snap;
+        let slope = &stage.hill;
         let input = |turn, stance, buttons| InputFrame::from_axes(turn, stance, 0., 0., buttons);
         let free = Buttons::default();
         if s.grind.on {
@@ -27,7 +26,7 @@ impl Pilot {
         if s.mode == SkierMode::Airborne {
             // Leave a quarter second between seeing LET GO and opening
             // up. The test should not need a frame-perfect response.
-            if s.trick.due {
+            if stage.let_go() {
                 self.release.get_or_insert(t + 0.25);
             }
             self.next_turn = t + 0.45;
@@ -64,7 +63,7 @@ fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
     println!("Flights {:?}", stage.hill.flights);
     for frame in 1..=Run::Flow.length() * HZ {
         let time = frame as f64 / HZ as f64 - LEAD;
-        let input = pilot.input(&stage.snap, time, &stage.hill);
+        let input = pilot.input(&stage, time);
         stage.advance(&mut line, time, input, reduced);
         observe(frame, &mut stage, &line);
     }
