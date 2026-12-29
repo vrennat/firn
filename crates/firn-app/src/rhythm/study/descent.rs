@@ -286,6 +286,52 @@ fn box_contact_and_score_do_not_depend_on_display_rate() {
 }
 
 #[test]
+fn the_ragdoll_plays_through_the_dip_and_rejoins_the_live_course() {
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+    let mut start = None;
+    let mut fell = 0;
+    let mut last = None;
+    let mut motion = 0.;
+    let mut peak = 0.0_f32;
+    for frame in 1..=345 {
+        let t = frame as f64 / HZ as f64 - LEAD;
+        if frame == 202 {
+            let sim = stage.ride.sim_mut().unwrap();
+            let skier = &sim.skier;
+            let crash = firn_sim::crash::CrashStart {
+                upper: skier.upper,
+                pelvis: skier.pelvis,
+                feet: skier.feet,
+                attached: [true, false],
+                seed: 137,
+            };
+            start = Some(t);
+            sim.topple(&crash);
+        }
+        stage.advance(&mut line, t, InputFrame::default(), false);
+        if stage.snap.mode == SkierMode::Crashed {
+            assert!(stage.ride.sim().unwrap().fall().is_some());
+            let arm = stage.snap.ragdoll[4].p - stage.snap.pelvis.p;
+            if let Some(old) = last {
+                motion += arm.distance(old);
+            }
+            last = Some(arm);
+            fell += 1;
+            if t < start.unwrap() + 0.72 {
+                assert_eq!(stage.fade, 0.);
+            }
+        }
+        peak = stage.fade.max(peak);
+    }
+    assert!((69..=79).contains(&fell), "{fell} frames");
+    assert!(motion > 0.25 && peak > 0.95);
+    assert_eq!(stage.fade, 0.);
+    assert_ne!(stage.snap.mode, SkierMode::Crashed);
+    assert!((stage.snap.time - LEAD - line.time).abs() < 0.003);
+}
+
+#[test]
 fn delayed_draw_and_rejoin_keep_the_music_clock() {
     let duration = Run::Flow.length() as f64 - LEAD;
     let chart = Chart::read(&Run::Flow.clicks());

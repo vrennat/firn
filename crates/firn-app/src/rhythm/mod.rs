@@ -12,6 +12,7 @@ mod player;
 mod show;
 mod slalom;
 mod slope;
+mod soundcheck;
 mod stage;
 #[cfg(test)]
 mod study;
@@ -132,7 +133,9 @@ impl Rhythm {
                     (Line::new(chart, duration), None)
                 };
                 cancel.check()?;
-                Ok((line, Player::start(song)?, stage))
+                let level = soundcheck::volume(&song, &cancel)?;
+                cancel.check()?;
+                Ok((line, Player::start(song, level)?, stage))
             });
         match job {
             Ok(job) => {
@@ -292,7 +295,11 @@ impl Rhythm {
         match player.time() {
             Ok(time) if time < line.duration => {
                 if let Some(stage) = &mut self.stage {
+                    let was_down = stage.snap.mode == firn_sim::snapshot::SkierMode::Crashed;
                     stage.advance(line, time, self.input, game.settings.reduced_motion);
+                    if !was_down && stage.snap.mode == firn_sim::snapshot::SkierMode::Crashed {
+                        player.bail();
+                    }
                 } else {
                     line.step(time, &game.last_snapshot);
                 }

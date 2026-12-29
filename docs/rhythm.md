@@ -18,6 +18,9 @@ ten minutes and 128 MiB. A silent or unreadable replacement leaves an active
 track playing. Use a regular file on disk. If a cloud shortcut or link fails,
 copy the downloaded audio into a local folder and drop that copy.
 
+Firn sets one volume adjustment for each track and limits it to leave
+room for ski sounds. Your original file stays untouched.
+
 The first 1.5 seconds are a silent run-up. Start carving **before** the
 beat. Aim to pass between the striped poles on the beat, blue to the left
 and green to the right. The dot follows your bindings. When it lights up
@@ -39,8 +42,8 @@ controls neutral through any of them or go for a bigger score.
 
 For a trick, make a fresh move just before the lip or once airborne.
 Release when **LET GO** appears. The rider gets help opening up in time to
-land. A missed trick can still put you down. The ridge gets you back on your
-skis without stopping the track.
+land. A fall slows and muffles the sound for a moment. You rejoin the ridge
+on the original beat.
 
 **G** switches the light effects. The posts stay visible. **Reduced motion**
 keeps a steady chase camera, turns off animated lighting and replaces the

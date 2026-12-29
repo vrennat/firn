@@ -345,6 +345,9 @@ impl Slope {
         // Tailwind moves all four masses equally. It can't rotate the
         // skier, change the snow normal, or prescribe an airborne pose.
         let s = sim.snapshot();
+        if s.mode == firn_sim::snapshot::SkierMode::Crashed {
+            return InputFrame::default();
+        }
         let v = s.velocity;
         let error = PACE * s.time - s.com.z;
         let loaded = s.skis.iter().any(|ski| ski.load > 20.) && !s.grind.on;

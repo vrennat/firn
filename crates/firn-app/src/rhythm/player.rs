@@ -18,6 +18,8 @@ const PAUSE: u32 = u32::MAX;
 struct Transport {
     epoch: Instant,
     volume: AtomicU32,
+    level: f32,
+    bail: AtomicBool,
     failed: AtomicBool,
     /// Start time of the last callback that supplied a block of music.
     last_callback: AtomicU64,
@@ -31,10 +33,12 @@ struct Transport {
 }
 
 impl Transport {
-    fn new() -> Self {
+    fn new(level: f32) -> Self {
         Self {
             epoch: Instant::now(),
             volume: AtomicU32::new(PAUSE),
+            level,
+            bail: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             last_callback: AtomicU64::new(0),
             resumed: AtomicU64::new(0),
@@ -85,12 +89,12 @@ pub(super) struct Player {
 }
 
 impl Player {
-    pub fn start(song: Song) -> Result<Self, &'static str> {
+    pub fn start(song: Song, level: f32) -> Result<Self, &'static str> {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or(NO_AUDIO)?;
         let config = device.default_output_config().map_err(|_| NO_AUDIO)?;
-        let shared = Arc::new(Transport::new());
+        let shared = Arc::new(Transport::new(level));
         let play = match config.sample_format() {
             SampleFormat::F32 => output::<f32>,
             SampleFormat::I16 => output::<i16>,
@@ -109,6 +113,10 @@ impl Player {
     /// A muted device still keeps time. Menus and loss of focus stop it.
     pub fn set_volume(&self, master: Option<f32>) {
         self.shared.volume(master, self.shared.now());
+    }
+
+    pub fn bail(&self) {
+        self.shared.bail.store(true, Ordering::Relaxed);
     }
 
     pub fn time(&self) -> Result<f64, &'static str> {
@@ -149,6 +157,8 @@ struct Tape {
     sent: u64,
     gain: f32,
     last: [f32; 2],
+    brake: Option<u64>,
+    low: [f32; 2],
 }
 
 impl Tape {
@@ -161,6 +171,8 @@ impl Tape {
             sent: 0,
             gain: 0.,
             last: [0.; 2],
+            brake: None,
+            low: [0.; 2],
         }
     }
 
@@ -170,16 +182,40 @@ impl Tape {
         if n < self.lead {
             return [0.; 2];
         }
-        let frame = (n - self.lead) * u64::from(self.song.rate);
-        let i = (frame / self.rate) as usize;
+        let at = (n - self.lead) as f64 / self.rate as f64;
+        let dry = self.sample(at);
+        let Some(start) = self.brake else {
+            return dry;
+        };
+        let elapsed = (n - start) as f64 / self.rate as f64;
+        if elapsed >= 1.0 {
+            self.brake = None;
+            return dry;
+        }
+        // The bail plays a slowing, darkening copy under a crossfade.
+        // The main head never pauses or jumps to recover lost beats.
+        let t = elapsed as f32;
+        let wet = (t / 0.024).min(1.) * ((1. - t) / 0.55).min(1.);
+        let slow = self.sample(at - 0.38 * elapsed * elapsed);
+        let cutoff = 360. + 7800. * (1. - (3. * t).min(1.)).powi(2);
+        let blend = 1. - (-std::f32::consts::TAU * cutoff / self.rate as f32).exp();
+        std::array::from_fn(|c| {
+            self.low[c] += blend * (slow[c] - self.low[c]);
+            dry[c] + wet * (0.8 * self.low[c] - dry[c])
+        })
+    }
+
+    fn sample(&self, seconds: f64) -> [f32; 2] {
+        let frame = seconds * f64::from(self.song.rate);
+        let i = frame as usize;
         let Some(a) = self.song.frames.get(i) else {
             return [0.; 2];
         };
         let b = self.song.frames.get(i + 1).unwrap_or(a);
-        let fraction = (frame % self.rate) as f32 / self.rate as f32;
+        let fraction = (frame - i as f64) as f32;
         std::array::from_fn(|c| {
-            let x = a[c] as f32;
-            (x + (b[c] as f32 - x) * fraction) / 32768.
+            let x = f32::from(a[c]);
+            (x + (f32::from(b[c]) - x) * fraction) / 32768.
         })
     }
 
@@ -200,7 +236,11 @@ impl Tape {
         let target = if paused {
             0.
         } else {
-            0.55 * f32::from_bits(gain).clamp(0., 1.)
+            if clock.bail.swap(false, Ordering::Relaxed) {
+                self.brake = Some(self.sent.max(self.lead));
+                self.low = self.last;
+            }
+            clock.level * f32::from_bits(gain).clamp(0., 1.)
         };
         let ramp = 1. / (0.008 * self.rate as f32);
         let start = self.sent * 1_000_000 / self.rate;
@@ -237,8 +277,9 @@ impl Tape {
 pub(super) fn monitor(song: Song) -> Vec<i16> {
     let mut output = vec![0_i16; 2 * (song.frames.len() + (LEAD * f64::from(song.rate)) as usize)];
     let rate = song.rate;
+    let level = super::soundcheck::volume(&song, &super::Cancel::default()).unwrap();
     let mut tape = Tape::new(song, rate);
-    let clock = Transport::new();
+    let clock = Transport::new(level);
     clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
     for block in output.chunks_mut(512) {
         let due = tape.sent * 1_000_000 / tape.rate;
@@ -253,7 +294,7 @@ mod tests {
 
     #[test]
     fn resuming_before_the_next_buffer_cannot_play_a_future_post_then_rewind() {
-        let clock = Transport::new();
+        let clock = Transport::new(super::super::soundcheck::MIX);
         let mut tape = Tape::new(
             Song {
                 rate: 48_000,
@@ -278,8 +319,45 @@ mod tests {
     }
 
     #[test]
+    fn a_bail_filters_the_music_and_rejoins_the_original_beat() {
+        let rate = 8000u32;
+        let make = || {
+            Tape::new(
+                Song {
+                    rate,
+                    frames: (0..rate * 3)
+                        .map(|i| [if i % 2 == 0 { 16000 } else { -16000 }; 2])
+                        .collect(),
+                },
+                rate,
+            )
+        };
+        let (mut dry, mut wet) = (make(), make());
+        let a = Transport::new(0.5);
+        let b = Transport::new(0.5);
+        a.volume(Some(1.), 0);
+        b.volume(Some(1.), 0);
+        let mut reference = vec![0.0_f32; 2 * rate as usize];
+        let mut actual = reference.clone();
+        dry.fill(&mut reference, 1, &a, 0, 0);
+        wet.fill(&mut actual, 1, &b, 0, 0);
+        assert_eq!(reference, actual);
+        b.bail.store(true, Ordering::Relaxed);
+        dry.fill(&mut reference, 1, &a, 2_000_000, 0);
+        wet.fill(&mut actual, 1, &b, 2_000_000, 0);
+        assert!(actual[2800..3400].iter().all(|v| v.abs() < 0.12));
+        assert!(reference[2800..3400].iter().all(|v| v.abs() > 0.20));
+        assert_eq!(actual[8000..], reference[8000..]);
+        assert_eq!(wet.sent, dry.sent);
+        assert_eq!(
+            a.position(3_250_000).unwrap(),
+            b.position(3_250_000).unwrap()
+        );
+    }
+
+    #[test]
     fn a_missing_output_times_out_but_a_menu_never_does() {
-        let clock = Transport::new();
+        let clock = Transport::new(super::super::soundcheck::MIX);
         assert_eq!(clock.position(10_000_000), Ok(-LEAD));
         clock.volume(Some(0.), 10_000_000);
         clock.last_callback.store(11_000_000, Ordering::Relaxed);
@@ -302,7 +380,7 @@ mod tests {
                 frames: vec![[0; 2]; source as usize * 2],
             };
             let mut tape = Tape::new(song, device);
-            let clock = Transport::new();
+            let clock = Transport::new(super::super::soundcheck::MIX);
             let mut buffer = vec![1.0_f32; 2048];
             tape.fill(&mut buffer, 2, &clock, 0, 0);
             assert_eq!(clock.position(1_000_000).unwrap(), -LEAD);
@@ -345,7 +423,7 @@ mod tests {
             };
             song.frames[source as usize / 2] = [24000, -24000];
             let mut tape = Tape::new(song, device);
-            let clock = Transport::new();
+            let clock = Transport::new(super::super::soundcheck::MIX);
             clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
             let mut block = vec![0.0_f32; 4 * device as usize * 2 + 4];
             tape.fill(&mut block, 4, &clock, 0, 50_000);

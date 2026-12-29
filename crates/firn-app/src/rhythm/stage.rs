@@ -16,6 +16,10 @@ use firn_sim::{
 use glam::DVec3;
 use std::sync::Arc;
 
+// Show the actual tumble before fading to the current section.
+const REJOIN: f64 = 1.24;
+const FADE: f64 = 0.39;
+
 pub(crate) struct Stage {
     pub ride: Ride,
     pub snap: Snapshot,
@@ -120,7 +124,7 @@ impl Stage {
         self.clock = self.snap.time - LEAD;
         self.chase = Chase::default();
         self.assist = Default::default();
-        if self.down > 0.8 {
+        if self.down >= REJOIN {
             self.fade = 1.;
         }
         self.down = 0.;
@@ -137,7 +141,7 @@ impl Stage {
     ) {
         let restart = input.buttons.has(Buttons::RESTART);
         input.buttons.0 &= !(Buttons::RESTART.0 | Buttons::SET_PIN.0 | Buttons::RUN_START.0);
-        if self.down > 0.8 || restart && !self.restart {
+        if self.down >= REJOIN || restart && !self.restart {
             self.rejoin();
             line.step(self.clock, &self.snap);
         }
@@ -184,8 +188,8 @@ impl Stage {
         } else if self.release_until.is_some_and(|until| self.clock >= until) {
             self.release_until = None;
         }
-        if self.down > 0.38 {
-            self.fade = ease((self.down - 0.38) / 0.42) as f32;
+        if self.down > REJOIN - FADE {
+            self.fade = ease((self.down - REJOIN + FADE) / FADE) as f32;
         }
         self.view = self.chase.follow(&self.hill, &self.snap, line, dt, reduced);
     }
@@ -276,7 +280,7 @@ impl Chase {
         let sweep = move_camera * (side * high * 1.03 + 0.19 * s.grind.stance);
         let yaw = turn * 0.72 + sweep;
         let roll = move_camera * (-0.08 * steer - 0.125 * sweep);
-        let boom = if reduced {
+        let boom = if reduced || s.mode == SkierMode::Crashed {
             5.45
         } else {
             3.94 + 0.72 * high + 0.76 * burst - 0.32 * pull
