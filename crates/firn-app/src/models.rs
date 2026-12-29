@@ -480,7 +480,8 @@ pub fn shapes(model: Model) -> usize {
     match model {
         // Drawn with the forest.
         Fir | Sapling => 0,
-        Crag | Lava | Fin | Needle | Chalk | Bush | Snag | Birch | Dwarf | Lumps => 3,
+        Bush => plants::ALDERS.len(),
+        Crag | Lava | Fin | Needle | Chalk | Snag | Birch | Dwarf | Lumps => 3,
         OldPine | Icefall | Serac | Chalet => 2,
         _ => 1,
     }
@@ -507,7 +508,7 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
     match model {
         Fir | Sapling => {}
         Dwarf => plants::dwarf(k, lod),
-        Bush => plants::bush(k, lod),
+        Bush => plants::bush(k, shape, lod),
         Straw => plants::straw(k),
         Snag => plants::snag(k, lod),
         OldPine => plants::old_pine(k, lod),
@@ -718,6 +719,23 @@ mod tests {
             }
         }
         soles
+    }
+
+    #[test]
+    fn alder_stems_stay_put_across_detail_levels() {
+        for shape in 0..shapes(Model::Bush) {
+            let stems = |lod| {
+                scenery(Model::Bush, shape, lod)
+                    .vertices
+                    .into_iter()
+                    .filter(|v| v.meta[2] == f32::from(PropMat::Bark as u8))
+                    .map(|v| v.position)
+                    .collect::<Vec<_>>()
+            };
+            let near = stems(0);
+            assert!(!near.is_empty());
+            assert_eq!(near, stems(1), "alder shape {shape}");
+        }
     }
 
     /// Test the centres of the separate stones, snow chunks and branches as
