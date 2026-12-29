@@ -57,6 +57,9 @@ pub(crate) fn apron(h: &dyn Terrain, x: f64, z: f64) -> f64 {
         + foothills
         + ease(d / 610.) * (relief * 0.73 + (y - 1640.).clamp(0., 800.) * 0.14)
         + ease(d / 620.) * ribs;
+    // Let the spurs descend towards the lake beyond the last fringe trees.
+    // The whole first kilometre outside the ski area keeps its profile.
+    let land = land + (1598. - land) * 0.56 * ease((d - 1100.) / 1100.);
     if p.y < size {
         return land as f64 + lift;
     }
@@ -90,8 +93,11 @@ pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
     }
 }
 
-// A place has its own skyline. Keep the divide opposite the fall line,
-// but vary its strike, crags and saddles with the mountain's seed.
+// One low divide beyond the valley. The back slope must hide the end of
+// the mesh even when looking out from the top of the ski area.
+const BACK_SLOPE: f32 = 11_500.;
+const EXTENT: f32 = 14_700.;
+
 struct Divide {
     offset: Vec2,
     strike: Vec2,
@@ -108,6 +114,7 @@ impl Divide {
     }
 
     fn height(&self, p: Vec2) -> f32 {
+        let back = (p.abs().max_element() - BACK_SLOPE).max(0.);
         let p = Vec2::new(
             self.strike.dot(p),
             self.strike.x * p.y - self.strike.y * p.x,
@@ -116,9 +123,7 @@ impl Divide {
         let warp = Vec2::new(landscape(p / 4300.), landscape(p / 3800. + 73.)) * 1480.;
         let q = p + warp;
         let d = q.length();
-        let belt = |r: f32, width: f32| (1. - ((d - r) / width).abs()).max(0.);
-        let mass =
-            1650. * belt(6700., 3300.) + 2920. * belt(14200., 6100.) + 4100. * belt(28600., 11300.);
+        let mass = 640. * (1. - ((d - 6700.) / 3300.).abs()).max(0.);
         // Glacial cirques bite into one side of the divide. Its tops come
         // from intersecting ridges, so the spurs run right up to the summit.
         let spine = q.y - 9000. - 820. * landscape(Vec2::new(q.x / 2400., 11.));
@@ -127,7 +132,7 @@ impl Divide {
         let step = (1. - (q.x * 0.00011).abs()).max(0.);
         let face = if spine < 0. { 3050. } else { 5100. };
         let crest = (1. - spine.abs() / face).max(0.) * step;
-        let summit = crest * (1080. + 1510. * tooth + 485. * landscape(q / 1140.));
+        let summit = crest * 0.35 * (1080. + 1510. * tooth + 485. * landscape(q / 1140.));
         let mut coord = q / 3200.;
         let mut ridge = 0.;
         let mut amp = 1.;
@@ -145,7 +150,8 @@ impl Divide {
         1530.
             + mass * (0.64 + landscape(q / 2550. + 13.) * 0.36)
             + summit
-            + ridge * (350. + mass * 0.33 + crest * 480.)
+            + ridge * (275. + mass * 0.33 + crest * 250.)
+            - 0.00024 * back * back
     }
 }
 
@@ -273,12 +279,11 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
     };
     let mut half = vec![0f32];
     let mut step = 21f32;
-    while *half.last().unwrap() < 40000. {
+    while *half.last().unwrap() < EXTENT {
         let v = half.last().unwrap() + step;
         half.push(v);
         if v > 2300. {
-            // Keep ridgelines resolved across the bowl and spend fewer
-            // triangles on the third range behind them.
+            // Keep the skyline resolved. The back slope needs fewer triangles.
             step = if v < 9800. {
                 (step * 1.020).min(162.)
             } else {
@@ -302,7 +307,8 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
         let height = |&x: &f32| {
             let p = Vec2::new(x, axis[j]);
             let q = p + center;
-            let t = ease((p.length() - 3350.) / 1850.);
+            // Clear even the corners of a 4.8 km square before blending.
+            let t = ease((p.length() - 3500.) / 1700.);
             let y = if t >= 1. {
                 0.
             } else if real {
@@ -782,6 +788,25 @@ pub fn fringe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn back_slope_hides_the_edge_from_above_the_summit() {
+        // Use a high viewpoint before applying the local elevation offset.
+        let eye = 3600.;
+        let fraction = BACK_SLOPE / EXTENT;
+        for seed in [83, 121, 216] {
+            let divide = Divide::new(seed);
+            for i in -32..=32 {
+                let s = i as f32 / 32.;
+                for side in [Vec2::new(1., s), Vec2::new(s, 1.)] {
+                    for edge in [side * EXTENT, -side * EXTENT] {
+                        let ray = eye + (divide.height(edge) - eye) * fraction;
+                        assert!(divide.height(edge * fraction) > ray);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn distant_piste_keeps_both_sides_of_a_bend_between_posts() {
         assert_eq!(piste_coverage(|_, _| false), 0);

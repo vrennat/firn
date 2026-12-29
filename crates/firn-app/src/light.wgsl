@@ -512,9 +512,11 @@ fn farAirWith(p:vec3f,c:vec3f,macroField:f32)->vec3f{
     let blue=mix(vec3f(.083,.204,.406),vec3f(.44,.68,.94),smoothstep(2800.,24000.,d));
     let mist=mix(blue,vec3f(.34,.567,.854),valley*.71)+vec3f(.55,.42,.26)*scatter;
     let thick=(.23+valley*.41)*smoothstep(0.,4000.,d)+valley*.39*smoothstep(2000.,12000.,d);
-    // Clean winter air: less of a grey veil over the valley, and darker, bluer
-    // air between the ridges, so that each stands out from the next.
-    let optical=(.000062*d+thick*.44)*frame.ambient.w/.00043+d*curtain(p);
+    // Put the extra air beyond the ski area. A run on the opposite side
+    // of the valley stays clear even when it is far from the camera.
+    let outer=abs(w.xz-.5*frame.baked.y)-.5*frame.baked.y;
+    let away=select(0.,smoothstep(260.,3050.,max(outer.x,outer.y)),frame.baked.z>0.);
+    let optical=(.000062*d+thick*.44)*frame.ambient.w/.00043+d*curtain(p)+.76*away;
     var deep=mist*mix(vec3f(1.),vec3f(.62,.76,.93),1.-scatter);
     // Cold valley cloud-inversion ribbon pooling below the lower forests in fair weather.
     if frame.baked.z>0. && altitude<1760. && d>420. {
