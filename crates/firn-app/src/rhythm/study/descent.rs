@@ -1,0 +1,371 @@
+//! Closed-loop player for the abstract run. Same audio clock, snow,
+//! controls and renderer used after a drop at the title.
+use super::*;
+use crate::rhythm::Stage;
+use firn_sim::{snapshot::SimEvent, terrain::Terrain};
+
+#[derive(Default)]
+pub(super) struct Pilot {
+    release: Option<f64>,
+    next_turn: f64,
+    rail: f64,
+}
+
+impl Pilot {
+    pub(super) fn input(&mut self, stage: &Stage, line: &Line, t: f64) -> InputFrame {
+        let s = &stage.snap;
+        let slope = &stage.hill;
+        let input = |turn, stance, buttons| InputFrame::from_axes(turn, stance, 0., 0., buttons);
+        let free = Buttons::default();
+        if s.grind.on {
+            let left = (s.grind.end.z - s.grind.at.z) / s.grind.speed;
+            return input(if t - self.rail < 0.31 { 0.99 } else { 0. }, 0., free)
+                .with_body(if left > 0.17 { -1. } else { 1. }, 0.);
+        }
+        self.rail = t;
+        if s.mode == SkierMode::Airborne {
+            // Leave a quarter second between seeing LET GO and opening
+            // up. The test should not need a frame-perfect response.
+            if stage.let_go() {
+                self.release.get_or_insert(t + 0.25);
+            }
+            self.next_turn = t + 0.45;
+            let z = s.com.z;
+            if let Some((i, _)) = slope
+                .flights
+                .iter()
+                .enumerate()
+                .find(|(_, f)| z > f.lip && z < f.catch + 22.)
+                && self.release.is_none_or(|release| t < release)
+            {
+                if i % 2 == 1 {
+                    return input(0., -1., free).with_body(0., -1.);
+                }
+                return input(if i % 3 == 0 { 1. } else { -1. }, 0., Buttons::AIR_SPIN)
+                    .with_body(0., 1.);
+            }
+            return InputFrame::default();
+        }
+        self.release = None;
+        // Turn with the player-facing cue. Hold each push for 170 ms
+        // and go through neutral well ahead of the following beat.
+        let i = line.chart.accents.partition_point(|a| a.at < t - 0.16);
+        if let Some(cue) = line.chart.accents[i..]
+            .iter()
+            .take_while(|a| a.at - t < 0.43)
+            .find(|a| a.gate.is_some())
+        {
+            let side = cue.gate.unwrap();
+            return input(
+                if cue.at - t <= 0.01 {
+                    0.92 * side.sign()
+                } else {
+                    0.
+                },
+                0.,
+                free,
+            );
+        }
+        if t > self.next_turn {
+            return input(0.48 * (3.08 * t).sin(), 0., free);
+        }
+        InputFrame::default()
+    }
+}
+
+fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
+    let mut pilot = Pilot::default();
+    let duration = Run::Flow.length() as f64 - LEAD;
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, duration);
+    println!("Flights {:?}", stage.hill.flights);
+    for frame in 1..=Run::Flow.length() * HZ {
+        let time = frame as f64 / HZ as f64 - LEAD;
+        let input = pilot.input(&stage, &line, time);
+        stage.advance(&mut line, time, input, reduced);
+        observe(frame, &mut stage, &line);
+    }
+    println!("{} points, {} links", line.score, line.hits);
+}
+
+#[test]
+fn course() {
+    let mut peak = 0_f64;
+    let mut rails = 0;
+    let mut tricks = 0;
+    let mut gates = Vec::new();
+    let mut last_hit = 0;
+    let mut previous = crate::camera::View::default();
+    run(false, |frame, stage, line| {
+        let s = &stage.snap;
+        if line.hits != last_hit {
+            last_hit = line.hits;
+            if let Some(link) = line.last
+                && let Move::Gate(side) = link.action
+            {
+                assert!(link.offset.abs() < 0.04);
+                assert_eq!(s.mode, SkierMode::Skiing);
+                assert!(!s.grind.on);
+                gates.push(side);
+            }
+        }
+        peak = peak.max(s.com.y - stage.hill.height(s.com.x, s.com.z));
+        assert_ne!(s.mode, SkierMode::Crashed, "t={} {:?}", line.time, s.com);
+        assert!((line.time + LEAD - stage.ride.snapshot().time).abs() <= 0.0011);
+        let eye = stage.view.eye;
+        assert!(eye.y > stage.hill.height(eye.x, eye.z) + 0.7);
+        assert!(stage.view.direction.is_normalized());
+        if frame > 1 {
+            assert!(stage.view.direction.dot(previous.direction) > 0.995);
+            assert!((stage.view.fov - previous.fov).abs() < 1.2);
+        }
+        previous = stage.view;
+        for e in &s.events {
+            println!("t={:.3} {e:?}", line.time);
+            rails += usize::from(matches!(e, SimEvent::RailOn { .. }));
+            tricks += usize::from(matches!(
+                e,
+                SimEvent::Trick {
+                    landed: firn_sim::skier::Landed::Clean,
+                    ..
+                }
+            ));
+        }
+    });
+    println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
+    assert!(peak > 26.);
+    assert_eq!((tricks, rails, gates.len()), (2, 3, 6));
+    assert!(gates.windows(2).all(|pair| pair[0] != pair[1]));
+}
+
+#[test]
+fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
+    for case in ["slalom", "tuck", "flip"] {
+        let song = Run::Flow.clicks();
+        let chart = Chart::read(&song);
+        let duration = Run::Flow.length() as f64 - LEAD;
+        let (mut stage, mut line) = Stage::course(chart, duration);
+        let mut rails = 0;
+        let mut tricks = 0;
+        let mut carves = [false; 2];
+        for frame in 1..=Run::Flow.length() * HZ {
+            let t = frame as f64 / HZ as f64 - LEAD;
+            let air = stage.snap.mode == SkierMode::Airborne;
+            let axes = |x, y, go| InputFrame::from_axes(x, y, go, 0., Buttons::default());
+            let input = match case {
+                "slalom" => axes(((t + 0.1) * std::f64::consts::TAU).cos().signum(), 0., 0.),
+                "tuck" => axes(0., 1., 1.),
+                _ if air => axes(0., -1., 0.).with_body(-1., 0.),
+                _ => InputFrame::default().with_body(-1., 0.),
+            };
+            stage.advance(&mut line, t, input, false);
+            let s = &stage.snap;
+            assert_ne!(s.mode, SkierMode::Crashed, "{case} at {t}");
+            if s.mode == SkierMode::Skiing && !s.grind.on && s.control.stick.abs() > 0.18 {
+                carves[usize::from(s.control.stick > 0.)] = true;
+            }
+            for event in &s.events {
+                match event {
+                    SimEvent::RailOn { .. } => rails += 1,
+                    SimEvent::Trick {
+                        trick,
+                        landed: firn_sim::skier::Landed::Clean,
+                    } if trick.flips != 0 => tricks += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(rails >= 2, "{case} only touched {rails} boxes");
+        match case {
+            "slalom" => assert_eq!(carves, [true; 2]),
+            "tuck" => assert_eq!(tricks, 0, "a held run-in started a flip"),
+            _ => assert!(tricks >= 2, "a fresh throw should still rotate"),
+        }
+    }
+}
+
+#[test]
+fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
+    let mut history = crate::rhythm::lights::History::default();
+    let mut landings = 0;
+    let mut still = None;
+    run(true, |frame, stage, line| {
+        let view = stage.view;
+        assert_eq!((view.roll, view.fov, view.shot.shutter), (0., 60., 0.));
+        let delta = stage.snap.com - view.eye;
+        assert!((delta.x.hypot(delta.z) - 5.45).abs() < 1e-6);
+        landings += stage
+            .snap
+            .events
+            .iter()
+            .filter(|e| matches!(e, SimEvent::Landing { .. }))
+            .count();
+        if frame.is_multiple_of(15) {
+            let mut lights = history.next(&stage.ride, &stage.snap, line);
+            lights.course(stage, line, false);
+            let active = lights.vertices();
+            lights.course(stage, line, true);
+            assert!(active > lights.vertices());
+            assert_eq!(*still.get_or_insert(lights.vertices()), lights.vertices());
+        }
+    });
+    assert!(landings >= 2);
+}
+
+#[test]
+fn box_contact_and_score_do_not_depend_on_display_rate() {
+    let mut reference = None;
+    for hz in [30, 60, 144] {
+        let duration = Run::Flow.length() as f64 - LEAD;
+        let chart = Chart::read(&Run::Flow.clicks());
+        let (mut stage, mut line) = Stage::course(chart, duration);
+        for i in 1..=hz * 2 {
+            stage.advance(
+                &mut line,
+                f64::from(i) / f64::from(hz) - LEAD,
+                InputFrame::default(),
+                false,
+            );
+        }
+        let link = line.last.expect("the first accent is on a box");
+        assert_eq!(link.action, Move::Grind);
+        let result = (line.hits, line.score, link.at, link.offset);
+        assert_eq!(*reference.get_or_insert(result), result, "{hz} Hz");
+    }
+}
+
+#[test]
+fn delayed_draw_and_rejoin_keep_the_music_clock() {
+    let duration = Run::Flow.length() as f64 - LEAD;
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, duration);
+    let neutral = InputFrame::default();
+    let mut time = -LEAD;
+    for step in 0..60 {
+        // Miss a few frames, then redraw the same device timestamp.
+        time += if step == 24 { 0.62 } else { 0.041 };
+        stage.advance(&mut line, time, neutral, false);
+        if step == 24 {
+            assert!(line.time < time, "bounded work on the stalled frame");
+        }
+    }
+    let tick = stage.snap.tick;
+    stage.advance(&mut line, time, neutral, false);
+    assert_eq!(stage.snap.tick, tick);
+    assert!((line.time - time).abs() < 1e-8);
+    let reset = InputFrame {
+        buttons: Buttons::RESTART,
+        ..Default::default()
+    };
+    time += 0.04;
+    stage.advance(&mut line, time, reset, false);
+    let entry = stage.ride.start().0;
+    for _ in 0..6 {
+        time += 0.04;
+        stage.advance(&mut line, time, reset, false);
+        assert_eq!(stage.ride.start().0, entry, "held restart fires only once");
+        assert_ne!(stage.snap.mode, SkierMode::Crashed);
+        assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0021);
+        assert!((stage.snap.com.z / crate::rhythm::slope::PACE - time - LEAD).abs() < 0.1);
+    }
+    // Restart discards the solver's sub-millisecond remainder. Repeated
+    // taps between ticks must not accumulate drift against the track.
+    for i in 0..16 {
+        time += 1. / 60.;
+        stage.advance(
+            &mut line,
+            time,
+            if i % 2 == 0 { neutral } else { reset },
+            false,
+        );
+        assert!((line.time - time).abs() < 0.0011);
+        assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0011);
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU and an explicit private output directory"]
+fn pictures() {
+    use crate::{
+        capture::{read_pixels, save},
+        controls::InputDevice,
+        render::{Gpu, Renderer, texture},
+        rhythm::hud,
+        ui::UiOverlay,
+    };
+    use wgpu::{Instance, TextureFormat, TextureUsages};
+    const W: u32 = 1280;
+    const H: u32 = 720;
+    let out =
+        std::path::PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut game = session();
+    let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+    let fmt = TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = Renderer::new(&gpu, fmt);
+    let mut ui = UiOverlay::new_headless(&gpu, fmt);
+    ui.replace_hud = true;
+    let theme = ui.theme;
+    let tex = texture(
+        &gpu.device,
+        "Descent",
+        W,
+        H,
+        1,
+        fmt,
+        1,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+    );
+    let view = tex.create_view(&Default::default());
+    let mode = std::env::var("FIRN_RHYTHM_VIEW").unwrap_or_default();
+    let reduced = mode == "reduced";
+    let quiet = reduced || mode == "normal";
+    game.settings.reduced_motion = reduced;
+    let filming = std::env::var_os("FIRN_RHYTHM_MOVIE").is_some();
+    let mut recorder = filming.then(|| capture::movie(&out, Run::Flow));
+    let mut prev = 0;
+    let mut number = 0;
+    renderer.cfg = game.render_cfg;
+    run(reduced, |frame, stage, line| {
+        let selected = frame.is_multiple_of(60);
+        renderer.afterglow.stage(stage, line, quiet);
+        if filming && frame % 2 != 0
+            || !filming && !selected && (frame % 20 != 0 || frame - prev < 4)
+        {
+            return;
+        }
+        prev = frame;
+        stage.draw(&game, &mut renderer, &gpu, &view, [W, H]);
+        if !selected && !filming {
+            return;
+        }
+        ui.draw_headless_with(
+            &gpu,
+            &view,
+            [W, H],
+            1.,
+            &mut game,
+            InputDevice::Gamepad,
+            vec![],
+            |ctx, game| hud::arcade(ctx, &theme, game, line, stage),
+        );
+        let pixels = read_pixels(&gpu, &tex, tex.size());
+        if let Some(child) = recorder.as_mut() {
+            use std::io::Write;
+            child.stdin.as_mut().unwrap().write_all(&pixels).unwrap();
+        }
+        if selected {
+            number += 1;
+            println!(
+                "{number:02} t={:.3} {:?} score {}",
+                line.time + LEAD,
+                line.chart.light(line.time),
+                line.score
+            );
+            save(&out.join(format!("{number:02}.png")), tex.size(), &pixels).unwrap();
+        }
+    });
+    if let Some(mut child) = recorder {
+        assert!(child.wait().unwrap().success());
+    }
+}

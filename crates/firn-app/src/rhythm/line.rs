@@ -1,0 +1,675 @@
+//! Read the skier after physics. The line has no write access to the
+//! simulation, replay, progression, snow, camera or run clock.
+use super::chart::{Accent, Chart};
+use super::player::LEAD;
+use super::slalom::{Side, Stick};
+use firn_sim::{
+    grind::Exit,
+    skier::{Landed, Trick},
+    snapshot::{SimEvent, SkierMode, Snapshot},
+};
+use glam::{DVec2, Vec3Swizzles};
+
+pub(super) const WINDOW: f64 = 0.18;
+pub(super) const PREVIEW: f64 = 2.4;
+// Sim only confirms departure after 120 ms clear of the snow. Judge the lip.
+const TAKEOFF_DELAY: f64 = 0.12;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Move {
+    Gate(Side),
+    Carve,
+    Launch,
+    Grind,
+    Slide,
+    Pop,
+    Grab,
+    Spin,
+    Land,
+    Trick(Trick),
+}
+
+impl Move {
+    fn base(self) -> usize {
+        match self {
+            Self::Carve => 100,
+            Self::Gate(_) | Self::Launch | Self::Grind => 200,
+            Self::Slide | Self::Land | Self::Spin => 300,
+            Self::Pop | Self::Grab => 400,
+            Self::Trick(t) => {
+                500 + 100 * usize::from(t.spins.unsigned_abs())
+                    + 250 * usize::from(t.flips.unsigned_abs())
+                    + 200 * usize::from(t.grab.is_some())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Link {
+    pub at: f64,
+    pub offset: f64,
+    pub action: Move,
+    pub points: usize,
+    pub point: DVec2,
+}
+
+pub(super) struct Line {
+    pub chart: Chart,
+    pub time: f64,
+    pub duration: f64,
+    pub direction: DVec2,
+    pub speed: f64,
+    pub chain: usize,
+    pub best: usize,
+    pub hits: usize,
+    pub score: usize,
+    pub last: Option<Link>,
+    next: usize,
+    right: Option<bool>,
+    stick: Stick,
+    in_flight: bool,
+    grabbed_at: Option<f64>,
+}
+
+impl Line {
+    pub fn new(chart: Chart, duration: f64) -> Self {
+        Self {
+            chart,
+            duration,
+            time: -LEAD,
+            direction: DVec2::ZERO,
+            speed: 0.,
+            chain: 0,
+            best: 0,
+            hits: 0,
+            score: 0,
+            last: None,
+            next: 0,
+            right: None,
+            stick: Stick::default(),
+            in_flight: false,
+            grabbed_at: None,
+        }
+    }
+
+    pub fn upcoming(&self) -> impl Iterator<Item = Accent> + '_ {
+        self.chart.accents[self.next..]
+            .iter()
+            .copied()
+            .skip_while(|a| a.at < self.time - WINDOW)
+            .take_while(|a| a.at <= self.time + PREVIEW)
+    }
+
+    pub fn multiplier(&self) -> usize {
+        1 + (self.chain.saturating_sub(1) / 3).min(5)
+    }
+
+    fn follow(&mut self, dt: f64, s: &Snapshot) {
+        let velocity = s.velocity.xz();
+        let heading = velocity.normalize_or(s.pelvis.forward().xz().normalize_or(DVec2::Y));
+        // Turn the wave with the line of travel, not with a spinning body.
+        if self.direction == DVec2::ZERO {
+            self.direction = heading;
+            self.speed = velocity.length().clamp(8., 48.);
+        } else {
+            let blend = 1. - (-dt * 5.).exp();
+            self.direction = DVec2::from_angle(self.direction.angle_to(heading) * blend)
+                .rotate(self.direction)
+                .normalize_or(heading);
+            self.speed += (velocity.length().clamp(8., 48.) - self.speed) * blend;
+        }
+    }
+
+    fn edge(&mut self, s: &Snapshot) -> bool {
+        if s.mode != SkierMode::Skiing || s.grind.on || s.control.stick.abs() < 0.08 {
+            return false;
+        }
+        let [l, r] = s.skis;
+        let load = l.load + r.load;
+        let angle = (l.load * l.edge_angle + r.load * r.edge_angle) / load.max(1.);
+        if load < 90. || angle.abs() < 0.075 || angle * s.control.edge_target <= 0. {
+            return false;
+        }
+        let right = angle > 0.;
+        self.right.replace(right) != Some(right)
+    }
+
+    pub fn step(&mut self, now: f64, s: &Snapshot) {
+        self.riding(now, s, None);
+    }
+
+    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: Option<f64>) {
+        let tap = steering.and_then(|x| self.stick.tap(x));
+        let dt = (now - self.time).clamp(0., 0.1);
+        self.time = self.time.max(now);
+        let lift = s.events.contains(&SimEvent::Takeoff);
+        // Sim::notice counts the unloaded frames before confirming air.
+        // Keep the cue available to that verdict only. All other actions
+        // still use the normal timing window.
+        let off_snow = !s.grind.on && s.skis.iter().all(|ski| ski.load <= 20.);
+        let wait = if lift || off_snow || s.mode == SkierMode::Airborne {
+            TAKEOFF_DELAY
+        } else {
+            0.
+        };
+        while self
+            .chart
+            .accents
+            .get(self.next)
+            .is_some_and(|a| self.time > a.at + WINDOW + if a.gate.is_none() { wait } else { 0. })
+        {
+            self.chain = 0;
+            self.next += 1;
+        }
+
+        if s.mode == SkierMode::Crashed
+            || s.events.iter().any(|e| {
+                matches!(
+                    e,
+                    SimEvent::Restart
+                        | SimEvent::Crash { .. }
+                        | SimEvent::Trick {
+                            landed: Landed::Bail,
+                            ..
+                        }
+                )
+            })
+        {
+            self.right = None;
+            self.last = None;
+            self.chain = 0;
+            self.direction = DVec2::ZERO;
+            self.grabbed_at = None;
+            self.in_flight = false;
+            return;
+        }
+        self.follow(dt, s);
+        if s.velocity.length_squared() < 9. {
+            self.in_flight = false;
+            self.grabbed_at = None;
+            self.right = None;
+            return;
+        }
+
+        // A player may be opening up for the landing on this very beat.
+        // Accept a grab released a few frames early, only in the same air.
+        if s.mode != SkierMode::Airborne || lift {
+            self.grabbed_at = None;
+        }
+        if s.mode == SkierMode::Airborne && s.trick.grab.is_some() {
+            self.grabbed_at = Some(self.time);
+        }
+        // Automatic steering can set a real edge. Only the player
+        // can claim the turn for it.
+        let carve = steering.is_none_or(|x| x.abs() > 0.08) && self.edge(s);
+        let trick = s.events.iter().find_map(|e| match *e {
+            SimEvent::Trick {
+                trick,
+                landed: Landed::Clean,
+            } => Some(trick),
+            _ => None,
+        });
+        let landing = s
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Landing { .. }));
+        let pop = s.events.iter().any(|e| {
+            matches!(
+                e,
+                SimEvent::RailOff {
+                    exit: Exit::Pop,
+                    ..
+                }
+            )
+        });
+        let rail = s
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::RailOn { .. }));
+        // Firn normally judges the trick a few tenths after contact. Upgrade
+        // that landing in place. The verdict never consumes another accent.
+        if !landing
+            && let Some(t) = trick
+            && let Some(link) = self.last.as_mut()
+            && link.action == Move::Land
+            && self.time - link.at < 1.2
+        {
+            link.action = Move::Trick(t);
+            let extra = link.action.base() - Move::Land.base();
+            self.score += extra;
+            link.points += extra;
+        }
+        // A ski can touch down one tick before locking onto the box.
+        // A hop of up to 240 ms (120 to confirm air, 120 to settle)
+        // is one move. Skip the landing bonus and let the grind claim it.
+        let short_hop = self
+            .last
+            .is_some_and(|old| old.action == Move::Launch && self.time - old.at <= TAKEOFF_DELAY);
+        let bank = self.in_flight && landing && !short_hop;
+        if landing || rail {
+            self.in_flight = false;
+        }
+        // A rail can still be under the skis on the beat and release a
+        // few frames later. The pop gets priority over holding that slide.
+        // Likewise a loaded edge just before a jump. Upgrade in place.
+        let point = (s.skis[0].pose.p.xz() + s.skis[1].pose.p.xz()) * 0.5;
+        if let Some(old) = self.last {
+            let upgrade = match old.action {
+                Move::Slide | Move::Grind if pop => Some((Move::Pop, 0.)),
+                Move::Carve if rail => Some((Move::Grind, 0.)),
+                Move::Launch if rail && short_hop => Some((Move::Grind, -TAKEOFF_DELAY)),
+                Move::Carve if lift => Some((Move::Launch, TAKEOFF_DELAY)),
+                _ => None,
+            };
+            if let Some((action, delay)) = upgrade {
+                let offset = old.offset + (self.time - old.at) - delay;
+                if offset.abs() <= WINDOW {
+                    let points = action.base() * self.multiplier();
+                    self.score += points - old.points;
+                    self.last = Some(Link {
+                        at: self.time,
+                        action,
+                        point,
+                        points,
+                        offset,
+                    });
+                    self.in_flight = action != Move::Grind;
+                    return;
+                }
+            }
+        }
+        let target = self.chart.accents.get(self.next);
+        let offset = target.map_or(f64::INFINITY, |a| self.time - a.at);
+        let gate = target.and_then(|a| a.gate);
+        // Posts need an intentional turn on loaded skis. Neither
+        // automatic steering, carrying an edge nor a previous jump
+        // can claim one. A linked landing can still pay its bonus.
+        let action = if let Some(side) = gate
+            && !bank
+        {
+            if tap != Some(side) || s.grind.on || s.mode != SkierMode::Skiing || off_snow {
+                return;
+            }
+            Move::Gate(side)
+        } else if pop {
+            Move::Pop
+        } else if rail {
+            Move::Grind
+        } else if landing {
+            trick.map_or(Move::Land, Move::Trick)
+        } else if lift && (offset - TAKEOFF_DELAY).abs() <= WINDOW {
+            Move::Launch
+        } else if carve {
+            Move::Carve
+        } else if offset >= 0. && s.grind.on && s.grind.speed.abs() > 2. {
+            if s.grind.yaw.sin().abs() > 0.5 {
+                Move::Slide
+            } else {
+                Move::Grind
+            }
+        } else if offset >= 0. && self.grabbed_at.is_some_and(|at| self.time - at < 0.08) {
+            Move::Grab
+        } else if offset >= 0. && s.mode == SkierMode::Airborne && s.trick.on {
+            Move::Spin
+        } else {
+            return;
+        };
+        let offset = if action == Move::Launch {
+            offset - TAKEOFF_DELAY
+        } else {
+            offset
+        };
+        let timed = offset.abs() <= WINDOW && (gate.is_none() || matches!(action, Move::Gate(_)));
+        // Carry a linked launch or grab to its actual touchdown, even
+        // between accents. No second beat or multiplier for the bonus.
+        if !timed && !bank {
+            return;
+        }
+        if timed {
+            self.next += 1;
+            self.hits += 1;
+            self.chain += 1;
+            self.best = self.best.max(self.chain);
+            self.in_flight |= matches!(action, Move::Launch | Move::Pop | Move::Spin | Move::Grab);
+        }
+        let multiplier = if timed { self.multiplier() } else { 1 };
+        let points = if matches!(action, Move::Trick(_)) {
+            Move::Land.base() * multiplier + (action.base() - Move::Land.base())
+        } else {
+            action.base() * multiplier
+        } + if bank && timed { 200 * multiplier } else { 0 };
+        self.score += points;
+        self.last = Some(Link {
+            at: self.time,
+            offset,
+            action,
+            points,
+            point,
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rhythm::decode::Song;
+    use glam::DVec3;
+
+    fn line() -> Line {
+        let mut song = Song {
+            rate: 8_000,
+            frames: vec![[0; 2]; 32_000],
+        };
+        for i in 1..4 {
+            song.frames[i * 8000] = [24000; 2];
+        }
+        Line::new(Chart::read(&song), 4.)
+    }
+
+    fn turn(right: bool) -> Snapshot {
+        let mut s = Snapshot {
+            velocity: DVec3::Z * 10.,
+            ..Default::default()
+        };
+        s.control.edge_target = if right { 0.3 } else { -0.3 };
+        s.control.stick = s.control.edge_target;
+        for ski in &mut s.skis {
+            ski.edge_angle = s.control.edge_target;
+            ski.load = 360.;
+        }
+        s
+    }
+
+    #[test]
+    fn a_post_needs_a_new_push_to_the_shown_side_on_snow() {
+        let mut run = line();
+        for (a, side) in run
+            .chart
+            .accents
+            .iter_mut()
+            .zip([Side::Left, Side::Right, Side::Left])
+        {
+            a.gate = Some(side);
+        }
+        let on_snow = turn(true);
+        run.riding(0.70, &on_snow, Some(-1.));
+        run.riding(0.98, &on_snow, Some(-0.22));
+        run.riding(1.00, &on_snow, Some(-0.85));
+        run.riding(1.01, &on_snow, Some(0.8));
+        assert_eq!(run.hits, 0, "early hold, noise and wrong side");
+        run.riding(1.08, &on_snow, Some(-0.8));
+        assert_eq!(run.last.unwrap().action, Move::Gate(Side::Left));
+        run.riding(1.91, &turn(false), Some(0.4));
+        assert_eq!((run.hits, run.chain, run.score), (2, 2, 400));
+        let mut air = on_snow.clone();
+        air.mode = SkierMode::Airborne;
+        run.riding(2.94, &air, Some(-1.));
+        run.riding(3., &on_snow, Some(-1.));
+        run.riding(3.01, &on_snow, Some(0.));
+        run.riding(3.20, &on_snow, Some(-1.));
+        assert_eq!((run.hits, run.chain), (2, 0));
+    }
+
+    #[test]
+    fn a_post_cannot_be_collected_by_assists_or_a_landing_bonus() {
+        let mut run = line();
+        run.chart.accents[0].gate = Some(Side::Right);
+        run.riding(0.99, &turn(true), Some(0.));
+        run.in_flight = true;
+        let mut touching = turn(false);
+        touching.events.push(SimEvent::Landing { speed: 4. });
+        run.riding(1., &touching, Some(0.));
+        assert_eq!((run.hits, run.score), (0, Move::Land.base()));
+        run.riding(1.07, &turn(true), Some(0.56));
+        assert_eq!(run.last.unwrap().action, Move::Gate(Side::Right));
+        assert_eq!(run.hits, 1);
+    }
+
+    #[test]
+    fn stable_edges_never_farm_a_chain_and_a_miss_does_not_end_the_run() {
+        let mut run = line();
+        run.step(0.94, &turn(true));
+        assert_eq!(run.chain, 1);
+        run.step(1.08, &turn(false));
+        run.step(2.01, &turn(false));
+        assert_eq!(run.hits, 1);
+        run.step(2.2, &turn(false));
+        assert_eq!(run.chain, 0);
+        let mut down = turn(false);
+        down.events.push(SimEvent::Landing { speed: 3. });
+        run.step(3.12, &down);
+        let link = run.last.unwrap();
+        assert!(link.action == Move::Land && (link.offset - 0.12).abs() < 1e-6);
+        assert_eq!(run.hits, 2);
+        assert_eq!(run.best, 1);
+        assert_eq!(run.upcoming().count(), 0);
+    }
+
+    #[test]
+    fn a_short_hop_onto_the_box_is_one_grind() {
+        for (parts, carve) in [(1, false), (2, false), (3, false), (1, true), (3, true)] {
+            let mut run = line();
+            let mut s = turn(false);
+            if carve {
+                run.step(0.89, &s);
+                assert_eq!(run.last.unwrap().action, Move::Carve);
+            }
+            s.mode = SkierMode::Airborne;
+            s.events = vec![SimEvent::Takeoff];
+            if parts > 1 {
+                run.step(1.05, &s);
+                s.events.clear();
+            }
+            s.mode = SkierMode::Skiing;
+            s.events.push(SimEvent::Landing { speed: 0.65 });
+            if parts == 3 {
+                run.step(1.059, &s);
+                s.events.clear();
+            }
+            s.grind.on = true;
+            s.events.push(SimEvent::RailOn {
+                matter: firn_sim::grind::Matter::Plastic,
+                speed: 0.65,
+            });
+            run.step(1.06, &s);
+            let link = run.last.unwrap();
+            assert_eq!((run.score, run.hits, run.chain), (200, 1, 1));
+            assert_eq!(link.action, Move::Grind);
+            assert!((link.offset - 0.06).abs() < 1e-6);
+            assert!(!run.in_flight);
+        }
+    }
+
+    #[test]
+    fn rail_slide_pop_and_flight_bank_once_per_accent() {
+        let mut run = line();
+        let mut s = turn(false);
+        s.grind.on = true;
+        s.grind.speed = 9.;
+        s.grind.yaw = 1.4;
+        run.step(0.9, &s);
+        assert_eq!(run.hits, 0);
+        for i in 0..40 {
+            run.step(1. + f64::from(i) * 0.01, &s);
+        }
+        assert_eq!(run.last.unwrap().action, Move::Slide);
+        assert_eq!(run.score, 300);
+        s.grind.on = false;
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::RailOff {
+            matter: firn_sim::grind::Matter::Steel,
+            exit: Exit::Pop,
+        });
+        run.step(1.99, &s);
+        assert_eq!(run.last.unwrap().action, Move::Pop);
+        s.events.clear();
+        s.trick.on = true;
+        run.step(3., &s);
+        assert_eq!(run.last.unwrap().action, Move::Spin);
+        s.mode = SkierMode::Skiing;
+        s.events.push(SimEvent::Landing { speed: 5. });
+        s.events.push(SimEvent::Trick {
+            trick: Trick {
+                spins: 2,
+                ..Default::default()
+            },
+            landed: Landed::Clean,
+        });
+        run.step(3.65, &s);
+        assert_eq!(run.last.unwrap().points, 700);
+        assert_eq!(run.score, 1700);
+        assert_eq!(run.hits, 3);
+        run.step(3.66, &s);
+        assert_eq!(run.score, 1700);
+    }
+
+    #[test]
+    fn popping_just_after_a_slide_upgrades_the_same_beat() {
+        let mut run = line();
+        let mut s = turn(true);
+        s.grind.on = true;
+        s.grind.yaw = 1.4;
+        s.grind.speed = 13.;
+        run.step(1., &s);
+        assert_eq!(run.last.unwrap().action, Move::Slide);
+        s.grind.on = false;
+        s.events.push(SimEvent::RailOff {
+            matter: firn_sim::grind::Matter::Plastic,
+            exit: Exit::Pop,
+        });
+        run.step(1.033, &s);
+        run.step(1.04, &s);
+        assert_eq!(run.last.unwrap().action, Move::Pop);
+        assert!((run.last.unwrap().offset - 0.033).abs() < 1e-5);
+        assert_eq!((run.score, run.hits, run.chain), (400, 1, 1));
+        s.events = vec![SimEvent::Landing { speed: 3. }];
+        run.step(1.65, &s);
+        assert_eq!((run.score, run.hits, run.chain), (700, 1, 1));
+    }
+
+    #[test]
+    fn lip_beats_the_edge_and_bonus_uses_no_multiplier() {
+        let mut run = line();
+        run.chain = 3;
+        run.step(1., &turn(true));
+        assert_eq!((run.multiplier(), run.score), (2, 200));
+        let mut s = turn(false);
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::Takeoff);
+        run.step(1.20, &s);
+        assert_eq!(run.last.unwrap().action, Move::Launch);
+        assert_eq!((run.score, run.hits), (400, 1));
+        s.mode = SkierMode::Skiing;
+        s.events = vec![SimEvent::Landing { speed: 3. }];
+        run.step(1.73, &s);
+        assert_eq!((run.score, run.hits), (700, 1));
+    }
+
+    #[test]
+    fn a_delayed_trick_verdict_cannot_take_the_next_beat() {
+        let mut run = line();
+        let mut s = turn(true);
+        s.events.push(SimEvent::Landing { speed: 4. });
+        run.step(1., &s);
+        let touchdown = run.last.unwrap();
+        assert_eq!(touchdown.action, Move::Land);
+        let trick = Trick {
+            flips: -1,
+            ..Default::default()
+        };
+        s.events = vec![SimEvent::Trick {
+            trick,
+            landed: Landed::Clean,
+        }];
+        run.step(1.85, &s);
+        run.step(1.90, &s);
+        assert_eq!(run.score, 750);
+        assert_eq!(run.last.unwrap().at, touchdown.at);
+        assert_eq!(run.last.unwrap().action, Move::Trick(trick));
+        assert_eq!(run.hits, 1);
+        run.step(1.98, &turn(false));
+        assert_eq!(run.hits, 2);
+    }
+
+    #[test]
+    fn launch_uses_the_lip_and_a_bail_cancels_the_bonus() {
+        let mut run = line();
+        let mut s = turn(false);
+        // At the lip and for 120 ms afterwards, Sim still reports skiing
+        // with the skis unloaded. The 180 ms window ends during this time.
+        for ski in &mut s.skis {
+            ski.load = 0.;
+        }
+        run.step(1.14, &s);
+        run.step(1.20, &s);
+        run.step(1.24, &s);
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::Takeoff);
+        run.step(1.26, &s);
+        let link = run.last.unwrap();
+        assert_eq!(link.action, Move::Launch);
+        assert!((link.offset - 0.14).abs() < 0.001);
+        s.events = vec![SimEvent::Trick {
+            trick: Trick::default(),
+            landed: Landed::Bail,
+        }];
+        run.step(1.55, &s);
+        s.mode = SkierMode::Skiing;
+        s.events = vec![SimEvent::Landing { speed: 5. }];
+        run.step(1.65, &s);
+        assert_eq!((run.chain, run.hits, run.score), (0, 1, 200));
+    }
+
+    #[test]
+    fn confirmation_grace_does_not_extend_the_window_for_other_actions() {
+        let mut run = line();
+        let mut s = turn(false);
+        for ski in &mut s.skis {
+            ski.load = 0.;
+        }
+        run.step(1.20, &s);
+        assert_eq!(run.upcoming().next().unwrap().at, 2.);
+        s.events.push(SimEvent::Landing { speed: 3. });
+        run.step(1.24, &s);
+        assert_eq!(run.hits, 0);
+        s.events = vec![SimEvent::Takeoff];
+        run.step(1.32, &s);
+        assert_eq!(run.hits, 0);
+        run.step(2.12, &s);
+        assert_eq!(run.hits, 1);
+        s.velocity = DVec3::ZERO;
+        s.events = vec![SimEvent::Landing { speed: 2. }];
+        run.step(2.45, &s);
+        s.velocity = DVec3::Z * 15.;
+        run.step(2.62, &s);
+        assert_eq!(run.score, Move::Launch.base());
+    }
+
+    #[test]
+    fn empty_pressure_stationary_air_and_crash_do_not_count() {
+        let mut run = line();
+        for mut s in [turn(true), turn(false)] {
+            s.velocity = DVec3::ZERO;
+            run.step(0.93, &s);
+            s.velocity = DVec3::Z * 8.;
+            s.mode = SkierMode::Airborne;
+            run.step(0.95, &s);
+            s.mode = SkierMode::Skiing;
+            for ski in &mut s.skis {
+                ski.load = 0.;
+            }
+            run.step(0.96, &s);
+        }
+        assert_eq!(run.hits, 0);
+        run.step(1.0, &turn(true));
+        run.step(2.0, &turn(false));
+        assert_eq!(run.chain, 2);
+        let mut fall = turn(true);
+        fall.mode = SkierMode::Crashed;
+        fall.events.push(SimEvent::Landing { speed: 9. });
+        run.step(3., &fall);
+        assert_eq!(run.chain, 0);
+        assert_eq!(run.best, 2);
+        assert!(run.last.is_none());
+    }
+}

@@ -182,6 +182,8 @@ struct Game {
     net: Option<crate::net::Net>,
     locals: crate::net::local::Locals,
     audio: Option<AudioEngine>,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    rhythm: crate::rhythm::Rhythm,
     haptics: HapticsController<crate::haptics::PlatformSink>,
     input: Controls,
     cursor: SkiCursor,
@@ -307,6 +309,8 @@ impl Game {
             net: None,
             locals: Default::default(),
             audio: None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            rhythm: Default::default(),
             haptics,
             input: Controls::new(),
             cursor: SkiCursor::default(),
@@ -372,6 +376,8 @@ impl Game {
     }
 
     fn shutdown(&mut self) {
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm.suspend();
         self.cursor.release(&*self.window);
         self.haptics.set_paused(true);
         self.haptics.sink_mut().stop();
@@ -464,6 +470,8 @@ impl Game {
         // Out of sight nothing waits for the screen: do not run in circles.
         #[cfg(not(target_arch = "wasm32"))]
         if self.gone() {
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            self.rhythm.suspend();
             self.cursor.release(&*self.window);
             std::thread::sleep(std::time::Duration::from_millis(16));
             return;
@@ -495,6 +503,8 @@ impl Game {
             // The same, as a Mac says it.
             #[cfg(not(target_arch = "wasm32"))]
             Frame::Occluded => {
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                self.rhythm.suspend();
                 self.cursor.release(&*self.window);
                 std::thread::sleep(std::time::Duration::from_millis(16));
                 return;
@@ -599,6 +609,12 @@ impl Game {
             .ride
             .sim()
             .is_some_and(|s| s.skier.tricks.in_switch());
+        let (aloft, soaring) = (self.session.aloft(), self.session.soaring());
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let (backwards, aloft, soaring) = self
+            .rhythm
+            .stage(&self.session)
+            .map_or((backwards, aloft, soaring), |stage| stage.controls());
         let (mut sim_input, mut look, mut actions) = self.input.poll_frame(
             dt,
             InputOptions {
@@ -615,9 +631,9 @@ impl Game {
                             .replay_player
                             .as_ref()
                             .is_some_and(|p| p.is_free_orbit())),
-                aloft: self.session.aloft(),
+                aloft,
                 backwards,
-                soaring: self.session.soaring(),
+                soaring,
             },
         );
         if had_pad && !self.input.gamepad_connected() {
@@ -659,7 +675,13 @@ impl Game {
         {
             self.logbook.input_ms = ((sim_t0 - time) * 1000.) as f32;
         }
-        if !note_frozen {
+        let advance_session = !note_frozen;
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let advance_session = advance_session
+            && !self
+                .rhythm
+                .drive(&mut self.session, sim_input, actions.pause, dt);
+        if advance_session {
             self.session.step_frame(dt, sim_input, look, actions);
         }
         // Release for keyboard and controller transitions before rendering the UI.
@@ -698,6 +720,15 @@ impl Game {
                 net.follow(&mut self.session.ride);
             }
         }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm.frame(
+            &mut self.session,
+            self.focused && !self.cursor.occluded && !self.cursor.suspended && !note_frozen,
+            offline,
+        );
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm
+            .light(&self.session, &mut self.renderer.afterglow);
         self.renderer.cfg = self.session.render_cfg;
         if self.session.take_camera_cut() {
             self.renderer.camera_cut();
@@ -716,7 +747,13 @@ impl Game {
         self.haptics.set_focused(self.focused);
         self.haptics.set_paused(!haptics_active);
         if haptics_active {
-            self.haptics.update(&self.session.last_snapshot, dt as f32);
+            let skier = &self.session.last_snapshot;
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            let skier = self
+                .rhythm
+                .stage(&self.session)
+                .map_or(skier, |stage| &stage.snap);
+            self.haptics.update(skier, dt as f32);
         } else {
             self.haptics.sink_mut().poll();
         }
@@ -755,15 +792,20 @@ impl Game {
                 engine.push_event(crate::audio::SoundEvent::Finish);
             }
             if !audio_paused {
-                let s = &self.session.last_snapshot;
-                let view = self.session.last_view;
-                let mut state = SoundState::on_hill(
-                    s,
+                let (s, ride, sluff, view) = (
+                    &self.session.last_snapshot,
                     &self.session.ride,
                     self.session.audible_sluff(),
-                    view,
-                    self.renderer.cfg.storm,
+                    self.session.last_view,
                 );
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                let (s, ride, sluff, view) = self
+                    .rhythm
+                    .stage(&self.session)
+                    .map_or((s, ride, sluff, view), |stage| {
+                        (&stage.snap, &stage.ride, None, stage.view)
+                    });
+                let mut state = SoundState::on_hill(s, ride, sluff, view, self.renderer.cfg.storm);
                 for knock in knocks {
                     engine.push_event(crate::audio::SoundEvent::gate(knock, s, state.head_yaw));
                 }
@@ -784,6 +826,16 @@ impl Game {
         let target = surface_target;
         #[cfg(target_arch = "wasm32")]
         let draw_t0 = now();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let custom = self.rhythm.draw(
+            &self.session,
+            &mut self.renderer,
+            &self.gpu,
+            &target,
+            [self.cfg.width, self.cfg.height],
+        );
+        #[cfg(not(all(feature = "rhythm", not(target_arch = "wasm32"))))]
+        let custom = false;
         if matches!(
             self.session.screen,
             Screen::Loading { .. } | Screen::Places | Screen::MountainMap
@@ -812,7 +864,7 @@ impl Game {
                 });
             }
             self.gpu.queue.submit([enc.finish()]);
-        } else {
+        } else if !custom {
             let snap = self.session.last_snapshot.clone();
             let view = self.session.view();
             let (clear_spray, mut spray) = self.session.take_pending_spray();
@@ -885,6 +937,10 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let mut note_closed = false;
         let device = self.input.last_device();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        {
+            self.ui.replace_hud = custom && self.session.screen == Screen::Skiing;
+        }
         let ui_cmd = {
             #[cfg(not(target_arch = "wasm32"))]
             let tuning_open = self.tuning_open && !framing;
@@ -931,6 +987,10 @@ impl Game {
                     }
                     #[cfg(target_arch = "wasm32")]
                     let _ = session;
+                    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                    if !tuning_open && !note_frozen {
+                        self.rhythm.paint(ctx, &ui_theme, session);
+                    }
                     self.cursor.apply_icon(ctx);
                 },
             )
@@ -1144,12 +1204,18 @@ impl App {
     fn draw_and_check_smoke(&mut self, el: &ActiveEventLoop) {
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
-        g.draw(el);
-        // A smoke test of a drop has nobody to press the button.
-        if self.smoke.is_some()
-            && self.choice != Default::default()
-            && g.session.screen == Screen::Title
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if g.session.screen == Screen::Title
+            && let Some(path) = self.choice.track.take()
         {
+            g.rhythm.start(&mut g.session, path);
+        }
+        g.draw(el);
+        let smoke_drop = self.smoke.is_some() && self.choice != Default::default();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let smoke_drop = smoke_drop && !g.rhythm.starting();
+        // A smoke test of a drop has nobody to press the button.
+        if smoke_drop && g.session.screen == Screen::Title {
             g.session.begin_drop_in();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1187,6 +1253,8 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if let Some(g) = self.game.borrow_mut().as_mut() {
             g.cursor.suspended = true;
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            g.rhythm.suspend();
             g.cursor.release(&*g.window);
         }
     }
@@ -1246,6 +1314,8 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let smoke = smoke && self.choice.track.is_none();
         #[cfg(not(target_arch = "wasm32"))]
         let net = self.net.take();
         let choice = self.choice.clone();
@@ -1317,6 +1387,19 @@ impl ApplicationHandler for App {
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
         g.cursor.on_window_event(&*g.window, &event);
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        match &event {
+            // Keep local paths out of UI state and the feedback recorder.
+            WindowEvent::DroppedFile(file) => {
+                if g.net.is_none() && !g.tuning_open {
+                    g.rhythm.file(&mut g.session, file.clone());
+                }
+                return;
+            }
+            WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled => return,
+            WindowEvent::Focused(false) | WindowEvent::Occluded(true) => g.rhythm.suspend(),
+            _ => {}
+        }
 
         if matches!(
             &event,
@@ -1394,6 +1477,10 @@ impl ApplicationHandler for App {
                     let block_keys = false;
                     if event.state.is_pressed() {
                         if g.focused && !event.repeat && !block_keys && !consumed {
+                            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                            if !g.tuning_open {
+                                g.rhythm.key(&mut g.session, key);
+                            }
                             g.input.key_event(key, true);
                         }
                     } else {

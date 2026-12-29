@@ -1,0 +1,229 @@
+//! Deterministic runs on the real Freight Yard hill. Only the start mark
+//! and the stick inputs are staged. No sample, track or saved run is needed.
+use super::{Chart, GameSession, Line, decode::Song, line::Move, player::LEAD};
+use crate::settings::UserSettings;
+use firn_sim::{
+    input::{Buttons, InputFrame},
+    sim::Spawn,
+    snapshot::SkierMode,
+};
+use glam::{DVec2, DVec3};
+
+mod capture;
+mod descent;
+mod import;
+mod route;
+
+const RATE: u32 = 48_000;
+const HZ: usize = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Run {
+    Carve,
+    Rail,
+    Air,
+    Flow,
+}
+
+impl Run {
+    fn start(self, drop: Spawn) -> Spawn {
+        let (x, z, speed) = match self {
+            Self::Carve => (1872., 1782., 9.),
+            Self::Rail => (1858., 1800., 9.),
+            Self::Air => (1885., 2175., 20.),
+            Self::Flow => return drop,
+        };
+        Spawn {
+            x,
+            z,
+            speed,
+            heading: DVec3::Z,
+        }
+    }
+
+    fn length(self) -> usize {
+        match self {
+            Self::Carve => 11,
+            Self::Rail => 7,
+            Self::Air => 8,
+            Self::Flow => 31,
+        }
+    }
+
+    fn ticks(self) -> &'static [f64] {
+        // Seconds on the run clock, including silent lead. The last two
+        // fixtures target the rail entry, pop, launch, grab and touchdown.
+        match self {
+            Self::Carve => &[1.8, 2.8, 3.8, 4.8, 5.8, 6.8, 7.8, 8.8, 9.8],
+            Self::Rail => &[1.9, 2.8, 3.7, 4.52, 5.25],
+            Self::Air => &[1.84, 3.02, 3.72, 5.04, 6.12],
+            Self::Flow => &[
+                1.8, 2.92, 3.82, 5.1, 6.40, 7.18, 7.95, 8.69, 9.94, 10.86, 11.94, 13.68, 15.28,
+                16.4, 18.0, 19.15, 20., 21., 21.73, 22.46, 24.1, 25.25, 26.41, 27.50, 28.36, 29.57,
+            ],
+        }
+    }
+
+    fn clicks(self) -> Song {
+        let rate = RATE as usize;
+        let mut frames = vec![[0; 2]; self.length() * rate - (LEAD * rate as f64) as usize];
+        let mut noise = 6123_u32;
+        for (i, &at) in self.ticks().iter().enumerate() {
+            let big = match self {
+                Self::Carve => i >= 4,
+                Self::Rail => i >= 2,
+                Self::Air => (1..=3).contains(&i),
+                Self::Flow => matches!(i, 5..=7 | 11..=13 | 17..=19 | 23..=25),
+            };
+            // A short filtered noise click. Longer, louder transients
+            // exercise the section detector independently of turn speed.
+            let n = if big { rate / 9 } else { rate / 29 };
+            let start = ((at - LEAD) * rate as f64).round() as usize;
+            let mut x = 0.;
+            for (j, pair) in frames[start..start + n].iter_mut().enumerate() {
+                noise ^= noise << 13;
+                noise ^= noise >> 17;
+                noise ^= noise << 5;
+                let white = (noise as i32) as f64 / i32::MAX as f64;
+                let low = i % 2 == 1;
+                x += (white - x) * if low { 0.044 } else { 0.85 };
+                let envelope = (-4. * j as f64 / n as f64).exp();
+                let gain = if low { 44_000. } else { 13_000. };
+                *pair = [(x * gain * envelope * if big { 1. } else { 0.42 }) as i16; 2];
+            }
+        }
+        Song { rate: RATE, frames }
+    }
+}
+
+fn session() -> GameSession {
+    let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    g.settings.drop_index = g
+        .drop_infos
+        .iter()
+        .position(|p| p.name == "Freight Yard")
+        .unwrap();
+    g.drop_in_sync().unwrap();
+    g
+}
+
+fn ski(
+    g: &mut GameSession,
+    run: Run,
+    phase: f64,
+    mut observe: impl FnMut(usize, &mut GameSession, &Line),
+) -> Line {
+    g.restart_with_tuning((g.ride.place().to_owned(), run.start(g.ride.spawn())));
+    let chart = Chart::read(&run.clicks());
+    assert_eq!(chart.accents.len(), run.ticks().len());
+    let mut line = Line::new(chart, run.length() as f64 - LEAD);
+    let mut release = false;
+    let mut route = route::Route::default();
+    for frame in 1..=HZ * run.length() {
+        let t = frame as f64 / HZ as f64;
+        let s = &g.last_snapshot;
+        let input =
+            |turn, forward| InputFrame::from_axes(turn, forward, 0.15, 0., Buttons::default());
+        release |= s.trick.due;
+        let controls = match run {
+            Run::Carve => input(((t - phase) * std::f64::consts::PI).cos() * 0.36, 0.),
+            Run::Rail => {
+                let turn = if s.grind.on && t < 4.1 { 0.99 } else { 0. };
+                let flick = if (3.74..4.36).contains(&t) {
+                    -1.
+                } else if (4.36..4.48).contains(&t) {
+                    1.
+                } else {
+                    0.
+                };
+                input(turn, 0.).with_body(flick, 0.)
+            }
+            Run::Air if s.mode == SkierMode::Airborne && !release => {
+                input(0., -1.).with_body(0., -1.)
+            }
+            Run::Air => input(0., 0.),
+            Run::Flow => route.input(s, t),
+        };
+        g.step_frame(1. / HZ as f64, controls, DVec2::ZERO, Default::default());
+        assert_ne!(g.last_snapshot.mode, SkierMode::Crashed);
+        line.step(t - LEAD, &g.last_snapshot);
+        observe(frame, g, &line);
+    }
+    line
+}
+
+#[test]
+fn freight_yard() {
+    let mut game = session();
+    for (run, phase) in [
+        (Run::Flow, 0.),
+        (Run::Carve, 0.),
+        (Run::Carve, 0.35),
+        (Run::Carve, -0.35),
+        (Run::Rail, 0.),
+        (Run::Air, 0.),
+    ] {
+        let mut shifted = [-0.35, 0.35].map(|offset| {
+            (
+                offset,
+                Line::new(Chart::read(&run.clicks()), run.length() as f64 - LEAD),
+            )
+        });
+        let mut linked = Vec::new();
+        let mut last = None;
+        let line = ski(&mut game, run, phase, |_, g, line| {
+            for (offset, other) in &mut shifted {
+                other.step(line.time + *offset, &g.last_snapshot);
+            }
+            if let Some(link) = line.last
+                && Some(link.action) != last
+            {
+                linked.push(link.action);
+                last = Some(link.action);
+            }
+            if let Some(hit) = line.last
+                && hit.at == line.time
+            {
+                println!(
+                    "{run:?} {phase:.2} {:.3} {:?} {:+.0} ms xz {:.2}",
+                    line.time + LEAD,
+                    hit.action,
+                    hit.offset * 1e3,
+                    hit.point
+                );
+            }
+            g.take_pending_spray();
+        });
+        println!(
+            "{run:?} {phase:.2} {} hits · best {} · {} pts · {linked:?}",
+            line.hits, line.best, line.score
+        );
+        let controls = shifted.map(|(_, l)| l.hits);
+        println!("retimed {controls:?}");
+        match run {
+            Run::Carve if phase == 0. => {
+                assert!(line.hits >= 7);
+                assert!(controls.iter().all(|&n| n <= 1));
+            }
+            Run::Carve => assert!(line.hits <= 3),
+            Run::Rail => assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop)),
+            Run::Flow => {
+                assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop));
+                assert_eq!(
+                    linked
+                        .iter()
+                        .filter(|a| matches!(a, Move::Trick(_)))
+                        .count(),
+                    3
+                );
+            }
+            Run::Air => {
+                assert!(linked.contains(&Move::Launch));
+                assert!(linked.contains(&Move::Grab));
+                assert!(linked.iter().any(|a| {
+                    matches!(a, Move::Trick(trick) if trick.flips == -1 && trick.grab.is_some())
+                }));
+            }
+        }
+    }
+}
