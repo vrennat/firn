@@ -1638,6 +1638,7 @@ impl Animator {
             // Bring the hands together below the chin with the elbows
             // underneath them, even when the chest points downhill.
             if tuck > 0.01 {
+                let low = local_target.y;
                 let tuck_target = DVec3::new(sign * 0.10, 0.33, 0.31)
                     .lerp(DVec3::new(sign * 0.12, 0.33, 0.48), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
@@ -1648,6 +1649,9 @@ impl Animator {
                 // the knees so a half tuck doesn't fold the elbows behind
                 // the ribs. The arc meets both poses at their usual reach.
                 local_target += DVec3::new(0., 0.54, 0.62) * (loose * tuck);
+                // A shallow compression in a turn should bring empty gloves
+                // forward before they lift towards the chin.
+                local_target.y -= (local_target.y - low) * loose * (1. - flight.aloft);
             }
 
             local_target +=

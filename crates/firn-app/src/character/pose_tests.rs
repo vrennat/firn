@@ -610,6 +610,48 @@ fn empty_hands_hang_at_rest_and_balance_beside_the_hips_in_a_turn() {
 }
 
 #[test]
+fn empty_hands_stay_low_through_a_shallow_tuck_in_a_carve() {
+    let grade: f64 = 0.30;
+    let slope = DQuat::from_rotation_x(grade);
+    for turn in [-0.65, 0.65] {
+        let mut s = on_snow(turn);
+        bank_pose(&mut s, slope);
+        s.velocity = slope * DVec3::Z * 20.;
+        let view = AnimView {
+            ground: &|_, z| -z * grade.tan(),
+            ..flat()
+        };
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+        let mut low = [DVec3::ZERO; 2];
+        let mut lift = [0_f64; 2];
+        for frame in 0..90 {
+            s.time += view.dt;
+            s.tick += 1;
+            // A brief compression as the skis load, then release.
+            s.control.tuck = 0.28 * (1. - (f64::from(frame - 60) / 18.).abs()).max(0.);
+            let pose = anim.update(&s, &view);
+            if frame < 42 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let chest = sk.world_bone_rotation(Bone::Spine3, &pose.bones);
+            for (side, [shoulder, _, wrist, ..]) in ARMS.into_iter().enumerate() {
+                let hand = chest.conjugate() * (at(wrist) - at(shoulder));
+                if frame == 42 {
+                    low[side] = hand;
+                }
+                lift[side] = lift[side].max(hand.y - low[side].y);
+            }
+        }
+        for rise in lift {
+            assert!((0.04..0.19).contains(&rise), "turn {turn}, lift {lift:?}");
+        }
+    }
+}
+
+#[test]
 fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
     let grade: f64 = 0.34;
     let slope = DQuat::from_rotation_x(grade);
