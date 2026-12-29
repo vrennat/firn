@@ -13,6 +13,12 @@ use glam::DVec3;
 
 pub(super) const PACE: f64 = 36.;
 const GRADE: f64 = -0.28;
+const RUN_IN: f64 = 111.;
+const RECOVERY: f64 = 95.;
+
+fn gap(size: f64) -> f64 {
+    117. + 58. * size
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Knot {
@@ -105,37 +111,54 @@ impl Slope {
             .map(|a| {
                 let lift = chart.light(a.at + 1.).section - chart.light(a.at - 1.).section;
                 let rank = a.strength + 1.7 * lift + 0.3 * chart.light(a.at + 1.).section;
-                (a.at, rank)
+                (a.at, rank, lift)
             })
             .collect::<Vec<_>>();
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut takeoffs: Vec<(f64, f64)> = Vec::new();
-        for (at, rank) in candidates {
-            if takeoffs.iter().all(|&(t, _)| (t - at).abs() >= 12.4) {
+        // Choose the strongest lifts first, leaving room for boxes.
+        // A second pass can fit a transition into a long gap without
+        // crowding out the main jump or cutting across its landing.
+        for fill in [false, true] {
+            for &(at, rank, rise) in &candidates {
                 let summit = takeoffs.is_empty();
+                if fill && (rank < 0.26 || rise < -0.08) {
+                    continue;
+                }
                 let favourite = if summit {
                     1.
                 } else {
                     (rank as f64 * 0.27).clamp(0.08, 0.74)
                 };
                 // At pace, neutral flights measure 3.18 to 5.10 seconds.
-                // Match the catch to another accent where possible. A pop
-                // or a bad approach can still change when the skis meet it.
+                // Match the catch to another accent where possible.
                 let ideal = at + 3.18 + 1.92 * favourite;
                 let distance = |t: f64| (t - ideal).abs();
-                let next = chart
-                    .accents
+                let i = chart.accents.partition_point(|a| a.at < at + 3.10);
+                let next = chart.accents[i..]
                     .iter()
                     .map(|a| a.at)
+                    .take_while(|t| *t < at + 5.18)
                     .filter(|&t| {
-                        (3.10..5.18).contains(&(t - at))
-                            && (summit || t - at < 4.7)
-                            && t + 0.6 < duration
-                            && distance(t) < 0.70
+                        (summit || t - at < 4.7) && t + 0.6 < duration && distance(t) < 0.70
                     })
                     .min_by(|&a, &b| distance(a).total_cmp(&distance(b)));
                 let span = (next.unwrap_or(ideal) - at).min(duration - at - 0.6);
-                takeoffs.push((at, ((span - 3.18) / 1.92).clamp(0., 1.)));
+                let size = ((span - 3.18) / 1.92).clamp(0., 1.);
+                let fits = takeoffs.iter().all(|&(other, height)| {
+                    let prior = if other < at { height } else { size };
+                    let apart = (other - at).abs();
+                    if fill {
+                        // Keep at least four fifths of each approach
+                        // and runout, with a short stretch between.
+                        apart * PACE - gap(prior) >= (RUN_IN + RECOVERY) * 0.8 + 3.
+                    } else {
+                        apart >= 12.4
+                    }
+                });
+                if fits {
+                    takeoffs.push((at, size));
+                }
             }
         }
         takeoffs.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -157,15 +180,15 @@ impl Slope {
         }];
         let mut flights = Vec::new();
         let mut rails = Vec::new();
-        for &(at, size) in takeoffs {
+        for (i, &(at, size)) in takeoffs.iter().enumerate() {
             // The approach costs about 3.5 m to friction and drag.
             let z = (LEAD + at) * PACE - 3.45;
             let from = knots.last().copied().unwrap();
-            let start = from.extend(z - 111.);
+            let start = from.extend((z - RUN_IN).max(from.z + 2.));
             Self::bridge(&mut rails, &knots, from.z, start.z, chart, arc);
             let lip = start.turn(z, 0.17 + size * 0.065);
             let edge = lip.turn(z + 1.5, -1.14);
-            let distance = 117. + 58. * size;
+            let distance = gap(size);
             let launch = lip.grade + 0.10 + 0.115 * size;
             let fall = 9.81 * distance / (PACE * PACE);
             let catch = Knot {
@@ -178,7 +201,12 @@ impl Slope {
                 y: catch.y - catch.grade * distance * 0.095,
                 grade: -0.14,
             };
-            let out = catch.turn(catch.z + 95., GRADE);
+            // Share a short gap proportionally between the catch
+            // and the following incline. Keep both gradients continuous.
+            let room = takeoffs.get(i + 1).map_or(1., |&(next, _)| {
+                (((next - at) * PACE - distance - 3.) / (RUN_IN + RECOVERY)).clamp(0.8, 1.)
+            });
+            let out = catch.turn(catch.z + RECOVERY * room, GRADE);
             knots.extend([start, lip, edge, trough, catch, out]);
             flights.push(Flight {
                 lip: z,
@@ -401,9 +429,22 @@ impl Slope {
         } else {
             0.
         };
-        let dv = TICK * DVec3::new(tether, grade * acceleration + lift, acceleration);
+        // A compressed stance coming out of a hard traverse can bottom
+        // out on the curved run-in. Ease that load with the same updraft
+        // only while the skis are planted on the rising part of the lip.
+        let cushion = if loaded && grade > 0. {
+            let gap = s.com.y - self.height(s.com.x, s.com.z);
+            ((0.64 - gap) * 38.).clamp(0., 6.) * (grade / 0.08).min(1.)
+        } else {
+            0.
+        };
+        let dv = TICK * DVec3::new(tether, grade * acceleration + lift + cushion, acceleration);
         let skier = &mut sim.skier;
         skier.tune.tricks.thumb = warning;
+        // Opening up resists over-rotation on a single. Ease back to
+        // normal inertia on the largest gaps to leave room for doubles.
+        let spread = jump.map_or(0., |f| ((0.85 - f.size) / 0.25).clamp(0., 1.));
+        skier.tune.tricks.opens[1] = 1.20 + 0.27 * spread;
         skier.upper.velocity += dv;
         skier.pelvis.velocity += dv;
         for boot in &mut skier.feet {
@@ -485,6 +526,30 @@ mod tests {
             assert!(hill.surface(0., f.catch).dhdz < -0.4);
         }
         assert!(Slope::new(&accents(6, &[]), 6.).rails().is_empty());
+    }
+
+    #[test]
+    fn a_transition_fits_between_main_jumps_without_eating_either_catch() {
+        let mut chart = accents(31, &[4., 9.1, 13.9, 17.35, 24.5, 28.]);
+        for a in &mut chart.accents {
+            a.strength = if a.at == 4. {
+                1.
+            } else if a.at == 24.5 {
+                0.85
+            } else {
+                0.5
+            };
+        }
+        let hill = Slope::new(&chart, 31.);
+        assert_eq!(hill.flights.len(), 3);
+        assert!(hill.knots.windows(2).all(|ab| ab[0].z < ab[1].z));
+        for pair in hill.flights.windows(2) {
+            let flat = pair[1].lip - pair[0].catch;
+            assert!(flat >= (RUN_IN + RECOVERY) * 0.8 + 3.);
+        }
+        let middle = hill.flights[1].lip / PACE - LEAD;
+        assert!((middle - 13.9).abs() < 0.11);
+        assert!(hill.flights[0].size > 0.95);
     }
 
     #[test]
