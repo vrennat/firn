@@ -311,7 +311,8 @@ impl Skier {
         let mut control = core::mem::take(&mut self.control);
         let drive = control.drive(self, input, &grind, scene.terrain, dt);
         self.control = control;
-        let drive = grind.drive(self, drive);
+        let mut drive = grind.drive(self, drive);
+        let rebound = self.rebound(&grind, &mut drive.torque);
         self.drive = drive;
         self.tuck += (drive.tuck - self.tuck) * (1.0 - exp(-dt / 0.15));
 
@@ -387,7 +388,6 @@ impl Skier {
         let drift = self.ride.drift() - left_over;
         let masses = [self.upper.mass, self.pelvis.mass];
         let share = masses[0] / (masses[0] + masses[1]);
-        let rebound = self.rebound(&grind);
 
         for i in 0..2 {
             let leg = self.legs[i];
@@ -463,9 +463,9 @@ impl Skier {
 
     /// A lip can kick one ski up even when both legs are shortening
     /// together. The usual damping along the legs misses that separation.
-    /// Resist only the opening motion, through both foot centres, so the
-    /// pair loses energy without gaining momentum or a turning impulse.
-    fn rebound(&self, grind: &Grind) -> DVec3 {
+    /// Brace the raised boot through the leg and return the force on the
+    /// left foot. The right foot takes the opposite force.
+    fn rebound(&self, grind: &Grind, torque: &mut [DVec3; 2]) -> DVec3 {
         // At lower speeds let the feet follow separate bumps as usual.
         let sense = &self.control.sense;
         if sense.speed <= 25. || self.skis[0].report.contact == self.skis[1].report.contact {
@@ -484,10 +484,28 @@ impl Skier {
         {
             return DVec3::ZERO;
         }
-        let axis = gap.normalize();
-        let opening = (right.velocity - left.velocity).dot(axis);
         let catch = smoothstep(0.20, 0.40, height.abs()) * smoothstep(25., 32., sense.speed);
-        axis * (self.tune.leg_each * catch * 0.75 * clamp(opening, 0., 1.))
+
+        // On a deep edge some of the steering effort pitches the ski.
+        // The unloaded boot has lost its usual damping. Calm its pitch
+        // and resist the tip diving below the other ski's line.
+        let foot = &self.feet[high];
+        let other = self.feet[1 - high].pose.forward();
+        let dive = foot.pose.forward().cross(other).dot(sense.right);
+        let rate = foot.spin.dot(sense.right);
+        let brace = self.tune.nose[1] * fmax(0., dive) - self.tune.boot_damp[0] * rate;
+        let limit = self.tune.boot_flex;
+        torque[high] += sense.right * (catch * clamp(brace, -limit, limit));
+
+        // Let a tucked foot rise without pulling the planted ski off its
+        // edge. Start resisting separation beyond the normal stance and
+        // take the full load at half a stance farther apart.
+        let stance = self.tune.stance_width[0];
+        let spread = smoothstep(stance, 1.5 * stance, gap.length());
+        // Resist only the opening motion through the two foot centres.
+        let axis = gap.normalize();
+        let opening = clamp((right.velocity - left.velocity).dot(axis), 0., 1.);
+        axis * (self.tune.leg_each * catch * 0.75 * (opening * spread))
     }
 
     /// The ground can lift the hips faster than the shoulders follow.
@@ -611,5 +629,61 @@ impl Skier {
             pitching,
             effort: fmin(effort, 1.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_free_high_boot_braces_in_a_fast_forward_run() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        s.control.sense.normal = DVec3::Y;
+        s.control.sense.right = -DVec3::X;
+        s.feet[0].pose.p.y = 0.42;
+        s.feet[0].velocity = DVec3::Y * 2.;
+        s.feet[0].spin = DVec3::X * 3.;
+        let mut response = |speed, left, right| {
+            s.control.sense.speed = speed;
+            s.skis[0].report.contact = left;
+            s.skis[1].report.contact = right;
+            let mut torque = [DVec3::ZERO; 2];
+            (s.rebound(&s.grind, &mut torque), torque)
+        };
+        let (force, [left, right]) = response(35., false, true);
+        assert!(force.y < 0. && left.x < 0.);
+        assert_eq!(right, DVec3::ZERO);
+
+        let quiet = (DVec3::ZERO, [DVec3::ZERO; 2]);
+        assert_eq!(response(35., false, false), quiet);
+        assert_eq!(response(35., true, true), quiet);
+        assert_eq!(response(35., true, false), quiet);
+        assert_eq!(response(25., false, true), quiet);
+        assert_eq!(response(-35., false, true), quiet);
+    }
+
+    #[test]
+    fn a_rising_ski_has_room_before_it_pulls_on_the_planted_foot() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        s.control.sense.normal = DVec3::Y;
+        s.control.sense.right = -DVec3::X;
+        s.control.sense.speed = 35.;
+        s.skis[1].report.contact = true;
+        s.feet[0].pose.p = DVec3::new(0.20, 0.24, 0.);
+        s.feet[0].velocity = DVec3::Y * 3.;
+        let force = |s: &Skier| s.rebound(&s.grind, &mut [DVec3::ZERO; 2]);
+        assert_eq!(force(&s), DVec3::ZERO);
+
+        // Once wide, the force through both centres can only remove energy.
+        s.feet[0].pose.p.x = 0.45;
+        let pull = force(&s);
+        let gap = s.feet[0].com() - s.feet[1].com();
+        assert!(pull.dot(s.feet[0].velocity) < 0.);
+        assert!(pull.cross(gap).length() < 1e-10);
+        s.feet[0].velocity = -s.feet[0].velocity;
+        assert_eq!(force(&s), DVec3::ZERO);
     }
 }
