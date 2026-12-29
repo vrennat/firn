@@ -7,7 +7,7 @@
 //! geometry shared by gameplay detection, rendering and validation tests.
 
 use crate::{Mountain, World};
-use firn_sim::math::hypot;
+use firn_sim::math::{atan, hypot};
 use firn_sim::terrain::Terrain;
 use glam::{DVec2, DVec3};
 
@@ -88,26 +88,34 @@ impl FinishGoal {
         d.dot(self.left)
     }
 
-    /// Returns `true` when moving from `prev` to `curr` crosses the finish
-    /// threshold forward within the ski-through opening and vertical envelope.
-    pub fn crossed(&self, prev: DVec3, curr: DVec3) -> bool {
+    /// Returns `Some(lateral_m)` when moving from `prev` to `curr` crosses the finish
+    /// threshold plane forward within `max_lateral` metres and the vertical envelope.
+    pub fn crossed_plane(&self, prev: DVec3, curr: DVec3, max_lateral: f64) -> Option<f64> {
         let a0 = self.signed_along(prev);
         let a1 = self.signed_along(curr);
         if !(a0 < 0.0 && a1 >= 0.0) {
-            return false;
+            return None;
         }
         let span = (a1 - a0).max(1e-9);
         let t = (-a0 / span).clamp(0.0, 1.0);
         let u0 = self.lateral(prev);
         let u1 = self.lateral(curr);
         let u = u0 + (u1 - u0) * t;
-        if u.abs() > self.half_width + EDGE_FORGIVENESS {
-            return false;
+        if u.abs() > max_lateral {
+            return None;
         }
         let y = prev.y + (curr.y - prev.y) * t;
-        let low = self.left_foot.y.min(self.right_foot.y).min(self.center.y) - 3.5;
-        let high = self.beam_y + 4.5;
-        (low..=high).contains(&y)
+        let side_extra = (u.abs() - self.half_width).max(0.0) * 0.55;
+        let low = self.left_foot.y.min(self.right_foot.y).min(self.center.y) - 3.5 - side_extra;
+        let high = self.beam_y + 4.5 + side_extra;
+        (low..=high).contains(&y).then_some(u)
+    }
+
+    /// Returns `true` when moving from `prev` to `curr` crosses the finish
+    /// threshold forward within the ski-through opening and vertical envelope.
+    pub fn crossed(&self, prev: DVec3, curr: DVec3) -> bool {
+        self.crossed_plane(prev, curr, self.half_width + EDGE_FORGIVENESS)
+            .is_some()
     }
 
     /// Whether `drop` terminates at this goal.
@@ -389,10 +397,8 @@ pub(crate) fn build(world: &World) -> Vec<FinishGoal> {
 fn park_candidate(world: &World, track: &crate::park::Track, drop: usize) -> Candidate {
     let size = world.size();
     let start_z = track.start().z;
-    let last_end = track
-        .features()
-        .last()
-        .map_or((size - 80.0).max(start_z + 60.0), |f| f.end);
+    let last_feat = track.features().last();
+    let last_end = last_feat.map_or((size - 80.0).max(start_z + 60.0), |f| f.end);
 
     // Find the lowest point of the lane after the last feature (foot of the braking bank).
     let scan_from = last_end.clamp(start_z + 20.0, size - 24.0);
@@ -409,9 +415,65 @@ fn park_candidate(world: &World, track: &crate::park::Track, drop: usize) -> Can
         z += 2.0;
     }
 
-    let z_finish = (last_end + 16.0)
-        .min((best_z - 4.0).max(last_end + 6.0))
-        .clamp(start_z + 40.0, size - 36.0);
+    // Downhill pitch in degrees along the lane (+ downhill, - uphill).
+    let pitch_deg = |zf: f64| -> f64 {
+        let s = world.surface(track.middle(zf), zf);
+        atan(-s.dhdz).to_degrees()
+    };
+
+    // Place the finish past the final landing compression once the slope has eased
+    // onto traversable runout (`<= 8°` downhill), and never high up a steep uphill
+    // braking bank (stay at or slightly past the bowl floor `best_z`, <= 1.5 m climb).
+    let z_min = (last_end + 32.0)
+        .min(best_z)
+        .clamp(start_z + 40.0, size - 44.0);
+    let mut z_max = best_z.clamp(z_min, size - 44.0);
+    while z_max + 2.0 <= size - 44.0 {
+        let next = z_max + 2.0;
+        let climb = world.height(track.middle(next), next) - best_y;
+        if climb > 1.5 || pitch_deg(next) < -6.0 || track.pace(next) < 11.0 {
+            break;
+        }
+        z_max = next;
+    }
+
+    // Advance out of steep landing ramps (e.g. Redline's 40°->0° bowl) until the
+    // snow levels into gentle runout, then give ~18 m of settled glide before the arch.
+    let mut z_runout = z_min;
+    while z_runout < best_z.min(z_max) && pitch_deg(z_runout) > 8.0 {
+        z_runout += 2.0;
+    }
+    let mut z_finish = (z_runout + 18.0).min(best_z.min(z_max));
+
+    // Verify the portal opening is clearly visible over any convex landing crest on
+    // approach; if obscured, walk down the traversable runout (still capped at z_max).
+    if let Some(feat) = last_feat {
+        let z_eye = (last_end - 60.0).max(feat.at).max(start_z);
+        let y_eye = world.height(track.middle(z_eye), z_eye) + 1.8;
+        let visible_at = |zf: f64| {
+            let yf = world.height(track.middle(zf), zf) + 2.5;
+            let span = (zf - z_eye).max(1.0);
+            let mut s = z_eye + 4.0;
+            while s < zf - 4.0 {
+                let t = (s - z_eye) / span;
+                let ray_y = y_eye + (yf - y_eye) * t;
+                if world.height(track.middle(s), s) > ray_y {
+                    return false;
+                }
+                s += 3.0;
+            }
+            true
+        };
+        let mut s = z_finish;
+        while s <= z_max {
+            if visible_at(s) {
+                z_finish = s;
+                break;
+            }
+            s += 2.0;
+        }
+    }
+
     let x_finish = track.middle(z_finish);
     let x_prev = track.middle((z_finish - 14.0).max(start_z));
     let x_next = track.middle((z_finish + 6.0).min(size - 12.0));
@@ -785,5 +847,110 @@ mod tests {
             assert!(g.beam_y - g.center.y >= CLEARANCE - 0.01);
         }
         check_world_finishes(&world);
+    }
+
+    #[test]
+    fn sidetrack_redline_finish_stands_on_visible_traversable_runout_past_landing() {
+        // Check every lane across all terrain parks sits on traversable runout
+        // (never buried on a steep landing wall or high up a steep braking bank).
+        for id in [
+            "sidetrack",
+            "park",
+            "rollercoaster",
+            "skyline",
+            "supernova",
+            "clatter",
+        ] {
+            let world = World::build(mountain(id).unwrap()).unwrap();
+            let park = world.park().expect("park");
+            for (drop, track) in park.tracks().iter().enumerate() {
+                let Some(goal) = world.finishes().iter().find(|g| g.finishes_drop(drop)) else {
+                    continue;
+                };
+                let last_end = track.features().last().map_or(0.0, |f| f.end);
+                let mut best_z = last_end;
+                let mut best_y = f64::INFINITY;
+                let mut z = last_end;
+                while z <= world.size() - 18.0 {
+                    let y = world.height(track.middle(z), z);
+                    if y < best_y {
+                        best_y = y;
+                        best_z = z;
+                    }
+                    z += 2.0;
+                }
+                let surf = world.surface(goal.center.x, goal.center.z);
+                let pitch_deg = atan(-surf.dhdz).to_degrees();
+                assert!(
+                    pitch_deg >= -6.5,
+                    "{id}/{}: finish z={:.1} sits on steep uphill bank ({pitch_deg:+.1}°)",
+                    track.plan.name,
+                    goal.center.z
+                );
+                if goal.center.z > best_z {
+                    let climb = goal.center.y - best_y;
+                    assert!(
+                        climb <= 2.0,
+                        "{id}/{}: finish climbs too high up braking bank ({climb:.1} m)",
+                        track.plan.name
+                    );
+                }
+                assert!(
+                    track.pace(goal.center.z) >= 11.0,
+                    "{id}/{}: finish z={:.1} pace too slow ({:.1} m/s)",
+                    track.plan.name,
+                    goal.center.z,
+                    track.pace(goal.center.z)
+                );
+                assert!(
+                    goal.center.z <= world.size() - 44.0,
+                    "{id}/{}: finish too close to boundary",
+                    track.plan.name
+                );
+            }
+            check_world_finishes(&world);
+        }
+
+        // Specific regression check for Sidetrack / Redline: portal must sit
+        // past Departure's steep 40° landing on gentle, visible, traversable runout.
+        let world = World::build(mountain("sidetrack").unwrap()).unwrap();
+        let park = world.park().expect("sidetrack is a park");
+        let track = &park.tracks()[4];
+        assert_eq!(track.plan.name, "Redline");
+        let last_end = track.features().last().unwrap().end;
+        let goal = world
+            .finishes()
+            .iter()
+            .find(|g| g.finishes_drop(4))
+            .expect("Redline finish");
+        assert!(
+            goal.center.z >= last_end + 80.0,
+            "Redline finish z={:.1} too close to steep landing end {last_end:.1}",
+            goal.center.z
+        );
+        let surf = world.surface(goal.center.x, goal.center.z);
+        let pitch_deg = atan(-surf.dhdz).to_degrees();
+        assert!(
+            (-5.0..=8.0).contains(&pitch_deg),
+            "Redline finish z={:.1} should sit on gentle runout, got pitch={pitch_deg:+.1}°",
+            goal.center.z
+        );
+        // Line of sight from Departure's landing approach (z=306) must be unobstructed
+        // all the way down to the portal opening (no blind crest hiding the finish).
+        let z_eye = 306.0;
+        let y_eye = world.height(track.middle(z_eye), z_eye) + 1.8;
+        let y_open = goal.center.y + 2.0;
+        let mut s = z_eye + 4.0;
+        while s < goal.center.z - 2.0 {
+            let t = (s - z_eye) / (goal.center.z - z_eye);
+            let ray_y = y_eye + (y_open - y_eye) * t;
+            let ground_y = world.height(track.middle(s), s);
+            assert!(
+                ground_y <= ray_y,
+                "Redline finish z={:.1} obscured by crest at z={s:.1} ({ground_y:.2} > {ray_y:.2})",
+                goal.center.z
+            );
+            s += 2.0;
+        }
     }
 }

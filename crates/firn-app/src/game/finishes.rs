@@ -14,8 +14,23 @@ use glam::DVec3;
 pub const ARRIVAL_SECS: f32 = 4.5;
 /// Distance uphill required before an already-crossed finish can re-arm without a restart, m.
 const REARM_UPHILL_M: f64 = 40.0;
+/// Distance uphill required to clear a crashed/missed finish notice so the rider can retry clean, m.
+const REARM_FAULT_M: f64 = 6.0;
+/// Implied speed above which a move over >8 m is treated as a teleport/rewind discontinuity, m/s.
+const TELEPORT_SPEED_MPS: f64 = 120.0;
 
-/// Snapshot of a completed finish crossing for non-blocking HUD presentation.
+/// Outcome of crossing a finish portal or its finish plane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrivalOutcome {
+    /// Clean upright (or airborne) crossing through the finish portal.
+    Complete,
+    /// Crossed the finish while crashed/down (feedback shown; does not count as a win).
+    Crashed,
+    /// Passed the active run's finish plane wide of the portal opening (does not count as a win).
+    Missed,
+}
+
+/// Snapshot of a finish crossing or fault for non-blocking HUD presentation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrival {
     pub goal_id: usize,
@@ -23,6 +38,7 @@ pub struct Arrival {
     pub run_name: String,
     pub kind: GoalKind,
     pub is_target: bool,
+    pub outcome: ArrivalOutcome,
     pub time: f64,
     pub vertical: f64,
     pub top_speed: f64,
@@ -36,7 +52,10 @@ pub struct FinishTracker {
     goals: Vec<FinishGoal>,
     drop_names: Vec<String>,
     last: Option<(DVec3, f64)>,
+    /// Goal IDs cleanly completed in the current run (drive celebratory portal glow).
     crossed: Vec<usize>,
+    /// Goal IDs crossed while crashed or bypassed wide (prevents repeat spam, never grants a win).
+    faulted: Vec<usize>,
     arrival: Option<Arrival>,
 }
 
@@ -45,6 +64,7 @@ impl FinishTracker {
     pub fn reset(&mut self) {
         self.last = None;
         self.crossed.clear();
+        self.faulted.clear();
         self.arrival = None;
     }
 
@@ -89,7 +109,9 @@ impl FinishTracker {
     }
 
     /// Observes one simulation tick for run `active_drop`.
-    /// Returns `true` if a finish goal was crossed on this tick.
+    /// Returns `true` ONLY on a clean [`ArrivalOutcome::Complete`] crossing (triggers
+    /// the arrival chime). Crashed and missed crossings populate `arrival()` with clear
+    /// non-blocking feedback while returning `false` and never granting a false win.
     pub fn observe(
         &mut self,
         active_drop: usize,
@@ -107,55 +129,137 @@ impl FinishTracker {
             self.last = Some((snap.com, snap.time));
             return false;
         }
-        let Some((prev, _)) = self.last.replace((snap.com, snap.time)) else {
+        let Some((prev, prev_t)) = self.last.replace((snap.com, snap.time)) else {
             return false;
         };
+        // Ignore single-tick teleports (pin respawns, park rewind, lift unloads).
+        let dt = (snap.time - prev_t).max(1e-3);
+        let moved = prev.distance(snap.com);
+        if moved > 8.0 && moved / dt > TELEPORT_SPEED_MPS {
+            return false;
+        }
 
-        // Re-arm a previously crossed portal only if the skier climbs well uphill of it.
+        // Re-arm a previously crossed or faulted portal if the skier climbs back uphill.
         let goals = &self.goals;
         self.crossed.retain(|&id| {
             goals
                 .get(id)
                 .is_some_and(|g| g.signed_along(snap.com) > -REARM_UPHILL_M)
         });
+        self.faulted.retain(|&id| {
+            goals
+                .get(id)
+                .is_some_and(|g| g.signed_along(snap.com) > -REARM_FAULT_M)
+        });
+
+        if race_active {
+            return false;
+        }
 
         let crashed = snap.mode == SkierMode::Crashed
             || snap
                 .events
                 .iter()
                 .any(|e| matches!(e, SimEvent::Crash { .. }));
-        if crashed || race_active {
-            return false;
-        }
-
         let run_name = self
             .drop_names
             .get(active_drop)
             .map_or("Run", String::as_str);
 
-        for goal in &self.goals {
-            if self.crossed.contains(&goal.id) {
-                continue;
+        if crashed {
+            // Sliding across a finish while down gives clear feedback without granting a win.
+            for goal in &self.goals {
+                if self.crossed.contains(&goal.id)
+                    || self.faulted.contains(&goal.id)
+                    || goal.is_mid_route_for(active_drop)
+                {
+                    continue;
+                }
+                let is_target = goal.finishes_drop(active_drop);
+                let extra = if is_target {
+                    match goal.kind {
+                        GoalKind::Park => 14.0,
+                        _ => 24.0,
+                    }
+                } else {
+                    firn_world::finishes::EDGE_FORGIVENESS
+                };
+                if goal
+                    .crossed_plane(prev, snap.com, goal.half_width + extra)
+                    .is_some()
+                {
+                    self.faulted.push(goal.id);
+                    self.arrival = Some(Arrival {
+                        goal_id: goal.id,
+                        destination: goal.label.clone(),
+                        run_name: run_name.to_owned(),
+                        kind: goal.kind,
+                        is_target,
+                        outcome: ArrivalOutcome::Crashed,
+                        time: stats.time,
+                        vertical: stats.vertical,
+                        top_speed: stats.top_speed,
+                        remaining: ARRIVAL_SECS,
+                    });
+                    return false;
+                }
             }
-            // Don't trigger an intermediate interchange finish (e.g. Bell House) when
-            // the player dropped into a continuous top-to-bottom itinerary (Top to Town).
-            if goal.is_mid_route_for(active_drop) {
+            return false;
+        }
+
+        // 1. Clean upright / airborne crossing through any eligible finish portal.
+        for goal in &self.goals {
+            if self.crossed.contains(&goal.id) || goal.is_mid_route_for(active_drop) {
                 continue;
             }
             if goal.crossed(prev, snap.com) {
                 self.crossed.push(goal.id);
+                self.faulted.retain(|&id| id != goal.id);
                 self.arrival = Some(Arrival {
                     goal_id: goal.id,
                     destination: goal.label.clone(),
                     run_name: run_name.to_owned(),
                     kind: goal.kind,
                     is_target: goal.finishes_drop(active_drop),
+                    outcome: ArrivalOutcome::Complete,
                     time: stats.time,
                     vertical: stats.vertical,
                     top_speed: stats.top_speed,
                     remaining: ARRIVAL_SECS,
                 });
                 return true;
+            }
+        }
+
+        // 2. Upright bypass wide of the active target portal: explain clearly without a win.
+        for goal in &self.goals {
+            if !goal.finishes_drop(active_drop)
+                || self.crossed.contains(&goal.id)
+                || self.faulted.contains(&goal.id)
+            {
+                continue;
+            }
+            let bypass_reach = match goal.kind {
+                GoalKind::Park => goal.half_width + 18.0,
+                _ => goal.half_width + 32.0,
+            };
+            if let Some(lat) = goal.crossed_plane(prev, snap.com, bypass_reach)
+                && lat.abs() > goal.half_width + firn_world::finishes::EDGE_FORGIVENESS
+            {
+                self.faulted.push(goal.id);
+                self.arrival = Some(Arrival {
+                    goal_id: goal.id,
+                    destination: goal.label.clone(),
+                    run_name: run_name.to_owned(),
+                    kind: goal.kind,
+                    is_target: true,
+                    outcome: ArrivalOutcome::Missed,
+                    time: stats.time,
+                    vertical: stats.vertical,
+                    top_speed: stats.top_speed,
+                    remaining: ARRIVAL_SECS,
+                });
+                return false;
             }
         }
         false
@@ -552,5 +656,130 @@ mod tests {
             tail_peak < peak * 0.05,
             "chime failed to decay: peak={peak} tail={tail_peak}"
         );
+    }
+
+    #[test]
+    fn crashed_and_missed_finish_crossings_give_clear_feedback_without_false_wins() {
+        let mut world = World::build(mountain("sidetrack").unwrap()).unwrap();
+        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+        let spawn = drop_spawn(&world, 4).unwrap();
+        let ride = Ride::real_mountain(
+            world,
+            spawn,
+            Setup::default(),
+            SkierTuning::default(),
+            Default::default(),
+        );
+        let mut tracker = FinishTracker::default();
+        tracker.place(&ride);
+        let redline = tracker
+            .goals
+            .iter()
+            .find(|g| g.finishes_drop(4))
+            .expect("Redline goal")
+            .clone();
+        let at = |along: f64, side: f64| {
+            let p = glam::DVec2::new(redline.center.x, redline.center.z)
+                + redline.forward * along
+                + redline.left * side;
+            DVec3::new(p.x, redline.center.y, p.y)
+        };
+        let mut stats = RunStats::default();
+        stats.time = 12.0;
+
+        // 1. Sliding across the Redline finish while crashed reports Crashed without granting a win.
+        let s0 = Snapshot {
+            time: 10.0,
+            com: at(-2.0, 0.0),
+            mode: SkierMode::Crashed,
+            ..Snapshot::default()
+        };
+        let s1 = Snapshot {
+            time: 10.1,
+            com: at(1.5, 0.0),
+            mode: SkierMode::Crashed,
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(4, &s0, &stats, false));
+        assert!(!tracker.observe(4, &s1, &stats, false));
+        assert!(
+            tracker.crossed_ids().is_empty(),
+            "crashed crossing must not mark goal as cleanly crossed"
+        );
+        let arr = tracker.arrival().expect("crashed crossing should surface feedback");
+        assert_eq!(arr.outcome, ArrivalOutcome::Crashed);
+        assert_eq!(arr.destination, "Redline");
+
+        // 2. Restarting clears fault state; bypassing wide of the portal reports Missed without a win.
+        let s_restart = Snapshot {
+            time: 0.1,
+            com: at(-3.0, redline.half_width + 6.0),
+            mode: SkierMode::Skiing,
+            events: vec![SimEvent::Restart],
+            ..Snapshot::default()
+        };
+        let s_miss = Snapshot {
+            time: 0.2,
+            com: at(1.0, redline.half_width + 6.0),
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(4, &s_restart, &stats, false));
+        assert!(!tracker.observe(4, &s_miss, &stats, false));
+        assert!(tracker.crossed_ids().is_empty());
+        let miss = tracker.arrival().expect("missed crossing should surface feedback");
+        assert_eq!(miss.outcome, ArrivalOutcome::Missed);
+
+        // 3. Climbing back uphill re-arms the portal and a clean upright crossing grants Complete.
+        for (t, pos) in [
+            (0.3, at(-2.0, 0.0)),
+            (0.4, at(-5.0, 0.0)),
+            (0.5, at(-7.5, 0.0)),
+            (0.6, at(-3.5, 0.0)),
+            (0.7, at(1.0, 0.0)),
+        ] {
+            let snap = Snapshot {
+                time: t,
+                com: pos,
+                mode: SkierMode::Skiing,
+                ..Snapshot::default()
+            };
+            let won = tracker.observe(4, &snap, &stats, false);
+            if t > 0.65 {
+                assert!(won, "clean upright crossing after re-arm must count");
+            }
+        }
+        assert_eq!(tracker.crossed_ids(), &[redline.id]);
+        assert_eq!(tracker.arrival().unwrap().outcome, ArrivalOutcome::Complete);
+
+        // 4. Single-tick teleport across the finish plane must not trigger a false finish.
+        tracker.reset();
+        let tp0 = Snapshot {
+            time: 1.0,
+            com: at(-20.0, 0.0),
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        let tp1 = Snapshot {
+            time: 1.01,
+            com: at(20.0, 0.0),
+            mode: SkierMode::Skiing,
+            ..Snapshot::default()
+        };
+        assert!(!tracker.observe(4, &tp0, &stats, false));
+        assert!(!tracker.observe(4, &tp1, &stats, false));
+        assert!(tracker.arrival().is_none());
+    }
+
+    #[test]
+    fn all_five_sidetrack_lanes_reach_and_complete_their_runout_finishes() {
+        let mut world = World::build(mountain("sidetrack").unwrap()).unwrap();
+        world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
+        assert_eq!(world.finishes().len(), 5);
+        for drop in 0..5 {
+            let arrival = ski_approach_and_verify(&world, drop, None);
+            assert_eq!(arrival.outcome, ArrivalOutcome::Complete);
+            assert!(arrival.is_target);
+        }
     }
 }

@@ -50,8 +50,8 @@ pub(super) fn draw_skiing(
         }
     }
 
-    // Approach beacon for the active run's finish portal (fades out up close
-    // so the 3D alpine arch frames the opening cleanly without UI clutter).
+    // Approach beacon for the active run's finish portal (stays visible over crests
+    // and clears once the 3D alpine arch fills the view).
     if session.settings.hud == HudMode::Minimal
         && session.expedition.is_none()
         && session.race.on().is_none()
@@ -60,9 +60,9 @@ pub(super) fn draw_skiing(
         && let Some((goal, dist)) = session.finishes.approaching(
             session.settings.drop_index,
             session.last_snapshot.com,
-            260.0,
+            320.0,
         )
-        && dist > 34.0
+        && dist > 18.0
         && let Some((u, v)) = session.last_view.project_uv(
             DVec3::new(goal.center.x, goal.beam_y + 3.5, goal.center.z),
             aspect,
@@ -98,8 +98,9 @@ pub(super) fn draw_skiing(
         && session.expedition.is_none()
         && session.race.on().is_none()
         && session.camera.mode != CamMode::Scout
-        && session.last_snapshot.mode != SkierMode::Crashed
         && let Some(arrival) = session.finishes.arrival()
+        && (session.last_snapshot.mode != SkierMode::Crashed
+            || arrival.outcome == crate::game::finishes::ArrivalOutcome::Crashed)
     {
         paint_arrival(&fg, theme, session, arrival, scale);
     }
@@ -220,7 +221,7 @@ pub(super) fn draw_skiing(
     UiCommand::None
 }
 
-/// Non-blocking alpine arrival card shown briefly after crossing a finish portal.
+/// Non-blocking alpine arrival or fault card shown briefly after crossing a finish plane.
 fn paint_arrival(
     p: &egui::Painter,
     theme: &UiTheme,
@@ -228,7 +229,7 @@ fn paint_arrival(
     arrival: &crate::game::finishes::Arrival,
     scale: f32,
 ) {
-    use crate::game::finishes::ARRIVAL_SECS;
+    use crate::game::finishes::{ARRIVAL_SECS, ArrivalOutcome};
     use crate::game::hints::ease;
     let elapsed = (ARRIVAL_SECS - arrival.remaining).max(0.0);
     let alpha = ease(elapsed / 0.18).min(ease(arrival.remaining / 0.65));
@@ -238,32 +239,43 @@ fn paint_arrival(
     let mut p = p.clone();
     p.set_opacity(alpha);
     let screen = p.clip_rect();
-    let title = if arrival.is_target {
-        if arrival.destination.eq_ignore_ascii_case(&arrival.run_name) {
-            format!("{} complete", arrival.run_name)
-        } else {
-            format!("{}   ·   {}", arrival.run_name, arrival.destination)
-        }
-    } else {
-        format!("{} reached", arrival.destination)
-    };
     let units = session.settings.units;
-    let detail = format!(
-        "{}   ·   {} vert   ·   {} peak",
-        race::time_text(arrival.time),
-        units.height_text(arrival.vertical),
-        units.speed_text(arrival.top_speed),
-    );
+    let (title, detail, accent) = match arrival.outcome {
+        ArrivalOutcome::Complete => {
+            let title = if arrival.is_target {
+                if arrival.destination.eq_ignore_ascii_case(&arrival.run_name) {
+                    format!("{} complete", arrival.run_name)
+                } else {
+                    format!("{}   ·   {}", arrival.run_name, arrival.destination)
+                }
+            } else {
+                format!("{} reached", arrival.destination)
+            };
+            let detail = format!(
+                "{}   ·   {} vert   ·   {} peak",
+                race::time_text(arrival.time),
+                units.height_text(arrival.vertical),
+                units.speed_text(arrival.top_speed),
+            );
+            (title, detail, theme.accent_warm())
+        }
+        ArrivalOutcome::Crashed => (
+            format!("{}   ·   Fell before finish", arrival.destination),
+            "Not counted   ·   Get up or restart to finish clean".to_owned(),
+            Color32::from_rgb(232, 122, 96),
+        ),
+        ArrivalOutcome::Missed => (
+            format!("{}   ·   Missed finish arch", arrival.destination),
+            "Ski through the portal to complete the run".to_owned(),
+            Color32::from_rgb(196, 208, 222),
+        ),
+    };
     let title_galley = p.layout_no_wrap(
         title,
         FontId::proportional(19.0 * scale),
         theme.text_primary(),
     );
-    let detail_galley = p.layout_no_wrap(
-        detail,
-        FontId::proportional(13.5 * scale),
-        theme.accent_warm(),
-    );
+    let detail_galley = p.layout_no_wrap(detail, FontId::proportional(13.5 * scale), accent);
     let width = title_galley
         .size()
         .x
@@ -276,9 +288,9 @@ fn paint_arrival(
         vec2(width, height),
     );
     p.rect_filled(rect, 7.0, theme.panel_bg());
-    // Crisp warm alpine crest rule along top edge.
+    // Crisp alpine crest rule along top edge.
     let bar = Rect::from_min_size(rect.min, vec2(width, 2.5 * scale));
-    p.rect_filled(bar, 2.0, theme.accent_warm());
+    p.rect_filled(bar, 2.0, accent);
     p.galley(
         pos2(
             rect.center().x - title_galley.size().x * 0.5,
@@ -293,7 +305,7 @@ fn paint_arrival(
             rect.top() + 37.0 * scale,
         ),
         detail_galley,
-        theme.accent_warm(),
+        accent,
     );
 }
 
