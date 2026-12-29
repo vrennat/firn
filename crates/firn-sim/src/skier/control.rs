@@ -770,6 +770,13 @@ impl Controller {
         self.aside += (to - self.aside) * ease(dt, 0.08);
         let pivoting = fmax(slide.sweep, smoothstep(0.0, 0.5, bent)) * self.aside;
         let stopping = flex * pivoting;
+        let switch_stop = t.switch_braking
+            && t.switch_slash
+            && direction < 0.0
+            && free
+            && slide.sweep == 0.0
+            && slide.brake > 0.0
+            && stick * self.turn > 0.0;
         // Skis swung sideways under a body that leans far over leave it nothing
         // to stand on. Come up first, then swing them.
         let [free, stuck] = t.swing_from;
@@ -786,9 +793,20 @@ impl Controller {
         let holding = fmin(kept, fmax(stopping, extend));
         self.drift = fmax(drift, lerp(kept, holding, ease(dt, 0.22)));
         let coming_up = fmax(stopping - self.drift, 0.0);
-        // Once it has all but stopped, step round until it stands across.
-        let slash = t.slash * smoothstep(1.0, 3.0, f.travel.length());
-        let slash = slash * slide.slash;
+        // In powder, straightening the skis too early lets the path turn
+        // past them. In switch keep the slash until the feet can step round.
+        let speed = f.travel.length();
+        let reach = smoothstep(1.0, 3.0, speed);
+        let reach = if switch_stop {
+            lerp(
+                reach,
+                smoothstep(0.0, fmax(t.steady.slow[0], 0.1), speed),
+                stopping,
+            )
+        } else {
+            reach
+        };
+        let slash = t.slash * reach * slide.slash;
         let drift = self.drift * lerp(1.0, slash, mired) * (1.0 - standing);
         let flex = flex * (1.0 - standing);
         // The left trigger alone, with the skis pointed down the hill, is a

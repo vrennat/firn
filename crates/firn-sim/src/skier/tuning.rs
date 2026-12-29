@@ -145,6 +145,10 @@ pub struct SkierTuning {
     /// Earlier recordings compared a boot-space turn with a travel-space skid.
     #[serde(default)]
     pub switch_braking: bool,
+    /// Keep a switch slash through walking speed. Earlier recordings
+    /// eased out of the slash as soon as the skier slowed to 3 m/s.
+    #[serde(default)]
+    pub switch_slash: bool,
     /// How far the body tips back from square to the slope toward the way the
     /// ground is really pushing: none on frictionless snow, plumb at a steady
     /// speed.
@@ -462,6 +466,7 @@ impl Default for SkierTuning {
             rail_guide: 0.55,
             rail_seats: true,
             switch_braking: true,
+            switch_slash: true,
             upright: 1.0,
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],
