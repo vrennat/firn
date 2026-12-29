@@ -706,7 +706,9 @@ mod tests {
             tracker.crossed_ids().is_empty(),
             "crashed crossing must not mark goal as cleanly crossed"
         );
-        let arr = tracker.arrival().expect("crashed crossing should surface feedback");
+        let arr = tracker
+            .arrival()
+            .expect("crashed crossing should surface feedback");
         assert_eq!(arr.outcome, ArrivalOutcome::Crashed);
         assert_eq!(arr.destination, "Redline");
 
@@ -727,7 +729,9 @@ mod tests {
         assert!(!tracker.observe(4, &s_restart, &stats, false));
         assert!(!tracker.observe(4, &s_miss, &stats, false));
         assert!(tracker.crossed_ids().is_empty());
-        let miss = tracker.arrival().expect("missed crossing should surface feedback");
+        let miss = tracker
+            .arrival()
+            .expect("missed crossing should surface feedback");
         assert_eq!(miss.outcome, ArrivalOutcome::Missed);
 
         // 3. Climbing back uphill re-arms the portal and a clean upright crossing grants Complete.
