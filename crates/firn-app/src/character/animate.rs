@@ -27,7 +27,7 @@ use firn_sim::math::{Pose, look_rotation, smoothstep};
 use firn_sim::ski::{SkiPreset, SkiShape};
 use firn_sim::snapshot::{RAGDOLL_BODIES, RagdollBone, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
-use glam::{DQuat, DVec3, Mat4};
+use glam::{DQuat, DVec3, Mat4, Vec4};
 
 use crate::fall::normal;
 use crate::mesh::SkinPose;
@@ -163,6 +163,7 @@ pub struct Animator {
     last_ragdoll: [Pose; RAGDOLL_BODIES],
     snow_cling: f64,
     packed_snow: f64,
+    contact_snow: [Vec4; 2],
 }
 
 impl Animator {
@@ -243,6 +244,7 @@ impl Animator {
             last_ragdoll: [Pose::IDENTITY; RAGDOLL_BODIES],
             snow_cling: 0.0,
             packed_snow: 0.0,
+            contact_snow: [Vec4::ZERO; 2],
         }
     }
 
@@ -459,6 +461,7 @@ impl Animator {
         if restarted {
             self.snow_cling = 0.;
             self.packed_snow = 0.;
+            self.contact_snow = [Vec4::ZERO; 2];
             self.prev_vel = snapshot.velocity;
             self.filtered_accel = DVec3::ZERO;
             self.edge_rate = 0.0;
@@ -528,7 +531,7 @@ impl Animator {
             }
             self.ragdoll_blend = (self.ragdoll_blend - dt / self.settle.max(0.01)).max(0.0);
         }
-        self.update_snow_cling(snapshot, dt);
+        self.update_snow_cling(snapshot, dt, view.ground);
         // Gravity and the wind bend the path. Right after the lip its push is
         // still in the smoothed acceleration.
         let free = smoothstep(0.15, 0.40, self.flight.time);
@@ -586,6 +589,7 @@ impl Animator {
                 .each_ref()
                 .map(|ski| if ski.attached { 0. } else { fetching as f32 }),
             packed_snow: self.packed_snow as f32,
+            contact_snow: self.contact_snow,
             snow_cling: self.snow_cling as f32,
             cloth,
         }
@@ -714,23 +718,55 @@ impl Animator {
         }
     }
 
-    fn update_snow_cling(&mut self, snapshot: &Snapshot, dt: f64) {
+    fn update_snow_cling(
+        &mut self,
+        snapshot: &Snapshot,
+        dt: f64,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) {
         let speed = snapshot.velocity.length();
+        let previous = self.packed_snow;
         // Spray hits the cuffs first. Only a tumble can renew the packed
         // layer on the jacket. Measure each in simulation time, even offscreen.
         let mut picked_up = 0.;
+        let mut pressed = [Vec4::ZERO; 2];
+        let zones = [RagdollBone::Pelvis, RagdollBone::Chest].map(|b| snapshot.ragdoll[b as usize]);
+        // A roll can load opposite faces in succession. Keep them separate
+        // in body space so the first patch stays put during recovery.
+        let faces = |v: DVec3| {
+            let v = v.as_vec3();
+            Vec4::new(v.x, -v.x, v.z, -v.z).max(Vec4::ZERO)
+        };
         for ev in &snapshot.events {
             match ev {
                 SimEvent::Crash { .. } => picked_up += 0.35,
-                SimEvent::BodyImpact { speed, .. } => {
-                    picked_up += (speed / 12.0).clamp(0.05, 0.25);
+                SimEvent::BodyImpact { speed, position } => {
+                    let amount = (speed / 12.0).clamp(0.05, 0.25);
+                    picked_up += amount;
+                    for (coat, pose) in pressed.iter_mut().zip(zones) {
+                        let hit = pose.q.conjugate() * (*position - pose.p);
+                        let near = 1. - smoothstep(0.4, 0.8, hit.length());
+                        *coat += faces(hit.normalize_or_zero()) * (amount * near) as f32;
+                    }
                 }
                 _ => {}
             }
         }
         if snapshot.mode == SkierMode::Crashed {
             if snapshot.rise < 0.3 {
-                picked_up += 0.12 * speed.min(12.) * dt;
+                let slide = 0.12 * speed.min(12.) * dt;
+                picked_up += slide;
+                if slide > 0. {
+                    for (coat, pose) in pressed.iter_mut().zip(zones) {
+                        // A ski can strike long before the torso. Only rub
+                        // snow onto a region within reach of the slope.
+                        let p = pose.p;
+                        let n = normal(ground, p);
+                        let gap = (p.y - ground(p.x, p.z)) * n.y;
+                        let touch = 1. - smoothstep(0.18, 0.30, gap);
+                        *coat += faces(pose.q.conjugate() * -n) * (slide * touch) as f32;
+                    }
+                }
                 // At rest the same slow thaw continues as when standing still.
                 let thaw = dt * 0.35 / self.tuning.snow_cling_fade_secs.max(1.);
                 self.packed_snow = (self.packed_snow - thaw).max(0.);
@@ -762,6 +798,12 @@ impl Animator {
             };
             self.snow_cling += (target - self.snow_cling).clamp(-fade, 0.22 * intensity * dt);
         }
+        if previous > self.packed_snow {
+            let wear = (previous - self.packed_snow) as f32;
+            for coat in &mut self.contact_snow {
+                *coat = (*coat - Vec4::splat(wear)).max(Vec4::ZERO);
+            }
+        }
         if picked_up > 0. {
             // The skis retain the snow at the start of the fall. Limit both
             // pickup and supply so repeated impacts cannot pack a full coat
@@ -779,6 +821,10 @@ impl Animator {
             let added = (picked_up * available).min((available - self.packed_snow).max(0.));
             self.packed_snow += added;
             self.snow_cling = (self.snow_cling + added).min(1.);
+            for (coat, amount) in self.contact_snow.iter_mut().zip(pressed) {
+                let limit = Vec4::splat(available as f32);
+                *coat += (amount * limit).min((limit - *coat).max(Vec4::ZERO));
+            }
         }
         self.snow_cling = self.snow_cling.max(self.packed_snow);
     }

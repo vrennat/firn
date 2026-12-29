@@ -41,6 +41,7 @@ struct Skier {
     state: Vec4,
     /// Visibility of the body and of the two skis during retrieval.
     visibility: Vec4,
+    contact_snow: [Vec4; 2],
     /// Unit dual quaternions `[real, dual]` for each bone (`x, y, z, w`).
     bones: [[Vec4; 2]; MAX_BONES],
     table: Table,
@@ -434,6 +435,7 @@ impl Skiers {
             let cling = skier.pose.snow_cling;
             let mut data = Skier {
                 origin: at.extend(cling),
+                contact_snow: skier.pose.contact_snow,
                 visibility: {
                     let [l, r] = skier.pose.retrieving;
                     Vec4::new(1., 1. - l, 1. - r, 1.)

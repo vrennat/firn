@@ -477,6 +477,73 @@ fn crash_coating_depends_on_the_snow_available_and_thaws_at_rest() {
 }
 
 #[test]
+fn crash_snow_follows_the_hit_and_stays_on_the_cloth_through_a_roll() {
+    use std::f64::consts::FRAC_PI_2;
+
+    for fps in [30, 60, 120] {
+        let dt = 1. / f64::from(fps);
+        let view = AnimView {
+            look_ahead: None,
+            ground: &|_, _| 0.,
+            dt,
+        };
+        let mut anim = Animator::new(&CharacterTuning::default());
+        let mut s = Snapshot {
+            mode: SkierMode::Crashed,
+            velocity: DVec3::Z * 12.,
+            ..Snapshot::default()
+        };
+        let chest = RagdollBone::Chest as usize;
+        let hips = RagdollBone::Pelvis as usize;
+        s.ragdoll[chest].p = DVec3::Y * 1.2;
+        s.ragdoll[hips].p = DVec3::Y * 0.8;
+        s.events.push(SimEvent::Crash { energy: 12000. });
+        let mut step = |s: &mut Snapshot| {
+            s.tick += 1;
+            s.time += dt;
+            let coat = anim.update(s, &view).contact_snow;
+            s.events.clear();
+            coat
+        };
+        let clean = [glam::Vec4::ZERO; 2];
+        assert_eq!(step(&mut s), clean, "the body is still in the air");
+        // First the right arm hits, with the hips still clear of the snow.
+        s.ragdoll[chest].p = DVec3::Y * 0.16;
+        s.events.push(SimEvent::BodyImpact {
+            position: DVec3::new(-0.32, 0., 0.),
+            speed: 7.,
+        });
+        let [low, high] = step(&mut s);
+        assert!(high.y > 0.18 && high.x == 0., "{high}");
+        assert_eq!(low, glam::Vec4::ZERO);
+
+        // Slide on the left shoulder and the back of the hips, then roll
+        // onto the front. Each side keeps the patches it actually picked up.
+        s.ragdoll[chest].q = DQuat::from_rotation_z(-FRAC_PI_2);
+        s.ragdoll[hips] = Pose::new(DVec3::Y * 0.15, DQuat::from_rotation_x(-FRAC_PI_2));
+        for _ in 0..fps / 2 {
+            step(&mut s);
+        }
+        s.ragdoll[chest].q = DQuat::from_rotation_x(FRAC_PI_2);
+        for _ in 0..fps / 2 {
+            step(&mut s);
+        }
+        s.mode = SkierMode::Skiing;
+        let [low, high] = step(&mut s);
+        assert!(
+            low.w > 0.95 && low.z < 0.01 && low.x < 0.01 && low.y < 0.01,
+            "{low}"
+        );
+        assert!(
+            high.x > 0.65 && high.y > 0.17 && high.z > 0.65 && high.w < 0.01,
+            "{high}"
+        );
+        s.events.push(SimEvent::Restart);
+        assert_eq!(step(&mut s), clean);
+    }
+}
+
+#[test]
 fn getting_up_keeps_packed_snow_through_the_first_turns() {
     for fps in [30, 60, 120] {
         let dt = 1. / f64::from(fps);
