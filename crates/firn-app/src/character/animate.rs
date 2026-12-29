@@ -1623,6 +1623,20 @@ impl Animator {
                 };
             }
 
+            if free > 0. {
+                // Judge clearance in the chest frame. Braking can bring the
+                // hip under a shoulder and trap the glove behind the thigh.
+                let leg = body[2 + side_idx];
+                let chest = spine3_tf.inverse();
+                let hip = chest.point(leg.from).x * sign / scale;
+                let knee = chest.point(leg.to).y / scale;
+                let inside = smoothstep(0.12, 0.22, hip) * smoothstep(-0.67, -0.44, knee);
+                local_target += DVec3::new(sign * 0.08, 0.14, 0.10) * (loose * inside);
+                // In a deep tuck lift the forearm over the rising knee.
+                let high = smoothstep(0.08, 0.21, knee);
+                local_target += DVec3::new(sign, 1., -1.) * (0.05 * tucked * high);
+            }
+
             // Breathing & subtle shake on hands.
             local_target.y += breath * 0.008 + shake_y * 0.8;
 
