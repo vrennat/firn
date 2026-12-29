@@ -371,10 +371,13 @@ impl Slope {
         let lift = jump
             .filter(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
             .map_or(0., |flight| 12. + 16. * flight.size);
-        // The largest updraft gives a second rotation time to build
-        // before the solver predicts the landing. Give LET GO more lead
-        // on those gaps. This only changes the forecast, never the input.
-        let warning = 0.20 + jump.map_or(0., |f| (f.size - 0.55).max(0.));
+        // A tucked grab keeps the legs drawn in. On the largest jumps
+        // it needs an earlier cue than an ungrabbed flick.
+        let warning = if s.trick.grab.is_some() {
+            0.20 + jump.map_or(0., |f| (f.size - 0.55).max(0.))
+        } else {
+            0.20
+        };
         let dx = s.com.x - self.arc.x(s.com.z);
         let side = v.x - v.z * self.arc.tangent(s.com.z);
         // Matching the arc at speed needs lateral acceleration x″(z)·v_z².
@@ -439,12 +442,13 @@ impl Slope {
             0.
         };
         let dv = TICK * DVec3::new(tether, grade * acceleration + lift + cushion, acceleration);
+        let turns = s.trick.turned[1].abs() / std::f64::consts::TAU;
         let skier = &mut sim.skier;
         skier.tune.tricks.thumb = warning;
         // Opening up resists over-rotation on a single. Ease back to
-        // normal inertia on the largest gaps to leave room for doubles.
-        let spread = jump.map_or(0., |f| ((0.85 - f.size) / 0.25).clamp(0., 1.));
-        skier.tune.tricks.opens[1] = 1.20 + 0.27 * spread;
+        // normal inertia as the rider commits to the second rotation.
+        let single = ((1.35 - turns) / 0.20).clamp(0., 1.);
+        skier.tune.tricks.opens[1] = 1.20 + 0.27 * single;
         skier.upper.velocity += dv;
         skier.pelvis.velocity += dv;
         for boot in &mut skier.feet {

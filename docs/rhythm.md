@@ -33,14 +33,14 @@ controls neutral through any of them or go for a bigger score.
 | Slalom or carve | Steer with A or D | Steer with the left stick |
 | Slide sideways on a box | Tap A or D as you get on | Push the left stick sideways at entry |
 | Pop off a [grind](rails.md) | Hold Space, then release | Flick the right stick from down to up |
-| Spin or backflip on a [jump](freestyle.md) | Press A or D to spin, S to flip back once airborne | Push the left stick sideways or back once airborne |
+| Spin or backflip on a [jump](freestyle.md) | Press A or D to spin, S to flip back | Flick the left stick sideways or back |
 | Grab in flight | Press an arrow key | Use the right stick |
 | Rejoin at the current musical time | Press R or X | Press the west face button |
 
-For a trick, start a fresh move just after takeoff. Release when **LET GO**
-appears. The rider gets help opening up in time to land. A missed trick
-can still put you down. The ridge gets you back on your skis without
-stopping the track.
+For a trick, make a fresh move just before the lip or once airborne.
+Release when **LET GO** appears. The rider gets help opening up in time to
+land. A missed trick can still put you down. The ridge gets you back on your
+skis without stopping the track.
 
 **G** switches the light effects. The posts stay visible. **Reduced motion**
 keeps a steady chase camera, turns off animated lighting and replaces the

@@ -377,7 +377,7 @@ pub(super) fn arcade(
         .iter()
         .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
     {
-        ("Launch".into(), frost)
+        ("Spin ↔   Flip ↕".into(), frost)
     } else if line.gates_total > 0 {
         (
             format!("Slalom   {} / {}", line.gates_hit, line.gates_total),

@@ -212,6 +212,30 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
 }
 
 #[test]
+fn a_small_flick_just_before_the_lip_can_start_a_trick() {
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+    let mut turns = Vec::new();
+    for frame in 1..=Run::Flow.length() * HZ {
+        let z = stage.snap.com.z;
+        let mut input = InputFrame::default();
+        for (i, f) in stage.hill.flights.iter().enumerate() {
+            if (-3. ..0.).contains(&(z - f.lip)) {
+                let (x, y) = if i == 0 { (0.43, 0.) } else { (0., -0.43) };
+                input = InputFrame::from_axes(x, y, 0., 0., Buttons::default());
+            }
+        }
+        stage.advance(&mut line, frame as f64 / HZ as f64 - LEAD, input, false);
+        for e in &stage.snap.events {
+            if let SimEvent::Trick { trick, .. } = e {
+                turns.push((trick.spins != 0, trick.flips != 0));
+            }
+        }
+    }
+    assert_eq!(turns, [(true, false), (false, true)]);
+}
+
+#[test]
 fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
     let mut history = crate::rhythm::lights::History::default();
     let mut landings = 0;

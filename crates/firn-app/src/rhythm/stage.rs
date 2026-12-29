@@ -76,6 +76,14 @@ impl Stage {
         let light = self.snap.skis.iter().all(|k| k.load < 1.) && self.snap.grind.stance == 0.;
         let aloft =
             self.snap.mode == SkierMode::Airborne || (self.snap.mode == SkierMode::Skiing && light);
+        // Classify new W/S presses near the lip as trick input. A
+        // sustained approach key still means accelerate or brake.
+        let aloft = aloft
+            || self
+                .hill
+                .flights
+                .iter()
+                .any(|f| (-7. ..5.).contains(&(f.lip - self.snap.com.z)));
         let skier = &self.ride.sim().unwrap().skier;
         (
             skier.tricks.in_switch(),

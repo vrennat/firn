@@ -12,11 +12,48 @@ pub(super) struct Assist {
     edge: f64,
     air: bool,
     held: f64,
-    run_in: [f64; 2],
+    gesture: Gesture,
     rotate: Option<[f64; 2]>,
     open: Option<f64>,
     support: f64,
     rail: f64,
+}
+
+/// Remember the push, not just the value of the stick on the first
+/// airborne tick. Neutral arms an axis again, as does a reversal.
+#[derive(Default)]
+struct Gesture {
+    held: [f64; 2],
+    buffered: Option<(f64, [f64; 2])>,
+}
+
+impl Gesture {
+    fn read(&mut self, t: f64, request: InputFrame) {
+        let axes = [request.steer(), request.stance()];
+        let axis = usize::from(axes[1].abs() > axes[0].abs());
+        for (held, x) in self.held.iter_mut().zip(axes) {
+            if x.abs() < 0.2 || x.signum() != held.signum() {
+                *held = 0.;
+            }
+        }
+        if axes[axis].abs() >= 0.36 && self.held[axis] == 0. {
+            let mut turn = [0.; 2];
+            turn[axis] = axes[axis].signum();
+            self.held[axis] = turn[axis];
+            self.buffered = Some((t, turn));
+        }
+    }
+
+    fn take(&mut self, now: f64, left: f64) -> Option<[f64; 2]> {
+        let (at, turn) = self.buffered?;
+        let room = if turn[0] != 0. { 1.32 } else { 1.92 };
+        if now - at <= 0.41 && left >= room {
+            self.buffered = None;
+            Some(turn)
+        } else {
+            None
+        }
+    }
 }
 
 impl Assist {
@@ -35,6 +72,7 @@ impl Assist {
             .flights
             .iter()
             .any(|f| (f.lip - 9. ..f.catch + 15.).contains(&z));
+        self.gesture.read(t, request);
         let mut out = request;
         if lifted && !s.grind.on {
             let Some(sim) = ride.sim() else {
@@ -43,26 +81,10 @@ impl Assist {
             let left = sim.skier.control.flight.left;
             self.air = true;
             self.edge = 0.;
-            // A small hop over a box, or a late nudge on landing, must
-            // not be enough to start a flip. Commit to one axis per air.
-            // Holding a tuck or a long carve through take-off is not
-            // a throw. A reversal or a fresh push in the air is.
-            for (held, axis) in self.run_in.iter_mut().zip([x, y]) {
-                if axis.abs() < 0.32 || axis.signum() != held.signum() {
-                    *held = 0.;
-                }
-            }
-            let throw = if x.abs() >= y.abs() {
-                self.run_in[0].abs() < 0.55 || buttons.has(Buttons::AIR_SPIN)
-            } else {
-                self.run_in[1].abs() < 0.55
-            };
-            if big && self.rotate.is_none() && left > 2.33 && throw && x.abs().max(y.abs()) > 0.55 {
-                self.rotate = Some(if x.abs() >= y.abs() {
-                    [x.signum(), 0.]
-                } else {
-                    [0., y.signum()]
-                });
+            // A flick just before the lip still throws the trick. A
+            // long-held tuck, an ordinary turn and a box hop do not.
+            if big && self.rotate.is_none() {
+                self.rotate = self.gesture.take(t, left);
             }
             if s.trick.due {
                 self.open.get_or_insert(t + 0.19);
@@ -86,7 +108,6 @@ impl Assist {
             self.support = t + 0.48;
         }
         self.air = false;
-        self.run_in = [x, y];
         self.rotate = None;
         self.open = None;
         if s.grind.on {
