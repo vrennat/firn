@@ -446,7 +446,7 @@ fn alpineFace(w:vec3f,n:vec3f,lit:f32,snow:vec3f,rock:f32,blown:f32,dx:vec3f,dy:
     return mix(face,snow,smoothstep(.81,.89,n.y));
 }
 
-fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
+fn rangeAir(p:vec3f,base:vec3f,n:vec3f,land:vec3f)->vec3f{
     let d=length(p);
     let w=p+frame.eye.xyz;
     // Heights as on the first mountain. This place lies `baked.x` higher.
@@ -469,7 +469,6 @@ fn rangeAir(p:vec3f,base:vec3f,n:vec3f)->vec3f{
         let clumps=field(w.xz*.008+macroField).z;
         let detailTap=field(q*.021);
         let stands=macroField*mix(.48,.24,wild)+.34*mix(clumps,chutes,wild)+.13*detailTap.x+.05*tuft;
-        let land=terrainMap(p);
         let habitat=mix(land.y,1.35,wild);
         // Half coverage follows the actual trail edge. Keep the opening
         // independent of the changing footprint of the tree detail.

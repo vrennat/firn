@@ -791,7 +791,7 @@ fn surfaceColor(t:Tile)->vec4f{
     var haze = baseColor;
     if dist < 510. {haze = air(t.p, baseColor);}
     if dist > 180. {
-        let distant = rangeAir(t.p, baseColor, rangeNormal);
+        let distant = rangeAir(t.p, baseColor, rangeNormal, land.xyz);
         haze = mix(haze, distant, smoothstep(180., 510., dist));
     }
     return vec4f(haze, 1);
