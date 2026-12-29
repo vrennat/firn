@@ -93,6 +93,7 @@ impl Line {
         self.chart.accents[self.next..]
             .iter()
             .copied()
+            .skip_while(|a| a.at < self.time - WINDOW)
             .take_while(|a| a.at <= self.time + PREVIEW)
     }
 
@@ -134,7 +135,11 @@ impl Line {
         let dt = (now - self.time).clamp(0., 0.1);
         self.time = self.time.max(now);
         let lift = s.events.contains(&SimEvent::Takeoff);
-        let wait = if lift || s.mode == SkierMode::Airborne {
+        // Sim::notice counts the unloaded frames before confirming air.
+        // Keep the cue available to that verdict only. All other actions
+        // still use the normal timing window.
+        let off_snow = !s.grind.on && s.skis.iter().all(|ski| ski.load <= 20.);
+        let wait = if lift || off_snow || s.mode == SkierMode::Airborne {
             TAKEOFF_DELAY
         } else {
             0.
@@ -172,6 +177,9 @@ impl Line {
         }
         self.follow(dt, s);
         if s.velocity.length_squared() < 9. {
+            self.in_flight = false;
+            self.grabbed_at = None;
+            self.right = None;
             return;
         }
 
@@ -479,6 +487,14 @@ mod tests {
     fn launch_uses_the_lip_and_a_bail_cancels_the_bonus() {
         let mut run = line();
         let mut s = turn(false);
+        // At the lip and for 120 ms afterwards, Sim still reports skiing
+        // with the skis unloaded. The 180 ms window ends during this time.
+        for ski in &mut s.skis {
+            ski.load = 0.;
+        }
+        run.step(1.14, &s);
+        run.step(1.20, &s);
+        run.step(1.24, &s);
         s.mode = SkierMode::Airborne;
         s.events.push(SimEvent::Takeoff);
         run.step(1.26, &s);
@@ -494,6 +510,31 @@ mod tests {
         s.events = vec![SimEvent::Landing { speed: 5. }];
         run.step(1.65, &s);
         assert_eq!((run.chain, run.hits, run.score), (0, 1, 200));
+    }
+
+    #[test]
+    fn confirmation_grace_does_not_extend_the_window_for_other_actions() {
+        let mut run = line();
+        let mut s = turn(false);
+        for ski in &mut s.skis {
+            ski.load = 0.;
+        }
+        run.step(1.20, &s);
+        assert_eq!(run.upcoming().next().unwrap().at, 2.);
+        s.events.push(SimEvent::Landing { speed: 3. });
+        run.step(1.24, &s);
+        assert_eq!(run.hits, 0);
+        s.events = vec![SimEvent::Takeoff];
+        run.step(1.32, &s);
+        assert_eq!(run.hits, 0);
+        run.step(2.12, &s);
+        assert_eq!(run.hits, 1);
+        s.velocity = DVec3::ZERO;
+        s.events = vec![SimEvent::Landing { speed: 2. }];
+        run.step(2.45, &s);
+        s.velocity = DVec3::Z * 15.;
+        run.step(2.62, &s);
+        assert_eq!(run.score, Move::Launch.base());
     }
 
     #[test]
