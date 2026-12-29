@@ -69,6 +69,19 @@ impl GameSession {
             }
             return;
         }
+        // An export owns the clip, its camera and its clock. Leaving would
+        // drop all three under it, so Back cancels first.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.screen == Screen::Replay && self.playback.exporting() && cmd != UiCommand::Quit {
+            if matches!(
+                cmd,
+                UiCommand::Back | UiCommand::ExitReplay | UiCommand::ReplayCancelClip
+            ) && self.playback.cancel_clip()
+            {
+                self.play_ui(UiSound::Back);
+            }
+            return;
+        }
         if self.map.ascent.is_some() && cmd != UiCommand::Quit {
             match cmd {
                 UiCommand::Back => self.cancel_lift(),
@@ -541,6 +554,23 @@ impl GameSession {
                     self.refresh_replay();
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            UiCommand::ReplaySaveClip => {
+                let ready = self.screen == Screen::Replay
+                    && self.confirm.is_none()
+                    && !self.note_open
+                    && self
+                        .replay_player
+                        .as_ref()
+                        .is_some_and(|p| !p.clip().is_empty());
+                if ready {
+                    self.playback.request_clip();
+                    self.play_ui(UiSound::Select);
+                }
+            }
+            // A running export was cancelled above. There is none here.
+            #[cfg(not(target_arch = "wasm32"))]
+            UiCommand::ReplayCancelClip => {}
             UiCommand::ExitReplay => self.apply_command(UiCommand::Back),
             UiCommand::SaveSettings => {
                 self.settings_dirty = true;

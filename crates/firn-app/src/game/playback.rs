@@ -9,10 +9,30 @@ pub(crate) enum Moment {
     Fall(f64),
 }
 
+/// The transport asks for a clip or cancels one. The shell takes the request,
+/// renders it and reports back here with text that is ready to show.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum ClipState {
+    #[default]
+    Idle,
+    Requested,
+    /// Progress from 0 to 1.
+    Saving(f32),
+    Cancel,
+    Saved(String),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Playback {
     idle: f32,
     pub moments: Vec<Moment>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub clip: ClipState,
+    /// How long the result of the last export has been on screen, s.
+    #[cfg(not(target_arch = "wasm32"))]
+    notice_age: f32,
 }
 
 impl Playback {
@@ -43,7 +63,10 @@ impl Playback {
                 _ => {}
             }
         }
-        Self { idle: 0., moments }
+        Self {
+            moments,
+            ..Default::default()
+        }
     }
 
     pub fn wake(&mut self) {
@@ -70,12 +93,92 @@ impl Playback {
     }
 
     pub fn opacity(&self, reduced_motion: bool) -> f32 {
+        // Progress and Cancel must not fade away during a long export.
+        if self.exporting() {
+            return 1.;
+        }
         if reduced_motion {
             return if self.idle < 2.5 { 1. } else { 0. };
         }
         super::hints::ease((2.5 - self.idle) / 0.38)
     }
+
+    /// From the request until the shell reports a result or takes the cancel.
+    /// Always false in the browser, which has no export.
+    pub fn exporting(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            matches!(
+                self.clip,
+                ClipState::Requested | ClipState::Saving(_) | ClipState::Cancel
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Playback {
+    pub(super) fn request_clip(&mut self) {
+        self.clip = ClipState::Requested;
+        self.notice_age = 0.;
+        self.wake();
+    }
+
+    /// True if this was the press that cancelled the export.
+    pub(super) fn cancel_clip(&mut self) -> bool {
+        let running = self.exporting() && self.clip != ClipState::Cancel;
+        if running {
+            self.clip = ClipState::Cancel;
+            self.wake();
+        }
+        running
+    }
+
+    pub(super) fn age_notice(&mut self, dt: f32) {
+        if matches!(self.clip, ClipState::Saved(_) | ClipState::Failed(_)) {
+            self.notice_age += dt;
+        }
+    }
+
+    /// The result, whether it failed, and its opacity. A file name takes
+    /// longer to read than the controls take to fade, so it keeps its own time.
+    pub fn notice(&self, reduced_motion: bool) -> Option<(&str, bool, f32)> {
+        let (text, failed, hold) = match &self.clip {
+            ClipState::Saved(text) => (text, false, 7.),
+            ClipState::Failed(text) => (text, true, 11.),
+            _ => return None,
+        };
+        let left = hold - self.notice_age;
+        let opacity = if reduced_motion {
+            1.
+        } else {
+            super::hints::ease(left / 0.38)
+        };
+        (left > 0.).then_some((text.as_str(), failed, opacity))
+    }
+}
+
+impl super::GameSession {
+    /// The speed on screen, or the slow motion that Play returns to. None
+    /// while paused at automatic speed, which depends on the moment.
+    pub(crate) fn replay_rate(&self) -> Option<f64> {
+        let player = self.replay_player.as_ref()?;
+        if player.manual_slow_motion() {
+            Some(self.replay_cfg.director.slow_mo_scale)
+        } else if player.is_paused() {
+            None
+        } else {
+            self.last_replay_frame.as_ref().map(|f| f.playback_speed)
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod clip_tests;
 
 #[cfg(test)]
 mod tests {

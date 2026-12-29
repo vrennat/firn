@@ -336,6 +336,22 @@ impl GameSession {
         actions: MenuActions,
         camera_confirm: bool,
     ) {
+        // Back wins over a clip asked for on the same frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.playback.age_notice(dt_clamped as f32);
+            if actions.map_start && !actions.back {
+                self.apply_command(UiCommand::ReplaySaveClip);
+            }
+        }
+        // Hold the exact frame that was on screen for the exporter.
+        if self.playback.exporting() {
+            if actions.back {
+                self.apply_command(UiCommand::Back);
+            }
+            self.playback.wake();
+            return;
+        }
         if actions.back {
             self.apply_command(UiCommand::ExitReplay);
             return;

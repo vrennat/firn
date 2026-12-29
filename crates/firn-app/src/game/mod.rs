@@ -316,6 +316,10 @@ pub enum UiCommand {
     /// From the director's shots to the views to ski with, and back.
     ReplayNextView,
     ReplayScrub(f64),
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaySaveClip,
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplayCancelClip,
     ExitReplay,
     SaveSettings,
     SelectOptionsTab(OptionsTab),
@@ -958,8 +962,9 @@ impl GameSession {
             Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
             Screen::MountainMap => self.step_map(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause | Screen::Replay
-                if actions.photo.open
-                    || self.screen == Screen::Replay && actions.photo.pad_down =>
+                if !self.playback.exporting()
+                    && (actions.photo.open
+                        || self.screen == Screen::Replay && actions.photo.pad_down) =>
             {
                 self.frame_photo(photo::Command::Open);
             }

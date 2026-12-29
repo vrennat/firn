@@ -828,7 +828,10 @@ fn replay_gets_out_of_the_way_and_the_first_input_still_works() {
     assert!(visible(&mut game, vec![]));
     let lines = painted(&ctx, &mut game, size, vec![]).0;
     let title = lines.iter().find(|(s, _)| s.contains("Paused")).unwrap().1;
-    let seek = click_at(&ctx, &mut game, size, pos2(size.x * 0.6, title.center().y));
+    let play = lines.iter().find(|(s, _)| s == "Play").unwrap().1;
+    // The timeline has the row between the status and the shortcuts.
+    let y = (title.center().y + play.center().y) * 0.5;
+    let seek = click_at(&ctx, &mut game, size, pos2(size.x * 0.6, y));
     assert!(matches!(seek, UiCommand::ReplayScrub(_)));
     game.apply_command(seek);
     let player = game.replay_player.as_ref().unwrap();
