@@ -75,7 +75,11 @@ impl Support {
             let bite = unit(ski.side_force.abs() / 550.);
             let limit = unit((ski.grip_used - 0.66) / 0.32) * (3. * bite).min(1.);
             let soft = unit(ski.sinkage / 0.18) * (1. - hard);
-            let top = 0.03 + 0.19 * support + 0.12 * bite + 0.19 * limit;
+            // A DualSense has eight force levels. Give the first part of the
+            // pull three steps of load range so the two boots can be told
+            // apart before the skier commits to a deep turn.
+            let transfer = unit((load - 130.) / 630.);
+            let top = 0.02 + 0.41 * transfer + 0.12 * bite + 0.19 * limit;
             let bottom = 0.075 + (0.61 + 0.12 * hard - 0.22 * soft) * support + 0.16 * bite;
             // A ski moving sideways in deep snow is quiet. Use hysteresis
             // on hard slip so small changes don't keep switching modes.
@@ -94,7 +98,10 @@ impl Support {
             (top, bottom.max(top + 0.07))
         };
 
-        let a = 1. - (-dt / c.response.max(0.01)).exp();
+        // Follow real weight transfers quickly. Keep the longer release
+        // through feather-light contact when rolling across the bases.
+        let tau = c.response.max(0.01) * if load >= 25. && !rail.on { 0.55 } else { 1. };
+        let a = 1. - (-dt / tau).exp();
         for (x, to) in self.slope.iter_mut().zip([top, bottom]) {
             *x += a * (to - *x);
         }

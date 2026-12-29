@@ -606,7 +606,7 @@ input. It still needs airtime and can end in an under- or overrotation.
 | --- | --- |
 | Stick left-right | Turn commitment: edge angle, lean and steering. Held at a pop or pushed in the air: a spin (8.5). On a rail: a tap turns the skis to the next stance, held it spins them |
 | Stick up-down | Fore-aft stance. Held at a pop or pushed in the air: a frontflip or a backflip |
-| Right trigger | Go. On firm, gentle snow skate with legs and poles to 11.5 m/s and again below 10. In deep snow, on steep ground or crouched only the poles push, to 8.5 m/s and again below 7. No stroke begins in a turn above 7 m/s, and uphill a push has 700 W at most. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
+| Right trigger | Go. On firm, gentle snow skate with the legs and optional poles to 13.4 m/s and again below 12.1 m/s. In deep snow, on steep ground or crouched only the poles push, to 8.5 m/s and again below 7. No stroke begins in a turn above 7 m/s, and uphill a push has 700 W at most. Tuck from 8.5 m/s, fully at 11. A clean turn can retain 30% of the tuck at full steering. Slip, compression or loss of contact opens the stance. Braking takes priority |
 | D-pad down | Slide around to switch or back to forward. The left stick picks the direction of the pivot |
 | Left trigger | Slow down, harder the longer and further it is pulled. Alone, pointed down the hill: a wedge. With a turn: a hard stop. Across the hill: sideslip |
 | Right stick down | Crouch. Flicked up past 0.4 within 0.25 s after it: a pop off the snow, higher after a longer crouch (0.35 s for all of it). Letting go only stands up again. On a rail the same pops off it, to the side the left stick is held to. In the air: a safety grab (8.5) |
@@ -1434,7 +1434,10 @@ support?"), on macOS and Windows with a DualSense. In Classic and Two Feet,
 the left trigger
 gets stiffer with speed and shakes when the skis scrape over hard snow. The
 right one is light until the poles push. In Trigger Turns each reports the
-outside ski for its turn, accounting for skiing backwards. Both release in
+outside ski for its turn, accounting for skiing backwards. The first part
+of the pull follows the transfer between boots. Harder pressure deeper
+in the pull reports compression. Skidding adds a finer vibration to the
+low rumble of an edge under load. Both release in
 the air, in a fall, in menus and when rumble is set to zero. The numbers
 are in `data/haptics.ron`.
 

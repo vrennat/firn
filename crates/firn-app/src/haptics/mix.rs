@@ -486,9 +486,16 @@ impl HapticMix {
         if side_force > eb.side_force_threshold_n {
             let denom = (eb.side_force_full_n - eb.side_force_threshold_n).max(10.0);
             let u = ((side_force - eb.side_force_threshold_n) / denom).clamp(0.0, 1.5);
-            let shaped = u.powf(eb.exponent).min(1.0) * (0.35 + 0.65 * load_norm.min(1.0));
+            // Most of a linked turn lives in the first quarter of the
+            // force range. Keep the peak for a loaded carve, with a clear
+            // rise as the edge first engages.
+            let bite = u.powf(eb.exponent).min(1.0);
+            let shaped = (2.5 * bite / (1. + 1.5 * bite)) * (0.35 + 0.65 * load_norm.min(1.0));
             low += eb.low_gain * shaped;
-            high += eb.high_gain * shaped * (0.4 + 0.6 * hardness);
+            // Lateral work at the contact distinguishes a skidding edge
+            // from one holding the same load. Ice has its own chatter.
+            let scrub = (slip_speed / 1.8).min(1.) * hardness * (1. - hardness) * 4.;
+            high += eb.high_gain * shaped * (0.25 + 0.45 * hardness + 1.35 * scrub);
         }
 
         // B. Ice chatter: crisp staccato high-frequency rumble on ice / boilerplate.

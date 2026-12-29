@@ -114,6 +114,27 @@ fn a_rut_pulls_only_the_loaded_finger_then_lets_go() {
 }
 
 #[test]
+fn packed_snow_skids_add_texture_without_changing_the_load_signal() {
+    let cfg = HapticsConfig::default();
+    for hz in [30, 60, 120, 240] {
+        let mut mix = HapticMix::new();
+        let mut ski = base_ski(SurfaceKind::Powder, 0.52);
+        ski.side_force = 240.;
+        let mut s = snap_with_skis(ski, ski, 18.);
+        s.skis[1].slip_speed = -1.4;
+        let mut frame = HapticFrame::ZERO;
+        for _ in 0..hz / 2 {
+            frame = mix.step(&s, 1. / hz as f32, &cfg, Some(0.85));
+        }
+        assert!(
+            frame.right.high > frame.left.high + 0.035,
+            "{hz} Hz: {frame:?}"
+        );
+        assert!((frame.left.low - frame.right.low).abs() < 0.001);
+    }
+}
+
+#[test]
 fn each_trigger_reports_support_bite_washout_and_release() {
     use TriggerFeel::*;
     let cfg = HapticsConfig::default();

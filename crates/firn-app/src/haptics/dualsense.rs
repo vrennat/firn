@@ -161,6 +161,48 @@ mod tests {
         assert_eq!(product(None, Some(STANDARD)), None);
     }
 
+    #[test]
+    fn transfer_reaches_the_first_active_trigger_zone_in_both_directions() {
+        use crate::haptics::{HapticsConfig, mix::HapticMix};
+        use firn_sim::snapshot::{SkiSnap, SkierMode, Snapshot};
+
+        let first_zone = |bytes: [u8; 11]| {
+            assert_eq!(bytes[0], 0x21);
+            if bytes[1] & 2 == 0 {
+                0
+            } else {
+                1 + ((bytes[3] >> 3) & 7)
+            }
+        };
+        let cfg = HapticsConfig::default();
+        for hz in [30, 60, 120, 240] {
+            let mut mix = HapticMix::new();
+            mix.set_triggers(true, 1.);
+            let mut s = Snapshot {
+                mode: SkierMode::Skiing,
+                skis: [SkiSnap {
+                    attached: true,
+                    side_force: 120.,
+                    hardness: 0.52,
+                    ..Default::default()
+                }; 2],
+                ..Default::default()
+            };
+            for outside in [0, 1, 0] {
+                s.skis[outside].load = 500.;
+                s.skis[1 - outside].load = 240.;
+                // After 100 ms, compare the device's eight force steps,
+                // including the inactive-zone mask.
+                let mut frame = HapticFrame::ZERO;
+                for _ in 0..hz / 10 {
+                    frame = mix.step(&s, 1. / hz as f32, &cfg, Some(0.85));
+                }
+                let force = Output::from_frame(frame).triggers.map(first_zone);
+                assert!(force[outside] > force[1 - outside], "{hz} Hz: {force:?}");
+            }
+        }
+    }
+
     fn played() -> Output {
         Output::from_frame(HapticFrame {
             left: SideRumble { low: 1., high: 0. },
