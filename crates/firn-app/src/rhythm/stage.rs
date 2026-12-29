@@ -274,7 +274,13 @@ impl Chase {
             roll: self.roll,
             fov: self.fov,
             shot: Shot {
-                shutter: if reduced { 0. } else { 1. / 235. },
+                // The world sweeps past at the lip. Give a fast spin
+                // a shorter exposure so the helmet and boots stay distinct.
+                shutter: if reduced {
+                    0.
+                } else {
+                    1. / (235. + 410. * high)
+                },
                 ..Shot::default()
             },
         }

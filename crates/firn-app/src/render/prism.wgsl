@@ -259,14 +259,14 @@ fn iceBlade(index:u32) -> Glider {
     let color=select(tint,tint+lit*.71+sunlight,n<3u);
     let haze=mix(prismRose(),vec3f(.044,.11,.32),.58)*.135;
     let seam=select(0.,1.,n==1u|| n==0u || n==3u || n==4u || n==6u);
-    return Glider(onScreen(p-frame.eye.xyz),vec4f(mix(haze,color,a),seam),4u);
+    return Glider(onScreen(p-frame.eye.xyz),vec4f(mix(haze,color,a),seam),4u,1.);
 }
 
 fn iceBow(index:u32) -> Glider {
     let item=index/(32u*6u);
     let marker=song.arches[item];
     if marker.w<.1 || song.prism.y<.5 {
-        return Glider(vec4f(0.,0.,0.,1.),vec4f(0.),5u);
+        return Glider(vec4f(0.,0.,0.,1.),vec4f(0.),5u,1.);
     }
     let j=index%6u;
     let t=f32((index/6u)%32u)+select(0.,1.,j==2u || j>=4u);
@@ -282,7 +282,7 @@ fn iceBow(index:u32) -> Glider {
     let cut=smoothstep(.12,.42,abs(angle))*(1.-smoothstep(1.34,1.57,abs(angle)));
     let band=(.37+.63*cut)*(.59+.27*marker.z)*opacity;
     let tint=.5+.47*sin(angle*3.+k*.74+song.timing.x*.77);
-    return Glider(onScreen(p-frame.eye.xyz),vec4f(edge,tint,away,band),5u);
+    return Glider(onScreen(p-frame.eye.xyz),vec4f(edge,tint,away,band),5u,1.);
 }
 
 // A pair of curtains folds up out of the valley. Interpolate the same
@@ -313,7 +313,7 @@ fn boreal(index:u32) -> Glider {
     let x=axisX(z)+side*(18.7+3.4*cos(turn)+lift*3.8+edge*thick*sin(turn*.74));
     let y=h+3.5+3.08*fold+2.6*swell+lift*peak*.78+edge*thick;
     let color=.5+.49*sin(turn*.37+side*1.47+stamp*.55);
-    return Glider(onScreen(vec3f(x,y,z)-frame.eye.xyz),vec4f(edge,color,z-song.body.z,side),6u);
+    return Glider(onScreen(vec3f(x,y,z)-frame.eye.xyz),vec4f(edge,color,z-song.body.z,side),6u,1.);
 }
 
 // Each passing accent sends a soft crest through the curtain ahead.
@@ -384,5 +384,5 @@ fn spindrift(index:u32) -> Glider {
     let pos=onScreen(p+edge*across*halfWidth+t*toward*tail);
     let alpha=smoothstep(4.8,9.,dist)*(1.-smoothstep(31.,68.,dist))*
         smoothstep(-40.,-21.,span)*(.26+.46*fast)*(.5+.5*a);
-    return Glider(pos,vec4f(edge,t,c,alpha),7u);
+    return Glider(pos,vec4f(edge,t,c,alpha),7u,1.);
 }

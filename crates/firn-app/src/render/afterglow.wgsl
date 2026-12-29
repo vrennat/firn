@@ -30,6 +30,7 @@ struct Glider {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec4f,
     @location(1) @interpolate(flat) ski: u32,
+    @location(2) halfWidth:f32,
 }
 
 fn strand(i:u32, ski:u32) -> vec3f {
@@ -52,7 +53,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
 @vertex fn emit(@builtin(vertex_index) i:u32) -> Glider {
     if i < 3u {
         let xy = vec2f(f32(i & 1u)*4.-1., f32(i >> 1u)*4.-1.);
-        return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.), 0u);
+        return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.),0u,1.);
     }
     let icicles=28u*4u*18u;
     let arches=select(0u,6u*32u*6u,song.prism.y>.5);
@@ -81,7 +82,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let t = f32(along)*2.-1.;
         let halfSize = (.013 + .011*chip.velocity.w)*(1.+1.2*song.prism.x);
         let clip = onScreen(path + t*travel*.009 + u*halfSize*axis);
-        return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u);
+        return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u,1.);
     }
     let ski = 1u + index / max(span,1u);
     let n = (index % max(span,1u))/6u + along;
@@ -98,7 +99,9 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age))*
         (1.+song.prism.x*(.89+.91*song.music.w));
     let clip = onScreen(p + axis*(u*wide));
-    return Glider(clip,vec4f(u,age,rail,light),ski);
+    // Interpolate distance and width separately. Using ±1 at each
+    // corner kinks the centre stripe at every diagonal of a tapered quad.
+    return Glider(clip,vec4f(u*wide,age,rail,light),ski,wide);
 }
 
 fn linearLight(c:vec3f) -> f32 {return dot(c,vec3f(.213,.715,.072));}
@@ -283,7 +286,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         return vec4f(tint,tip*visible*clear*mixIn*subject);
     }
     if v.ski != 0u {
-        let u = abs(v.uv.x);
+        let u = abs(v.uv.x)/max(.0001,v.halfWidth);
         let age = max(0.,v.uv.y);
         let tail = (1.-smoothstep(.04,1.035,age))*mix(smoothstep(0.,.022,age),1.,song.prism.x);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
