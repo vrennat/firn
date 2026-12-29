@@ -17,24 +17,33 @@ history and process arguments. Files can be mono or stereo, 8–48 kHz, up to
 ten minutes and 128 MiB. A silent or unreadable replacement leaves an active
 track playing.
 
-The first 1.5 seconds are a silent run-up. Give the centre line a chance
-to carry you onto the first feature. The ridge sweeps from side to side.
-Amber marks a box or launch. Mint marks the catch beyond a gap.
+The first 1.5 seconds are a silent run-up. Watch for the next flag.
+**Tap toward its arrows on the beat** as it reaches your boots. Blue points
+left and green points right. A direct reversal counts as a new tap. Let
+the stick return to centre between taps if you prefer. A missed post costs
+the chain and leaves you upright. The speed panel keeps your post count.
 
-| Move | Keyboard | Controller |
+The ridge carries you toward each box or jump. Lime edges mark a grind,
+ice blue marks takeoff and mint marks the landing. You can keep the
+controls neutral through any of them or go for a bigger score.
+
+| Move | Keyboard | Classic controller |
 | --- | --- | --- |
-| Change edge or turn on a box | Tap A or D | Push the left stick sideways |
+| Slalom or carve | Tap A or D | Tap the left stick toward the arrows |
+| Slide sideways on a box | Tap A or D as you get on | Push the left stick sideways at entry |
 | Pop off a [grind](rails.md) | Hold Space, then release | Flick the right stick from down to up |
-| Spin or backflip on a [jump](freestyle.md) | Hold A or D to spin, S to flip back | Hold the left stick sideways or back |
+| Spin or backflip on a [jump](freestyle.md) | Press A or D to spin, S to flip back once airborne | Push the left stick sideways or back once airborne |
 | Grab in flight | Press an arrow key | Use the right stick |
 | Rejoin at the current musical time | Press R or X | Press the west face button |
 
-Release when **LET GO** appears. A missed trick can still put you down.
-The ridge automatically gets you back on your skis without stopping the track.
+For a trick, start a fresh move just after takeoff. Release when **LET GO**
+appears. The rider gets help opening up in time to land. A missed trick
+can still put you down. The ridge gets you back on your skis without
+stopping the track.
 
-**G** switches the light effects. **Reduced motion** also removes the orbit,
-roll and lens changes, keeps the camera behind you and replaces the moving
-timing diamonds with text. **J** cancels a load or leaves Afterglow. At the
+**G** switches the light effects. The posts stay visible. **Reduced motion**
+keeps a steady chase camera, turns off animated lighting and replaces the
+moving timing marks with text. **J** cancels a load or leaves Afterglow. At the
 end of the track your score appears and the original run resumes. Menus,
 loss of focus and replay pause the music. Master volume controls playback.
 
@@ -44,8 +53,10 @@ speed, line and takeoff as usual. The arcs move over the existing snow.
 
 ## Link moves
 
-A cue reaches the short mark in the score strip as its contour reaches the
-boots. Turn, launch, grind, pop or land within 180 ms of the accent. A slide,
+The upper strip shows a chevron for each slalom turn and a diamond for
+an open accent. For a post, make a fresh push on loaded skis within 180 ms
+of the beat. The steering assist and a held turn earn no post points.
+On an open accent, turn, launch, grind, pop or land within 180 ms. A slide,
 rotation or grab held across it also counts. Each accent scores once. Popping
 can upgrade a slide on the same beat. A short hop onto a box counts as one
 grind. A linked jump longer than 240 ms carries a bonus to touchdown even
@@ -59,15 +70,18 @@ free to start another.
 One background import decodes stereo PCM and measures changes in three
 frequency bands. The device playback clock includes the reported output
 delay. It drives the scoring window, snow simulation and light cues. A
-short envelope lights the ski ribbons and a travelling crest along each
-wall. A slower, centred window anticipates changes in section and shifts
-the colour of the valley and the eclipse.
+local tempo estimate fills in the beats between large accents. A short
+pulse runs down each ski trail and spreads over the snow. A slower,
+centred window anticipates changes in section and shifts the valley and
+northern lights from deep blue to emerald.
 
 The generator ranks launches by the rise into a section, searches for a
 second accent within reach of the landing, and puts curved boxes in the
-spaces between jumps. Firn's normal solver runs on that snow. This mode
-adds a tailwind toward 36 m/s down-course, steering assistance, lift at the
-lip and more forgiving landings. The camera follows the resulting skier.
+spaces between jumps. Groups of clear beats then become alternating
+slalom posts. Firn's normal solver runs on that snow. A tailwind pulls
+toward 36 m/s down-course. Short pushes steer straight away, hard holds
+ease off and approaches settle before the lip. Bigger jumps get extra
+lift and help completing a spin or flip. The camera follows the resulting skier.
 Each millisecond of simulation checks for contact and trick timing. The
 release prompt stays visible for at least a quarter second while the trick
 is held in flight. An independent ride keeps its snow, restarts and tricks
@@ -85,8 +99,10 @@ cargo test --locked -p firn-app --features rhythm --lib rhythm::
 
 The suite uses diagnostic clicks and silence. The generated course test
 drives a continuous 31-second route with the same inputs at both motion
-settings. A separate Freight Yard test covers free skiing, timing offsets
-and staged approaches.
+settings. It checks all six test posts, three grinds and two clean tricks.
+Other checks cover fast reversals, held tucks, early and late inputs,
+tempo changes and rests. The Freight Yard test covers free skiing,
+timing offsets and staged approaches.
 
 To render the generated course with clicks, use a fresh local output folder,
 a GPU and ffmpeg. Change the folder and set `FIRN_RHYTHM_VIEW=reduced` for
