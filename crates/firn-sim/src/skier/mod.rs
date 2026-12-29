@@ -494,11 +494,15 @@ impl Skier {
         let limit = self.tune.boot_flex;
         torque[high] += sense.right * (catch * clamp(brace, -limit, limit));
 
-        // Resist only the opening motion, through both foot centres, so the
-        // pair loses energy without gaining momentum or a turning impulse.
+        // Let a tucked foot rise without pulling the planted ski off its
+        // edge. Start resisting separation beyond the normal stance and
+        // take the full load at half a stance farther apart.
+        let stance = self.tune.stance_width[0];
+        let spread = smoothstep(stance, 1.5 * stance, gap.length());
+        // Resist only the opening motion through the two foot centres.
         let axis = gap.normalize();
-        let opening = (right.velocity - left.velocity).dot(axis);
-        axis * (self.tune.leg_each * catch * 0.75 * clamp(opening, 0., 1.))
+        let opening = clamp((right.velocity - left.velocity).dot(axis), 0., 1.);
+        axis * (self.tune.leg_each * catch * 0.75 * (opening * spread))
     }
 
     /// The ground can lift the hips faster than the shoulders follow.
@@ -622,5 +626,33 @@ impl Skier {
             pitching,
             effort: fmin(effort, 1.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rising_ski_has_room_before_it_pulls_on_the_planted_foot() {
+        let shape = SkiShape::preset(Default::default());
+        let mut s = Skier::new(&shape, Default::default(), &Default::default());
+        s.control.sense.normal = DVec3::Y;
+        s.control.sense.right = -DVec3::X;
+        s.control.sense.speed = 35.;
+        s.skis[1].report.contact = true;
+        s.feet[0].pose.p = DVec3::new(0.20, 0.24, 0.);
+        s.feet[0].velocity = DVec3::Y * 3.;
+        let force = |s: &Skier| s.rebound(&s.grind, &mut [DVec3::ZERO; 2]);
+        assert_eq!(force(&s), DVec3::ZERO);
+
+        // Once wide, the force through both centres can only remove energy.
+        s.feet[0].pose.p.x = 0.45;
+        let pull = force(&s);
+        let gap = s.feet[0].com() - s.feet[1].com();
+        assert!(pull.dot(s.feet[0].velocity) < 0.);
+        assert!(pull.cross(gap).length() < 1e-10);
+        s.feet[0].velocity = -s.feet[0].velocity;
+        assert_eq!(force(&s), DVec3::ZERO);
     }
 }
