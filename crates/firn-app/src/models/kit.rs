@@ -156,7 +156,7 @@ fn octahedron() -> (Vec<Vec3>, Vec<[usize; 3]>) {
     (verts, tris)
 }
 
-fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+pub(super) fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
     let (mut verts, mut tris) = icosahedron();
     for _ in 0..subdiv {
         tris = halved(&mut verts, tris, |a, b| (a + b).normalize());
@@ -165,7 +165,7 @@ fn subdivided_sphere(subdiv: usize) -> (Vec<Vec3>, Vec<[usize; 3]>) {
 }
 
 /// Cuts every triangle in four. `mid` says where the middle of an edge lies.
-fn halved(
+pub(super) fn halved(
     verts: &mut Vec<Vec3>,
     tris: Vec<[usize; 3]>,
     mid: impl Fn(Vec3, Vec3) -> Vec3,
