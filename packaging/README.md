@@ -56,6 +56,36 @@ resource and icon, then verify each zipped file. Extract the ZIP into a new
 directory on Windows and use `packaging/windows/smoke.ps1 -Exe` with the
 extracted executable. Keep the debug symbols private.
 
+## Windows on Steam
+
+Steam can install the same five files that ship in the Windows ZIP. In
+Steamworks, configure `Firn.exe` in the install root as the Windows launch
+option. No launch arguments or Steam runtime integration are required.
+
+To prepare a [closed Playtest](https://partner.steamgames.com/doc/features/playtest),
+use the Playtest app and the Windows depot assigned to that app. Keep
+signups hidden for a test by key. Never put an account or password in a script.
+
+Leave the verified ZIP and its checksum together. Set `BUILD` to the exact
+product version printed by the Windows packager, including the date and
+commit. Run this command from the checkout with a fresh destination.
+
+```sh
+python3 -IB packaging/windows/steam.py dist/Firn-Windows-x86_64.zip "$BUILD" dist/steampipe
+```
+
+Without IDs this produces `.vdf.in` templates. Supply both `--app-id` and
+`--depot-id` with their numeric values to generate usable scripts in a new
+directory. The tool stages files locally and checks their hashes.
+
+1. Verify `SHA256SUMS` in the staging directory against the files under `content/`.
+2. In [SteamCMD](https://partner.steamgames.com/doc/sdk/uploading), run
+   `run_app_build` with the absolute path to `scripts/preview.vdf`. Check
+   that the preview in `output/` lists the executable and all four credit files.
+3. When ready to upload, use `scripts/upload.vdf` instead. Neither script
+   selects a live branch. Install the uploaded build through the Steam client
+   on a clean Windows profile before inviting testers.
+
 ## Linux x86-64
 
 On Linux with the ALSA and udev development headers, pkg-config and binutils,
