@@ -23,18 +23,23 @@ use wgpu::{util::DeviceExt, *};
 /// Visibility distance for alpine finish portals, m.
 const FAR: f32 = 960.0;
 
-const TIMBER: Colour = [0.16, 0.068, 0.032, 0.25];
-const PLANK: Colour = [0.32, 0.155, 0.068, 0.20];
-const MASONRY: Colour = [0.22, 0.21, 0.23, 0.35];
-const STEEL: Colour = [0.13, 0.16, 0.21, 0.20];
-const BRONZE: Colour = [0.58, 0.31, 0.07, 0.05];
+// Architectural alpine material palette (low vertical snow-stick so stone, timber
+// and forged iron keep crisp close-up grain and contrast).
+const TIMBER: Colour = [0.11, 0.046, 0.020, 0.04];
+const PLANK: Colour = [0.32, 0.155, 0.060, 0.04];
+const STONE: Colour = [0.22, 0.215, 0.205, 0.05];
+const QUOIN: Colour = [0.31, 0.295, 0.275, 0.07];
+const IRON: Colour = [0.048, 0.052, 0.062, 0.05];
+const ROOF_SLATE: Colour = [0.085, 0.092, 0.11, 0.18];
+const BELL_BRONZE: Colour = [0.60, 0.35, 0.095, 0.03];
+const BELL_RING: Colour = [0.74, 0.48, 0.14, 0.02];
 const SNOW: Colour = [0.85, 0.94, 1.0, 1.0];
-const IVORY: Colour = [0.86, 0.84, 0.78, 0.05];
-const SLATE: Colour = [0.06, 0.11, 0.18, 0.05];
-const OCHRE: Colour = [0.92, 0.56, 0.04, 0.05];
-const TEAL: Colour = [0.03, 0.26, 0.32, 0.05];
-const TERRACOTTA: Colour = [0.86, 0.21, 0.03, 0.05];
-const CRIMSON: Colour = [0.84, 0.035, 0.02, 0.05];
+const IVORY: Colour = [0.84, 0.81, 0.74, 0.04];
+const SLATE: Colour = [0.065, 0.105, 0.165, 0.04];
+const OCHRE: Colour = [0.80, 0.45, 0.045, 0.04];
+const TEAL: Colour = [0.035, 0.25, 0.30, 0.04];
+const TERRACOTTA: Colour = [0.78, 0.20, 0.035, 0.04];
+const CRIMSON: Colour = [0.76, 0.04, 0.025, 0.04];
 const LAMP: Colour = [1.0, 0.56, 0.14, -7.5];
 const CELEBRATE: Colour = [1.0, 0.78, 0.24, -10.5];
 
@@ -111,13 +116,19 @@ impl PortalKit {
         self.mesh.indices.extend([base, base + 1, base + 2]);
     }
 
-    fn quad_mat(&mut self, p: [Vec3; 4], n: Vec3, color: Colour, ao: [f32; 4], mat: PropMat) {
-        let w = p[0].distance(p[1]) * 0.45;
-        let h = p[0].distance(p[3]) * 0.45;
+    fn quad_uv(
+        &mut self,
+        p: [Vec3; 4],
+        n: Vec3,
+        color: Colour,
+        ao: [f32; 4],
+        uv: [[f32; 2]; 4],
+        mat: PropMat,
+    ) {
         self.tri(
             [p[0], p[1], p[2]],
             [n; 3],
-            [[0.0, 0.0], [w, 0.0], [w, h]],
+            [uv[0], uv[1], uv[2]],
             color,
             [ao[0], ao[1], ao[2]],
             mat,
@@ -125,28 +136,123 @@ impl PortalKit {
         self.tri(
             [p[0], p[2], p[3]],
             [n; 3],
-            [[0.0, 0.0], [w, h], [0.0, h]],
+            [uv[0], uv[2], uv[3]],
             color,
             [ao[0], ao[2], ao[3]],
             mat,
         );
     }
 
-    /// Double-sided banner or fascia sheet in world coordinates.
-    fn sheet(&mut self, corners: [DVec3; 4], color: Colour) {
+    fn uv_scale(mat: PropMat) -> f32 {
+        match mat {
+            PropMat::Masonry => 0.82,
+            PropMat::Stone => 0.52,
+            PropMat::Metal | PropMat::Roof | PropMat::Snow => 0.72,
+            PropMat::Timber => 0.55,
+            _ => 0.45,
+        }
+    }
+
+    /// Subdivided quad with material-appropriate UV scaling and optional swapped
+    /// UV axes (`grain_along_h`) so timber beams always carry lengthwise wood grain
+    /// without horizontal plank seams slicing across a post.
+    #[allow(clippy::too_many_arguments)]
+    fn quad_mat_ex(
+        &mut self,
+        p: [Vec3; 4],
+        n: Vec3,
+        color: Colour,
+        ao: [f32; 4],
+        mat: PropMat,
+        grain_along_h: bool,
+        max_seg: f32,
+    ) {
+        let w_len = p[0].distance(p[1]).max(p[3].distance(p[2]));
+        let h_len = p[0].distance(p[3]).max(p[1].distance(p[2]));
+        let scale = Self::uv_scale(mat);
+        let (su, sv) = if grain_along_h {
+            // Lengthwise timber grain: run U along beam length (`h_len`), and keep V
+            // within a single plank course across the narrow beam face.
+            (h_len * scale, (w_len * 0.28).min(0.11))
+        } else {
+            (w_len * scale, h_len * scale)
+        };
+        let nx = ((w_len / max_seg).ceil() as usize).clamp(1, 10);
+        let ny = ((h_len / max_seg).ceil() as usize).clamp(1, 10);
+        let bilerp = |u: f32, v: f32| {
+            let bot = p[0].lerp(p[1], u);
+            let top = p[3].lerp(p[2], u);
+            bot.lerp(top, v)
+        };
+        let bilerp_ao = |u: f32, v: f32| {
+            let bot = ao[0] + (ao[1] - ao[0]) * u;
+            let top = ao[3] + (ao[2] - ao[3]) * u;
+            bot + (top - bot) * v
+        };
+        let uv_at = |u: f32, v: f32| {
+            if grain_along_h {
+                [v * su, 0.015 + u * sv]
+            } else {
+                [u * su, v * sv]
+            }
+        };
+        for iy in 0..ny {
+            let v0 = iy as f32 / ny as f32;
+            let v1 = (iy + 1) as f32 / ny as f32;
+            for ix in 0..nx {
+                let u0 = ix as f32 / nx as f32;
+                let u1 = (ix + 1) as f32 / nx as f32;
+                self.quad_uv(
+                    [
+                        bilerp(u0, v0),
+                        bilerp(u1, v0),
+                        bilerp(u1, v1),
+                        bilerp(u0, v1),
+                    ],
+                    n,
+                    color,
+                    [
+                        bilerp_ao(u0, v0),
+                        bilerp_ao(u1, v0),
+                        bilerp_ao(u1, v1),
+                        bilerp_ao(u0, v1),
+                    ],
+                    [
+                        uv_at(u0, v0),
+                        uv_at(u1, v0),
+                        uv_at(u1, v1),
+                        uv_at(u0, v1),
+                    ],
+                    mat,
+                );
+            }
+        }
+    }
+
+    fn quad_mat(&mut self, p: [Vec3; 4], n: Vec3, color: Colour, ao: [f32; 4], mat: PropMat) {
+        self.quad_mat_ex(p, n, color, ao, mat, false, 2.4);
+    }
+
+    /// Double-sided panel sheet in world coordinates with explicit PBR material.
+    fn sheet_mat(&mut self, corners: [DVec3; 4], color: Colour, mat: PropMat) {
         let pts = corners.map(|p| self.local(p));
         let n = (pts[1] - pts[0])
             .cross(pts[2] - pts[0])
             .normalize_or(Vec3::Y);
-        let lift = n * 0.006;
-        self.quad_mat(pts.map(|p| p + lift), n, color, [0.95; 4], PropMat::Plain);
+        let lift = n * 0.008;
+        self.quad_mat(pts.map(|p| p + lift), n, color, [0.95; 4], mat);
         let back = [pts[1], pts[0], pts[3], pts[2]].map(|p| p - lift);
-        self.quad_mat(back, -n, color, [0.95; 4], PropMat::Plain);
+        self.quad_mat(back, -n, color, [0.95; 4], mat);
+    }
+
+    /// Double-sided painted fascia sheet in world coordinates.
+    fn sheet(&mut self, corners: [DVec3; 4], color: Colour) {
+        self.sheet_mat(corners, color, PropMat::Plain);
     }
 
     /// Oriented tapered box in world coordinates.
     #[allow(clippy::too_many_arguments)]
-    fn prism(
+    fn prism_ex(
         &mut self,
         center: DVec3,
         axis_x: DVec3,
@@ -157,6 +263,7 @@ impl PortalKit {
         half_y: f64,
         color: Colour,
         mat: PropMat,
+        grain_along_y: bool,
     ) {
         let c = self.local(center);
         let ax = axis_x.as_vec3();
@@ -166,6 +273,12 @@ impl PortalKit {
         let pt = |sx: f32, sy: f32, sz: f32| {
             let [hx, hz] = if sy > 0.0 { half_top } else { half_bot };
             c + ax * (sx * hx as f32) + ay * (sy * hy) + az * (sz * hz as f32)
+        };
+        let low_ao = if mat == PropMat::Snow { 0.90 } else { 0.78 };
+        let max_seg = if matches!(mat, PropMat::Timber | PropMat::Masonry | PropMat::Stone) {
+            1.8
+        } else {
+            2.6
         };
         let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
         for i in 0..4 {
@@ -178,9 +291,25 @@ impl PortalKit {
             let mut n = (p1 - p0).cross(p2 - p0).normalize_or(Vec3::Y);
             if n.dot((p0 + p2) * 0.5 - c) < 0.0 {
                 n = -n;
-                self.quad_mat([p1, p0, p3, p2], n, color, [0.78, 0.78, 0.98, 0.98], mat);
+                self.quad_mat_ex(
+                    [p1, p0, p3, p2],
+                    n,
+                    color,
+                    [low_ao, low_ao, 0.98, 0.98],
+                    mat,
+                    grain_along_y,
+                    max_seg,
+                );
             } else {
-                self.quad_mat([p0, p1, p2, p3], n, color, [0.78, 0.78, 0.98, 0.98], mat);
+                self.quad_mat_ex(
+                    [p0, p1, p2, p3],
+                    n,
+                    color,
+                    [low_ao, low_ao, 0.98, 0.98],
+                    mat,
+                    grain_along_y,
+                    max_seg,
+                );
             }
         }
         // Top and bottom caps.
@@ -212,7 +341,26 @@ impl PortalKit {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn prism(
+        &mut self,
+        center: DVec3,
+        axis_x: DVec3,
+        axis_y: DVec3,
+        axis_z: DVec3,
+        half_bot: [f64; 2],
+        half_top: [f64; 2],
+        half_y: f64,
+        color: Colour,
+        mat: PropMat,
+    ) {
+        self.prism_ex(
+            center, axis_x, axis_y, axis_z, half_bot, half_top, half_y, color, mat, false,
+        );
+    }
+
     /// Straight rectangular beam from `a` to `b` with square cross-section `half_w` x `half_d`.
+    /// Orients timber UVs along the beam length so posts and chords show lengthwise grain.
     fn beam(&mut self, a: DVec3, b: DVec3, half_w: f64, half_d: f64, color: Colour, mat: PropMat) {
         let span = b - a;
         let len = span.length();
@@ -227,7 +375,7 @@ impl PortalKit {
         };
         let side = along.cross(up_ref).normalize_or(DVec3::X);
         let perp = side.cross(along).normalize_or(DVec3::Y);
-        self.prism(
+        self.prism_ex(
             a.midpoint(b),
             side,
             along,
@@ -237,6 +385,7 @@ impl PortalKit {
             len * 0.5,
             color,
             mat,
+            mat == PropMat::Timber,
         );
     }
 
@@ -344,168 +493,299 @@ pub(crate) fn build_portal_meshes(
         )
     };
 
-    // 1. Twin splayed timber A-frame pylons anchored in dressed-stone plinths.
+    // 1. Twin splayed timber A-frame pylons anchored in dressed-stone piers with
+    // cut-stone corner quoins, overhanging coping caps, and forged-iron post shoes.
     for (sign, foot) in [(1.0_f64, goal.left_foot), (-1.0_f64, goal.right_foot)] {
         let side = sign * hw;
         let ground = foot.y;
 
-        // Tapered stone plinth sunk deeply so steep/cross slopes never undercut.
+        // Compact, collision-matched dressed-stone pier sunk deeply into snow.
         let plinth_bot = ground - 1.5;
-        let plinth_top = ground + 1.35;
+        let plinth_top = ground + 1.04;
+        // Stepped alpine granite footing.
         kit.prism(
-            at_xz(side, 0.0, 0.5 * (plinth_bot + plinth_top)),
+            at_xz(side, 0.0, 0.5 * (plinth_bot + ground + 0.24)),
             left,
             up,
             fwd,
-            [0.82, 1.28],
-            [0.64, 1.04],
-            0.5 * (plinth_top - plinth_bot),
-            MASONRY,
+            [0.64, 0.76],
+            [0.58, 0.70],
+            0.5 * (ground + 0.24 - plinth_bot),
+            STONE,
+            PropMat::Stone,
+        );
+        // Coursed stone masonry pier shaft.
+        kit.prism(
+            at_xz(side, 0.0, 0.5 * (ground + 0.20 + plinth_top)),
+            left,
+            up,
+            fwd,
+            [0.56, 0.68],
+            [0.50, 0.60],
+            0.5 * (plinth_top - (ground + 0.20)),
+            STONE,
             PropMat::Masonry,
         );
-        // Sculpted snow cap over stone plinth shoulders.
+        // Staggered cut-stone corner quoins on all four corners of the pier.
+        for sx in [-1.0_f64, 1.0] {
+            for sz in [-1.0_f64, 1.0] {
+                for row in 0..3 {
+                    let qy = ground + 0.34 + row as f64 * 0.26;
+                    let frac = ((qy - (ground + 0.20)) / (plinth_top - (ground + 0.20)))
+                        .clamp(0.0, 1.0);
+                    let px = 0.56 * (1.0 - frac) + 0.50 * frac;
+                    let pz = 0.68 * (1.0 - frac) + 0.60 * frac;
+                    let (qw, qd) = if row % 2 == 0 {
+                        (0.16, 0.11)
+                    } else {
+                        (0.11, 0.16)
+                    };
+                    kit.prism(
+                        at_xz(side + sx * (px - qw * 0.45), sz * (pz - qd * 0.45), qy),
+                        left,
+                        up,
+                        fwd,
+                        [qw, qd],
+                        [qw, qd],
+                        0.11,
+                        QUOIN,
+                        PropMat::Stone,
+                    );
+                }
+            }
+        }
+        // Overhanging chamfered cut-stone coping cap (matches PYLON_PLINTH_HEIGHT = 1.18).
+        let cap_top = ground + 1.18;
         kit.prism(
-            at_xz(side, 0.0, plinth_top + 0.08),
+            at_xz(side, 0.0, 0.5 * (plinth_top + cap_top)),
             left,
             up,
             fwd,
-            [0.68, 1.08],
-            [0.54, 0.92],
-            0.09,
+            [0.56, 0.66],
+            [0.48, 0.58],
+            0.5 * (cap_top - plinth_top),
+            QUOIN,
+            PropMat::Stone,
+        );
+        // Subtle sculpted snow pillow tucked inside the stone cap rim.
+        kit.prism(
+            at_xz(side, 0.0, cap_top + 0.045),
+            left,
+            up,
+            fwd,
+            [0.43, 0.52],
+            [0.34, 0.42],
+            0.045,
             SNOW,
             PropMat::Snow,
         );
 
-        // Low painted inner threshold curb framing the snow-level opening.
-        let curb_side = side - sign * 0.92;
-        kit.prism(
-            at_xz(curb_side, 0.0, ground + 0.14),
-            left,
-            up,
-            fwd,
-            [0.34, 0.52],
-            [0.24, 0.42],
-            0.26,
-            pal.primary,
-            PropMat::Plain,
-        );
-        kit.prism(
+        // Low chamfered dark-timber & bronze threshold bumper post beside the footing
+        // (replaces the old painted block curb).
+        let curb_side = side - sign * 0.78;
+        kit.beam(
+            at_xz(curb_side, 0.0, ground - 0.35),
             at_xz(curb_side, 0.0, ground + 0.42),
+            0.11,
+            0.11,
+            TIMBER,
+            PropMat::Timber,
+        );
+        kit.prism(
+            at_xz(curb_side, 0.0, ground + 0.44),
             left,
             up,
             fwd,
-            [0.24, 0.42],
-            [0.20, 0.36],
-            0.05,
-            IVORY,
-            PropMat::Plain,
+            [0.125, 0.125],
+            [0.105, 0.105],
+            0.035,
+            BELL_BRONZE,
+            PropMat::Metal,
         );
 
-        // Splayed front & back larch-timber A-frame legs rising to the upper chord.
+        // Splayed front & back oiled-spruce A-frame legs rising from forged-iron post shoes.
+        let splay_bot = 0.44_f64;
+        let splay_top = 0.22_f64;
         for splay in [-1.0_f64, 1.0_f64] {
-            let base = at_xz(side, splay * 0.88, plinth_top - 0.15);
-            let head = at_xz(side, splay * 0.24, upper_y + 0.25);
-            kit.beam(base, head, 0.16, 0.16, TIMBER, PropMat::Timber);
-        }
-
-        // Steel cross-ties between A-frame legs every ~2.1 m.
-        let mut y = plinth_top + 1.1;
-        while y < beam_y - 0.4 {
-            let frac = ((y - plinth_top) / (upper_y - plinth_top)).clamp(0.0, 1.0);
-            let half_splay = 0.88 * (1.0 - frac) + 0.24 * frac;
-            kit.beam(
-                at_xz(side, -half_splay, y),
-                at_xz(side, half_splay, y),
-                0.06,
-                0.08,
-                STEEL,
+            let z_foot = splay * splay_bot;
+            let base = at_xz(side, z_foot, cap_top - 0.02);
+            let head = at_xz(side, splay * splay_top, upper_y + 0.25);
+            // Forged-iron anchor base plate & bolted saddle shoe clasping the timber foot.
+            kit.prism(
+                at_xz(side, z_foot, cap_top + 0.025),
+                left,
+                up,
+                fwd,
+                [0.21, 0.21],
+                [0.20, 0.20],
+                0.03,
+                IRON,
                 PropMat::Metal,
             );
-            y += 2.05;
+            kit.prism(
+                at_xz(side, z_foot, cap_top + 0.19),
+                left,
+                up,
+                fwd,
+                [0.185, 0.185],
+                [0.175, 0.175],
+                0.15,
+                IRON,
+                PropMat::Metal,
+            );
+            kit.beam(base, head, 0.155, 0.155, TIMBER, PropMat::Timber);
         }
 
-        // High-visibility uphill chevron board on each pylon (~2.2..4.6 m above snow)
-        // so the portal edges read clearly even in storm whiteout before the truss enters view.
-        let board_low = (plinth_top + 0.7).min(beam_y - 2.6);
-        let board_high = (board_low + 2.1).min(beam_y - 0.5);
+        // Forged-iron tie rods & collar straps between A-frame legs every ~1.95 m.
+        let mut y = cap_top + 1.05;
+        while y < beam_y - 0.45 {
+            let frac = ((y - cap_top) / (upper_y - cap_top)).clamp(0.0, 1.0);
+            let half_splay = splay_bot * (1.0 - frac) + splay_top * frac;
+            kit.beam(
+                at_xz(side, -half_splay - 0.17, y),
+                at_xz(side, half_splay + 0.17, y),
+                0.055,
+                0.075,
+                IRON,
+                PropMat::Metal,
+            );
+            y += 1.95;
+        }
+
+        // Solid timber-framed alpine marker board mounted neatly against the A-frame
+        // legs with forged-iron straps (high visibility in storms without flat paper cards).
+        let board_low = (cap_top + 0.85).min(beam_y - 2.5);
+        let board_high = (board_low + 1.95).min(beam_y - 0.55);
         if board_high > board_low + 0.8 {
             let b_mid = 0.5 * (board_low + board_high);
-            let frac_l = ((board_low - plinth_top) / (upper_y - plinth_top)).clamp(0.0, 1.0);
-            let frac_h = ((board_high - plinth_top) / (upper_y - plinth_top)).clamp(0.0, 1.0);
-            let z_l = -(0.88 * (1.0 - frac_l) + 0.24 * frac_l) - 0.18;
-            let z_h = -(0.88 * (1.0 - frac_h) + 0.24 * frac_h) - 0.18;
-            let bw = 0.44;
-            for (k, (ya, yb, za, zb, col)) in [
-                (board_low, b_mid - 0.35, z_l, 0.5 * (z_l + z_h), pal.primary),
-                (
-                    b_mid - 0.35,
-                    b_mid + 0.35,
-                    0.5 * (z_l + z_h),
-                    0.5 * (z_l + z_h),
-                    pal.stripe,
-                ),
-                (
-                    b_mid + 0.35,
-                    board_high,
-                    0.5 * (z_l + z_h),
-                    z_h,
-                    pal.primary,
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let _ = k;
-                kit.sheet(
-                    [
-                        at_xz(side - bw, za, ya),
-                        at_xz(side + bw, za, ya),
-                        at_xz(side + bw, zb, yb),
-                        at_xz(side - bw, zb, yb),
-                    ],
+            let b_half_h = 0.5 * (board_high - board_low);
+            let frac_m = ((b_mid - cap_top) / (upper_y - cap_top)).clamp(0.0, 1.0);
+            let z_face = -(splay_bot * (1.0 - frac_m) + splay_top * frac_m) - 0.175;
+            let bw = 0.36;
+            // Solid oiled-larch backing board.
+            kit.prism(
+                at_xz(side, z_face, b_mid),
+                left,
+                up,
+                fwd,
+                [bw, 0.045],
+                [bw, 0.045],
+                b_half_h,
+                PLANK,
+                PropMat::Timber,
+            );
+            // Dark-spruce perimeter frame stiles & rails.
+            for sx in [-1.0_f64, 1.0] {
+                kit.beam(
+                    at_xz(side + sx * (bw + 0.03), z_face - 0.01, board_low - 0.04),
+                    at_xz(side + sx * (bw + 0.03), z_face - 0.01, board_high + 0.04),
+                    0.045,
+                    0.055,
+                    TIMBER,
+                    PropMat::Timber,
+                );
+            }
+            for ey in [board_low - 0.02, board_high + 0.02] {
+                kit.beam(
+                    at_xz(side - bw - 0.06, z_face - 0.01, ey),
+                    at_xz(side + bw + 0.06, z_face - 0.01, ey),
+                    0.045,
+                    0.06,
+                    TIMBER,
+                    PropMat::Timber,
+                );
+                // Forged-iron mounting strap back to the timber leg.
+                kit.beam(
+                    at_xz(side, z_face + 0.02, ey),
+                    at_xz(side, z_face + 0.24, ey),
+                    0.06,
+                    0.035,
+                    IRON,
+                    PropMat::Metal,
+                );
+            }
+            // Recessed 3-band painted-wood alpine enamel inlay inside the timber frame.
+            let iw = bw - 0.04;
+            let z_inlay = z_face - 0.048;
+            for (ya, yb, col) in [
+                (board_low + 0.04, b_mid - 0.30, pal.primary),
+                (b_mid - 0.30, b_mid + 0.30, pal.stripe),
+                (b_mid + 0.30, board_high - 0.04, pal.primary),
+            ] {
+                kit.prism(
+                    at_xz(side, z_inlay, 0.5 * (ya + yb)),
+                    left,
+                    up,
+                    fwd,
+                    [iw, 0.014],
+                    [iw, 0.014],
+                    0.5 * (yb - ya),
                     col,
+                    PropMat::Timber,
+                );
+            }
+            // Crisp dark-timber divider battens separating the painted enamel bands.
+            for dy in [b_mid - 0.30, b_mid + 0.30] {
+                kit.beam(
+                    at_xz(side - iw - 0.01, z_inlay - 0.014, dy),
+                    at_xz(side + iw + 0.01, z_inlay - 0.014, dy),
+                    0.018,
+                    0.018,
+                    TIMBER,
+                    PropMat::Timber,
                 );
             }
         }
 
-        // Finial spire extending above the truss with warm alpine lantern beacon.
+        // Finial spire extending above the truss with a wrought-iron caged alpine lantern.
         kit.beam(
             at_xz(side, 0.0, upper_y - 0.1),
             at_xz(side, 0.0, spire_y),
-            0.14,
-            0.14,
+            0.135,
+            0.135,
             PLANK,
             PropMat::Timber,
         );
-        // Dark-iron lantern housing & warm glowing glass globe.
+        // Iron collar & lantern base plate.
         kit.prism(
-            at_xz(side, 0.0, spire_y + 0.08),
+            at_xz(side, 0.0, spire_y + 0.06),
             left,
             up,
             fwd,
-            [0.26, 0.26],
-            [0.28, 0.28],
-            0.08,
-            STEEL,
+            [0.24, 0.24],
+            [0.27, 0.27],
+            0.07,
+            IRON,
             PropMat::Metal,
         );
-        let lamp_pos = at_xz(side, 0.0, spire_y + 0.44);
+        let lamp_pos = at_xz(side, 0.0, spire_y + 0.42);
         kit.tube(
-            lamp_pos - up * 0.28,
-            lamp_pos + up * 0.28,
-            0.24,
-            0.24,
-            6,
+            lamp_pos - up * 0.27,
+            lamp_pos + up * 0.27,
+            0.22,
+            0.22,
+            8,
             LAMP,
             PropMat::Plain,
         );
+        // Four wrought-iron corner cage muntins framing the lantern glass.
+        for (cx, cz) in [(-0.23, -0.23), (0.23, -0.23), (0.23, 0.23), (-0.23, 0.23)] {
+            kit.beam(
+                at_xz(side + cx, cz, spire_y + 0.12),
+                at_xz(side + cx, cz, spire_y + 0.70),
+                0.022,
+                0.022,
+                IRON,
+                PropMat::Metal,
+            );
+        }
         kit.tube(
-            lamp_pos + up * 0.28,
-            lamp_pos + up * 0.54,
-            0.34,
-            0.0,
-            6,
-            STEEL,
+            lamp_pos + up * 0.27,
+            lamp_pos + up * 0.56,
+            0.35,
+            0.02,
+            8,
+            IRON,
             PropMat::Metal,
         );
         lamps.push((lamp_pos, 1.45));
@@ -541,22 +821,22 @@ pub(crate) fn build_portal_meshes(
             truss: truss_clearance,
         });
 
-        // Angled corner knee brace (high enough to leave full opening clear).
+        // Angled corner knee brace with iron gusset collar (keeps opening fully clear).
         let knee_foot = at_xz(
             side - sign * 0.12,
             0.0,
-            (beam_y - 2.0).max(plinth_top + 1.2),
+            (beam_y - 2.0).max(cap_top + 1.2),
         );
         let knee_head = at_xz(side - sign * 2.4, 0.0, beam_y + 0.15);
         kit.beam(knee_foot, knee_head, 0.12, 0.12, TIMBER, PropMat::Timber);
     }
 
-    // 2. Overhead level timber Howe-truss bridge.
+    // 2. Overhead level timber Howe-truss bridge with forged-iron gusset plates.
     kit.beam(
         at_xz(-hw - 0.55, 0.0, beam_y + 0.18),
         at_xz(hw + 0.55, 0.0, beam_y + 0.18),
         0.18,
-        0.22,
+        0.24,
         TIMBER,
         PropMat::Timber,
     );
@@ -564,19 +844,31 @@ pub(crate) fn build_portal_meshes(
         at_xz(-hw - 0.75, 0.0, upper_y),
         at_xz(hw + 0.75, 0.0, upper_y),
         0.16,
-        0.24,
-        PLANK,
+        0.26,
+        TIMBER,
         PropMat::Timber,
     );
-    // Snow cap along the top chord.
+    // Slate weather flashing beneath the top snow cap.
     kit.prism(
-        at_xz(0.0, 0.0, upper_y + 0.21),
+        at_xz(0.0, 0.0, upper_y + 0.15),
         left,
         up,
         fwd,
-        [hw + 0.8, 0.28],
-        [hw + 0.65, 0.16],
-        0.09,
+        [hw + 0.84, 0.30],
+        [hw + 0.80, 0.28],
+        0.035,
+        ROOF_SLATE,
+        PropMat::Roof,
+    );
+    // Snow cap along the top chord.
+    kit.prism(
+        at_xz(0.0, 0.0, upper_y + 0.24),
+        left,
+        up,
+        fwd,
+        [hw + 0.78, 0.26],
+        [hw + 0.62, 0.15],
+        0.075,
         SNOW,
         PropMat::Snow,
     );
@@ -590,9 +882,23 @@ pub(crate) fn build_portal_meshes(
             at_xz(x, 0.0, upper_y),
             0.055,
             0.055,
-            STEEL,
+            IRON,
             PropMat::Metal,
         );
+        // Forged-iron truss gusset collars at bottom & top chord nodes.
+        for ny in [beam_y + 0.20, upper_y - 0.02] {
+            kit.prism(
+                at_xz(x, 0.0, ny),
+                left,
+                up,
+                fwd,
+                [0.14, 0.265],
+                [0.14, 0.265],
+                0.11,
+                IRON,
+                PropMat::Metal,
+            );
+        }
         if i < bays {
             let x_next = -hw + span * ((i + 1) as f64 / bays as f64);
             let rising_inward = (i < bays / 2) as usize;
@@ -601,15 +907,15 @@ pub(crate) fn build_portal_meshes(
             } else {
                 (at_xz(x, 0.0, upper_y), at_xz(x_next, 0.0, beam_y + 0.2))
             };
-            kit.beam(a, b, 0.08, 0.08, TIMBER, PropMat::Timber);
+            kit.beam(a, b, 0.085, 0.085, PLANK, PropMat::Timber);
         }
     }
 
-    // 3. Double-sided alpine chevron fascia banner across the central truss.
+    // 3. Framed double-sided alpine chevron fascia mounted cleanly into the truss.
     let fascia_hw = (hw * 0.76).min(hw - 1.5);
     let stripes = 10usize;
-    let f_low = beam_y + 0.34;
-    let f_high = upper_y - 0.16;
+    let f_low = beam_y + 0.36;
+    let f_high = upper_y - 0.18;
     let top_u = |u: f64| {
         if u.abs() < 1e-4 {
             0.0
@@ -619,7 +925,29 @@ pub(crate) fn build_portal_meshes(
             (u - 0.34).max(0.0)
         }
     };
-    for face_z in [-0.26_f64, 0.26_f64] {
+    for face_z in [-0.25_f64, 0.25_f64] {
+        // Continuous dark-spruce fascia cornice trim top & bottom.
+        for ty in [f_low - 0.03, f_high + 0.03] {
+            kit.beam(
+                at_xz(-fascia_hw - 0.08, face_z, ty),
+                at_xz(fascia_hw + 0.08, face_z, ty),
+                0.045,
+                0.055,
+                TIMBER,
+                PropMat::Timber,
+            );
+        }
+        // End-cap timber stiles closing both ends of the fascia.
+        for sx in [-1.0_f64, 1.0] {
+            kit.beam(
+                at_xz(sx * (fascia_hw + 0.04), face_z, f_low - 0.05),
+                at_xz(sx * (fascia_hw + 0.04), face_z, f_high + 0.05),
+                0.05,
+                0.06,
+                TIMBER,
+                PropMat::Timber,
+            );
+        }
         for i in 0..stripes {
             let u0 = -fascia_hw + 2.0 * fascia_hw * (i as f64 / stripes as f64);
             let u1 = -fascia_hw + 2.0 * fascia_hw * ((i + 1) as f64 / stripes as f64);
@@ -642,8 +970,8 @@ pub(crate) fn build_portal_meshes(
         }
         // Celebration gold light bar along lower fascia lip when crossed.
         glow.beam(
-            at_xz(-fascia_hw, face_z * 1.15, f_low - 0.06),
-            at_xz(fascia_hw, face_z * 1.15, f_low - 0.06),
+            at_xz(-fascia_hw, face_z * 1.18, f_low - 0.07),
+            at_xz(fascia_hw, face_z * 1.18, f_low - 0.07),
             0.08,
             0.08,
             CELEBRATE,
@@ -651,84 +979,128 @@ pub(crate) fn build_portal_meshes(
         );
     }
 
-    // 4. Signature Center Alpine Gable Crest + Apex Lantern.
+    // 4. Signature Center Alpine Gable Crest (slate roof, timber pediment, cast bronze crest & caged apex lantern).
     let gable_hw = (hw * 0.28).clamp(3.2, 4.4);
     let gable_peak_y = upper_y + 2.15;
     for sign in [-1.0_f64, 1.0_f64] {
-        let eave = at_xz(sign * (gable_hw + 0.45), 0.0, upper_y - 0.05);
+        let eave = at_xz(sign * (gable_hw + 0.50), 0.0, upper_y - 0.06);
         let peak = at_xz(0.0, 0.0, gable_peak_y);
-        // Heavy timber rafter.
-        kit.beam(eave, peak, 0.16, 0.44, TIMBER, PropMat::Timber);
-        // Thick snow roof pillow above the rafter.
+        // Heavy dark-spruce timber rafter / bargeboard.
+        kit.beam(eave, peak, 0.14, 0.44, TIMBER, PropMat::Timber);
+        // Slate roof deck over the timber rafter.
         kit.beam(
-            eave + up * 0.22,
-            peak + up * 0.24,
-            0.12,
-            0.48,
+            eave + up * 0.14,
+            peak + up * 0.15,
+            0.07,
+            0.50,
+            ROOF_SLATE,
+            PropMat::Roof,
+        );
+        // Sculpted snow roof pillow above the slate.
+        kit.beam(
+            eave + up * 0.25,
+            peak + up * 0.26,
+            0.10,
+            0.46,
             SNOW,
             PropMat::Snow,
         );
         // Celebratory illuminated eave accent when crossed.
         glow.beam(
-            eave - up * 0.16 - fwd * 0.32,
-            peak - up * 0.16 - fwd * 0.32,
+            eave - up * 0.16 - fwd * 0.34,
+            peak - up * 0.16 - fwd * 0.34,
             0.07,
             0.07,
             CELEBRATE,
             PropMat::Plain,
         );
     }
-    // Gable infill triangle panels (front & back) with bold alpine diamond emblem.
-    for face_z in [-0.28_f64, 0.28_f64] {
-        let p_l = at_xz(-gable_hw, face_z, upper_y + 0.05);
-        let p_r = at_xz(gable_hw, face_z, upper_y + 0.05);
-        let p_t = at_xz(0.0, face_z, gable_peak_y - 0.15);
-        kit.sheet([p_l, p_r, p_t, p_t], pal.secondary);
+    // Gable pediment in oiled larch timber with raised bronze-framed alpine diamond medallion.
+    for face_z in [-0.26_f64, 0.26_f64] {
+        let p_l = at_xz(-gable_hw, face_z, upper_y + 0.06);
+        let p_r = at_xz(gable_hw, face_z, upper_y + 0.06);
+        let p_t = at_xz(0.0, face_z, gable_peak_y - 0.16);
+        kit.sheet_mat([p_l, p_r, p_t, p_t], PLANK, PropMat::Timber);
 
-        // Raised diamond crest medallion in the gable center.
-        let dm = at_xz(0.0, face_z * 1.18, upper_y + 0.92);
-        let dr = 0.72;
-        kit.sheet(
-            [dm - left * dr, dm - up * dr, dm + left * dr, dm + up * dr],
-            pal.primary,
+        // Stepped cast-bronze & painted alpine diamond crest medallion.
+        let out_z = face_z.signum();
+        let dm = at_xz(0.0, face_z + out_z * 0.03, upper_y + 0.90);
+        let br = 0.78;
+        kit.sheet_mat(
+            [dm - left * br, dm - up * br, dm + left * br, dm + up * br],
+            IRON,
+            PropMat::Metal,
         );
-        let ir = 0.38;
+        let dr = 0.66;
+        let dm2 = dm + fwd * (out_z * 0.025);
         kit.sheet(
             [
-                dm - left * ir - fwd * (face_z.signum() * 0.02),
-                dm - up * ir - fwd * (face_z.signum() * 0.02),
-                dm + left * ir - fwd * (face_z.signum() * 0.02),
-                dm + up * ir - fwd * (face_z.signum() * 0.02),
+                dm2 - left * dr,
+                dm2 - up * dr,
+                dm2 + left * dr,
+                dm2 + up * dr,
+            ],
+            pal.primary,
+        );
+        let ir = 0.34;
+        let dm3 = dm2 + fwd * (out_z * 0.025);
+        kit.sheet(
+            [
+                dm3 - left * ir,
+                dm3 - up * ir,
+                dm3 + left * ir,
+                dm3 + up * ir,
             ],
             pal.stripe,
         );
     }
-    // Apex beacon lantern crowning the gable peak.
-    let apex_lamp = at_xz(0.0, 0.0, gable_peak_y + 0.62);
+    // Caged apex beacon lantern crowning the gable peak.
+    let apex_lamp = at_xz(0.0, 0.0, gable_peak_y + 0.64);
     kit.beam(
         at_xz(0.0, 0.0, gable_peak_y + 0.05),
-        apex_lamp - up * 0.24,
+        apex_lamp - up * 0.28,
         0.09,
         0.09,
-        STEEL,
+        IRON,
+        PropMat::Metal,
+    );
+    kit.prism(
+        apex_lamp - up * 0.31,
+        left,
+        up,
+        fwd,
+        [0.32, 0.32],
+        [0.34, 0.34],
+        0.06,
+        IRON,
         PropMat::Metal,
     );
     kit.tube(
-        apex_lamp - up * 0.32,
-        apex_lamp + up * 0.32,
-        0.30,
-        0.30,
-        6,
+        apex_lamp - up * 0.28,
+        apex_lamp + up * 0.28,
+        0.27,
+        0.27,
+        8,
         LAMP,
         PropMat::Plain,
     );
+    for (cx, cz) in [(-0.29, -0.29), (0.29, -0.29), (0.29, 0.29), (-0.29, 0.29)] {
+        kit.beam(
+            at_xz(cx, cz, gable_peak_y + 0.34),
+            at_xz(cx, cz, gable_peak_y + 0.94),
+            0.025,
+            0.025,
+            IRON,
+            PropMat::Metal,
+        );
+    }
     kit.tube(
-        apex_lamp + up * 0.32,
-        apex_lamp + up * 0.62,
-        0.42,
-        0.0,
-        6,
-        STEEL,
+        apex_lamp + up * 0.28,
+        apex_lamp + up * 0.64,
+        0.44,
+        0.02,
+        8,
+        IRON,
         PropMat::Metal,
     );
     lamps.push((apex_lamp, 2.2));
@@ -742,23 +1114,33 @@ pub(crate) fn build_portal_meshes(
         PropMat::Plain,
     );
 
-    // 5. Hung bronze alpine bell for shared Station arrivals (Bell House & Village Square).
+    // 5. Cast bronze alpine bell with wrought-iron yoke for shared Station arrivals.
     if goal.kind == GoalKind::Station {
-        let crown = at_xz(0.0, 0.0, beam_y + 0.05);
+        let crown = at_xz(0.0, 0.0, beam_y + 0.02);
+        // Wrought-iron yoke & headstock beam beneath the lower chord.
         kit.beam(
-            crown + up * 0.25,
-            crown - up * 0.12,
+            crown - left * 0.52 - up * 0.04,
+            crown + left * 0.52 - up * 0.04,
+            0.075,
+            0.085,
+            IRON,
+            PropMat::Metal,
+        );
+        kit.beam(
+            crown + up * 0.22,
+            crown - up * 0.14,
             0.07,
             0.07,
-            STEEL,
+            IRON,
             PropMat::Metal,
         );
         let bell_rings = [
-            (0.08, 0.16),
-            (0.24, 0.34),
-            (0.55, 0.44),
-            (0.86, 0.64),
-            (0.98, 0.72),
+            (0.08, 0.17, BELL_BRONZE),
+            (0.22, 0.32, BELL_BRONZE),
+            (0.46, 0.40, BELL_BRONZE),
+            (0.72, 0.54, BELL_BRONZE),
+            (0.88, 0.68, BELL_RING),
+            (0.98, 0.74, BELL_RING),
         ];
         for w in bell_rings.windows(2) {
             kit.tube(
@@ -766,18 +1148,28 @@ pub(crate) fn build_portal_meshes(
                 crown - up * w[1].0,
                 w[0].1,
                 w[1].1,
-                8,
-                BRONZE,
+                12,
+                w[1].2,
                 PropMat::Metal,
             );
         }
+        // Cast-iron clapper stem & strike ball.
         kit.tube(
-            crown - up * 0.94,
-            crown - up * 1.14,
-            0.10,
-            0.15,
-            6,
-            STEEL,
+            crown - up * 0.82,
+            crown - up * 1.06,
+            0.05,
+            0.05,
+            8,
+            IRON,
+            PropMat::Metal,
+        );
+        kit.tube(
+            crown - up * 1.02,
+            crown - up * 1.18,
+            0.13,
+            0.07,
+            8,
+            BELL_RING,
             PropMat::Metal,
         );
     }
@@ -785,13 +1177,13 @@ pub(crate) fn build_portal_meshes(
     // 6. Terrain-conforming snow-dye threshold line across the opening so the
     // exact finish plane reads clearly under the skis at high speed.
     if goal.threshold.len() >= 2 {
-        let strip_half = 0.24;
-        let lift = 0.035;
+        let strip_half = 0.16;
+        let lift = 0.025;
         let dye = [
-            pal.primary[0] * 0.72 + 0.14,
-            pal.primary[1] * 0.72 + 0.14,
-            pal.primary[2] * 0.72 + 0.14,
-            0.25,
+            pal.primary[0] * 0.58 + 0.34,
+            pal.primary[1] * 0.58 + 0.34,
+            pal.primary[2] * 0.58 + 0.34,
+            0.55,
         ];
         for seg in goal.threshold.windows(2) {
             let [a, b] = [seg[0] + up * lift, seg[1] + up * lift];
@@ -799,7 +1191,7 @@ pub(crate) fn build_portal_meshes(
             let p1 = kit.local(b - fwd * strip_half);
             let p2 = kit.local(b + fwd * strip_half);
             let p3 = kit.local(a + fwd * strip_half);
-            kit.quad_mat([p0, p1, p2, p3], Vec3::Y, dye, [0.96; 4], PropMat::Plain);
+            kit.quad_mat([p0, p1, p2, p3], Vec3::Y, dye, [0.96; 4], PropMat::Snow);
         }
     }
 
