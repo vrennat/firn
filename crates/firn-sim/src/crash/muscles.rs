@@ -81,6 +81,8 @@ pub(super) struct Mind {
     first: [DQuat; N],
     /// Tumbling over and over 1, sliding 0.
     pub tumble: f64,
+    /// Peak shin clearance above the hip this rest, up to one shin radius.
+    raised: f64,
     /// On which side of the way ahead the face is while sliding out.
     side: f64,
     /// Strength left after the last blow, 0 to 1.
@@ -96,6 +98,7 @@ impl Mind {
         Self {
             first,
             tumble: 0.,
+            raised: 0.,
             side: 0.,
             tone: 1.,
             way: DVec3::ZERO,
@@ -263,6 +266,19 @@ impl Ragdoll {
         // legs against whatever purchase a ski still has. Keep more
         // support through the spine and the full guard at the neck.
         let settle = rest * on_back;
+        // Leave a planted stance alone. Only a shin above the hip needs
+        // to unfold. Remember that clearance until the slide resumes so
+        // the tuck can't lift the boot again as soon as it drops.
+        if settle == 0. {
+            self.mind.raised = 0.;
+        } else {
+            for i in SHANK {
+                let offset = self.bodies[i].pose.p - self.bodies[0].pose.p;
+                let gap = offset.dot(self.mind.normal) - t.radii[0] - t.radii[i];
+                self.mind.raised = fmax(self.mind.raised, smoothstep(0., t.radii[i], gap));
+            }
+        }
+        let settle = settle * self.mind.raised;
         // Scale damping with the square root of stiffness so relaxed
         // limbs can still swing down under their own weight.
         let soften = |k| (k, crate::math::sqrt(k));

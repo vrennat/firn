@@ -938,17 +938,14 @@ fn nobody_gets_up_before_they_press() {
 }
 
 #[test]
-fn a_skier_on_their_back_lets_the_free_boot_drop() {
-    // One tail can prop up a bent knee. The other binding is open and
-    // there's nothing to support that boot above the slope.
+fn a_skier_on_their_back_lets_the_free_boot_and_the_ski_drop() {
     let ground = Plane::preset(17., SnowPreset::Crust);
     let hill = DQuat::from_rotation_x(ground.slope);
     let normal = hill * DVec3::Y;
-    for free in 0..2 {
-        let roll = if free == 0 { 0.35 } else { -0.35 };
+    for (free, roll, tilt) in [(0, 0.35, -2.1), (1, -0.35, -2.1), (0, 0., -1.5)] {
         let mut fall = start(
             normal * 1.4,
-            hill * DQuat::from_rotation_z(roll) * DQuat::from_rotation_x(-2.1),
+            hill * DQuat::from_rotation_z(roll) * DQuat::from_rotation_x(tilt),
             normal * -9.,
             DVec3::ZERO,
         );
@@ -966,36 +963,56 @@ fn a_skier_on_their_back_lets_the_free_boot_drop() {
         assert_eq!(rag.attached(), fall.attached);
         let ankle = rag.boot(free).p.dot(normal);
         assert!(ankle < 0.18, "free ankle {free} held {ankle:.3} m up");
+        // A tip or tail can prop up the other knee. The whole ski
+        // shouldn't still be hanging in the air when the skier stops.
+        let ski = &sim.snapshot().skis[1 - free];
+        let lowest = ski.nodes.iter().fold(f64::INFINITY, |low, node| {
+            let p = ski.pose.point(DVec3::new(0., node.height, node.s));
+            low.min(p.dot(normal))
+        });
+        assert!(lowest < 0.10, "ski stopped {lowest:.3} m above the snow");
     }
 }
 
 #[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
-    for name in ["Edge-ColdPowder-13-21-l", "Tree-Ice-33-37-r"] {
+    for name in [
+        "Edge-ColdPowder-13-21-l",
+        "Tree-Ice-33-37-r",
+        "Tree-Ice-14-19-r",
+        "LowSide-Ice-7-10-l",
+    ] {
         let case = all.iter().find(|case| case.name == name).unwrap();
         let ground = case.ground();
         let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
         sim.topple(&case.start);
         let idle = InputFrame::default();
-        let mut fastest: f64 = 0.;
+        let n = ground.surface(0., 0.).normal();
+        let mut gloves = [DVec3::ZERO; 2];
         for _ in 0..8000 {
             sim.step(&ground, &idle);
             let rag = sim.fall().unwrap();
             if rag.at_rest() {
                 break;
             }
-            fastest = [6, 9]
-                .map(|i| rag.bodies()[i].velocity.length())
-                .into_iter()
-                .fold(0., f64::max);
+            gloves = [6, 9].map(|i| rag.bodies()[i].velocity);
         }
         assert!(sim.fall().unwrap().at_rest());
-        assert!(
-            fastest < 0.3,
-            "{name} froze a moving glove at {fastest:.3} m/s"
-        );
         let rest = sim.snapshot().ragdoll;
+        for (i, v) in [6, 9].into_iter().zip(gloves) {
+            let speed = v.length();
+            let drop = -v.dot(n);
+            assert!(speed < 0.3, "{name} froze a moving glove at {speed:.3} m/s");
+            assert!(drop < 0.15, "{name} froze a falling glove at {drop:.3} m/s");
+            // In these falls nothing supports a glove a whole forearm
+            // above the chest, even if its velocity has already gone to zero.
+            let high = (rest[i].p - rest[2].p).dot(n);
+            assert!(
+                high < 0.27,
+                "{name} left a glove {high:.3} m above the chest"
+            );
+        }
         for _ in 0..1000 {
             sim.step(&ground, &idle);
             assert_eq!(sim.snapshot().ragdoll, rest);
