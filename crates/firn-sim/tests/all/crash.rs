@@ -1296,6 +1296,31 @@ fn a_pole_push_carries_the_motion_of_the_falling_hips_into_the_rise() {
 }
 
 #[test]
+fn a_single_inverted_ski_rolls_with_the_shin_on_the_way_up() {
+    for name in ["LowSide-ColdPowder-15-23-l", "LowSide-FirmGroomed-8-10-r"] {
+        let case = cases().into_iter().find(|c| c.name == name).unwrap();
+        let ground = case.ground();
+        let mut inverted = false;
+        let mut worst = 0_f64;
+        let seen = ski_out(&case, 4., |sim| {
+            let s = sim.snapshot();
+            if s.rise > 0. {
+                let fall = sim.fall().unwrap();
+                let n = ground.surface(s.com.x, s.com.z).normal();
+                inverted |= fall.attached() == [true, false] && s.skis[0].pose.up().dot(n) < -0.4;
+                worst = worst.max(fall.limit_error());
+            }
+        });
+        assert!(inverted && seen.up_again, "{name}");
+        // The sole used to roll flat under a nearly horizontal shin,
+        // forcing the ankle over 60 degrees past the cuff stop.
+        let degrees = 2. * (0.5 * worst).asin().to_degrees();
+        assert!(degrees < 20., "{name}: {degrees:.1}° past the limit");
+        assert!(seen.pierced < 0.02, "{name}: ski crossed the body");
+    }
+}
+
+#[test]
 fn an_inverted_ski_clears_the_ice_as_the_knee_comes_under_the_hips() {
     // The upper ski was still attached when the other boot stepped back
     // in. Pulling both knees down at once dug a tip 33 cm into the ice.

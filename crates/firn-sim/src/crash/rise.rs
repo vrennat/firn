@@ -828,7 +828,24 @@ impl Ragdoll {
                 // already on its side or a tip points into the snow.
                 let across = smoothstep(0.35, -0.35, r.from[ski].up().dot(n));
                 let start = fmax(across, ease(turn + 0.08, turn + 0.25));
-                let q = turn_on_snow(old[ski].q, goal.q, n, room, most * start * 0.81);
+                let max_turn = most * start * 0.81;
+                let mut q = turn_on_snow(old[ski].q, goal.q, n, room, max_turn);
+                // When the other ski is off, the leg must roll over before
+                // the sole can lie flat. Let the cuff guide an overturned
+                // ski already pointing the right way. A backward ski still
+                // needs the full sweep around the snow normal.
+                if r.lost[1 - i] && part < TOE_IN {
+                    let from = r.from[ski];
+                    let guide = smoothstep(0., -0.5, from.up().dot(n))
+                        * smoothstep(0., 0.5, from.forward().dot(goal.forward()))
+                        * (1. - ease(0.32, TOE_IN));
+                    if guide > 0. {
+                        let shin = self.bodies[shank].pose.q;
+                        let cuff = self.joints[ski - 1].limit.project(shin.conjugate() * q);
+                        let aim = q.slerp(flatten(shin * cuff, n, room), guide);
+                        q = turn_on_snow(old[ski].q, aim, n, room, max_turn);
+                    }
+                }
                 self.bodies[ski].pose = Pose::new(ankle - q * ANKLE, q);
             }
         }
