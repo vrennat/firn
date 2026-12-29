@@ -362,7 +362,7 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
             let ctx = egui::Context::default();
             let theme = UiTheme::load_embedded();
             let frame = |game: &mut GameSession| {
-                ctx.run_pass(
+                let mut output = ctx.run_pass(
                     egui::RawInput {
                         screen_rect: Some(screen),
                         ..Default::default()
@@ -372,7 +372,10 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
                         theme.apply_to_ctx(ctx, scale);
                         draw_screen(ctx, &theme, game, device, scale);
                     },
-                )
+                );
+                // Layout-only passes have no renderer to consume font uploads.
+                output.textures_delta.clear();
+                output.shapes
             };
             for page in FacePage::ALL {
                 let tab = Tab::Sculpt(page);
@@ -380,9 +383,9 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
                 frame(&mut game);
                 let focus = page.rows().len() - 1;
                 game.apply_command(UiCommand::Dress(Dress::Focus(focus)));
-                let output = frame(&mut game);
+                let shapes = frame(&mut game);
                 let mut labels = Vec::new();
-                for clipped in &output.shapes {
+                for clipped in &shapes {
                     let Shape::Text(text) = &clipped.shape else {
                         continue;
                     };
