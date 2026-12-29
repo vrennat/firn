@@ -371,11 +371,15 @@ fn thrown(i: u32, copies: u32) {
         let pocket = .52 * noise(root.xz * .27 + 33.) + .48 * lump;
         let crest = smoothstep(.37, .76, pocket) * smoothstep(.14, .53, load);
         let run = .24 + .08 * crest;
-        let rise = min(5.8, .11 * speed + 1.2 * load + .65 * push) * (.85 + .49 * crest);
-        let turnUp = n * rise * (.45 + .88 * one.z);
+        // A running ski rolls a shallow bow over its tip. Only the
+        // sideways impulse of a loaded edge can send up a high fan.
+        let cut = smoothstep(.7, 4.4, length(aside));
+        let roll = min(2.25, .067 * speed + .84 * load);
+        let rise = min(5.8, roll + cut * (.14 * speed + .38 * push)) * (.84 + .41 * crest);
+        let turnUp = n * rise * (.53 + .70 * one.z);
         let travelV = alongSki * (.91 + .20 * crest + run * far + .18 * (one.y - .5));
-        let spread = aside * (.45 + .88 * one.z) + turnUp * (.62 + .55 * far);
-        let release = travelV + spread + jitter * (.56 + .34 * load);
+        let spread = aside * (.62 + .76 * one.z) + turnUp * (.65 + .47 * far);
+        let release = travelV + spread + jitter * (.34 + .25 * load);
         v = mix(v, release, carried);
     }
 
@@ -477,8 +481,14 @@ fn thrown(i: u32, copies: u32) {
     // spilled lumps at their original size even on a heavy turn.
     let near = 1. - smoothstep(2.1, 4.5, length(p));
     radius *= 1. + carried * select(0., .48 + .30 * r.x + .21 * near, kind == GRAIN);
-    let cover = covers * (1. - .25 * carried * (1. - near));
-    let glint = seed.throwing.w * select(1., 2.5, fine) * (1. - .71 * carried);
+    // A few grains hang in the wind. Their contrast falls as the
+    // cloud disperses, especially when they cross a close chase lens.
+    // Keep a face shot sharp while standing among the tips.
+    let chase = smoothstep(1.5, 3.2, length(cfg.hip.xyz));
+    let inFocus = mix(1., smoothstep(1.15, 3.8, length(p)), chase);
+    let diffuse = select(.42, .86, fine) * smoothstep(.12, .68, t);
+    let cover = covers * (1. - .25 * carried * (1. - near)) * inFocus * (1. - diffuse);
+    let glint = seed.throwing.w * select(1., .62, fine) * (1. - .71 * carried);
     emit(Flake(vec4f(p, radius), vec4f(cover, kind + wet * .5, r.x, t),
         vec4f(velocity - .5 * cfg.ride.xyz * f32(kind == GRAIN), glint)), carried);
 }
