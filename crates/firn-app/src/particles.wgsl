@@ -879,8 +879,15 @@ fn loadScale(kg: f32) -> f32 {
     return min(1.17, pow(max(.0, kg) / 14., 1. / 3.));
 }
 
-fn footprintSpan(size: f32) -> vec2f {
-    return vec2f(1.42,2.11) * (.38 + .62 * size);
+// A thin skin off a ski or glove stays in the cut. Only a full
+// release builds a deep bank. Its velocity has a zero fourth component.
+fn footprintSpan(size: f32, shallow: bool) -> vec2f {
+    let span = select(vec2f(1.42,2.11),vec2f(.92,1.52),shallow);
+    return span * (.38 + .62 * size);
+}
+
+fn bankHeight(size: f32, shallow: bool) -> f32 {
+    return select(.37,.15,shallow) * size;
 }
 
 // A stack of soft banks with different centres and lengths keeps the
@@ -935,10 +942,11 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     // 32 square cells on a side, indexed in wave_indices.
     let uv = vec2f(vec2u(i%33u, i/33u)) / 16. - 1.;
     let size = loadScale(head.w);
-    let span = footprintSpan(size);
+    let shallow = sources[at+1u].w > .5;
+    let span = footprintSpan(size,shallow);
     let offset = (uv - vec2f(0.,.53)) * span;
     let phase = f32(id)*2.39;
-    let h = .37*size*swell(uv,phase,frame.eye.w);
+    let h = bankHeight(size,shallow)*swell(uv,phase,frame.eye.w);
     let xz = head.xz + across*offset.x + along*offset.y;
     let bed = slideBed(xz);
     let rise = select(h, .88*h-.027, shadow);
@@ -949,7 +957,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     if !shadow && h > 0. {
         let dx = swell(uv+vec2f(.06,0.),phase,frame.eye.w) - swell(uv-vec2f(.06,0.),phase,frame.eye.w);
         let dy = swell(uv+vec2f(0.,.06),phase,frame.eye.w) - swell(uv-vec2f(0.,.06),phase,frame.eye.w);
-        let tilt = .37*size*vec2f(dx,dy)/(.12*span);
+        let tilt = bankHeight(size,shallow)*vec2f(dx,dy)/(.12*span);
         slope += (across*tilt.x+along*tilt.y)*(.89*smoothstep(.0,.062,h));
     }
     let flow = uv - vec2f(phase,.52*frame.eye.w);
@@ -1000,7 +1008,8 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let age = fract(cycle);
     let random = fract(seed*vec3f(43.3,19.7,71.5) + floor(cycle)*vec3f(.39,.61,.77));
     let size = loadScale(head.w);
-    let span = footprintSpan(size);
+    let shallow = sources[at+1u].w > .5;
+    let span = footprintSpan(size,shallow);
     let radius = (.0035+.032*pow(seed.x,4.))*(.47+.58*size);
     let side = (random.y-.5)*1.81 + (random.z-.5)*age*.53;
     // A few clods shed speed and settle. The derivative of the lag
@@ -1014,7 +1023,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let xz = head.xz + across*off.x + along*off.y;
     let bed = slideBed(xz);
     let uv = off / span + vec2f(0.,.53);
-    let h = .37*size*swell(uv,f32(finger)*2.39,frame.eye.w);
+    let h = bankHeight(size,shallow)*swell(uv,f32(finger)*2.39,frame.eye.w);
     // One ballistic hop and a shorter rebound before settling.
     let flight = .16+.21*random.x;
     let time = age*seconds;

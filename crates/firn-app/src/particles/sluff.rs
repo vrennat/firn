@@ -122,7 +122,9 @@ impl Roll {
         let load = self.load * (height * height * height) as f32;
         [
             (p - eye).as_vec3().extend(load),
-            (self.velocity * (1. - t)).as_vec3().extend(0.),
+            // The last component marks a shallow roll for both the bank
+            // and its rolling grains. A full release leaves it at zero.
+            (self.velocity * (1. - t)).as_vec3().extend(1.),
         ]
     }
 }
@@ -156,6 +158,7 @@ mod tests {
         assert!(late.z > early.z && early.z > 0. && late.x == 0.);
         assert!((late.y as f64 - hill.height(0., late.z.into())).abs() < 1e-5);
         assert!(fast.z > slow.z && slow.z > 0.);
+        assert_eq!((fast.w, slow.w), (1., 1.));
         assert_eq!(front(&hill, cut(), 0.4), [Vec4::ZERO; 2]);
     }
 
