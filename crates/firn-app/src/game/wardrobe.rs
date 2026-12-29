@@ -507,7 +507,14 @@ impl Wardrobe {
     }
 
     pub fn zoom_by(&mut self, factor: f64) {
-        self.zoom = (self.zoom * factor).clamp(if self.on_face() { 0.8 } else { 0.55 }, 1.35);
+        let nearest = match self.tab {
+            // Keep the same fine eye detail available on demand even though
+            // the default view now includes the whole head.
+            Tab::Sculpt(FacePage::Eyes) => 0.56,
+            Tab::Sculpt(_) => 0.8,
+            _ => 0.55,
+        };
+        self.zoom = (self.zoom * factor).clamp(nearest, 1.35);
     }
 
     pub fn side_on(&self) -> bool {
@@ -1324,6 +1331,17 @@ mod tests {
     }
 
     #[test]
+    fn eye_preview_can_still_zoom_in_to_inspect_the_lids() {
+        let mut game = open();
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Eyes)));
+        let room = game.wardrobe.as_mut().unwrap();
+        room.zoom_by(0.1);
+        assert!((0.36..0.38).contains(&(room.wanted().away * room.zoom)));
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Skin)));
+        assert_eq!(game.wardrobe.as_ref().unwrap().zoom, 1.);
+    }
+
+    #[test]
     fn sculpt_preview_keeps_the_edited_part_in_view_on_short_and_tall_skiers() {
         use crate::character::{Bone, skeleton::Skeleton};
         let mut game = open();
@@ -1362,6 +1380,19 @@ mod tests {
                             u > stage + 0.015 && u < 0.985 && (0.06..0.83).contains(&v),
                             "{height} {field:?} {aspect} ({u}, {v})"
                         );
+                    }
+                    if page == FacePage::Eyes {
+                        // Keep the whole face visible above the shortcut bar.
+                        // The front of the chin and crown bracket the head mesh.
+                        for landmark in [DVec3::new(0., -0.043, 0.087), DVec3::new(0., 0.19, 0.015)]
+                        {
+                            let p = joint + rotation * landmark;
+                            let (_, v) = game.last_view.project_uv(p, aspect).unwrap();
+                            assert!(
+                                (0.035..0.855).contains(&v),
+                                "eyes {height} {aspect} {landmark:?} at {v}"
+                            );
+                        }
                     }
                     let room = game.wardrobe.as_ref().unwrap();
                     assert_eq!(room.side_on(), profile);

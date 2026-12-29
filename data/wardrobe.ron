@@ -18,7 +18,8 @@
     // Sculpt views follow the posed head. Height is relative to the head joint.
     portrait: (at: 0.045, away: 0.76, above: -0.065, turn: 0.0),
     detail: (at: 0.057, away: 0.56, above: -0.055, turn: 0.0),
-    eyes: (at: 0.073, away: 0.46, above: -0.050, turn: 0.0),
+    // Leave the chin above the action bar with the crown still in frame.
+    eyes: (at: 0.062, away: 0.66, above: -0.050, turn: 0.0),
     mouth: (at: 0.014, away: 0.48, above: -0.045, turn: 0.0),
     profile: (at: 0.030, away: 0.62, above: -0.038, turn: 1.28),
     head: (at: 1.46, away: 1.9, above: 0.10, turn: 0.55),
