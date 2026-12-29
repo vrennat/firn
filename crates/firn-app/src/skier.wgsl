@@ -599,6 +599,19 @@ struct Shade {
             dye = mix(dye, dye * .72 + .10, stitch);
         }
     }
+    // Slot::Zip also covers the cuff tabs, which have no centre seam.
+    // Stagger the two rows of teeth and let them blend into a narrow
+    // line once the camera can no longer resolve them.
+    if t.slot == 12u && seam < .012 && w < .0055 {
+        let pitch = .0046;
+        let phase = t.cloth.y / pitch + .5 * step(0., t.edge.z);
+        let tooth = inside(.00155 - abs(fract(phase) - .5) * pitch, yarn_width);
+        let coil = mix(dye * .32, dye * .76 + .055, mix(.66, tooth, yarn));
+        let band = inside(.00275 - seam, line.z) * (1. - smoothstep(.002, .0055, w));
+        let welt = inside(.00048 - abs(seam - .0046), line.z);
+        dye = mix(dye * (1. - .25 * yarn * welt), coil, band);
+        gloss = mix(gloss, .32, band);
+    }
     // Share of skin in what is seen.
     var flesh = select(0., 1., weave == SKIN);
     if weave == HAIR {
