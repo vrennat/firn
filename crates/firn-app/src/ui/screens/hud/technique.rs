@@ -35,9 +35,24 @@ fn prompt_device(ctx: &egui::Context, game: &GameSession, device: InputDevice) -
     device
 }
 
-fn controls(cue: Cue, device: InputDevice) -> &'static [(PromptGlyph, &'static str)] {
+fn controls(
+    cue: Cue,
+    device: InputDevice,
+    layout: crate::settings::SkiControls,
+) -> &'static [(PromptGlyph, &'static str)] {
     use PromptGlyph::*;
     match cue {
+        Cue::Start
+            if device == InputDevice::Gamepad
+                && layout == crate::settings::SkiControls::TriggerTurns =>
+        {
+            &[
+                (Turn, "Turn"),
+                (Go, "Push"),
+                (Tuck, "Tuck"),
+                (Slow, "Brake"),
+            ]
+        }
         Cue::Start => &[(Turn, "Turn"), (Go, "Go"), (Slow, "Brake")],
         Cue::Push => &[(Go, "Push off")],
         Cue::Pin => &[(HoldRestart, "Hold to return")],
@@ -181,7 +196,7 @@ pub(super) fn draw(
     let items = match hint {
         None => &[][..],
         Some(Cue::Pin) if !game.settings.button_hints => &[],
-        Some(cue) => controls(cue, device),
+        Some(cue) => controls(cue, device, game.settings.ski_controls),
     };
     let opacity = if hint.is_some() {
         ease(game.hints.opacity)

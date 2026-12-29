@@ -86,7 +86,7 @@ impl PromptGlyph {
                 Self::FreeOrbit => One(Key("O")),
                 #[cfg(not(target_arch = "wasm32"))]
                 Self::Feedback => One(Key("F")),
-                Self::Go => One(Key("W")),
+                Self::Go | Self::Tuck => One(Key("W")),
                 Self::Slow => Pair(Key("S"), Key("Shift")),
                 Self::Switch | Self::PhotoMode => One(Key("V")),
                 Self::Turn | Self::Spin => Pair(Key("A"), Key("D")),
@@ -96,8 +96,10 @@ impl PromptGlyph {
                 | Self::BothTurn
                 | Self::BothPop
                 | Self::BothStand
-                | Self::LeftPop
-                | Self::LeftStand
+                | Self::LeftPivot
+                | Self::LeftGrab
+                | Self::RightSpin
+                | Self::RightFlip
                 | Self::SkiLead
                 | Self::Pressure => One(Unbound),
                 Self::MountainMap => One(Key("M")),
@@ -132,8 +134,9 @@ impl PromptGlyph {
             Self::BothTurn => Chord(Stick("L", Across), Stick("R", Across)),
             Self::BothPop => Chord(Stick("L", Flick), Stick("R", Flick)),
             Self::BothStand => Chord(Stick("L", Up), Stick("R", Up)),
-            Self::LeftPop => One(Stick("L", Flick)),
-            Self::LeftStand => One(Stick("L", Up)),
+            Self::Tuck => One(Stick("R", Down)),
+            Self::LeftGrab => One(Stick("L", All)),
+            Self::RightFlip => One(Stick("R", Vertical)),
             Self::SkiLead => Chord(Stick("L", Up), Stick("R", Down)),
             Self::MountainMap if pad == PadStyle::PlayStation => One(Touchpad),
             Self::MountainMap => One(Dpad(Left)),
@@ -148,10 +151,10 @@ impl PromptGlyph {
             Self::Fullscreen | Self::Volume => One(Unbound),
             Self::Orbit | Self::Grab => One(Stick("R", All)),
             Self::Fly => One(Stick("L", All)),
-            Self::Scrub | Self::Turn | Self::Spin => One(Stick("L", Across)),
+            Self::Scrub | Self::Turn | Self::Spin | Self::LeftPivot => One(Stick("L", Across)),
             Self::Flip => One(Stick("L", Vertical)),
             Self::Pop => One(Stick("R", Flick)),
-            Self::Shift => One(Stick("R", Across)),
+            Self::Shift | Self::RightSpin => One(Stick("R", Across)),
             Self::Stand => One(Stick("R", Up)),
             Self::Look => Chord(Shoulder(lb), Stick("R", All)),
         }
@@ -636,17 +639,21 @@ mod tests {
             assert_eq!(binding(Turn, TriggerTurns), Pair(Trigger(l), Trigger(r)));
             assert_eq!(binding(Go, TriggerTurns), Confirm.binding(Gamepad, pad));
             assert_eq!(binding(Slow, TriggerTurns), NextShot.binding(Gamepad, pad));
+            for (glyph, side, direction) in [
+                (Shift, "L", Directions::Across),
+                (Tuck, "R", Directions::Down),
+                (Pop, "R", Directions::Flick),
+                (Stand, "R", Directions::Up),
+                (Spin, "R", Directions::Across),
+                (Flip, "R", Directions::Vertical),
+                (Grab, "L", Directions::All),
+            ] {
+                assert_eq!(binding(glyph, TriggerTurns), One(Stick(side, direction)));
+            }
+            assert_eq!(binding(Look, TriggerTurns), Look.binding(Gamepad, pad));
             assert_eq!(
-                binding(Pop, TriggerTurns),
-                One(Stick("L", Directions::Flick))
-            );
-            assert_eq!(
-                binding(Stand, TriggerTurns),
-                One(Stick("L", Directions::Up))
-            );
-            assert_eq!(
-                binding(Shift, TriggerTurns),
-                One(Stick("R", Directions::Across))
+                binding(Pressure, TriggerTurns),
+                Pair(Trigger(l), Trigger(r))
             );
             assert_eq!(binding(Pop, TwoFeet), BothPop.binding(Gamepad, pad));
             assert_eq!(binding(Turn, TwoFeet), BothTurn.binding(Gamepad, pad));
@@ -729,8 +736,11 @@ mod tests {
                     BothTurn,
                     BothPop,
                     BothStand,
-                    LeftPop,
-                    LeftStand,
+                    LeftPivot,
+                    LeftGrab,
+                    RightSpin,
+                    RightFlip,
+                    Tuck,
                     SkiLead,
                     Pressure,
                     MountainMap,

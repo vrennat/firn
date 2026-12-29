@@ -68,18 +68,31 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
         SkiControls::TriggerTurns,
     ] {
         game.settings.ski_controls = layout;
-        for cue in [Cue::Pop, Cue::Air, Cue::Grab] {
+        for cue in [Cue::Start, Cue::Pop, Cue::Air, Cue::Grab] {
             game.hints.cue = Some(cue);
             let pad = labels(&mut game, Gamepad, vec![]);
             let count = |word| pad.iter().filter(|s| s.as_str() == word).count();
-            let right = usize::from(cue != Cue::Pop || layout != SkiControls::TriggerTurns);
-            assert_eq!(count("R"), right, "{layout:?} {pad:?}");
-            let left = match cue {
-                Cue::Pop => usize::from(layout != SkiControls::Classic),
-                Cue::Air => 2,
-                _ => 0,
+            let trigger = layout == SkiControls::TriggerTurns;
+            let (left, right) = match cue {
+                Cue::Start => {
+                    assert_eq!(count("Push"), usize::from(trigger));
+                    assert_eq!(count("Tuck"), usize::from(trigger));
+                    (
+                        usize::from(!trigger),
+                        usize::from(layout != SkiControls::Classic),
+                    )
+                }
+                Cue::Pop => (usize::from(layout == SkiControls::TwoFeet), 1),
+                Cue::Air if trigger => (1, 2),
+                Cue::Air => (2, 1),
+                Cue::Grab if trigger => (1, 0),
+                _ => (0, 1),
             };
-            assert_eq!(count("L"), left, "{layout:?} {pad:?}");
+            assert_eq!(
+                (count("L"), count("R")),
+                (left, right),
+                "{layout:?} {pad:?}"
+            );
             let wiggle = || Event::PointerMoved(pos2(80., 120.));
             assert_eq!(labels(&mut game, KeyboardMouse, vec![wiggle()]), pad);
             assert_eq!(labels(&mut game, Gamepad, vec![]), pad);
@@ -92,6 +105,10 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
             };
             let keyboard = labels(&mut game, KeyboardMouse, vec![wiggle(), key]);
             assert!(!keyboard.iter().any(|s| s == "L" || s == "R"));
+            if cue == Cue::Start {
+                assert!(keyboard.iter().any(|s| s == "Go"));
+                assert!(!keyboard.iter().any(|s| s == "Tuck"));
+            }
             if cue == Cue::Pop {
                 assert!(keyboard.iter().any(|s| s == "Space"));
                 assert!(keyboard.iter().any(|s| s == "Release to pop"));
