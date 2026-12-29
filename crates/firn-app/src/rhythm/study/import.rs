@@ -160,10 +160,17 @@ fn local_drop() {
     wait_loading(&mut r, &mut g);
     assert!(r.song.is_none(), "quit while importing");
 
-    r.file(&mut g, clicks);
+    r.start(&mut g, clicks.clone());
+    r.key(&mut g, KeyCode::KeyJ);
     wait_loading(&mut r, &mut g);
-    assert!(r.song.is_some(), "armed at the title");
-    g.drop_in_sync().unwrap();
+    assert!(!r.starting() && r.stage.is_none());
+    assert_eq!(g.screen, crate::game::Screen::Title);
+
+    r.start(&mut g, clicks);
+    assert!(r.starting());
+    wait_loading(&mut r, &mut g);
+    assert!(r.song.is_some() && !r.starting());
+    assert!(r.stage(&g).is_some(), "direct start enters the ridge");
     let start = Instant::now();
     while r.song.is_some() {
         assert!(start.elapsed().as_secs() < 16);

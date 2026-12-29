@@ -31,6 +31,7 @@ type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
 pub(crate) struct Rhythm {
     loading: Option<thread::JoinHandle<Loaded>>,
     cancelled: bool,
+    launch: bool,
     in_run: bool,
     song: Option<(Line, Player)>,
     quiet: bool,
@@ -50,6 +51,15 @@ fn message(game: &mut GameSession, text: impl Into<String>) {
 }
 
 impl Rhythm {
+    pub fn start(&mut self, game: &mut GameSession, path: PathBuf) {
+        self.file(game, path);
+        self.launch = self.loading.is_some() && !self.cancelled;
+    }
+
+    pub fn starting(&self) -> bool {
+        self.launch
+    }
+
     pub fn file(&mut self, game: &mut GameSession, path: PathBuf) {
         if self.loading.is_some()
             || game.note_open
@@ -136,6 +146,7 @@ impl Rhythm {
         let active = self.stage(game).is_some();
         if !active && self.was_on_stage {
             renderer.camera_cut();
+            renderer.new_skier();
             renderer.particles.clear();
         }
         self.was_on_stage = active;
@@ -168,6 +179,7 @@ impl Rhythm {
     fn stop(&mut self) {
         self.cancelled = true;
         self.in_run = false;
+        self.launch = false;
         self.song = None;
         self.stage = None;
         self.input = InputFrame::default();
@@ -213,11 +225,15 @@ impl Rhythm {
             && let Some(job) = self.loading.take()
             && !self.cancelled
         {
+            let launch = std::mem::take(&mut self.launch);
             match job.join().unwrap_or(Err("Couldn’t read this track.")) {
                 Ok((line, player, stage)) => {
                     self.song = Some((line, player));
                     self.stage = stage;
                     self.input = InputFrame::default();
+                    if launch && game.screen == Screen::Title {
+                        game.begin_drop_in();
+                    }
                 }
                 Err(reason) => message(game, reason),
             }

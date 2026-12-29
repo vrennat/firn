@@ -35,6 +35,9 @@ struct Choice {
     drop: Option<usize>,
     /// Skiing with somebody on the same network.
     way: Option<net::Way>,
+    /// Explicitly supplied local music for one solo descent.
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    track: Option<std::path::PathBuf>,
 }
 
 impl Choice {
@@ -46,6 +49,14 @@ impl Choice {
         let mut rest = args;
         loop {
             match rest {
+                #[cfg(feature = "rhythm")]
+                [flag, file, tail @ ..] if flag == "--rhythm" => {
+                    if choice.track.is_some() || file.is_empty() || file.starts_with("--") {
+                        return Err("Choose one local audio file for Afterglow.".into());
+                    }
+                    choice.track = Some(file.into());
+                    rest = tail;
+                }
                 [flag, tail @ ..] if flag == "--test-hill" => {
                     choice.place = Some(settings::TEST_HILL.into());
                     rest = tail;
@@ -70,6 +81,12 @@ impl Choice {
                 }
                 _ => break,
             }
+        }
+        #[cfg(feature = "rhythm")]
+        if choice.track.is_some()
+            && (choice.way.is_some() || rest.first().is_some_and(|arg| arg != "--smoke"))
+        {
+            return Err("Afterglow needs a solo run.".into());
         }
         // Old runs can still be studied offline. Play, including LAN and
         // windowed smoke tests, always uses the shared mountain.
@@ -610,6 +627,27 @@ mod wisps;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    #[test]
+    fn start_one_local_rhythm_file_only_in_solo_play() {
+        let parse = |args: &str| {
+            Choice::parse(
+                &args
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+            )
+            .map(|(choice, _)| choice.track)
+        };
+        assert_eq!(
+            parse("--drop 8 --rhythm ride.mp3").unwrap(),
+            Some("ride.mp3".into())
+        );
+        assert!(parse("--host --rhythm ride.mp3").is_err());
+        assert!(parse("--rhythm one.mp3 --rhythm two.mp3").is_err());
+        assert!(parse("--rhythm one.mp3 --robot 10").is_err());
+    }
 
     #[test]
     fn retiring_a_mountain_restores_the_players_alderhorn_run() {

@@ -1204,12 +1204,18 @@ impl App {
     fn draw_and_check_smoke(&mut self, el: &ActiveEventLoop) {
         let mut guard = self.game.borrow_mut();
         let Some(g) = guard.as_mut() else { return };
-        g.draw(el);
-        // A smoke test of a drop has nobody to press the button.
-        if self.smoke.is_some()
-            && self.choice != Default::default()
-            && g.session.screen == Screen::Title
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if g.session.screen == Screen::Title
+            && let Some(path) = self.choice.track.take()
         {
+            g.rhythm.start(&mut g.session, path);
+        }
+        g.draw(el);
+        let smoke_drop = self.smoke.is_some() && self.choice != Default::default();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let smoke_drop = smoke_drop && !g.rhythm.starting();
+        // A smoke test of a drop has nobody to press the button.
+        if smoke_drop && g.session.screen == Screen::Title {
             g.session.begin_drop_in();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1308,6 +1314,8 @@ impl ApplicationHandler for App {
         let slot = self.game.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let smoke = self.smoke.is_some();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let smoke = smoke && self.choice.track.is_none();
         #[cfg(not(target_arch = "wasm32"))]
         let net = self.net.take();
         let choice = self.choice.clone();
