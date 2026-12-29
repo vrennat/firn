@@ -130,16 +130,15 @@ pub(super) fn run(
     let mut after_cross = 0usize;
 
     for _ in 0..60 * 25 {
+        let completed = session
+            .finishes
+            .arrival()
+            .is_some_and(|a| a.outcome == crate::game::finishes::ArrivalOutcome::Complete);
         let pos = session.last_snapshot.com;
         let along = goal.signed_along(pos);
-        let aim = if session.finishes.arrival().is_some() || along > -28.0 {
+        let aim = if completed || along > -28.0 {
             DVec2::new(goal.center.x, goal.center.z)
-                + goal.forward
-                    * if session.finishes.arrival().is_some() {
-                        65.0
-                    } else {
-                        24.0
-                    }
+                + goal.forward * if completed { 65.0 } else { 24.0 }
         } else {
             let near = route[start_idx..=goal_idx]
                 .iter()
@@ -165,6 +164,10 @@ pub(super) fn run(
         }
         session.step_frame(DT, input, DVec2::ZERO, MenuActions::default());
 
+        let completed = session
+            .finishes
+            .arrival()
+            .is_some_and(|a| a.outcome == crate::game::finishes::ArrivalOutcome::Complete);
         let dist = -goal.signed_along(session.last_snapshot.com);
         let mut label = "";
         if !saved_80 && dist <= 80.0 && dist > 40.0 {
@@ -173,7 +176,7 @@ pub(super) fn run(
         } else if !saved_32 && dist <= 32.0 && dist > 8.0 {
             saved_32 = true;
             label = "32m";
-        } else if session.finishes.arrival().is_some() {
+        } else if completed {
             after_cross += 1;
             if !saved_cross && after_cross >= 14 {
                 saved_cross = true;
