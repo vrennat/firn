@@ -32,7 +32,9 @@ impl Materials {
             pbr_d.push(d);
         }
         let foliage = foliage();
-        let (fol_a, fol_d): (Vec<_>, Vec<_>) = foliage.iter().cloned().unzip();
+        let (mut fol_a, fol_d): (Vec<_>, Vec<_>) = foliage.iter().cloned().unzip();
+        // One more silhouette in the same cutout atlas, without a detail layer.
+        fol_a.push(spruce_snow());
 
         let pbr_albedo = upload_array(g, "pbr albedo", &pbr_a, false);
         let pbr_detail = upload_array(g, "pbr detail", &pbr_d, false);
@@ -515,6 +517,50 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
     (albedo, detail)
 }
 
+/// At the margins of a bough the mantle breaks into separate fingers.
+/// The same cutout runs through its top and underside. Red and green store
+/// the small changes of slope within a finger, blue the light between them.
+fn spruce_snow() -> Vec<[u8; 4]> {
+    let mut relief = vec![0.; SIZE * SIZE];
+    let mut texels = vec![[0; 4]; SIZE * SIZE];
+    for y in 0..SIZE {
+        let v = (y as f32 + 0.5) / SIZE as f32;
+        let span = 0.13 + 0.29 * (std::f32::consts::PI * v).sin();
+        for x in 0..SIZE {
+            let u = (x as f32 + 0.5) / SIZE as f32;
+            let across = (u - 0.5).abs();
+            let edge = smoothstep(0.05, 0.28, across);
+            let grain = fbm(u, v, 19, 27, 341) - 0.5;
+            // Adjacent snow pillows settle together, while the two sides
+            // break at different needles. Keep this in the branch UVs so
+            // the rim stays attached through flex and shedding.
+            let pocket = fbm(u, v, 4, 8, 593) - 0.5;
+            let row = (v - across * 0.47) * 6.1 + u * 0.75 + grain * 0.38 + pocket * 0.69;
+            let bulge = (std::f32::consts::PI * row).cos().powi(2);
+            let inside = span * (0.48 + 0.61 * bulge.sqrt()) - across
+                + (0.20 * grain + 0.23 * pocket) * edge;
+            let i = y * SIZE + x;
+            texels[i][3] = byte(smoothstep(-0.012, 0.012, inside));
+            texels[i][2] = byte(0.94 + 0.19 * pocket - 0.36 * edge * (1. - bulge));
+            relief[i] = 0.028 * grain
+                + 0.063 * pocket
+                + edge * (0.047 * bulge + 0.066 * smoothstep(0., 0.1, inside));
+        }
+    }
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let at = |x: usize, y: usize| relief[y * SIZE + x];
+            let dx = at(x.saturating_sub(1), y) - at((x + 1).min(SIZE - 1), y);
+            let dy = at(x, y.saturating_sub(1)) - at(x, (y + 1).min(SIZE - 1));
+            let slope = glam::Vec3::new(dx, dy, 2. / SIZE as f32).normalize();
+            let i = y * SIZE + x;
+            texels[i][0] = byte(0.5 + 0.5 * slope.x);
+            texels[i][1] = byte(0.5 + 0.5 * slope.y);
+        }
+    }
+    texels
+}
+
 /// Bake one alpha-tested foliage card layer:
 /// - `albedo`: `[r, g, b, alpha]`
 /// - `detail`: `[nx, ny, snow_mask, translucency]`
@@ -584,63 +630,75 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
             let bare = layer == 2;
             // Slightly crooked woody central branchlet.
             let mid_x = 0.5 + (hash2(1, 2, 401 + layer) - 0.5) * 0.06;
-            paint_seg(0.5, 0.03, mid_x, 0.48, 0.020, 0.012, true, 0.0, 0.0);
+            paint_seg(0.5, 0.03, mid_x, 0.48, 0.014, 0.008, true, 0.0, 0.0);
             paint_seg(
                 mid_x,
                 0.48,
                 0.5 - (mid_x - 0.5) * 0.6,
                 0.90,
-                0.012,
-                0.004,
+                0.008,
+                0.003,
                 true,
                 0.0,
                 0.0,
             );
 
-            // Asymmetric lateral shoots of varying lengths and angles for ragged, organic silhouette.
-            let sub_count = if airy { 10 } else { 14 };
-            for i in 0..sub_count {
-                let t = (i as f32 + 0.3) / sub_count as f32;
-                let y0 = 0.08 + t * 0.78;
-                let spine_x = 0.5 + (mid_x - 0.5) * (1.0 - (t * 2.0 - 1.0).abs());
-                let env = (1.0 - t * 0.68).powf(0.65) * smoothstep(0.0, 0.16, t);
+            // Forking side shoots grow in small bunches, with windows between
+            // them. Offset successive attachments on opposite sides of the stem.
+            let pairs = if airy { 8 } else { 10 };
+            for i in 0..pairs {
                 for side in [-1.0f32, 1.0] {
-                    let h_len = hash2(i * 7, side as i32 + 5, 419 + layer * 19);
-                    let h_ang = hash2(i * 11, side as i32 + 9, 431 + layer * 19);
-                    let span = (if airy { 0.36 } else { 0.44 })
-                        * (0.35 + 0.65 * env)
-                        * (0.58 + 0.65 * h_len);
-                    let ang = side * (0.62 + 0.58 * h_ang + 0.22 * (1.0 - t));
-                    let bx = (spine_x + ang.sin() * span).clamp(0.06, 0.94);
-                    let by = (y0 + ang.cos() * span * 0.62).clamp(0.06, 0.95);
-                    paint_seg(spine_x, y0, bx, by, 0.010, 0.0035, true, 0.0, 0.0);
+                    let seed = 419 + layer * 89 + u32::from(side > 0.) * 29;
+                    let draw = |j| hash2(i, j, seed);
+                    let t = (i as f32 + 0.18 + 0.5 * draw(1)) / pairs as f32;
+                    let y0 = 0.065 + t * 0.77;
+                    let x0 = 0.5 + (mid_x - 0.5) * (1.0 - (t * 2.0 - 1.0).abs());
+                    let span = (if airy { 0.40 } else { 0.47 })
+                        * (0.74 + 0.38 * draw(2))
+                        * (1. - 0.63 * t * t);
+                    let angle = side * (0.65 + 0.59 * draw(3) + 0.12 * (1. - t));
+                    let dx = angle.sin() * span;
+                    let dy = angle.cos() * span * 0.64;
+                    for fork in 0..3 {
+                        let (base, turn, long) = match fork {
+                            0 => (0., 0., 1.),
+                            1 => (0.27, -side * 0.57, 0.58),
+                            _ => (0.45, side * 0.54, 0.44),
+                        };
+                        let angle = angle + turn + 0.24 * (draw(fork + 6) - 0.5);
+                        let ax = x0 + base * dx;
+                        let ay = y0 + base * dy;
+                        let bx = (ax + angle.sin() * span * long).clamp(0.066, 0.934);
+                        let by = (ay + angle.cos() * span * long * 0.64).min(0.935);
+                        let size = if fork == 0 { 0.006 } else { 0.0035 };
+                        paint_seg(ax, ay, bx, by, size, 0.002, true, 0., 0.);
 
-                    // Dense irregular bushy needle tufts radiating along each shoot.
-                    let needles = if airy { 16 } else { 22 };
-                    for k in 0..needles {
-                        let nt = (k as f32 + 0.4) / needles as f32;
-                        let nx = spine_x + (bx - spine_x) * nt;
-                        let ny = y0 + (by - y0) * nt;
-                        for ns in [-1.0f32, 1.0] {
-                            let h = hash2(i * 37 + k * 3, ns as i32 + 7, 503 + layer * 23);
-                            let h2 = hash2(i * 19 + k * 5, ns as i32 + 11, 557 + layer * 29);
-                            let nlen = (if airy { 0.062 } else { 0.056 }) * (0.55 + 0.85 * h);
-                            let nang = ang + ns * (0.38 + 0.62 * h2);
-                            let ex = (nx + nang.sin() * nlen).clamp(0.02, 0.98);
-                            let ey = (ny + nang.cos() * nlen).clamp(0.02, 0.98);
-                            // Dappled patchy snow clumps (driven by noise + shoot position, NOT a smooth oval).
-                            let snow_w = if bare {
-                                0.0
+                        let count = (43. * long) as i32;
+                        for k in 0..count {
+                            let rnd = |j| hash2(i * 181 + fork * 47 + k, j, seed);
+                            let t = (k as f32 + rnd(10)) / count as f32;
+                            let x = ax + (bx - ax) * t;
+                            let y = ay + (by - ay) * t;
+                            let ns = if k % 2 == 0 { -1. } else { 1. };
+                            let tilt = angle + ns * (0.35 + 0.99 * rnd(11));
+                            let len = (0.029 + 0.047 * rnd(12)) * (1. - 0.18 * t);
+                            let snow = if bare {
+                                0.
                             } else {
-                                let patch = fbm(nx, ny, 5, 5, 613 + layer * 17);
-                                let clump = smoothstep(
-                                    0.46,
-                                    0.78,
-                                    patch + (0.22 - (nx - 0.5).abs()) * 0.45,
-                                );
-                                clump * if airy { 0.58 } else { 0.78 }
+                                let frost = fbm(x, y, 7, 6, 613 + layer * 17);
+                                0.87 * smoothstep(0.41, 0.72, frost)
                             };
-                            paint_seg(nx, ny, ex, ey, 0.0085, 0.0030, false, snow_w, 0.82);
+                            paint_seg(
+                                x,
+                                y,
+                                (x + tilt.sin() * len).clamp(0.015, 0.985),
+                                (y + tilt.cos() * len * 0.74).clamp(0.015, 0.985),
+                                0.0055,
+                                0.0022,
+                                false,
+                                snow,
+                                0.38 + 0.6 * rnd(13),
+                            );
                         }
                     }
                 }
@@ -714,12 +772,14 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
                 (base[0], base[1], base[2])
             } else {
                 // Rich deep spruce/pine needle greens with woody stem tint.
+                // Waxy tips are pale, the old growth near the stem cooler and darker.
+                let tip = trans_buf[i] * (0.54 + 0.46 * v);
                 let green = [
-                    0.025 + 0.030 * n,
-                    0.110 + 0.065 * n + 0.025 * v,
-                    0.065 + 0.035 * n,
+                    0.012 + 0.027 * n + 0.034 * tip,
+                    0.048 + 0.064 * n + 0.051 * tip,
+                    0.027 + 0.035 * n + 0.011 * tip,
                 ];
-                let bark = [0.16, 0.085, 0.055];
+                let bark = [0.105, 0.060, 0.036];
                 let st = (stem * 0.85).clamp(0.0, 1.0);
                 (
                     green[0] * (1.0 - st) + bark[0] * st,
@@ -747,4 +807,27 @@ fn bake_foliage(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
         }
     }
     (albedo, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_snow_holds_together_down_the_middle_and_breaks_along_each_edge() {
+        let mut pixels = spruce_snow();
+        let mut side = SIZE;
+        for mip in 0..=3 {
+            let covered = |x: usize, y: usize| pixels[y * side + x][3] >= 97;
+            assert!((0..side).all(|y| covered(side / 2, y)));
+            for x in [side / 5, side - 1 - side / 5] {
+                let changes = (1..side)
+                    .filter(|&y| covered(x, y - 1) != covered(x, y))
+                    .count();
+                assert!(changes >= 4, "mip {mip}, column {x}, changes {changes}");
+            }
+            pixels = downsample(&pixels, side, true);
+            side /= 2;
+        }
+    }
 }

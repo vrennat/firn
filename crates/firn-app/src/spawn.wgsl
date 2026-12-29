@@ -63,6 +63,7 @@ struct Flake {
 struct Grid {
     // The low corner from the eye, and the side of a cell, m.
     corner: vec4f,
+    // xy: slope. z: powder transport is live. w: High tier.
     lean: vec4f,
     cells: array<atomic<u32>>,
 }
@@ -215,13 +216,26 @@ fn clear(p: vec3f) -> f32 {
 }
 
 // A puff of radius `r`, drawn out by `half` to both ends.
-fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32) {
+fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, loose: f32, velocity: vec3f) {
     let long = length(half);
-    thicken(p, r * (r + long), depth);
+    let area = r * (r + long);
+    thicken(p, area, depth);
+    // Keep the packed ribbons, turn part of the breaking sheet into fines.
+    // Fade the exchange out before the edge of the local volume.
+    var lifted = 0.;
+    if loose > 0. {
+        let q = inGrid(p);
+        let edge = min(q, vec3f(SIDE - vec3i(1)) - q);
+        lifted = loose * smoothstep(1., 4., min(edge.x, min(edge.y, edge.z)));
+        let density = 3.1 * area * depth * lifted / pow(grid.corner.w, 3.);
+        if density > .002 {
+            entrain(q, velocity, density, .17 * density);
+        }
+    }
     // Of faint ones a few stand for the rest as well.
     // A curling lip can cross the ski tips at arm's length.
     let visible = mix(clear(p), smoothstep(.54, 1.67, length(p)) * mix(.05, 1., open(p)), carried);
-    let faint = depth * visible;
+    let faint = depth * (1. - lifted) * visible;
     let seen = max(faint, FAINT) * saturate(6. * few(p, sqrt(r * (r + long))) * min(1., faint / FAINT) - 5. * fract(info.x * 61.7));
     if seen <= .01 || dot(p, cfg.ahead.xyz) < -r - long {
         return;
@@ -258,7 +272,16 @@ fn thrown(i: u32, copies: u32) {
     let group = i / copies;
     let seed = seeds[group];
     let sub = i % copies;
-    let k = group * 64u + sub;
+    // A replay seek can load the same throws into different ring slots.
+    // Anchor the powder (including the clumps stirring it) to the throw.
+    var pattern = group * 64u;
+    let powder = grid.lean.z * saturate((seed.shares.z - seed.shares.y) * 20.);
+    // An isolated High capture without the volume must throw the same snow.
+    if grid.lean.w > 0. && seed.shares.z > seed.shares.y {
+        pattern = bitcast<u32>(seed.a.w) ^ (bitcast<u32>(seed.a.x) * 7919u)
+            ^ (bitcast<u32>(seed.a.z) * 104729u);
+    }
+    let k = pattern + sub;
     let r = random3(k);
     let load = seed.b.w;
     let role = (f32(sub) + .5) / f32(copies);
@@ -283,7 +306,7 @@ fn thrown(i: u32, copies: u32) {
     // random about it.
     let fingers = max(1u, u32(seed.shares.x * f32(copies) / STEPS + .5));
     let finger = select(sub % fingers, min(sub / u32(STEPS), fingers - 1u), kind == PUFF);
-    let g = group * 64u + select(finger, sub, impact);
+    let g = pattern + select(finger, sub, impact);
     let one = random3(g + 61403u);
     // On a light edge keep the base of the sheet continuous. Thin the
     // individual crystals independently so they don't leave in volleys.
@@ -429,7 +452,8 @@ fn thrown(i: u32, copies: u32) {
         let radius = seed.shares.w * (1.1 + 3.2 * sqrt(age)) * (.7 + .6 * r.y);
         let shown = smoothstep(.04, .3, age) * (1. - age) * (1. - smoothstep(.35, .9, age))
             * smoothstep(1.5, 4., length(p));
-        soft(p, radius, HAZE * load * seed.v.w * shown, vec3f(r.x, age, wet), velocity * .04, 0.);
+        soft(p, radius, HAZE * load * seed.v.w * shown, vec3f(r.x, age, wet), velocity * .04, 0.,
+            powder * .75 * (1. - smoothstep(.56, .94, t)), velocity);
         return;
     }
     if puffy {
@@ -462,7 +486,8 @@ fn thrown(i: u32, copies: u32) {
         let depth = min(seed.more.w * seed.v.w * load * mix(1.4, .6, far) * 2. * fill, .15 + .5 * load) * packed
             * smoothstep(0., .02, t) * (1. - age * age);
         let area = select(1., chance / (spread * spread * (1. + .35 * travel)), sheet);
-        soft(p, radius, depth * mix(area, 1., carried), vec3f(one.y, age, wet), half, carried);
+        soft(p, radius, depth * mix(area, 1., carried), vec3f(one.y, age, wet), half, carried,
+            powder * .74 * smoothstep(.024, .15, t), velocity);
         return;
     }
     // Grains thin out by number, not by turning to grey glass.
@@ -472,6 +497,12 @@ fn thrown(i: u32, copies: u32) {
     var radius = seed.sizes.z * (.55 + 1.25 * r.y * r.y);
     if kind == CLOD {
         radius = seed.sizes.y * (.4 + 1.5 * r.y * r.y * r.y);
+        if powder > 0. && t < .8 {
+            // The heavy clod drags air along its path without becoming dust.
+            // Trail the impulse a little behind it as it decelerates.
+            let pull = powder * load * radius * 145. * (1. - smoothstep(.3, .8, t));
+            entrain(inGrid(p - velocity * min(.025, .5 * t)), velocity, 0., pull);
+        }
     }
     // Let a few chips pass in front, but don't seed a white spray across
     // the back and shoulders. The ribbon at the feet stays fully visible.

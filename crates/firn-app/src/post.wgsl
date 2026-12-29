@@ -39,8 +39,14 @@ const LUMA = vec3f(.23, .68, .09);
     c = whiten(c);
     c = mix(vec3f(dot(c, LUMA)), c, cfg.film.y);
     c = pow(max(c, vec3f(0)), vec3f(clamp(cfg.film.z, .1, 3.)));
-    c = c * (1. + .29 * c) / (.94 + .71 * c + .29 * c * c);
-    textureStore(cube, vec3i(id), vec4f(c, 1));
+    // Let the brightest channel carry the other two through the shoulder.
+    // Otherwise a sunlit snowbank turns grey well before the highlights
+    // actually clip. The disc and specular glints can still go to white.
+    let peak = max(c.r, max(c.g, c.b));
+    let shoulder = (1. + .29 * peak) / (.94 + .71 * peak + .29 * peak * peak);
+    let channel = c * (1. + .29 * c) / (.94 + .71 * c + .29 * c * c);
+    let share = .68 * smoothstep(.42, 1.15, peak) * (1. - smoothstep(2.4, 4.8, peak));
+    textureStore(cube, vec3i(id), vec4f(mix(channel, c * shoulder, share), 1));
 }
 
 // Snow in shade is lit by the sky alone and is far bluer than the eye sees it.

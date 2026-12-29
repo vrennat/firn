@@ -172,6 +172,7 @@ impl Others {
 
 #[derive(Default)]
 pub struct Bands {
+    pub storm: crate::trails::Storm,
     squares: HashMap<IVec2, Vec<Band>>,
     others: Others,
     count: usize,

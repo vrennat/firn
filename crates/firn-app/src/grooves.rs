@@ -19,6 +19,8 @@ const STEP: i32 = 64;
 /// Frames between two prints of the lines. They only show beyond the profile.
 const PAUSE: u32 = 8;
 
+type InstanceData = [Vec4; 5];
+
 struct Map {
     view: TextureView,
     texture: Texture,
@@ -30,6 +32,7 @@ struct Map {
     origin: Option<IVec2>,
     zeros: Vec<u8>,
     weather: f32,
+    storm: crate::trails::Storm,
 }
 
 /// A rectangle of the world, X and Z.
@@ -52,9 +55,9 @@ impl Map {
         };
         let module = shader(d, include_str!("grooves.wgsl"));
         let vertex = VertexBufferLayout {
-            array_stride: 64,
+            array_stride: size_of::<InstanceData>() as u64,
             step_mode: VertexStepMode::Instance,
-            attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4],
+            attributes: &vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4,4=>Float32x4],
         };
         let pipeline = pipeline(
             d,
@@ -82,6 +85,7 @@ impl Map {
             origin: None,
             zeros: vec![],
             weather: 0.,
+            storm: Default::default(),
         }
     }
     fn side(&self) -> f32 {
@@ -165,7 +169,7 @@ impl Map {
         (new, false)
     }
     /// The quads of a band, twice where it lies across the seam of the map.
-    fn lay(&self, band: &Band, out: &mut Vec<[Vec4; 4]>) {
+    fn lay(&self, band: &Band, out: &mut Vec<InstanceData>) {
         let kind = match band.pressure {
             POLE => 1.,
             LIMB => 2.,
@@ -212,6 +216,13 @@ impl Map {
         } else {
             0.7
         };
+        let cover = if kind == 0. && left < 1. && hardness < 0.57 {
+            let soft = 1. - firn_sim::math::smoothstep(0.14, 0.57, hardness.into()) as f32;
+            soft * self.storm.cover(self.weather - band.weather)
+        } else {
+            0.
+        };
+        let crosswind = self.storm.wind.dot(normal) * self.storm.blowing;
         for x in [0., dx].into_iter().take(1 + usize::from(dx != 0.)) {
             for y in [0., dy].into_iter().take(1 + usize::from(dy != 0.)) {
                 out.push([
@@ -219,6 +230,7 @@ impl Map {
                     Vec4::new(normal.x, normal.y, width, side),
                     Vec4::new(band.depth[0], band.depth[1], band.skid, band.pressure),
                     Vec4::new(rel.x, rel.y, kind + (1. - left) * 0.25, hardness),
+                    Vec4::new(band.at[0], band.at[1], crosswind, cover),
                 ]);
             }
         }
@@ -227,7 +239,7 @@ impl Map {
         &mut self,
         g: &Gpu,
         enc: &mut CommandEncoder,
-        data: &[[Vec4; 4]],
+        data: &[InstanceData],
         wipe: bool,
         timer: Option<&crate::timing::Timer>,
     ) {
@@ -236,7 +248,7 @@ impl Map {
         }
         // A picture may lack lines, but nothing may ask for a buffer that is too big.
         let limit = g.device.limits().max_buffer_size as usize;
-        let data = &data[..data.len().min(limit / size_of::<[Vec4; 4]>())];
+        let data = &data[..data.len().min(limit / size_of::<InstanceData>())];
         let bytes = bytemuck::cast_slice(data);
         if bytes.len() as u64 > self.instances.size() {
             let size = bytes.len().next_power_of_two().min(limit);
@@ -373,6 +385,11 @@ impl Grooves {
         // A pass over previously cut snow can move a head without leaving a mark.
         let mut marks = marks;
         marks.retain(|m| m.ski < firn_sim::snow::SLUFF || m.length > 0.);
+        for map in std::iter::once(&mut self.profile).chain(&mut self.lines) {
+            if map.origin.is_none() {
+                map.storm = bands.storm;
+            }
+        }
         bands.add(&marks);
         self.waiting.extend(bands.fresh());
         let mut data = Vec::with_capacity(marks.len());
@@ -1170,11 +1187,49 @@ mod tests {
             instances += sample.len();
         }
 
-        let bytes = instances * std::mem::size_of::<[Vec4; 4]>();
+        let bytes = instances * std::mem::size_of::<InstanceData>();
         let requested = bytes.next_power_of_two() as u64;
         let limit = gpu.device.limits().max_buffer_size;
 
         assert!(requested <= limit, "{requested} exceeds {limit}");
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_powder_profile_catches_spindrift_below_the_upwind_lip_across_wrap() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&gpu.device);
+        let mut section = |wind: f64, hardness| {
+            let mut bands = Bands::default();
+            let setup = firn_sim::sim::Setup {
+                wind: DVec3::X * wind,
+                ..Default::default()
+            };
+            bands.storm = crate::trails::Storm::new(setup, 40.);
+            let marks = (-8..=8)
+                .map(|i| SkiMark {
+                    position: DVec3::Z * (f64::from(i) * 0.025),
+                    along: DVec3::Z,
+                    across: DVec3::X,
+                    half_width: 0.06,
+                    length: 0.025,
+                    depth: [0.08; 2],
+                    pressure: 3200.,
+                    hardness,
+                    ..Default::default()
+                })
+                .collect();
+            map.reset();
+            map.weather(0.36);
+            let mut e = gpu.device.create_command_encoder(&Default::default());
+            map.stamp(&gpu, &mut e, DVec2::ZERO, marks, &mut bands, None);
+            gpu.queue.submit([e.finish()]);
+            cross_section(&gpu, &map)
+        };
+        let east = section(15., 0.08);
+        let west = section(-15., 0.08);
+        assert!(east[28][0] < west[28][0] && west[35][0] < east[35][0]);
+        assert_eq!(section(15., 0.70), section(-15., 0.70));
     }
 
     #[test]

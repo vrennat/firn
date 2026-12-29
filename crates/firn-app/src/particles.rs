@@ -4,6 +4,8 @@
 //! are drawn soft, far to near, over the world and the solid grains, and into
 //! the near shadow map as well. What others hide or what would only fill the
 //! lens is left out, for the cost is in the pixels painted over and over.
+mod powder;
+
 use crate::{
     camera::View,
     light::*,
@@ -110,6 +112,8 @@ pub struct Particles {
     empty: BindGroup,
     drawn: BindGroup,
     puff: RenderPipeline,
+    powder: powder::Powder,
+    cloud: RenderPipeline,
     shadow: RenderPipeline,
     grain: RenderPipeline,
     z_layout: BindGroupLayout,
@@ -190,7 +194,7 @@ impl Particles {
         };
         let shared = d.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("snow transport"),
-            entries: &std::array::from_fn::<_, 8, _>(|i| BindGroupLayoutEntry {
+            entries: &std::array::from_fn::<_, 9, _>(|i| BindGroupLayoutEntry {
                 binding: i as u32,
                 visibility: ShaderStages::COMPUTE,
                 ty: match i {
@@ -200,7 +204,14 @@ impl Particles {
                 count: None,
             }),
         });
-        let transport = shader(d, include_str!("spawn.wgsl"));
+        let transport = shader(
+            d,
+            concat!(
+                include_str!("spawn.wgsl"),
+                include_str!("particles/transport.wgsl")
+            ),
+        );
+        let powder = powder::Powder::new(d, &shared, &transport);
         let steps = ["spawn", "shade", "sum", "sort"].map(|entry| {
             d.create_compute_pipeline(&ComputePipelineDescriptor {
                 label: Some(entry),
@@ -215,7 +226,15 @@ impl Particles {
             d,
             &shared,
             &[
-                &params, &seeds, &puffs, &grains, &indirect, &grid, &bins, &order,
+                &params,
+                &seeds,
+                &puffs,
+                &grains,
+                &indirect,
+                &grid,
+                &bins,
+                &order,
+                &powder.kicks,
             ]
             .map(|b| b.as_entire_binding()),
         );
@@ -239,6 +258,12 @@ impl Particles {
                 picture,
                 BindingType::Sampler(SamplerBindingType::Filtering),
                 stored(true),
+                stored(true),
+                BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D3,
+                    multisampled: false,
+                },
             ],
         );
         let crumbs = crumb_texture(g);
@@ -261,11 +286,17 @@ impl Particles {
                 BindingResource::TextureView(&crumbs),
                 BindingResource::Sampler(&sampler),
                 sources.as_entire_binding(),
+                powder.kicks.as_entire_binding(),
+                BindingResource::TextureView(&powder.lit),
             ],
         );
         let module = shader(
             d,
-            concat!(include_str!("light.wgsl"), include_str!("particles.wgsl")),
+            concat!(
+                include_str!("light.wgsl"),
+                include_str!("particles.wgsl"),
+                include_str!("particles/cloud.wgsl")
+            ),
         );
         let z_layout = layout(
             d,
@@ -345,6 +376,8 @@ impl Particles {
             ),
             tumble: make("tumble", "tumble_paint", &soft_lit, soft.clone(), None, 1),
             drift: make("drift", "drift_paint", &soft_lit, soft.clone(), None, 1),
+            powder,
+            cloud: make("cloud", "cloud_paint", &soft_lit, soft.clone(), None, 1),
             puff: make("puff", "puff_paint", &soft_lit, soft, None, 1),
             shadow: make(
                 "puff_shadow",
@@ -385,6 +418,7 @@ impl Particles {
     }
 
     pub fn clear(&mut self) {
+        self.powder.clear();
         self.count = 0;
         self.cursor = 0;
         self.landed = f64::NEG_INFINITY;
@@ -423,6 +457,7 @@ impl Particles {
             .iter()
             .map(|b| b.seed(&self.looks, hill))
             .collect();
+        self.powder.thrown(&data);
         let split = data.len().min(CAP - self.cursor);
         let at = |i: usize| (i * size_of::<Seed>()) as u64;
         q.write_buffer(
@@ -592,12 +627,21 @@ impl Particles {
             - lean[0] * (middle.x - x)
             - lean[1] * (middle.z - z)
             - 0.7;
+        let powder = self.powder.active(c, time);
         let header = [
             from_eye(DVec3::new(x, y, z)).extend(CELL as f32),
-            Vec4::new(lean[0] as f32, lean[1] as f32, 0., 0.),
+            Vec4::new(
+                lean[0] as f32,
+                lean[1] as f32,
+                f32::from(powder),
+                f32::from(!c.medium && !c.low),
+            ),
         ];
         g.queue
             .write_buffer(&self.grid, 0, bytemuck::cast_slice(&header));
+        if powder {
+            enc.clear_buffer(&self.powder.kicks, 0, None);
+        }
         enc.clear_buffer(&self.grid, 32, None);
         enc.clear_buffer(&self.bins, 0, None);
         let mut pass = enc.begin_compute_pass(&ComputePassDescriptor {
@@ -609,6 +653,9 @@ impl Particles {
         for (step, items) in self.steps.iter().zip([count, puffs, puffs.min(64), puffs]) {
             pass.set_pipeline(step);
             pass.dispatch_workgroups((items as u32).div_ceil(64), 1, 1);
+        }
+        if powder {
+            self.powder.transport(&mut pass);
         }
     }
 
@@ -691,6 +738,9 @@ impl Particles {
             pass.set_pipeline(&self.tumble);
             pass.draw_indexed(0..6, 0, 0..FINGERS as u32 * 32);
         }
+        // The four corners collapse off screen when there is no powder.
+        pass.set_pipeline(&self.cloud);
+        pass.draw_indexed(0..6, 0, 0..1);
         pass.set_pipeline(&self.puff);
         pass.draw_indexed_indirect(&self.indirect, 0);
     }
@@ -1275,6 +1325,74 @@ mod tests {
             actual.distance(launch) < 0.04,
             "{actual} vs {launch} and {later}"
         );
+    }
+
+    /// The volume is built from timestamps and fixed-point contributions.
+    /// A seek, including a different offset in the throw ring, gets exactly
+    /// the same half-float light and density as the first frame.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn powder_volume_is_lit_settles_and_rebuilds_on_seek() {
+        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let hill = TestHill::default();
+        let mut p = Renderer::new(&gpu, TextureFormat::Rgba8UnormSrgb).particles;
+        let x = Lane::Powder.centre();
+        let at = DVec3::new(x, hill.height(x, 200.) + 0.02, 200.);
+        let hip = at - DVec3::X * 2.;
+        let read = |p: &Particles, age| {
+            placed(&gpu, p, &hill, at, age, hip);
+            let field = &p.powder.volume;
+            let size = field.size();
+            let bytes = CELLS.iter().product::<usize>() * 8;
+            let out = buffer(&gpu.device, bytes, BufferUsages::MAP_READ);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                field.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer: &out,
+                    layout: TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size.width * 8),
+                        rows_per_image: Some(size.height),
+                    },
+                },
+                size,
+            );
+            gpu.queue.submit([enc.finish()]);
+            out.map_async(MapMode::Read, .., |r| r.unwrap());
+            gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+            bytemuck::cast_slice::<u8, [u16; 4]>(&out.get_mapped_range(..).unwrap()).to_vec()
+        };
+        throw(&gpu, &mut p, &hill, at, STOP);
+        let cloud = read(&p, 0.18);
+        // Positive finite half floats sort in their unsigned bit order.
+        let occupied: Vec<_> = cloud.iter().filter(|v| v[0] != 0).collect();
+        assert!(occupied.len() > 24, "{} powder cells", occupied.len());
+        assert!(
+            occupied
+                .iter()
+                .all(|v| v[0] < 0x7c00 && v[1] > 0 && v[2] > 0)
+        );
+        assert!(occupied.iter().any(|v| v[0] > v[1] && v[0] > v[2]));
+        assert!(read(&p, 0.98).iter().all(|v| v[0] == 0));
+        assert!(!p.powder.active(&Settings::default(), 1.1));
+        // A longer history shifts the same live throws along the ring.
+        throw(
+            &gpu,
+            &mut p,
+            &hill,
+            at,
+            Throw {
+                steps: STOP.steps + 1,
+                ..STOP
+            },
+        );
+        // Expire just the added throw by moving its launch time back.
+        gpu.queue
+            .write_buffer(&p.seeds, 12, bytemuck::bytes_of(&-10.0_f32));
+        assert!(cloud == read(&p, 0.18), "the wake changed on a seek");
+        p.clear();
+        assert!(!p.powder.active(&Settings::default(), 0.));
     }
 
     /// The player took the old trail for smoke: it hung in the air. Snow goes up

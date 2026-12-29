@@ -550,6 +550,22 @@ impl GameSession {
                 self.replay_tiles.is_none() || frame.cut || prev_seg != seg || now_t < prev_t - 1e-9
             }
         };
+        // Keep the original age of a collapsing ski cut across cuts and seeks,
+        // even in still weather where all marks have the same weather stamp.
+        let start = if jumped {
+            self.ride.replay_prints = Default::default();
+            0
+        } else {
+            let prev = self.replay_marks_cursor.unwrap().1;
+            clip.marks[..end].partition_point(|m| m.record_time <= prev)
+        };
+        for m in &clip.marks[start..end] {
+            if m.segment_id == seg {
+                self.ride
+                    .replay_prints
+                    .push(frame.snapshot.time - (now_t - m.record_time));
+            }
+        }
         if jumped {
             let mut tiles = firn_sim::snow::SnowTiles::new(1500);
             self.pending_marks = clip.marks_up_to(now_t, seg);

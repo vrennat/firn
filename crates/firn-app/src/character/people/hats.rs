@@ -87,7 +87,7 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
             // Pads and webbing, dark whatever the shell is.
             let pad = shade(trim, 0.6);
             vec![
-                (Slot::Head, fitted(shell.gloss(0.42))),
+                (Slot::Head, fitted(shell.gloss(0.54))),
                 (
                     Slot::HeadTrim,
                     Material::new([pad, shade(RUBBER, 0.8), pad], Weave::Shell)

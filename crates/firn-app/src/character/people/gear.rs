@@ -104,7 +104,7 @@ fn paint_skis(look: &Look, _: &Form) -> Vec<(Slot, Material)> {
         (
             Slot::SkiTop,
             Material::of(choice, Weave::Smooth)
-                .gloss(0.42)
+                .gloss(0.59)
                 .drawn(choice.style),
         ),
         (Slot::SkiSide, plastic([trim, RUBBER, trim]).gloss(0.3)),

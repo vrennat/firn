@@ -156,7 +156,6 @@ pub(super) fn run(
         .map_err(|_| "AT is in seconds")?;
     moments.sort_unstable();
     let mut eye = Eye::parse(&set("EYE").unwrap_or("0.8,-3.6,1.9".into()))?;
-    crate::settings::Reload::default().update("render.ron", &mut renderer.cfg);
     if let Some(name) = set("LOOK") {
         let looks = super::skier::look(&name)?;
         renderer.wear(looks.first().ok_or("LOOK names nobody")?);

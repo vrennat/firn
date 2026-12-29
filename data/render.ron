@@ -6,6 +6,7 @@
  threshold: 1.38, bloom: 0.115, streak: 0.07, radius: 1.05,
  exposure: 1.29, saturation: 1.04, contrast: 1.05, vignette: 0.23,
  spindrift: 1.0, plume: 1.0, medium: false, particles: 1.0,
+ snow_layers: (settle: true, fill: true, transmission: true, powder: true, crystals: true),
  dynamic: true, scale: 1.0, ao: 0.3, contact: 0.4, shafts: 0.11, flare: 0.08, motion_blur: 1.0,
  clarity: 0.78, sharpen: 0.23, grain: 0.0, glass: 1.0, shade: 0.3, white: 0.82,
  meter: 0.85, grey: -0.08, meter_range: 1.0, meter_speed: 2.1,

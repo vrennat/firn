@@ -20,6 +20,7 @@ mod people;
 mod rails;
 mod robot;
 mod skier;
+mod snow;
 mod speed;
 mod spray;
 mod trails;
@@ -30,15 +31,43 @@ use crate::{
     camera::Camera,
     render::{Gpu, Renderer},
     ride::Ride,
-    settings::GraphicsTier,
+    settings::{GraphicsTier, SnowLayers},
 };
 use firn_sim::test_hill::Lane;
 use wgpu::*;
+
+fn snow_layers(list: &str) -> Result<SnowLayers, String> {
+    if list == "all" {
+        return Ok(SnowLayers::default());
+    }
+    let mut layers = SnowLayers {
+        settle: false,
+        fill: false,
+        transmission: false,
+        powder: false,
+        crystals: false,
+    };
+    if list != "none" {
+        for name in list.split(',') {
+            match name {
+                "settle" => layers.settle = true,
+                "fill" => layers.fill = true,
+                "transmission" => layers.transmission = true,
+                "powder" => layers.powder = true,
+                "crystals" => layers.crystals = true,
+                _ => return Err(format!("unknown snow layer {name:?}")),
+            }
+        }
+    }
+    Ok(layers)
+}
+
 pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     let mut size = [1920, 1080];
     let mut out = None;
     let mut frames = 0usize;
     let mut tier = None;
+    let mut snow = None;
     let mut place = &firn_world::mountains()[0];
     let mut drop_scene = String::from("drop-1");
     for pair in args.chunks(2) {
@@ -54,6 +83,7 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
                     _ => return Err("expected high, medium or low".into()),
                 })
             }
+            [flag, list] if flag == "--snow" => snow = Some(snow_layers(list)?),
             [flag, id] if flag == "--mountain" => place = crate::find_mountain(id)?,
             [flag, n] if flag == "--drop" => drop_scene = format!("drop-{n}"),
             [flag, value] if flag == "--out" => out = Some(std::path::Path::new(value)),
@@ -77,6 +107,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     crate::settings::Reload::default().update("spray.ron", &mut renderer.particles.looks);
     if let Some(tier) = tier {
         tier.apply(&mut renderer.cfg);
+    }
+    if let Some(layers) = snow {
+        renderer.cfg.snow_layers = layers;
     }
     let extent = Extent3d {
         width,
@@ -127,6 +160,9 @@ pub async fn run(name: &str, args: &[String]) -> Result<(), String> {
     }
     if name.starts_with("rail-") {
         return rails::run(name, place, out, &gpu, &texture, renderer);
+    }
+    if let Some(study) = name.strip_prefix("snow-") {
+        return snow::run(study, out, frames, &gpu, &texture, renderer);
     }
     if name.starts_with("spray-") {
         return spray::run(name, out, &gpu, &texture, renderer);
@@ -654,6 +690,29 @@ mod tests {
     use glam::DVec3;
 
     const SIZE: [u32; 2] = [480, 300];
+
+    #[test]
+    fn snow_layers_are_independent_and_old_files_default_to_enabled() {
+        let all = snow_layers("all").unwrap();
+        assert_eq!(all, crate::settings::Settings::default().snow_layers);
+        assert_eq!(all, ron::from_str::<SnowLayers>("()").unwrap());
+        assert_eq!(
+            all,
+            snow_layers("crystals,fill,settle,powder,transmission").unwrap()
+        );
+        let none = snow_layers("none").unwrap();
+        assert_eq!(
+            snow_layers("fill,settle").unwrap(),
+            SnowLayers {
+                fill: true,
+                settle: true,
+                ..none
+            }
+        );
+        for invalid in ["", "al", "none,fill", "fill,", "powders"] {
+            assert!(snow_layers(invalid).is_err());
+        }
+    }
 
     /// The hill as seen from `eye`, looking down it and a little to the left.
     fn picture(gpu: &Gpu, renderer: &mut Renderer, ride: &mut Ride, x: f64, z: f64) -> Vec<u8> {

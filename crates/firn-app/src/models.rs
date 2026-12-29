@@ -261,7 +261,7 @@ fn bough_cap(m: &mut PropMesh, dir: Vec3, y: f32, r: f32, width: f32, peaked: bo
 
 /// Smooth tapered bark trunk with root flare and cylindrical UVs.
 fn smooth_trunk(m: &mut PropMesh, seed: u64, sides: usize) {
-    let bark = [0.16, 0.078, 0.052, 0.05];
+    let bark = [0.125, 0.081, 0.059, 0.035];
     let stations: [(f32, f32); 5] = [
         (-0.13, 0.024),
         (0.02, 0.017),
@@ -290,15 +290,16 @@ fn smooth_trunk(m: &mut PropMesh, seed: u64, sides: usize) {
                         1.0
                     };
                     let n = Vec3::new(a.cos(), 0.04, a.sin()).normalize();
-                    let p = center + Vec3::new(a.cos(), 0.0, a.sin()) * (rad * flare);
-                    (p, n, i as f32 / sides as f32 * 2.0, ao)
+                    let flutes = 1. + 0.075 * (3. * a + y * 1.4 + seed as f32).cos();
+                    let p = center + Vec3::new(a.cos(), 0.0, a.sin()) * (rad * flare * flutes);
+                    (p, n, i as f32 / sides as f32, ao)
                 })
                 .collect()
         })
         .collect();
     for pair in rings.windows(2) {
-        let v0 = pair[0][0].0.y * 5.0;
-        let v1 = pair[1][0].0.y * 5.0;
+        let v0 = pair[0][0].0.y * 13.0;
+        let v1 = pair[1][0].0.y * 13.0;
         for i in 0..sides {
             let (a0, a1) = (pair[0][i], pair[0][i + 1]);
             let (b0, b1) = (pair[1][i], pair[1][i + 1]);
@@ -382,13 +383,14 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
             let mut rng = Pcg32::new(seed, 85);
             for i in 0..layers {
                 let t = i as f32 / layers as f32;
-                // From where the snow lies up to the tip. Below the widest a tree is as wide:
-                // see [`branches`].
-                let y = 0.05 + t * 0.925;
+                // Growth slows towards the leader. The shorter upper limbs
+                // sit closer together so that the stem stays inside the crown.
+                let y = 0.05 + (t + 0.30 * t * (1. - t)) * 0.94;
                 let taper = ((y - 0.13) / 0.845).max(0.);
-                let r = width
-                    * (1. - 0.87 * taper.powf([1.18, 0.89, 1.67][shape]))
-                    * rng.range(0.85, 1.10) as f32;
+                // Keep the spread around the skier as in [`branches`]. At
+                // the top young shoots fill out either side of the leader.
+                let whorl = 1. - 0.87 * taper.powf([1.18, 0.89, 1.67][shape]);
+                let r = width * (whorl + 0.13 * taper.powi(2)) * rng.range(0.85, 1.10) as f32;
                 let outer_shade = 0.78 + 0.28 * t;
                 let bough_pine = [
                     pine[0] * outer_shade,
@@ -402,73 +404,23 @@ pub fn prop(shape: usize, lod: usize) -> PropMesh {
                         + i as f32 * 2.4
                         + rng.range(-0.18, 0.18) as f32;
                     let dir = Vec3::new(phi.cos(), 0., phi.sin());
-                    let side = dir.cross(Vec3::Y);
-                    let y = y + r * rng.range(-0.23, 0.23) as f32;
+                    let y = y + r.max(0.052) * rng.range(-0.34, 0.34) as f32;
                     let r = r * rng.range(0.74, 1.13) as f32;
                     let w = r * rng.range(0.21, 0.35) as f32;
                     let bare = rng.unit() < [0.18, 0.31, 0.12][shape];
-                    let first = m.vertices.len();
-                    let card_layer = if bare {
-                        2.0
-                    } else if shape == 1 {
-                        1.0
-                    } else {
-                        0.0
+                    let limb = plants::spruce::Limb {
+                        dir,
+                        root: y + 0.24 * r,
+                        reach: r,
+                        width: w,
+                        needles: bough_pine,
+                        layer: if bare { 2 } else { usize::from(shape == 1) },
                     };
-                    let base_ao = 0.48 + 0.34 * t;
-                    match lod {
-                        0 => bough(&mut m, dir, y, r, w, bough_pine, bare),
-                        _ if bare => {}
-                        _ => bough_cap(&mut m, dir, y, r, w, lod == 1),
-                    }
-                    // How far the snow has to sink into the branch when it falls.
-                    for v in &mut m.vertices[first..] {
-                        if v.meta[2] == f32::from(PropMat::Snow as u8) {
-                            let out = dir.dot(v.position.into()) / r;
-                            v.meta[3] = branch(y, r, out) - v.position[1];
-                        }
-                    }
-                    // Two crossed sprays of needles, or one that leans to either side in turns.
-                    let rows = if lod == 0 { FINE } else { COARSE };
-                    let root = Vec3::Y * (y + r * 0.14) + dir * (r * 0.16);
-                    // How far below the root, long, wide, drooping, rolled, dark and loose.
-                    let two = [
-                        [0., 1.06, 1.48, 0.24, 0.44, 1., 0.22],
-                        [0.04, 1.02, 1.38, 0.32, -0.48, 0.92, 0.25],
-                    ];
-                    let roll = if (i + j) % 2 == 0 { 0.44 } else { -0.46 };
-                    let one = [[0., 1.06, 1.66, 0.26, roll, 1., 0.22]];
-                    let cards: &[_] = if lod < 2 { &two } else { &one };
-                    for &[low, long, wide, droop, roll, dark, loose] in cards {
-                        foliage_card(
-                            &mut m,
-                            rows,
-                            root - Vec3::Y * (r * low),
-                            dir,
-                            side,
-                            r * long,
-                            w * wide,
-                            r * droop,
-                            roll,
-                            bough_pine,
-                            card_layer,
-                            base_ao * dark,
-                            loose,
-                        );
-                    }
-                    crate::branches::hinge(&mut m.vertices[first..], dir, y + 0.24 * r);
+                    limb.draw(&mut m, lod);
                 }
-                let low = [r * 0.5, y - r * 0.12];
-                skirt(
-                    &mut m,
-                    seed + i as u64,
-                    n,
-                    low,
-                    (y + 0.112).min(1.),
-                    bough_pine,
-                );
+                plants::spruce::shoots(&mut m, seed + i as u64, n / 2, y, r, bough_pine);
             }
-            ring(&mut m, seed, 5, [0.009, 0.94], [0., 1.], ice);
+            ring(&mut m, seed, 5, [0.007, 0.972], [0., 1.], ice);
         }
     }
     m

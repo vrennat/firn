@@ -3,6 +3,7 @@
 //! and an archive of 80 cm cells covers the mountain. Each coarser map holds
 //! the average of the finer one, so a trail gets fainter with distance and
 //! never wider or darker.
+mod powder;
 use crate::{
     bands::{Bands, ice},
     render::texture,
@@ -14,6 +15,7 @@ use firn_sim::{
     terrain::Terrain,
 };
 use glam::{DVec2, IVec2, Vec4};
+pub(crate) use powder::{PrintTimes, Storm};
 use std::collections::HashMap;
 use wgpu::*;
 
@@ -155,7 +157,7 @@ fn both(a: Area, b: Area) -> Area {
 /// The cells of the tile `side` of this one whose smoothed height depends on
 /// `area` of this one.
 fn reached([first, last]: Area, side: IVec2) -> Option<Area> {
-    let (off, reach) = (side * TILE_CELLS as i32, REACH as i32);
+    let (off, reach) = (side * TILE_CELLS as i32, REACH as i32 + 1);
     let first = (first - off - reach).max(ALL[0]);
     let last = (last - off + reach).min(ALL[1]);
     first.cmple(last).all().then_some([first, last])
@@ -315,6 +317,13 @@ fn put(q: &Queue, t: &Texture, mip: u32, at: IVec2, size: [u32; 2], bytes: u32, 
 struct Session {
     averages: HashMap<IVec2, Averages>,
     bands: Bands,
+    powder: powder::Powder,
+}
+
+/// Smoothed contact relief, including the one-cell halo used during collapse.
+struct Bank {
+    area: Area,
+    shape: Vec<[f32; 2]>,
 }
 
 pub struct Trails {
@@ -339,6 +348,7 @@ pub struct Trails {
     waited: f32,
     pub step_frames: f32,
     under: Underfoot,
+    banks: HashMap<IVec2, Bank>,
     live: Session,
     replay: Session,
     replaying: bool,
@@ -374,6 +384,7 @@ impl Trails {
             waited: 0.0,
             step_frames: 1.0,
             under: Underfoot::default(),
+            banks: HashMap::new(),
             live: Session::default(),
             replay: Session::default(),
             replaying: false,
@@ -412,6 +423,32 @@ impl Trails {
         &mut self.session().bands
     }
 
+    pub fn evolve(
+        &mut self,
+        tiles: &SnowTiles,
+        marks: &[firn_sim::snow::SkiMark],
+        time: f64,
+        setup: Option<firn_sim::sim::Setup>,
+        layers: [bool; 2],
+        times: PrintTimes,
+    ) {
+        let mut times = times;
+        if !self.replaying {
+            // Pole drags are app marks appended after the simulation queue.
+            times.tick(marks.len(), time);
+        }
+        let session = self.session();
+        session.powder.advance(
+            marks,
+            time as f32,
+            tiles.weather() as f32,
+            setup.unwrap_or_default(),
+            layers,
+            times,
+        );
+        session.bands.storm = session.powder.storm;
+    }
+
     fn session(&mut self) -> &mut Session {
         if self.replaying {
             &mut self.replay
@@ -437,6 +474,7 @@ impl Trails {
 
     fn redraw(&mut self, q: &Queue) {
         self.near.lo = None;
+        self.banks.clear();
         self.coming.clear();
         self.seen.clear();
         self.mid.lo = None;
@@ -550,9 +588,9 @@ impl Trails {
             self.seen.clear();
         }
         let session = if self.replaying {
-            &self.replay
+            &mut self.replay
         } else {
-            &self.live
+            &mut self.live
         };
         for (key, area) in self.under.dirty.drain(..) {
             if self.near.has(key) {
@@ -560,6 +598,22 @@ impl Trails {
                     .and_modify(|a| *a = both(*a, area))
                     .or_insert(area);
             }
+        }
+        // Once the skis have passed a bank, only its collapse advances.
+        // Retain the expensive filtered input just until it comes to rest.
+        // Changes to the bank or any of its halo invalidate it together.
+        self.banks
+            .retain(|k, _| !near.contains_key(k) && self.near.has(*k) && session.powder.moving(*k));
+        let moving = std::mem::take(&mut session.powder.dirty);
+        for (key, part) in moving {
+            if self.near.has(key) {
+                near.entry(key)
+                    .and_modify(|a| *a = both(*a, part))
+                    .or_insert(part);
+            }
+        }
+        for key in near.keys().chain(self.coming.iter()).chain(new.iter()) {
+            session.powder.slope(hill, *key);
         }
         // Wipe what the map held of other ground at once. The tracks there come
         // in from the skis outward, a few in each frame.
@@ -589,10 +643,26 @@ impl Trails {
             .sort_by_cached_key(|k| std::cmp::Reverse((shown.reaches(*k) * 1e6) as i64));
         let mut open = Open {
             under: Some(&self.under),
+            powder: Some(&session.powder),
             ..Default::default()
         };
         for (key, area) in near {
-            let data = open.read(tiles, key, area);
+            let data = if session.powder.moving(key) && self.banks.len() < SEEN {
+                let bank = self.banks.entry(key).or_insert_with(|| Bank {
+                    area,
+                    shape: open.smoothed(tiles, key, area, true),
+                });
+                if bank.area != area {
+                    bank.area = area;
+                    bank.shape = open.smoothed(tiles, key, area, true);
+                }
+                let shape = session
+                    .powder
+                    .surface(key, area, &bank.shape, tiles.weather() as f32);
+                open.paint(key, area, shape)
+            } else {
+                open.read(tiles, key, area)
+            };
             self.near.patch(q, key, area, &data);
         }
         for key in mid {
@@ -761,16 +831,33 @@ impl Underfoot {
 #[derive(Default)]
 struct Open<'a> {
     under: Option<&'a Underfoot>,
+    powder: Option<&'a powder::Powder>,
     tiles: HashMap<IVec2, Option<Vec<Cell>>>,
 }
 
 impl Open<'_> {
     /// Some cells of a tile, height change and loose snow, as snow that soft
     /// lies. See [`soften`].
-    fn read(&mut self, tiles: &SnowTiles, key: IVec2, [first, last]: Area) -> Vec<Texel> {
+    fn read(&mut self, tiles: &SnowTiles, key: IVec2, area: Area) -> Vec<Texel> {
+        let powder = self.powder.filter(|p| p.has(key));
+        let mut shape = self.smoothed(tiles, key, area, powder.is_some());
+        if let Some(powder) = powder {
+            shape = powder.surface(key, area, &shape, tiles.weather() as f32);
+        }
+        self.paint(key, area, shape)
+    }
+
+    fn smoothed(
+        &mut self,
+        tiles: &SnowTiles,
+        key: IVec2,
+        [first, last]: Area,
+        halo: bool,
+    ) -> Vec<[f32; 2]> {
         let n = TILE_CELLS as i32;
-        let lo = key * n + first - REACH as i32;
-        let hi = key * n + last + REACH as i32 + 1;
+        let reach = REACH as i32 + i32::from(halo);
+        let lo = key * n + first - reach;
+        let hi = key * n + last + reach + 1;
         let wide = (hi.x - lo.x) as usize;
         let mut raw = vec![[0.; 2]; wide * (hi.y - lo.y) as usize];
         let mut slide = None;
@@ -805,11 +892,15 @@ impl Open<'_> {
                 }
             }
         }
-        let texel = |[packed, loose]: [f32; 2]| [half(loose - packed), half(loose)];
         let mut shape = soften(&raw, wide);
         if let Some(depths) = slide {
             slump(depths, wide, &mut shape);
         }
+        shape
+    }
+
+    fn paint(&self, key: IVec2, [first, last]: Area, mut shape: Vec<[f32; 2]>) -> Vec<Texel> {
+        let texel = |[packed, loose]: [f32; 2]| [half(loose - packed), half(loose)];
         if let Some(heaps) = self.under.and_then(|u| u.heaps.get(&key)) {
             for heap in heaps {
                 heap.print([first, last], &mut shape);

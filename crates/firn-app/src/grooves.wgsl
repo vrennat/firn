@@ -10,10 +10,12 @@ struct Slice {
     // Log-stiffness hardness of the snow, ~0.06 in cold powder to 1 on ice.
     @location(6) @interpolate(flat) hardness: f32,
     @location(7) @interpolate(flat) left: f32,
+    // World point, signed crosswind and accumulated fresh cover.
+    @location(8) weather: vec4f,
 }
 
 @vertex fn stamp(@builtin(vertex_index) i: u32, @location(0) path: vec4f, @location(1) across: vec4f,
-@location(2) profile: vec4f, @location(3) relative: vec4f) -> Slice {
+@location(2) profile: vec4f, @location(3) relative: vec4f, @location(4) weather: vec4f) -> Slice {
     let uv = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1))[i];
     // Along the way and across it, with room for the soft edges and the mask.
     let long = vec2f(-across.y, across.x);
@@ -22,7 +24,7 @@ struct Slice {
     let local = long * uv.y * (abs(dot(path.zw, long)) * .5 + room.y) + across.xy * uv.x * room.x;
     let clip = (path.xy + local / across.w) * vec2f(2, -2) + vec2f(-1, 1);
     return Slice(vec4f(clip, 0, 1), local, path.zw, across, profile, relative.xy + local, floor(relative.z),
-        relative.w, 1. - 4. * fract(relative.z));
+        relative.w, 1. - 4. * fract(relative.z), vec4f(weather.xy + local, weather.zw));
 }
 
 // What a pole tip leaves: a narrow groove with round ends and a low lip.
@@ -112,18 +114,30 @@ fn edgeLoad(pressure: f32, soft: f32) -> f32 {
     return mix(.08 + .92 * smoothstep(60., 1450., pressure), 1., soft);
 }
 
+// Powder collects in the lee of the upwind lip. Sample the patch in
+// metres, so a new band, map wrap or camera cut cannot move it. Hard
+// edges and ice retain their original contrast and width.
+fn remaining(s: Slice) -> f32 {
+    if s.weather.w <= 0. { return s.left; }
+    let across = dot(s.local, s.across.xy) / max(.035, s.across.z);
+    let shelter = saturate(-s.weather.z * across * 1.45);
+    let pocket = .18 + 1.25 * lumps(s.weather.xy * 10. + 31., 1. / .23);
+    return s.left * exp(-s.weather.w * pocket * (.46 + 2.8 * shelter));
+}
+
 // Maximum blending unions overlapping slices. Separate positive and
 // negative lobes keep a later cut from inheriting a bright raised rim.
 @fragment fn imprint(s: Slice) -> @location(0) vec4f {
+    let left = remaining(s);
     let d = freshPrint(s);
     // Depth is stored as a square root. The dark part of the polish
     // channel starts at .79, so fade its contrast above that threshold.
-    let line = .79 + (d.z - .79) * s.left;
+    let line = .79 + (d.z - .79) * left;
     // In powder the whole channel shows, not just the very top. Keep
     // a filling trench from turning into a dark polished scratch.
     let powder = smoothstep(.006, .020, d.x*d.x*.38);
-    let polish = select(d.z*s.left, mix(line, d.z*s.left, powder), d.z>.79);
-    return vec4f(d.x*sqrt(s.left), d.y*s.left, polish, d.w*sqrt(s.left));
+    let polish = select(d.z*left, mix(line, d.z*left, powder), d.z>.79);
+    return vec4f(d.x*sqrt(left), d.y*left, polish, d.w*sqrt(left));
 }
 
 fn freshPrint(s: Slice) -> vec4f {
@@ -313,5 +327,5 @@ fn freshPrint(s: Slice) -> vec4f {
     }
     let cover = min(clamp((half + .5 * texel - abs(x - middle)) / texel, 0., 1.), 2. * half / texel);
     let end = 1. - smoothstep(.25, 1., y / texel);
-    return vec4f(strength * cover * end * s.left, 0., 0., 0.);
+    return vec4f(strength * cover * end * remaining(s), 0., 0., 0.);
 }

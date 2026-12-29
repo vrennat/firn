@@ -312,6 +312,20 @@ fn crumbs(w:vec3f)->vec3f{
     return (field(a * 17.).xyz - .5) + .7 * (field(b * 43. + 9.).xyz - .5);
 }
 
+// Rounded chunks on the loose side of a cut. Take the gradient in the
+// snow's frame, so the lit and shaded sides exchange places with the sun.
+// The third component is local occlusion where two clods meet.
+fn flakePile(p: vec2f, across: vec2f) -> vec3f {
+    let axis = mat2x2f(across, vec2f(-across.y, across.x));
+    let q = axis * p;
+    let a = field(q).z;
+    let b = field(q + vec2f(.12, 0.)).z;
+    let c = field(q + vec2f(0., .12)).z;
+    let h = smoothstep(vec3f(.24), vec3f(.80), vec3f(a,b,c));
+    let fall = transpose(axis) * (h.xx - h.yz) / length(across);
+    return vec3f(fall * 1.52, h.x - .52);
+}
+
 // The ground one pixel covers. At a flat angle it is long and thin: maps are
 // read as sharp as it is thin, a few times along its length.
 struct Foot {
@@ -415,6 +429,39 @@ fn wallShade(p: vec2f, height: f32, slope: vec2f) -> f32 {
     return 1. - smoothstep(.0, .06, over);
 }
 
+// Walk towards the sun through a cut. The two maps hold displacements
+// relative to the undisturbed hillside. A grazing ray rises more slowly
+// uphill, and may pass through a second bank after crossing the trench.
+// Integrate only the part of each interval inside the snow, in metres.
+fn snowPath(p: vec2f, slope: vec2f, bank: f32, print: f32) -> f32 {
+    let sun = frame.sun.xyz;
+    let rise = sun.y - dot(slope, sun.xz);
+    let fine = print > .01;
+    let broad = bank > .01;
+    var h = 0.;
+    if broad {h += bank * mass(p).x;}
+    if fine {h += print * detail(p).x;}
+    // A little under the surface to allow light to scatter back out.
+    var cover = .002;
+    var path = 0.;
+    var step = .007;
+    var d = 0.;
+    for (var i = 0; i < 8; i++) {
+        d += step;
+        let q = p + d * sun.xz;
+        var next = .002 - h - rise * d;
+        if broad {next += bank * mass(q).x;}
+        if fine {next += print * detail(q).x;}
+        // Fraction below a linearly interpolated surface, smoothed over a
+        // millimetre so a ray skimming a crest doesn't flash as it moves.
+        let extent = max(.001, abs(cover - next));
+        path += step * saturate(.5 + .5 * (cover + next) / extent);
+        cover = next;
+        step *= 1.46;
+    }
+    return path;
+}
+
 // What wind, sun and frost shaped before anyone skied it.
 struct Fresh {
     // Rise per metre along the surface, as a vector in the world.
@@ -455,7 +502,7 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     let wide = 2. * (textureSampleGrad(grains, bilinear, q / 167., DRIFT, qx / 167., qy / 167.) - 128. / 255.);
     let bare = saturate(scoured + .9 * wide.w);
     var out = Fresh(vec3f(0.), .45 * wide.z, 0., wide.w);
-    var broad = (across * wide.x + blow * wide.y) * (.15 + .10 * wind) * smoothed;
+    let broad = (across * wide.x + blow * wide.y) * (.19 + .12 * wind) * smoothed;
     let seen = shown(thin, vec4f(1.5, .6, .3, .04));
     let amount = vec4f(
         (.19 * powder + .17 * wind + .11 * crust + .12 * wet) * (1.2 - .7 * bare),
@@ -471,7 +518,7 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     // camera, with the same shutter footprint as the wind ridges.
     let slopeLoad = .56 + .44 * (1. - smoothstep(.72, .99, n.y));
     let swept = length(qx * slide.x + qy * slide.y);
-    let banks = powder * smoothed * seen.z * slopeLoad * (1. - smoothstep(.04, .24, swept));
+    let banks = powder * smoothed * seen.z * slopeLoad * (1. - smoothstep(.08, .33, swept));
     let carved = amount.y * (1. - smoothstep(.02, .08, abs(dot(slide, vec2f(qx.x, qy.x)))));
     // Up to about 40 degrees the view from above alone will do: it stretches by a third.
     var face = pow(abs(n), vec3f(6.));
@@ -502,9 +549,9 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
                 let roll = sheet(DRIFT, 4.39, at + warp, ax, ay);
                 let flake = sheet(GRAIN, 3.67, at - .81*warp, ax, ay);
                 let openBank = .76*s.w + .38*wide.z + .32*roll.w - .27*wide.w;
-                let relief = banks * (.17 + .83 * smoothstep(-.34, .51, openBank));
-                sum += relief * (.56*roll.xy + .36*flake.xy);
-                out.high += k * relief * (1.29*roll.z + .87*flake.z);
+                let relief = banks * (.24 + .90 * smoothstep(-.34, .51, openBank));
+                sum += relief * (.73*roll.xy + .41*flake.xy);
+                out.high += k * relief * (1.56*roll.z + .95*flake.z);
             }
         }
         if amount.y > 0. {
@@ -522,6 +569,14 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
             let s = sheet(GRAIN, 1.13, at, ax, ay);
             sum += s.xy * amount.w;
             out.fine += k * s.z * seen.w;
+            // Millimetre-scale clusters between the larger sculpted
+            // hollows. Filter by travel and by the grazing footprint.
+            let near = (1.-smoothstep(.002,.010,thin)) * (1.-smoothstep(.004,.029,swept));
+            if near>.01 && frame.effects.w<.5 {
+                let granules=sheet(GRAIN,.287,at.yx,ax.yx,ay.yx);
+                sum += granules.yx * near * amount.w * .71;
+                out.fine += k * near * (.62*granules.z + .22*granules.w);
+            }
         }
         if i == 0 {rise += k * vec3f(0., sum.y, sum.x);}
         if i == 1 {rise += k * vec3f(across.x * sum.x + blow.x * sum.y, 0., across.y * sum.x + blow.y * sum.y);}
@@ -696,7 +751,21 @@ fn surfaceColor(t:Tile)->vec4f{
         let edge = max(smoothstep(.08, .62, length(bend)) * deep, smoothstep(.003, .025, dug.loose));
         let shoulder = edge * (1. - smoothstep(.009, .04, footprint)) * (1. - ice);
         var crumb=vec3f(0.);
-        if rubble + shoulder > .001 {crumb=crumbs(w) * (rubble + .62 * shoulder);}
+        var pile = vec3f(0.);
+        let lip = shoulder * (1. - wet) * (1. - rock) * (1. - cord)
+            * (1. - smoothstep(.008,.025,footprint));
+        if rubble + shoulder > .001 {
+            // Under the running surface the loose grains have been crushed.
+            crumb = crumbs(w) * (rubble * (1. - .84 * floor) + .62 * shoulder);
+        }
+        if lip > .001 {
+            pile = flakePile(w.xz, vec2f(10.4, -7.8));
+            let detail = 1. - smoothstep(.002, .009, footprint);
+            if detail > .001 {
+                pile += .54 * detail * flakePile(w.xz, vec2f(17., 28.));
+            }
+            pile *= lip;
+        }
         let fine = 1. - smoothstep(.005, .025, footprint);
         // Loose snow lies on the ribs where a body slid. A ski throws up less.
         let ribs = sin(lines) * cord * ribFilter * (1. - max(track, smoothstep(.002, .006, cut.z)));
@@ -709,7 +778,12 @@ fn surfaceColor(t:Tile)->vec4f{
         let bump = frame.groom.xy * (.093 * ribs) * fine;
         // Thrown snow is grainier than what fell.
         let left = max(intact, .2) + .8 * smoothstep(.001,.01,cut.z);
-        let n = normalize(ground + crumb*.30 - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8) - fresh.tilt * left);
+        // Light entering loose grains leaves through several neighbours.
+        // Keep each edge, but soften the tiny normal changes inside drifts.
+        let soft = frame.shot.z * saturate(.14 + .86 * powder + .54 * hoar + .35 * wind)
+            * (1. - wet) * (1. - rock) * (1. - ice) * (1. - cord) * (1. - milled);
+        let n = normalize(ground + crumb*.30 + vec3f(pile.x, 0., pile.y)
+            - vec3f(slope.x, 0., slope.y) + vec3f(bump.x, 0, bump.y) * (1. - track * .8) - fresh.tilt * left * (1. - .3 * soft));
         // Raking low-sun micro-horizon self-shadowing in corduroy troughs.
         let sunAcrossCord = dot(sun.xz, frame.groom.xy);
         let cordShadow = 1. - cord * ribFilter * (1. - track) * .42
@@ -750,8 +824,8 @@ fn surfaceColor(t:Tile)->vec4f{
         // Adjacent grooming passes overlap. Leave a faint change of nap at
         // their joins, well below the contrast of the individual ribs.
         let grooming = cord*(.015*sin(6.2831853*lanePhase) - .02*joinLine);
-        let toned = 1. + .035 * ribs + intact * (grooming + .10 * fresh.high + .06 * fresh.fine)
-            + shoulder * (.06 * crumb.y + .02 * fresh.fine);
+        let toned = 1. + .035 * ribs + intact * (grooming + .145 * fresh.high + (.085 - .021 * soft) * fresh.fine)
+            + shoulder * (.10 * crumb.y + .055 * fresh.fine) + .27 * pile.z;
         // Light that comes down through a wall turns blue. A floor the sun reaches is white.
         let hidden = hiddenSky(p, dug.height) * (1. - rock);
         let diffuse = sky * (1. - hidden * (.24 + absorb));
@@ -771,8 +845,23 @@ fn surfaceColor(t:Tile)->vec4f{
         let sss = mix(vec3f(.44, .84, 1.0), vec3f(1.05, .93, .80), .35 + .65 * lit)
             * pow(saturate(dot(v, -sun)), 2.5)
             * ((.055 + .14 * powder) * lit + .22 * crest * (1. - blur) * (.22 + .78 * lit) * smoothstep(-.38, .35, dot(n, sun)));
-        color += sss * (1. - rock)*sunshine();
-        color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit)*daylight();
+        let ridge = max(edge, smoothstep(.001, .009, cut.z + length(slope) * .009));
+        let trace = frame.shot.z * (1. - frame.effects.w) * (1. - blur)
+            * (1. - smoothstep(7., 15., dist)) * (1. - smoothstep(.01, .04, footprint))
+            * ridge * (1. - wet) * (1. - ice) * (1. - rock) * (1. - veiled());
+        color += sss * (1. - rock) * sunshine() * (1. - trace);
+        color += vec3f(.7, .91, 1.) * min(.28, cut.z * 13.) * (.12 + .88 * lit) * daylight() * (1. - trace);
+        if trace * open > .001 {
+            let path = snowPath(p, t.ground.yz, deep, blend);
+            // Thin shoulders pass the sun's colour. Packed snow stops red
+            // sooner than blue. A thick wall gets only ambient sky light.
+            let through = exp(-path * vec3f(26., 17., 10.) * (1.35 - .58 * soft));
+            let forward = pow(saturate(dot(v, -sun)), 3.);
+            let back = 1. - smoothstep(-.2, .6, dot(n, sun));
+            let scatter = (.11 + .48 * back + .56 * forward) * (.5 + .5 * soft);
+            color += frame.direct.rgb * through * trace * scatter * open
+                * smoothstep(-.14, .16, dot(hill, sun)) * (1. - .6 * cavity);
+        }
         let localLight = warmLamps(t.p, n, gloss);
         color += tint * localLight * toned * (1.-.34*cavity);
         color *= 1.+.10*crumb.y;

@@ -777,6 +777,9 @@ impl Coat {
         if w.detail.small() {
             self.fittings(form, &mut out);
         }
+        if self.worn_pack {
+            pack::shade_coat(w, self, &mut out);
+        }
         out.sized(form)
     }
 

@@ -3,7 +3,7 @@
 
 use super::body::{Form, Hold, SIDES};
 use super::coat::{self, BELT, seams};
-use super::field::{blend, block, bump, mix, noise, step};
+use super::field::{blend, block, bump, limb, mix, noise, step};
 use super::material::{Material, Slot, Weave, shade};
 use super::net::{Skin, lines, settle};
 use super::sew::{Corner, Piece, path};
@@ -195,6 +195,38 @@ impl Cut {
     }
 }
 
+/// Bake the short contact shadow once, before resizing. The belt and chest
+/// strap follow the jacket and the padded straps follow its shoulders.
+pub(super) fn shade_coat(w: &Wearer, coat: &coat::Coat, jacket: &mut Piece) {
+    let cut = Cut::of(w);
+    for c in &mut jacket.corners {
+        let p = c.p;
+        let x = p.x.abs();
+        if x > 0.24 || p.y < BELT - 0.07 {
+            continue;
+        }
+        let side = (x / 0.165).min(1.);
+        let belt = BELT + 0.012 * bump(side - 1.);
+        let half = 0.013 + 0.011 * step(0.45, 0.92, side);
+        let mut gap = (p.y - belt).abs() - half;
+        if p.z < -0.07 {
+            gap = gap.min(cut.away(p));
+        }
+        if p.y > 1.15 {
+            let strap = &coat.straps[usize::from(p.x < 0.)];
+            for ends in strap.windows(2) {
+                gap = gap.min(limb(p, ends[0], ends[1], 0.026, 0.026));
+            }
+            let end = strap[7];
+            if p.z > 0.05 && x < end.x.abs() {
+                let chest = end.y - 0.010 * bump(p.x / end.x);
+                gap = gap.min((p.y - chest).abs() - 0.009);
+            }
+        }
+        c.open *= mix(0.34, 1., step(-0.012, 0.033, gap));
+    }
+}
+
 /// The belt keeps the foot of the pack on the small of the back and the straps its top
 /// between the shoulders, so it goes with the coat behind it. Any share of a bone of its
 /// own would lift the foot off a bent back.
@@ -241,7 +273,9 @@ fn make(w: &Wearer) -> Piece {
             let h = 0.025;
             let own = (sack(p + n * h).min(coat.away(p + n * h) + 0.004) / h).clamp(0., 1.);
             c.open = 0.4 + 0.6 * own;
-            c.cloth = Vec2::new(q.x - q.z * q.x.signum(), p.y);
+            // Keep the centre of the back continuous. Unroll only the sides.
+            let side = step(0.40, 0.84, q.x.abs() / cut.half.x);
+            c.cloth = Vec2::new(q.x + side * (q.z + cut.half.z) * q.x.signum(), p.y);
             cut.corner(&mut c, q);
             c.loose = 0.25;
             c.snow = 0.9;
@@ -272,8 +306,10 @@ fn make(w: &Wearer) -> Piece {
             |p, n, at| {
                 let mut c = lying(p, n, Slot::Pack);
                 c.cloth = at;
-                // Bound along both edges.
-                c.seam = 0.0165 - at.x.abs();
+                // Both seams cross a single face. Pass their half spacing
+                // and mark the unpiped strap for the shader to fold across.
+                c.trim = -0.25;
+                c.seam = at.x.abs() - 0.004;
                 c.loose = 0.05;
                 c
             },

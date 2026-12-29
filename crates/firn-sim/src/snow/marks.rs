@@ -61,6 +61,12 @@ impl Marks {
         }
     }
 
+    /// Number of pending slices. The renderer uses this to timestamp a
+    /// tick's prints without draining the queue ahead of a draw.
+    pub fn pending(&self) -> usize {
+        self.list.len()
+    }
+
     /// Marks since the last call, oldest first. The renderer calls this once a frame.
     pub fn drain(&mut self) -> Vec<SkiMark> {
         core::mem::take(&mut self.list)

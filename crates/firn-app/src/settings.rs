@@ -17,6 +17,30 @@ pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron"
 /// Storage key used for user settings across native and browser backends.
 pub const SETTINGS_KEY: &str = "settings.ron";
 
+/// Independent render layers for matched captures and live art tuning.
+/// These never change the snow that the skis ride on.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SnowLayers {
+    pub settle: bool,
+    pub fill: bool,
+    pub transmission: bool,
+    pub powder: bool,
+    pub crystals: bool,
+}
+
+impl Default for SnowLayers {
+    fn default() -> Self {
+        Self {
+            settle: true,
+            fill: true,
+            transmission: true,
+            powder: true,
+            crystals: true,
+        }
+    }
+}
+
 /// Rendering parameters loaded from `data/render.ron`. Kept intact for the
 /// renderer and capture pipelines.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -45,6 +69,8 @@ pub struct Settings {
     /// Density of ground drift on loose, exposed snow.
     pub spindrift: f32,
     pub plume: f32,
+    #[serde(default)]
+    pub snow_layers: SnowLayers,
     pub medium: bool,
     /// Lighter still than `medium`, which it includes.
     #[serde(default)]

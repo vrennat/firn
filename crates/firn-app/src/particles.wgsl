@@ -268,7 +268,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     let sky = frame.ambient.rgb * skyOn(m) * (1. + .13 * lit + veil)
         + vec3f(.072, .071, .063) * (1. - lit) * (.58 + .42 * m.y) * sunshine();
     // On its way through, warm light turns white.
-    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .45);
+    let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .20);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
     return (sky + key) * (vec3f(.89, .972, 1.) - wet * vec3f(.19, .18, .14));
 }
@@ -281,7 +281,7 @@ fn behind(p: vec3f) -> f32 {
 // Fine snow sends most of the light on the way it came, so against the sun a veil lights up.
 fn through(p: vec3f, lit: f32) -> vec3f {
     let ahead = saturate(dot(normalize(p), frame.sun.xyz));
-    return frame.direct.rgb * lit * (.12 * ahead + .75 * pow(ahead, 6.));
+    return frame.direct.rgb * lit * (.09 * ahead + .65 * pow(ahead, 6.) + .74 * pow(ahead, 36.));
 }
 
 // Average coverage after the depth test so a subpixel ski, branch or snow
@@ -301,7 +301,7 @@ fn visibility(pos: vec4f, range: f32) -> f32 {
     let tex = textureSample(crumbs, wrap, t.tile);
     // Keep soft cohesive snow texture even in thin veils without harsh static speckling.
     let fine = smoothstep(.15, .85, textureSample(crumbs, wrap, t.grain).y);
-    var share = 1. - exp(-depth(t, tex.x) * (.72 + .45 * fine));
+    var share = 1. - exp(-depth(t, tex.x) * (.48 + .92 * fine));
     if share < .004 {
         discard;
     }
@@ -323,7 +323,7 @@ fn visibility(pos: vec4f, range: f32) -> f32 {
     let thin = (1. - share) * (.4 + .6 * lift) * t.sky;
     let back = behind(t.p);
     let color = snowLight(n, sun, t.how.w, thin, back + .15 * low)
-        * mix(.66, 1., t.sky) * mix(vec3f(.82, .89, .96), vec3f(1.), lift)
+        * mix(.56, 1., t.sky) * mix(vec3f(.63, .73, .86), vec3f(1.), lift)
         + through(t.p, sun) * (.22 + .78 * thin) * (1. - .5 * t.how.w)
         + warmLamps(t.p,n,.12)*(.56+.26*thin);
     return vec4f(air(t.p, color) * share, share);
@@ -957,27 +957,33 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
 }
 
 @fragment fn front_paint(f: Front) -> Paint {
-    let grain = textureSample(crumbs, wrap, f.flow * .67);
-    let bubbles = textureSample(crumbs, wrap, f.flow.yx * .26);
-    let n = normalize(vec3f(-f.slope.x + .71*(grain.z-.5), 1., -f.slope.y + .71*(grain.w-.5)));
-    let bulk = f.height * (.32 + .65 * grain.x + .83 * bubbles.x);
-    let weight = smoothstep(.003, .126, bulk);
-    let samples = covered(weight * (.65 + .68 * grain.y), hash(floor(f.pos.xy)));
+    // The bank is opaque. Only feather the few millimetres where it
+    // touches the bed, so the MSAA mask cannot stripe the whole wave.
+    let grain = textureSample(crumbs, wrap, f.flow * 2.7);
+    let bubbles = textureSample(crumbs, wrap, f.flow.yx * .48);
+    let dust = textureSample(crumbs, wrap, f.flow * 12.2);
+    let edge = f.height + .005*(grain.x-.5) + .007*(bubbles.x-.5);
+    let weight = smoothstep(.0015,.009,edge);
+    let samples = covered(weight, hash(floor(f.pos.xy)));
     if samples == 0u {discard;}
+    let tilt = .30*(grain.zw-.5) + .20*(bubbles.wz-.5) + .12*(dust.zw-.5);
+    let n = normalize(vec3f(-f.slope.x + tilt.x, 1., -f.slope.y + tilt.y));
     let lit = softSunlight(f.p,n,.5);
     let sky = frame.ambient.rgb * skyOn(n)
         + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
     let key = frame.direct.rgb * sunOn(dot(n,frame.sun.xyz)) * lit;
     // Skylight struggles to get under a breaking lip and scatters
     // back through the ragged top. Keep the shadow cool in both lights.
-    let crest = smoothstep(.061,.32,f.height * (.63+.76*bubbles.x));
-    let scatter = mix(vec3f(.56,.65,.77),vec3f(1.49,1.52,1.56),crest);
-    let snow = vec3f(.89,.972,1.) * (sky * scatter + key*(.65+.53*crest) + warmLamps(f.p,n,.07));
-    return Paint(vec4f(air(f.p,snow*(.80+.19*grain.y+.21*grain.x)),0.),samples);
+    let crest = smoothstep(.022,.21,f.height * (.76+.46*bubbles.x));
+    let scatter = mix(vec3f(.85,.91,.97),vec3f(1.12,1.16,1.21),crest);
+    let snow = vec3f(.89,.972,1.) * (sky * scatter + key*(.92+.12*crest) + warmLamps(f.p,n,.07));
+    let sparkle = .94 + .06*grain.y + .06*dust.x;
+    return Paint(vec4f(air(f.p,snow*sparkle + through(f.p,lit)*(.18*crest)),0.),samples);
 }
 
 // Turn over loose chips as the sliding snow runs beneath them. Keep
-// only the large ones in the distance. Reuse the spray clod painter.
+// only the large ones in the distance. A few flakes stick together
+// into bigger pieces, most are millimetres across.
 @vertex fn roller(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Speck {
     let finger = id / 144u;
     let at = arrayLength(&sources) - 6u + 2u*finger;
@@ -995,7 +1001,7 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let random = fract(seed*vec3f(43.3,19.7,71.5) + floor(cycle)*vec3f(.39,.61,.77));
     let size = loadScale(head.w);
     let span = footprintSpan(size);
-    let radius = (.012+.061*seed.x*seed.x)*(.47+.58*size);
+    let radius = (.0035+.032*pow(seed.x,4.))*(.47+.58*size);
     let side = (random.y-.5)*1.81 + (random.z-.5)*age*.53;
     // A few clods shed speed and settle. The derivative of the lag
     // reaches the speed of the front, leaving these at rest in the cut.
@@ -1021,24 +1027,28 @@ fn waveVertex(i: u32, id: u32, shadow: bool) -> Front {
     let q = QUAD[i];
     let local = axis*q.x + vec2f(-axis.y,axis.x)*q.y*(.66+.34*random.y);
     let corner = p+radius*(local.x*normalize(frame.inverse[0].xyz)+local.y*normalize(frame.inverse[1].xyz));
-    let face = normalize(vec3f(-bed.y,1.,-bed.z) + vec3f(axis.x,.1,axis.y)*.9);
+    let face = normalize(vec3f(-bed.y,1.,-bed.z) + vec3f(axis.x,.1,axis.y)*.32);
     let lit = openSun(p);
-    let color = snowLight(face,lit,0.,.43,.34) * (.79+.41*random.z);
+    let color = snowLight(face,lit,0.,.24,.26) * (.83+.18*random.z);
     let cover = smoothstep(0.,.09,age)*(1.-smoothstep(.78,1.,age))*smoothstep(0.,1.,head.w);
-    return Speck(onScreen(corner),q,air(p,color),vec3f(cover,random.x,1.));
+    return Speck(onScreen(corner),q,air(p,color),vec3f(cover,random.x,turn));
 }
 
 // The wetter, packed chips thrown by an edge can hold a sharp face.
 // A loose clump in the slide has already started breaking apart.
 @fragment fn roller_paint(t: Speck) -> Paint {
     let grain = textureSample(crumbs,wrap,t.uv*.36+t.how.y*7.);
-    let h = 1. - dot(t.uv,t.uv) + .53 * (grain.x - .5);
-    let spread = max(.18, fwidth(h));
-    let coverage = smoothstep(.15-spread,.19+spread,h) * (.58+.4*grain.y);
+    let broken = textureSample(crumbs,wrap,t.uv.yx*.082+t.how.y*3.);
+    let h = .76 - dot(t.uv,t.uv) + .40*(grain.x-.5) + .65*(broken.x-.5);
+    let spread = max(.03, .52*fwidth(h));
+    let coverage = smoothstep(-spread,spread,h);
     let samples = covered(coverage*t.how.x, t.how.y);
     if samples == 0u {discard;}
-    let face = .87 + .17 * grain.x + .17 * saturate(h) - .17*t.uv.y;
-    return Paint(vec4f(t.color * face,0.),samples);
+    // The silhouette tumbles, the light stays above the chips.
+    let up = dot(t.uv,vec2f(sin(t.how.z),cos(t.how.z)));
+    let face = .72 + .22*grain.y + .25*sqrt(saturate(h)) + .28*up;
+    let shade = mix(vec3f(.85,.93,1.),vec3f(1.),smoothstep(-.5,.34,up));
+    return Paint(vec4f(t.color * shade * face,0.),samples);
 }
 
 // Fines loft behind the rolling front, lose height and settle in its wake.

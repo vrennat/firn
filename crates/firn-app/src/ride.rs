@@ -167,6 +167,11 @@ pub struct Ride {
     /// Marks tapped when drained for the renderer, so the replay buffer receives
     /// them without starving the groove stamp pass.
     replay_marks: Vec<SkiMark>,
+    /// Pending times mirror the simulation's bounded mark queue, even
+    /// when a capture or another skier goes several ticks between draws.
+    live_prints: crate::trails::PrintTimes,
+    /// Times attached to the next batch of live or replay marks for drawing.
+    pub(crate) replay_prints: crate::trails::PrintTimes,
     pub(crate) canopy: crate::branches::Canopy,
     recording: Option<RecordedRun>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -237,6 +242,8 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            live_prints: Default::default(),
+            replay_prints: Default::default(),
             canopy: Default::default(),
             recording: None,
             last_recording: None,
@@ -288,6 +295,8 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            live_prints: Default::default(),
+            replay_prints: Default::default(),
             canopy: Default::default(),
             recording: None,
             last_recording: None,
@@ -327,6 +336,8 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            live_prints: Default::default(),
+            replay_prints: Default::default(),
             canopy: crate::branches::Canopy::new(setup, 0),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -373,6 +384,8 @@ impl Ride {
             pending_buttons: Default::default(),
             spawn,
             replay_marks: Vec::new(),
+            live_prints: Default::default(),
+            replay_prints: Default::default(),
             canopy: crate::branches::Canopy::new(setup, 0),
             recording: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -457,6 +470,7 @@ impl Ride {
         #[cfg(not(target_arch = "wasm32"))]
         self.end_input_session();
         self.replay_marks.clear();
+        self.live_prints = Default::default();
         match &mut self.sim {
             Driver::Sim(sim) => {
                 sim.restart(&*self.hill, target);
@@ -489,6 +503,7 @@ impl Ride {
             self.groundwork = None;
         }
         self.replay_marks.clear();
+        self.live_prints = Default::default();
         let mut sim = Sim::with_tuning(&*self.hill, spawn, setup, tune);
         sim.snow = snow;
         self.previous = sim.snapshot().clone();
@@ -520,6 +535,7 @@ impl Ride {
         #[cfg(not(target_arch = "wasm32"))]
         self.end_input_session();
         self.replay_marks.clear();
+        self.live_prints = Default::default();
         self.snow_age = next_start();
         self.canopy = self
             .sim()
@@ -576,6 +592,7 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Demo(d) => d.marks.drain(),
         };
+        self.replay_prints = std::mem::take(&mut self.live_prints);
         self.keep_marks(&drained);
         drained
     }
@@ -762,6 +779,12 @@ impl Ride {
         }
         self.previous.clone_from(self.sim.snapshot());
         self.sim.step(&*self.hill, tick_input);
+        let count = match &self.sim {
+            Driver::Sim(s) => s.marks.pending(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Demo(d) => d.marks.pending(),
+        };
+        self.live_prints.tick(count, self.sim.snapshot().time);
         if let Some(sim) = self.sim.real() {
             self.canopy.tick(&*self.hill, sim);
         }

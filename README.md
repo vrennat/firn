@@ -151,6 +151,9 @@ For a particular run or an offline check, use these flags.
   still follow the current build. See `crates/firn-app/src/capture/logged.rs`
   for `RUN`, `AT`, `EYE`, `SUN`, `WEATHER`, `STRIP` and `TIMES`.
 
+To see how fresh powder settles, catches light and fills old tracks, try the
+[matched snow captures](docs/snow-rendering.md) on Alderhorn.
+
 To compare the same six seconds of powder from two cameras, choose empty
 output folders and run both commands. Allow about 1.3 GiB per camera.
 

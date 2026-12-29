@@ -1,4 +1,5 @@
 mod contact;
+mod crystals;
 mod photo;
 
 use crate::{camera::View, character::Bone, ride::Ride};
@@ -313,7 +314,8 @@ mod still;
 const GROUND: &str = concat!(
     include_str!("light.wgsl"),
     include_str!("snow.wgsl"),
-    include_str!("dye.wgsl")
+    include_str!("dye.wgsl"),
+    include_str!("render/crystals.wgsl")
 );
 /// Seconds of a frame for lighting the ground anew at another hour. A browser has one core
 /// for it, and most have a slower screen.
@@ -361,6 +363,7 @@ pub struct Renderer {
     sky: RenderPipeline,
     caster: RenderPipeline,
     clip: Clip,
+    crystals: crystals::Crystals,
     pipes: crate::pipes::Pipes,
     wall_tracks: crate::wall_tracks::WallTracks,
     trails: crate::trails::Trails,
@@ -425,7 +428,7 @@ impl Renderer {
             multisampled: false,
         };
         let flat = map(TextureViewDimension::D2);
-        let scene = layout(
+        let scene = crystals::scene_layout(
             d,
             &[
                 uniform(),
@@ -515,6 +518,7 @@ impl Renderer {
             sky,
             caster,
             clip,
+            crystals: crystals::Crystals::new(d, &module, &scene, &painted),
             pipes: crate::pipes::Pipes::new(d, &painted, &depth),
             wall_tracks: crate::wall_tracks::WallTracks::new(d, &forward),
             trails,
@@ -795,6 +799,9 @@ impl Renderer {
         // A replay brings the marks of its run with it.
         let live = override_marks.is_none();
         let mut marks = override_marks.unwrap_or_else(|| ride.marks());
+        // Newly drawn pole tips have no simulated contact times. Keep them
+        // out of the timed batch so they cannot displace the ski timestamps.
+        let timed_marks = marks.len();
         self.animator.air = ride.air();
         self.animator.worn = view.shot.worn;
         if self.model.is_none() || self.pose.bones.is_empty() {
@@ -896,6 +903,8 @@ impl Renderer {
         let away = view.eye.distance(s.com) > 30.;
         let next = away.then_some(s.com.xz());
         let next = next.or(ride.pin().map(|p| glam::DVec2::new(p.x, p.z)));
+        let snow_setup = ride.sim().map(|sim| sim.setup);
+        let print_times = std::mem::take(&mut ride.replay_prints);
         let (whole_hill, live_tiles, spray) = ride.snow();
         let hill = &**whole_hill;
         let replaying = override_tiles.is_some();
@@ -921,6 +930,14 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         let rings_done = crate::shell::now();
         let wiped = (self.trails).show(&g.queue, tiles, replaying);
+        self.trails.evolve(
+            tiles,
+            &marks[..timed_marks],
+            s.time,
+            snow_setup,
+            [self.cfg.snow_layers.settle, self.cfg.snow_layers.fill],
+            print_times,
+        );
         if wiped {
             self.grooves.reset();
         }
@@ -985,14 +1002,24 @@ impl Renderer {
         // A low sun is orange only while nothing hangs in front of it.
         let bright = glam::Vec3::from(hour.direct);
         let pale = glam::Vec3::splat(bright.dot(glam::Vec3::new(0.3, 0.5, 0.2)));
-        let direct = bright.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
         let night = hour.night;
+        // At low elevations blue light travels farther in the sky and
+        // the direct beam warms. Cloud cover and moonlight suppress it.
+        let grazing = if night {
+            0.
+        } else {
+            (1. - smoothstep(0.12, 0.44, sun.y as f64) as f32) * sunny
+        };
+        let beam_colour =
+            bright * (glam::Vec3::ONE + glam::Vec3::new(0.20, -0.05, -0.57) * grazing);
+        let direct = beam_colour.lerp(pale, (1.4 * storm).min(0.85)) * sunny;
         let mut ambient = glam::Vec3::from(hour.ambient);
         let (head, beam, cloud) = if night {
             let (head, beam) = headlamp(s, view.eye, hill);
             (head, beam, glam::Vec3::new(0.017, 0.029, 0.052))
         } else {
             ambient *= 0.72 + 0.28 * skylight / glam::Vec3::new(0.085, 0.16, 0.25);
+            ambient *= glam::Vec3::ONE - glam::Vec3::new(0.13, 0.26, 0.36) * grazing;
             (Vec4::ZERO, Vec4::ZERO, glam::Vec3::new(0.39, 0.49, 0.7))
         };
         // From outside, as in the choice of a drop, one looks at a squall and not
@@ -1022,7 +1049,12 @@ impl Renderer {
             ),
             head,
             beam,
-            shot: Vec4::new(0., f32::from(view.shot.helmet), 0., 0.),
+            shot: Vec4::new(
+                0.,
+                f32::from(view.shot.helmet),
+                f32::from(self.cfg.snow_layers.transmission && !self.cfg.low && !night),
+                0.,
+            ),
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, swell as f32, fade, end),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),
@@ -1071,6 +1103,13 @@ impl Renderer {
             frame.shot.x = if i == 0 { view.shot.worn as f32 } else { 0. };
             (frame.vp, frame.lens) = eye;
             g.queue.write_buffer(buf, 0, bytemuck::bytes_of(&frame));
+        }
+        let crystals = self.cfg.snow_layers.crystals
+            && !self.cfg.medium
+            && levels[0].z > 0.
+            && view.eye.y - hill.height(view.eye.x, view.eye.z) < 5.;
+        if crystals {
+            self.crystals.place(&mut enc, &self.groups[0]);
         }
         self.size_targets(g, size);
         let t = self.targets.as_ref().unwrap();
@@ -1186,6 +1225,9 @@ impl Renderer {
             if !frozen {
                 self.clip.draw(&mut pass);
             }
+            if crystals {
+                self.crystals.draw(&mut pass);
+            }
             self.pipes.draw(&mut pass, crate::pipes::Pass::Seen);
             self.wall_tracks.draw(&mut pass);
             if !frozen {
@@ -1232,7 +1274,7 @@ impl Renderer {
                 lens,
                 shutter,
                 smear: view.shot.smear.map(|v| v as f32),
-                stops: view.shot.stops as f32,
+                stops: view.shot.stops as f32 - 0.18 * grazing,
                 glass: (view.shot.glass as f32).max(glass),
                 optics: view.shot.optics as f32,
                 white: {
@@ -1240,7 +1282,7 @@ impl Renderer {
                     let share = if night {
                         0.
                     } else {
-                        self.cfg.white * (1. - 0.35 * storm)
+                        self.cfg.white * (1. - 0.35 * storm) * (1. - 0.56 * grazing)
                     };
                     balance(frame.direct.truncate(), frame.ambient.truncate(), share)
                 },

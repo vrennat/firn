@@ -1,4 +1,5 @@
 //! Trees and undergrowth, one metre high unless it says otherwise.
+pub(super) mod spruce;
 mod stone_pine;
 use super::kit::*;
 use crate::mesh::PropMat;

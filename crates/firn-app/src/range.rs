@@ -93,51 +93,89 @@ pub fn surface(h: &dyn Terrain, x: f64, z: f64) -> SurfacePoint {
     }
 }
 
-// One low divide beyond the valley. The back slope must hide the end of
+// Beyond the last ridge, the back slope must hide the end of
 // the mesh even when looking out from the top of the ski area.
 const BACK_SLOPE: f32 = 11_500.;
 const EXTENT: f32 = 14_700.;
 
+// A steep headwall facing the valley, a gentler dip slope away from it
+// and two shoulders of unequal length. Where one wall overtakes another
+// the divide turns a corner, leaving an arête running down from it.
+struct Peak {
+    top: Vec2,
+    outward: Vec2,
+    rise: f32,
+    pitch: f32,
+}
+
+impl Peak {
+    fn height(&self, p: Vec2) -> f32 {
+        let delta = p - self.top;
+        let across = self.outward.perp_dot(delta);
+        let away = self.outward.dot(delta);
+        let wall = (-1.24 * away).max(0.62 * away) + 0.32 * across.abs();
+        let shoulder = self.pitch * across.abs() + 0.14 * across + 0.47 * away.abs();
+        self.rise - wall.max(shoulder)
+    }
+}
+
+const PEAKS: usize = 17;
+
 struct Divide {
     offset: Vec2,
-    strike: Vec2,
+    peaks: [Peak; PEAKS],
 }
 
 impl Divide {
     fn new(seed: u64) -> Self {
         let phase = (seed % 4096) as f32;
-        let angle = 0.54 * (phase * 2.39).sin();
+        let mut rng = firn_sim::math::Pcg32::new(seed, 87);
+        let peaks = std::array::from_fn(|i| {
+            let angle =
+                (i as f32 + rng.range(-0.41, 0.41) as f32) * std::f32::consts::TAU / PEAKS as f32;
+            Peak {
+                top: Vec2::from_angle(angle) * rng.range(6500., 10100.) as f32,
+                outward: Vec2::from_angle(angle + rng.range(-0.85, 0.85) as f32),
+                rise: rng.range(920., 1860.) as f32,
+                pitch: rng.range(0.37, 0.73) as f32,
+            }
+        });
         Self {
             offset: Vec2::new((phase * 1.71).cos(), (phase * 0.79).sin()) * 29.,
-            strike: Vec2::new(angle.cos(), angle.sin()),
+            peaks,
         }
     }
 
     fn height(&self, p: Vec2) -> f32 {
         let back = (p.abs().max_element() - BACK_SLOPE).max(0.);
-        let p = Vec2::new(
-            self.strike.dot(p),
-            self.strike.x * p.y - self.strike.y * p.x,
-        );
         let landscape = |at: Vec2| noise(at + self.offset);
-        let warp = Vec2::new(landscape(p / 4300.), landscape(p / 3800. + 73.)) * 1480.;
-        let q = p + warp;
+        // Fold the whole chain together so that a crease in the crest
+        // continues through the spurs and the cirques between them.
+        let fold = |q: Vec2| Vec2::new(landscape(q), landscape(q + 73.));
+        let q = p + fold(p / 2100.) * 620. + fold(p / 670. + 31.) * 176.;
+        // Continue the lake valley through a broad glacial pass in the
+        // southern divide. The distant walls stay high on either side.
+        let pass = ease((q.y - 3000.) / 2400.) * ease((6900. - q.x.abs()) / 6200.);
+        let peak = self
+            .peaks
+            .iter()
+            .map(|top| top.height(q))
+            .fold(0., f32::max)
+            * (1. - ease(back / 2200.))
+            * (1. - 0.52 * pass);
         let d = q.length();
-        let mass = 640. * (1. - ((d - 6700.) / 3300.).abs()).max(0.);
-        // Glacial cirques bite into one side of the divide. Its tops come
-        // from intersecting ridges, so the spurs run right up to the summit.
-        let spine = q.y - 9000. - 820. * landscape(Vec2::new(q.x / 2400., 11.));
-        let rib = landscape(Vec2::new((q.x + 0.31 * spine) / 1460., q.y / 4300.));
-        let tooth = (1. - rib.abs()).powi(2);
-        let step = (1. - (q.x * 0.00011).abs()).max(0.);
-        let face = if spine < 0. { 3050. } else { 5100. };
-        let crest = (1. - spine.abs() / face).max(0.) * step;
-        let summit = crest * 0.35 * (1080. + 1510. * tooth + 485. * landscape(q / 1140.));
-        let mut coord = q / 3200.;
+        let mass = 370. * (1. - ((d - 6400.) / 3000.).abs()).max(0.);
+        // Project the folded slopes partway onto a circle around the
+        // valley. This stretches the ribs downhill, splitting a single
+        // smooth flank into buttresses with hanging basins between.
+        let flank = q * (0.28 + 5100. / d.max(1000.));
+        let rib = 1. - landscape(flank / 620. + 81.).abs();
+        let peak = peak + ease(peak / 660.) * (rib * rib - 0.42) * 465.;
+        let mut coord = q / 2300.;
         let mut ridge = 0.;
         let mut amp = 1.;
         let mut weight = 1.;
-        for _ in 0..6 {
+        for _ in 0..5 {
             let n = 1. - landscape(coord).abs();
             ridge += amp * (n * n - 0.41) * weight;
             weight = (n * 1.55).min(1.);
@@ -145,12 +183,12 @@ impl Divide {
                 1.73 * coord.x + 1.14 * coord.y,
                 1.73 * coord.y - 1.14 * coord.x,
             ) + 13.;
-            amp *= 0.435;
+            amp *= 0.49;
         }
         1530.
             + mass * (0.64 + landscape(q / 2550. + 13.) * 0.36)
-            + summit
-            + ridge * (275. + mass * 0.33 + crest * 250.)
+            + peak
+            + ridge * (265. + mass * 0.32 + peak * 0.14)
             - 0.00024 * back * back
     }
 }
@@ -159,15 +197,17 @@ impl Divide {
 // downstream, then solve implicit stream power with the new bed downstream.
 fn erode(h: &mut [f32], axis: &[f32]) {
     let n = axis.len();
-    let mut order: Vec<_> = (0..h.len()).collect();
+    // Nothing inside the apron can be cut. Keep those dense samples
+    // out of the sort and let the streams end where they reach it.
+    let mut order: Vec<_> = (1..n - 1)
+        .flat_map(|z| (1..n - 1).map(move |x| z * n + x))
+        .filter(|i| Vec2::new(axis[i % n], axis[i / n]).length_squared() > 3700. * 3700.)
+        .collect();
     order.sort_unstable_by(|&a, &b| h[a].total_cmp(&h[b]));
     let mut area = vec![0f32; h.len()];
     let mut next = vec![None; h.len()];
     for &i in order.iter().rev() {
         let (x, z) = (i % n, i / n);
-        if x == 0 || z == 0 || x + 1 == n || z + 1 == n {
-            continue;
-        }
         let mut best = 0.;
         for r in z - 1..=z + 1 {
             for c in x - 1..=x + 1 {
@@ -183,15 +223,19 @@ fn erode(h: &mut [f32], axis: &[f32]) {
                 }
             }
         }
-        area[i] += (axis[x + 1] - axis[x]) * (axis[z + 1] - axis[z]);
         if let Some((j, _)) = next[i] {
-            area[j] += area[i];
+            // Centre each catchment on its vertex, even where the grid
+            // coarsens. Rain here reaches the channel below in full, but
+            // only a trickle cuts the bare crest where it first lands.
+            let cell = 0.25 * (axis[x + 1] - axis[x - 1]) * (axis[z + 1] - axis[z - 1]);
+            area[j] += area[i] + cell;
+            area[i] += 0.13 * cell;
         }
     }
     for i in order {
         if let Some((j, l)) = next[i] {
             let r = Vec2::new(axis[i % n], axis[i / n]).length();
-            let k = 0.21 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
+            let k = 0.33 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
             h[i] = (h[i] + k * h[j]) / (1. + k);
         }
     }
@@ -268,7 +312,24 @@ fn tiles(vertices: &[[f32; 6]], n: usize) -> (Vec<u32>, Vec<Tile>) {
     (indices, tiles)
 }
 
-/// The place and the normal of each vertex, and where the rows and columns are.
+// Change in grade across one vertex. Positive in a gully that catches
+// snow, negative on a spur. A planar slope stays neutral on this
+// nonuniform grid, even where cells begin to stretch toward the horizon.
+fn shelter(h: &[f32], axis: &[f32], x: usize, z: usize) -> f32 {
+    let n = axis.len();
+    let i = z * n + x;
+    let r = Vec2::new(axis[x], axis[z]).length();
+    if r <= 3700. || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+        return 0.;
+    }
+    let bend = |k: usize, stride: usize| {
+        (h[i + stride] - h[i]) / (axis[k + 1] - axis[k])
+            - (h[i] - h[i - stride]) / (axis[k] - axis[k - 1])
+    };
+    (bend(x, 1) + bend(z, n)).clamp(-1., 1.) * ease((r - 3700.) / 1600.)
+}
+
+/// The position and slope of each vertex, and where the rows and columns are.
 fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
     let real = matches!(hill, Hill::Mountain(_));
     let lift = lift(&**hill) as f32;
@@ -331,7 +392,9 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
         let dx = (h[z * n + r] - h[z * n + l]) / (axis[r] - axis[l]);
         let dz = (h[b * n + x] - h[a * n + x]) / (axis[b] - axis[a]);
         let q = Vec2::new(axis[x], axis[z]) + center;
-        [q.x, h[i], q.y, -dx, 1., -dz]
+        // The unnormalized normal is (-dx, 1, -dz). Store shelter
+        // in place of the constant so the mesh layout stays the same.
+        [q.x, h[i], q.y, -dx, shelter(&h, &axis, x, z), -dz]
     };
     let row = |j: usize| (j * n..(j + 1) * n).map(vertex).collect::<Vec<_>>();
     (each(0..n, row).concat(), axis)
@@ -789,6 +852,18 @@ pub fn fringe(
 mod tests {
     use super::*;
     #[test]
+    fn divide_has_a_steeper_valley_face_and_distinct_shoulders() {
+        for peak in Divide::new(27).peaks {
+            let height = |offset: Vec2| peak.height(peak.top + offset * 500.);
+            let inward = height(-peak.outward);
+            let outward = height(peak.outward);
+            assert!(inward + 200. < outward && outward < peak.rise);
+            let side = peak.outward.perp();
+            assert!(height(side) + 100. < height(-side));
+        }
+    }
+
+    #[test]
     fn back_slope_hides_the_edge_from_above_the_summit() {
         // Use a high viewpoint before applying the local elevation offset.
         let eye = 3600.;
@@ -853,6 +928,31 @@ mod tests {
         assert!(field[n + 4] > 70.);
         assert!(field.iter().all(|v| (69.99..=120.01).contains(v)));
     }
+    #[test]
+    fn gullies_collect_snow_on_a_stretched_grid_and_spurs_shed_it() {
+        let axis = [6000., 6030., 6110.];
+        let mut h: Vec<_> = (0..9).map(|i| axis[i % 3] - axis[i / 3]).collect();
+        assert_eq!(shelter(&h, &axis, 1, 1), 0.);
+        h[4] -= 10.;
+        assert!(shelter(&h, &axis, 1, 1) > 0.8);
+        h[4] += 20.;
+        assert!(shelter(&h, &axis, 1, 1) < -0.8);
+    }
+
+    #[test]
+    fn converging_streams_cut_deeper_than_parallel_runoff() {
+        let axis = [6000., 6100., 6200., 6300., 6400., 6500., 6600.];
+        let n = axis.len();
+        let channel = |bank: f32| {
+            let mut h: Vec<_> = (0..n * n)
+                .map(|i| 3000. - (i % n) as f32 * 60. + (i / n).abs_diff(3) as f32 * bank)
+                .collect();
+            erode(&mut h, &axis);
+            h[3 * n + 3]
+        };
+        assert!(channel(95.) < channel(0.) - 10.);
+    }
+
     #[test]
     fn drainage_cuts_channels_without_raising_outlet_or_editing_play_area() {
         let axis = [-6000., -3000., 0., 3000., 6000., 9000., 12000.];

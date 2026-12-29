@@ -27,7 +27,11 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     // Follow the same skylight and shadows as the snow on the clipmap.
     // Ease into the higher light of the surrounding ranges at the boundary.
     let inside=select(0.,smoothstep(0.,150.,-max(edge.x,edge.y)),frame.baked.z>0.);
-    let n=normalize(mix(normalize(s.n),geom*sign(geom.y),.29*(1.-inside)));
+    // The otherwise constant up component holds the grade change. A
+    // narrow gully sees less of the sky and keeps snow on steeper rock.
+    let sheltered=s.n.y;
+    let grade=vec3f(s.n.x,1.,s.n.z);
+    let n=normalize(mix(normalize(grade),geom*sign(geom.y),.29*(1.-inside)));
     let land=terrainMap4(s.p);
     let cloud=cloudShade(s.p);
     var sun=0.;
@@ -40,7 +44,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
         let elevation=key.y/max(.05,length(key.xz));
         sun=(1.-smoothstep(elevation-.12,elevation+.13,s.horizon))*cloud;
         let diffuse=saturate(dot(n,key)*1.13);
-        let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y);
+        let bounce=select(vec3f(.104,.226,.448),frame.ambient.rgb,frame.head.w>0.)*(.70+.49*n.y-.30*max(0.,sheltered));
         snow=bounce+vec3f(1.03,1.,.97)*sun*(.09+.91*diffuse)*frame.direct.rgb;
     }
     if inside>0. {
@@ -50,7 +54,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
         sun=mix(sun,ray,inside);
         snow=mix(snow,(sky+light)*vec3f(.89,.972,1.),inside);
     }
-    let c=alpineFace(w,n,sun,snow,1.,.045,dpdx(s.p),dpdy(s.p));
+    let c=alpineFace(w,n,sun,snow,1.,.045-.18*sheltered,dpdx(s.p),dpdy(s.p));
     return vec4f(rangeAir(s.p,c,n,land.xyz),1.);
 }
 
@@ -82,10 +86,22 @@ struct Crown {
     let wide=.213+.087*seed;
     let r=max(abs(p.x),abs(p.z));
     let pt=p+h*(across*side*wide+vec3f(0.,y,0.))-vec3f(0.,4.*smoothstep(1270.,1660.,r),0.);
-    let sun=side*dot(across,frame.sun.xyz)*sunshine();
-    let col=mix(vec3f(.012,.034,.039),vec3f(.102,.154,.165),saturate(.03+.35*seed+.55*y+.62*sun));
-    let fill=select(vec3f(1.),vec3f(.058,.089,.16),frame.head.w>0.);
-    return Crown(onScreen(pt),farAir(p,col*fill),vec3f(side,y,seed),vec3f(near,far,smoothstep(7.,24.,pixels)));
+    // One fixed lighting sample at the root. Even a two-pixel crown
+    // follows the hill into shade and takes the colour of the time of day.
+    let uv=saturate(tree.xz*frame.baked.zw);
+    let cell=vec2i(round(uv*vec2f(textureDimensions(horizon)-1u)));
+    let land=textureLoad(horizon,cell,0);
+    let sky=frame.ambient.rgb*skyPast(land)*(.72+.42*y);
+    let direct=frame.direct.rgb*(1.-land.x);
+    // Needles wrap around the trunk. Snow sits on top of the boughs,
+    // catching light from higher up than the needles underneath.
+    let sun=frame.sun.xyz;
+    let rim=side*dot(across,sun);
+    let facing=saturate(.24+.59*rim-.36*dot(p/d,sun)+.35*y*sun.y);
+    let needles=mix(vec3f(.019,.045,.044),vec3f(.048,.104,.075),seed);
+    let snow=(.045+.18*seed)*(.4+.59*y);
+    let col=needles*(1.42*sky+direct*facing)+snow*(sky+direct*saturate(sun.y+.31*rim));
+    return Crown(onScreen(pt),farAir(p,col),vec3f(side,y,seed),vec3f(near,far,smoothstep(7.,24.,pixels)));
 }
 struct Needles {
     @location(0) colour:vec4f,
@@ -95,7 +111,9 @@ struct Needles {
     // Keep the gaps on the branches and soften them as the tree gets smaller.
     let detail=v.fades.z;
     let branch=v.branch.xy;
-    let tuft=field(branch*vec2f(3.,13.)+v.branch.z*142.).x-.5;
+    // Drooping tips and uneven breaks in the snow between layers.
+    let sprays=field(branch*vec2f(3.,13.)+vec2f(0.,1.6*abs(branch.x))+v.branch.z*142.);
+    let tuft=sprays.x-.5;
     let stem=max(.05,1.-branch.y);
     let width=max(.31*stem,.43*fwidth(branch.x));
     let twig=stem*(.62-tuft*.68*detail);
@@ -106,5 +124,5 @@ struct Needles {
     let prefix=array<u32,5>(0u,4u,5u,13u,15u);
     let ends=vec2u(floor(4.*vec2f(v.fades.x,mix(v.fades.x,1.,opacity*v.fades.y))+ign(floor(v.pos.xy))));
     let mask=prefix[min(ends.x,4u)]^prefix[min(ends.y,4u)];
-    return Needles(vec4f(v.shade*(1.+.24*tuft*detail),1.),mask);
+    return Needles(vec4f(v.shade*(1.+(.16*tuft+.31*(sprays.y-.5))*detail),1.),mask);
 }

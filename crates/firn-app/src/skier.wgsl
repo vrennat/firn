@@ -422,24 +422,32 @@ fn knit_rib(x: f32) -> f32 {
     return .5 + .5 * cos(x * (48. / .09));
 }
 
-// Height of the small folds and of the weave, m. Macro textile structure
-// (wool wales, sherpa fleece tufts, baffle seams and ripstop crinkles) stays
-// readable past 3 m. Wind flutter belongs to the `cloth` pass, not here.
-fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f32, macro_w: f32) -> f32 {
+// Height in metres. Long loose folds cross shorter ones at an elbow or
+// knee. Keep both on the cloth as it moves, and filter them separately.
+fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f32, macro_w: f32, folds: vec2f, pocket: f32) -> f32 {
     var h = 0.;
-    if m.folds > 0. {
-        let q = vec2f(at.x * 8.5 + at.y * 2.5, at.y * 20. + at.x * 6.);
-        let warp = noise(q * .5 + 3.);
-        let a = crease(noise(q + warp * 2.0));
-        let b = crease(noise(q * vec2f(1.7, 2.0) + 11. - warp * 1.5));
-        h += m.folds * (saturate(edge.w) * .72 + squeeze * .9) * (a * a * .72 + .38 * b);
+    if m.folds > 0. && folds.x > 0. {
+        let warp = field(at * vec2f(6., 8.) + 3.).xy - .5;
+        let broad = crease(noise(vec2f(at.x * 5., at.y * 14. + at.x * 5.) + warp));
+        let pinch = crease(noise(vec2f(at.x * 10., at.y * 28. - at.x * 8.) + 11. - warp));
+        // A broad roll and a sharper valley under compression. Shell cloth
+        // holds a crease even where softer materials would lie flat.
+        let slack = saturate(edge.w + .8 * squeeze);
+        let roll = folds.x * (broad * broad - .28);
+        let valley = folds.y * (.16 - pinch * pinch * pinch) * (.52 + .48 * squeeze);
+        h = m.folds * slack * (roll + valley) * select(1., 3.2, weave == SHELL);
     }
-    let seam = abs(edge.z);
     if weave == SHELL {
-        // The seam gathers the cloth, with a finer crinkle over the panels.
-        let pull = exp(-seam * 118.);
-        let crimp = noise(at * vec2f(49., 113.)) - .5;
-        h += macro_w * crimp * (.00043 + .00135 * pull) - .00115 * pull;
+        // Raised pocket inside the pack's zip. The piping itself sits
+        // in a groove, with a gathered lip on either side.
+        let seam = abs(edge.z);
+        let pull = exp(-seam * 100.);
+        h += .008 * pocket * smoothstep(.003, .042, -edge.y);
+        h -= .0022 * pull;
+        if macro_w > 0. {
+            let crimp = noise(at * vec2f(49., 113.)) - .5;
+            h += macro_w * crimp * (.00055 + .00145 * pull);
+        }
     }
     if macro_w > 0. {
         if weave == KNIT {
@@ -477,21 +485,24 @@ fn around(d: vec3f, rough: f32) -> vec3f {
     return env;
 }
 
-// What a lens shows: sky over a far ridge over snow, each as bright as it is now. The
-// ridge is drawn here, broad and soft. The crags of the sky map and single tree tops are a
-// row of teeth on so small a mirror.
-fn mirrored(d: vec3f) -> vec3f {
+// A close lens resolves the snowy crags of the environment map. At
+// playing distance retain just a soft ridge between the sky and snow.
+fn mirrored(d: vec3f, pixel: f32) -> vec3f {
+    let near = 1. - smoothstep(.0007, .0035, pixel);
     let level = d.xz / max(length(d.xz), 1e-3);
     let ridge = .04 + .24 * noise(level * 1.4 + 7.) + .05 * noise(level * 4.5 + 3.);
     // Pale over the ridge and deep above, as a small dome shows it.
-    let sky = envReflect(normalize(vec3f(d.x, max(d.y, .16), d.z)), .06) * (1. + .55 * exp(-6. * max(d.y - ridge, 0.)));
+    let up = max(d.y, mix(.16, .025, near));
+    let sky = envReflect(normalize(vec3f(d.x, up, d.z)), mix(.09, .015, near))
+        * (1. + .55 * exp(-6. * max(d.y - ridge, 0.)));
     // Below, the snow at the skier's feet lies in the shade of jacket and nose.
     let snow = envReflect(normalize(vec3f(level.x, min(d.y, -.12) - .15, level.y)), .4) * mix(.42, 1., smoothstep(-.95, .05, d.y));
     let forest = terrainMap(vec3f(0.)).y * (1. - bareLand());
     let hill = mix(snow * vec3f(.42, .50, .62), snow * vec3f(.10, .15, .16), saturate(forest * 1.4));
     // Its foot fades into the snow before it.
     let land = mix(snow, hill, smoothstep(-.12, .55 * ridge, d.y));
-    return mix(land, sky, smoothstep(ridge - .05, ridge + .07, d.y));
+    let horizon = mix(ridge, .07, near);
+    return mix(land, sky, smoothstep(horizon - .05, horizon + .07, d.y));
 }
 
 // Snow on the skier, matching the snow underfoot: crisp sunlit snow albedo,
@@ -537,7 +548,18 @@ struct Shade {
     let yarn_width = max(cloth_width, .4 * pixel);
     let panel = 1. - smoothstep(2., 4., cloth_width / max(pixel, 1e-6));
     let yarn = (1. - smoothstep(.0012, .0032, yarn_width)) * panel;
-    let step_ = fwidth(t.edge);
+    // Shoulder straps in pack.rs span both bound edges in a single
+    // triangle strip. Fold the distance here, after interpolation.
+    var edges = t.edge;
+    let sack = t.slot == 19u && edges.w > .12;
+    if t.slot == 19u && edges.y < -.24 {
+        edges.z -= abs(t.cloth.x);
+    } else if sack && abs(edges.y) < abs(edges.z) {
+        // The zip sits in the piping. Measure its width across that
+        // edge too, including where it turns across the top of the pack.
+        edges.z = -edges.y;
+    }
+    let step_ = fwidth(edges);
     let line = clamp(step_, vec4f(1e-5), vec4f(1.5 * pixel));
     // Metres to a line grow by one for each metre. Where they grow by far more, two panels
     // meet that know of different lines, and there is none.
@@ -549,20 +571,27 @@ struct Shade {
     // Folds, puckers and stitches, from differences on the surface.
     let cloudy = weave != HAIR && weave < MIRROR && (m.folds > 0. || weave != 0u);
     let detail = cloudy && away < 26.;
-    let ax = dpdx(t.cloth);
-    let ay = dpdy(t.cloth);
-    let ex = dpdx(t.edge);
-    let ey = dpdy(t.edge);
+    // The pattern coordinates wrap at the front of each leg and where
+    // sleeves meet the body. A crease can run straight across that cut.
+    let at = select(t.cloth, t.bind.xy + t.bind.z * vec2f(.78, -.36), weave == SHELL);
+    let ax = dpdx(at);
+    let ay = dpdy(at);
+    let ex = dpdx(edges);
+    let ey = dpdy(edges);
     let woven = weave == SHELL || weave == KNIT;
+    // Slot::Pack carries the signed distance to its zip in the piping channel.
+    let pocket = select(0., real.y, sack);
     var hollow = 1.;
     if detail {
         let fine = select(saturate(1.6 - w * 420.), yarn, weave == KNIT);
-        let width = select(w, yarn_width, woven);
+        let width = select(select(w, yarn_width, woven), .70 * pixel, weave == SHELL);
         let large = select(saturate(1.95 - width * 220.), 1. - smoothstep(.003, .006, width), weave == KNIT);
-        let macro_w = large * select(1., panel, woven);
-        let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
-        let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
-        let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
+        let continuous = select(panel, 1., weave == SHELL);
+        let macro_w = large * select(1., continuous, woven);
+        let folds = continuous * (1. - smoothstep(vec2f(.012, .005), vec2f(.031, .015), vec2f(width)));
+        let h = relief(m, weave, at, edges, t.state.z, fine, macro_w, folds, pocket);
+        let hx = relief(m, weave, at + ax, edges + ex, t.state.z, fine, macro_w, folds, pocket) - h;
+        let hy = relief(m, weave, at + ay, edges + ey, t.state.z, fine, macro_w, folds, pocket) - h;
         let r1 = cross(dy, flat_n);
         let r2 = cross(flat_n, dx);
         let det = dot(dx, r1);
@@ -572,7 +601,7 @@ struct Shade {
         let sane = select(0., min(1., .68 / max(steep, 1e-4)), steep < 6.);
         n = normalize(flat_n - slope * sane);
         if m.folds > 0. {
-            hollow = mix(1., .86 + .25 * saturate(h / (m.folds * 1.45)), saturate(t.edge.w + t.state.z));
+            hollow = 1. - .34 * saturate(-h / m.folds);
         }
     }
 
@@ -585,6 +614,10 @@ struct Shade {
         dye = painted_cloth(m, t, w, max(line.xy, vec2f(.35 * pixel)), real.y);
     }
     var gloss = saturate(m.gloss);
+    // The moulded rubber at the rim stays dull against the clear coat.
+    if t.slot == 3u && weave == 0u {
+        gloss = mix(gloss, .19, inside(edges.y, line.y));
+    }
     if detail && woven && yarn > 0. {
         let fibre = noise(t.cloth * vec2f(280., 425.)) - .5;
         if weave == SHELL {
@@ -596,16 +629,22 @@ struct Shade {
             dye *= 1. + yarn * (.34 * fibre + .16 * (knit_rib(t.cloth.x) - .5));
         }
     }
-    let seam = abs(t.edge.z);
+    let seam = abs(edges.z);
     if m.seam > 0. {
         // A dark join with a row of stitches beside it. The new people tell the
         // sides apart, and have the row on one of them.
         let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.) * real.z;
         dye *= 1. - .62 * join;
+        // Rolled panels meet in a shaded channel wider than the thread.
+        // Conserve its width as it shrinks below a pixel.
+        if weave == SHELL || weave == LEATHER {
+            let width = .006 + .5 * pixel;
+            hollow *= 1. - .40 * real.z * exp(-seam / width) * (.006 / width);
+        }
         if yarn > 0. && (weave == SHELL || weave == LEATHER) {
             let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * .0085;
             let thread = inside(run - .0015, yarn_width);
-            let row = step(0., t.edge.z) * real.z;
+            let row = step(0., edges.z) * real.z;
             let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * thread * yarn;
             dye *= 1. - .21 * exp(-seam * 210.) * real.z * yarn;
             dye = mix(dye, dye * .72 + .10, stitch);
@@ -655,7 +694,11 @@ struct Shade {
     let crust = mix(min(t.contact, skier.state.z), skier.state.z, .16 + .84 * lowHem);
     let remaining = max(0., crust - .22 * warmth) * (1. - .18 * warmth);
     let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * remaining;
-    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth);
+    // Loose powder settles on the shoulder yoke, the hood and the top
+    // of a pack. Use the resting slope so a turn cannot shake it on/off.
+    let shelf = smoothstep(.34, .88, t.ledge);
+    let trap = select(0., .34 * shelf + .16 * saturate(t.state.z + (1. - hollow) * 2.), cloth);
+    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth + trap);
     let load = max(loose, packed);
     var snow = 0.;
     var thick = 0.;
@@ -675,7 +718,6 @@ struct Shade {
         let ridges = mix(.5, grain(s * stretch * 173. + 23.), crumbs);
         let seamTrap = select(0., exp(-seam * 145.) * .42, m.seam > 0.);
         let fold = saturate((1. - hollow) * 3.2 + t.state.z * .75);
-        let shelf = smoothstep(.34, .88, t.ledge);
         let keep = mix(.26, 1., smoothstep(.18, .68, max(max(t.ledge, lowHem), packed)));
         let lie = (.59 * shelf + lowHem * .59 + seamTrap + .56 * fold + cuff * .38)
             * max(keep, saturate(fold + seamTrap + cuff * .7)) + .42 * packed;
@@ -686,7 +728,10 @@ struct Shade {
         let bank = smoothstep(-width, width + .048, level) * smoothstep(.03, .50, want);
         // Grains that stick in the weave beyond the compacted patch.
         let scattered = smoothstep(.55, .73, .18 * lumps + .32 * grit + .5 * flecks);
-        let dust = scattered * smoothstep(.04, .36, want) * .86;
+        // Beyond the last visible crumb keep a thin, patchy dusting.
+        // Otherwise every grain shrinks to the mean before thresholding.
+        let powder = smoothstep(.36, .67, .6 * driftCell + .4 * lumps);
+        let dust = mix(.13 * powder, .86 * scattered, crumbs) * smoothstep(.025, .30, want);
         snow = saturate(max(bank * (.87 + .12 * grit), dust));
         thick = bank * (.36 + .64 * smoothstep(.0, .19, level)) + .25 * dust;
         snowBlend = saturate(.98 * bank + .7 * dust);
@@ -741,6 +786,11 @@ struct Shade {
     let iblFill = envDiffuse(n) * svf * .68;
     // An eye lies deep between the lids, or its white is as bright as snow in the shade.
     var fill = mix(sky + bounce, iblFill, .45) * shut * select(vec3f(1.), vec3f(.80, .72, .60), weave == EYE);
+    if cloth || weave == LEATHER {
+        // Snow lights the undersides, but the open sky above the shadow
+        // side is brighter. Let that light describe the rolls in the shade.
+        fill *= .74 + .65 * skyOn(n);
+    }
     if flesh > 0. {
         // Light that gets into a hollow has gone through skin.
         fill *= mix(vec3f(1.), vec3f(1.12, 1.01, .90) * pow(vec3f(max(shut, .05)), vec3f(-.22, .08, .14)), flesh);
@@ -762,8 +812,12 @@ struct Shade {
         // The coating turns toward its complement at a slant.
         let coat = mix(m.main, m.second + vec3f(.10, .02, .16), .55 * pow(1. - ndv, 1.5));
         // Some of the light comes back from the front of the glass, in its own colour.
-        var seen = mirrored(r) * mix(coat * 1.5 + .02, vec3f(1.), .03 + .97 * pow(1. - ndv, 4.));
-        let glare = pow(saturate(dot(r, sun)), 900.) * 14. + pow(saturate(dot(r, sun)), 60.) * .55;
+        var seen = mirrored(r, pixel) * mix(coat * 1.5 + .02, vec3f(1.), .03 + .97 * pow(1. - ndv, 4.));
+        // The sun spot on the curved lens is about 4 mm wide. As it
+        // shrinks, spread its energy over the pixel instead of flashing.
+        let aligned = saturate(dot(r, sun));
+        let exponent = max(9., 900. / (1. + 25000. * pixel * pixel));
+        let glare = pow(aligned, exponent) * (14. * (exponent + 1.) / 901.) + pow(aligned, 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
         c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
@@ -777,7 +831,8 @@ struct Shade {
     } else if weave == KNIT {
         wrap = .26;
     }
-    let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .55);
+    let contact = select(1., mix(1., open, .50), cloth || weave == LEATHER);
+    let key = frame.direct.rgb * 1.2 * saturate((ndl + wrap) / (1. + wrap)) * lit * mix(1., hollow, .55) * contact;
     var c = dye * (fill + key + lampLight);
     if flesh > 0. {
         // The sun reaches into no hollow, and blood under the skin warms the edge of its shadow.
@@ -811,11 +866,11 @@ struct Shade {
     } else {
         c += min(frame.direct.rgb * fresnel * spark, vec3f(5.));
         let hard_surface = weave == 0u || metal > .25;
-        let smooth_ = select(0., smoothstep(.36, .86, gloss) * mix(.42, 1., metal), hard_surface);
+        let smooth_ = select(0., smoothstep(.30, .72, gloss) * mix(.84, 1., metal), hard_surface);
         if smooth_ > 0. {
             let r = reflect(-v, n);
             let edge = tint + (max_f - tint) * pow(1. - ndv, 5.) * .75;
-            let rough = mix(1. - gloss, max(.20, .68 * (1. - gloss)), metal);
+            let rough = max(.20, (1. - gloss) * mix(.86, .68, metal));
             c = c * (1. - metal * .85) + (around(r, rough) + lampLight * .40) * edge * smooth_ * shut;
         }
     }
@@ -823,6 +878,19 @@ struct Shade {
         // A single soft reflection of the sky, smaller than the pupil.
         let glint = inside(.00077 - length(t.cloth - vec2f(.0017, .0018)), w + .0007);
         c += vec3f(.58, .65, .78) * glint * (.35 + .70 * lit) * svf;
+    }
+    if weave == SHELL || weave == LEATHER {
+        // A broad reflection of the sky on the coated fibres. Grazing
+        // highlights follow the folded normal, even in the skier's shadow.
+        let rim = 1. - ndv;
+        let facing = .5 + .5 * reflect(-v, n).y;
+        c += fill * (.009 + rim * rim * (.034 + .072 * facing));
+    }
+    if cloth {
+        // At a backlit edge the thin raised fibres pass a little sunlight.
+        let through = saturate(-dot(sun, v)) * saturate(.48 - ndl);
+        let edge = pow(1. - ndv, 2.5) * through * shut * lit;
+        c += frame.direct.rgb * edge * (dye * .34 + m.sheen * .32);
     }
     // Restrained grazing pile sheen on wool and fleece without glowing rims.
     let fuzz_exp = select(3.2, 2.4, weave == KNIT || weave == FLEECE);

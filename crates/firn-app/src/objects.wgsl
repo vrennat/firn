@@ -47,6 +47,8 @@ const MAT_ROOF = 7u;
 const MAT_SNOW = 8u;
 const MAT_FOLIAGE = 9u;
 const MAT_WINDOW = 10u;
+// The last silhouette in foliageAlbedo, after the four sprays.
+const BOUGH_SNOW = 4.;
 
 struct Object {
     @invariant @builtin(position) pos: vec4f,
@@ -281,8 +283,15 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     return Placed(p, normalOut, localPos.y * origin.w, bareAmount);
 }
 
+// Hinged snow uses its fourth attribute for the drop back to the wood
+// in placed(). Reuse that channel for its silhouette after placement.
+fn boughSnow(corner: Corner) -> bool {
+    return u32(corner.props.z) == MAT_SNOW && corner.props.y > 1.;
+}
+
 @vertex fn propCut(corner: Corner, copy: Copy) -> Cut {
-    let kind = select(-1., corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
+    let spray = select(-1., corner.props.w, u32(corner.props.z) == MAT_FOLIAGE);
+    let kind = select(spray, BOUGH_SNOW, boughSnow(corner));
     return Cut(onScreen(placed(corner, copy).p), corner.uv, copy.axis.zw, kind);
 }
 
@@ -303,7 +312,7 @@ fn object(corner: Corner, copy: Copy) -> Object {
         vec4f(shine, saturate(at.bare), snow, max(-color.w, 0.)),
         vec2f(at.high, copy.origin.w),
         corner.uv,
-        corner.props.xwz,
+        vec3f(corner.props.x, select(corner.props.w, BOUGH_SNOW, boughSnow(corner)), corner.props.z),
         step(-1.5, copy.atlas.x),
     );
 }
@@ -529,7 +538,9 @@ fn lit(s: Surface) -> vec3f {
         let directDiff = frame.direct.rgb * 1.15 * wrapDiff * light;
         // Backlit subsurface scattering for foliage cards & thin snow rims.
         let backSun = pow(saturate(dot(v, -sun)), 2.8);
-        let foliageGlow = vec3f(.12, .28, .08) * s.through * (frame.direct.rgb * (.18 + .82 * light) * backSun + amb * .45);
+        // Thin needle tips transmit warmer sunlight, deep growth stays cool.
+        let foliageGlow = vec3f(.22, .29, .084) * s.through * s.open
+            * (frame.direct.rgb * (.13 + .87 * light) * backSun + amb * .18);
         let refractGlow = s.ice * (1. - s.snow) * (amb + frame.direct.rgb * (.22 + .78 * light) * pow(saturate(dot(v, -sun) * .5 + .5), 2.));
         col = dye * kd * (amb + directDiff + lamps + s.glow)
             + frame.direct.rgb * light * min(specDirect, vec3f(5.))
@@ -605,8 +616,30 @@ fn paint(t: Object) -> vec4f {
         pigment = fa.rgb * mix(vec3f(1.), t.color * 10., .18) * deep;
         cardSnow = fd.z * smoothstep(-.15, .55, n.y) * (1. - t.surface.y);
         foliageTrans = fd.w * (1. - cardSnow * .7) * deep * deep;
+        if layer < 3 {
+            // The sheen of a continuous flat card overwhelms fine sprays at grazing angles.
+            baseAo *= .72 + .28 * fd.w;
+        }
         rough = mix(.78, .55, cardSnow);
         metallic = 0.;
+    } else if matId == MAT_SNOW && t.props.y > 3.5 {
+        let blur = needleBlur(uvDx, uvDy);
+        let drift = textureSampleLevel(foliageAlbedo, treeSampler, t.pbrUv, i32(BOUGH_SNOW), blur);
+        // Derive the two axes from the moving bough, including its roll.
+        let orient = sign(uvDx.x * uvDy.y - uvDy.x * uvDx.y);
+        let alongU = (wDx * uvDy.y - wDy * uvDx.y) * orient;
+        let alongV = (wDy * uvDx.x - wDx * uvDy.x) * orient;
+        let ripple = drift.xy * 2. - 1.;
+        let bump = ripple.x * alongU / max(length(alongU), 1e-8)
+                 + ripple.y * alongV / max(length(alongV), 1e-8);
+        n = normalize(n + .63 * bump);
+        baseAo *= drift.b;
+        // Light scatters through the thin lip, but the branch core
+        // and the needles under it still block the sun.
+        let rim = smoothstep(.10, .36, abs(t.pbrUv.x - .5));
+        iceGlow = vec3f(.46, .37, .23) * rim * baseAo
+            * smoothstep(-.2, .4, n.y) * rakingLight();
+        rough = .69;
     } else if matId == MAT_WINDOW {
         isWindow = true;
         let litStrength = t.surface.w;
@@ -670,7 +703,9 @@ struct Paint {
 @fragment fn paintedOnce(t: Once) -> Paint {
     let blur = needleBlur(dpdx(t.pbrUv), dpdy(t.pbrUv));
     let color = paint(Object(t.pos, t.p, t.n, t.color, t.surface, t.uv, t.pbrUv, t.props, t.covers));
-    if u32(t.props.z + .5) == MAT_FOLIAGE && gap(round(t.props.y), t.pbrUv, blur) {
+    let mat = u32(t.props.z + .5);
+    let cut = mat == MAT_FOLIAGE || (mat == MAT_SNOW && t.props.y > 3.5);
+    if cut && gap(round(t.props.y), t.pbrUv, blur) {
         discard;
     }
     return Paint(color, coverage(t.fade, t.pos));
