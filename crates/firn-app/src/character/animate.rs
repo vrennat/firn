@@ -1387,6 +1387,7 @@ impl Animator {
             0.
         };
         let loose = free * (1. - tuck);
+        let tucked = free * tuck;
         // Effort can fall away in one tick as a ski unloads. Let the
         // elbows spread and settle at the same rate as the gloves.
         let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
@@ -1573,6 +1574,9 @@ impl Animator {
                 let tuck_target = DVec3::new(sign * 0.10, 0.33, 0.31)
                     .lerp(DVec3::new(sign * 0.12, 0.33, 0.48), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
+                // Leave space for the thumbs and carry the empty gloves
+                // past the knees, with the forearms just outside them.
+                local_target += DVec3::new(sign * 0.05, 0.065, 0.) * tucked;
                 // Empty hands start beside the hips. Swing them up and over
                 // the knees so a half tuck doesn't fold the elbows behind
                 // the ribs. The arc meets both poses at their usual reach.
@@ -1752,7 +1756,7 @@ impl Animator {
             .lerp(DVec3::new(sign * 0.26, -1., -0.28), flight.approach())
             // In a tuck chest-forward points toward the snow. Keep elbows
             // outside the ribs as the hands come together under the chin.
-            .lerp(DVec3::new(sign * 0.35, -0.80, 0.38), tuck);
+            .lerp(DVec3::new(sign * (0.35 + 0.40 * free), -0.80, 0.38), tuck);
             let elbow_local_pole =
                 slide::elbow(&snapshot.grind, sign, elbow_local_pole).normalize();
             // Keep the elbow under the uphill grip, close to the ribs.
@@ -1822,9 +1826,11 @@ impl Animator {
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
-                // Turn the palms slightly down and let the fingers trail.
-                DQuat::from_rotation_y(-sign * 0.45 * loose)
-                    * DQuat::from_rotation_x(0.22 * loose - 0.14)
+                // As the arms come forward, roll the palms toward the
+                // snow and straighten the wrists in line with the sleeves.
+                let roll = 0.45 * loose + 1.10 * tucked;
+                let bend = 0.22 * loose - 0.14 * (1. - tucked);
+                DQuat::from_rotation_y(-sign * roll) * DQuat::from_rotation_x(bend)
             };
             let follow = 1. - (-dt / WRIST_SECS).exp();
             self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();
