@@ -213,7 +213,7 @@ fn lifts_pass_over_a_skiers_head() {
     check_lifts(&built(crate::mountain(crate::HOME).unwrap()));
 }
 
-fn check_lifts(w: &World) {
+pub(super) fn check_lifts(w: &World) {
     assert!(w.ropes().len() >= 2);
     let mut low = vec![];
     let lines = lines(w.mountain());
