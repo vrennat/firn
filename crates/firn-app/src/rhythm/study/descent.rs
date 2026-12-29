@@ -135,6 +135,29 @@ fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
 }
 
 #[test]
+fn box_contact_and_score_do_not_depend_on_display_rate() {
+    let mut reference = None;
+    for hz in [30, 60, 144] {
+        let duration = Run::Flow.length() as f64 - LEAD;
+        let chart = Chart::read(&Run::Flow.clicks());
+        let mut stage = Stage::new(&chart, duration);
+        let mut line = Line::new(chart, duration);
+        for i in 1..=hz * 2 {
+            stage.advance(
+                &mut line,
+                f64::from(i) / f64::from(hz) - LEAD,
+                InputFrame::default(),
+                false,
+            );
+        }
+        let link = line.last.expect("the first accent is on a box");
+        assert_eq!(link.action, Move::Grind);
+        let result = (line.hits, line.score, link.at, link.offset);
+        assert_eq!(*reference.get_or_insert(result), result, "{hz} Hz");
+    }
+}
+
+#[test]
 fn delayed_draw_and_rejoin_keep_the_music_clock() {
     let duration = Run::Flow.length() as f64 - LEAD;
     let chart = Chart::read(&Run::Flow.clicks());
@@ -168,6 +191,19 @@ fn delayed_draw_and_rejoin_keep_the_music_clock() {
         assert_ne!(stage.snap.mode, SkierMode::Crashed);
         assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0021);
         assert!((stage.snap.com.z / crate::rhythm::slope::PACE - time - LEAD).abs() < 0.1);
+    }
+    // Restart discards the solver's sub-millisecond remainder. Repeated
+    // taps between ticks must not accumulate drift against the track.
+    for i in 0..16 {
+        time += 1. / 60.;
+        stage.advance(
+            &mut line,
+            time,
+            if i % 2 == 0 { neutral } else { reset },
+            false,
+        );
+        assert!((line.time - time).abs() < 0.0011);
+        assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0011);
     }
 }
 

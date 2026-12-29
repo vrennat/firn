@@ -235,7 +235,13 @@ impl Line {
             self.score += extra;
             link.points += extra;
         }
-        let bank = self.in_flight && landing;
+        // A ski can touch down one tick before locking onto the box.
+        // A hop of up to 240 ms (120 to confirm air, 120 to settle)
+        // is one move. Skip the landing bonus and let the grind claim it.
+        let short_hop = self
+            .last
+            .is_some_and(|old| old.action == Move::Launch && self.time - old.at <= TAKEOFF_DELAY);
+        let bank = self.in_flight && landing && !short_hop;
         if landing || rail {
             self.in_flight = false;
         }
@@ -246,6 +252,8 @@ impl Line {
         if let Some(old) = self.last {
             let upgrade = match old.action {
                 Move::Slide | Move::Grind if pop => Some((Move::Pop, 0.)),
+                Move::Carve if rail => Some((Move::Grind, 0.)),
+                Move::Launch if rail && short_hop => Some((Move::Grind, -TAKEOFF_DELAY)),
                 Move::Carve if lift => Some((Move::Launch, TAKEOFF_DELAY)),
                 _ => None,
             };
@@ -261,7 +269,7 @@ impl Line {
                         points,
                         offset,
                     });
-                    self.in_flight = true;
+                    self.in_flight = action != Move::Grind;
                     return;
                 }
             }
@@ -376,6 +384,41 @@ mod tests {
         assert_eq!(run.hits, 2);
         assert_eq!(run.best, 1);
         assert_eq!(run.upcoming().count(), 0);
+    }
+
+    #[test]
+    fn a_short_hop_onto_the_box_is_one_grind() {
+        for (parts, carve) in [(1, false), (2, false), (3, false), (1, true), (3, true)] {
+            let mut run = line();
+            let mut s = turn(false);
+            if carve {
+                run.step(0.89, &s);
+                assert_eq!(run.last.unwrap().action, Move::Carve);
+            }
+            s.mode = SkierMode::Airborne;
+            s.events = vec![SimEvent::Takeoff];
+            if parts > 1 {
+                run.step(1.05, &s);
+                s.events.clear();
+            }
+            s.mode = SkierMode::Skiing;
+            s.events.push(SimEvent::Landing { speed: 0.65 });
+            if parts == 3 {
+                run.step(1.059, &s);
+                s.events.clear();
+            }
+            s.grind.on = true;
+            s.events.push(SimEvent::RailOn {
+                matter: firn_sim::grind::Matter::Plastic,
+                speed: 0.65,
+            });
+            run.step(1.06, &s);
+            let link = run.last.unwrap();
+            assert_eq!((run.score, run.hits, run.chain), (200, 1, 1));
+            assert_eq!(link.action, Move::Grind);
+            assert!((link.offset - 0.06).abs() < 1e-6);
+            assert!(!run.in_flight);
+        }
     }
 
     #[test]

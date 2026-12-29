@@ -47,11 +47,12 @@ speed, line and takeoff as usual. The arcs move over the existing snow.
 A cue reaches the short mark in the score strip as its contour reaches the
 boots. Turn, launch, grind, pop or land within 180 ms of the accent. A slide,
 rotation or grab held across it also counts. Each accent scores once. Popping
-can upgrade a slide on the same beat. A linked jump carries a bonus to
-touchdown even between beats. Firn judges a clean trick after contact and
-adds the extra points to that landing. Every three consecutive hits raise
-the multiplier for the next one, up to six times. A miss breaks the chain
-and leaves you free to start another.
+can upgrade a slide on the same beat. A short hop onto a box counts as one
+grind. A linked jump longer than 240 ms carries a bonus to touchdown even
+between beats. Firn judges a clean trick after contact and adds the extra
+points to that landing. Every three consecutive hits raise the multiplier
+for the next one, up to six times. A miss breaks the chain and leaves you
+free to start another.
 
 ## How the ridge works
 
@@ -67,8 +68,11 @@ second accent within reach of the landing, and puts curved boxes in the
 spaces between jumps. Firn's normal solver runs on that snow. This mode
 adds a tailwind toward 36 m/s down-course, steering assistance, lift at the
 lip and more forgiving landings. The camera follows the resulting skier.
-An independent ride keeps its snow, restarts and tricks separate from the
-ordinary run. A file dropped during free skiing leaves that physics alone.
+Each millisecond of simulation checks for contact and trick timing. The
+release prompt stays visible for at least a quarter second while the trick
+is held in flight. An independent ride keeps its snow, restarts and tricks
+separate from the ordinary run. A file dropped during free skiing leaves
+that physics alone.
 
 Music, paths, timing maps and rhythm scores stay out of settings, run files
 and network messages. The normal build omits this feature.
