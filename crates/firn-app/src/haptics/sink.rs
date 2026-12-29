@@ -126,6 +126,14 @@ impl<S: HapticsSink> HapticsController<S> {
 
     /// Polls device hot-plug state, computes the mix for `snap`, and drives the sink.
     pub fn update(&mut self, snap: &Snapshot, dt: f32) -> HapticFrame {
+        self.update_with(|mix, config, strength| mix.step(snap, dt, config, Some(strength)))
+    }
+
+    /// Alternate mixes share hot-plug, focus, pause and mute handling.
+    pub(crate) fn update_with(
+        &mut self,
+        frame: impl FnOnce(&mut HapticMix, &HapticsConfig, f32) -> HapticFrame,
+    ) -> HapticFrame {
         self.sink.poll();
         if !self.sink.is_connected() {
             // Discard transients while absent so they cannot reach the next pad.
@@ -140,7 +148,7 @@ impl<S: HapticsSink> HapticsController<S> {
             }
             return HapticFrame::ZERO;
         }
-        let mut frame = self.mix.step(snap, dt, &self.config, Some(self.strength));
+        let mut frame = frame(&mut self.mix, &self.config, self.strength);
         if self.reverse_triggers {
             frame.triggers.swap(0, 1);
         }

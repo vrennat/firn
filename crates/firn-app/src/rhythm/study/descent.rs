@@ -524,3 +524,50 @@ fn pictures() {
         assert!(child.wait().unwrap().success());
     }
 }
+
+#[test]
+fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
+    use crate::haptics::{HapticsConfig, mix::HapticMix};
+    let mut continuous = HapticMix::new();
+    let cfg = HapticsConfig::default();
+    let mut active = 0;
+    let mut before = 0;
+    let mut streak = 0;
+    let mut longest = 0;
+    let mut posts = [0; 2];
+    let mut stopped = false;
+    run(false, |_, stage, line| {
+        let old = continuous.step(&stage.snap, 1. / HZ as f32, &cfg, Some(1.));
+        before += usize::from(old.mean() > 0.001);
+        let signal = stage.feedback(1.);
+        assert!(stage.feedback(0.).is_silent());
+        if !signal.is_silent() {
+            active += 1;
+            streak += 1;
+            longest = longest.max(streak);
+            if !stopped {
+                stage.clear_pulse();
+                assert!(stage.feedback(1.).is_silent());
+                stopped = true;
+            }
+        } else {
+            streak = 0;
+        }
+        if let Some(link) = line.last
+            && let Move::Gate(side) = link.action
+            && line.time - link.at < 1. / HZ as f64
+        {
+            let direction = signal.right.mean() - signal.left.mean();
+            assert!(direction * side.sign() as f32 > 0.);
+            posts[usize::from(direction > 0.)] += 1;
+        }
+    });
+    println!(
+        "{before} free-ski frames, {active} contact frames, longest {longest} of {} frames",
+        Run::Flow.length() * HZ
+    );
+    assert!(active > 0 && active < before / 2);
+    assert!(longest <= HZ / 4);
+    assert!(posts.iter().all(|&n| n >= 3));
+    assert!(stopped);
+}

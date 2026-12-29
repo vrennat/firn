@@ -10,6 +10,7 @@ mod hud;
 mod lights;
 mod line;
 mod player;
+mod pulse;
 mod show;
 mod slalom;
 mod slope;
@@ -291,6 +292,9 @@ impl Rhythm {
         let playing = visible && live(game);
         player.set_volume(playing.then_some(game.settings.volumes.master));
         if !playing {
+            if let Some(stage) = &mut self.stage {
+                stage.clear_pulse();
+            }
             return;
         }
         match player.time() {

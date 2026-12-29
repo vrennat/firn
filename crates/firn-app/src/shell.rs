@@ -750,15 +750,24 @@ impl Game {
             self.session.settings.adaptive_triggers,
         );
         self.haptics.set_focused(self.focused);
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let stage = self.rhythm.stage(&self.session);
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let haptics_active = haptics_active
+            && (stage.is_none()
+                || (!self.cursor.occluded
+                    && !self.cursor.suspended
+                    && self.session.photo.is_none()));
         self.haptics.set_paused(!haptics_active);
         if haptics_active {
-            let skier = &self.session.last_snapshot;
             #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-            let skier = self
-                .rhythm
-                .stage(&self.session)
-                .map_or(skier, |stage| &stage.snap);
-            self.haptics.update(skier, dt as f32);
+            if let Some(stage) = stage {
+                self.haptics.update_with(|_, _, gain| stage.feedback(gain));
+            } else {
+                self.haptics.update(&self.session.last_snapshot, dt as f32);
+            }
+            #[cfg(any(not(feature = "rhythm"), target_arch = "wasm32"))]
+            self.haptics.update(&self.session.last_snapshot, dt as f32);
         } else {
             self.haptics.sink_mut().poll();
         }

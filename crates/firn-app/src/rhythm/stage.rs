@@ -28,6 +28,7 @@ pub(crate) struct Stage {
     pub(super) seed: f32,
     chase: Chase,
     assist: super::assist::Assist,
+    pulse: super::pulse::Pulse,
     pub(crate) clock: f64,
     down: f64,
     restart: bool,
@@ -62,6 +63,7 @@ impl Stage {
             view,
             chase: Chase::default(),
             assist: Default::default(),
+            pulse: Default::default(),
             clock: -LEAD,
             down: 0.,
             restart: false,
@@ -70,6 +72,14 @@ impl Stage {
             fade: 0.,
         };
         (stage, line)
+    }
+
+    pub fn feedback(&self, strength: f32) -> crate::haptics::mix::HapticFrame {
+        self.pulse.frame(self.clock, strength)
+    }
+
+    pub(super) fn clear_pulse(&mut self) {
+        self.pulse = Default::default();
     }
 
     pub(super) fn let_go(&self) -> bool {
@@ -124,6 +134,7 @@ impl Stage {
         self.clock = self.snap.time - LEAD;
         self.chase = Chase::default();
         self.assist = Default::default();
+        self.clear_pulse();
         if self.down >= REJOIN {
             self.fade = 1.;
         }
@@ -150,6 +161,7 @@ impl Stage {
         self.fade = (self.fade - (dt * 2.8) as f32).max(0.);
         // Device presentation time is authoritative. Subdivide a slow
         // redraw so Ride's 50 ms frame limit never throws away a beat.
+        let before = self.clock;
         let end = self.clock + dt;
         self.snap.events.clear();
         let mut events = Vec::new();
@@ -175,6 +187,7 @@ impl Stage {
                 self.down = 0.;
             }
         }
+        self.pulse.listen(before, self.clock, &events, line);
         self.snap.events = events;
         let held = [input.steer(), input.stance(), input.body(), input.side()]
             .iter()
