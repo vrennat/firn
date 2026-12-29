@@ -418,7 +418,7 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     // Test every jump on boilerplate (hardest landings) for both glide and tuck+pop.
     w.apply_with_workers(&presets()[3], &SnowTuning::default(), 1);
     let jumps = leaps(&w);
-    assert!(jumps.len() >= 19, "expected Alderhorn jumps, got {}", jumps.len());
+    assert!(jumps.len() >= 24, "expected Alderhorn jumps, got {}", jumps.len());
     for jump in &jumps {
         for way in [WAYS[0], WAYS[3]] {
             let from = jump.near[usize::from(way.tuck)];
@@ -434,7 +434,7 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     // Test every rail on winter snow for clearance, height above snow, spacing, and real rideability.
     w.apply_with_workers(&presets()[0], &SnowTuning::default(), 1);
     let rails = w.rails();
-    assert!(rails.len() >= 15, "expected strengthened Alderhorn rail park, got {}", rails.len());
+    assert!(rails.len() >= 20, "expected strengthened Alderhorn rail park, got {}", rails.len());
     for (idx, rail) in rails.iter().enumerate() {
         let name = &rail.plan.name;
         let mut s = 0.0;
