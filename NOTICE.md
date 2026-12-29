@@ -27,5 +27,6 @@ credits each contributor and documents the edits and generated sound effects.
 
 Rust dependencies and their embedded assets, including the fonts supplied
 by egui, retain their respective licenses. [Cargo.lock](https://github.com/vrennat/firn/blob/main/Cargo.lock)
-lists the exact crate versions. Include the applicable notices when
-redistributing a compiled build.
+lists the exact crate versions. The native packages include the applicable
+texts in `THIRD-PARTY-LICENSES.txt`. Keep that file and the accompanying
+credits with the program when redistributing it.

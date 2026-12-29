@@ -11,7 +11,7 @@
     <key>CFBundleIconFile</key>
     <string>Firn.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>local.firn.integration</string>
+    <string>io.github.vrennat.firn</string>
     <key>CFBundleVersion</key>
     <string>5</string>
     <key>CFBundleShortVersionString</key>

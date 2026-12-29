@@ -42,6 +42,9 @@ for folder in "$HOME" "$PWD" "$build_dir" "$cargo_home" "${cargo_home%/.cargo}";
     fi
 done
 cp packaging/macos/Firn.icns LICENSE NOTICE.md assets/audio/SOURCES.md "$bundle/Contents/Resources/"
+triple=$(rustc -vV | awk '/^host:/ {print $2}')
+[[ "$triple" == *-apple-darwin ]]
+python3 -IB packaging/notices.py "$triple" "$bundle/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 cp packaging/macos/Info.plist "$bundle/Contents/"
 # Which build it is: the day and the commit.
 plutil -replace CFBundleVersion -string "$(date +%Y.%m.%d)" "$bundle/Contents/Info.plist"

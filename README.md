@@ -57,14 +57,18 @@ commit ID for screenshots and feedback. Unstamped development builds show
 Requires the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml)
 (`1.100.1`, with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target).
 
+Packaging also needs Python 3.9 or newer. The [packaging guide](packaging/README.md)
+covers the locked dependency notices, Windows cross-builds, and the Developer ID
+signature and notarization of Mac downloads.
+
 ### Windows and Linux
 
-Each package is built on its own system, with one command, and lands in `dist` with a checksum:
+The native packaging commands produce an archive and its SHA-256 checksum in `dist`.
 
 - **Windows 10 or 11:** `powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1`
   makes a ZIP with `Firn.exe` and the license and credits. It needs the Visual Studio Build Tools with the
-  Windows SDK. Nobody has signed the program, so Windows asks before the first start: *More
-  info*, then *Run anyway*.
+  Windows SDK. The executable is unsigned. Extract the whole ZIP into a fresh folder
+  before running it.
 - **Linux:** `bash packaging/linux/build.sh` makes a tar.gz. Unpack it and start `firn/bin/firn`, or
   follow the `README` in it to put Firn into the menu of the desktop. Building needs the
   development files of ALSA and udev (`libasound2-dev libudev-dev pkg-config` on Ubuntu). The

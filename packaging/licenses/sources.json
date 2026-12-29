@@ -1,0 +1,169 @@
+{
+  "07e286e24b046cf39e5c367daa2770b805a64692": {
+    "crates": [
+      "gilrs 0.11.2",
+      "gilrs-core 0.6.8"
+    ],
+    "files": [
+      "gilrs-terms.txt"
+    ],
+    "repo": "gilrs-project/gilrs"
+  },
+  "4c9460b644b27168d16fdadf646f4390aab2250f": {
+    "crates": [
+      "ecolor 0.38.1",
+      "egui 0.38.1",
+      "egui-wgpu 0.38.1",
+      "egui-winit 0.38.1",
+      "emath 0.38.1",
+      "epaint 0.38.1",
+      "epaint_default_fonts 0.38.1"
+    ],
+    "files": [
+      "egui-terms.txt"
+    ],
+    "repo": "emilk/egui"
+  },
+  "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2": {
+    "crates": [
+      "block2 0.5.1",
+      "objc-sys 0.3.5"
+    ],
+    "files": [
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "5237cbf081d04ef75a1f6a207b4018e7c1ae7438": {
+    "crates": [
+      "objc2 0.5.3"
+    ],
+    "files": [
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b": {
+    "crates": [
+      "objc2-app-kit 0.3.2",
+      "objc2-audio-toolbox 0.3.2",
+      "objc2-core-audio 0.3.2",
+      "objc2-core-audio-types 0.3.2",
+      "objc2-core-foundation 0.3.2",
+      "objc2-core-graphics 0.3.2",
+      "objc2-foundation 0.3.2",
+      "objc2-io-kit 0.3.2",
+      "objc2-metal 0.3.2",
+      "objc2-quartz-core 0.3.2"
+    ],
+    "files": [
+      "objc2-sdk.txt",
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "8271551172eb6fa4cba47369aedd93790c623df9": {
+    "crates": [
+      "profiling 1.0.18"
+    ],
+    "files": [
+      "profiling-terms.txt"
+    ],
+    "repo": "aclysma/profiling"
+  },
+  "82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748": {
+    "crates": [
+      "dispatch 0.2.0"
+    ],
+    "files": [
+      "objc2-terms.txt"
+    ],
+    "repo": "SSheldon/rust-dispatch"
+  },
+  "8852b424193ca41602281b3d7540d7c8ed51e49a": {
+    "crates": [
+      "dispatch2 0.3.1"
+    ],
+    "files": [
+      "objc2-sdk.txt",
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4": {
+    "crates": [
+      "spirv 0.4.0+sdk-1.4.341.0"
+    ],
+    "files": [
+      "rspirv-terms.txt"
+    ],
+    "repo": "gfx-rs/rspirv"
+  },
+  "8d214f5477365ffcbcbb7de058c86ed9a518efb7": {
+    "crates": [
+      "objc2-encode 4.1.0"
+    ],
+    "files": [
+      "objc2-sdk.txt",
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "97c3bb9b2363c0b46ac1633858bf1054fd02a980": {
+    "crates": [
+      "dasp_sample 0.11.0"
+    ],
+    "files": [
+      "sample-terms.txt"
+    ],
+    "repo": "rustaudio/sample"
+  },
+  "b4167b582b2f75f9a1be75495c41b765344fd03c": {
+    "crates": [
+      "block2 0.6.2"
+    ],
+    "files": [
+      "objc2-sdk.txt",
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df": {
+    "crates": [
+      "objc2 0.6.5"
+    ],
+    "files": [
+      "objc2-sdk.txt",
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "e282618be4c3a3b9542957e0c8540e9588472ce8": {
+    "crates": [
+      "objc2-app-kit 0.2.2",
+      "objc2-foundation 0.2.2"
+    ],
+    "files": [
+      "objc2-terms.txt"
+    ],
+    "repo": "madsmtm/objc2"
+  },
+  "f3026222559c7f5f46d8f25cb7404de68eb149f0": {
+    "crates": [
+      "accesskit 0.25.2"
+    ],
+    "files": [
+      "accesskit-terms.txt"
+    ],
+    "repo": "AccessKit/accesskit"
+  },
+  "f5c82a7986ab40b61fc11969cdc10a243e73c175": {
+    "crates": [
+      "clipboard-win 5.5.1"
+    ],
+    "files": [
+      "clipboard-win-terms.txt"
+    ],
+    "repo": "DoumanAsh/clipboard-win"
+  }
+}

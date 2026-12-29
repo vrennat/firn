@@ -10,27 +10,45 @@ fi
 
 target=${CARGO_TARGET_DIR:-target}
 # A copy without Git has to be told its commit.
-FIRN_COMMIT=${FIRN_COMMIT:-$(git rev-parse --short HEAD)}
+FIRN_COMMIT=${FIRN_COMMIT:-$(git rev-parse --short=8 HEAD)}
 export FIRN_COMMIT
 version=$(sed -n '/CFBundleShortVersionString/{n;s/[^0-9.]//g;p;}' packaging/macos/Info.plist)
 # The program does not tell in whose folders it was built.
-folders=("--remap-path-prefix=$PWD=firn" "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo")
-export CARGO_ENCODED_RUSTFLAGS="${folders[0]}"$'\x1f'"${folders[1]}"
+mkdir -p "$target"
+build_dir=$(cd "$target" && pwd -P)
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=firn"$'\x1f'"--remap-path-prefix=$cargo_home=cargo"$'\x1f'"--remap-path-prefix=$build_dir=build"
 cargo build --locked --release -p firn-app --bin firn-app --target-dir "$target"
 name=Firn-Linux-$(uname -m)
 bundle=dist/firn
 binary=$bundle/bin/firn
+[[ ! -L dist && ! -L "$bundle" ]]
+rm -rf "$bundle"
+rm -f "dist/$name.tar.gz" "dist/$name.tar.gz.sha256" "dist/$name.debug"
 
 # The folders are those of ~/.local, so that it can also be unpacked there.
 install -D -m 755 "$target/release/firn-app" "$binary"
 install -Dm644 -t "$bundle/share/doc/firn" LICENSE NOTICE.md assets/audio/SOURCES.md
+triple=$(rustc -vV | awk '/^host:/ {print $2}')
+[[ "$triple" == *-linux-gnu ]]
+python3 -IB packaging/notices.py "$triple" "$bundle/share/doc/firn/THIRD-PARTY-LICENSES.txt"
 install -D -m 644 packaging/linux/firn.desktop "$bundle/share/applications/firn.desktop"
 install -D -m 644 packaging/macos/Firn.svg "$bundle/share/icons/hicolor/scalable/apps/firn.svg"
 # The line numbers stay here. The names stay in, for the log of a crash.
 objcopy --only-keep-debug "$binary" "dist/$name.debug"
 strip --strip-debug "$binary"
 objcopy --add-gnu-debuglink="dist/$name.debug" "$binary"
-if ldd "$binary" | grep "not found"; then
+for folder in "$HOME" "$PWD" "$build_dir" "$cargo_home"; do
+    case "$folder" in ""|"/") continue ;; esac
+    if LC_ALL=C grep -aFq -- "$folder/" "$binary"; then
+        echo "A local path remains in the executable." >&2
+        exit 1
+    else
+        [[ $? == 1 ]] || exit 1
+    fi
+done
+libraries=$(ldd "$binary")
+if grep "not found" <<<"$libraries"; then
     exit 1
 fi
 # Functions marked `w` are used only where they are there.
