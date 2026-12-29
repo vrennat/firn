@@ -74,7 +74,9 @@ impl OptionsTab {
             ],
             // The browser owns the window and frame pacing.
             Self::Display if cfg!(target_arch = "wasm32") => &[Resolution, ShowFps],
-            Self::Display => &[Fullscreen, VSync, FrameRate, Resolution, ShowFps],
+            Self::Display => &[
+                Fullscreen, VSync, FrameRate, Resolution, BuildLabel, ShowFps,
+            ],
             Self::Graphics => &[
                 OptionId::Graphics,
                 FarShadows,
@@ -126,6 +128,7 @@ pub enum OptionId {
     Bloom,
     Sharpening,
     UiSize,
+    BuildLabel,
     ShowFps,
     MasterVolume,
     SnowVolume,
@@ -305,6 +308,7 @@ impl OptionId {
             Self::Bloom => "Bloom & lens flare",
             Self::Sharpening => "Sharpening",
             Self::UiSize => "Menu & HUD size",
+            Self::BuildLabel => "Build label",
             Self::ShowFps => "Performance overlay",
             Self::MasterVolume => "Master volume",
             Self::SnowVolume => "Skis & snow",
@@ -362,8 +366,9 @@ impl OptionId {
                 "Bring out fine edges in the scene, especially at lower render scales."
             }
             Self::UiSize => "Resize text, menus and the on-snow HUD together.",
+            Self::BuildLabel => "The version always appears in menus and feedback.",
             Self::ShowFps if cfg!(target_arch = "wasm32") => "Show frames per second.",
-            Self::ShowFps => "Show frame rate, render scale and what limits performance.",
+            Self::ShowFps => "Detailed adds the target, render scale and performance limits.",
             Self::MasterVolume => "Adjust all sound together. Set to zero to mute.",
             Self::SnowVolume => "Edges, spray, pole pushes and impacts.",
             Self::WindVolume => "Air rushing past as you pick up speed.",
@@ -380,7 +385,7 @@ impl OptionId {
             Self::ReducedMotion => &mut s.reduced_motion,
             Self::Fullscreen => &mut s.fullscreen,
             Self::VSync => s.vsync.get_or_insert(true),
-            Self::ShowFps => &mut s.show_fps,
+            Self::BuildLabel => &mut s.build_label_menus_only,
             Self::FarShadows => &mut s.graphics.far_shadows,
             Self::Shading => &mut s.graphics.shading,
             Self::Bloom => &mut s.graphics.bloom,
@@ -480,7 +485,18 @@ impl OptionId {
                 &["Small", "Normal", "Large"],
                 index_of(&UI_SIZES, s.ui_size),
             ),
-            Self::ShowFps => on(s.show_fps),
+            Self::BuildLabel => Choice(&["Always", "Menus"], usize::from(s.build_label_menus_only)),
+            Self::ShowFps if cfg!(target_arch = "wasm32") => on(s.show_fps),
+            Self::ShowFps => {
+                let index = if !s.show_fps {
+                    0
+                } else if s.fps_only {
+                    1
+                } else {
+                    2
+                };
+                Choice(&["Off", "FPS", "Detailed"], index)
+            }
             Self::MasterVolume => amount(s.volumes.master),
             Self::SnowVolume => amount(s.volumes.snow),
             Self::WindVolume => amount(s.volumes.wind),
@@ -524,6 +540,10 @@ impl OptionId {
                 Self::Resolution => s.resolution = RESOLUTIONS[i],
                 Self::Graphics => s.tier = TIERS[i],
                 Self::UiSize => s.ui_size = UI_SIZES[i],
+                Self::ShowFps => {
+                    s.show_fps = i != 0;
+                    s.fps_only = !cfg!(target_arch = "wasm32") && i == 1;
+                }
                 _ => *self.toggle(s).expect("binary option") = i == 1,
             },
         }
@@ -598,6 +618,35 @@ mod tests {
             (old.ski_controls, old.fov, old.rumble),
             (SkiControls::TwoFeet, 72., 0.42)
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn display_choices_keep_old_overlays_and_round_trip() {
+        use crate::settings::MemoryStorage;
+        use OptionId::{BuildLabel, ShowFps};
+        let storage = MemoryStorage::default();
+        let overlay = |s: &UserSettings| ShowFps.control(s, None);
+        let labels = &["Off", "FPS", "Detailed"];
+        let mut s = UserSettings::from_ron_recover("(show_fps: true)");
+        assert_eq!(overlay(&s), Control::Choice(labels, 2));
+        assert!(!s.build_label_menus_only);
+        assert!(!ShowFps.adjust(&mut s, 1, None));
+        assert!(ShowFps.adjust(&mut s, -1, None));
+        assert_eq!(overlay(&s), Control::Choice(labels, 1));
+
+        let mut s = UserSettings::from_ron_recover("(show_fps: false)");
+        assert_eq!(overlay(&s), Control::Choice(labels, 0));
+        assert!(!ShowFps.set(&mut s, Value::Index(3), None));
+        assert!(BuildLabel.adjust(&mut s, 1, None));
+        for i in [1, 2, 0] {
+            assert!(ShowFps.adjust(&mut s, 0, None));
+            s.save(&storage).unwrap();
+            s = UserSettings::load(&storage);
+            assert_eq!(overlay(&s), Control::Choice(labels, i));
+            assert_eq!(s.show_fps, i != 0);
+            assert!(s.build_label_menus_only);
+        }
     }
 
     #[test]

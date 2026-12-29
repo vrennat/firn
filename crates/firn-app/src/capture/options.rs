@@ -141,7 +141,7 @@ pub(crate) fn run(
     game.render_cfg.scale = 0.812;
     draw(Some("17-auto"), game, KeyboardMouse)?;
     game.fps = 141.;
-    select(game, ShowFps, Index(1));
+    select(game, ShowFps, Index(2));
     draw(Some("17-counter"), game, KeyboardMouse)?;
     select(game, ShowFps, Index(0));
     game.render_cfg.scale = 1.;

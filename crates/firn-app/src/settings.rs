@@ -656,6 +656,11 @@ pub struct UserSettings {
     pub lens_snow: f32,
     pub ui_size: UiSize,
     pub show_fps: bool,
+    /// Older native saves with show_fps enabled showed the full overlay.
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
+    pub fps_only: bool,
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
+    pub build_label_menus_only: bool,
     /// Native window options. The browser owns them.
     pub fullscreen: bool,
     /// Whether pictures wait for the screen. Not said in files from before the option:
@@ -727,6 +732,8 @@ impl Default for UserSettings {
             lens_snow: 1.0,
             ui_size: UiSize::Normal,
             show_fps: false,
+            fps_only: false,
+            build_label_menus_only: false,
             fullscreen: false,
             vsync: None,
             frame_rate: FrameRate::Display,

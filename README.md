@@ -396,7 +396,7 @@ behind the skier. Press `O` or Y / Triangle again to return to Follow.
 In orbit, push forward or back to change distance. **Save photo** writes
 a new PNG to **Pictures/Firn** or starts a browser download. The photo
 uses the window's proportions and leaves out the tools and version stamp,
-even with the grid on. Ordinary screenshots and feedback keep the stamp.
+even with the grid on. Feedback always keeps the stamp.
 
 ### Mountain map
 
@@ -504,6 +504,10 @@ Progress is local. Returning players keep their existing equipment and
 access settings. Character features are always available.
 
 ## Settings and run logs
+
+In native **Settings → Display**, choose **FPS** for a single counter or
+**Detailed** to include the target, render scale and performance limits.
+Set **Build label** to **Menus** to hide the version during runs and replays.
 
 User settings (including saved pins and your skier's look) are stored in:
 

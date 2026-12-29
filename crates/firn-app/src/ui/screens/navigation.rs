@@ -1148,6 +1148,48 @@ fn replay_becoming_available_preserves_the_get_up_target() {
 }
 
 #[test]
+fn display_choices_keep_the_build_in_feedback_and_menus() {
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    let visible = |game: &mut GameSession, label: &str| {
+        painted(&ctx, game, size, vec![])
+            .0
+            .iter()
+            .any(|(t, _)| t == label)
+    };
+    let stamp = crate::version::SCREEN_LABEL.as_str();
+    game.apply_command(UiCommand::OpenSettings);
+    click(&mut game, "Display");
+    click(&mut game, "Menus");
+    click(&mut game, "Detailed");
+    assert!(game.settings.show_fps && !game.settings.fps_only);
+    click(&mut game, "FPS");
+    assert!(game.settings.show_fps && game.settings.fps_only);
+    assert!(visible(&mut game, stamp));
+    click(&mut game, "Done");
+    game.begin_drop_in();
+    ski(&mut game, 80);
+    game.fps = 120.;
+    assert_eq!(game.screen, Screen::Skiing);
+    assert!(visible(&mut game, "120 FPS"));
+    assert!(!visible(&mut game, stamp));
+    game.note_open = true;
+    assert!(visible(&mut game, stamp));
+    game.note_open = false;
+    game.focus_lost();
+    assert_eq!(game.screen, Screen::Pause);
+    assert!(visible(&mut game, stamp));
+    game.apply_command(UiCommand::EnterReplay);
+    assert_eq!(game.screen, Screen::Replay);
+    assert!(!visible(&mut game, stamp));
+    game.note_open = true;
+    assert!(visible(&mut game, stamp));
+}
+
+#[test]
 fn display_focus_reaches_both_ends_and_cancel_returns_to_the_same_row() {
     let mut game = session();
     game.apply_command(UiCommand::OpenSettings);
@@ -1308,6 +1350,8 @@ fn performance_overlay_distinguishes_fixed_scale_from_a_graphics_limit() {
     goal.limit = FrameRate::Unlimited;
     goal.sync = false;
     assert_eq!(fps_lines(&game).0, "120 FPS  ·  Unlimited");
+    game.settings.fps_only = true;
+    assert_eq!(fps_lines(&game), ("120 FPS".into(), None));
 }
 
 #[test]

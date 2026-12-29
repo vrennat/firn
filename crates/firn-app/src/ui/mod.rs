@@ -333,7 +333,7 @@ impl UiOverlay {
             let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
             if self.replaces_hud() {
-                screens::paint_version(ctx, &theme, scale);
+                screens::paint_version(ctx, &theme, session, scale);
             } else {
                 cmd = screens::draw_screen(ctx, &theme, session, device, scale);
             }

@@ -51,7 +51,7 @@ pub fn draw_screen(
     if session.photo.is_some() {
         let command = photo::draw(ctx, theme, session, device, scale);
         paint_toast(ctx, theme, session, scale);
-        paint_version(ctx, theme, scale);
+        paint_version(ctx, theme, session, scale);
         return command;
     }
     let below = match session.screen {
@@ -83,7 +83,7 @@ pub fn draw_screen(
     {
         paint_toast(ctx, theme, session, scale);
     }
-    let mut top = paint_version(ctx, theme, scale);
+    let mut top = paint_version(ctx, theme, session, scale);
     if session.settings.show_fps
         && (!matches!(session.screen, Screen::Settings { .. }) || session.settings_preview)
     {
@@ -98,7 +98,20 @@ pub fn draw_screen(
 
 /// Also present on the frame saved with feedback, even with the skiing HUD off.
 /// Return the first free row for the other top-right indicators.
-pub(super) fn paint_version(ctx: &egui::Context, theme: &UiTheme, scale: f32) -> f32 {
+pub(super) fn paint_version(
+    ctx: &egui::Context,
+    theme: &UiTheme,
+    session: &GameSession,
+    scale: f32,
+) -> f32 {
+    if session.settings.build_label_menus_only
+        && matches!(session.screen, Screen::Skiing | Screen::Replay)
+        && !session.note_open
+        && session.confirm.is_none()
+        && session.photo.is_none()
+    {
+        return ctx.content_rect().top() + 8. * scale;
+    }
     let p = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::unique("version"),
@@ -145,7 +158,9 @@ fn paint_toast(ctx: &egui::Context, theme: &UiTheme, session: &GameSession, scal
 fn fps_lines(session: &GameSession) -> (String, Option<String>) {
     let fps = format!("{:.0} FPS", session.fps);
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(p) = &session.pacing {
+    if !session.settings.fps_only
+        && let Some(p) = &session.pacing
+    {
         let unlimited = !p.goal.sync && p.goal.limit == crate::settings::FrameRate::Unlimited;
         let target = p.goal.period().recip();
         let first = if unlimited {
