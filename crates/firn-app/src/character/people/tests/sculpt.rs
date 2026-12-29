@@ -2,6 +2,42 @@
 use super::*;
 use crate::character::look::{FACES, Sculpt};
 
+fn edit(i: usize, step: u8) -> Sculpt {
+    let mut edits = Sculpt::default();
+    edits.0[i] = step;
+    edits
+}
+
+#[test]
+fn the_last_step_can_change_the_silhouette_without_losing_fine_adjustments() {
+    // Distances in mm from the midline, or depths in profile, on the
+    // unscaled head. The first two clicks stay in the portrait range.
+    for (i, p, axis, travel) in [
+        (0, [53.5, -2., 3.], 0, 15.),
+        (1, [0., -27., 98.5], 2, 18.),
+        (2, [65., 58., 60.], 0, 8.),
+        (8, [24.9, 10.1, 89.4], 0, 10.),
+        (9, [0., 12.2, 104.9], 2, 3.),
+    ] {
+        for face in 0..FACES.len() {
+            let at = |step| {
+                Form::of(Body::default(), face, edit(i, step))
+                    .face
+                    .moved(p.into())[axis]
+            };
+            for dir in [-1_i8, 1] {
+                let [first, second, end] =
+                    [1, 2, 3].map(|n| (at((4 + n * dir) as u8) - at(0)) * f32::from(dir));
+                assert!(first > 0. && (second - 2. * first).abs() < 0.0001);
+                assert!(
+                    second < travel / 2. && end >= travel,
+                    "face {face} feature {i} direction {dir}: {first} {second} {end}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn inherited_landmarks_and_the_fit_of_the_neck_are_preserved() {
     for body in bodies() {
