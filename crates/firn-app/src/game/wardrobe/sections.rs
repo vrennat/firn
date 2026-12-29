@@ -36,7 +36,6 @@ impl Section {
             ],
             Self::Gear => &[
                 Tab::Part(Skis),
-                Tab::Part(Poles),
                 Tab::Part(Headwear),
                 Tab::Part(Eyewear),
                 Tab::Part(Pack),
@@ -51,18 +50,18 @@ impl Section {
 }
 
 impl Tab {
-    pub(crate) fn section(self) -> Section {
+    pub(crate) fn section(self) -> Option<Section> {
         if self == Self::Share {
-            return Section::Looks;
+            return Some(Section::Looks);
         }
-        Section::ALL
-            .into_iter()
-            .find(|s| s.tabs().contains(&self))
-            .expect("wardrobe section")
+        Section::ALL.into_iter().find(|s| s.tabs().contains(&self))
     }
 
     pub(super) fn next_part(self, by: i32) -> Self {
-        let tabs = self.section().tabs();
+        let Some(section) = self.section() else {
+            return self;
+        };
+        let tabs = section.tabs();
         let at = tabs.iter().position(|&t| t == self).expect("wardrobe part");
         tabs[(at as i32 + by).rem_euclid(tabs.len() as i32) as usize]
     }
@@ -116,11 +115,13 @@ mod tests {
             .into_iter()
             .flat_map(|s| s.tabs().iter().copied())
             .collect();
-        assert_eq!(all.len(), Part::ALL.len() + 2);
+        assert_eq!(all.len(), Part::ALL.len() - 1 + 2);
         for tab in Tab::all() {
             assert_eq!(all.iter().filter(|&&t| t == tab).count(), 1, "{tab:?}");
-            assert!(tab.section().tabs().contains(&tab));
+            assert!(tab.section().unwrap().tabs().contains(&tab));
         }
+        assert_eq!(Tab::POLES.section(), None);
+        assert!(!all.contains(&Tab::POLES));
         assert!(!all.contains(&Tab::Share));
     }
 }

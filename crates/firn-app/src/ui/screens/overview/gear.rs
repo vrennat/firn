@@ -1,7 +1,11 @@
 //! Each visible row is independent. The highlight follows its current
 //! choice, and the outline and arrows show which row takes horizontal input.
 use super::*;
-use crate::game::GearRow;
+use crate::{
+    character::look::Part,
+    game::{GearRow, wardrobe::Row},
+    ui::prompts::paint_badge,
+};
 use egui::Mesh;
 use firn_sim::ski::SkiShape;
 
@@ -210,16 +214,19 @@ pub(super) fn draw(
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter();
     let width = bounds.width();
-    let s = scale.min(width / 370.).min(height / 276.);
-    let gap = 6. * s;
-    let content = height.min(456. * s);
-    let heading_h = 28. * s;
-    let space = content - 2. * heading_h - 86. * s;
-    let skis_h = space * 0.57;
+    let s = scale.min(width / 370.).min(height / 300.);
+    let gap = 4. * s;
+    let content = height.min(490. * s);
+    let heading_h = 24. * s;
+    let detail_h = 52. * s;
+    let poles_h = 32. * s;
+    let space = content - 3. * (heading_h + gap) - detail_h - poles_h - 6. * s;
+    let skis_h = space * 0.56;
     let time_h = space - skis_h;
     let left = bounds.left();
     let top = bounds.top();
-    let light_top = top + heading_h + skis_h + 72. * s;
+    let poles_top = top + heading_h + gap + skis_h + detail_h;
+    let light_top = poles_top + heading_h + gap + poles_h + 6. * s;
 
     let heading = |y, title: &str, row| {
         let focus = session.gear_row == row;
@@ -240,7 +247,7 @@ pub(super) fn draw(
             let style = session.pad_style();
             let size = 0.86 * s;
             let w = glyph.width(device, style, size);
-            crate::ui::prompts::paint_badge(
+            paint_badge(
                 p,
                 theme,
                 center + vec2(width - w, 0.),
@@ -332,7 +339,7 @@ pub(super) fn draw(
     let (description, profile) = feel(session.settings.ski);
     let detail = pos2(left, skis_top + skis_h);
     p.text(
-        detail + vec2(0., 19. * s),
+        detail + vec2(0., 15. * s),
         Align2::LEFT_CENTER,
         description,
         FontId::proportional(16. * s),
@@ -345,12 +352,67 @@ pub(super) fn draw(
         shape.waist * 1000.
     );
     p.text(
-        detail + vec2(0., 41. * s),
+        detail + vec2(0., 35. * s),
         Align2::LEFT_CENTER,
         specs,
         FontId::proportional(13.5 * s),
         theme.text_muted(),
     );
+
+    heading(poles_top, "Poles", GearRow::Poles);
+    let preview = Rect::from_min_size(
+        pos2(left + width - 223. * s, poles_top),
+        vec2(159. * s, heading_h),
+    );
+    let hit = ui
+        .interact(
+            preview,
+            ui.scope_id().with("pole_preview"),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if hit.clicked() {
+        cmd = UiCommand::PreviewPoles;
+    }
+    let glyph = PromptGlyph::NextOutfit;
+    let style = session.pad_style();
+    let start = preview.left_center();
+    paint_badge(p, theme, start, glyph, device, style, s * 0.86);
+    p.text(
+        start + vec2(glyph.width(device, style, s * 0.86) + 7. * s, 0.),
+        Align2::LEFT_CENTER,
+        "Preview & colours",
+        FontId::proportional(14. * s),
+        if hit.hovered() {
+            theme.text_primary()
+        } else {
+            theme.accent()
+        },
+    );
+    let poles = Part::Poles
+        .styles()
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| Row::Style.offered(Part::Poles, i, session.settings.progress));
+    let pitch = (width + gap) / poles.clone().count().max(1) as f32;
+    for (column, (i, style)) in poles.enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(left + column as f32 * pitch, poles_top + heading_h + gap),
+            vec2(pitch - gap, poles_h),
+        );
+        if tile(
+            ui,
+            rect,
+            ("pole", i),
+            usize::from(session.settings.look.part(Part::Poles).style) == i,
+            session.gear_row == GearRow::Poles,
+            theme,
+            s,
+        ) {
+            cmd = UiCommand::SelectPoles(i);
+        }
+        label(rect, style.name, rect.center().y);
+    }
 
     heading(light_top, "Time of day", GearRow::Light);
     let pitch = (width + gap) / TimeOfDay::ALL.len() as f32;

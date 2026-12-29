@@ -1157,7 +1157,7 @@ mod tests {
                         KeyY | KeyO => pad.north = true,
                         KeyC => pad.dpad_up = true,
                         KeyM => pad.touchpad = true,
-                        Space => pad.rt = 1.,
+                        BracketRight | Space => pad.rt = 1.,
                         _ => unreachable!(),
                     }
                 }
@@ -1203,6 +1203,23 @@ mod tests {
             assert_eq!(game.overview_tab, OverviewTab::GearAndLight);
             let light = game.settings.time_of_day;
             let ski = game.settings.ski;
+            let kit = game.settings.look;
+            press(&mut game, ArrowDown);
+            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+            press(&mut game, ArrowRight);
+            assert_ne!(game.settings.look, kit);
+            assert_eq!(game.settings.ski, ski);
+            press(&mut game, ArrowLeft);
+            assert_eq!(game.settings.look, kit);
+            press(&mut game, BracketRight);
+            assert_eq!(game.wardrobe.as_ref().unwrap().tab, Tab::POLES);
+            press(&mut game, ArrowLeft);
+            assert!(!game.settings.look.has_poles());
+            press(&mut game, KeyY);
+            assert_eq!(game.settings.look, kit);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Overview);
+            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
             press(&mut game, ArrowDown);
             assert_eq!(
                 game.settings.time_of_day, light,
@@ -1212,6 +1229,8 @@ mod tests {
             assert_ne!(game.settings.time_of_day, light);
             assert_eq!(game.settings.ski, ski);
             let next_light = game.settings.time_of_day;
+            press(&mut game, ArrowUp);
+            assert_eq!(game.gear_row, crate::game::GearRow::Poles);
             press(&mut game, ArrowUp);
             press(&mut game, ArrowLeft);
             assert_ne!(game.settings.ski, ski);

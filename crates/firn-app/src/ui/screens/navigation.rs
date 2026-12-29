@@ -71,7 +71,9 @@ fn screenshots_identify_the_build_without_covering_other_readouts() {
 
 #[test]
 fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
+    use crate::{character::look::Part, settings::MemoryStorage};
     let mut game = session();
+    let storage = MemoryStorage::default();
     let ctx = egui::Context::default();
     game.settings.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, vec2(960., 540.), text);
@@ -79,6 +81,21 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Powder.name());
     assert_eq!(game.gear_row, crate::game::GearRow::Skis);
+    click(&mut game, "Park");
+    let poles = game.settings.look.part(Part::Poles);
+    assert_eq!(Part::Poles.styles()[usize::from(poles.style)].name, "Park");
+    click(&mut game, "Preview & colours");
+    click(&mut game, "None");
+    assert!(!game.settings.look.has_poles());
+    let labels = painted(&ctx, &mut game, vec2(960., 540.), vec![]).0;
+    assert!(!labels.iter().any(|(s, _)| matches!(
+        s.as_str(),
+        "Shaft" | "Grip" | "Basket" | "Random" | "Section"
+    )));
+    click(&mut game, "Undo");
+    click(&mut game, "Done");
+    assert_eq!(game.gear_row, crate::game::GearRow::Poles);
+    assert_eq!(game.settings.look.part(Part::Poles), poles);
     click(&mut game, "Night");
     assert_eq!(game.gear_row, crate::game::GearRow::Light);
     let move_across = |game: &mut GameSession, right| {
@@ -111,11 +128,16 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     assert_eq!(game.settings.ski, SkiPreset::FlatTail);
     assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
     click(&mut game, "Low Sun");
+    click(&mut game, "None");
+    assert!(!game.settings.look.has_poles());
+    game.flush_settings(&storage);
+    assert_eq!(UserSettings::load(&storage).look.part(Part::Poles), poles);
     click(&mut game, "Pause");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.ride.snapshot().tick, at);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
     assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+    assert_eq!(game.settings.look.part(Part::Poles), poles);
 }
 
 #[test]
@@ -296,7 +318,10 @@ fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
     let bar = top.iter().find(|(t, _)| t == "Done").unwrap().1;
     assert!(skin.bottom() + 36. < bar.top() - 14., "{skin:?} {bar:?}");
     click(&mut game, "Gear");
-    click(&mut game, "Poles");
+    click(&mut game, "Skis");
+    let gear = painted(&ctx, &mut game, size, vec![]).0;
+    assert!(gear.iter().any(|(text, _)| text == "Headwear"));
+    assert!(!gear.iter().any(|(text, _)| text == "Poles"));
     click(&mut game, "Clothing");
     click(&mut game, "Jacket");
     click(&mut game, "Main");
