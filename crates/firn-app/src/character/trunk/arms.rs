@@ -80,6 +80,32 @@ fn outside(turn: &mut DQuat, to: DVec3, out: DVec3, distance: f64, weight: f64) 
     }
 }
 
+/// Angle about the snow normal to clear a sleeve. The closest point can
+/// slide off the elbow on the first turn. Check again to avoid overshooting.
+fn past_sleeve(axis: DVec3, sleeve: [DVec3; 2], thick: f64, pads: [(DVec3, f64); 3]) -> f64 {
+    let mut angle = 0_f64;
+    for _ in 0..2 {
+        let swing = DQuat::from_axis_angle(axis, angle);
+        let mut next = 0_f64;
+        for (to, radius) in pads {
+            let p = swing * to;
+            let (_, t) = closest([p, p], sleeve);
+            let out = p - sleeve[0].lerp(sleeve[1], t);
+            let need = thick + radius - out.length();
+            let lever = axis.cross(p).dot(out.normalize_or_zero());
+            if lever > 0. {
+                // Fade the correction where turning barely helps.
+                next = next.max(angle + need * lever / (lever * lever + 0.0025));
+            }
+        }
+        if next == 0. {
+            return 0.;
+        }
+        angle = next.min(0.25);
+    }
+    angle
+}
+
 /// A skier without poles. The wrist angle is relative to the forearm,
 /// including the physical bend of the wrist during a fall.
 pub struct FreeArm {
@@ -88,6 +114,8 @@ pub struct FreeArm {
     pub flex: f64,
     pub wrist: DQuat,
     pub elbow_room: f64,
+    /// The forearm underneath the skier and how much weight it carries.
+    pub brace: Option<([DVec3; 2], f64)>,
 }
 
 impl Trunk {
@@ -107,6 +135,7 @@ impl Trunk {
             flex,
             wrist,
             elbow_room,
+            brace,
         } = arm;
         if self.tree.is_some() || self.guiding {
             return self.sleeve(side, joint, upper, flex, skeleton, dt);
@@ -151,12 +180,24 @@ impl Trunk {
         // turns. Keep the elbow and wrist angles as the shoulder yields.
         let palm = lower * wrist;
         let sign = if side == 0 { 1. } else { -1. };
-        for (offset, radius) in [
+        let pads = [
             (DVec3::new(-0.004 * sign, -0.136, -0.023), 0.028),
             (DVec3::new(-0.004 * sign, -0.136, 0.042), 0.028),
             (DVec3::new(-0.014 * sign, -0.102, 0.077), 0.017),
-        ] {
-            support(cuff + palm * offset * hand_scale, radius * hand_scale);
+        ]
+        .map(|(offset, radius)| (cuff + palm * offset * hand_scale, radius * hand_scale));
+        for (to, radius) in pads {
+            support(to, radius);
+        }
+        if let Some((sleeve, weight)) = brace {
+            // Swing the thumb clear of the opposite elbow in the plane
+            // of the snow. Each pad stays at its fitted height.
+            let axis = up * sign;
+            let sleeve = sleeve.map(|p| p - joint.p);
+            let thick = (0.078 * (1. + 0.17 * skeleton.girth) + elbow_room) * scale;
+            let pads = pads.map(|(p, r)| (turn * p, r));
+            let angle = past_sleeve(axis, sleeve, thick, pads);
+            turn = DQuat::from_axis_angle(axis, angle * weight) * turn;
         }
         let shoulder = joint.q.conjugate() * turn * upper;
         (joint.q * socket(shoulder, false, skeleton.limits), hinge)
@@ -587,6 +628,7 @@ fn a_free_sleeve_still_clears_an_attached_ski_on_the_open_slope() {
         flex: 0.08,
         wrist: DQuat::IDENTITY,
         elbow_room: 0.,
+        brace: None,
     };
     let (upper, hinge) = trunk.free_arm(0, arm, &skeleton, None, 1. / 60.);
     let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
@@ -616,6 +658,7 @@ fn a_short_skiers_fingers_reach_farther_than_the_scaled_arm() {
         flex: 0.08,
         wrist,
         elbow_room: 0.,
+        brace: None,
     };
     let (upper, hinge) = trunk.free_arm(1, arm, &skeleton, None, 1. / 60.);
     let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
@@ -624,6 +667,49 @@ fn a_short_skiers_fingers_reach_farther_than_the_scaled_arm() {
     // The outside tip of a mitten on the shortest body.
     let tip = cuff + lower * wrist * DVec3::new(0.009, -0.149, -0.024);
     assert!((0.0..0.015).contains(&tip.y), "fingers {tip:?}");
+}
+
+#[test]
+fn a_free_mitten_slides_beside_the_supporting_sleeve_without_lifting() {
+    let hill = DQuat::from_rotation_z(0.32);
+    let skeleton = Skeleton::default();
+    let joint = RigidTransform::new(hill * DVec3::Y * 0.60, hill);
+    let wrist = DQuat::from_rotation_x(0.50);
+    for (side, sign) in [1., -1.].into_iter().enumerate() {
+        let sleeve = [0.29, 0.57].map(|z| hill * DVec3::new(-0.025 * sign, 0.067, z));
+        let fit = |weight| {
+            let mut trunk = Trunk::default();
+            trunk.snow.up = hill * DVec3::Y;
+            trunk.snow.firm = 1.;
+            let arm = FreeArm {
+                joint,
+                upper: hill * DQuat::from_rotation_x(-0.25),
+                flex: 0.65,
+                wrist,
+                elbow_room: -0.013,
+                brace: Some((sleeve, weight)),
+            };
+            let (upper, hinge) = trunk.free_arm(side, arm, &skeleton, None, 1. / 60.);
+            let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
+            let lower = upper * hinge;
+            let cuff = elbow + lower * DVec3::NEG_Y * skeleton.forearm_len;
+            let thumb = cuff + lower * wrist * DVec3::new(-0.014 * sign, -0.105, 0.079);
+            let (_, along) = closest([thumb, thumb], sleeve);
+            let gap = thumb.distance(sleeve[0].lerp(sleeve[1], along));
+            assert!(hinge.angle_between(DQuat::from_rotation_x(-0.65)) < 1e-6);
+            (gap, thumb.dot(trunk.snow.up), cuff)
+        };
+        let (before, height, start) = fit(0.);
+        let (half, _, _) = fit(0.5);
+        let (after, rested, end) = fit(1.);
+        assert!(
+            before < 0.04 && before < half && half < after,
+            "thumb to sleeve axis {before} -> {half} -> {after} m"
+        );
+        assert!(after > 0.078, "thumb to sleeve axis {after} m");
+        assert!((rested - height).abs() < 1e-6);
+        assert!(end.distance(start) < 0.06);
+    }
 }
 
 #[test]
@@ -645,6 +731,7 @@ fn a_resting_free_arm_keeps_its_bend_and_leaves_room_for_the_mitten() {
                 flex: bend,
                 wrist,
                 elbow_room: -0.013,
+                brace: None,
             };
             let (upper, hinge) = trunk.free_arm(side, arm, &skeleton, None, 1. / 60.);
             let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;

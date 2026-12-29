@@ -302,7 +302,13 @@ fn cut(style: u8) -> &'static Cut {
 
 /// How far the sleeve stands out from a shell at the elbow.
 pub(in crate::character) fn sleeve_room(style: u8) -> f64 {
-    f64::from(cut(style).arms)
+    let cut = cut(style);
+    // A light touch compresses about half the loft between the seams.
+    let loft = match (cut.quilt, cut.vest) {
+        (Some([_, puff]), false) => 0.25 * puff,
+        _ => 0.,
+    };
+    f64::from(cut.arms + loft)
 }
 
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {

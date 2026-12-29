@@ -1523,7 +1523,19 @@ impl Animator {
         });
 
         let mut shortfall = [None; 2];
-        for (side_idx, sign) in [(0usize, 1.0f64), (1usize, -1.0f64)] {
+        // When lying on one side, seat the lower arm first. The other
+        // glove can then come to rest beside the fitted sleeve.
+        let mut sides = [(0usize, 1.0f64), (1usize, -1.0f64)];
+        let side_on = if !equipped && snapshot.mode == SkierMode::Crashed {
+            (spine3_tf.q * DVec3::X).dot(self.trunk.snow.up)
+        } else {
+            0.
+        };
+        if side_on > 0. {
+            sides.reverse();
+        }
+        let mut brace = None;
+        for (side_idx, sign) in sides {
             let (b_clav, b_upper, b_fore, b_hand, b_pole) = if side_idx == 0 {
                 (
                     Bone::ClavicleL,
@@ -1924,6 +1936,7 @@ impl Animator {
                     flex: elbow,
                     wrist: wrist_q,
                     elbow_room: people::sleeve_room(self.look.part(Part::Jacket).style),
+                    brace,
                 };
                 let slope = skiing.then(|| {
                     (
@@ -1950,6 +1963,9 @@ impl Animator {
             let grip_offset = self.skeleton.local_offset(b_hand, b_pole);
             let grip_p = hand_tf.point(grip_offset);
             if !equipped {
+                if side_on.abs() > 0.35 {
+                    brace = Some(([mid, wrist], fall * smoothstep(0.35, 0.80, side_on.abs())));
+                }
                 // Keep the finger bones in the hand's frame for grabs and
                 // falls. Skip pole targeting, strap inertia and plants.
                 let fist = [Bone::FistL, Bone::FistR][side_idx];
