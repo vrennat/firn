@@ -1,5 +1,6 @@
 //! Everything past the loader works in stereo frames. Neither the file name
 //! nor any embedded metadata is part of a song or an error.
+use super::Cancel;
 use std::io::Read;
 use std::path::Path;
 
@@ -16,7 +17,13 @@ pub(super) struct Song {
 
 type Loaded = Result<Song, &'static str>;
 
+#[cfg(test)]
 pub(super) fn open(path: &Path) -> Loaded {
+    load(path, &Cancel::default())
+}
+
+pub(super) fn load(path: &Path, cancel: &Cancel) -> Loaded {
+    cancel.check()?;
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -28,22 +35,45 @@ pub(super) fn open(path: &Path) -> Loaded {
     } else {
         return Err(INVALID);
     };
-    let meta = path.symlink_metadata().map_err(|_| UNREADABLE)?;
+    // Check the opened file and keep using that handle through the last read.
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err(UNREADABLE);
+    }
+    let mut file = options.open(path).map_err(|_| UNREADABLE)?;
+    let meta = file.metadata().map_err(|_| UNREADABLE)?;
     if !meta.is_file() {
         return Err(UNREADABLE);
     }
     if meta.len() > MAX_BYTES {
         return Err(LARGE);
     }
-    let file = std::fs::File::open(path).map_err(|_| UNREADABLE)?;
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| UNREADABLE)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(LARGE);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        cancel.check()?;
+        let n = file.read(&mut buffer).map_err(|_| UNREADABLE)?;
+        if n == 0 {
+            break;
+        }
+        if (bytes.len() + n) as u64 > MAX_BYTES {
+            return Err(LARGE);
+        }
+        bytes.extend_from_slice(&buffer[..n]);
     }
-    decode(&bytes)
+    decode(&bytes, cancel)
 }
 
 fn limit(rate: u32, channels: usize) -> Result<usize, &'static str> {
@@ -53,7 +83,7 @@ fn limit(rate: u32, channels: usize) -> Result<usize, &'static str> {
     Ok(MAX_SECONDS * rate as usize)
 }
 
-fn mp3(bytes: &[u8]) -> Loaded {
+fn mp3(bytes: &[u8], cancel: &Cancel) -> Loaded {
     let mut reader = nanomp3::SliceReader::<i16>::with_options(
         bytes,
         nanomp3::Options::default().skip_scan(true),
@@ -64,6 +94,11 @@ fn mp3(bytes: &[u8]) -> Loaded {
     let mut frames = Vec::new();
     // Bound the actual output, independent of any length in a tag.
     while let Some(block) = reader.read_frame().map_err(|_| INVALID)? {
+        // SliceReader rejects midstream format changes by default.
+        cancel.check()?;
+        if !block.len().is_multiple_of(channels) {
+            return Err(INVALID);
+        }
         if frames.len() + block.len() / channels > max {
             return Err(LARGE);
         }
@@ -81,7 +116,7 @@ fn mp3(bytes: &[u8]) -> Loaded {
 
 // A deliberately narrow RIFF reader. Unknown chunks include metadata and
 // artwork. Skip them without interpreting their contents or trusting sizes.
-fn wave(bytes: &[u8]) -> Loaded {
+fn wave(bytes: &[u8], cancel: &Cancel) -> Loaded {
     let (header, rest) = bytes.split_at_checked(12).ok_or(INVALID)?;
     if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
         return Err(INVALID);
@@ -91,6 +126,7 @@ fn wave(bytes: &[u8]) -> Loaded {
     let mut chunks = rest.get(..length).ok_or(INVALID)?;
     let mut format = None;
     while let Some((chunk, tail)) = chunks.split_at_checked(8) {
+        cancel.check()?;
         let len = word(&chunk[4..]);
         let data = tail.get(..len).ok_or(INVALID)?;
         chunks = tail.get(len + (len & 1)..).ok_or(INVALID)?;
@@ -112,15 +148,16 @@ fn wave(bytes: &[u8]) -> Loaded {
                 if len / stride > max {
                     return Err(LARGE);
                 }
-                let frames = data
-                    .chunks_exact(stride)
-                    .map(|f| {
+                let mut frames = Vec::with_capacity(len / stride);
+                for block in data.chunks(64 * 1024) {
+                    cancel.check()?;
+                    frames.extend(block.chunks_exact(stride).map(|f| {
                         [
                             i16::from_le_bytes([f[0], f[1]]),
                             i16::from_le_bytes([f[stride - 2], f[stride - 1]]),
                         ]
-                    })
-                    .collect();
+                    }));
+                }
                 return Ok(Song { rate, frames });
             }
             _ => {}
@@ -146,14 +183,31 @@ mod tests {
     #[test]
     fn skips_odd_metadata_and_expands_mono_without_reading_past_the_end() {
         let mut bytes = wave_bytes();
-        let song = wave(&bytes).unwrap();
+        let song = wave(&bytes, &Cancel::default()).unwrap();
         assert_eq!(song.rate, 44_100);
         assert_eq!(song.frames, [[0; 2], [i16::MIN; 2]]);
         for n in 0..bytes.len() {
-            assert!(wave(&bytes[..n]).is_err());
+            assert!(wave(&bytes[..n], &Cancel::default()).is_err());
         }
         bytes[16..20].fill(255);
-        assert!(wave(&bytes).is_err());
+        assert!(wave(&bytes, &Cancel::default()).is_err());
+    }
+
+    #[test]
+    fn a_stopped_job_skips_io_decoding_and_chart_analysis() {
+        let cancel = Cancel::default();
+        let worker = cancel.clone();
+        let song = wave(&wave_bytes(), &worker).unwrap();
+        cancel.stop();
+        assert_eq!(
+            load(Path::new("absent.wav"), &worker).err(),
+            Some("Music off")
+        );
+        assert_eq!(wave(&wave_bytes(), &worker).err(), Some("Music off"));
+        assert_eq!(
+            super::super::Chart::analyse(&song, &worker).err(),
+            Some("Music off")
+        );
     }
 
     #[test]
@@ -163,7 +217,7 @@ mod tests {
             open(Path::new("absent/private.MP3")).err(),
             Some(UNREADABLE)
         );
-        assert_eq!(mp3(&wave_bytes()).err(), Some(INVALID));
+        assert_eq!(mp3(&wave_bytes(), &Cancel::default()).err(), Some(INVALID));
         assert!(limit(0, 1).is_err());
         assert!(limit(48_000, 0).is_err());
         assert!(limit(48_000, 3).is_err());

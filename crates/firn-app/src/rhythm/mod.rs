@@ -24,15 +24,45 @@ use player::Player;
 pub(crate) use show::Show;
 pub(crate) use slope::Slope;
 use stage::Stage;
-use std::{path::PathBuf, thread};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
 use winit::keyboard::KeyCode;
 
 type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
 
+// The importer owns its file, analysis and device setup. Keep its handle
+// until it finishes so cancelling never lets two imports run at once.
+#[derive(Default, Clone)]
+struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn check(&self) -> Result<(), &'static str> {
+        if self.stopped() {
+            Err("Music off")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Rhythm {
     loading: Option<thread::JoinHandle<Loaded>>,
-    cancelled: bool,
+    cancel: Cancel,
     launch: bool,
     in_run: bool,
     song: Option<(Line, Player)>,
@@ -55,7 +85,7 @@ fn message(game: &mut GameSession, text: impl Into<String>) {
 impl Rhythm {
     pub fn start(&mut self, game: &mut GameSession, path: PathBuf) {
         self.file(game, path);
-        self.launch = self.loading.is_some() && !self.cancelled;
+        self.launch = self.loading.is_some() && !self.cancel.stopped();
     }
 
     pub fn starting(&self) -> bool {
@@ -82,13 +112,16 @@ impl Rhythm {
         // One bounded import at a time. A bad replacement leaves the
         // playing track alone. Even device setup stays off the game thread.
         let generate = game.screen == Screen::Title || self.stage.is_some();
+        self.cancel = Cancel::default();
+        let cancel = self.cancel.clone();
         let job = thread::Builder::new()
             .name("firn-rhythm".into())
             .spawn(move || {
-                let song = decode::open(&path)?;
+                let song = decode::load(&path, &cancel)?;
                 drop(path);
                 let duration = song.frames.len() as f64 / f64::from(song.rate);
-                let chart = Chart::read(&song);
+                let chart = Chart::analyse(&song, &cancel)?;
+                cancel.check()?;
                 if chart.silent() {
                     return Err("This track is silent. Choose another.");
                 }
@@ -98,11 +131,11 @@ impl Rhythm {
                 } else {
                     (Line::new(chart, duration), None)
                 };
+                cancel.check()?;
                 Ok((line, Player::start(song)?, stage))
             });
         match job {
             Ok(job) => {
-                self.cancelled = false;
                 self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
                 self.loading = Some(job);
             }
@@ -183,7 +216,7 @@ impl Rhythm {
     }
 
     fn stop(&mut self) {
-        self.cancelled = true;
+        self.cancel.stop();
         self.in_run = false;
         self.launch = false;
         self.song = None;
@@ -196,7 +229,9 @@ impl Rhythm {
             return;
         }
         match key {
-            KeyCode::KeyJ if self.song.is_some() || (self.loading.is_some() && !self.cancelled) => {
+            KeyCode::KeyJ
+                if self.song.is_some() || (self.loading.is_some() && !self.cancel.stopped()) =>
+            {
                 self.stop();
                 message(game, "Music off");
             }
@@ -224,12 +259,12 @@ impl Rhythm {
         // not a single audio callback has been delivered yet.
         if !offline || !solo(game) || self.in_run && game.screen == Screen::Title {
             self.stop();
-        } else if self.song.is_some() || self.loading.is_some() && !self.cancelled {
+        } else if self.song.is_some() || self.loading.is_some() && !self.cancel.stopped() {
             self.in_run |= game.screen == Screen::Skiing;
         }
         if self.loading.as_ref().is_some_and(|job| job.is_finished())
             && let Some(job) = self.loading.take()
-            && !self.cancelled
+            && !self.cancel.stopped()
         {
             let launch = std::mem::take(&mut self.launch);
             match job.join().unwrap_or(Err("Couldn’t read this track.")) {
