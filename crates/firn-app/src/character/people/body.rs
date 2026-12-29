@@ -172,7 +172,12 @@ impl Form {
     pub fn face_point(&self) -> impl Fn(Vec3) -> Vec3 + '_ {
         let skull = self.skull();
         move |p| {
-            let temple = step(53., 69., p.x) * step(66., 43., p.z);
+            let mut temple = step(53., 69., p.x) * step(66., 43., p.z);
+            if matches!(self.sculpt.0[0], 1 | 7) {
+                // Carry the jaw around its corner under the ear. Otherwise
+                // its widest point forms a spike ahead of the cheek.
+                temple *= step(17., 48., p.y).max(step(65., 74., p.x));
+            }
             let q = self.face.moved(p);
             if temple > 0. && self.sculpt != Sculpt::default() {
                 q.lerp(skull.moved(p), temple)
