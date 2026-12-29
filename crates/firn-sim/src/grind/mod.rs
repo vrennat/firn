@@ -606,13 +606,28 @@ impl Grind {
         // the skis will land below, but keep the same approach window
         // when a bump briefly takes the weight off both skis.
         let guide = s.tune.rail_guide;
-        // When already heading across the lip, take the sideways speed
-        // out gradually. Leave a parallel line and an active turn alone.
+        // Allow time to arrest a diagonal drift. An active turn keeps
+        // the short window even on a fast approach to a thin rail.
+        let quiet = 1. - smoothstep(0., 0.35, fabs(stick));
         let crossing = smoothstep(0.05, 0.12, fabs(aside) / speed)
             * (1. - smoothstep(rail.half(), rail.half() + 0.6, fabs(coming)))
-            * (1. - smoothstep(0., 0.35, fabs(stick)));
+            * quiet;
         let strength = if guide > 0.0 {
-            let left = fmax(to_start / guide, -seen.s / 8.0) / (1. + crossing);
+            // A thin bar needs both skis across it at touchdown, even
+            // when the skier sails well past its nose.
+            let early = if rail.half() < 0.3 {
+                smoothstep(14., 20., speed) * quiet
+            } else {
+                0.
+            };
+            // In switch, leave room for the second foot to come up onto
+            // a wide top. Only help if already travelling toward the box.
+            let window = if !rail.narrow() && s.tricks.in_switch() && side * aside < 0. {
+                guide + fmax(1. - guide, 0.) * quiet
+            } else {
+                guide
+            };
+            let left = fmax(to_start / window, -seen.s / 8.0) / (1. + fmax(early, crossing));
             1.0 - smoothstep(0.45, 1.0, left)
         } else {
             1.0
