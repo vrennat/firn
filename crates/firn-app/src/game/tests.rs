@@ -168,7 +168,8 @@ fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
 
 #[test]
 fn park_shortcut_cycles_real_alderhorn_drops_and_exits_to_the_full_list() {
-    let mut g = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    let fresh = UserSettings::load(&MemoryStorage::default());
+    let mut g = GameSession::new_sync(fresh, true).unwrap();
     assert!(
         g.title_items()
             .iter()

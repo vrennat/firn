@@ -1603,7 +1603,8 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     });
     let target = texture.create_view(&Default::default());
 
-    let mut settings = UserSettings::default();
+    // Match the starter kit and earned gear rules of a first launch.
+    let mut settings = UserSettings::from_ron_recover(crate::settings::DEFAULT_SETTINGS_RON);
     if let Some(id) = map_place {
         if id != crate::settings::TEST_HILL {
             crate::find_mountain(id)?;
