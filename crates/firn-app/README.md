@@ -4,21 +4,20 @@ Run `cargo run --release -p firn-app` and choose **Drop in** to ski your last ru
 
 ```sh
 cargo run --release -p firn-app -- --drop 6
-cargo run --release -p firn-app -- --mountain firn --drop 2
-cargo run --release -p firn-app -- --test-hill
+cargo run --release -p firn-app -- --mountain alderhorn --drop 8
 cargo run --release -p firn-app -- --smoke 10
 ```
 
-The timed window opens with the tuning panel visible. Drop numbers follow the file of the place. On Mount Firn:
+The timed window opens with the tuning panel visible. Drop numbers follow
+[the Alderhorn file](../../data/mountains/alderhorn.ron).
 
 | Drop | Start |
 | --- | --- |
-| 1 | Bellwether |
-| 2 | Needle Gate |
-| 3 | Kestrel Comb |
-| 4 | Blue Amphitheatre |
-| 5 | Chalk Flute |
-| 6 | Lantern Road |
+| 1–4 | Bell Run, North Bowl, The Notch, White Pines |
+| 5–7 | Blue Ice, Copper Road, Fox Hollow |
+| 8–9 | Freight Yard, Spillway |
+| 10–11 | Bobbin, Pendulum |
+| 12–13 | Top to Town, Juniper Park |
 
 ## Controls
 
@@ -86,7 +85,7 @@ cargo xtask capture powder --size 3024x1964 --tier medium --frames 96 --out evid
 | Snow spray | `spray-all`, or `spray-` followed by `straight-powder`, `turns-powder`, `stop-powder`, `stop-groomed`, `carve-groomed`, `turns-ice`, `stop-ice`, `turns-crust`, `turns-corn`, `landing`, `crash-powder`, `crash-groomed` or `turns-storm` |
 | Test Hill | `sled`, `groomed-carve`, `powder-trench`, `far-tracks`, `ice`, `vista` |
 
-`--mountain ID` draws another place than the first, and `--capture drop --mountain ID --drop N` one drop of it. The other world scenes stand at fixed positions chosen for that one.
+For offline comparison, `--capture drop --mountain ID --drop N` draws a start by number, including on retired terrain. Interactive play always uses Alderhorn.
 
 The default size is 1920×1080. Captures go to `evidence/3` for sled and `evidence/6` otherwise. Override the directory with `--out`. The binary takes `--capture SCENE --out DIR` followed by the same options. Stills advance the rider and animator at fixed intervals. The renderer draws twice at the same instant and saves the second image. It prints the maximum RGB difference and counts pixels that differ by more than one code value. No retry depends on the image contents.
 

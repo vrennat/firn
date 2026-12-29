@@ -1032,10 +1032,11 @@ Snow clings to clothes after a crash and fades. Goggles reflect the sky.
 
 ### 11.1 Shape
 
-The game holds any number of places, mountains and terrain parks, each described
-by a file in `data/mountains` (Playtest, 2026-12-24: about a dozen in the end).
-`docs/mountains.md` explains the files. Each has its own size, heights, seed, sun,
-tree line, drops, lines and jumps.
+Firn 0.1.0 has one playable mountain, **Alderhorn**. Its 13 starts include
+three terrain parks, two race courses and the full Top to Town descent.
+A player can reach every start with the first set of skis. The earlier
+locations below are historical design notes and offline simulation fixtures.
+[Mountain files](docs/mountains.md) describe their terrain and runs.
 
 The first is **Mount Firn**, a mountain face about 3.2 km square with about 1,200 m of vertical:
 
@@ -1451,20 +1452,20 @@ are in `data/haptics.ron`.
   in memory and uses the same skiing and landing rules as free riding.
 
 - **Drop in** starts the last choice with one press on the title screen.
-  **Choose a run** opens the current mountain's lines, terrain notes, elevation
-  profile, conditions, skis and light. **Mountains & parks** changes place.
+  **Choose a run** opens Alderhorn's lines, terrain notes, elevation profile,
+  conditions, skis and light. **Terrain parks** filters that list to Freight
+  Yard, Spillway and Juniper Park.
   From pause, previewing a different setup leaves the live run intact until
   the player drops in. Back returns to the item that opened the picker.
   Pause also offers resume, restart, clear pin, replay, mountain map, skier,
   settings and leave run. The map has the option to clear tracks.
-- **List of mountains:** every mountain and park and the Test Hill, each with a
-  small turning model, its lines, name, height, character and drops. It works
-  without loading anything. The game remembers the last place, and the last drop
-  and the pin of each place.
-- **Skier** (title and pause): a wardrobe. The skier turns slowly on a block of
-  snow in clear light, and the camera goes to the part being chosen. Ready-made
-  looks, body, skin, and style, pattern and colours of every part; random, undo,
-  and a text code to copy and paste. Changes are worn and saved at once.
+- **Skier** opens the wardrobe from the title or pause menu. The camera
+  frames the edited part. All body, face, hair and colour controls are
+  available immediately. A kit change keeps a customized skier. A share
+  code includes the body, face, clothes and gear.
+- A new profile earns equipment from clean tricks, run finishes, clean
+  races and completed expedition legs. Rewards live in the local settings.
+  Recorded playback never advances the track.
 - **Dialogs:** clearing tracks, ending a run, quitting and resetting settings
   ask first, with Cancel focused.
 - **Automatic pause:** a live run pauses when the window loses focus

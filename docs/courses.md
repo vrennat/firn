@@ -2,7 +2,7 @@
 
 On Alderhorn choose **Bobbin** for slalom or **Pendulum** for giant slalom.
 Both courses let you ski through the finish and on to Village Square.
-**Legacy archive → Clatter Hill** has two dedicated race starts.
+Clatter Hill remains an offline course test in the source tree.
 
 ## For a player
 

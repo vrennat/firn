@@ -2,14 +2,24 @@
 
 ## First run
 
-On Alderhorn, try **Freight Yard** for rails, **Spillway** for pipe walls
-or **Juniper Park** for the bowl, hip and quarterpipe.
+Choose **Terrain parks** on the title screen. The three starts are on
+Alderhorn, so you can ride from one area into another on the same snow.
+Try the Twin tip skis for switch landings. All-mountain works too.
 
-For a straight approach, choose **Legacy archive → Sidetrack → Sidecar**.
-Under **Skis & light**, pick
-**All-mountain** and **Night**. Drop in and let the skier run straight.
-The five boxes are in line. Change to **Third Rail** to try the same
-approach on narrow steel. Use **Rewind** for the three wide takeoffs.
+- **Juniper Park** starts with short jumps and wide boxes. Work up to
+  the Snow Globe bowl, the hip called The Transfer and the East Wall
+  quarterpipe. Leave room to turn back down the wall.
+- **Freight Yard** starts with a low box called Loading Dock. Follow
+  the steel line for the curved rail and a kink, or stay skier's left
+  for five progressively taller jumps. The last hip crosses back.
+- **Spillway** starts above a 269 m superpipe. Its steep walls give way
+  to the lower, winding walls of The Narrows. Look for the hip and
+  arched rail near the junction.
+
+Pick **Skis & light → Night** for floodlights. Pin an approach to repeat
+one feature. Clear the pin to restart at the top of your chosen run.
+
+### Classic controls
 
 | Move | DualSense | Keyboard |
 | --- | --- | --- |
@@ -44,9 +54,8 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
   hold to spin all the way round, and let go to run out into a stance.
   Pop to leave early: with the stick held you go off to that side, let
   go you go straight up and back onto the rail.
-  A 360 fits on the boxes of Sidecar. Watch the slide distance through
-  the dismount.
-- **Halfmoon.** Start on Superpipe. Hold a turn up the wall, crouch,
+  Watch the slide distance through the dismount on Loading Dock.
+- **Spillway.** Start above the superpipe. Hold a turn up the wall, crouch,
   then flick up near the lip. Keep steering into the first part of the
   air to spin. Start with a release near the apex. For a backflip, pull
   back instead of sideways. Standing up early and holding it pumps for
@@ -63,18 +72,17 @@ approach on narrow steel. Use **Rewind** for the three wide takeoffs.
 
 | Run | What to check |
 | --- | --- |
-| Cinderbank · Flashover | Hard turn in boilerplate, then lose an edge at speed. A low carve can recover. A seated full split must bail |
-| Cinderbank · Flywheel | Line up with the three hits 16 m to skier's left of centre. Try an early grab, then release before landing |
-| Splitstone · Split Rail | Scout the fork. Ride the bank, then take the bypass and rejoin |
-| Splitstone · The Vice | Check the steep fall line, cliff texture and speed cues in Helmet and Chest |
-| Sidetrack · Freight | Try a transfer and a late exit under lamps, then repeat by day |
-| Mount Firn · Kestrel Comb | Compare the overview with the actual ridge. Cycle through all six times and check the line profile |
+| Juniper Park | Glide onto Juniper Pad. Repeat on Brush Box with a small pop |
+| Freight Yard | Try a late exit from Yard Kink under lamps, then repeat by day |
+| Spillway | Link a left and a right wall hit before entering The Narrows |
+| Blue Ice | Try a hard turn on boilerplate, then release the edges |
+| Top to Town | Compare the overview with the ridge, then follow the lamps to the village |
 
-Repeat a pole push on the Test Hill at low speed. Switch between Helmet,
+Repeat a pole push on Bell Run at low speed. Switch between Helmet,
 Chest and Chase, and try Reduced Motion. In the wardrobe, spin the skier
 and check the hood, pack straps, boot cuffs and bindings. Hold each grab
 through takeoff and watch for boots separating, knee crossings and ski tips
-cutting through the forearms. On Big Air, roll the right stick from down
+cutting through the forearms. On a Freight Yard jump, roll the right stick from down
 to left mid-flight. Watch the near leg make room for the hand as it moves
 from Safety to Mute. Check the ski tips while easing off a hard brake.
 
@@ -95,7 +103,7 @@ easier to hear on the hard surface.
 
 ## Elevation data
 
-Firn uses terrain from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services).
+The retired Splitstone and Cinderbank studies use data from the [USGS 3D Elevation Program](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services).
 The exported elevation grids are in metres at 8 m spacing. Firn adds its own
 starts, lines, snow, trees, buildings and jumps. The trails are fictional
 and unsuitable for navigation. No network request is needed to play.
@@ -135,7 +143,7 @@ To check the bundle with an empty profile, run
 ```sh
 app="$PWD/dist/Firn.app/Contents/MacOS/Firn"
 qa=$(mktemp -d)
-HOME="$qa" "$app" --mountain sidetrack --drop 2 --smoke 8
+HOME="$qa" "$app" --mountain alderhorn --drop 8 --smoke 8
 HOME="$qa" "$app" --scenario shell --out "$qa/shell" --size 1280x720
 HOME="$qa" "$app" --scenario shell --overview --out "$qa/menu" --size 1066x884
 ```

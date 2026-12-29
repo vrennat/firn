@@ -1,8 +1,10 @@
-# Alderhorn and the legacy archive
+# Alderhorn and the retired terrain studies
 
 Alderhorn connects 13 runs on one mountain. Bell House is the interchange
 between the upper bowls and the valley. Village Square is the lower station.
-The original places remain playable under **Legacy archive**.
+From **Terrain parks**, choose [Freight Yard, Spillway or Juniper Park](freestyle.md).
+The original 18 locations below are retired. They remain in the source tree
+to reproduce old runs and compare terrain designs.
 
 ## Original twelve-place brief
 

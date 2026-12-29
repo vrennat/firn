@@ -2,7 +2,7 @@
 
 Ski from the summit to the village, catch the gondola and follow your tracks
 back down. Firn is a freeride skiing game in Rust with 13 connected runs on
-Alderhorn, offline skiers, LAN play and an archive of earlier mountains and parks.
+Alderhorn, three terrain parks, offline skiers and two-player LAN skiing.
 
 ![A skier linking turns in powder above a mountain valley](docs/skiing.png)
 
@@ -20,13 +20,13 @@ run with your original setup.
 runs in offline free skiing. Pick Learner, Cruiser, Racer, Mixed or Off.
 Their skis cut into the snow. You can feel their tracks on your next turn.
 
-Try **Legacy archive → Sidetrack → Third Rail → Skis & light → Night** for
-a lit run through six rails. [Freestyle playtest](docs/freestyle.md) covers controls,
-the two new mountain grids, and a short test route.
+Choose **Terrain parks** for the same mountain from three different starts.
+Warm up on low boxes in **Juniper Park**, ride the superpipe at **Spillway**,
+or choose a line of jumps or rails at **Freight Yard**. All three are open
+on day one. See the [freestyle guide](docs/freestyle.md) for a first lap.
 
-Splitstone and Cinderbank use elevation data from the USGS 3D Elevation
-Program. [Source grids and transforms](docs/freestyle.md#elevation-data)
-describe how to edit or rebuild them. All runs and park layouts are fictional.
+The [terrain notes](docs/freestyle.md#elevation-data) cover the USGS grids
+used in earlier terrain studies. All runs and park layouts are fictional.
 
 See [SPEC.md](SPEC.md) for the design, [docs/build-log.md](docs/build-log.md) for
 early milestones and known faults, [docs/web.md](docs/web.md) for the browser build,
@@ -121,11 +121,10 @@ This works the same on all three systems.
 cargo run --release -p firn-app
 ```
 
-Useful flags:
+For a particular run or an offline check, use these flags.
 
-- `--mountain ID` — go to that mountain or park, such as `firn`. The ids are the file names in `data/mountains`
-- `--drop N` — drop straight in at that drop point, on the mountain skied last or the one named
-- `--test-hill` — drop straight in on the Test Hill
+- `--drop N` — start at an Alderhorn drop numbered 1–13. The parks are 8, 9 and 13.
+- `--mountain alderhorn` — explicitly select the home mountain. Other mountain IDs are for offline captures.
 - `--review <path/to/run.csv>` — replay a logged run with its original tuning and this build's tuning
 - `--scenario shell [--out DIR]` — run the headless scripted UI/skiing scenario
 - `--scenario shell --map ID --out DIR` — ski for nine seconds, open the map, mark a point and check the return to the skier
@@ -157,16 +156,16 @@ On the other, pick **Join a friend** and enter the address the host shows.
 Both players can then pick **Meet at Bell House** to start on Bell Run in
 Bluebird powder. Each can take a different lift.
 
-For a command-line start on an archived mountain, run this on the first computer.
+To start together at Freight Yard from the command line, run this on the first computer.
 
 ```bash
-cargo run --release -p firn-app -- --host --mountain firn --drop 6
+cargo run --release -p firn-app -- --host --drop 8
 ```
 
 Use the address it prints on the second computer.
 
 ```bash
-cargo run --release -p firn-app -- --join 192.168.1.20 --mountain firn --drop 6
+cargo run --release -p firn-app -- --join 192.168.1.20 --drop 8
 ```
 
 If the system asks whether the game may use the local network or accept connections, say
@@ -238,8 +237,8 @@ steering mistakes. See [docs/parks.md](docs/parks.md):
 cargo run --release -p firn-world --example park
 ```
 
-Two more ride the pipes and walls of Halfmoon, see
-[docs/mountains.md](docs/mountains.md):
+Some simulation examples use retired terrain as fixed test fixtures.
+Two ride the pipes and walls of Halfmoon. See [the terrain guide](docs/mountains.md).
 
 ```bash
 cargo run --release -p firn-world --example walls      # robots in the pipes of Halfmoon
@@ -261,11 +260,10 @@ Robots also race the clock on both courses of Clatter Hill, see
 cargo run --release -p firn-world --example course
 ```
 
-Alderhorn is the home mountain. **Legacy archive** keeps the 10 earlier
-mountains and 8 parks. Choose **Return to Alderhorn** to come home.
-[docs/places.md](docs/places.md) describes the first of them, [docs/mountains.md](docs/mountains.md) explains their files.
-To check one, `PLACE=kiln` in front of these: `--example descents` (robots from every
-start to the valley), `lines` (steepness every 100 m), `jumps` (landings).
+Alderhorn is the only playable mountain. The earlier mountains and parks
+remain as [design studies](docs/places.md) and [test data](docs/mountains.md).
+To check one, set `PLACE=kiln` when running the `descents`, `lines` or `jumps`
+examples. Old settings retain their pins and reopen on the last Alderhorn run.
 
 ## Controls
 
@@ -440,18 +438,21 @@ for this session. Your usual mountain, skis and pins stay available in **Drop in
 
 ## Your skier
 
-Open **Skier** from the title or pause menu to try a complete outfit in
-**Looks**. Use `Q` / `E` or the bumpers to switch to **Body**, **Clothing**
-or **Gear**. On the top row, choose a piece with Left and Right, then
-press Down to edit it. Select a colour to open the palette.
+Open **Skier** from the title or pause menu. Use `Q` / `E` or the bumpers
+to move between **Looks**, **Body**, **Face**, **Clothing** and **Gear**.
+Try **First Chair** for loose trousers, a colour-blocked shell and lifted
+goggles. To make your own skier, set height, build and shape in **Body**.
+Under **Face**, use the top row to switch between **Shape**, **Eyes**,
+**Nose & lips** and **Skin**. Press Down to edit. Once you customize a
+person, you can try other kits without replacing the face, body or hair.
 
 Drag to turn the skier and use the wheel to move closer. `X` rolls a random
 outfit and `Y` undoes a change. Use `[` / `]` or the triggers to browse past
 outfits. Open **Share outfit** under **Looks** to copy or paste a code.
 The shortcuts `C` and `V` also work while editing a piece.
 
-In **Skis & light**, **Night** is by the moon and your headlamp. The Terrain Park,
-Halfmoon and Sidetrack have floodlights.
+Choose **Skis & light → Night** to ski by moonlight and headlamp.
+Floodlights mark the three parks.
 
 In the same tab, try the **90 cm Ultra-compact** on a gentle groomer.
 For a closer comparison, pivot to switch on the **178 cm Twin tip** and
@@ -467,18 +468,17 @@ For a repeatable comparison, run `cargo run --release -p firn-sim --example size
 The CSV gives mean depth under the boots over the last half second of a
 straight glide and heading after a second at full stick.
 
-### Testing progression
+### Earning gear
 
-New and existing players start with **AllAccess**. This opens everything
-without advancing the reward track. To try the prototype, close the game
-and set `mode` to `Earn` inside `progress` in the user settings below. For
-a file without that field, add `progress: (mode: Earn),` inside the outer
-parentheses. Switching back to `AllAccess` keeps earned progress.
+Start with All-mountain, Carver and Twin tip skis. Every run is open.
+Finish your chosen run, clear an expedition leg, finish a race without
+missing a gate, or land a clean trick to earn a mark. The title shows
+the next reward. Replays earn nothing.
 
-The first three clean trick landings unlock the Puffer jacket, Float skis
-and Halfmoon, in that order. Other items stay available. Recorded playback
-doesn't earn rewards. Entering Earn with a locked selection changes it
-to an available one.
+Your first three marks unlock the Puffer jacket, Float skis and Park poles.
+There are 15 rewards over 24 marks. The last pair is the 90 cm Ultra-compact.
+Progress is local. Returning players keep their existing equipment and
+access settings. Character features are always available.
 
 ## Settings and run logs
 
