@@ -418,7 +418,11 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     // Test every jump on boilerplate (hardest landings) for both glide and tuck+pop.
     w.apply_with_workers(&presets()[3], &SnowTuning::default(), 1);
     let jumps = leaps(&w);
-    assert!(jumps.len() >= 24, "expected Alderhorn jumps, got {}", jumps.len());
+    assert!(
+        jumps.len() >= 24,
+        "expected Alderhorn jumps, got {}",
+        jumps.len()
+    );
     for jump in &jumps {
         for way in [WAYS[0], WAYS[3]] {
             let from = jump.near[usize::from(way.tuck)];
@@ -434,7 +438,11 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     // Test every rail on winter snow for clearance, height above snow, spacing, and real rideability.
     w.apply_with_workers(&presets()[0], &SnowTuning::default(), 1);
     let rails = w.rails();
-    assert!(rails.len() >= 20, "expected strengthened Alderhorn rail park, got {}", rails.len());
+    assert!(
+        rails.len() >= 20,
+        "expected strengthened Alderhorn rail park, got {}",
+        rails.len()
+    );
     for (idx, rail) in rails.iter().enumerate() {
         let name = &rail.plan.name;
         let mut s = 0.0;
@@ -465,7 +473,11 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
             let heap = other.lip();
             let beside = (heap.top.x - end.x).abs() > 4.0;
             let away = heap.top.z < start.z + 1.0 || heap.top.z - heap.run > end.z;
-            assert!(beside || away, "alderhorn/{name} runs into {}", other.plan.name);
+            assert!(
+                beside || away,
+                "alderhorn/{name} runs into {}",
+                other.plan.name
+            );
         }
         // Real simulated skier rides onto and clears the rail cleanly.
         // Park rails (x >= 1830) must hold across slow, normal and fast approaches;
