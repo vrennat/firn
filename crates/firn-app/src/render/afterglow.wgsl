@@ -22,6 +22,7 @@ struct Lights {
     ridges: array<vec4f,28>,
     arches: array<vec4f,6>,
     gates: array<vec4f,8>,
+    fork: vec4f,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;

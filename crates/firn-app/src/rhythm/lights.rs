@@ -59,6 +59,8 @@ pub(super) struct Lights {
     arches: [Vec4; 6],
     // Base of each slalom post in world space, then requested direction.
     gates: [Vec4; GATES],
+    // Side hit alongside the next box. Lip, end and signed side.
+    fork: Vec4,
 }
 
 #[derive(Default)]
@@ -244,6 +246,7 @@ impl History {
             ridges: [Vec4::ZERO; 28],
             arches: [Vec4::ZERO; 6],
             gates: [Vec4::ZERO; GATES],
+            fork: Vec4::ZERO,
         }
     }
 }
@@ -279,6 +282,9 @@ impl Lights {
             hill.arc.tangent(z) as f32,
         );
         self.counts.z = stage.fade;
+        self.fork = hill.fork(z).map_or(Vec4::ZERO, |f| {
+            Vec4::new(f.lip as f32, f.end as f32, f.side as f32, 0.)
+        });
         // The binding midpoint must cross the illuminated opening.
         // Keep it fixed on the snow, even if the rider veers away.
         use super::slalom::{INNER, OUTER, plane};

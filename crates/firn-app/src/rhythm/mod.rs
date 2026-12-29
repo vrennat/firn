@@ -5,6 +5,7 @@ mod assist;
 mod chart;
 mod decode;
 mod energy;
+mod fork;
 mod hud;
 mod lights;
 mod line;

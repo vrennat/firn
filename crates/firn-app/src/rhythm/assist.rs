@@ -89,8 +89,20 @@ impl Assist {
             if s.trick.due {
                 self.open.get_or_insert(t + 0.19);
             }
-            if !big || self.open.is_some_and(|at| t >= at) || left < 0.44 {
+            if self.open.is_some_and(|at| t >= at) || left < 0.44 {
                 return InputFrame::default();
+            }
+            if !big {
+                // The short side hit has time for a grab. Keep steering
+                // into it separate from throwing a full rotation.
+                let side_hit = hill.fork(z).is_some_and(|f| {
+                    (0. ..55.).contains(&(z - f.lip)) && (hill.arc.x(z) - s.com.x) * f.side > 3.
+                });
+                return if side_hit {
+                    InputFrame::default().with_body(request.body(), request.side())
+                } else {
+                    InputFrame::default()
+                };
             }
             let [spin, flip] = self.rotate.unwrap_or_default();
             if spin != 0. {
@@ -130,7 +142,7 @@ impl Assist {
             self.held = t;
         }
         let (sweep, _) = hill.slalom(t);
-        let power = 0.48 - 0.30 * (1. - sweep) * ((t - self.held - 0.38) / 0.48).clamp(0., 1.);
+        let power = 0.48 - 0.055 * (1. - sweep) * ((t - self.held - 0.38) / 0.48).clamp(0., 1.);
         let response = 0.015 + 0.007 * sweep;
         self.edge += ((x * power - self.edge) * response).clamp(-0.012, 0.012);
         let planted = s.skis.iter().any(|ski| ski.load > 20.);
@@ -145,7 +157,9 @@ impl Assist {
             .map_or(1., |r| ((r.lip().top.z - z - 15.) / 45.).clamp(0., 1.));
         let drive = settle * lip * box_approach * if planted { 1. } else { 0.3 };
         out.go = (request.go() * 0.42 * drive * 65535.) as u16;
-        out.steer = (self.edge * drive.max(sweep * settle) * 32767.) as i16;
+        // The stick still chooses a line on a rail approach. Only lean
+        // and throttle taper for the lip.
+        out.steer = (self.edge * settle * 32767.) as i16;
         out.stance = (y * drive * 0.13 * 32767.) as i16;
         out.slow = (request.slow() * 0.2 * drive * 65535.) as u16;
         let launch = request.body() < -0.94 || request.body() > 0.94;

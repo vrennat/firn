@@ -162,6 +162,26 @@ fn slalomTrack(w:vec3f, foot:f32) -> vec3f {
     return light;
 }
 
+// A line of ice feathers fans out from the rail to the raised lip.
+// Above the snow the two paths share the same landing, in any light.
+fn sideHit(w:vec3f,foot:f32) -> vec3f {
+    let z=w.z-song.fork.x;
+    let t=smoothstep(-52.,-8.,z);
+    let u=(axisX(w.z)-w.x)*song.fork.z;
+    let off=u-mix(2.1,6.5,t);
+    let half=mix(.32,1.72,t);
+    let edge=abs(off)-half;
+    let lane=smoothstep(-52.,-27.,z)*(1.-smoothstep(1.,7.,z));
+    let arrow=abs(fract((z+1.24*abs(off)-5.6)/8.)-.5)*8.;
+    let guide=brush(arrow,.29+.46*foot)*(1.-smoothstep(.73,1.05,abs(off)/half));
+    let border=brush(edge,.093+.21*foot);
+    let crown=brush(z-2.5,.42+.43*foot)*(1.-smoothstep(1.28,1.98,abs(off)));
+    let fill=1.-smoothstep(-.34,.52,edge);
+    let wash=vec3f(.018,.38,1.)*(.103*fill+.34*border+.57*guide);
+    let fade=1.-smoothstep(69.,108.,song.fork.x-song.feet.z);
+    return fade*(lane*wash+vec3f(.35,.99,1.)*(.63*crown+.16*lane*guide));
+}
+
 fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
     let amt=song.prism.y;
     let wide=song.music.x;
@@ -226,6 +246,9 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f) -> vec3f {
             let core=(1.-smoothstep(r.w-.04,r.w+.15,boxX))*onBox;
             snow=mix(snow,vec3f(.005,.018,.042)+vec3f(.038,.51,.61)*(.042+.034*repeatZ),core);
             snow+=onBox*brush(boxX-r.w,.092+foot*.46)*vec3f(.44,1.,.31)*(.76+.4*pulse);
+        }
+        if song.fork.z!=0. && z>song.fork.x-52. && z<song.fork.x+8. {
+            snow+=sideHit(w,foot);
         }
         let ramp=song.flight;
         if ramp.z>0. {

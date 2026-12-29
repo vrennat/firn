@@ -378,6 +378,14 @@ pub(super) fn arcade(
         .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
     {
         ("Spin ↔   Flip ↕".into(), frost)
+    } else if let Some(f) = stage.hill.fork(s.com.z)
+        && (0. ..78.).contains(&(f.lip - s.com.z))
+    {
+        if f.side < 0. {
+            ("← Air    ·    Grind".into(), ICE)
+        } else {
+            ("Grind    ·    Air →".into(), ICE)
+        }
     } else if line.gates_total > 0 {
         (
             format!("Slalom   {} / {}", line.gates_hit, line.gates_total),

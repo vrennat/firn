@@ -63,6 +63,16 @@ impl Pilot {
             };
             return input(x, 0., free);
         }
+        // Aim for the middle of the box. This is one possible route,
+        // and a sweeping edge can now go around it on either side.
+        if slope
+            .fork(s.com.z)
+            .is_some_and(|f| (0. ..49.).contains(&(f.lip - s.com.z)))
+        {
+            let x = s.com.x - slope.arc.x(s.com.z);
+            let vx = s.velocity.x - slope.arc.tangent(s.com.z) * s.velocity.z;
+            return input((x + 0.14 * vx).clamp(-1., 1.), 0., free);
+        }
         if t > self.next_turn {
             return input(0.48 * (3.08 * t).sin(), 0., free);
         }
@@ -163,6 +173,54 @@ fn taps_on_the_beat_without_crossing_the_ridge_do_not_score_posts() {
     }
     assert_eq!(taps, 6);
     assert_eq!(line.gates_hit, 0);
+}
+
+#[test]
+fn a_box_a_side_hit_and_open_snow_are_three_different_lines() {
+    for edge in [-1., 0., 1.] {
+        let mut chart = Chart::read(&Run::Flow.clicks());
+        // Give the opening box a downbeat. On the unmodified fixture
+        // the first playable accent falls after the end of this rail.
+        chart.accents[0].at = 0.03;
+        let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+        let fork = stage.hill.fork(0.).unwrap();
+        let mut airborne = 0;
+        let mut grind = false;
+        let mut linked = false;
+        let mut grab = false;
+        let mut peak = 0.0_f64;
+        for frame in 1..=HZ * 4 {
+            let z = stage.snap.com.z;
+            let t = frame as f64 / HZ as f64 - LEAD;
+            let input = if z < fork.lip {
+                InputFrame::from_axes(edge * fork.side, 0., 0., 0., Buttons::default())
+            } else if stage.snap.mode == SkierMode::Airborne {
+                InputFrame::default().with_body(0., 1.)
+            } else {
+                InputFrame::default()
+            };
+            stage.advance(&mut line, t, input, false);
+            let s = &stage.snap;
+            assert_ne!(s.mode, SkierMode::Crashed, "edge {edge} at {t}");
+            if s.com.z < fork.lip - 3. {
+                continue;
+            }
+            peak = peak.max(s.com.y - stage.hill.height(s.com.x, s.com.z));
+            grind |= s.grind.on;
+            airborne += usize::from(s.mode == SkierMode::Airborne);
+            grab |= s.trick.grab.is_some();
+            linked |= line.last.is_some_and(|a| matches!(a.action, Move::Launch));
+        }
+        println!(
+            "edge {edge} grind {grind} peak {peak} frames {airborne} grab {grab} linked {linked}"
+        );
+        assert_eq!(grind, edge == 0.);
+        if edge > 0. {
+            assert!(peak > 3. && airborne >= HZ && grab && linked);
+        } else if edge < 0. {
+            assert!(peak < 1.2 && airborne == 0 && !linked);
+        }
+    }
 }
 
 #[test]

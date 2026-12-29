@@ -1,6 +1,6 @@
 //! A run cut to the track. The same continuous snow underlies the contact
 //! solver, the view and the light projected onto the course.
-use super::{chart::Chart, player::LEAD};
+use super::{chart::Chart, fork::Fork, player::LEAD};
 use firn_sim::{
     grind::{Leg, LipPlan, Plan, Rail, Style},
     input::InputFrame,
@@ -95,6 +95,7 @@ pub(crate) struct Slope {
     profile: ContactProfile,
     knots: Vec<Knot>,
     rails: Vec<Rail>,
+    pub(super) forks: Vec<Fork>,
     pub(super) flights: Vec<Flight>,
     end: f64,
     pub(super) turns: Vec<f64>,
@@ -218,6 +219,11 @@ impl Slope {
         Self {
             arc,
             knots,
+            forks: rails
+                .iter()
+                .enumerate()
+                .map(|(i, r)| Fork::new(i, r))
+                .collect(),
             rails,
             flights,
             turns: Vec::new(),
@@ -321,6 +327,11 @@ impl Slope {
         }
     }
 
+    pub(super) fn fork(&self, z: f64) -> Option<Fork> {
+        let i = self.forks.partition_point(|f| f.end + 7. < z);
+        self.forks.get(i).copied()
+    }
+
     pub(super) fn nose(&self, z: f64) -> Option<&Rail> {
         let i = self.rails.partition_point(|r| r.lip().top.z < z - 4.25);
         self.rails.get(i)
@@ -371,9 +382,14 @@ impl Slope {
             .flights
             .iter()
             .find(|f| (f.lip - 2. ..f.catch + 14.).contains(&s.com.z));
+        let dx = s.com.x - self.arc.x(s.com.z);
+        let fork = self.fork(s.com.z).filter(|f| f.lip - s.com.z < 21.);
         let lift = jump
             .filter(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
-            .map_or(0., |flight| 12. + 16. * flight.size);
+            .map_or_else(
+                || fork.map_or(0., |f| f.lift(s.com.z, dx)),
+                |flight| 12. + 16. * flight.size,
+            );
         // A tucked grab keeps the legs drawn in. On the largest jumps
         // it needs an earlier cue than an ungrabbed flick.
         let warning = if s.trick.grab.is_some() {
@@ -381,19 +397,42 @@ impl Slope {
         } else {
             0.20
         };
-        let dx = s.com.x - self.arc.x(s.com.z);
         let side = v.x - v.z * self.arc.tangent(s.com.z);
         // Matching the arc at speed needs lateral acceleration x″(z)·v_z².
         let bend = self.arc.bend(s.com.z) * v.z * v.z;
         let bank = bend * 0.095;
         let tether = if loaded {
             let (sweep, support) = self.slalom(s.time);
-            // The same wind that keeps the run in musical time also
-            // banks with the player's edge on a slalom. Ease into a
-            // bounded traverse. Never move the skier or rotate the skis.
-            let target = -2.65 * sweep * (input.steer() / 0.42).clamp(-1., 1.);
-            let speed = ((target - dx) * 6.4).clamp(-9.8, 9.8);
-            let across = ((speed - side) * 13.).clamp(-42., 42.);
+            // Beyond the gates the stick asks for an edge and a rate of
+            // traverse, so the rider can choose either side of a box.
+            // Ease off near the shoulders. Neither branch attracts them.
+            let push = (input.steer() / 0.42).clamp(-1., 1.);
+            let leaving = (push.abs() * 3.).min(1.);
+            // Holding the outside line bypasses the gates. Pulling
+            // across a held edge here can fold both legs on the run-in.
+            let staying = ((-dx * push.signum() - 3.1) / 1.45).clamp(0., 1.) * leaving;
+            let run_in = self
+                .flights
+                .iter()
+                .find(|f| f.lip >= s.com.z - 2.)
+                .map_or(0., |f| ((37. - (f.lip - s.com.z)) / 14.).clamp(0., 1.));
+            let support = (support - (support - sweep) * leaving * (1. - run_in)) * (1. - staying);
+            let sweep = sweep * (1. - staying);
+            let target = -2.65 * sweep * push;
+            let gate_speed = ((target - dx) * 6.4).clamp(-9.8, 9.8);
+            let open_speed = (-8.7 * push - dx * 0.38).clamp((-8.2 - dx) * 3.6, (8.2 - dx) * 3.6);
+            let free = 1. - support.max(sweep);
+            let banked = (push.abs() * 4.).max((dx.abs() - 0.8) * 1.3).clamp(0., 1.);
+            // Set both skis for a square takeoff. Carry a wide line
+            // over the lip without accelerating into the shoulder.
+            let speed = gate_speed * support + open_speed * free * (1. - run_in);
+            let speed = fork.map_or(speed, |f| f.divide(s.com.z, dx, side, speed));
+            let mix = if fork.is_some() {
+                1.
+            } else {
+                support + free * banked
+            };
+            let across = ((speed - side) * (8. + 5. * support)).clamp(-42., 42.);
             let weight = self
                 .flights
                 .iter()
@@ -416,7 +455,9 @@ impl Slope {
             } else {
                 guide
             };
+            let shoulder = ((-dx * push.signum() - 6.) / 2.).clamp(0., 1.);
             let steer = input.steer()
+                * (1. - shoulder * 0.87)
                 * (0.73 - 0.23 * input.steer().abs())
                 * if near_box {
                     0.28
@@ -425,13 +466,15 @@ impl Slope {
                 } else {
                     1.
                 };
-            let aim = steer + guide * (1. - 0.8 * support);
+            let aim = steer + guide * (1. - 0.8 * mix);
             input.steer = (32767.
                 * (weight * aim + sweep * steer * (1. - weight)).clamp(-0.66, 0.66))
             .round() as i16;
-            support * (across + bend)
-        } else if !s.grind.on {
+            mix * (across + bend)
+        } else if jump.is_some() {
             (bend - dx * 0.65 - side * 1.3).clamp(-6., 6.)
+        } else if !s.grind.on {
+            (bend - dx * 0.36 - side * 1.65).clamp(-7., 7.)
         } else {
             0.
         };
@@ -476,6 +519,9 @@ impl Terrain for Slope {
             point.height += lip.height;
             point.dhdx += lip.dhdx;
             point.dhdz += lip.dhdz;
+        }
+        if let Some(fork) = self.fork(z) {
+            fork.terrain(self.arc, x, z, &mut point);
         }
         point
     }
@@ -533,6 +579,45 @@ mod tests {
             assert!(hill.surface(0., f.catch).dhdz < -0.4);
         }
         assert!(Slope::new(&accents(6, &[]), 6.).rails().is_empty());
+    }
+
+    #[test]
+    fn the_side_hit_meets_the_snow_with_the_same_slope() {
+        let fork = Fork {
+            lip: 30.,
+            end: 92.,
+            side: -1.,
+        };
+        let arc = Bends {
+            width: 11.,
+            frequency: 0.012,
+        };
+        let surface = |x: f64, z: f64| {
+            let mut p = SurfacePoint {
+                height: 0.,
+                dhdx: 0.,
+                dhdz: 0.,
+            };
+            fork.terrain(arc, x, z, &mut p);
+            p
+        };
+        for d in [0., -5., 2.8, 4., 5.9, 7.] {
+            for dz in [-12., -6., 1., 8., 13., 24.] {
+                let z = fork.lip + dz;
+                let x = arc.x(z) + d;
+                let p = surface(x, z);
+                let h = 1.0e-5;
+                let dx = (surface(x + h, z).height - surface(x - h, z).height) / (2. * h);
+                let slope = (surface(x, z + h).height - surface(x, z - h).height) / (2. * h);
+                assert!((dx - p.dhdx).abs() < 1.0e-5 && (slope - p.dhdz).abs() < 1.0e-5);
+                if d <= 2.8 || dz == -12. || dz == 24. {
+                    assert!(p.height < 1.0e-10);
+                }
+                if d > 6. && dz == 8. {
+                    assert!(p.height > 1.4);
+                }
+            }
+        }
     }
 
     #[test]
