@@ -1573,6 +1573,10 @@ impl Animator {
                 let tuck_target = DVec3::new(sign * 0.10, 0.33, 0.31)
                     .lerp(DVec3::new(sign * 0.12, 0.33, 0.48), self.worn);
                 local_target = local_target.lerp(tuck_target, tuck);
+                // Empty hands start beside the hips. Swing them up and over
+                // the knees so a half tuck doesn't fold the elbows behind
+                // the ribs. The arc meets both poses at their usual reach.
+                local_target += DVec3::new(0., 0.54, 0.62) * (loose * tuck);
             }
 
             local_target +=

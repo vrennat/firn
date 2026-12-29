@@ -609,6 +609,43 @@ fn empty_hands_hang_at_rest_and_balance_beside_the_hips_in_a_turn() {
     }
 }
 
+#[test]
+fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
+    let grade: f64 = 0.34;
+    let slope = DQuat::from_rotation_x(grade);
+    let forward = slope * DVec3::Z;
+    let view = AnimView {
+        ground: &|_, z| -z * grade.tan(),
+        ..flat()
+    };
+    for turn in [-0.65, 0.65] {
+        let mut s = on_snow(turn);
+        bank_pose(&mut s, slope);
+        s.velocity = forward * 15.;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+        for frame in 0..96 {
+            s.time += view.dt;
+            s.tick += 1;
+            s.control.tuck = (f64::from(frame - 24) / 60.).clamp(0., 0.55);
+            let pose = anim.update(&s, &view);
+            if frame < 54 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            for [shoulder, elbow, wrist, ..] in ARMS {
+                let upper = at(elbow) - at(shoulder);
+                let lower = at(wrist) - at(elbow);
+                let bend = upper.angle_between(lower).to_degrees();
+                let reach = (at(wrist) - at(shoulder)).dot(forward);
+                assert!(reach > 0.04, "{wrist:?} at {frame}: {reach} m ahead");
+                assert!(bend < 120., "{elbow:?} at {frame}: {bend} degrees");
+            }
+        }
+    }
+}
+
 fn held_pole(sk: &Skeleton, pose: &crate::mesh::SkinPose, side: usize) -> [DVec3; 2] {
     let [arm, elbow, wrist, fist, pole] = ARMS[side];
     let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
