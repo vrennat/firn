@@ -38,7 +38,78 @@ fn outside(turn: &mut DQuat, to: DVec3, out: DVec3, distance: f64, weight: f64) 
     }
 }
 
+/// A skier without poles. The wrist angle is relative to the forearm,
+/// including the physical bend of the wrist during a fall.
+pub struct FreeArm {
+    pub joint: RigidTransform,
+    pub upper: DQuat,
+    pub flex: f64,
+    pub wrist: DQuat,
+    pub elbow_room: f64,
+}
+
 impl Trunk {
+    /// Apply contact to the fitted arm. The target is sprung, so the hand
+    /// can reach the snow before the target, even before a fall starts.
+    pub fn free_arm(
+        &mut self,
+        side: usize,
+        arm: FreeArm,
+        skeleton: &Skeleton,
+        slope: Option<(DVec3, DVec3, f64)>,
+        dt: f64,
+    ) -> (DQuat, DQuat) {
+        let FreeArm {
+            joint,
+            upper,
+            flex,
+            wrist,
+            elbow_room,
+        } = arm;
+        if self.tree.is_some() || self.guiding {
+            return self.sleeve(side, joint, upper, flex, skeleton, dt);
+        }
+        self.arms[side] = Arm::default();
+        let hinge = DQuat::from_rotation_x(-flex);
+        // While skiing use the snow already sampled for this hand.
+        // Once down, use the same support plane as the rest of the body.
+        let (up, height, firm) = match slope {
+            Some((point, up, firm)) => (up, (joint.p - point).dot(up), firm),
+            None => (self.snow.up, self.snow.height(joint.p), self.snow.firm),
+        };
+        let scale = skeleton.scale;
+        let elbow = upper * DVec3::NEG_Y * skeleton.upper_arm_len;
+        let lower = upper * hinge;
+        let cuff = elbow + lower * DVec3::NEG_Y * skeleton.forearm_len;
+        if firm == 0.
+            || (height + cuff.dot(up) > 0.20 * scale && height + elbow.dot(up) > 0.11 * scale)
+        {
+            return (upper, hinge);
+        }
+
+        let mut turn = DQuat::IDENTITY;
+        let mut support = |to, radius: f64| {
+            outside(&mut turn, to, up, radius * scale - height, firm);
+        };
+        // A thin sleeve lets the elbow settle lower. Extra loft above
+        // the shell compresses under the weight of the arm.
+        support(elbow, 0.082 + elbow_room.min(0.));
+        support(cuff, 0.055);
+        // The low point moves across the fingers and thumb as the palm
+        // turns. Keep the elbow and wrist angles as the shoulder yields.
+        let palm = lower * wrist;
+        let sign = if side == 0 { 1. } else { -1. };
+        for (offset, radius) in [
+            (DVec3::new(-0.004 * sign, -0.136, -0.023), 0.028),
+            (DVec3::new(-0.004 * sign, -0.136, 0.042), 0.028),
+            (DVec3::new(-0.014 * sign, -0.102, 0.077), 0.017),
+        ] {
+            support(cuff + palm * offset * scale, radius);
+        }
+        let shoulder = joint.q.conjugate() * turn * upper;
+        (joint.q * socket(shoulder, false, skeleton.limits), hinge)
+    }
+
     /// Swing the whole arm about the shoulder, keeping the bend in the elbow.
     pub fn sleeve(
         &mut self,
@@ -466,4 +537,41 @@ fn a_glove_can_support_the_handle_away_from_trees() {
         wrist_height(1.);
     }
     assert!(wrist_height(1.) > 0.095);
+}
+
+#[test]
+fn a_resting_free_arm_keeps_its_bend_and_leaves_room_for_the_mitten() {
+    let mut trunk = Trunk::default();
+    trunk.snow.up = DVec3::Y;
+    trunk.snow.firm = 1.;
+    let skeleton = Skeleton::default();
+    let joint = RigidTransform::new(
+        DVec3::Y * 0.06,
+        DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2),
+    );
+    for (side, sign) in [1., -1.].into_iter().enumerate() {
+        for bend in [0.08, 0.42] {
+            let wrist = DQuat::from_rotation_x(0.47);
+            let arm = FreeArm {
+                joint,
+                upper: joint.q,
+                flex: bend,
+                wrist,
+                elbow_room: -0.013,
+            };
+            let (upper, hinge) = trunk.free_arm(side, arm, &skeleton, None, 1. / 60.);
+            let elbow = joint.p + upper * DVec3::NEG_Y * skeleton.upper_arm_len;
+            let lower = upper * hinge;
+            let cuff = elbow + lower * DVec3::NEG_Y * skeleton.forearm_len;
+            let tip = cuff + lower * wrist * DVec3::new(-sign * 0.008, -0.15, -0.035);
+            assert!(hinge.angle_between(DQuat::from_rotation_x(-bend)) < 1e-6);
+            assert!((0.068..0.078).contains(&elbow.y), "elbow {elbow:?}");
+            assert!(tip.y >= 0., "fingers {tip:?}");
+            if bend < 0.1 {
+                assert!(tip.y < 0.02, "raised glove {tip:?}");
+            } else {
+                assert!(tip.y > 0.12, "pulled down off the forearm {tip:?}");
+            }
+        }
+    }
 }

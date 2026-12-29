@@ -50,7 +50,7 @@ pub use closet::Closet;
 pub use closet::build;
 pub(super) use closet::{Sewing, Shape};
 use coat::Coat;
-pub(super) use coat::{Held, skirt};
+pub(super) use coat::{Held, skirt, sleeve_room};
 pub use face::bare_face;
 use firn_sim::ski::{SkiPreset, SkiShape};
 pub(super) use gear::{NO_POLES, RACE as RACE_POLE, basket_radius, pole_length};

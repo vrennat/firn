@@ -17,7 +17,7 @@ mod gap;
 mod loose;
 mod snow;
 
-pub(super) use arms::Pole;
+pub(super) use arms::{FreeArm, Pole};
 
 use super::{
     clear::Thick,

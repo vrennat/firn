@@ -49,7 +49,7 @@ use super::skeleton::{BONE_COUNT, Bone, RigidTransform, SKI_BONES, Skeleton, lim
 use super::ski::{self, Flex};
 use super::slide;
 use super::springs::{DampedSpring1, DampedSpring3, substep_spring};
-use super::trunk::{Dimensions, Pole, Trunk};
+use super::trunk::{Dimensions, FreeArm, Pole, Trunk};
 
 /// External frame context passed into [`Animator::update`].
 pub struct AnimView<'a> {
@@ -1877,22 +1877,6 @@ impl Animator {
             let folded = hinge_bend_angle(rag[arm as usize].q, rag[fore as usize].q);
             let elbow = (arm_sol.bend_angle + fall * (folded - arm_sol.bend_angle))
                 .clamp(lim.elbow_flex.0, lim.elbow_flex.1);
-            let (upper, hinge) = self.trunk.sleeve(
-                side_idx,
-                RigidTransform::new(shoulder_p, clav_tf.q),
-                upper,
-                elbow,
-                &self.skeleton,
-                dt,
-            );
-            let lower = upper * hinge;
-            let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
-            let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
-            if let Some((leg, spot)) = on_ski {
-                shortfall[leg] = Some(pelvis_q.inverse() * (spot - wrist) * holds.powi(4));
-            }
-            world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
-            world[b_fore.idx()] = RigidTransform::new(mid, lower);
             let tuck_grip = smoothstep(0., 0.32, tuck);
             // The elbow reaches first in a push. Keep the handle upright
             // a little longer while the basket takes the load.
@@ -1919,7 +1903,38 @@ impl Animator {
             };
             let follow = 1. - (-dt / WRIST_SECS).exp();
             self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();
-            let grip_q = lower * self.wrists[side_idx].slerp(relative(fore, hand), fall);
+            let wrist_q = self.wrists[side_idx].slerp(relative(fore, hand), fall);
+            let joint = RigidTransform::new(shoulder_p, clav_tf.q);
+            let (upper, hinge) = if equipped {
+                self.trunk
+                    .sleeve(side_idx, joint, upper, elbow, &self.skeleton, dt)
+            } else {
+                let arm = FreeArm {
+                    joint,
+                    upper,
+                    flex: elbow,
+                    wrist: wrist_q,
+                    elbow_room: people::sleeve_room(self.look.part(Part::Jacket).style),
+                };
+                let slope = skiing.then(|| {
+                    (
+                        raw_world.with_y(snow_y),
+                        snow_up,
+                        1. - crate::poles::give(avg_hardness),
+                    )
+                });
+                self.trunk
+                    .free_arm(side_idx, arm, &self.skeleton, slope, dt)
+            };
+            let lower = upper * hinge;
+            let mid = shoulder_p - upper * DVec3::Y * self.skeleton.upper_arm_len;
+            let wrist = mid - lower * DVec3::Y * self.skeleton.forearm_len;
+            if let Some((leg, spot)) = on_ski {
+                shortfall[leg] = Some(pelvis_q.inverse() * (spot - wrist) * holds.powi(4));
+            }
+            world[b_upper.idx()] = RigidTransform::new(shoulder_p, upper);
+            world[b_fore.idx()] = RigidTransform::new(mid, lower);
+            let grip_q = lower * wrist_q;
             let hand_tf = RigidTransform::new(wrist, grip_q);
             world[b_hand.idx()] = hand_tf;
 

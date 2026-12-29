@@ -652,6 +652,58 @@ fn empty_hands_stay_low_through_a_shallow_tuck_in_a_carve() {
 }
 
 #[test]
+fn an_empty_glove_brushes_the_snow_before_the_fall() {
+    for (side, sign) in [1., -1.].into_iter().enumerate() {
+        for hz in [30, 60, 120, 240] {
+            let view = AnimView {
+                dt: 1. / f64::from(hz),
+                ..flat()
+            };
+            let mut anim = Animator::new(&CharacterTuning::default());
+            anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+            let [shoulder, elbow, wrist, fingers, _] = ARMS[side];
+            let mut lowest = f64::INFINITY;
+            let mut fastest = 0_f64;
+            let mut last = None;
+            for frame in 1..=hz + hz / 2 {
+                let mut s = on_snow(0.);
+                s.time = f64::from(frame) * view.dt;
+                s.tick = frame as u64;
+                s.velocity = DVec3::Z * 19.;
+                // The hips and chest tip over the loaded edge faster
+                // than the trailing hand can follow its target.
+                let roll = -sign * (4. * (s.time - 1.)).clamp(0., 1.27);
+                let tip = DQuat::from_rotation_z(roll);
+                for part in [&mut s.pelvis, &mut s.upper] {
+                    part.p = tip * part.p;
+                    part.q = tip * part.q;
+                }
+                let pose = anim.update(&s, &view);
+                if frame < hz {
+                    continue;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                let hand = sk.world_bone_rotation(wrist, &pose.bones);
+                let middle = at(fingers) - hand * DVec3::Y * 0.08;
+                lowest = lowest.min(middle.y);
+                if let Some(p) = last {
+                    fastest = fastest.max(at(wrist).distance(p) / view.dt);
+                }
+                last = Some(at(wrist));
+                assert!((at(elbow).distance(at(shoulder)) - sk.upper_arm_len).abs() < 1e-5);
+                assert!((at(wrist).distance(at(elbow)) - sk.forearm_len).abs() < 1e-5);
+            }
+            assert!(
+                (-0.005..0.065).contains(&lowest),
+                "{hz} Hz {wrist:?}: {lowest}"
+            );
+            assert!(fastest < 10., "{hz} Hz {wrist:?}: {fastest} m/s");
+        }
+    }
+}
+
+#[test]
 fn empty_hands_swing_forward_through_a_half_tuck_on_either_edge() {
     let grade: f64 = 0.34;
     let slope = DQuat::from_rotation_x(grade);

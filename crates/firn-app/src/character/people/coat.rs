@@ -300,6 +300,11 @@ fn cut(style: u8) -> &'static Cut {
     CUTS[usize::from(style).min(CUTS.len() - 1)]
 }
 
+/// How far the sleeve stands out from a shell at the elbow.
+pub(in crate::character) fn sleeve_room(style: u8) -> f64 {
+    f64::from(cut(style).arms)
+}
+
 fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let choice = look.part(Part::Jacket);
     let cut = cut(choice.style);
