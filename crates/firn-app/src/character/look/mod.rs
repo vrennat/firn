@@ -220,6 +220,25 @@ impl Body {
     }
 }
 
+/// Optional fine edits to the underlying face. The order is part of the
+/// share format: jaw, chin, cheeks, eye spacing, eye opening, brows, nose
+/// width, bridge, mouth, lips, age, freckles, iris and facial balance.
+/// A zero in any slot keeps that feature exactly as it came from the preset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Sculpt(pub [u8; 14]);
+
+impl Sculpt {
+    pub const STEPS: u8 = 8;
+
+    /// Bipolar controls use the seven edited steps around a neutral midpoint.
+    pub fn offset(self, i: usize) -> f32 {
+        match self.0[i] {
+            0 => 0.,
+            n => (f32::from(n.min(Self::STEPS - 1)) - 4.) / 3.,
+        }
+    }
+}
+
 /// A complete skier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Text", into = "Text")]
@@ -228,6 +247,7 @@ pub struct Look {
     /// One of [`FACES`], counted from the one that goes with the skin tone. So skiers
     /// from before there was a choice differ too.
     pub face: u8,
+    pub sculpt: Sculpt,
     /// Place in [`SKIN_TONES`].
     pub skin: u8,
     pub parts: [Choice; PARTS],
@@ -271,6 +291,9 @@ impl Look {
         self.body.shape = self.body.shape.min(last);
         self.skin = self.skin.min(SKIN_TONES.len() as u8 - 1);
         self.face %= FACES.len() as u8;
+        for step in &mut self.sculpt.0 {
+            *step = (*step).min(Sculpt::STEPS - 1);
+        }
         for part in Part::ALL {
             let choice = self.part_mut(part);
             if usize::from(choice.style) >= part.styles().len() {
@@ -369,6 +392,7 @@ impl Look {
 struct Text {
     body: Body,
     features: u8,
+    sculpt: Sculpt,
     skin: u8,
     hair: Named,
     headwear: Named,
@@ -432,6 +456,7 @@ impl From<Text> for Look {
         Self {
             body: text.body,
             face: text.features,
+            sculpt: text.sculpt,
             skin: text.skin,
             parts,
         }
@@ -455,6 +480,7 @@ impl From<Look> for Text {
         Self {
             body: look.body,
             features: look.face,
+            sculpt: look.sculpt,
             skin: look.skin,
             hair: named(Part::Hair),
             headwear: named(Part::Headwear),
