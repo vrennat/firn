@@ -8,6 +8,8 @@ mod hud;
 mod lights;
 mod line;
 mod show;
+mod slope;
+pub(crate) use slope::Slope;
 pub(crate) use show::Show;
 mod player;
 #[cfg(test)]

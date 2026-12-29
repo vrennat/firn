@@ -32,6 +32,8 @@ use crate::{groundwork::Groundwork, settings::TEST_HILL};
 pub enum Hill {
     Fixture(Arc<TestHill>),
     Mountain(Arc<World>),
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    Descent(Arc<crate::rhythm::Slope>),
 }
 
 impl std::ops::Deref for Hill {
@@ -39,6 +41,8 @@ impl std::ops::Deref for Hill {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Fixture(h) => &**h,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::Descent(h) => &**h,
             Self::Mountain(w) => &**w,
         }
     }
@@ -49,6 +53,8 @@ impl Hill {
     pub fn grain(&self, x: f64, z: f64) -> glam::DVec2 {
         match self {
             Self::Fixture(_) => glam::DVec2::Y,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::Descent(_) => glam::DVec2::Y,
             Self::Mountain(w) => w.mountain().grain(x, z).into(),
         }
     }
@@ -57,6 +63,8 @@ impl Hill {
         match self {
             Self::Mountain(w) => Some(w),
             Self::Fixture(_) => None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::Descent(_) => None,
         }
     }
 }
@@ -371,11 +379,27 @@ impl Ride {
             heading: DVec3::Z,
             speed: 3.0,
         };
-        let mut sim = Sim::with_tuning(&hill, spawn, setup, skier_tune);
+        Self::on_hill(
+            Hill::Fixture(Arc::new(hill)),
+            spawn,
+            setup,
+            skier_tune,
+            snow_tune,
+        )
+    }
+
+    pub(crate) fn on_hill(
+        hill: Hill,
+        spawn: Spawn,
+        setup: Setup,
+        skier_tune: SkierTuning,
+        snow_tune: SnowTuning,
+    ) -> Self {
+        let mut sim = Sim::with_tuning(&*hill, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
         Self {
-            hill: Hill::Fixture(Arc::new(hill)),
+            hill,
             groundwork: None,
             previous,
             sim: Driver::Sim(Box::new(sim)),
@@ -567,6 +591,8 @@ impl Ride {
                 Some(Arc::get_mut(w).expect("all skiers finished this frame"))
             }
             Hill::Fixture(_) => None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Hill::Descent(_) => None,
         }
     }
 
@@ -576,6 +602,8 @@ impl Ride {
         match self.hill {
             Hill::Mountain(w) => Some(Arc::into_inner(w).expect("all skiers finished this frame")),
             Hill::Fixture(_) => None,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Hill::Descent(_) => None,
         }
     }
 
@@ -778,6 +806,11 @@ impl Ride {
             self.restart_ticks = 0;
         }
         self.previous.clone_from(self.sim.snapshot());
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let tick_input = match (&self.hill, &mut self.sim) {
+            (Hill::Descent(slope), Driver::Sim(sim)) => slope.drive(sim, tick_input),
+            _ => tick_input,
+        };
         self.sim.step(&*self.hill, tick_input);
         let count = match &self.sim {
             Driver::Sim(s) => s.marks.pending(),
