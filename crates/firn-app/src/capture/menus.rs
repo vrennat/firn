@@ -6,9 +6,8 @@ use crate::{
         MenuActions,
     },
     game::{
-        Confirm, GameSession, Guide, OverviewTab, PlacesTab, Screen, UiCommand,
+        Confirm, GameSession, Guide, OverviewTab, Screen, UiCommand,
         expedition::{Outcome, Phase},
-        places::places,
         wardrobe::{Dress as Outfit, Row, Tab},
     },
     ui::prompts::PadStyle,
@@ -326,29 +325,22 @@ pub(crate) fn run(
     game.apply_command(Ask(Confirm::Quit));
     capture("14a-cancel", game, KeyboardMouse)?;
     game.apply_command(ChooseConfirm(0));
-    game.apply_command(GoPlaces);
-    settle(game);
-    game.apply_command(SelectPlacesTab(PlacesTab::Mountains));
-    capture("02c-mountains", game, KeyboardMouse)?;
-    game.apply_command(SelectPlacesTab(PlacesTab::Parks));
-    capture("02d-parks", game, Gamepad)?;
-    let index = |id| places().iter().position(|p| p.id == id).unwrap();
-    game.apply_command(SelectPlace(index("halfmoon")));
-    let progress = game.settings.progress;
-    game.settings.progress.mode = crate::progression::Mode::Earn;
-    game.apply_command(ChoosePlace);
-    assert_eq!(game.screen, Screen::Places);
-    capture("02g-locked", game, KeyboardMouse)?;
-    game.settings.progress = progress;
-    game.status_banner = Option::None;
-    game.apply_command(SelectPlacesTab(PlacesTab::All));
-    game.apply_command(SelectPlace(index("firn")));
-    game.apply_command(ChoosePlace);
+    game.apply_command(GoParks);
     wait_for_place(game)?;
+    assert!(game.parks_only);
+    for (drop, name) in [(7, "freight-yard"), (8, "spillway"), (12, "juniper-park")] {
+        game.apply_command(SelectDrop(drop));
+        assert_eq!(game.settings.drop_index, drop);
+        settle(game);
+        capture(&format!("02d-{name}"), game, Gamepad)?;
+    }
+    game.apply_command(SelectOverviewTab(OverviewTab::GearAndLight));
     settle(game);
-    game.apply_command(SelectDrop(1));
+    capture("02g-starter-kit", game, KeyboardMouse)?;
+    game.apply_command(SelectOverviewTab(OverviewTab::DropPoint));
+    game.apply_command(SelectDrop(7));
     settle(game);
-    capture("02e-needle-gate", game, KeyboardMouse)?;
+    capture("02e-approach", game, KeyboardMouse)?;
     game.apply_command(ScoutDrop);
     settle(game);
     capture("03d-scout", game, Gamepad)?;
@@ -493,7 +485,7 @@ pub(crate) fn run(
     game.apply_command(Back);
     game.apply_command(QuitToTitle);
 
-    // One continuous left turn on Blue Amphitheatre. The uphill warning
+    // One continuous left turn on White Pines. The uphill warning
     // belongs only in the middle frame, even as the skier slows and pivots.
     game.apply_command(GoOverview);
     game.apply_command(SelectDrop(3));
@@ -516,27 +508,21 @@ pub(crate) fn run(
     }
     game.apply_command(QuitToTitle);
 
-    // Longest notes and longest list. Check the final line after scrolling.
-    for (name, id, drop) in [
-        ("02h-high-pressure", "stormglass", 3),
-        ("02i-park", "park", 10),
+    // The last two rows exercise scrolling before a switch to a race start.
+    game.apply_command(GoOverview);
+    wait_for_place(game)?;
+    assert!(!game.parks_only);
+    for (drop, name) in [
+        (11, "02h-top-to-town"),
+        (12, "02i-park"),
+        (10, "02f-race-course"),
     ] {
-        game.apply_command(GoPlaces);
-        game.apply_command(SelectPlace(index(id)));
-        game.apply_command(ChoosePlaceDrop(drop));
-        wait_for_place(game)?;
-        assert_eq!(game.screen, Screen::Overview);
+        game.apply_command(SelectDrop(drop));
+        assert_eq!(game.settings.drop_index, drop);
         settle(game);
         capture(name, game, Gamepad)?;
-        game.apply_command(Back);
-        assert_eq!(game.screen, Screen::Places);
     }
-    game.apply_command(SelectPlace(index("clatter")));
-    game.apply_command(ChoosePlaceDrop(1));
-    capture("00-loading", game, KeyboardMouse)?;
-    wait_for_place(game)?;
-    settle(game);
-    capture("02f-race-course", game, KeyboardMouse)?;
+    assert_eq!(game.screen, Screen::Overview);
     game.apply_command(DropIn);
     wait_for_place(game)?;
     for _ in 0..30 {
