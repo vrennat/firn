@@ -126,6 +126,7 @@ fn buffer_does_not_smear_across_restart_teleport_or_crash() {
             velocity: DVec3::new(0.0, 0.0, 10.0),
             ..Snapshot::default()
         };
+        s.control.tuck = t;
         if i == 15 {
             // Sudden teleport 200 m east!
             s.com = DVec3::new(200.0, 100.0, 50.0);
@@ -170,6 +171,7 @@ fn buffer_does_not_smear_across_restart_teleport_or_crash() {
         if pair[0].segment_id != pair[1].segment_id {
             let mid = 0.5 * (pair[0].record_time + pair[1].record_time);
             let sampled = clip.sample_snapshot(mid).expect("sample cut");
+            assert_eq!(sampled.snapshot.control, pair[0].snapshot.control);
             let d0 = (sampled.snapshot.com - pair[0].snapshot.com).length();
             let d1 = (sampled.snapshot.com - pair[1].snapshot.com).length();
             assert!(
@@ -566,4 +568,102 @@ fn long_lens_keeps_its_elevation_along_a_banked_gully() {
         }
     }
     assert!(checked > 0);
+}
+
+#[test]
+fn replay_eases_the_balance_controller_but_keeps_discrete_actions() {
+    use firn_sim::snapshot::ControlSnap;
+
+    let mut buf = ReplayBuffer::new(&ReplayConfig::default());
+    let mut s = Snapshot::default();
+    s.control.edge_target = -1.;
+    s.control.leg_extension = [0.25, 1.];
+    s.control.stroke = 1.99;
+    s.control.pole = -18.;
+    s.control.draw = -1.;
+    s.trick.turned = [6.27, -6.27];
+    buf.record(&s, &[], &[]);
+
+    s.tick = 10;
+    s.time = 0.010;
+    s.control = ControlSnap {
+        edge_target: 0.1,
+        stance: -1.,
+        leg_extension: [0.75, 0.],
+        effort: 0.5,
+        tuck: 1.,
+        pole: 0.,
+        stroke: 0.,
+        stick: -0.5,
+        draw: 1.,
+        side: 1.,
+    };
+    s.trick.turned = [0.01, -0.01];
+    s.trick.grab = Some(Grab::Mute);
+    s.events.push(SimEvent::PolePush);
+    buf.record(&s, &[], &[]);
+    s.tick = 20;
+    s.time = 0.020;
+    s.events.clear();
+    s.mode = SkierMode::Airborne;
+    s.control.tuck = 0.;
+    buf.record(&s, &[], &[]);
+    let clip = buf.freeze_clip();
+
+    let at = |time| clip.sample_snapshot(time).unwrap().snapshot;
+    let quarter = at(0.0025);
+    let next = &clip.snapshots[1].snapshot;
+    assert_eq!(
+        quarter.control,
+        ControlSnap {
+            edge_target: -0.725,
+            stance: -0.25,
+            leg_extension: [0.375, 0.75],
+            effort: 0.125,
+            tuck: 0.25,
+            stick: -0.125,
+            ..next.control
+        }
+    );
+    assert_eq!(quarter.trick, next.trick);
+    assert!(quarter.events.is_empty());
+    assert_eq!(at(0.015), *next, "hold the last pose until takeoff");
+    for slot in &clip.snapshots {
+        assert_eq!(at(slot.record_time), slot.snapshot);
+    }
+}
+
+#[test]
+fn a_tuck_advances_at_display_rate_without_anticipating_the_push() {
+    let hill = TestHill::default();
+    for speed in [0.3, 1.] {
+        let mut config = ReplayConfig::default();
+        config.director.slow_mo_scale = speed;
+        let mut buf = ReplayBuffer::new(&config);
+        // 120 Hz on a millisecond clock gives both 8 and 9 ms intervals.
+        for i in 0..=200 {
+            let mut s = Snapshot {
+                tick: i,
+                time: i as f64 / 1000.,
+                ..Default::default()
+            };
+            s.control.tuck = s.time * 5.;
+            if i == 47 {
+                s.events.push(SimEvent::PolePush);
+            }
+            buf.record(&s, &[], &[]);
+        }
+        let mut player = ReplayPlayer::new(buf.freeze_clip(), &hill, config);
+        toggle_slow_motion(&mut player);
+        for _ in 0..11 {
+            let before = player.replay_time();
+            let frame = player.step(1. / 60., &hill).unwrap();
+            let now = frame.replay_time;
+            assert!((frame.snapshot.control.tuck - now * 5.).abs() < 1e-9);
+            assert_eq!(
+                frame.snapshot.events.contains(&SimEvent::PolePush),
+                before < 0.047 && now >= 0.047
+            );
+        }
+    }
 }

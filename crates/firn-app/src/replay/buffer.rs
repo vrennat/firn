@@ -685,7 +685,10 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
     };
 
     // Never smear across a restart, teleport, or crash/ragdoll transition.
-    if a.segment_id != b.segment_id || a.snapshot.mode != b.snapshot.mode {
+    if record_time >= b.record_time
+        || a.segment_id != b.segment_id
+        || a.snapshot.mode != b.snapshot.mode
+    {
         let chosen = if record_time >= b.record_time { b } else { a };
         return SampledFrame {
             segment_id: chosen.segment_id,
@@ -694,6 +697,20 @@ fn interpolate_pair(a: &SnapshotSlot, b: &SnapshotSlot, record_time: f64) -> Sam
     }
 
     let mut mixed = a.snapshot.mix(&b.snapshot, alpha);
+    // At 0.3× a 120 Hz recording supplies only 36 balance samples a second.
+    // Blend the solved posture with the body. Leave raw right-stick inputs,
+    // pole contact and the wrapping push phase on their recorded samples.
+    let (from, to) = (&a.snapshot.control, &b.snapshot.control);
+    let control = &mut mixed.control;
+    control.edge_target = lerp(from.edge_target, to.edge_target, alpha);
+    control.stance = lerp(from.stance, to.stance, alpha);
+    control.effort = lerp(from.effort, to.effort, alpha);
+    control.tuck = lerp(from.tuck, to.tuck, alpha);
+    control.stick = lerp(from.stick, to.stick, alpha);
+    for i in 0..2 {
+        control.leg_extension[i] = lerp(from.leg_extension[i], to.leg_extension[i], alpha);
+    }
+
     // Smoothly interpolate ski bend nodes and telemetry so slow-motion flex stays fluid.
     for i in 0..2 {
         let sa = &a.snapshot.skis[i];
