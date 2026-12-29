@@ -23,6 +23,42 @@ fn every_look_survives_its_code() {
 }
 
 #[test]
+fn face_edits_survive_sharing_and_old_profiles_still_load() {
+    let mut look = Look::default();
+    let original = look.code();
+    assert!(original.starts_with("F1"));
+    assert_eq!(
+        Look::from_code(&original).unwrap().sculpt,
+        Sculpt::default()
+    );
+    let old: Look = ron::from_str("(features:1,skin:4)").unwrap();
+    assert_eq!(old.sculpt, Sculpt::default());
+    assert_eq!(old.features(), 1);
+    for i in 0..14 {
+        for j in 1..Sculpt::STEPS {
+            look.sculpt = Sculpt::default();
+            look.sculpt.0[i] = j;
+            let code = look.code();
+            assert!(code.starts_with("F2"));
+            assert_eq!(code.len(), 64);
+            assert_eq!(Look::from_code(&code).unwrap(), look);
+            assert!(Look::from_code(&code[..63]).is_err());
+            assert!(Look::from_code(&format!("{code}a")).is_err());
+            assert!(Look::from_code(&code.replacen("F2", "F1", 1)).is_err());
+            let saved = ron::to_string(&look).unwrap();
+            assert_eq!(ron::from_str::<Look>(&saved).unwrap(), look);
+        }
+    }
+    look.sculpt = Sculpt([255; 14]);
+    let full = look.sanitized();
+    assert_eq!(full.sculpt.0, [7; 14]);
+    assert_eq!(Look::from_code(&look.code()).unwrap(), full);
+    assert_eq!(full.sculpt.offset(0), 1.);
+    assert_eq!(Sculpt([1; 14]).offset(0), -1.);
+    assert_eq!(Sculpt::default().offset(0), 0.);
+}
+
+#[test]
 fn one_wrong_letter_never_passes() {
     let code = Look::random(7).code();
     for i in 0..code.len() {
@@ -51,7 +87,7 @@ fn any_text_is_safe() {
         assert!(Look::from_code(&text).is_err());
     }
     assert_eq!(Look::from_code(""), Err(super::code::CodeError::Shape));
-    let newer = Look::default().code().replacen("F1", "F2", 1);
+    let newer = Look::default().code().replacen("F1", "F3", 1);
     assert_eq!(
         Look::from_code(&newer),
         Err(super::code::CodeError::Version)

@@ -1,5 +1,6 @@
 //! A look as a short text for copying, pasting and sending:
-//! `F1` + 53 letters of data + 2 letters of check, 57 bytes in all.
+//! An unchanged face keeps the 57 byte F1 code. F2 adds 14 three-bit
+//! edits before the two check letters, fitting the same 64 byte wire limit.
 //!
 //! The letters are the base 64 set of web addresses. The first letter names
 //! the format and the second its version. A new version may read old codes,
@@ -8,15 +9,17 @@
 //! [`Part::ALL`] the style (4), the pattern (3) and three colours (6 each), and at
 //! the end the face (2), which was 0 before there was a choice.
 
-use super::{Body, Choice, Dye, Look, PARTS, Part, Pattern};
+use super::{Body, Choice, Dye, Look, PARTS, Part, Pattern, Sculpt};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const HEAD: &str = "F1";
+const SCULPTED: &str = "F2";
 const DATA: usize = (16 + PARTS * 25 + 2) / 6;
 /// Bytes in a code.
 pub const LENGTH: usize = HEAD.len() + DATA + 2;
 
-const _: () = assert!(LENGTH <= 64);
+const EXTENDED: usize = LENGTH + 7;
+const _: () = assert!(EXTENDED <= 64);
 
 /// Why a text is not a look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +52,8 @@ fn check(data: &[u8]) -> u32 {
 impl Look {
     pub fn code(&self) -> String {
         let look = self.sanitized();
-        let mut out = HEAD.to_owned();
+        let edited = look.sculpt != Sculpt::default();
+        let mut out = if edited { SCULPTED } else { HEAD }.to_owned();
         let (mut bits, mut held) = (0_u32, 0);
         let mut put = |value: u8, count: u32| {
             for i in (0..count).rev() {
@@ -73,6 +77,11 @@ impl Look {
             }
         }
         put(look.face, 2);
+        if edited {
+            for step in look.sculpt.0 {
+                put(step, 3);
+            }
+        }
         let sum = check(out.as_bytes());
         for part in [sum >> 6, sum & 63] {
             out.push(char::from(LETTERS[part as usize]));
@@ -87,8 +96,9 @@ impl Look {
         if text.len() < 2 || text[0] != HEAD.as_bytes()[0] {
             return Err(CodeError::Shape);
         }
-        let known = text[1] == HEAD.as_bytes()[1];
-        if text.len() != LENGTH {
+        let edited = text[1] == SCULPTED.as_bytes()[1];
+        let known = edited || text[1] == HEAD.as_bytes()[1];
+        if text.len() != if edited { EXTENDED } else { LENGTH } {
             let later = !known && text.len() > 20 && text.len() < 128;
             return Err(if later {
                 CodeError::Version
@@ -96,7 +106,7 @@ impl Look {
                 CodeError::Shape
             });
         }
-        let mut values = [0_u8; LENGTH];
+        let mut values = [0_u8; EXTENDED];
         for (value, letter) in values.iter_mut().zip(text).skip(HEAD.len()) {
             let at = LETTERS.iter().position(|l| l == letter);
             *value = at.ok_or(CodeError::Shape)? as u8;
@@ -104,7 +114,7 @@ impl Look {
         if !known {
             return Err(CodeError::Version);
         }
-        let end = HEAD.len() + DATA;
+        let end = text.len() - 2;
         if check(&text[..end]) != u32::from(values[end]) << 6 | u32::from(values[end + 1]) {
             return Err(CodeError::Check);
         }
@@ -130,9 +140,15 @@ impl Look {
         }
         debug_assert_eq!(parts.len(), Part::ALL.len());
         let face = take(2);
+        let sculpt = if edited {
+            Sculpt(std::array::from_fn(|_| take(3)))
+        } else {
+            Sculpt::default()
+        };
         let look = Self {
             body,
             face,
+            sculpt,
             skin,
             parts,
         };
