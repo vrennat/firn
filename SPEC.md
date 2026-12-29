@@ -587,16 +587,19 @@ a deep carve.
 
 Playtest decision, 2026-12-28. Keep three gamepad layouts for comparison.
 Classic is the default and is shown below. Trigger Turns uses the right pull
-minus the left to steer, A to go and RB to brake. Two Feet uses the average
-of both sticks to steer. It keeps Classic's right trigger to go and left
-trigger to brake. Both advanced layouts keep separate ski lead and ankle
-roll, the inward wedge, RB as a brake and D-pad Up to change camera.
+minus the left to steer, A to go and RB to brake. The left stick pivots
+the skis, and the right pulls down to tuck and preload, then up to pop.
+In flight the right stick rotates the skier and the left reaches to grab.
+A new trigger squeeze after both fingers release can spin the skier too.
+Two Feet uses the average of both sticks to steer, with separate ski lead
+and ankle roll, an inward wedge and Classic's speed triggers. Both advanced
+layouts use RB to brake and D-pad Up to change camera.
 The keyboard, mountain map and replay keep their bindings.
 
 Playtest, 2026-12-28. Three layouts keep trigger steering separate from
 per-ski steering. Twin Edges preferences migrate to Two Feet to preserve
 both sticks and the speed controls.
-A distinct left-stick spin request at the lip travels with the recorded
+A distinct spin request at the lip travels with the recorded
 input. It still needs airtime and can end in an under- or overrotation.
 
 | Input | What it does |

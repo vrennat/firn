@@ -676,7 +676,11 @@ impl Controller {
         // A held stop ends with the skier standing across the slope.
         // Ease out of the pivot onto the uphill edges. A centred stick
         // with LT still means sideslip, and steering alone steps around.
-        let go = input.go();
+        let go = if input.buttons.has(Buttons::TUCK) {
+            fmax(input.go(), -input.body())
+        } else {
+            input.go()
+        };
         let slowing = self.held.step(
             &t.flight,
             slide.brake,

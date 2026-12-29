@@ -16,6 +16,22 @@ fn skiing(layout: SkiControls) -> InputOptions {
     }
 }
 
+// Express the common trick tests in terms of the spin hand and the
+// grab hand. Ground controls are exercised with physical stick inputs below.
+fn trick_pad(layout: SkiControls, pad: PadSnapshot) -> PadSnapshot {
+    if layout == SkiControls::TriggerTurns {
+        PadSnapshot {
+            lx: pad.rx,
+            ly: pad.ry,
+            rx: pad.lx,
+            ry: pad.ly,
+            ..pad
+        }
+    } else {
+        pad
+    }
+}
+
 #[test]
 fn each_foot_has_its_own_edge_and_lead() {
     let mut c = test_controls(HashSet::new());
@@ -114,16 +130,68 @@ fn a_carve_or_staggered_release_over_the_lip_is_not_a_spin() {
                 c.frame_with_pad(paired, dt, ride);
                 for n in 0..hz / 2 {
                     let pad = if n < hz / 3 { paired } else { solo };
-                    let s = c.frame_with_pad(pad, dt, air).0;
+                    let s = c.frame_with_pad(trick_pad(layout, pad), dt, air).0;
                     assert_eq!(s.steer, 0);
                     assert!(!s.buttons.has(Buttons::AIR_SPIN));
                     assert_eq!((s.side, s.body), (0, 0));
                 }
                 let reverse = PadSnapshot { lx: -side, ..solo };
-                let s = c.frame_with_pad(reverse, dt, air).0;
+                let s = c.frame_with_pad(trick_pad(layout, reverse), dt, air).0;
                 assert_eq!(s.steer(), -side);
                 assert!(s.buttons.has(Buttons::AIR_SPIN));
             }
+        }
+    }
+}
+
+#[test]
+fn trigger_spins_require_a_fresh_squeeze_and_leave_the_landing_alone() {
+    let ride = skiing(SkiControls::TriggerTurns);
+    let air = InputOptions {
+        aloft: true,
+        ..ride
+    };
+    let centre = PadSnapshot::default();
+    for hz in [30, 60, 120, 240] {
+        let dt = 1. / f64::from(hz);
+        for side in [-1., 1.] {
+            let mut c = test_controls(HashSet::new());
+            let pull = PadSnapshot {
+                lt: f64::from(side < 0.),
+                rt: f64::from(side > 0.),
+                ..centre
+            };
+            let both = PadSnapshot {
+                lt: 1.,
+                rt: 1.,
+                ..centre
+            };
+            let pivot = PadSnapshot { lx: side, ..pull };
+            assert_eq!(c.frame_with_pad(pivot, dt, ride).0.slide(), side);
+            for p in [pivot, pull, both, pull, centre, both, pull, centre] {
+                let frame = c.frame_with_pad(p, dt, air).0;
+                assert_eq!(frame.steer, 0);
+                assert!(!frame.buttons.has(Buttons::AIR_SPIN));
+                assert_eq!((frame.body, frame.side), (0, 0));
+            }
+            let spin = c.frame_with_pad(pull, dt, air).0;
+            assert_eq!(spin.steer(), side);
+            assert!(spin.buttons.has(Buttons::AIR_SPIN));
+            assert_eq!(
+                (spin.body, spin.side, spin.pressure, spin.go, spin.slow),
+                (0, 0, 0, 0, 0)
+            );
+            assert_eq!(c.frame_with_pad(pull, dt, ride).0.steer, 0);
+            c.frame_with_pad(centre, dt, ride);
+            assert_eq!(c.frame_with_pad(pull, dt, ride).0.steer(), side);
+            c.frame_with_pad(centre, dt, ride);
+            assert_eq!(c.frame_with_pad(pull, dt, air).0.steer(), side);
+            assert_eq!(c.frame_with_pad(centre, dt, air).0.steer, 0);
+            c.frame_with_pad(centre, dt, ride);
+            c.frame_with_pad(PadSnapshot { lb: true, ..pull }, dt, air);
+            assert_eq!(c.frame_with_pad(pull, dt, air).0.steer, 0);
+            c.clear_on_focus_loss();
+            assert_eq!(c.frame_with_pad(pull, dt, air).0.steer, 0);
         }
     }
 }
@@ -150,7 +218,12 @@ fn a_side_grab_can_follow_a_pop_without_a_neutral_frame() {
             ry: 0.3,
             ..Default::default()
         };
-        assert_eq!(c.frame_with_pad(grab, 0.01, air).0.side(), -1.);
+        assert_eq!(
+            c.frame_with_pad(trick_pad(layout, grab), 0.01, air)
+                .0
+                .side(),
+            -1.
+        );
         assert_eq!(
             c.frame_with_pad(PadSnapshot::default(), 0.01, air).0.side,
             0
@@ -232,10 +305,10 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
         assert_eq!(equal, InputFrame::default());
     }
     let boots = PadSnapshot {
-        lx: 0.4,
-        rx: 0.8,
-        ly: 0.8,
-        ry: -0.8,
+        rx: 0.4,
+        lx: 0.8,
+        ry: 0.8,
+        ly: -0.8,
         ..Default::default()
     };
     let planted = c.frame_with_pad(boots, 0.01, ride).0;
@@ -249,8 +322,8 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
     let stop = c
         .frame_with_pad(
             PadSnapshot {
-                lx: 1.,
-                rx: -1.,
+                rx: 1.,
+                lx: -1.,
                 rt: 1.,
                 ..Default::default()
             },
@@ -291,7 +364,7 @@ fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
 }
 
 #[test]
-fn trigger_turns_keeps_the_left_pop_out_of_the_flip_and_rearms_on_release() {
+fn trigger_turns_keeps_the_right_pop_out_of_the_flip_and_rearms_on_release() {
     for hz in [30, 60, 120, 240] {
         let mut c = test_controls(HashSet::new());
         let dt = 1. / f64::from(hz);
@@ -301,15 +374,17 @@ fn trigger_turns_keeps_the_left_pop_out_of_the_flip_and_rearms_on_release() {
             ..ride
         };
         let down = PadSnapshot {
-            ly: -1.,
+            ry: -1.,
             ..Default::default()
         };
         let up = PadSnapshot {
-            ly: 1.,
+            ry: 1.,
             ..Default::default()
         };
         for _ in 0..hz * 2 / 5 {
-            assert_eq!(c.frame_with_pad(down, dt, ride).0.body(), -1.);
+            let crouch = c.frame_with_pad(down, dt, ride).0;
+            assert_eq!((crouch.body(), crouch.go()), (-1., 0.));
+            assert!(crouch.buttons.has(Buttons::TUCK));
         }
         assert_eq!(c.frame_with_pad(up, dt, ride).0.body(), 1.);
         for _ in 0..hz / 3 {
@@ -326,7 +401,7 @@ fn trigger_turns_keeps_the_left_pop_out_of_the_flip_and_rearms_on_release() {
 }
 
 #[test]
-fn a_slide_needs_a_fresh_right_thumb_after_a_grab_or_a_look() {
+fn a_slide_needs_a_fresh_left_thumb_after_a_grab_or_a_look() {
     let ride = skiing(SkiControls::TriggerTurns);
     let air = InputOptions {
         aloft: true,
@@ -335,7 +410,7 @@ fn a_slide_needs_a_fresh_right_thumb_after_a_grab_or_a_look() {
     for side in [-1., 1.] {
         let mut c = test_controls(HashSet::new());
         let pad = PadSnapshot {
-            rx: side,
+            lx: side,
             ..Default::default()
         };
         let centre = PadSnapshot::default();
@@ -344,6 +419,7 @@ fn a_slide_needs_a_fresh_right_thumb_after_a_grab_or_a_look() {
             let (held, look, _) = c.frame_with_pad(
                 PadSnapshot {
                     lb: !leaving.aloft,
+                    rx: if leaving.aloft { 0. } else { side },
                     ..pad
                 },
                 0.01,
@@ -383,6 +459,7 @@ fn independent_spin_reaches_the_lip_without_a_dead_frame() {
                     ly: -0.115,
                     ..Default::default()
                 };
+                let arm = trick_pad(layout, arm);
                 let ground = c.frame_with_pad(arm, dt, ride).0;
                 assert!(!ground.buttons.has(Buttons::AIR_SPIN));
                 assert_eq!(
@@ -613,16 +690,21 @@ fn ride_drop(layout: SkiControls) {
         speed: 16.,
         heading: DVec3::Z,
     };
-    for hz in [30, 60, 120] {
-        for (hold, grab) in [
-            (0, None),
-            (0, Some(Grab::Mute)),
-            (0, Some(Grab::Tail)),
-            (0, Some(Grab::TruckDriver)),
-            (0, Some(Grab::Safety)),
-            (590, None),
-            (700, None),
+    for hz in [30, 60, 120, 240] {
+        for (hold, grab, trigger) in [
+            (0, None, 0),
+            (0, Some(Grab::Mute), 0),
+            (0, Some(Grab::Tail), 0),
+            (0, Some(Grab::TruckDriver), 0),
+            (0, Some(Grab::Safety), 0),
+            (590, None, 0),
+            (700, None, 0),
+            (590, None, -1),
+            (590, None, 1),
         ] {
+            if trigger != 0 && layout != SkiControls::TriggerTurns {
+                continue;
+            }
             let mut c = test_controls(HashSet::new());
             let mut sim = Sim::new(&hill, start, Setup::default());
             let mut landed = None;
@@ -657,17 +739,23 @@ fn ride_drop(layout: SkiControls) {
                 } else {
                     (x, y)
                 };
-                let p = PadSnapshot {
-                    lx: x,
-                    rx,
-                    ly: y,
-                    ry: if layout == SkiControls::TriggerTurns && y != 0. {
-                        0.
-                    } else {
-                        ry
+                let spinning = if trigger == 0 { x } else { 0. };
+                let p = trick_pad(
+                    layout,
+                    PadSnapshot {
+                        lt: if trigger < 0 { x } else { 0. },
+                        rt: if trigger > 0 { x } else { 0. },
+                        lx: spinning,
+                        rx: if trigger == 0 { rx } else { 0. },
+                        ly: y,
+                        ry: if layout == SkiControls::TriggerTurns && y != 0. {
+                            0.
+                        } else {
+                            ry
+                        },
+                        ..Default::default()
                     },
-                    ..Default::default()
-                };
+                );
                 let until = (frame * 1000 + hz / 2) / hz;
                 let input = c.frame_with_pad(p, f64::from(until - tick) * 0.001, opt).0;
                 while tick < until {
@@ -693,12 +781,15 @@ fn ride_drop(layout: SkiControls) {
             }
             assert!(jumped);
             eprintln!(
-                "drop {layout:?} {hz} Hz, {hold} ms, {grab:?}, {landed:?} {:?}",
+                "drop {layout:?} {hz} Hz, {hold} ms, {grab:?}, trigger {trigger}, {landed:?} {:?}",
                 sim.snapshot().mode
             );
             match hold {
                 0 => assert_eq!(landed, grab.map(|g| (Landed::Clean, 0, 0, Some(g)))),
-                590 => assert_eq!(landed, Some((Landed::Clean, 1, 0, None))),
+                590 => assert_eq!(
+                    landed,
+                    Some((Landed::Clean, if trigger < 0 { -1 } else { 1 }, 0, None))
+                ),
                 _ => assert!(sim.fall().is_some()),
             }
         }
@@ -729,6 +820,7 @@ fn a_deliberate_diagonal_can_carry_both_axes_over_a_lip() {
                             ly: y * pitch,
                             ..Default::default()
                         };
+                        let p = trick_pad(layout, p);
                         let launch = c.frame_with_pad(p, dt, ground).0;
                         assert!(!launch.buttons.has(Buttons::AIR_SPIN));
                         let a = c.frame_with_pad(p, dt, air).0;

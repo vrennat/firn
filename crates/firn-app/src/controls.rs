@@ -743,6 +743,9 @@ impl Controls {
         if axes.spin_request {
             buttons = buttons.with(Buttons::AIR_SPIN);
         }
+        if layout == SkiControls::TriggerTurns && !options.aloft && axes.body.y < 0. {
+            buttons = buttons.with(Buttons::TUCK);
+        }
         if axes.slide {
             buttons = buttons.with(Buttons::SLIDE);
         }

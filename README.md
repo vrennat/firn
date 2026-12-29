@@ -250,23 +250,26 @@ offers three gamepad layouts. The table below covers **Classic** and keyboard.
 - **Trigger Turns** steers with your fingers. Squeeze left to turn left,
   right to turn right. The bigger the difference, the tighter the turn.
   Let go or pull equally to go straight. The outside ski loads as you turn.
-  To skid, point the right stick to either side. Squeeze the trigger on
+  To skid, point the left stick to either side. Squeeze the trigger on
   that side to dig in. Push the stick all the way across and squeeze
-  fully for a hockey stop. Pull the left stick down and flick up to pop.
-  Cross or A pushes off or tucks. R1 or RB brakes.
+  fully for a hockey stop. Pull the right stick down to tuck and load
+  the jump. Flick it up to pop. Cross or A pushes off or tucks. R1 or RB brakes.
+  In the air, squeeze a trigger to spin that way. If you were turning,
+  release both triggers first. You can also spin or flip with the right
+  stick and reach for a grab with the left.
 - **Two Feet** gives each ski its own stick. Tip both sticks right for a
   right turn. As in Classic, the left trigger brakes and the right pushes
   off or tucks. Point the sticks inward to wedge. Move one stick forward
   and the other back to stagger the skis. Pull both sticks down and flick
   them up to pop. Older Twin Edges settings open in Two Feet.
 
-In Trigger Turns and Two Feet, hold the left stick sideways at takeoff
-to spin and reach with the right to grab. D-pad Up changes the camera.
+In Two Feet, hold the left stick sideways at takeoff to spin and reach
+with the right to grab. D-pad Up changes the camera in both layouts.
 The map, replay, photo controls and keyboard stay the same.
 
 For a backflip 360, find a jump with room for a full rotation. Pop, then
-push the left stick firmly down and to one side while the right stick
-returns to center. Ease off to open up for landing. In Two Feet, hold
+push the spin stick firmly down and to one side while the other stick
+returns to center. Use the right stick in Trigger Turns and the left otherwise. Ease off to open up for landing. In Two Feet, hold
 both sticks through a carve to keep the skis turning together.
 
 On macOS and Windows, **Adaptive Triggers** adjusts DualSense resistance

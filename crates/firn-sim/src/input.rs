@@ -50,9 +50,11 @@ impl Buttons {
     /// The skier left the poles behind. Kept on tape so pushes and hard
     /// stops do not depend on the wardrobe when the run is played back.
     pub const NO_POLES: Self = Self(32);
-    /// The right stick points the skis across the path. On this tick it
+    /// The pivot stick points the skis across the path. On this tick it
     /// cannot also throw the body sideways or reach for a grab.
     pub const SLIDE: Self = Self(64);
+    /// The crouch also tucks at speed, without requesting a pole push.
+    pub const TUCK: Self = Self(128);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0
