@@ -91,6 +91,11 @@ impl Ragdoll {
         Self::enter(s, tune, board::Board::new(&shape))
     }
 
+    pub(crate) fn with_rail_seats(mut self, seats: bool) -> Self {
+        self.rail_seats = seats;
+        self
+    }
+
     pub(crate) fn equipped(s: &CrashStart, shape: &crate::ski::SkiShape) -> Self {
         Self::enter(s, CrashTuning::default(), board::Board::new(shape))
     }
@@ -173,6 +178,7 @@ impl Ragdoll {
             attached: s.attached,
             cuffs: [None; 2],
             tune,
+            rail_seats: true,
             rng: Pcg32::new(s.seed, 10),
             profile: ContactProfile::default(),
             elapsed: 0.,

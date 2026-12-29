@@ -135,7 +135,8 @@ impl Ragdoll {
                     speed,
                 };
                 if !rail.has_beam() {
-                    let (p, radius) = rail.near(prev.point((a + z) * 0.5));
+                    let (p, radius) =
+                        rail.near_with_seats(prev.point((a + z) * 0.5), self.rail_seats);
                     meet([p; 2], radius, 0.1, &metal);
                 }
                 for &(axis, radius) in &rail.bars {

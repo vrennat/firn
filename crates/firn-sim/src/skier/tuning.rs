@@ -134,6 +134,13 @@ pub struct SkierTuning {
     /// Runs recorded before the change used the full pull at entry.
     #[serde(default)]
     pub rail_yield: f64,
+    /// Seconds of help just before rail entry. Older runs used the entire
+    /// approach and added a steering input as well as a sideways force.
+    #[serde(default)]
+    pub rail_guide: f64,
+    /// Include picnic benches in leg contact. Earlier runs only hit the deck.
+    #[serde(default)]
+    pub rail_seats: bool,
     /// Measure turn lag in the direction of travel when riding backwards.
     /// Earlier recordings compared a boot-space turn with a travel-space skid.
     #[serde(default)]
@@ -448,6 +455,8 @@ impl Default for SkierTuning {
             parallel_transfer: 1.0,
             grind_drag: 0.35,
             rail_yield: 1.,
+            rail_guide: 0.55,
+            rail_seats: true,
             switch_braking: true,
             upright: 1.0,
             tilt: [0.05, 0.7],

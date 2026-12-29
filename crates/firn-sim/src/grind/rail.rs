@@ -460,14 +460,44 @@ impl Rail {
         Some(NOSE[0] * nose * nose + round)
     }
 
+    /// Lateral clearance of a leg at a given boot height relative to the top.
+    /// Above the seat or between it and the table, only the deck can hit.
+    pub(super) fn shin_room(&self, high: f64, side: f64, shin: f64, seats: bool) -> f64 {
+        if seats
+            && self.plan.style == Style::Table
+            && high <= -self.seat_height() - Self::SEAT_THICKNESS
+            && fabs(side) >= self.seat_offset() - Self::SEAT_WIDTH * 0.5 - shin
+        {
+            self.seat_offset() + Self::SEAT_WIDTH * 0.5 + shin
+        } else {
+            self.half() + shin
+        }
+    }
+
     /// A ball of the rail nearest to a point, for a body that falls against it:
     /// its middle and radius.
     pub fn near(&self, p: DVec3) -> (DVec3, f64) {
+        self.near_with_seats(p, true)
+    }
+
+    pub(crate) fn near_with_seats(&self, p: DVec3, seats: bool) -> (DVec3, f64) {
         let f = self.at(clamp(self.nearest(p, None), 0.0, self.length()));
         let r = clamp(self.half(), 0.05, 0.2);
         let room = self.half() - r;
-        let side = clamp((p - f.p).dot(f.left), -room, room);
-        (f.p + f.left * side - f.up * r, r)
+        let side = (p - f.p).dot(f.left);
+        let top = f.p + f.left * clamp(side, -room, room) - f.up * r;
+        if seats && self.plan.style == Style::Table {
+            // The closest point may lie on a bench, below and outside the deck.
+            let mid = self.seat_offset().copysign(side);
+            let radius = Self::SEAT_THICKNESS / 2.0;
+            let half = Self::SEAT_WIDTH / 2.0 - radius;
+            let seat = f.p + f.left * clamp(side, mid - half, mid + half)
+                - f.up * (self.seat_height() + radius);
+            if p.distance(seat) - radius < p.distance(top) - r {
+                return (seat, radius);
+            }
+        }
+        (top, r)
     }
 
     /// How far from the middle a base still finds something to stand on, m.
@@ -503,6 +533,39 @@ mod tests {
         };
         // Snow that falls 10 cm every metre to the south.
         Rail::build(&plan, &|_, z| -0.1 * z, 3.0, 8.0, DVec3::Z)
+    }
+
+    #[test]
+    fn the_bench_only_catches_low_legs_and_the_nearest_falling_body() {
+        let plan = Plan {
+            style: Style::Table,
+            width: 0.8,
+            height: 0.72,
+            ..kinked().plan
+        };
+        let rail = Rail::build(&plan, &|_, _| 0., 0., 0., DVec3::Z);
+        let f = rail.at(2.);
+        for sign in [-1., 1.] {
+            let side = sign * rail.seat_offset();
+            let height = -rail.seat_height();
+            let deck = rail.half() + 0.08;
+            let outer = rail.seat_offset() + Rail::SEAT_WIDTH / 2. + 0.08;
+            assert_eq!(rail.shin_room(height + 0.01, side, 0.08, true), deck);
+            assert_eq!(rail.shin_room(height - 0.08, side, 0.08, true), outer);
+            assert_eq!(rail.shin_room(height - 0.08, side, 0.08, false), deck);
+            assert_eq!(
+                rail.shin_room(height - 0.08, sign * 0.485, 0.08, true),
+                deck
+            );
+            let seat = f.p + f.left * side + f.up * height;
+            let (near, radius) = rail.near(seat);
+            assert!((near + f.up * radius).distance(seat) < 1e-6);
+            assert_eq!(radius, Rail::SEAT_THICKNESS / 2.);
+            let (old, r) = rail.near_with_seats(seat, false);
+            assert!(old.distance(seat) - r > 0.2);
+            let above = f.p + f.left * (sign * 0.15) + f.up * 0.1;
+            assert_eq!(rail.near(above), rail.near_with_seats(above, false));
+        }
     }
 
     #[test]

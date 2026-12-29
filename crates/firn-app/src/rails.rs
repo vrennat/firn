@@ -352,11 +352,12 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
             }
             // Benches with snow on them, on the same trestles.
             let sit = rail.seat_height() as f32;
-            let away = width * 0.5 + 0.30;
+            let away = rail.seat_offset() as f32;
             for out in [-1., 1.] {
                 let mut seat = PLANK;
                 seat[3] = 0.9;
-                let board = around(0.26, 0.05, sit).map(|c| c + Vec2::X * (away * out));
+                let board = around(Rail::SEAT_WIDTH as f32, Rail::SEAT_THICKNESS as f32, sit)
+                    .map(|c| c + Vec2::X * (away * out));
                 kit.walls(&path, &board, |_| seat);
                 kit.cap(&ends[0], &board, true, PALE);
                 kit.cap(&ends[1], &board, false, PALE);

@@ -300,6 +300,8 @@ pub struct Ragdoll {
     joints: [Joint; N - 1],
     order: [usize; N],
     tune: CrashTuning,
+    /// Keep the recorded rail geometry after a fall and while standing up.
+    rail_seats: bool,
     rng: Pcg32,
     profile: ContactProfile,
     elapsed: f64,

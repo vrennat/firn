@@ -335,7 +335,8 @@ impl Ragdoll {
                 }
             });
             for rail in terrain.rails() {
-                let (near, r) = rail.near(at.with_y(terrain.height(at.x, at.z)));
+                let (near, r) =
+                    rail.near_with_seats(at.with_y(terrain.height(at.x, at.z)), self.rail_seats);
                 free = fmin(free, flat(near - at).length() - r - room);
             }
             free

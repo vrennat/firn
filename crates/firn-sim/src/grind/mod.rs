@@ -324,11 +324,16 @@ impl Grind {
         if matches!(self.mode, Mode::Free | Mode::Aim) || self.time > 0.4 && !self.touching() {
             self.bump(s, rails);
         }
+        let prepare = if s.tune.rail_guide > 0. {
+            fmin(0.7, s.tune.rail_guide)
+        } else {
+            0.7
+        };
         let wanted = match self.mode {
             Mode::Away if self.turning.carries => 0.0,
             Mode::Away if s.tricks.snap().on && !self.turning.caught => 0.0,
             Mode::On | Mode::Away => 1.0,
-            Mode::Aim if self.due < 0.7 => 1.0,
+            Mode::Aim if self.due < prepare => 1.0,
             _ => 0.0,
         };
         // Neither leg can brace on the rail after losing it.
@@ -364,6 +369,17 @@ impl Grind {
         }
         let help = self.pull.dot(s.control.sense.right) * self.tune.steer;
         let help = if s.tricks.in_switch() { -help } else { help };
+        // Never turn a centred stick, start an opposite turn, or amplify
+        // steering. Soften a partial input only as a ski reaches the lip.
+        let help = if s.tune.rail_guide > 0.0 {
+            let limit = 0.25 * fabs(input.steer());
+            if help * input.steer() >= 0.0 {
+                return *input;
+            }
+            clamp(help, -limit, limit)
+        } else {
+            help
+        };
         let help = InputFrame::from_axes(
             clamp(input.steer() + help, -1.0, 1.0),
             0.0,
@@ -419,7 +435,21 @@ impl Grind {
         // Stand ready for the place where the skis come down.
         self.frame = rail.at(fmax(seen.s + self.speed * fmin(touch, 0.5), 0.0));
         self.slot = self.slot_for(rail, seen.side);
-        self.come_on(s, rail.narrow(), -input.steer(), seen.side, dt);
+        // With the bar between the skis on a parallel approach, point the
+        // tips toward the entry side. A crossing approach needs room to
+        // step over the bar, so turn away from that side instead. A stick
+        // request still chooses the stance in either case.
+        let crossing = seen.velocity.dot(seen.frame.left);
+        let entry = if rail.narrow()
+            && s.tune.rail_guide > 0.
+            && fabs(seen.side) < self.tune.stance[0]
+            && fabs(crossing) * 0.35 < self.tune.stance[0]
+        {
+            -seen.side
+        } else {
+            seen.side
+        };
+        self.come_on(s, rail.narrow(), -input.steer(), entry, dt);
         self.lean = 0.0;
         if self.touching() && seen.s > -0.1 && !self.rises(s) {
             self.land(s, rail, &seen);
@@ -431,7 +461,7 @@ impl Grind {
             }
             self.turning.touch(&self.tune, self.popped);
             if rail.narrow() {
-                self.turning.lie_across(seen.side);
+                self.turning.lie_across(entry);
             }
         }
     }
@@ -459,7 +489,7 @@ impl Grind {
                 let f = rail.at(at);
                 let off = foot.pose.p - f.p;
                 let (high, side) = (off.dot(f.up), off.dot(f.left));
-                let room = rail.half() + self.tune.shin;
+                let room = rail.shin_room(high, side, self.tune.shin, s.tune.rail_seats);
                 let over = if rises && i == self.rail {
                     -BELOW
                 } else {
@@ -563,6 +593,21 @@ impl Grind {
             return None;
         }
         let to = self.slot_for(rail, coming);
+        // Limit the pull by distance and time to the lip. Predict where
+        // the skis will land below, but keep the same approach window
+        // when a bump briefly takes the weight off both skis.
+        let guide = s.tune.rail_guide;
+        // When already heading across the lip, take the sideways speed
+        // out gradually. Leave a parallel line and an active turn alone.
+        let crossing = smoothstep(0.05, 0.12, fabs(aside) / speed)
+            * (1. - smoothstep(rail.half(), rail.half() + 0.6, fabs(coming)))
+            * (1. - smoothstep(0., 0.35, fabs(stick)));
+        let strength = if guide > 0.0 {
+            let left = fmax(to_start / guide, -seen.s / 8.0) / (1. + crossing);
+            1.0 - smoothstep(0.45, 1.0, left)
+        } else {
+            1.0
+        };
         let time = fmax(time + 0.06, 0.12);
         let pull = -6.0 * (side - to) / (time * time) - 4.0 * aside / time;
         // Keep the magnet for a neutral approach. Ease the force and
@@ -575,7 +620,12 @@ impl Grind {
         } else {
             0.
         };
-        let most = t.pull[usize::from(airborne)];
+        let limit = if guide > 0.0 && !airborne {
+            t.pull[0] + crossing * (t.pull[1] - t.pull[0])
+        } else {
+            t.pull[usize::from(airborne)]
+        };
+        let most = limit * strength;
         // Square to the way the skier goes, so that it adds no speed.
         let square = DVec3::Y.cross(path / speed);
         Some((touch, square * (clamp(pull, -most, most) * (1. - release))))

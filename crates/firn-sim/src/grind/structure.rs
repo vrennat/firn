@@ -44,7 +44,7 @@ impl Rail {
                     }
                 }
                 Style::Table => {
-                    let away = half + 0.30;
+                    let away = self.seat_offset();
                     let beam = |x, y| f.p + f.left * x + f.up * y;
                     let level = -self.seat_height() - 0.09;
                     bar(beam(-away, level), beam(away, level), 0.09, 0.05);
@@ -79,6 +79,15 @@ impl Rail {
                 }
             }
         }
+    }
+
+    /// Width and thickness of each plank seat, in metres.
+    pub const SEAT_WIDTH: f64 = 0.26;
+    pub const SEAT_THICKNESS: f64 = 0.05;
+
+    /// Distance from the centre of the table to the middle of either seat.
+    pub fn seat_offset(&self) -> f64 {
+        self.half() + 0.30
     }
 
     /// Top of a bench below the table.

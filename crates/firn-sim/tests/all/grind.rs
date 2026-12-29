@@ -238,16 +238,25 @@ fn the_pull_toward_a_rail_does_not_change_the_speed_ahead() {
         slope: hill.slope.clone(),
         rails: Vec::new(),
     };
-    let speed = |hill: &Garden| {
+    let speed = |hill: &Garden, legacy: bool| {
         let mut sim = Sim::new(hill, start(0.6, 9.0), Setup::default());
+        if legacy {
+            sim.skier.tune.rail_guide = 0.;
+        }
         for _ in 0..700 {
             sim.step(hill, &InputFrame::default());
         }
         (sim.snapshot().velocity.length(), sim.snapshot().com.x)
     };
-    let ((with, x), (without, _)) = (speed(&hill), speed(&bare));
-    assert!(x < 0.5, "not pulled over: {x}");
-    assert!(with <= without + 0.02, "{with} against {without} m/s");
+    for legacy in [true, false] {
+        let ((with, x), (without, free)) = (speed(&hill, legacy), speed(&bare, legacy));
+        if legacy {
+            assert!(x < 0.5, "not pulled over: {x}");
+        } else {
+            assert!((x - free).abs() < 1e-6, "pulled too early: {x}");
+        }
+        assert!(with <= without + 0.02, "{with} against {without} m/s");
+    }
 }
 
 #[test]
@@ -1180,5 +1189,128 @@ fn a_switch_approach_yields_in_the_direction_of_travel() {
             "switch steer {}",
             s.control.stick
         );
+    }
+}
+
+#[test]
+fn an_offset_box_leaves_the_run_up_and_the_steering_to_the_skier() {
+    let hill = one(level(plan(Style::Box, 0.8, 9.)));
+    let bare = Garden {
+        slope: hill.slope.clone(),
+        rails: vec![],
+    };
+    for side in [-1., 1.] {
+        let mut sim = Sim::new(&hill, start(0.55 * side, 11.), Setup::default());
+        let mut free = Sim::new(&bare, start(0.55 * side, 11.), Setup::default());
+        for _ in 0..500 {
+            sim.step(&hill, &InputFrame::default());
+            free.step(&bare, &InputFrame::default());
+        }
+        let delta = sim.snapshot().com.distance(free.snapshot().com);
+        assert!(delta < 1e-6, "moved {delta} m with more than 8 m to go");
+        let mut close = false;
+        for _ in 0..850 {
+            sim.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            if s.com.z > 13. {
+                break;
+            }
+            assert!(
+                s.control.stick.abs() < 0.001,
+                "added stick {}",
+                s.control.stick
+            );
+            close |= sim.skier.grind.mode == Mode::Aim;
+        }
+        assert!(close);
+        assert!(sim.snapshot().com.x * side > 0.28, "centred before the lip");
+    }
+}
+
+#[test]
+fn the_bench_catches_a_shin_before_it_reaches_the_table() {
+    let ground = Plane::preset(6., SnowPreset::FirmGroomed);
+    let mut table = plan(Style::Table, 0.8, 10.);
+    table.height = 0.72;
+    let rail = Rail::build(
+        &table,
+        &|x, z| ground.surface(x, z).height,
+        -5.,
+        14.,
+        DVec3::X,
+    );
+    let hill = Garden {
+        slope: ground,
+        rails: vec![rail],
+    };
+    for side in [-1., 1.] {
+        let from = Spawn {
+            x: 0.,
+            z: 14. + side * 4.,
+            heading: -side * DVec3::Z,
+            speed: 10.,
+        };
+        let mut sim = Sim::new(&hill, from, Setup::default());
+        for _ in 0..700 {
+            sim.step(&hill, &InputFrame::default());
+            let dist = sim
+                .snapshot()
+                .boots
+                .iter()
+                .map(|boot| (boot.p.z - 14.) * side)
+                .fold(f64::INFINITY, f64::min);
+            assert!(dist > 0.80, "crossed the seat from {side} at {dist:.3} m");
+            if sim.fall().is_some() {
+                break;
+            }
+        }
+        assert!(sim.fall().is_some(), "missed the bench from {side}");
+    }
+}
+
+#[test]
+fn skiing_parallel_just_outside_a_bench_does_not_trip_a_shin() {
+    let mut table = plan(Style::Table, 0.8, 14.);
+    table.height = 0.72;
+    let hill = Garden::new(6., &[(0., -3., table)]);
+    let rail = &hill.rails[0];
+    let edge = rail.seat_offset() + Rail::SEAT_WIDTH * 0.5;
+    for sign in [-1., 1.] {
+        let mut sim = Sim::new(&hill, start(sign * (edge + 0.28), 10.), Setup::default());
+        let mut closest = f64::INFINITY;
+        for _ in 0..1200 {
+            sim.step(&hill, &InputFrame::default());
+            assert!(sim.fall().is_none());
+            for boot in &sim.snapshot().boots {
+                closest = closest.min(boot.p.x * sign - edge);
+            }
+        }
+        assert!((0.08..0.18).contains(&closest), "gap {closest}");
+        assert!(sim.snapshot().com.z > 11.);
+    }
+}
+
+#[test]
+fn crossing_the_middle_of_the_lip_on_a_shallow_diagonal_stays_balanced() {
+    // Head straight for a point on the lip. With too little time to shed
+    // sideways speed, the feet line up but the body goes over the far edge.
+    for (style, width, height) in [(Style::Box, 1.15, 0.22), (Style::Tube, 0.24, 0.4)] {
+        let mut rail = plan(style, width, 11.);
+        rail.height = height;
+        rail.lip.run = 7.5;
+        rail.lip.gap = 0.5;
+        rail.lip.kick = 2.;
+        rail.lip.over = 0.05;
+        let hill = one(rail);
+        for angle in [-10.0f64, 10.] {
+            let (x, z) = angle.to_radians().sin_cos();
+            let spawn = Spawn {
+                heading: DVec3::new(x, 0., z),
+                ..start(-14. * x / z, 14.)
+            };
+            let journey = ride(&hill, spawn, |_, _| InputFrame::default());
+            assert_eq!(journey.exit, Some(Exit::End), "{style:?} {angle}");
+            assert!(journey.snaps.iter().all(|s| s.mode != SkierMode::Crashed));
+        }
     }
 }

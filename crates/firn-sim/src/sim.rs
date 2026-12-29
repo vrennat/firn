@@ -348,7 +348,8 @@ impl Sim {
         let s = &mut self.skier;
         (s.upper, s.pelvis, s.feet) = (start.upper, start.pelvis, start.feet);
         self.start = Some(*start);
-        self.fall = Some(Ragdoll::equipped(start, &s.skis[0].shape));
+        self.fall =
+            Some(Ragdoll::equipped(start, &s.skis[0].shape).with_rail_seats(s.tune.rail_seats));
     }
 
     /// Where the skier is now, as a place to come back to.
@@ -465,7 +466,7 @@ impl Sim {
             seed: self.setup.seed ^ self.snapshot.tick,
         };
         self.start = Some(start);
-        Ragdoll::leaving(&start, &s.skis)
+        Ragdoll::leaving(&start, &s.skis).with_rail_seats(s.tune.rail_seats)
     }
 
     /// Fresh snow everywhere.
