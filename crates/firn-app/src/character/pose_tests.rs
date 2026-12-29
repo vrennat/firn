@@ -539,6 +539,76 @@ fn bank_pose(s: &mut Snapshot, slope: DQuat) {
     }
 }
 
+#[test]
+fn empty_hands_hang_at_rest_and_balance_beside_the_hips_in_a_turn() {
+    use super::look::Part;
+
+    for turn in [0., -0.6, 0.6] {
+        let still = turn == 0.;
+        let grade: f64 = if still { 0. } else { 0.70 };
+        let slope = DQuat::from_rotation_x(grade);
+        let mut s = on_snow(turn);
+        bank_pose(&mut s, slope);
+        s.velocity = DVec3::ZERO;
+        let view = AnimView {
+            ground: &|_, z| -z * grade.tan(),
+            ..flat()
+        };
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.part_mut(Part::Poles).style = super::people::NO_POLES;
+        for frame in 0..90 {
+            s.tick += 1;
+            s.time += view.dt;
+            // Both skis leave the snow briefly over a roller. A hand
+            // should not reach out for a handle as they touch down.
+            if !still {
+                let t = f64::from(frame - 48) * view.dt;
+                let air = (0.0..0.20).contains(&t);
+                s.mode = if air {
+                    SkierMode::Airborne
+                } else {
+                    SkierMode::Skiing
+                };
+                let mut velocity = DVec3::Z * 26.;
+                if air {
+                    velocity.y = 9.81 * grade.cos() * (0.10 - t);
+                }
+                s.velocity = slope * velocity;
+                for ski in &mut s.skis {
+                    ski.load = if air { 0. } else { 400. };
+                }
+            }
+            let pose = anim.update(&s, &view);
+            if frame < 45 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let q = |b| sk.world_bone_rotation(b, &pose.bones);
+            for (side, [shoulder, elbow, wrist, fingers, _]) in ARMS.into_iter().enumerate() {
+                let hand = q(Bone::Spine3).conjugate() * (at(wrist) - at(Bone::Spine3));
+                let bend = (at(elbow) - at(shoulder))
+                    .angle_between(at(wrist) - at(elbow))
+                    .to_degrees();
+                let knee = [Bone::ShankL, Bone::ShankR][side];
+                let thigh = [Bone::ThighL, Bone::ThighR][side];
+                let arm = [at(wrist), at(fingers) - q(wrist) * DVec3::Y * 0.08];
+                let leg = [at(thigh), at(knee)];
+                let (u, v) = firn_sim::math::closest(arm, leg);
+                let gap = arm[0].lerp(arm[1], u).distance(leg[0].lerp(leg[1], v));
+                let (ahead, high) = if still { (0.14, -0.42) } else { (0.25, -0.32) };
+                assert!(
+                    hand.z < ahead && hand.y < high,
+                    "{wrist:?} at {frame} {hand:?}"
+                );
+                assert!((16.0..65.0).contains(&bend), "{elbow:?} bend {bend}");
+                assert!(gap > 0.145, "{wrist:?} to {knee:?} {gap}");
+            }
+            assert_eq!(anim.diagnostics().pole_planted, [false; 2]);
+        }
+    }
+}
+
 fn held_pole(sk: &Skeleton, pose: &crate::mesh::SkinPose, side: usize) -> [DVec3; 2] {
     let [arm, elbow, wrist, fist, pole] = ARMS[side];
     let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);

@@ -1380,6 +1380,13 @@ impl Animator {
 
         // --- 4. ARMS IK & POLES ---
         let carve_depth = smoothstep(0., 0.55, turn.abs()) * (1. - tuck);
+        let skiing = snapshot.mode == SkierMode::Skiing;
+        let free = if !equipped && (skiing || snapshot.mode == SkierMode::Airborne) {
+            flight.free_hands() * (1. - snapshot.grind.stance) * (1. - open)
+        } else {
+            0.
+        };
+        let loose = free * (1. - tuck);
         // Effort can fall away in one tick as a ski unloads. Let the
         // elbows spread and settle at the same rate as the gloves.
         let flail = smoothstep(0.35, 1., effort) * balance.abs() * (1. - flight.aloft);
@@ -1469,7 +1476,6 @@ impl Animator {
 
             // Start opening the loaded arm before the pole drags. The
             // grip has to clear the shin through the end of a hard stop.
-            let skiing = snapshot.mode == SkierMode::Skiing;
             let drag = if skiing && equipped {
                 smoothstep(6., 25., -sign * snapshot.control.pole)
             } else {
@@ -1537,6 +1543,18 @@ impl Animator {
             // glove. Spend one shared shoulder reach on those requests.
             local_target.y = local_target.y.min(-0.10);
             local_target = flight.hand(&self.tuning.flight, side_idx, local_target, tip, t);
+            if !equipped {
+                // Hang the hands beside the thighs. Open them for balance
+                // at speed and let the outside hand lead through a turn.
+                let pace = smoothstep(1., 14., speed);
+                let beside = DVec3::new(
+                    sign * (0.065 * pace - 0.04 + 0.08 * (sign * turn).max(0.)),
+                    -0.19 + 0.03 * pace - 0.055 * rest - 0.05 * sign * balance,
+                    -0.23 + 0.025 * rest - 0.12 * sign * turn,
+                );
+                let switched = DVec3::new(-sign * 0.03, -0.065, -0.09);
+                local_target += beside * free + switched * open;
+            }
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
             // Carry the grips low in the helmet view. Lifting them to
             // eye level can put the snow beyond the reach of the pole.
@@ -1573,12 +1591,7 @@ impl Animator {
                     let span = snapshot.boots[1 - side_idx].p - snapshot.boots[side_idx].p;
                     let stride = span.dot(forward).clamp(-0.12, 0.12)
                         * smoothstep(0.32, 0.56, span.dot(across).abs());
-                    let relax = if equipped { 0. } else { 1. };
-                    local_target += DVec3::new(
-                        -sign * 0.03 * relax,
-                        -0.065 * relax + 0.25 * stride,
-                        (1.12 + 0.25 * open) * stride - 0.09 * relax,
-                    ) * (1. - tuck);
+                    local_target += DVec3::new(0., 0.25, 1.12 + 0.25 * open) * stride * (1. - tuck);
                 }
             }
             if stroke > 0. {
@@ -1658,6 +1671,18 @@ impl Animator {
             );
             let hand_target_world = spine3_tf.point(self.hand_springs[side_idx].pos + guard);
             let outwards = spine3_tf.q * DVec3::X * sign;
+            // On a bank the knee can come up past an open glove. Leave
+            // room for the fingers beyond the wrist as the leg bends.
+            let hand_target_world = if loose > 0. {
+                let leg = Thick {
+                    thick: 0.19 * room,
+                    ..body[2 + side_idx]
+                };
+                let palm = hand_target_world - spine3_tf.q * DVec3::Y * (0.085 * scale);
+                hand_target_world + (clear::hand(palm, &[leg], outwards) - palm) * loose
+            } else {
+                hand_target_world
+            };
             // A pole handle projects beyond the glove. If the shin
             // is tucked beside it, move the grip too. Rotating the
             // shaft alone cannot clear an intersection at its pivot.
@@ -1793,7 +1818,9 @@ impl Animator {
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
-                DQuat::from_rotation_x(-0.14)
+                // Turn the palms slightly down and let the fingers trail.
+                DQuat::from_rotation_y(-sign * 0.45 * loose)
+                    * DQuat::from_rotation_x(0.22 * loose - 0.14)
             };
             let follow = 1. - (-dt / WRIST_SECS).exp();
             self.wrists[side_idx] = self.wrists[side_idx].slerp(wanted, follow).normalize();

@@ -822,6 +822,16 @@ impl Flight {
         self.reach * self.aloft * (1. - self.grab.pos.clamp(0., 1.))
     }
 
+    /// Empty hands stay low over a roller. Give them to the flight
+    /// pose for a long jump, a rotation or a grab.
+    pub fn free_hands(&self) -> f64 {
+        1. - self.aloft
+            * self
+                .size
+                .max(self.turning())
+                .max(self.grab.pos.clamp(0., 1.))
+    }
+
     /// Where a hand goes, seen from the chest, the left one for `side` 0.
     /// `usual` is where it would be on the snow.
     pub fn hand(&self, c: &FlightTuning, side: usize, usual: DVec3, fallen: f64, t: f64) -> DVec3 {
