@@ -303,9 +303,9 @@ fn cut(style: u8) -> &'static Cut {
 /// How far the sleeve stands out from a shell at the elbow.
 pub(in crate::character) fn sleeve_room(style: u8) -> f64 {
     let cut = cut(style);
-    // A light touch compresses about half the loft between the seams.
+    // A glove sliding along the sleeve has to clear the crest of each tube.
     let loft = match (cut.quilt, cut.vest) {
-        (Some([_, puff]), false) => 0.25 * puff,
+        (Some([_, puff]), false) => sleeve_loft(puff, 0.5),
         _ => 0.,
     };
     f64::from(cut.arms + loft)
@@ -409,6 +409,10 @@ pub fn seams(all: &[f32]) -> f32 {
 /// How a tube of down swells between two seams, 0 to 1.
 fn swell(t: f32) -> f32 {
     1. - (2. * t.rem_euclid(1.) - 1.).abs().powf(2.6)
+}
+
+fn sleeve_loft(puff: f32, t: f32) -> f32 {
+    0.85 * puff * (swell(t) - 0.45)
 }
 
 /// Distance to the seams of a quilt, `high` apart.
@@ -1595,7 +1599,7 @@ fn sleeve(form: &Form, side: usize, gloved: bool, cut: &Cut) -> Tube {
     if let (Some([high, puff]), false) = (cut.quilt, cut.vest) {
         tube.shape(|a, _, r| {
             let ends = step(0., 0.10, a) * step(0.045, 0.065, long - a);
-            r + 0.85 * puff * (swell(a / high) - 0.45) * ends
+            r + sleeve_loft(puff, a / high) * ends
         });
     }
     let mut seed = 100 + 100 * side as u32;
