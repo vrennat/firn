@@ -425,16 +425,27 @@ impl Light {
         let y = x.cross(sun);
         let elev = sun.y.max(0.18);
         let specs = [
-            (near_radius, (420. / elev).min(1400.)),
-            (MAPS[1], (520. / elev).min(1600.)),
-            (MAPS[2], (900. / elev).min(2200.)),
+            // At a low sun angle a single row spans a long strip of snow.
+            // Spend more rows on the near slope, keeping the full width.
+            (
+                near_radius,
+                near_radius * (0.46 + 0.54 * elev),
+                (420. / elev).min(1400.),
+            ),
+            (MAPS[1], MAPS[1], (520. / elev).min(1600.)),
+            (MAPS[2], MAPS[2], (900. / elev).min(2200.)),
         ];
-        specs.map(|(radius, depth_span)| {
-            let row = |axis: Vec3| {
+        specs.map(|(width, height, depth_span)| {
+            let row = |axis: Vec3, radius: f32| {
                 let u = axis.dot(eye) / radius;
                 (axis / radius).extend(u - (u * 768.).round() / 768.)
             };
-            Mat4::from_rows(row(x), row(y), (sun / depth_span).extend(0.5), Vec4::W)
+            Mat4::from_rows(
+                row(x, width),
+                row(y, height),
+                (sun / depth_span).extend(0.5),
+                Vec4::W,
+            )
         })
     }
 }
@@ -466,6 +477,21 @@ pub fn skylight(elevation: f32) -> [Vec4; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_sun_gives_the_near_slope_more_rows_without_moving_the_grid() {
+        let sun = Vec3::new(0.86, 0.19, 0.47).normalize();
+        let up = sun.cross(Vec3::Y).normalize().cross(sun);
+        let eye = Vec3::new(1023.65, 2022.48, 1618.47);
+        let near = |eye| Light::matrices(sun, eye, MAPS[0])[0];
+        let m = near(eye);
+        // One row used to cover more than 14 mm in the light's plane.
+        assert!((m * (up * 0.009).extend(0.)).y * 768. > 1.);
+        let point = eye + up * 2.;
+        let row = |p| (near(p) * (point - p).extend(1.)).y * 768.;
+        let moved = row(eye + up * 0.013) - row(eye);
+        assert!((moved - moved.round()).abs() < 0.04);
+    }
 
     #[test]
     fn whatever_falls_into_a_shadow_map_is_drawn_into_it() {

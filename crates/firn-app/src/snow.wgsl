@@ -718,7 +718,9 @@ fn surfaceColor(t:Tile)->vec4f{
         shade *= cordShadow;
         // Fade only once. The track mask already contains (1. - blur).
         let cavity = saturate(cut.y * .96 + cut.w * 4.) * (1.-.58*broken) * (1.-blur);
-        let lit = sunThrough(t.p, n, deep, open) * shade;
+        // Use the snow surface for shadow placement. The ribs and grains
+        // still catch the light, but cannot move a shadow across the slope.
+        let lit = sunThrough(t.p, ground, deep, open) * shade;
         let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
         let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
         let light = frame.direct.rgb * glow;

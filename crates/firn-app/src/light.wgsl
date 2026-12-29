@@ -557,12 +557,12 @@ fn softSunlight(p: vec3f, n: vec3f, soft: f32) -> f32 {return sunThrough(p,n,sof
 fn sunInMap(i: i32, uv: vec2f, deep: f32, soft: f32) -> f32 {
     let near=i==0;
     let mid=i==1;
-    let z=deep+select(select(.00090,.00042,mid),.000065,near);
+    let z=deep+select(select(.00090,.00042,mid),.000027,near);
     let medium=frame.effects.w>.5;
     if medium && !near {return textureSampleCompareLevel(shadows,comparison,uv,i,z);}
     let texels=vec2f(textureDimensions(shadows));
     // How far around it looks at least, and how much farther where the edge is soft.
-    let least=select(select(.85,.95,mid),1.05+1.3*soft,near);
+    let least=select(select(.85,.95,mid),1.25+1.1*soft,near);
     let more=select(1.05,1.45,near);
     var penumbra=0.;
     if near || mid {
@@ -585,10 +585,27 @@ fn sunInMap(i: i32, uv: vec2f, deep: f32, soft: f32) -> f32 {
                 bCnt+=1.;
             }
         }
-        if bCnt>0. {penumbra=smoothstep(0.,select(.018,.012,near),bSum/bCnt);}
+        if bCnt>0. {penumbra=smoothstep(0.,select(.018,.003,near),bSum/bCnt);}
     }
     let r=(least+penumbra*more)/texels;
-    let taps=select(4,8,!medium && (near || mid));
+    // Keep the core of a close shadow attached. A symmetric tent filters
+    // thin edges equally in either direction as the skis turn across the sun.
+    if near && !medium {
+        let d=r*.80;
+        let x=vec2f(d.x,0.);
+        let y=vec2f(0.,d.y);
+        let core=textureSampleCompareLevel(shadows,comparison,uv,i,z);
+        let axes=textureSampleCompareLevel(shadows,comparison,uv+x,i,z)
+                +textureSampleCompareLevel(shadows,comparison,uv-x,i,z)
+                +textureSampleCompareLevel(shadows,comparison,uv+y,i,z)
+                +textureSampleCompareLevel(shadows,comparison,uv-y,i,z);
+        let corners=textureSampleCompareLevel(shadows,comparison,uv+x+y,i,z)
+                   +textureSampleCompareLevel(shadows,comparison,uv+x-y,i,z)
+                   +textureSampleCompareLevel(shadows,comparison,uv-x+y,i,z)
+                   +textureSampleCompareLevel(shadows,comparison,uv-x-y,i,z);
+        return (4.*core+2.*axes+corners)/16.;
+    }
+    let taps=select(4,8,!medium && mid);
     var tap=0.;
     for(var k=0;k<8;k+=8/taps){tap+=textureSampleCompareLevel(shadows,comparison,uv+POISSON8[k]*r,i,z);}
     return tap/f32(taps);
@@ -604,7 +621,7 @@ fn sunThrough(p: vec3f, n: vec3f, soft: f32, baked: f32) -> f32 {
     var illumination=0.;
     var remaining=1.;
     for(var i=0;i<3;i++){
-        let nOff=select(select(.24,.085,i==1),.018,i==0)*slopeScale;
+        let nOff=select(select(.24,.085,i==1),.009,i==0)*slopeScale;
         let q=frame.lights[i]*vec4f(p+n*nOff,1.);
         let edge=max(abs(q.x),abs(q.y));
         if edge>=.99 || q.z<=0. || q.z>=1. {continue;}
