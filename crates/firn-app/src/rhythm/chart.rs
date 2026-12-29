@@ -111,10 +111,12 @@ impl Chart {
     pub(super) fn mark_takeoff(&mut self, at: f64) {
         let width = 2. * super::line::WINDOW;
         let i = self.accents.partition_point(|a| a.at < at - width);
-        if self.accents.get(i).is_some_and(|a| a.at == at) {
+        let end = self.accents.partition_point(|a| a.at <= at + width);
+        // An existing launch keeps its strength and gate, even when a
+        // pickup falls just before it in the same scoring window.
+        if self.accents[i..end].iter().any(|a| a.at == at) {
             return;
         }
-        let end = self.accents.partition_point(|a| a.at <= at + width);
         let e = self.light(at);
         let launch = Accent {
             at,
@@ -190,6 +192,27 @@ fn bands(song: &Song, cancel: &super::Cancel) -> Result<Vec<[f32; 3]>, &'static 
 mod tests {
     use super::*;
     use crate::rhythm::{Slope, player::LEAD, slope::PACE};
+
+    #[test]
+    fn a_takeoff_preserves_an_existing_accent_with_a_close_pickup() {
+        let mut chart = Chart {
+            accents: [4.8, 5.0]
+                .map(|at| Accent {
+                    at,
+                    strength: 0.9,
+                    bright: 0.4,
+                    gate: None,
+                })
+                .into(),
+            beats: vec![],
+            light: vec![],
+            sections: vec![],
+        };
+        chart.mark_takeoff(5.);
+        assert_eq!(chart.accents.len(), 2);
+        assert_eq!(chart.accents[1].strength, 0.9);
+        assert_eq!(chart.accents[1].bright, 0.4);
+    }
 
     #[test]
     fn a_change_without_a_peak_gets_a_jump_and_just_one_scoring_window() {
