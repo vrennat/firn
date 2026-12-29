@@ -225,7 +225,9 @@ mod tests {
     #[test]
     fn every_ice_facet_has_area_and_a_single_unit_normal() {
         let shapes = forms();
-        for face in shapes.chunks_exact(3) {
+        let (faces, remainder) = shapes.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for face in faces {
             for kind in 0..4 {
                 let [[a, n], [b, m], [c, l]] = [0, 1, 2].map(|i| face[i][kind]);
                 assert!(a.length_squared() <= 1.00001);

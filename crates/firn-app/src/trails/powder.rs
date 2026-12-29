@@ -592,7 +592,10 @@ mod tests {
         let area = [IVec2::ZERO, IVec2::new(9, 7)];
         let patch = open.read(&tiles, IVec2::ZERO, area);
         assert_ne!(patch, Open::default().read(&tiles, IVec2::ZERO, area));
-        for (i, row) in patch.chunks_exact(10).enumerate() {
+        let (rows, remainder) = patch.as_chunks::<10>();
+        assert!(remainder.is_empty());
+        assert_eq!(rows.len(), 8);
+        for (i, row) in rows.iter().enumerate() {
             assert_eq!(row, &whole[i * TILE_CELLS..][..10]);
         }
         assert_eq!(before, tiles);
