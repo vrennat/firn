@@ -1000,6 +1000,45 @@ fn a_skier_unfolding_both_skis_in_powder_does_not_freeze_mid_drop() {
 }
 
 #[test]
+fn a_side_slide_ends_without_locking_the_elbows() {
+    let ground = Plane::preset(16., SnowPreset::Ice);
+    let hill = DQuat::from_rotation_x(ground.slope);
+    let normal = hill * DVec3::Y;
+    for roll in [-0.7, 0.7] {
+        let entry = start(
+            normal * 0.87,
+            hill * DQuat::from_rotation_z(roll)
+                * DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2),
+            hill * DVec3::new(0., -3., 11.),
+            DVec3::ZERO,
+        );
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&entry);
+        for _ in 0..8000 {
+            sim.step(&ground, &InputFrame::default());
+            if sim.fall().unwrap().finished() {
+                break;
+            }
+        }
+        let rag = sim.fall().unwrap();
+        assert!(rag.at_rest());
+        let b = rag.bodies();
+        for i in [4, 7] {
+            let bend = b[i].pose.q.angle_between(b[i + 1].pose.q);
+            let height = (b[i + 2].pose.p - b[2].pose.p).dot(normal);
+            assert!(
+                bend > 0.30,
+                "roll {roll}, arm {i} straightened to {bend:.3} rad"
+            );
+            assert!(
+                height < 0.27,
+                "roll {roll}, glove held {height:.3} m above chest"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
     for name in [

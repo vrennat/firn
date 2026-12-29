@@ -283,6 +283,11 @@ impl Ragdoll {
         // limbs can still swing down under their own weight.
         let soften = |k| (k, crate::math::sqrt(k));
         let arms = soften((1. - 0.96 * rest) * (1. - 0.75 * settle));
+        // On a hip or the back, let the shoulder sink without the
+        // forearm pulling the elbow to its extension stop. Face down
+        // the snow already supports the forearm.
+        let face = self.bodies[2].pose.forward().dot(self.mind.normal);
+        let elbows = soften(fmax(arms.0, 0.32 * smoothstep(-0.1, 0.3, face)));
         let legs = soften(1. - 0.96 * settle);
         let spine = soften(1. - 0.70 * settle);
         let mut budget = t.motor_power * h;
@@ -305,7 +310,8 @@ impl Ragdoll {
             let inv = a.inertia.x.recip() + b.inertia.x.recip();
             let (stiffness, damping) = match i {
                 1 | 2 => spine,
-                4..=9 => arms,
+                5 | 8 => elbows,
+                4 | 6 | 7 | 9 => arms,
                 10..=13 => legs,
                 _ => (1., 1.),
             };
