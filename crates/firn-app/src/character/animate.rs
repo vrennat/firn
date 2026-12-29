@@ -731,6 +731,10 @@ impl Animator {
         if snapshot.mode == SkierMode::Crashed {
             if snapshot.rise < 0.3 {
                 picked_up += 0.12 * speed.min(12.) * dt;
+                // At rest the same slow thaw continues as when standing still.
+                let thaw = dt * 0.35 / self.tuning.snow_cling_fade_secs.max(1.);
+                self.packed_snow = (self.packed_snow - thaw).max(0.);
+                self.snow_cling = (self.snow_cling - thaw).max(0.);
             } else {
                 // Shifting weight dislodges a little of the loose top layer.
                 // Standing up never clears the clothes.
@@ -758,8 +762,25 @@ impl Animator {
             };
             self.snow_cling += (target - self.snow_cling).clamp(-fade, 0.22 * intensity * dt);
         }
-        self.packed_snow = (self.packed_snow + picked_up).min(1.);
-        self.snow_cling = (self.snow_cling + picked_up).min(1.).max(self.packed_snow);
+        if picked_up > 0. {
+            // The skis retain the snow at the start of the fall. Limit both
+            // pickup and supply so repeated impacts cannot pack a full coat
+            // on ice. A harder patch must not strip a previous powder coat.
+            let supply = |surface| match surface {
+                SurfaceKind::Powder | SurfaceKind::Hoar => 1.,
+                SurfaceKind::Wet => 0.75,
+                SurfaceKind::Groomed | SurfaceKind::WindPack => 0.48,
+                SurfaceKind::Crust => 0.32,
+                SurfaceKind::Ice => 0.14,
+                SurfaceKind::Rock => 0.,
+            };
+            let [l, r] = &snapshot.skis;
+            let available = 0.5 * (supply(l.surface) + supply(r.surface));
+            let added = (picked_up * available).min((available - self.packed_snow).max(0.));
+            self.packed_snow += added;
+            self.snow_cling = (self.snow_cling + added).min(1.);
+        }
+        self.snow_cling = self.snow_cling.max(self.packed_snow);
     }
 
     fn solve_skiing_pose(

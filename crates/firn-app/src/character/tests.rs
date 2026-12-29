@@ -410,6 +410,73 @@ fn ragdoll_blends_smoothly_and_detached_ski_moves_independently() {
 }
 
 #[test]
+fn crash_coating_depends_on_the_snow_available_and_thaws_at_rest() {
+    for fps in [30, 60, 120] {
+        let dt = 1. / f64::from(fps);
+        let view = AnimView {
+            look_ahead: None,
+            ground: &|_, _| 0.,
+            dt,
+        };
+        for (surface, range) in [
+            (SurfaceKind::Rock, 0.0..=0.0),
+            (SurfaceKind::Ice, 0.08..=0.18),
+            (SurfaceKind::Crust, 0.20..=0.36),
+            (SurfaceKind::Powder, 0.95..=1.0),
+        ] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            let mut s = Snapshot {
+                mode: SkierMode::Crashed,
+                velocity: DVec3::Z * 24.,
+                ..Snapshot::default()
+            };
+            for ski in &mut s.skis {
+                ski.surface = surface;
+            }
+            s.events.push(SimEvent::Crash { energy: 12000. });
+            // Several blows and a long slide must not turn ice into powder.
+            for i in 0..fps * 3 {
+                if i % (fps / 3) == 0 {
+                    s.events.push(SimEvent::BodyImpact {
+                        position: DVec3::ZERO,
+                        speed: 5.,
+                    });
+                }
+                s.tick += 1;
+                s.time += dt;
+                anim.update(&s, &view);
+                s.events.clear();
+            }
+            let coat = anim.update(&s, &view);
+            assert!(
+                range.contains(&coat.packed_snow),
+                "{surface:?} at {fps} fps: {}",
+                coat.packed_snow
+            );
+            assert_eq!(coat.snow_cling, coat.packed_snow);
+            // Crossing onto a hard patch should not wipe off existing snow.
+            for ski in &mut s.skis {
+                ski.surface = SurfaceKind::Ice;
+            }
+            s.velocity = DVec3::ZERO;
+            for _ in 0..fps * 3 {
+                s.tick += 1;
+                s.time += dt;
+                anim.update(&s, &view);
+            }
+            let rested = anim.update(&s, &view);
+            if surface != SurfaceKind::Rock {
+                let loss = coat.packed_snow - rested.packed_snow;
+                assert!(
+                    (0.03..0.08).contains(&loss),
+                    "{surface:?} at {fps} fps: {loss}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn getting_up_keeps_packed_snow_through_the_first_turns() {
     for fps in [30, 60, 120] {
         let dt = 1. / f64::from(fps);

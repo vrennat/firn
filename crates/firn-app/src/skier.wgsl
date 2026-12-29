@@ -641,8 +641,12 @@ struct Shade {
     let cloth = weave == SHELL || weave == KNIT || weave == FLEECE;
     let cuff = smoothstep(.33, .56, abs(t.bind.x))
         * (1. - smoothstep(1.34, 1.5, t.bind.y)) * (1. - lowHem);
-    let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * skier.state.z;
-    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .69 * cuff);
+    // As the coat thins, body warmth clears the jacket and sleeves
+    // before the shins. Keep the spray load on boots and skis.
+    let warmth = smoothstep(.42, .96, t.bind.y) * (1. - smoothstep(1.48, 1.68, t.bind.y));
+    let remaining = max(0., skier.state.z - .22 * warmth) * (1. - .18 * warmth);
+    let packed = mix(t.state.y, sqrt(t.state.y), select(.0, .86, cloth)) * remaining;
+    let loose = t.state.y * skier.origin.w * (.16 + .88 * lowHem + .21 * cuff - .07 * warmth);
     let load = max(loose, packed);
     var snow = 0.;
     var thick = 0.;
