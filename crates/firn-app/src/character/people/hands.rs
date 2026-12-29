@@ -197,6 +197,13 @@ impl Shape {
     /// still curl slightly towards it, with the little finger curling most.
     fn release(&mut self) {
         self.gripping = false;
+        // Unhook the thumb too. Its tip rests alongside the index finger.
+        for (p, _) in &mut self.thumb {
+            let tip = step(0.028, 0.095, -p.y);
+            p.x = mix(p.x, -0.009, tip);
+            p.y -= 0.013 * tip;
+            p.z = mix(p.z, 0.080, tip);
+        }
         self.palm.push((
             Vec3::new(0., -0.034, 0.013),
             Vec3::new(0.013, -0.066, 0.013),
@@ -215,7 +222,7 @@ impl Shape {
                 // Unfold at the knuckle first. Leave the base of the
                 // finger and the union with the palm intact.
                 let free = step(0.23, 0.53, t);
-                let bend = -0.14 - (0.82 + curl * 0.34) * step(0.40, 0.94, t);
+                let bend = -0.10 - (0.52 + curl * 0.40) * step(0.40, 0.94, t);
                 let open = Vec2::new(bend.sin(), -bend.cos());
                 let axis = segment.normalize_or_zero().lerp(open, free);
                 let length = segment.length() * (1. - free * (0.15 + 0.11 * curl));
@@ -919,6 +926,21 @@ impl<'a> Hands<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thumb_unhooks_when_the_glove_opens() {
+        for mitten in [false, true] {
+            let mut hand = Shape::new(mitten);
+            let held = hand.thumb.last().unwrap().0;
+            hand.release();
+            let &(tip, radius) = hand.thumb.last().unwrap();
+            // Alongside the index finger, with room between the two tips.
+            let index = &hand.fingers[0];
+            assert!(tip.z > held.z + 0.015);
+            assert!(hand.finger(index, tip) > radius);
+            assert!(index.line.last().unwrap().0.y < tip.y - 0.02);
+        }
+    }
 
     #[test]
     fn a_closed_hand_is_of_human_size_and_leaves_room_for_the_grip() {
