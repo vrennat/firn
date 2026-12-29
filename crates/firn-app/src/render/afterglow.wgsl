@@ -48,7 +48,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let air = mix(song.music.w,sample.accent.z,.44);
     let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w) +
         air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
-    return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed,0.);
+    return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed+.17*spread*sample.accent.x,0.);
 }
 
 @vertex fn emit(@builtin(vertex_index) i:u32) -> Glider {
@@ -63,7 +63,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let scenery=select(0u,icicles+arches+curtains+wind+8u*6u,song.prism.x>.5);
     if i-3u<scenery {
         if i-3u<icicles {return iceBlade(i-3u);}
-        if i-3u<icicles+arches {return iceBow(i-3u-icicles);}
+        if i-3u<icicles+arches {return flareWing(i-3u-icicles);}
         if i-3u<icicles+arches+curtains {return boreal(i-3u-icicles-arches);}
         if i-3u<icicles+arches+curtains+wind {return spindrift(i-3u-icicles-arches-curtains);}
         return post(i-3u-icicles-arches-curtains-wind);
@@ -97,9 +97,9 @@ fn strand(i:u32, ski:u32) -> vec3f {
     // Each attack travels down both ribbons as the skis move on.
     let light = song.tails[n].accent.x;
     let chain = song.tails[n].accent.w;
-    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .146*light + .055*chain;
+    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .31*light + .055*chain;
     let wide = spread*(1.-.69*saturate(age))*(.20+.80*smoothstep(0.,.085,age))*
-        (1.+song.prism.x*(.89+.91*song.music.w));
+        (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
     let clip = onScreen(p + axis*(u*wide));
     // Interpolate distance and width separately. Using ±1 at each
     // corner kinks the centre stripe at every diagonal of a tapered quad.
@@ -131,9 +131,9 @@ fn valley(c:vec3f, ray:vec3f, d:f32) -> vec3f {
     let thread = .5 + .5*sin(21.*u + 4.8*fold + 2.3*sin(7.*u + y*3.));
     let ice = mix(vec3f(.002,.32,1.),vec3f(.002,1.,.55),song.music.y);
     let drift = .42*sin(1.73*u + .32*clock + 3.*song.music.y);
-    let blossom = mix(vec3f(.61,.001,.76),vec3f(1.,.105,.016),.52+drift);
-    let aurora = mix(ice,blossom,open);
-    let rim = mix(vec3f(.34,.04,.94),vec3f(.05,.62,.86),open);
+    let mint = mix(vec3f(.002,.44,.82),vec3f(.12,.98,.36),.52+drift);
+    let aurora = mix(ice,mint,open);
+    let rim = mix(vec3f(.05,.19,.94),vec3f(.04,.71,.6),open);
     let lum = linearLight(c);
     let scale = daylight();
     let rift = brush(lift+.008+.03*sin(u*3.),.014);
@@ -142,7 +142,7 @@ fn valley(c:vec3f, ray:vec3f, d:f32) -> vec3f {
     let curtain = .29 + .085*song.timing.z;
     let field = (.08 + curtain*streaks)*b*aurora + (.28*l + .032*veil)*rim +
         (.22*rift + .11*frill)*aurora;
-    let snow = c*mix(vec3f(.054,.18,.49),vec3f(.31,.073,.32),open);
+    let snow = c*mix(vec3f(.054,.18,.49),vec3f(.029,.27,.35),open);
     let sky = vec3f(.009,.006,.042) + vec3f(.012,.017,.057)*saturate(.8-y);
     let haze = field*(.18+.81*exposed) + .025*b*aurora;
     let shaded = mix(snow,sky*(.45*scale+.55*lum),exposed*.98);
@@ -165,7 +165,7 @@ fn parkLight(w:vec3f, foot:f32) -> vec3f {
         let ramp = smoothstep(-23.,-11.,z)*(1.-smoothstep(-.12,1.1,z));
         let trail = brush(x-halfWidth*.86,.105+foot*.44)*ramp;
         let tip = brush(z,.14+foot*.6)*smoothstep(.45,1.8,x)*(1.-smoothstep(halfWidth-.2,halfWidth+.3,x));
-        c += vec3f(1.,.29,.043)*(.72+.64*pulse)*(trail+tip);
+        c += vec3f(.49,1.,.26)*(.72+.64*pulse)*(trail+tip);
     }
     let r = song.rail[0];
     let lengthRail = song.rail[1].w;
@@ -191,8 +191,8 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let z = dot(delta,song.along.xy);
     var color = vec3f(0.);
     let opened = song.music.x;
-    let cold = mix(vec3f(.01,.85,.87),vec3f(.12,.50,1.),opened);
-    let warm = mix(vec3f(.89,.045,.72),vec3f(1.,.096,.25),opened);
+    let cold = mix(vec3f(.016,.35,1.),vec3f(.02,.56,1.),opened);
+    let mint = mix(vec3f(.017,.83,.54),vec3f(.18,1.,.29),opened);
     for (var k=0u;k<9u;k++) {
         let a = song.waves[k];
         if a.z < .001 {break;}
@@ -202,18 +202,27 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             * (1.-smoothstep(1.65,2.4,a.x));
         let dy = z - a.y - edge*edge*2.4;
         let notch = .25+.75*smoothstep(.4,1.65,x);
-        let band = brush(dy,.11+min(foot*.47,.28));
+        let band = brush(dy,.154+min(foot*.47,.28));
         let hair = brush(dy+.62,.043+min(foot*.38,.17));
         let wing = brush(dy,.72)*.28;
-        let paint = mix(cold,warm,smoothstep(.36,.57,a.w));
-        color += paint*vis*notch*(band+wing+hair*.52)*(.71+.42*a.z);
+        let paint = mix(cold,mint,smoothstep(.36,.57,a.w));
+        color += paint*vis*notch*(band+wing+hair*.49)*(.56+.38*a.z);
+        // A new beat passes through the feet and rolls away sideways.
+        // This is a moving ring on the snow, not a whole-screen flash.
+        if a.x < 0. && a.x > -.43 {
+            let age=-a.x;
+            let wake=length(vec2f(x,z*.83))-(.38+age*25.);
+            let sweep=brush(wake,.18+age*.91+foot*.3)+.25*brush(wake+.83,.217+foot*.4);
+            let fade=smoothstep(0.,.055,age)*(1.-smoothstep(.16,.43,age));
+            color+=paint*sweep*fade*(.49+.29*a.z)*(1.-song.music.w);
+        }
     }
     if song.along.z > 0. {
         let age = song.reward.z;
         let size = 5.+song.along.w*1.8;
         let dt = length(w.xz-song.reward.xy) - size*(1.-exp(-age*3.7));
         let radius = brush(dt,.19+foot*.4)+.28*brush(dt-.88,.11+foot*.45);
-        color += song.along.z*radius*mix(warm,vec3f(1.,.58,.1),song.along.w/3.);
+        color += song.along.z*radius*mix(mint,vec3f(.61,1.,.45),song.along.w/3.);
     }
     return color;
 }
@@ -252,18 +261,18 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             let span=q.z-song.body.z;
             let visible=smoothstep(-77.,-39.,span)*(1.-smoothstep(196.,369.,span));
             let rim=brush(1.-v.uv.w,.007+min(.018,abs(span)*.00012));
-            let heat=mix(prismIce(),prismRose(),.5+.48*sin(q.z*.056+.041*q.y));
+            let heat=mix(prismIce(),prismMint(),.5+.48*sin(q.z*.056+.041*q.y));
             let sweep=brush(sin(.19*(q.y-song.prism.w)+.065*span-.76*song.timing.x),.183);
-            let color=shade.rgb+heat*(rim*(.056+.19*sweep)+.008*sweep)*
-                (.38+song.timing.w*.52+song.music.x*.35);
+            let color=shade.rgb+heat*(rim*(.056+.17*sweep)+.008*sweep)*
+                (.235+song.timing.w*.25+song.music.x*.25);
             shade=vec4f(color,visible);
         }
         if v.ski==7u {
             let edge=abs(v.uv.x);
             let tail=1.-abs(v.uv.y);
             let spark=brush(edge,.083+.21*tail)*tail;
-            let ice=mix(vec3f(.14,.74,1.),vec3f(1.,.22,.5),v.uv.z);
-            let color=mix(ice,vec3f(1.,.55,.08),song.music.z);
+            let ice=mix(vec3f(.14,.74,1.),vec3f(.06,1.,.46),v.uv.z);
+            let color=mix(ice,vec3f(.54,1.,.27),song.music.z);
             let alpha=spark*min(1.,v.uv.w)*smoothstep(.38,.86,length(xy))*song.timing.y;
             shade=vec4f(color*(.67+.69*spark),alpha);
         }
@@ -273,7 +282,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         }
         if v.ski==5u {
             let arc=abs(v.uv.x);
-            let fire=mix(prismIce(),prismRose(),v.uv.y);
+            let fire=mix(prismIce(),prismMint(),v.uv.y);
             let strands=brush(arc,.087)+brush(arc-.49,.035)*.55;
             let halo=brush(arc,.45)*.4;
             shade=vec4f(fire*(.71+strands*.78+.48*song.timing.w)+.45*strands,
@@ -286,9 +295,9 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let tip = saturate(1.-dot(v.uv.xy,v.uv.xy));
         let visible = smoothstep(.0,.042,age)*(1.-smoothstep(.09,.58,age));
         let clear = (1.-smoothstep(.015,.08,1./v.pos.w-d))*smoothstep(.8,2.6,1./v.pos.w);
-        let ice = mix(vec3f(.03,.62,1.),vec3f(.87,.26,.84),v.uv.w);
-        let amber = vec3f(1.,.44,.04);
-        let ink = mix(ice,amber,smoothstep(.65,.84,v.uv.w));
+        let ice = mix(vec3f(.03,.62,1.),vec3f(.054,1.,.27),v.uv.w);
+        let lime = vec3f(.51,1.,.33);
+        let ink = mix(ice,lime,smoothstep(.65,.84,v.uv.w));
         let tint = (ink*1.7 + .22*tip)*daylight();
         return vec4f(tint,tip*visible*clear*mixIn*subject);
     }
@@ -297,13 +306,13 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let age = max(0.,v.uv.y);
         let tail = (1.-smoothstep(.04,1.035,age))*mix(smoothstep(0.,.022,age),1.,song.prism.x);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
-        let bright = brush(u,.12) + .41*brush(u,.4);
+        let bright = brush(u,.128) + .51*brush(u,.395);
         let hot = v.uv.w;
         let echo = brush(u-.39,.052)*song.reward.w;
-        let amber = vec3f(1.,.24,.003);
-        let spray = mix(vec3f(.002,.61,1.),vec3f(1.,.003,.26),f32(v.ski-1u));
-        let ink = mix(spray,amber,v.uv.z*.82);
-        let c = ink*(.78+1.14*hot+.37*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
+        let lime = vec3f(.52,.97,.23);
+        let spray = mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),f32(v.ski-1u));
+        let ink = mix(spray,lime,v.uv.z*.82);
+        let c = ink*(.64+1.42*hot+.48*song.along.z) + vec3f(.22*brush(u,.068)+.5*echo);
         let a = min(.94,bright+.42*echo+.16*song.prism.x*brush(u-.41,.11))*(1.-smoothstep(.67,1.,u));
         let suit=.25+.75*smoothstep(.27,.8,length(w-song.body.xyz));
         return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,suit,song.prism.x));
@@ -311,9 +320,9 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let source = textureLoad(original,pixel,0).rgb;
     if song.prism.x>.5 {
         let valleyColor=glacier(source,normalize(p),w,d,foot,cross(dx,dy));
-        return vec4f(mix(valleyColor,vec3f(.014,.011,.046)*daylight(),song.counts.z),1.);
+        return vec4f(mix(valleyColor,vec3f(.003,.009,.033)*daylight(),song.counts.z),1.);
     }
-    let local = source*mix(vec3f(.12,.265,.58),vec3f(.32,.151,.49),song.music.x);
+    let local = source*mix(vec3f(.12,.265,.58),vec3f(.052,.336,.409),song.music.x);
     let above = smoothstep(.09,.36,w.y-song.feet.y);
     let wearer = (1.-subject)*max(above,song.music.w);
     let clean = mix(local,source,saturate(wearer+.02));
@@ -329,7 +338,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             + .65*(1.-smoothstep(.08,.45,delta.y));
         let snow = ground*min(clearance,1.)*near;
         let paint = contour(w,foot)+parkLight(w,foot);
-        let sat = mix(vec3f(.005,.24,.48),vec3f(.62,.024,.16),song.music.x);
+        let sat = mix(vec3f(.005,.24,.48),vec3f(.019,.471,.187),song.music.x);
         let accent = .85*song.timing.w+.15*song.timing.z;
         let pool = brush(length(delta),2.8)*sat*(.19+accent*.88);
         let x = dot(delta.xz,vec2f(song.along.y,-song.along.x));
@@ -337,7 +346,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let phase = w.y*.65 + .75*sin(.24*x+.045*w.z) + song.timing.x*.88;
         let line = brush(sin(phase),.089);
         let facet = .12+.14*sin(phase*.5)+.38*line;
-        let frost = mix(vec3f(.006,.42,.58),vec3f(.56,.011,.30),song.music.x);
+        let frost = mix(vec3f(.006,.42,.58),vec3f(.04,.41,.19),song.music.x);
         let shimmer = mix(frost,frost.bgr,.32*song.timing.w);
         let reflected = facet * edge * shimmer * (.77+.42*song.timing.z+.32*song.timing.w);
         let ink = paint*.76*subject+(pool+reflected)*(1.-wearer);

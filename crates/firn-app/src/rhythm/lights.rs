@@ -287,6 +287,27 @@ impl Lights {
             let x = hill.arc.x(at) + drift - side * 2.32;
             *slot = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, side as f32);
         }
+        // Carry every measured pulse through the valley, including
+        // beats spent holding a grab. A slalom ribbon matches its flag.
+        let beats = &line.chart.beats;
+        let first_beat = beats.partition_point(|at| *at < line.time - 0.55);
+        self.waves.fill(Vec4::ZERO);
+        for (wave, &at) in self.waves.iter_mut().zip(&beats[first_beat..]) {
+            let dt = at - line.time;
+            if dt > PREVIEW {
+                break;
+            }
+            let light = line.chart.light(at);
+            let i = cues.partition_point(|a| a.at < at);
+            let side = cues.get(i).filter(|a| a.at == at).and_then(|a| a.gate);
+            let hue = side.map_or(light.bright, |side| (0.5 + 0.5 * side.sign()) as f32);
+            *wave = Vec4::new(
+                dt as f32,
+                (dt * super::slope::PACE) as f32,
+                0.73 + 0.27 * light.level,
+                hue,
+            );
+        }
         // World-locked rows. Only the invisible row behind the camera
         // recycles as the skier passes. Each reads its own time on the song.
         for (i, row) in self.ridges.iter_mut().enumerate() {
@@ -334,7 +355,7 @@ impl Lights {
 
     pub fn vertices(&self) -> u32 {
         let geometry = if self.prism.x > 0. {
-            // Four crystals per row. Open arches and two strips of
+            // Four crystals per row. The wings and two curtains of
             // aurora have no geometry at all in reduced motion.
             let crystals = self.ridges.len() as u32 * 4 * 18;
             let arches = self.arches.len() as u32 * 32 * 6;
