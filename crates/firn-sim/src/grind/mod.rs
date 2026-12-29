@@ -565,10 +565,19 @@ impl Grind {
         let to = self.slot_for(rail, coming);
         let time = fmax(time + 0.06, 0.12);
         let pull = -6.0 * (side - to) / (time * time) - 4.0 * aside / time;
+        // Keep the magnet for a neutral approach. Ease the force and
+        // the matching steering assist together when the player is
+        // actively turning against it, right up to contact.
+        let correction = if s.tricks.in_switch() { -stick } else { stick };
+        let release = if !airborne && correction * pull < 0. {
+            smoothstep(0.35, 1., fabs(correction)) * clamp(s.tune.rail_yield, 0., 1.)
+        } else {
+            0.
+        };
         let most = t.pull[usize::from(airborne)];
         // Square to the way the skier goes, so that it adds no speed.
         let square = DVec3::Y.cross(path / speed);
-        Some((touch, square * clamp(pull, -most, most)))
+        Some((touch, square * (clamp(pull, -most, most) * (1. - release))))
     }
 
     /// How much too low the skis would come over the start of the rail.

@@ -1112,3 +1112,35 @@ fn a_skier_who_stops_on_a_rail_steps_down_and_can_pop_off_it() {
         }
     }
 }
+
+#[test]
+fn a_full_correction_can_override_the_pull_in_the_last_metres() {
+    for side in [-1., 1.] {
+        let hill = one(level(plan(Style::Box, 0.8, 12.)));
+        let mut sim = Sim::new(&hill, start(0., 11.), Setup::default());
+        let mut corrected = false;
+        for _ in 0..1600 {
+            let z = sim.snapshot().com.z;
+            if z > 13.1 {
+                break;
+            }
+            let input = if z > 10.8 {
+                corrected = true;
+                keys(-side, 0.)
+            } else {
+                keys(0., 0.)
+            };
+            sim.step(&hill, &input);
+        }
+        let s = sim.snapshot();
+        println!(
+            "correcting {side} at {:.2},{:.2}, stick {:.3} vx {:.3}",
+            s.com.x, s.com.z, s.control.stick, s.velocity.x
+        );
+        assert!(corrected);
+        assert!(
+            -s.control.stick * side > 0.98,
+            "rail stole the steering input"
+        );
+    }
+}

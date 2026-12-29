@@ -130,6 +130,10 @@ pub struct SkierTuning {
     /// weight. A hop frees the skis to finish a swap.
     #[serde(default)]
     pub grind_drag: f64,
+    /// Share of rail alignment released at full opposing stick on snow.
+    /// Runs recorded before the change used the full pull at entry.
+    #[serde(default)]
+    pub rail_yield: f64,
     /// How far the body tips back from square to the slope toward the way the
     /// ground is really pushing: none on frictionless snow, plumb at a steady
     /// speed.
@@ -439,6 +443,7 @@ impl Default for SkierTuning {
             glide_edge: [0.1, 0.15],
             parallel_transfer: 1.0,
             grind_drag: 0.35,
+            rail_yield: 1.,
             upright: 1.0,
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],
