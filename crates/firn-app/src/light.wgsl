@@ -25,7 +25,7 @@ struct Frame {
     lamps: array<vec4f, 16>,
     head: vec4f, // lamp origin, night flag
     beam: vec4f, // travel direction, strength
-    shot: vec4f, // x: how much of the wearer the lens hides
+    shot: vec4f, // x: how much of the wearer the lens hides, y: helmet mount
     // Travelling gusts: along x and z (rad/m from the eye), phase, share. See `air.rs`.
     gusts: array<vec4f, 4>,
     // x: how hard it gusts, 0 to 1. y: how many times the mean wind blows in the present

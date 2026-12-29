@@ -102,6 +102,8 @@ pub struct Shot {
     /// How much of the wearer's head and torso to hide. Fades out when
     /// the camera leaves the skier to watch a fall.
     pub worn: f64,
+    /// The helmet has room to show the skier's cuffs closer than the chest mount.
+    pub helmet: bool,
     /// Peripheral falloff and colour at the rim of a wide action lens.
     pub optics: f64,
     /// See [`lens::Lens::bend`].
@@ -122,6 +124,7 @@ impl Default for Shot {
     fn default() -> Self {
         Self {
             worn: 0.0,
+            helmet: false,
             optics: 0.0,
             bend: 0.0,
             shutter: 1. / 120.,
@@ -187,6 +190,8 @@ impl View {
         let right = dir.cross(DVec3::Y).normalize_or(DVec3::X);
         let ref_up = right.cross(dir).normalize_or(DVec3::Y);
         let roll = (-cam_up.dot(right)).atan2(cam_up.dot(ref_up));
+        // Free Orbit retains the underlying cut's kind but leaves the mount.
+        let helmet = frame.shot_kind == ShotKind::Helmet && !frame.free_orbit;
         Self {
             eye: frame.camera_position,
             direction: dir,
@@ -194,9 +199,9 @@ impl View {
             fov: f64::from(frame.fov_y_rad)
                 .to_degrees()
                 .clamp(crate::replay::director::TELEPHOTO_DEG, 110.0),
-            // Free Orbit retains the underlying cut's kind but leaves the mount.
             shot: Shot {
-                worn: f64::from(frame.shot_kind == ShotKind::Helmet && !frame.free_orbit),
+                worn: f64::from(helmet),
+                helmet,
                 ..Shot::default()
             },
         }
@@ -506,6 +511,7 @@ impl Camera {
         let worn = f64::from(rig.worn) * smoothstep(0.11, 0.015, share);
         let shot = Shot {
             worn,
+            helmet: self.mode == Mode::Helmet,
             optics: worn * self.curve * calm,
             bend: (rig.lens.bend + (self.cfg.fall.bend - rig.lens.bend) * share) * self.curve,
             shutter: rig.shutter,
@@ -971,6 +977,7 @@ mod tests {
             let still = view(true, 1., 1.);
             let plain = view(false, 0., 0.);
             assert_eq!(still.shot.worn, 1.);
+            assert_eq!(still.shot.helmet, mode == Mode::Helmet);
             assert_eq!(
                 (still.shot.optics, plain.shot.optics, plain.shot.bend),
                 (0., 0., 0.)
