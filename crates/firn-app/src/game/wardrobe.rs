@@ -28,6 +28,7 @@ struct Tuning {
     exposure: f32,
     whole: Shot,
     portrait: Shot,
+    detail: Shot,
     eyes: Shot,
     mouth: Shot,
     profile: Shot,
@@ -399,6 +400,8 @@ pub struct Wardrobe {
     turn: f64,
     /// The side a part is seen from, until the skier has turned there.
     goal: Option<f64>,
+    /// A horizontal arrow also feeds the camera until the key is released.
+    navigating: bool,
     zoom: f64,
     /// When the skier last stood still on purpose.
     touched: f64,
@@ -461,6 +464,7 @@ impl Wardrobe {
             shot,
             portrait: Default::default(),
             goal: None,
+            navigating: false,
             zoom: 1.,
             touched: 0.,
             view,
@@ -489,11 +493,22 @@ impl Wardrobe {
         angle_to(0., self.goal.unwrap_or(self.turn)).abs() > 0.7
     }
 
+    /// Triggers move between face pages without replacing the skier.
+    pub(crate) fn face_page(&self, forward: bool) -> Dress {
+        let tab = self.tab.next_part(if forward { 1 } else { -1 });
+        if self.row == 0 {
+            Dress::Browse(tab)
+        } else {
+            Dress::Tab(tab)
+        }
+    }
+
     fn wanted(&self) -> Shot {
         let c = &self.cfg;
         match self.tab {
             Tab::Sculpt(page) => match page.rows().get(self.row) {
                 Some(Row::Sculpt(Feature::Chin | Feature::Bridge)) => c.profile,
+                Some(Row::Sculpt(Feature::Nose | Feature::Lines | Feature::Freckles)) => c.detail,
                 Some(Row::Sculpt(Feature::Mouth | Feature::Lips)) => c.mouth,
                 _ if page == FacePage::Eyes => c.eyes,
                 _ => c.portrait,
@@ -726,7 +741,12 @@ impl GameSession {
         let Some(room) = &mut self.wardrobe else {
             return;
         };
-        room.turn_by(look.x * dt * 2.6);
+        // Menu repeats only fire periodically, but a held arrow contributes
+        // to look on every frame. Leave the right stick free between edits.
+        room.navigating = look.x != 0. && (room.navigating || actions.left || actions.right);
+        if !room.navigating {
+            room.turn_by(look.x * dt * 2.6);
+        }
         self.wardrobe_input(actions);
         if self.wardrobe.is_some() {
             self.show_model(dt);
@@ -780,7 +800,9 @@ impl GameSession {
         } else if actions.action_y {
             Some(Dress::Undo)
         } else if actions.outfit_prev != actions.outfit_next {
-            Some(if actions.outfit_prev {
+            Some(if room.on_face() {
+                room.face_page(actions.outfit_next)
+            } else if actions.outfit_prev {
                 Dress::Previous
             } else {
                 Dress::Next
@@ -1149,6 +1171,52 @@ mod tests {
         session.dress(Dress::Random);
         session.dress(Dress::Previous);
         assert_eq!(session.settings.look, edit);
+    }
+
+    #[test]
+    fn held_adjustments_do_not_turn_the_face_and_manual_orbit_recovers() {
+        let mut game = open();
+        game.settings.reduced_motion = true;
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Eyes)));
+        game.show_model(DT);
+        let original = game.wardrobe.as_ref().unwrap().turn;
+        for i in 0..48 {
+            game.step_wardrobe(
+                DT,
+                DVec2::X,
+                MenuActions {
+                    right: i == 0 || i >= 20 && i % 6 == 0,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(game.settings.look.sculpt.0[Feature::Spacing as usize], 7);
+        assert_eq!(game.wardrobe.as_ref().unwrap().turn, original);
+        game.step_wardrobe(DT, DVec2::ZERO, MenuActions::default());
+        game.step_wardrobe(DT, DVec2::X, MenuActions::default());
+        assert!(game.wardrobe.as_ref().unwrap().turn > original);
+    }
+
+    #[test]
+    fn face_shortcuts_change_pages_without_replacing_an_outfit() {
+        let mut game = open();
+        game.dress(Dress::Random);
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
+        game.dress(Dress::Set(Row::Sculpt(Feature::Chin), 6));
+        let sculpted = game.settings.look;
+        let history = game.settings.outfits.clone();
+        press(&mut game, |a| a.outfit_next = true);
+        let room = game.wardrobe.as_ref().unwrap();
+        assert_eq!(room.tab, Tab::Sculpt(FacePage::Eyes));
+        assert_eq!(room.row, 1);
+        press(&mut game, |a| a.outfit_prev = true);
+        press(&mut game, |a| a.up = true);
+        press(&mut game, |a| a.outfit_prev = true);
+        let room = game.wardrobe.as_ref().unwrap();
+        assert_eq!(room.tab, Tab::Sculpt(FacePage::Skin));
+        assert_eq!(room.row, 0);
+        assert_eq!(game.settings.look, sculpted);
+        assert_eq!(game.settings.outfits, history);
     }
 
     #[test]
