@@ -217,12 +217,7 @@ impl PortalKit {
                         bilerp_ao(u1, v1),
                         bilerp_ao(u0, v1),
                     ],
-                    [
-                        uv_at(u0, v0),
-                        uv_at(u1, v0),
-                        uv_at(u1, v1),
-                        uv_at(u0, v1),
-                    ],
+                    [uv_at(u0, v0), uv_at(u1, v0), uv_at(u1, v1), uv_at(u0, v1)],
                     mat,
                 );
             }
@@ -531,8 +526,8 @@ pub(crate) fn build_portal_meshes(
             for sz in [-1.0_f64, 1.0] {
                 for row in 0..3 {
                     let qy = ground + 0.34 + row as f64 * 0.26;
-                    let frac = ((qy - (ground + 0.20)) / (plinth_top - (ground + 0.20)))
-                        .clamp(0.0, 1.0);
+                    let frac =
+                        ((qy - (ground + 0.20)) / (plinth_top - (ground + 0.20))).clamp(0.0, 1.0);
                     let px = 0.56 * (1.0 - frac) + 0.50 * frac;
                     let pz = 0.68 * (1.0 - frac) + 0.60 * frac;
                     let (qw, qd) = if row % 2 == 0 {
@@ -822,11 +817,7 @@ pub(crate) fn build_portal_meshes(
         });
 
         // Angled corner knee brace with iron gusset collar (keeps opening fully clear).
-        let knee_foot = at_xz(
-            side - sign * 0.12,
-            0.0,
-            (beam_y - 2.0).max(cap_top + 1.2),
-        );
+        let knee_foot = at_xz(side - sign * 0.12, 0.0, (beam_y - 2.0).max(cap_top + 1.2));
         let knee_head = at_xz(side - sign * 2.4, 0.0, beam_y + 0.15);
         kit.beam(knee_foot, knee_head, 0.12, 0.12, TIMBER, PropMat::Timber);
     }
