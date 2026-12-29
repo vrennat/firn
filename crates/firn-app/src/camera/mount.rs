@@ -56,7 +56,7 @@ impl Camera {
         }
         let target = if self.reduced_motion && carrying {
             self.facing() * DQuat::from_rotation_x(-rig.tilt.to_radians())
-        } else if s.trick.on {
+        } else if helmet && s.trick.on {
             // Carry the neck turn through a trick. Re-evaluating which end
             // leads in mid-air would reverse the view halfway through a spin.
             let neck = if let Some(q) = self.mount.trick_neck {
@@ -141,15 +141,15 @@ impl Mount {
         }
         let switch = smoothstep(-0.18, -0.95, ahead.dot(path));
         let toward = if helmet { 0.41 } else { 0.08 };
-        // Follow the run-out even across dead backwards. Unwrap around the
-        // chosen shoulder so a cut onto the same pose faces the same way.
-        let shoulder = if helmet {
+        let glance = angle.clamp(-1.25, 1.25) * toward * (1. - switch);
+        let gaze = if helmet && self.shoulder != 0. {
+            // Blend before unwrapping. On a full pivot the exit is over the
+            // opposite shoulder, so scaling an unwrapped turn costs a full spin.
             let back = self.shoulder * std::f64::consts::PI;
-            back + wrap_angle(angle - back)
+            back + wrap_angle(glance + angle * switch - back)
         } else {
-            self.shoulder * 0.76
+            glance + self.shoulder * 0.76 * switch
         };
-        let gaze = angle.clamp(-1.25, 1.25) * toward * (1. - switch) + shoulder * switch;
         let heading = yaw + gaze * smoothstep(0.5, 2., speed);
         let ground = slope + rig.level * (-slope).max(0.);
         let pitch = f.y.clamp(-1., 1.).asin();
@@ -246,6 +246,30 @@ mod tests {
                         assert!(view.direction.with_y(0.).normalize().z > 0.95, "step {i}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_pivot_through_switch_does_not_swing_the_helmet_uphill() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.velocity = DVec3::new(0., -4., 19.);
+        for sign in [-1., 1.] {
+            let mut camera = Camera {
+                mode: Mode::Helmet,
+                ..Default::default()
+            };
+            for degree in 0..=360 {
+                let yaw = f64::from(degree).to_radians() * sign;
+                s.upper.q = DQuat::from_rotation_y(yaw) * DQuat::from_rotation_x(0.6);
+                s.upper.p = s.com + s.upper.up() * 0.32;
+                let v = camera.update(&s, &*ride.hill, 1. / 60., Default::default(), DVec2::ZERO);
+                assert!(
+                    v.direction.z > 0.,
+                    "turned {yaw} rad, looking {:?}",
+                    v.direction
+                );
             }
         }
     }
