@@ -77,7 +77,7 @@ impl PromptGlyph {
                 Self::Zoom => Pair(Key("Space"), Key("Shift")),
                 Self::Camera | Self::ReplayView => One(Key("C")),
                 Self::ReplayStep => Pair(Key(","), Key(".")),
-                Self::PhotoGrid => One(Key("G")),
+                Self::PhotoGrid | Self::MapStart => One(Key("G")),
                 Self::PhotoFine => One(Key("Z")),
                 Self::PhotoReset => One(Key("R")),
                 Self::PhotoTools => One(Key("H")),
@@ -122,7 +122,7 @@ impl PromptGlyph {
             | Self::SlowMo
             | Self::PhotoTools => One(Face(FaceButton::West)),
             Self::ActionY | Self::SetPin | Self::FreeOrbit => One(Face(FaceButton::North)),
-            Self::Pause | Self::PhotoReset => One(Menu),
+            Self::Pause | Self::PhotoReset | Self::MapStart => One(Menu),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Feedback => One(View),
             Self::Tabs => Pair(Shoulder(lb), Shoulder(rb)),
@@ -745,6 +745,7 @@ mod tests {
                     Pressure,
                     MountainMap,
                     MapRuns,
+                    MapStart,
                     MapTurn,
                     Gondola,
                     Spin,

@@ -224,20 +224,9 @@ impl GameSession {
     }
 
     fn unload(&mut self, lift: Lift) {
-        let Some(spawn) = self
-            .ride
-            .hill
-            .world()
-            .and_then(|w| self.departure(w, lift.drop).ok())
-        else {
+        if !self.start_at_drop(lift.drop) {
             return;
-        };
-        self.play_ui(UiSound::Drop);
-        self.settings.drop_index = lift.drop;
-        self.settings_dirty = true;
-        self.ride.restart_at_drop(spawn);
-        self.restore_pin();
-        self.finish_restart();
+        }
         if let Some(change) = lift.change {
             // We have physically arrived. The next ride still needs a
             // boarding action. Back leaves the player skiing at the lodge.

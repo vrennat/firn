@@ -424,6 +424,7 @@ impl GameSession {
             }
             UiCommand::EnterMountainMap => self.enter_map(),
             UiCommand::MapRun(index) => self.select_map_run(index),
+            UiCommand::MapStart => self.start_map_run(),
             UiCommand::MapCentre => self.centre_map(),
             UiCommand::MapMark => self.mark_map(),
             UiCommand::EnterReplay => self.enter_replay(),

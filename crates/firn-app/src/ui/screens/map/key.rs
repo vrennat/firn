@@ -59,7 +59,7 @@ impl Legend<'_> {
             s,
         } = *self;
         let (over, click) = self.pointer(rect);
-        let primary = glyph == PromptGlyph::Gondola;
+        let primary = matches!(glyph, PromptGlyph::Gondola | PromptGlyph::MapStart);
         if primary || over {
             let fill = if over { t.panel_hi() } else { t.well() };
             p.rect_filled(rect, 5., fill);

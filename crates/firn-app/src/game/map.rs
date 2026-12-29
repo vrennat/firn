@@ -122,6 +122,32 @@ impl GameSession {
         }
     }
 
+    /// Only a named mountain drop can be a destination. A practice lane,
+    /// a waypoint or a cursor on open ground never supplies a spawn.
+    pub(crate) fn can_start_map_run(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.ride.is_recording() {
+            return false;
+        }
+        self.screen == Screen::MountainMap
+            && self.confirm.is_none()
+            && self.map.ascent.is_none()
+            && self.expedition.is_none()
+            && !self.ride.is_playing_back()
+            && self
+                .ride
+                .hill
+                .world()
+                .is_some_and(|world| self.map.selected < world.drop_points().len())
+    }
+
+    pub(super) fn start_map_run(&mut self) {
+        let index = self.map.selected;
+        if self.can_start_map_run() && self.start_at_drop(index) {
+            self.show_banner(self.mapped_place().lines[index].0.clone(), 2.);
+        }
+    }
+
     /// From the whole mountain go straight to the skier. From close up fit
     /// the whole mountain again. Either way, put the cursor on the skier.
     pub(super) fn centre_map(&mut self) {
@@ -153,7 +179,11 @@ impl GameSession {
     ) {
         if self.map.ascent.is_some() {
             self.ride_up(dt, a, confirm);
-        } else if a.back || a.mountain_map || a.pause {
+        } else if a.back || a.mountain_map {
+            self.apply_command(UiCommand::Back);
+        } else if a.map_start && self.can_start_map_run() {
+            self.start_map_run();
+        } else if a.pause {
             self.apply_command(UiCommand::Back);
         } else if a.lift {
             self.board();

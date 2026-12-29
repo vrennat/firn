@@ -102,6 +102,8 @@ pub struct MenuActions {
     pub lift: bool,
     /// Discrete route selection independent of stick movement on the map.
     pub map_run: i8,
+    /// Start the selected route. Confirm stays available for waypoints.
+    pub map_start: bool,
     pub tuning_toggle: bool,
     pub ab_swap: bool,
 }
@@ -884,6 +886,7 @@ impl Controls {
             ) - i8::from(
                 key_edge(ArrowUp) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             ),
+            map_start: key_edge(KeyG) || pad_edge(pad.start, self.prev_pad.start),
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
         };
@@ -950,6 +953,52 @@ mod tests {
             #[cfg(target_os = "macos")]
             mac: None,
             active_pad: None,
+        }
+    }
+
+    #[test]
+    fn map_start_requires_a_fresh_press_and_does_not_repeat_on_snow() {
+        use crate::game::{GameSession, Screen, UiCommand};
+        let mut game = GameSession::new_sync(Default::default(), true).unwrap();
+        game.drop_in_sync().unwrap();
+        for pad in [false, true] {
+            let mut controls = test_controls(HashSet::new());
+            game.apply_command(UiCommand::EnterMountainMap);
+            let mut press = |key, button| {
+                if !pad {
+                    controls.key_event(key, true);
+                }
+                for held in [true, true, false] {
+                    if !held && !pad {
+                        controls.key_event(key, false);
+                    }
+                    let state = if pad && held {
+                        button
+                    } else {
+                        PadSnapshot::default()
+                    };
+                    let state = controls.select_pad(&[(1, state)]);
+                    let (input, look, actions) =
+                        controls.frame_with_pad(state, 1. / 60., InputOptions::default());
+                    game.step_frame(1. / 60., input, look, actions);
+                }
+            };
+            press(
+                ArrowDown,
+                PadSnapshot {
+                    dpad_down: true,
+                    ..Default::default()
+                },
+            );
+            press(
+                KeyG,
+                PadSnapshot {
+                    start: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(game.screen, Screen::Skiing);
+            assert_eq!(game.settings.drop_index, if pad { 2 } else { 1 });
         }
     }
 

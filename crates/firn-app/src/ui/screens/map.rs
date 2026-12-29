@@ -167,8 +167,9 @@ pub(super) fn draw(
         device,
         s,
     };
-    if let Some(index) = info.runs(list) {
-        cmd = UiCommand::MapRun(index);
+    let route = info.runs(list);
+    if route != UiCommand::None {
+        cmd = route;
     }
     let action = info.readings(key, &view);
     if action != UiCommand::None {

@@ -298,6 +298,7 @@ pub enum UiCommand {
     Gondola,
     EnterMountainMap,
     MapRun(usize),
+    MapStart,
     MapCentre,
     MapMark,
     EnterReplay,

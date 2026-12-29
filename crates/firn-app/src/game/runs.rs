@@ -23,6 +23,26 @@ impl GameSession {
         Ok(spawn)
     }
 
+    /// Lifts and direct map travel keep the same mountain, tracks and
+    /// waypoint. Start at the gate, then use this run's pin for restarts.
+    pub(super) fn start_at_drop(&mut self, index: usize) -> bool {
+        let Some(spawn) = self
+            .ride
+            .hill
+            .world()
+            .and_then(|w| self.departure(w, index).ok())
+        else {
+            return false;
+        };
+        self.play_ui(UiSound::Drop);
+        self.settings.drop_index = index;
+        self.settings_dirty = true;
+        self.ride.restart_at_drop(spawn);
+        self.restore_pin();
+        self.finish_restart();
+        true
+    }
+
     fn prepare_test_hill(&mut self, setup: Setup) {
         let mut old = std::mem::replace(
             &mut self.ride,

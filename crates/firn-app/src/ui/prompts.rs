@@ -99,6 +99,7 @@ pub enum PromptGlyph {
     Switch,
     MountainMap,
     MapRuns,
+    MapStart,
     MapTurn,
     Gondola,
     Spin,

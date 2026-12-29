@@ -13,6 +13,88 @@ fn at_village() -> GameSession {
 }
 
 #[test]
+fn map_can_start_the_selected_run_without_moving_either_pin() {
+    let mut game = at_village();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    let here = game.ride.spawn();
+    let next = crate::ride::drop_spawn(game.ride.hill.world().unwrap(), 1).unwrap();
+    let pin = |start: firn_sim::sim::Spawn| firn_sim::sim::Spawn {
+        z: start.z + 20.,
+        speed: 0.,
+        ..start
+    };
+    for (index, spawn) in [(1, next), (0, here)] {
+        game.settings.drop_index = index;
+        game.settings
+            .set_run_pin(game.ride.place(), Some(pin(spawn)));
+    }
+    game.ride.sim_mut().unwrap().set_pin(Some(pin(here)));
+    let pins = game.settings.pins.clone();
+    let ground = game.ride.ground();
+    let click = |g: &mut GameSession, name| click_label(&ctx, g, size, name);
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::EnterMountainMap);
+    game.apply_command(UiCommand::MapMark);
+    let mark = game.map.waypoint.unwrap();
+    click(&mut game, "North Bowl");
+    assert_eq!(game.ride.pin(), Some(pin(here)));
+    assert_eq!(game.settings.drop_index, 0);
+    // Move off the route start. Travel must use its marked drop, never the cursor.
+    game.apply_command(UiCommand::MapCentre);
+    click(&mut game, "Go to start");
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.settings.drop_index, 1);
+    assert_eq!(game.ride.start().1, next);
+    assert_eq!(game.ride.spawn(), next);
+    assert_eq!(game.ride.pin(), Some(pin(next)));
+    assert_eq!(game.map.waypoint, Some(mark));
+    assert_eq!(game.ride.ground(), ground);
+    assert!(
+        game.last_snapshot
+            .events
+            .contains(&firn_sim::snapshot::SimEvent::Restart)
+    );
+    game.apply_command(UiCommand::EnterMountainMap);
+    click(&mut game, "Bell Run");
+    click(&mut game, "Go to start");
+    assert_eq!(game.ride.spawn(), here);
+    assert_eq!(game.ride.pin(), Some(pin(here)));
+    assert_eq!(game.settings.pins, pins);
+}
+
+#[test]
+fn map_travel_cannot_skip_an_expedition_or_interrupt_an_input_tape() {
+    let mut g = at_village();
+    let blocked = |g: &mut GameSession| {
+        g.apply_command(UiCommand::EnterMountainMap);
+        let start = g.ride.start();
+        g.apply_command(UiCommand::MapRun(1));
+        assert!(!g.can_start_map_run());
+        g.apply_command(UiCommand::MapStart);
+        assert_eq!(g.screen, Screen::MountainMap);
+        assert_eq!(g.ride.start(), start);
+        g.apply_command(UiCommand::Back);
+    };
+    g.expedition = Some(crate::game::expedition::Expedition::new(1, g.settings.ski));
+    blocked(&mut g);
+    g.expedition = None;
+    g.start_recording();
+    g.step_frame(
+        0.05,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    blocked(&mut g);
+    let tape = g.ride.stop_recording().unwrap();
+    g.start_playback(tape).unwrap();
+    blocked(&mut g);
+    assert!(g.ride.is_playing_back());
+}
+
+#[test]
 fn map_keeps_the_destination_through_a_change_and_both_rides() {
     let mut game = at_village();
     let ctx = egui::Context::default();

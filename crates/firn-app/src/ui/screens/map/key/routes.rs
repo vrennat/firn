@@ -3,7 +3,7 @@
 use super::*;
 
 impl Legend<'_> {
-    pub(in crate::ui::screens::map) fn runs(&self, r: Rect) -> Option<usize> {
+    pub(in crate::ui::screens::map) fn runs(&self, r: Rect) -> UiCommand {
         let Self {
             p,
             theme: t,
@@ -22,11 +22,21 @@ impl Legend<'_> {
             place.lines.len()
         );
         self.text(at(57.), subtitle, 16., t.text_muted());
+        let mut action = UiCommand::None;
         if g.map.ascent.is_none() {
             let glyph = PromptGlyph::MapRuns;
             let scale = s * 0.88;
             let pad = g.pad_style();
-            let x = r.right() - glyph.width(self.device, pad, scale) - 8. * s;
+            let mut right = r.right();
+            if g.can_start_map_run() {
+                let button =
+                    Rect::from_min_size(pos2(r.right() - 130. * s, at(40.).y), vec2(130., 34.) * s);
+                if self.control(button, PromptGlyph::MapStart, "Go to start") {
+                    action = UiCommand::MapStart;
+                }
+                right = button.left() - 8. * s;
+            }
+            let x = right - glyph.width(self.device, pad, scale) - 8. * s;
             crate::ui::prompts::paint_badge(
                 p,
                 t,
@@ -40,7 +50,6 @@ impl Legend<'_> {
         let start = at(79.);
         let foot = r.left_bottom() - vec2(0., 122.) * s;
         let row_h = ((foot.y - start.y) / place.lines.len() as f32).min(44. * s);
-        let mut selected = None;
         for (i, (name, _)) in place.lines.iter().enumerate() {
             let row =
                 Rect::from_min_size(start + vec2(0., i as f32 * row_h), vec2(r.width(), row_h));
@@ -83,7 +92,7 @@ impl Legend<'_> {
                 fg,
             );
             if click {
-                selected = Some(i);
+                action = UiCommand::MapRun(i);
             }
         }
         self.rule(r, foot.y + 8. * s);
@@ -132,6 +141,6 @@ impl Legend<'_> {
             );
             p.galley(foot + vec2(0., 24.) * s, about, t.text_muted());
         }
-        selected
+        action
     }
 }
