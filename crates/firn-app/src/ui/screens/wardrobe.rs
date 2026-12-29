@@ -183,8 +183,8 @@ pub(super) fn draw_wardrobe(
     if let Some(label) = confirm {
         actions.push((PromptGlyph::Confirm, label, UiCommand::ConfirmWardrobe));
     }
-    if face {
-        if matches!(row, Row::Sculpt(_)) && row.value(room.tab, &look) != 0 {
+    if matches!(row, Row::Sculpt(_)) {
+        if row.value(room.tab, &look) != 0 {
             actions.push((
                 PromptGlyph::ActionX,
                 "Reset",
@@ -194,7 +194,7 @@ pub(super) fn draw_wardrobe(
     } else if !poles {
         actions.push((
             PromptGlyph::ActionX,
-            "Random",
+            if face { "Random face" } else { "Random" },
             UiCommand::Dress(Dress::Random),
         ));
     }

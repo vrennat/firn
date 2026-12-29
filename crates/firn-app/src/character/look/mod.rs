@@ -320,17 +320,40 @@ impl Look {
         self
     }
 
-    /// A skier put together at random, with clothes that go together: the
-    /// colours of all parts come from one small set.
-    pub fn random(seed: u64) -> Self {
+    fn rolls(seed: u64) -> impl FnMut(usize) -> u8 {
         let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
-        let mut roll = |n: usize| {
+        move |n: usize| {
             state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
             let mut z = state;
             z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
             z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             ((z ^ (z >> 31)) % n as u64) as u8
-        };
+        }
+    }
+
+    /// Try a different starting shape and softer variations of its features.
+    /// Leave facial balance, skin tone, hair, build and the whole kit alone.
+    pub fn random_face(mut self, seed: u64) -> Self {
+        let mut roll = Self::rolls(seed);
+        let next = self.features() + 1 + usize::from(roll(FACES.len() - 1));
+        self.set_features(next % FACES.len());
+        // Two small rolls favour the middle and avoid the exaggerated ends.
+        for step in &mut self.sculpt.0[..10] {
+            *step = match 2 + roll(3) + roll(3) {
+                4 => 0, // inherit this landmark from the new base
+                n => n,
+            };
+        }
+        self.sculpt.0[10] = roll(5);
+        self.sculpt.0[11] = roll(5);
+        self.sculpt.0[12] = roll(usize::from(Sculpt::STEPS));
+        self
+    }
+
+    /// A skier put together at random, with clothes that go together: the
+    /// colours of all parts come from one small set.
+    pub fn random(seed: u64) -> Self {
+        let mut roll = Self::rolls(seed);
         // Choose the cut independently of the colourway. A hat, hair,
         // goggles and neckwear stay together, as do a jacket and its bib.
         // This keeps the wardrobe's fit decisions when a new kit is rolled.

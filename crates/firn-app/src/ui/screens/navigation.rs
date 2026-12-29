@@ -502,6 +502,34 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
 }
 
 #[test]
+fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
+    let mut game = session();
+    let ctx = egui::Context::default();
+    game.settings.ui_size = UiSize::Large;
+    let size = vec2(800., 450.);
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Skier");
+    click(&mut game, "Face");
+    let original = game.settings.look;
+    click(&mut game, "Random face");
+    let rolled = game.settings.look;
+    assert_ne!(rolled.features(), original.features());
+    click(&mut game, "Base face");
+    click(&mut game, "Random face");
+    click(&mut game, "Undo");
+    assert_eq!(game.settings.look, rolled);
+    click(&mut game, "Wide");
+    click(&mut game, "Reset");
+    assert_eq!(game.settings.look.features(), rolled.features());
+    assert_eq!(game.settings.look.sculpt.0[0], 0);
+    click(&mut game, "Undo");
+    click(&mut game, "Undo");
+    assert_eq!(game.settings.look, rolled);
+    click(&mut game, "Undo");
+    assert_eq!(game.settings.look, original);
+}
+
+#[test]
 fn sculpt_pointer_steps_and_resets_the_focused_feature() {
     use crate::game::wardrobe::{Feature, Row};
     let mut game = session();

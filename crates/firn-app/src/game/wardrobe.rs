@@ -821,7 +821,7 @@ impl GameSession {
         {
             let section = section.step(actions.tab_next);
             Some(Dress::Browse(room.last_in(section)))
-        } else if room.on_face() && actions.action_x {
+        } else if matches!(row, Row::Sculpt(_)) && actions.action_x {
             Some(Dress::ResetFeature)
         } else if actions.action_x {
             Some(Dress::Random)
@@ -953,6 +953,12 @@ impl GameSession {
                 // Not the skier who is there already.
                 room.seed = room.seed.wrapping_mul(0x5851_f42d_4c95_7f2d) | 1;
                 room.seed = room.seed.rotate_left(17);
+                if room.on_face() {
+                    let look = before.random_face(room.seed);
+                    // One roll, one undo. No entries in clothing history.
+                    self.change_look(look, None);
+                    return;
+                }
                 // What is locked stays as it was, in the history as well.
                 let look = with_poles(
                     self.settings
@@ -1260,6 +1266,46 @@ mod tests {
         game.step_wardrobe(DT, DVec2::ZERO, MenuActions::default());
         game.step_wardrobe(DT, DVec2::X, MenuActions::default());
         assert!(game.wardrobe.as_ref().unwrap().turn > original);
+    }
+
+    #[test]
+    fn face_rolls_keep_the_skier_and_each_get_their_own_undo() {
+        let mut game = open();
+        game.wardrobe.as_mut().unwrap().seed = 123;
+        game.dress(Dress::Random);
+        let history = game.settings.outfits.clone();
+        game.settings.look.sculpt.0[13] = 6;
+        let original = game.settings.look;
+        for page in FacePage::ALL {
+            let tab = Tab::Sculpt(page);
+            game.dress(Dress::Browse(tab));
+            let mut rolls = vec![original];
+            for _ in 0..4 {
+                press(&mut game, |a| a.action_x = true);
+                let face = game.settings.look;
+                let last = rolls.last().unwrap();
+                assert_ne!(face.features(), last.features());
+                assert_ne!(&face.sculpt.0[..10], &last.sculpt.0[..10]);
+                assert_eq!(face.sculpt.0[13], original.sculpt.0[13]);
+                assert_eq!(
+                    Look {
+                        face: face.face,
+                        sculpt: face.sculpt,
+                        ..original
+                    },
+                    face
+                );
+                assert_eq!(Look::from_code(&face.code()).unwrap(), face);
+                assert_eq!(game.wardrobe.as_ref().unwrap().row, 0);
+                rolls.push(face);
+            }
+            rolls.pop();
+            for previous in rolls.into_iter().rev() {
+                press(&mut game, |a| a.action_y = true);
+                assert_eq!(game.settings.look, previous);
+            }
+            assert_eq!(game.settings.outfits, history);
+        }
     }
 
     #[test]
