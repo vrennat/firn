@@ -45,8 +45,8 @@ Pausing clears it.
 
 For a trick, make a fresh move just before the lip or once airborne.
 Release when **LET GO** appears. The rider gets help opening up in time to
-land. A fall slows and muffles the sound for a moment. You rejoin the ridge
-on the original beat.
+land. A fall briefly softens the high notes. The track keeps playing at
+the same speed as you rejoin the ridge.
 
 **G** switches the light effects. The posts stay visible. **Reduced motion**
 keeps a steady chase camera, turns off animated lighting and replaces the
