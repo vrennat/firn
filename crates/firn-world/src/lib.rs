@@ -191,6 +191,34 @@ impl World {
     pub fn mountain(&self) -> &Arc<Mountain> {
         &self.side.mountain
     }
+    /// Only old recordings on Alderhorn need the narrower approach.
+    pub fn siding_needs_update(&self, original: bool) -> bool {
+        self.mountain().id == "alderhorn"
+            && self
+                .rails
+                .all
+                .iter()
+                .any(|r| r.plan.name == "Siding" && (r.lip().half == 1.3) != original)
+    }
+
+    /// Switch the lip and its spatial index together. Keep the shared
+    /// mountain definition intact when a recording uses the old dimensions.
+    pub fn select_siding(&mut self, original: bool) {
+        if !self.siding_needs_update(original) {
+            return;
+        }
+        let source = self.side.mountain.clone();
+        if original {
+            let local = Arc::make_mut(&mut self.side.mountain);
+            if let Some(siding) = local.rails.iter_mut().find(|p| p.rail.name == "Siding") {
+                siding.rail.lip.half = 1.3;
+            }
+        }
+        self.rails = rails::Rails::default();
+        self.rails = rails::Rails::build(self);
+        self.side.mountain = source;
+    }
+
     /// Length of each side, m.
     pub fn size(&self) -> f64 {
         self.side.mountain.size as f64

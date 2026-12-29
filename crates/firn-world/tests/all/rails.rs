@@ -287,3 +287,55 @@ fn rails_stand_clear_of_the_snow_and_of_each_other() {
         }
     }
 }
+
+#[test]
+fn siding_softens_a_diagonal_crossing_without_catching_the_skier() {
+    let mut w = firn_world::World::build(firn_world::mountain("alderhorn").unwrap()).unwrap();
+    w.apply_conditions(&firn_sim::weather::presets()[3], &Default::default());
+    let i = w
+        .rails()
+        .iter()
+        .position(|r| r.plan.name == "Siding")
+        .unwrap();
+    let crossing = |w: &firn_world::World| {
+        let mut peak = 0_f64;
+        let start = w.rails()[i].at(0.).p.z;
+        let entry = Entry {
+            aim: 25.,
+            aside: -0.3,
+            pace: 2.2,
+            ..Entry::default()
+        };
+        let ride = attempt(w, i, &entry, |sim, _| {
+            if (start - 7.0..start).contains(&sim.snapshot().com.z) {
+                peak = peak.max(sim.skier.skis.iter().map(|s| s.report.load).sum());
+            }
+        });
+        assert!(ride.on.is_none() && ride.fell.is_none(), "{ride:?}");
+        peak
+    };
+    let broad = crossing(&w);
+    assert!(broad < 2400., "diagonal load {broad} N");
+
+    let current = w.rails().to_vec();
+    let center = w.surface(1852., 2094.5);
+    let edge = w.surface(1849.8, 2093.);
+    let old: firn_sim::sim::Setup = ron::from_str("()").unwrap();
+    w.select_siding(old.original_siding);
+    assert_eq!(w.rails()[i].lip().half, 1.3);
+    assert_eq!(w.rails()[i].plan.lip.gap, 0.5);
+    assert_eq!(w.surface(1852., 2094.5), center);
+    assert!(edge.height > w.surface(1849.8, 2093.).height + 0.15);
+    for (j, r) in current.iter().enumerate() {
+        if j != i {
+            assert_eq!(w.rails()[j], *r, "{}", r.plan.name);
+        }
+    }
+    assert!(crossing(&w) > 3000.);
+
+    let encoded = ron::to_string(&firn_sim::sim::Setup::default()).unwrap();
+    let fresh: firn_sim::sim::Setup = ron::from_str(&encoded).unwrap();
+    w.select_siding(fresh.original_siding);
+    assert_eq!(w.rails(), current);
+    assert_eq!(w.surface(1849.8, 2093.), edge);
+}

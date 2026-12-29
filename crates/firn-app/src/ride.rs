@@ -325,12 +325,13 @@ impl Ride {
 
     /// Real physics simulation on a pre-built mountain [`World`].
     pub fn real_mountain(
-        world: World,
+        mut world: World,
         spawn: Spawn,
         setup: Setup,
         skier_tune: SkierTuning,
         snow_tune: SnowTuning,
     ) -> Self {
+        world.select_siding(setup.original_siding);
         let mut sim = Sim::with_tuning(&world, spawn, setup, skier_tune);
         sim.snow = snow_tune;
         let previous = sim.snapshot().clone();
@@ -519,6 +520,16 @@ impl Ride {
     /// slot) at `spawn`, preserving the mountain terrain.
     pub fn reset_sim(&mut self, spawn: Spawn, setup: Setup, tune: SkierTuning, snow: SnowTuning) {
         self.spawn = spawn;
+        // A manual playback can reuse the live hill, and vice versa.
+        if self
+            .hill
+            .world()
+            .is_some_and(|w| w.siding_needs_update(setup.original_siding))
+        {
+            self.world_mut()
+                .unwrap()
+                .select_siding(setup.original_siding);
+        }
         // Test Hill bakes its contact profiles from the tune at construction.
         // Record and playback must both start from that same profile.
         if let Hill::Fixture(hill) = &mut self.hill {
@@ -991,6 +1002,40 @@ mod tests {
         let before = a.snapshot().tick;
         a.advance(10.0, InputFrame::default());
         assert!(a.snapshot().tick - before <= 51);
+    }
+
+    #[test]
+    fn an_old_recording_gets_the_original_siding_until_the_next_drop() {
+        let mut w = World::build(firn_world::mountain("alderhorn").unwrap()).unwrap();
+        w.apply_conditions(&firn_sim::weather::presets()[3], &SnowTuning::default());
+        let spawn = drop_spawn(&w, 7).unwrap();
+        let mut ride = Ride::real_mountain(
+            w,
+            spawn,
+            Setup::default(),
+            SkierTuning::default(),
+            SnowTuning::default(),
+        );
+        let shoulder = |ride: &Ride| ride.hill.surface(1849.8, 2093.).height;
+        let broad = shoulder(&ride);
+        ride.start_recording(None);
+        ride.advance(TICK, InputFrame::default());
+        let recording = ride.stop_recording().unwrap();
+        let encoded = ron::to_string(&recording).unwrap();
+        let old = encoded.replace(",original_siding:false", "");
+        assert_ne!(old, encoded);
+        let ground = ride.ground();
+        ride.start_playback(ron::from_str(&old).unwrap()).unwrap();
+        assert_ne!(ride.ground(), ground);
+        assert!(broad > shoulder(&ride) + 0.15);
+        ride.stop_playback();
+        ride.reset_sim(
+            spawn,
+            Setup::default(),
+            SkierTuning::default(),
+            SnowTuning::default(),
+        );
+        assert_eq!(shoulder(&ride), broad);
     }
 
     #[test]

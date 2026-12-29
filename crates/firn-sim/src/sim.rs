@@ -40,6 +40,14 @@ pub struct Setup {
     pub sky: Outlook,
     /// Share of the branches left bare by the weather before the run.
     pub branch_loss: f32,
+    /// Before the run-in was widened, a diagonal approach hit the shoulder
+    /// of Siding harder. Both input recordings and run logs store this setup.
+    #[serde(default = "original_siding")]
+    pub original_siding: bool,
+}
+
+fn original_siding() -> bool {
+    true
 }
 
 impl Setup {
@@ -62,6 +70,7 @@ impl Setup {
             seed: air.seed,
             sky: weather.sky,
             branch_loss: (1. - load) as f32,
+            original_siding: false,
         }
     }
 
