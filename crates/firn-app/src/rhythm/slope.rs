@@ -269,7 +269,13 @@ impl Slope {
             Default::default(),
             Default::default(),
         );
-        ride.sim_mut().unwrap().falls.landing = 17.;
+        let sim = ride.sim_mut().unwrap();
+        sim.falls.landing = 17.;
+        // Once the player opens up, allow the existing snow reach to
+        // correct a larger rotation error. A held tuck stays demanding.
+        let turns = &mut sim.skier.tune.tricks;
+        turns.reach[0][1] = 0.90;
+        turns.reach[1][1] = 1.35;
         ride
     }
 
@@ -310,11 +316,17 @@ impl Slope {
         } else {
             0.
         };
-        let lift = self
+        let jump = self
             .flights
             .iter()
-            .find(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
+            .find(|f| (f.lip - 2. ..f.catch + 14.).contains(&s.com.z));
+        let lift = jump
+            .filter(|flight| (0.5..11.3).contains(&(s.com.z - flight.lip)))
             .map_or(0., |flight| 12. + 16. * flight.size);
+        // The largest updraft gives a second rotation time to build
+        // before the solver predicts the landing. Give LET GO more lead
+        // on those gaps. This only changes the forecast, never the input.
+        let warning = 0.20 + jump.map_or(0., |f| (f.size - 0.55).max(0.));
         let dx = s.com.x - self.arc.x(s.com.z);
         let side = v.x - v.z * self.arc.tangent(s.com.z);
         // Matching the arc at speed needs lateral acceleration x″(z)·v_z².
@@ -363,6 +375,7 @@ impl Slope {
         };
         let dv = TICK * DVec3::new(tether, grade * acceleration + lift, acceleration);
         let skier = &mut sim.skier;
+        skier.tune.tricks.thumb = warning;
         skier.upper.velocity += dv;
         skier.pelvis.velocity += dv;
         for boot in &mut skier.feet {
@@ -461,6 +474,36 @@ mod tests {
                 assert!((rise - 0.38).abs() < 0.08, "height {rise:.3} at {p:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_quarter_second_to_release_a_double_flip_on_the_biggest_air() {
+        use crate::rhythm::{Line, Stage};
+        use firn_sim::{input::Buttons, skier::Landed};
+        let chart = accents(12, &[5.5, 10.6]);
+        let mut stage = Stage::new(&chart, 12.);
+        let mut line = Line::new(chart, 12.);
+        let mut open = None;
+        let mut clean = false;
+        for frame in 1..=13 * 60 {
+            let t = frame as f64 / 60. - LEAD;
+            let s = &stage.snap;
+            if s.trick.due {
+                open.get_or_insert(frame + 15);
+            }
+            let input = if s.mode == SkierMode::Airborne && open.is_none_or(|after| frame < after) {
+                InputFrame::from_axes(0., -1., 0., 0., Buttons::default()).with_body(0., -1.)
+            } else {
+                InputFrame::default()
+            };
+            stage.advance(&mut line, t, input, false);
+            assert_ne!(stage.snap.mode, SkierMode::Crashed, "t={t:.3}");
+            clean |= stage.snap.events.iter().any(|event| {
+                matches!(event, SimEvent::Trick { trick, landed: Landed::Clean }
+                    if trick.flips == -2 && trick.grab.is_some())
+            });
+        }
+        assert!(open.is_some() && clean);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use firn_sim::{
 
 #[derive(Default)]
 pub(super) struct Pilot {
-    release: bool,
+    release: Option<f64>,
     next_turn: f64,
     rail: f64,
 }
@@ -25,7 +25,11 @@ impl Pilot {
         }
         self.rail = t;
         if s.mode == SkierMode::Airborne {
-            self.release |= s.trick.due;
+            // Leave a quarter second between seeing LET GO and opening
+            // up. The test should not need a frame-perfect response.
+            if s.trick.due {
+                self.release.get_or_insert(t + 0.25);
+            }
             self.next_turn = t + 0.45;
             let z = s.com.z;
             if let Some((i, _)) = slope
@@ -33,7 +37,7 @@ impl Pilot {
                 .iter()
                 .enumerate()
                 .find(|(_, f)| z > f.lip && z < f.catch + 22.)
-                && !self.release
+                && self.release.is_none_or(|release| t < release)
             {
                 if i % 2 == 1 {
                     return input(0., -1., free).with_body(0., -1.);
@@ -43,7 +47,7 @@ impl Pilot {
             }
             return InputFrame::default();
         }
-        self.release = false;
+        self.release = None;
         if t > self.next_turn {
             return input(0.48 * (3.08 * t).sin(), 0., free);
         }
@@ -99,7 +103,8 @@ fn course() {
         }
     });
     println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
-    assert!(peak > 26. && tricks >= 1 && rails >= 1);
+    assert!(peak > 26.);
+    assert_eq!((tricks, rails), (2, 3));
 }
 
 #[test]
