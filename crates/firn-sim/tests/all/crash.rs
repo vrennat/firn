@@ -938,6 +938,38 @@ fn nobody_gets_up_before_they_press() {
 }
 
 #[test]
+fn a_skier_on_their_back_lets_the_free_boot_drop() {
+    // One tail can prop up a bent knee. The other binding is open and
+    // there's nothing to support that boot above the slope.
+    let ground = Plane::preset(17., SnowPreset::Crust);
+    let hill = DQuat::from_rotation_x(ground.slope);
+    let normal = hill * DVec3::Y;
+    for free in 0..2 {
+        let roll = if free == 0 { 0.35 } else { -0.35 };
+        let mut fall = start(
+            normal * 1.4,
+            hill * DQuat::from_rotation_z(roll) * DQuat::from_rotation_x(-2.1),
+            normal * -9.,
+            DVec3::ZERO,
+        );
+        fall.attached[free] = false;
+        let mut sim = Sim::new(&ground, Spawn::default(), Setup::default());
+        sim.topple(&fall);
+        for _ in 0..8000 {
+            sim.step(&ground, &InputFrame::default());
+            if sim.fall().unwrap().finished() {
+                break;
+            }
+        }
+        let rag = sim.fall().unwrap();
+        assert!(rag.at_rest());
+        assert_eq!(rag.attached(), fall.attached);
+        let ankle = rag.boot(free).p.dot(normal);
+        assert!(ankle < 0.18, "free ankle {free} held {ankle:.3} m up");
+    }
+}
+
+#[test]
 fn a_light_glove_settles_before_sleep_and_stays_put_until_the_press() {
     let all = cases();
     for name in ["Edge-ColdPowder-13-21-l", "Tree-Ice-33-37-r"] {
