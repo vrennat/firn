@@ -12,7 +12,7 @@
 
 use super::field::{bump, curve, mix, step};
 use super::traits::Traits;
-use crate::character::look::Body;
+use crate::character::look::{Body, Sculpt};
 use crate::character::skeleton::{Bone, Skeleton};
 use glam::Vec3;
 
@@ -116,6 +116,7 @@ pub struct Form {
     pub scale: f32,
     pub small: f32,
     pub face: Traits,
+    pub sculpt: Sculpt,
     pub limb: f32,
     pub shoulder: [Vec3; 2],
     pub elbow: [Vec3; 2],
@@ -139,6 +140,7 @@ impl Form {
             girth: body.girth(),
             woman,
             face: Traits::new(0, woman, body.girth()),
+            sculpt: Sculpt::default(),
             scale,
             small: mix(1., scale, 0.45),
             limb: 1. + 0.17 * body.girth(),
@@ -150,9 +152,10 @@ impl Form {
         }
     }
 
-    pub fn of(body: Body, face: usize) -> Self {
+    pub fn of(body: Body, face: usize, sculpt: Sculpt) -> Self {
         let mut form = Self::new(body);
-        form.face = Traits::new(face, form.woman, form.girth);
+        form.face = Traits::sculpted(face, form.woman, form.girth, sculpt);
+        form.sculpt = sculpt;
         form
     }
 

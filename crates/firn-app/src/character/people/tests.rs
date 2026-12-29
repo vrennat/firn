@@ -16,6 +16,7 @@ use glam::{DVec3, Vec2, Vec3};
 
 mod crowns;
 mod hoods;
+mod sculpt;
 
 fn made(look: &Look, detail: Detail) -> SkinMesh {
     build(look, SkiPreset::AllMountain, detail, &mut Closet::default())

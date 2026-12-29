@@ -170,7 +170,19 @@ pub fn make(w: &Wearer) -> Piece {
     }
     // Its lower end goes into the collar, which has the size of the body.
     let wide = form.scale / form.small;
+    // Carry the knit and its folded hem together over a broader or higher
+    // bridge. Fade the extra room out before the cheeks and eyes.
+    let bridge = if whole(w) && !eyewear::sealed(w) {
+        0.0035 * form.sculpt.offset(6).max(0.) + 0.0045 * form.sculpt.offset(7).max(0.)
+    } else {
+        0.
+    };
     for c in &mut out.corners {
+        let nose = step(0.036, 0.015, c.p.x.abs())
+            * step(1.66, 1.69, c.p.y)
+            * step(1.722, 1.704, c.p.y)
+            * step(0.065, 0.09, c.p.z);
+        c.p.z += bridge * nose;
         let k = mix(1., wide, step(1.612, 1.588, c.p.y));
         (c.p.x, c.p.z) = (c.p.x * k, (c.p.z + 0.012) * k - 0.012);
     }

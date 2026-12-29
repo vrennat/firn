@@ -243,6 +243,13 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
             }
             out.corners.iter_mut().for_each(|c| c.p -= ahead * deep);
         }
+    } else if w.style(Part::Eyewear) == SHIELD && face::free(w) {
+        // The shallow notch rests on the bridge. Seat the frame and glass
+        // together before attaching the strap to the hinges.
+        let rise = 0.0045 * w.form.sculpt.offset(7).max(0.);
+        for c in &mut out.corners {
+            c.p.z += rise;
+        }
     }
     // The strap from hinge to hinge behind the head.
     let count = match w.detail {

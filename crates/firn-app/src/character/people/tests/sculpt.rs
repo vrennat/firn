@@ -1,0 +1,185 @@
+//! Face edits travel through the same fitting, materials and closet as a preset.
+use super::*;
+use crate::character::look::{FACES, Sculpt};
+
+#[test]
+fn inherited_landmarks_and_the_fit_of_the_neck_are_preserved() {
+    for body in bodies() {
+        let base = Form::new(body);
+        for face in 0..FACES.len() {
+            let original = traits::Traits::new(face, base.woman, base.girth);
+            let mut edits = Sculpt::default();
+            assert_eq!(Form::of(body, face, edits).face, original);
+            edits.0[..10].fill(4);
+            assert_eq!(Form::of(body, face, edits).face, original);
+            for step in 1..Sculpt::STEPS {
+                edits.0[13] = step;
+                let form = Form::of(body, face, edits);
+                let mut balanced =
+                    traits::Traits::new(face, 0.5 + edits.offset(13) * 0.5, base.girth);
+                balanced.neck = original.neck;
+                assert_eq!(form.face, balanced);
+                assert_eq!(form.woman, base.woman);
+                assert_eq!(form.shoulder, base.shoulder);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_jaw_can_change_without_widening_the_mouth() {
+    let jaw = Vec3::new(53.5, -2., 3.);
+    let lip = Vec3::new(24.9, 10.1, 89.4);
+    for face in 0..FACES.len() {
+        let mut edits = Sculpt::default();
+        let mut last = 0.;
+        let inherited = Form::of(Body::default(), face, edits).face;
+        for step in 1..Sculpt::STEPS {
+            edits.0[0] = step;
+            let t = Form::of(Body::default(), face, edits).face;
+            assert_eq!(t.moved(lip), inherited.moved(lip));
+            let width = t.moved(jaw).x;
+            assert!(width > last, "face {face} step {step}");
+            last = width;
+        }
+        edits.0[8] = 7;
+        let wide = Form::of(Body::default(), face, edits).face;
+        assert!(wide.moved(lip).x > inherited.moved(lip).x + 2.);
+        assert_eq!(wide.moved(jaw).x, last);
+    }
+}
+
+#[test]
+fn each_landmark_reaches_the_worker_and_a_reused_closet() {
+    let mut closet = Closet::default();
+    let fit = |look: &Look| Shape::new(look, SkiPreset::AllMountain);
+    let original = bare(Look::default());
+    let face = |closet: &mut Closet, look: &Look| closet.parts(look, Detail::Close, &[Part::Face]);
+    let plain = face(&mut closet, &original);
+    for i in [0, 1, 2, 3, 4, 6, 7, 8, 9, 13] {
+        let [low, high] = [1, 7].map(|step| {
+            let mut look = original;
+            look.sculpt.0[i] = step;
+            let shape = fit(&look);
+            assert_ne!(shape, fit(&original));
+            let sent = Look::from_code(&shape.look().code()).unwrap();
+            assert_eq!(fit(&sent), shape);
+            let mesh = face(&mut closet, &look);
+            assert!(
+                mesh == face(&mut Closet::default(), &sent),
+                "feature {i} step {step}"
+            );
+            mesh
+        });
+        assert!(low != high, "unchanged feature {i}");
+    }
+    assert!(plain == face(&mut closet, &original));
+}
+
+#[test]
+fn paint_changes_without_ordering_a_new_head() {
+    let original = bare(Look::default());
+    let skis = SkiPreset::AllMountain;
+    for (i, slot) in [
+        (5, Slot::Skin),
+        (10, Slot::Skin),
+        (11, Slot::Skin),
+        (12, Slot::Eye),
+    ] {
+        let mut seen = Vec::new();
+        for step in 1..Sculpt::STEPS {
+            let mut look = original;
+            look.sculpt.0[i] = step;
+            assert_eq!(Shape::new(&look, skis), Shape::new(&original, skis));
+            let paint = table(&look, skis);
+            let mut expected = table(&original, skis);
+            let changed = paint[slot as usize];
+            expected[slot as usize] = changed;
+            assert_eq!(paint, expected);
+            assert!(!seen.contains(&changed), "feature {i} step {step}");
+            seen.push(changed);
+        }
+    }
+}
+
+#[test]
+fn both_irises_remain_visible_between_the_lids() {
+    let mut closet = Closet::default();
+    let mut look = bare(Look::default());
+    for face in 0..FACES.len() {
+        look.set_features(face);
+        for (spacing, opening, balance) in [(1, 1, 1), (7, 1, 7), (1, 7, 7), (7, 7, 1)] {
+            look.sculpt.0[3] = spacing;
+            look.sculpt.0[4] = opening;
+            look.sculpt.0[13] = balance;
+            let form = Form::of(look.body, face, look.sculpt);
+            for detail in [Detail::Close, Detail::Near] {
+                let mesh = closet.parts(&look, detail, &[Part::Face]);
+                let eyes = Cloth::new(&mesh, &[Slot::Eye]);
+                let skin = Cloth::new(&mesh, &[Slot::Skin]);
+                for side in body::SIDES {
+                    let x = (32. + form.face.eyes[2]) * side;
+                    for dx in [-2., 0., 2.] {
+                        let p = form.sized_head(head::at(Vec3::new(x + dx, 71., 0.)));
+                        let iris = eyes.farthest(p, Vec3::Z);
+                        let lid = skin.farthest(p, Vec3::Z);
+                        assert!(
+                            iris > lid,
+                            "face {face} {detail:?} {:?} at {p}: iris {iris}, lid {lid}",
+                            look.sculpt
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pinch the sockets while widening the nose, and stretch them on a narrow face.
+// The lenses and the covering must still stay in front of the skin.
+#[test]
+fn lenses_and_coverings_clear_edited_faces() {
+    let mut closet = Closet::default();
+    let high = [7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1];
+    for (face, steps) in [
+        (0, high),
+        (1, high),
+        (1, [7; 14]),
+        (2, [1; 14]),
+        (2, high),
+        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
+    ] {
+        let mut look = bare(Look::default());
+        look.set_features(face);
+        look.sculpt = Sculpt(steps);
+        let form = Form::of(look.body, face, look.sculpt);
+        for detail in [Detail::Close, Detail::Near] {
+            for (glasses, cover) in [(0, 0), (1, 0), (2, 0), (4, 2), (4, 3)] {
+                look.part_mut(Part::Eyewear).style = glasses;
+                look.part_mut(Part::Face).style = cover;
+                let mesh = closet.parts(&look, detail, &[Part::Face, Part::Eyewear]);
+                let layer = if cover == 0 { Slot::Lens } else { Slot::Face };
+                let over = Cloth::new(&mesh, &[layer]);
+                let under = Cloth::new(&mesh, &[Slot::Skin]);
+                let mut checks = 0;
+                let (low, top) = if cover == 0 { (35, 110) } else { (-38, 51) };
+                for x in (-60..=60).step_by(4) {
+                    for y in (low..top).step_by(4) {
+                        let p = form.sized_head(head::at(Vec3::new(x as f32, y as f32, 0.)));
+                        let outer = over.farthest(p, Vec3::Z);
+                        let skin = under.farthest(p, Vec3::Z);
+                        if outer > 0. && skin > 0. {
+                            let gap = outer - skin;
+                            assert!(
+                                gap > 0.,
+                                "face {face} {detail:?} glasses {glasses} cover {cover} at {x},{y}: {gap}"
+                            );
+                            checks += 1;
+                        }
+                    }
+                }
+                assert!(checks > 120, "only {checks} over {layer:?}");
+            }
+        }
+    }
+}
