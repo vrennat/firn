@@ -404,6 +404,12 @@ fn painted_cloth(m: Material, piece: Body, w: f32, line: vec2f, real: f32) -> ve
     return mix(c, m.trim, inside(half - abs(edge.y), line.y) * real * step(1e-5, m.span.w));
 }
 
+// Whole turns where the cloth wraps. The hat has 48 ribs, with twice
+// as many on the finer knit of the gaiter.
+fn knit_rib(x: f32) -> f32 {
+    return .5 + .5 * cos(x * (48. / .09));
+}
+
 // Height of the small folds and of the weave, m. Macro textile structure
 // (wool wales, sherpa fleece tufts, baffle seams and ripstop crinkles) stays
 // readable past 3 m. Wind flutter belongs to the `cloth` pass, not here.
@@ -418,15 +424,19 @@ fn relief(m: Material, weave: u32, at: vec2f, edge: vec4f, squeeze: f32, fine: f
     }
     let seam = abs(edge.z);
     if weave == SHELL {
-        // Stitching pulls the cloth in and puckers it.
-        h += exp(-seam * 120.) * (.0008 * noise(vec2f(at.x * 88., at.y * 88.)) - .0014);
+        // The seam gathers the cloth, with a finer crinkle over the panels.
+        let pull = exp(-seam * 118.);
+        let crimp = noise(at * vec2f(49., 113.)) - .5;
+        h += macro_w * crimp * (.00043 + .00135 * pull) - .00115 * pull;
     }
     if macro_w > 0. {
         if weave == KNIT {
-            // Chunky alpine rib-knit wales readable at 3 m, fine purl stitches up close.
-            let rib = abs(fract(at.x / .0115) - .5) * 2.;
-            let purl = abs(fract(at.y / .0075 + rib * .5) - .5) * 2.;
-            h += macro_w * .0017 * rib + fine * .0006 * purl;
+            // Rounded vertical ribs and paired loops of yarn.
+            let rib = knit_rib(at.x);
+            let pair = 4. * rib * (1. - rib);
+            let row = at.y * (6.2831853 / .0075) + 2.8 * rib;
+            let looped = (.3 + .7 * pair) * (.35 + .65 * cos(row));
+            h += macro_w * .00095 * rib + fine * .00037 * looped;
         } else if weave == FLEECE {
             // High-loft clumped sherpa tufts at 3 m plus fine pile close up.
             h += macro_w * .0026 * (noise(at * 92.) - .5) + fine * .0018 * (noise(at * 340.) + .45 * noise(at * 700.));
@@ -508,7 +518,13 @@ struct Shade {
     let pixel = length(fwidth(t.p));
     // Never far from its width in the world: at a crown the coordinates run
     // together, and where two pieces meet they jump.
-    let w = clamp(length(fwidth(t.cloth)) * .7, 1e-5, 2. * pixel);
+    let cloth_width = length(fwidth(t.cloth)) * .7;
+    let w = clamp(cloth_width, 1e-5, 2. * pixel);
+    // Filter the weave by its own footprint even on the rolled edges
+    // where the cloth can cover many thread widths in a single pixel.
+    let yarn_width = max(cloth_width, .4 * pixel);
+    let panel = 1. - smoothstep(2., 4., cloth_width / max(pixel, 1e-6));
+    let yarn = (1. - smoothstep(.0012, .0032, yarn_width)) * panel;
     let step_ = fwidth(t.edge);
     let line = clamp(step_, vec4f(1e-5), vec4f(1.5 * pixel));
     // Metres to a line grow by one for each metre. Where they grow by far more, two panels
@@ -525,10 +541,13 @@ struct Shade {
     let ay = dpdy(t.cloth);
     let ex = dpdx(t.edge);
     let ey = dpdy(t.edge);
+    let woven = weave == SHELL || weave == KNIT;
     var hollow = 1.;
     if detail {
-        let fine = saturate(1.6 - w * 420.);
-        let macro_w = saturate(1.95 - w * 220.);
+        let fine = select(saturate(1.6 - w * 420.), yarn, weave == KNIT);
+        let width = select(w, yarn_width, woven);
+        let large = select(saturate(1.95 - width * 220.), 1. - smoothstep(.003, .006, width), weave == KNIT);
+        let macro_w = large * select(1., panel, woven);
         let h = relief(m, weave, t.cloth, t.edge, t.state.z, fine, macro_w);
         let hx = relief(m, weave, t.cloth + ax, t.edge + ex, t.state.z, fine, macro_w) - h;
         let hy = relief(m, weave, t.cloth + ay, t.edge + ey, t.state.z, fine, macro_w) - h;
@@ -554,17 +573,30 @@ struct Shade {
         dye = painted_cloth(m, t, w, max(line.xy, vec2f(.35 * pixel)), real.y);
     }
     var gloss = saturate(m.gloss);
+    if detail && woven && yarn > 0. {
+        let fibre = noise(t.cloth * vec2f(280., 425.)) - .5;
+        if weave == SHELL {
+            // Ripstop threads cross every 6 mm. Keep the mean dye at distance.
+            let gap = abs(fract(t.cloth / .006) - .5) * .006;
+            let grid = inside(.00030 - min(gap.x, gap.y), max(yarn_width, .00045));
+            dye *= 1. + yarn * (.215 * fibre + .079 * (grid - .19));
+        } else {
+            dye *= 1. + yarn * (.34 * fibre + .16 * (knit_rib(t.cloth.x) - .5));
+        }
+    }
     let seam = abs(t.edge.z);
     if m.seam > 0. {
         // A dark join with a row of stitches beside it. The new people tell the
         // sides apart, and have the row on one of them.
         let join = inside(m.seam * .5 - seam, line.z) * saturate(1.6 - w * 260.) * real.z;
         dye *= 1. - .62 * join;
-        if weave == SHELL || weave == LEATHER {
-            let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * 2.;
+        if yarn > 0. && (weave == SHELL || weave == LEATHER) {
+            let run = abs(fract((t.cloth.x + t.cloth.y) / .0085) - .5) * .0085;
+            let thread = inside(run - .0015, yarn_width);
             let row = step(0., t.edge.z) * real.z;
-            let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * step(.35, run) * saturate(1.4 - w * 700.);
-            dye = mix(dye, dye * .62 + .12, stitch);
+            let stitch = row * inside(.0006 - abs(seam - .0042), line.z) * thread * yarn;
+            dye *= 1. - .21 * exp(-seam * 210.) * real.z * yarn;
+            dye = mix(dye, dye * .72 + .10, stitch);
         }
     }
     // Share of skin in what is seen.
