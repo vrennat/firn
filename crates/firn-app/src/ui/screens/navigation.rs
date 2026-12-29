@@ -334,6 +334,126 @@ fn compact_skier_keeps_skin_and_jacket_styles_in_reach() {
 }
 
 #[test]
+fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
+    use crate::{
+        game::wardrobe::{Dress, FacePage, Row, Tab},
+        ui::prompts::PadStyle,
+    };
+    let mut game = session();
+    game.apply_command(UiCommand::OpenWardrobe);
+    game.transition_t = 1.;
+    game.settings.look.sculpt.0.fill(1);
+    for (size, ui_size) in [
+        (vec2(800., 450.), UiSize::Large),
+        (vec2(960., 540.), UiSize::Large),
+        (vec2(1024., 768.), UiSize::Large),
+        (vec2(1280., 720.), UiSize::Normal),
+        (vec2(2560., 1440.), UiSize::Normal),
+        (vec2(3440., 1440.), UiSize::Large),
+    ] {
+        game.settings.ui_size = ui_size;
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for (device, pad) in [
+            (InputDevice::KeyboardMouse, PadStyle::Xbox),
+            (InputDevice::Gamepad, PadStyle::Xbox),
+            (InputDevice::Gamepad, PadStyle::PlayStation),
+        ] {
+            game.set_controller(Some("Controller"), pad);
+            let ctx = egui::Context::default();
+            let theme = UiTheme::load_embedded();
+            let frame = |game: &mut GameSession| {
+                ctx.run_pass(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let scale = UiTheme::scale_for(screen, game.settings.ui_size);
+                        theme.apply_to_ctx(ctx, scale);
+                        draw_screen(ctx, &theme, game, device, scale);
+                    },
+                )
+            };
+            for page in FacePage::ALL {
+                let tab = Tab::Sculpt(page);
+                game.apply_command(UiCommand::Dress(Dress::Tab(tab)));
+                frame(&mut game);
+                let focus = page.rows().len() - 1;
+                game.apply_command(UiCommand::Dress(Dress::Focus(focus)));
+                let output = frame(&mut game);
+                let mut labels = Vec::new();
+                for clipped in &output.shapes {
+                    let Shape::Text(text) = &clipped.shape else {
+                        continue;
+                    };
+                    let label = text.galley.text();
+                    let bounds = Rect::from_min_size(text.pos, text.galley.size());
+                    assert!(
+                        screen.contains_rect(bounds)
+                            && clipped.clip_rect.expand(1.).contains_rect(bounds),
+                        "{size:?} {page:?} {label} at {bounds:?} clipped by {:?}",
+                        clipped.clip_rect
+                    );
+                    if label.chars().count() < 3 {
+                        continue;
+                    }
+                    for (other, area) in &labels {
+                        assert!(
+                            !bounds.shrink(1.).intersects(*area),
+                            "{size:?} {page:?} {label} overlaps {other}"
+                        );
+                    }
+                    labels.push((label, bounds));
+                }
+                for &row in page.rows() {
+                    assert!(
+                        labels.iter().any(|(s, _)| *s == row.label(tab)),
+                        "{size:?} missing {row:?}"
+                    );
+                }
+                for action in ["Adjust", "Reset", "Undo", "Done"] {
+                    assert!(
+                        labels.iter().any(|(s, _)| *s == action),
+                        "{pad:?} missing {action}"
+                    );
+                }
+                assert!(matches!(page.rows()[focus], Row::Sculpt(_)));
+            }
+        }
+    }
+}
+
+#[test]
+fn sculpt_pointer_steps_and_resets_the_focused_feature() {
+    use crate::game::wardrobe::{Feature, Row};
+    let mut game = session();
+    let before = game.settings.look;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    game.settings.ui_size = UiSize::Large;
+    let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
+    click(&mut game, "Skier");
+    click(&mut game, "Face");
+    click(&mut game, "Wide");
+    let room = game.wardrobe.as_ref().unwrap();
+    assert_eq!(room.tab.rows()[room.row], Row::Sculpt(Feature::Jaw));
+    assert_eq!(game.settings.look.sculpt.0[0], 7);
+    click(&mut game, "Profile");
+    assert!(game.wardrobe.as_ref().unwrap().side_on());
+    click(&mut game, "Reset");
+    assert_eq!(game.settings.look, before);
+    click(&mut game, "Undo");
+    assert_eq!(game.settings.look.sculpt.0[0], 7);
+    click(&mut game, "Undo");
+    assert_eq!(game.settings.look, before);
+    click(&mut game, "Eyes");
+    click(&mut game, "Eye colour");
+    let room = game.wardrobe.as_ref().unwrap();
+    assert_eq!(room.tab.rows()[room.row], Row::Sculpt(Feature::Iris));
+    assert_eq!(game.settings.look, before);
+}
+
+#[test]
 fn wardrobe_colour_selection_keeps_focus_when_returning_to_rows() {
     let mut game = session();
     let ctx = egui::Context::default();

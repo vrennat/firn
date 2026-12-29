@@ -1152,6 +1152,105 @@ mod tests {
     }
 
     #[test]
+    fn sculpting_each_feature_keeps_the_skier_and_undoes_one_gesture_at_a_time() {
+        let mut game = open();
+        let start = game.settings.look;
+        let mut covered = [false; 14];
+        for page in FacePage::ALL {
+            let tab = Tab::Sculpt(page);
+            game.dress(Dress::Tab(tab));
+            for (i, &row) in page.rows().iter().enumerate() {
+                let Row::Sculpt(feature) = row else { continue };
+                let slot = feature as usize;
+                assert!(!std::mem::replace(&mut covered[slot], true));
+                game.dress(Dress::Focus(i));
+                for _ in 0..10 {
+                    press(&mut game, |a| a.right = true);
+                }
+                let mut edited = start;
+                edited.sculpt.0[slot] = 7;
+                assert_eq!(game.settings.look, edited, "{feature:?}");
+                press(&mut game, |a| a.action_x = true);
+                assert_eq!(game.settings.look, start);
+                press(&mut game, |a| a.action_y = true);
+                assert_eq!(game.settings.look, edited);
+                press(&mut game, |a| a.action_y = true);
+                assert_eq!(game.settings.look, start);
+                press(&mut game, |a| a.left = true);
+                let first = if feature.bipolar() {
+                    3
+                } else if feature == Feature::Iris {
+                    7
+                } else {
+                    1
+                };
+                assert_eq!(row.value(tab, &game.settings.look), first);
+                for _ in 0..10 {
+                    press(&mut game, |a| a.left = true);
+                }
+                assert_eq!(row.value(tab, &game.settings.look), 1);
+                game.dress(Dress::Undo);
+                assert_eq!(game.settings.look, start);
+            }
+        }
+        assert!(covered.into_iter().all(|v| v));
+        assert!(game.settings.look.code().starts_with("F1"));
+    }
+
+    #[test]
+    fn sculpt_preview_keeps_the_edited_part_in_view_on_short_and_tall_skiers() {
+        use crate::character::{Bone, skeleton::Skeleton};
+        let mut game = open();
+        game.settings.reduced_motion = true;
+        for height in [0, Body::STEPS - 1] {
+            game.settings.look.body.height = height;
+            for (page, field, local, profile) in [
+                (FacePage::Shape, Feature::Jaw, [0., -0.035, 0.09], false),
+                (FacePage::Shape, Feature::Chin, [0., -0.035, 0.09], true),
+                (FacePage::Eyes, Feature::Spacing, [0., 0.07, 0.09], false),
+                (FacePage::NoseLips, Feature::Bridge, [0., 0.06, 0.11], true),
+                (FacePage::NoseLips, Feature::Mouth, [0., 0.01, 0.1], false),
+                (FacePage::Skin, Feature::Freckles, [0., 0.07, 0.09], false),
+            ] {
+                game.dress(Dress::Tab(Tab::Sculpt(page)));
+                let at = page
+                    .rows()
+                    .iter()
+                    .position(|&r| r == Row::Sculpt(field))
+                    .unwrap();
+                game.dress(Dress::Focus(at));
+                for (stage, aspect) in [(0.49, 4. / 3.), (0.47, 16. / 9.), (0.28, 21. / 9.)] {
+                    game.wardrobe.as_mut().unwrap().stage = [stage, aspect];
+                    game.show_model(DT);
+                    let shown = game.model(Fitting::default()).unwrap();
+                    game.show_model(DT);
+                    let pose = &shown.pose;
+                    let shape = firn_sim::ski::SkiShape::preset(shown.skis);
+                    let rig = Skeleton::fitted([shape.tail(), shape.tip()], shown.look.body);
+                    let joint = rig.world_bone_position(Bone::Head, pose.origin, &pose.bones);
+                    let rotation = rig.world_bone_rotation(Bone::Head, &pose.bones);
+                    for x in [-0.055, 0., 0.055] {
+                        let p = joint + rotation * (DVec3::from_array(local) + DVec3::X * x);
+                        let (u, v) = game.last_view.project_uv(p, aspect).unwrap();
+                        assert!(
+                            u > stage + 0.015 && u < 0.985 && (0.06..0.83).contains(&v),
+                            "{height} {field:?} {aspect} ({u}, {v})"
+                        );
+                    }
+                    let room = game.wardrobe.as_ref().unwrap();
+                    assert_eq!(room.side_on(), profile);
+                    let turn = room.turn;
+                    game.wardrobe
+                        .as_mut()
+                        .unwrap()
+                        .advance(&game.settings.look, 8., false);
+                    assert!((game.wardrobe.as_ref().unwrap().turn - turn).abs() < 0.001);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn whoever_chooses_a_face_sees_it() {
         let mut session = open();
         let mut look = Look::default();

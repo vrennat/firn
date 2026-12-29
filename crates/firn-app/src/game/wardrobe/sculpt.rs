@@ -1,6 +1,12 @@
 //! The order of controls on a page is independent of the order in a look code.
 use super::Row;
-use crate::character::look::Sculpt;
+use crate::character::{
+    Bone,
+    draw::Shown,
+    look::{Body, Sculpt},
+    skeleton::Skeleton,
+};
+use glam::{DVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FacePage {
@@ -11,6 +17,7 @@ pub enum FacePage {
 }
 
 impl FacePage {
+    #[cfg(not(target_arch = "wasm32"))]
     pub const ALL: [Self; 4] = [Self::Shape, Self::Eyes, Self::NoseLips, Self::Skin];
 
     pub fn label(self) -> &'static str {
@@ -115,9 +122,6 @@ impl Feature {
         }
     }
 }
-
-use crate::character::{Bone, draw::Shown, look::Body, skeleton::Skeleton};
-use glam::{DVec3, Vec3};
 
 /// A tall skier, a small skier and a skier turned to the side all need the
 /// same framing. Aim at the head in the last pose that was actually drawn.

@@ -24,7 +24,7 @@ fn limits(feature: Feature) -> (&'static str, &'static str) {
         Brows | Bridge => ("Low", "High"),
         Lips => ("Thin", "Full"),
         Lines | Freckles => ("None", "Full"),
-        Balance => ("A", "B"),
+        Balance => ("Masculine", "Feminine"),
         Iris => ("", ""),
     }
 }
@@ -32,7 +32,12 @@ fn limits(feature: Feature) -> (&'static str, &'static str) {
 fn value_text(feature: Feature, look: &Look) -> String {
     let step = usize::from(look.sculpt.0[feature as usize]);
     if step == 0 {
-        return "Inherited".into();
+        return if feature == Feature::Balance {
+            "From build"
+        } else {
+            "Inherited"
+        }
+        .into();
     }
     if feature == Feature::Iris {
         return IRIS[step - 1].0.into();
