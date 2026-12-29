@@ -83,7 +83,8 @@ pub struct Material {
     trim: [f32; 3],
     pattern: f32,
     weave: f32,
-    /// Depth of the small folds, m.
+    /// Depth of the small folds, m. Skin reserves negative values for
+    /// freckles when a beard occupies the pattern.
     folds: f32,
     /// Light that scatters off the pile at grazing angles.
     sheen: f32,
@@ -176,7 +177,10 @@ impl Material {
         self.piping(f32::from(design))
     }
     /// How much a beard darkens skin, 0 to 1, in the third colour.
-    pub fn stubble(mut self, much: f32) -> Self {
+    pub fn stubble(mut self, much: f32, keep_freckles: bool) -> Self {
+        if keep_freckles {
+            self.folds = self.pattern;
+        }
         self.pattern = much;
         self
     }

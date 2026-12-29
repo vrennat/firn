@@ -103,6 +103,29 @@ fn paint_changes_without_ordering_a_new_head() {
 }
 
 #[test]
+fn freckles_can_be_edited_with_a_beard_or_stubble() {
+    for style in [1, 4] {
+        let mut look = bare(Look::default());
+        look.part_mut(Part::Face).style = style;
+        look.set_features(0);
+        look.body.shape = 0;
+        let inherited = table(&look, SkiPreset::AllMountain);
+        let mut seen = Vec::new();
+        for step in 1..Sculpt::STEPS {
+            look.sculpt.0[11] = step;
+            let paint = table(&look, SkiPreset::AllMountain);
+            let skin = paint[Slot::Skin as usize];
+            if step == 1 {
+                assert_eq!(skin, inherited[Slot::Skin as usize]);
+            }
+            assert_eq!(paint[Slot::Face as usize], inherited[Slot::Face as usize]);
+            assert!(!seen.contains(&skin), "style {style} step {step}");
+            seen.push(skin);
+        }
+    }
+}
+
+#[test]
 fn both_irises_remain_visible_between_the_lids() {
     let mut closet = Closet::default();
     let mut look = bare(Look::default());
