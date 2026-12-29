@@ -1443,6 +1443,59 @@ fn every_drop_has_its_own_squalls_and_keeps_them() {
         assert!(off.fold(0.0, f64::max) > 0.05, "{one:?} {other:?}");
     }
 }
+
+#[test]
+fn skiing_through_the_selected_park_finish_awards_one_saved_unlock() {
+    let storage = MemoryStorage::default();
+    let mut g = GameSession::new_sync(UserSettings::load(&storage), true).unwrap();
+    g.apply_command(UiCommand::GoParks);
+    let chosen = g
+        .drop_infos
+        .iter()
+        .position(|d| d.name == "Juniper Park")
+        .unwrap();
+    g.apply_command(UiCommand::SelectDrop(chosen));
+    g.apply_command(UiCommand::DropIn);
+    assert_eq!(g.screen, Screen::Skiing);
+    assert_eq!(g.settings.drop_index, chosen);
+    assert_eq!(g.settings.progress.next(), Some((1, "Puffer jacket")));
+    let world = g.ride.hill.world().unwrap();
+    let target = world
+        .finishes()
+        .iter()
+        .find(|goal| goal.finishes_drop(chosen))
+        .unwrap();
+    let heading = DVec3::new(target.forward.x, 0., target.forward.y);
+    let from = target.center - 6. * heading;
+    // Skip the approach, then let the regular live simulation cross the line.
+    g.ride.restart(Some(firn_sim::sim::Spawn {
+        x: from.x,
+        z: from.z,
+        heading,
+        speed: 12.,
+    }));
+    g.settings_dirty = false;
+    for _ in 0..90 {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    }
+    assert!(g.finishes.arrival().is_some_and(|a| a.is_target));
+    assert!(g.settings_dirty);
+    g.settings.save(&storage).unwrap();
+    let profile = UserSettings::load(&storage);
+    assert!(
+        profile
+            .progress
+            .style(crate::character::look::Part::Jacket, 1)
+    );
+    assert_eq!(profile.progress.next(), Some((1, "Float skis")));
+    assert_eq!(profile.drop_index, chosen);
+}
+
 #[test]
 fn gear_access_follows_the_next_drop() {
     use crate::progression::Mode;
