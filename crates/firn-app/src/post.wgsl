@@ -383,11 +383,14 @@ fn developed(q: Whole) -> vec4f {
         let lin_d = 0.06 / max(z, 1e-5);
         let coc = clamp(abs(lin_d - focus) / max(lin_d, 0.5) * cfg.dof.y, 0.0, 6.0);
         if coc > 0.4 {
+            // Replay blur is measured in display pixels. A six-pixel blur on
+            // a half-size scene would otherwise cover twelve after enlargement.
+            let radius = coc / cfg.more.z;
             var acc = c;
             var wsum = 1.0;
             for (var i = 0; i < 8; i++) {
                 let a = f32(i) * 2.3999632;
-                let r = sqrt((f32(i) + 0.5) / 8.0) * coc;
+                let r = sqrt((f32(i) + 0.5) / 8.0) * radius;
                 let off = vec2f(cos(a), sin(a)) * r / size;
                 let uv = clamp(q.uv + off, vec2f(0.0), vec2f(1.0));
                 let tz = textureLoad(depth, clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1), 0);

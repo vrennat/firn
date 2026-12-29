@@ -525,10 +525,15 @@ mod tests {
 
     /// The finished picture of plain snow with one odd pixel in the middle.
     fn develop(odd: &str) -> Vec<u8> {
+        let pixel = format!("select(vec3f(.6), vec3f({odd}), all(at == vec2u(128u, 80u)))");
+        picture(&pixel, SIZE, [0.; 2])
+    }
+
+    fn picture(pixel: &str, size: [u32; 2], dof: [f32; 2]) -> Vec<u8> {
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let d = &gpu.device;
         let mut post = Post::new(d, TextureFormat::Rgba8Unorm);
-        let t = Targets::new(d, SIZE);
+        let t = Targets::new(d, size);
         let source = format!(
             "@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{
                 return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4. - 1., 0., 1.);
@@ -536,7 +541,7 @@ mod tests {
             @fragment fn paint(@builtin(position) p: vec4f) -> @location(0) vec4f {{
                 let at = vec2u(p.xy);
                 let nan = bitcast<f32>(0x7fc00000u + at.x * 0u);
-                let c = select(vec3f(.6), vec3f({odd}), all(at == vec2u(128u, 80u)));
+                let c = {pixel};
                 return vec4f(c, 1.);
             }}"
         );
@@ -575,7 +580,7 @@ mod tests {
         let take = Take {
             previous: glam::Mat4::IDENTITY,
             sun: glam::Vec4::NEG_ONE,
-            dof: [0.; 2],
+            dof,
             lens: glam::Vec4::ZERO,
             shutter: 0.,
             smear: [0., 1., 0.],
@@ -606,6 +611,31 @@ mod tests {
             eprintln!("{odd}: {most:?} of 255 on and around it");
             assert!(most[1] < 12, "{odd} spreads: {most:?}");
             assert!(odd == "60000." || most[0] < 40, "{odd} shows: {most:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn replay_defocus_keeps_its_width_after_enlargement() {
+        // A vertical edge at infinity with the lens focused nearby.
+        let width = |size: [u32; 2]| {
+            let edge = format!("select(vec3f(.02), vec3f(.6), at.x >= {}u)", size[0] / 2);
+            let pixels = picture(&edge, size, [10., 8.]);
+            let red = |x: usize| f32::from(pixels[(80 * SIZE[0] as usize + x) * 4]);
+            let contrast = red(152) - red(104);
+            assert!(contrast > 50.);
+            (104..152)
+                .filter(|&x| (0.1..0.9).contains(&((red(x) - red(104)) / contrast)))
+                .count()
+        };
+        let native = width(SIZE);
+        assert!(native >= 4);
+        for scene in [[128, 80], [160, 100], [192, 120]] {
+            let enlarged = width(scene);
+            assert!(
+                native.abs_diff(enlarged) <= 2,
+                "{scene:?}: {enlarged} vs {native}"
+            );
         }
     }
 
