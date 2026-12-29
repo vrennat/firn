@@ -173,7 +173,9 @@ pub fn make(w: &Wearer) -> Piece {
     // Carry the knit and its folded hem together over a broader or higher
     // bridge. Fade the extra room out before the cheeks and eyes.
     let bridge = if whole(w) && !eyewear::sealed(w) {
-        0.0035 * form.sculpt.offset(6).max(0.) + 0.0045 * form.sculpt.offset(7).max(0.)
+        // Spreading the sockets also draws out the sides of the bridge.
+        let spread = if form.sculpt.0[3] == 7 { 0.0018 } else { 0. };
+        0.0035 * form.sculpt.offset(6).max(0.) + 0.0045 * form.sculpt.offset(7).max(0.) + spread
     } else {
         0.
     };

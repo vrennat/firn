@@ -16,6 +16,7 @@ fn the_last_step_can_change_the_silhouette_without_losing_fine_adjustments() {
         (0, [53.5, -2., 3.], 0, 15.),
         (1, [0., -27., 98.5], 2, 18.),
         (2, [65., 58., 60.], 0, 8.),
+        (3, [32., 71., 87.], 0, 10.),
         (8, [24.9, 10.1, 89.4], 0, 10.),
         (9, [0., 12.2, 104.9], 2, 3.),
     ] {
@@ -162,6 +163,35 @@ fn freckles_can_be_edited_with_a_beard_or_stubble() {
 }
 
 #[test]
+fn the_lids_can_squint_or_open_wide_around_the_same_iris() {
+    let mut closet = Closet::default();
+    let mut look = bare(Look::default());
+    for face in 0..FACES.len() {
+        look.set_features(face);
+        for detail in [Detail::Close, Detail::Near] {
+            let [squint, rest, wide] = [1, 0, 7].map(|step| {
+                look.sculpt = edit(4, step);
+                let form = Form::of(look.body, face, look.sculpt);
+                let mesh = closet.parts(&look, detail, &[Part::Face]);
+                let eyes = Cloth::new(&mesh, &[Slot::Eye]);
+                let skin = Cloth::new(&mesh, &[Slot::Skin]);
+                let x = 32. + form.face.eyes[2];
+                // Sample every half millimetre through the pupil.
+                let exposed = |&dy: &i32| {
+                    let p = form.sized_head(head::at(Vec3::new(x, 71. + dy as f32 * 0.5, 0.)));
+                    eyes.farthest(p, Vec3::Z) > skin.farthest(p, Vec3::Z)
+                };
+                (-26..=26).filter(exposed).count() as f32 * 0.5
+            });
+            assert!(
+                squint >= 2. && squint < 0.65 * rest && wide > 1.45 * rest,
+                "face {face} {detail:?}: {squint} / {rest} / {wide} mm exposed"
+            );
+        }
+    }
+}
+
+#[test]
 fn both_irises_remain_visible_between_the_lids() {
     let mut closet = Closet::default();
     let mut look = bare(Look::default());
@@ -194,6 +224,70 @@ fn both_irises_remain_visible_between_the_lids() {
     }
 }
 
+// The inner corner can be seen between the two lenses on a very narrow
+// setting. An empty socket here shows the mountain through the skier.
+#[test]
+fn the_bridge_of_the_sunglasses_does_not_hide_an_empty_socket() {
+    let mut closet = Closet::default();
+    let mut look = bare(Look::default());
+    look.set_features(0);
+    look.part_mut(Part::Eyewear).style = 2;
+    look.sculpt = Sculpt([7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1]);
+    for detail in [Detail::Close, Detail::Near] {
+        let form = Form::of(look.body, look.features(), look.sculpt);
+        let mesh = closet.parts(&look, detail, &[Part::Face, Part::Eyewear]);
+        let eyes = Cloth::new(&mesh, &[Slot::Eye]);
+        let rest = Cloth::new(&mesh, &[Slot::Skin, Slot::Lens, Slot::Frame]);
+        for side in body::SIDES {
+            let mut exposed = 0;
+            for x in 4..=14 {
+                for y in 66..=79 {
+                    let p = form.sized_head(head::at(Vec3::new(side * x as f32, y as f32, 0.)));
+                    let eye = eyes.farthest(p, Vec3::Z);
+                    let layer = rest.farthest(p, Vec3::Z);
+                    assert!(eye.max(layer) > 0., "open socket {detail:?} at {p}");
+                    exposed += usize::from(eye > layer);
+                }
+            }
+            assert!(exposed > 0, "missed the visible corner {detail:?} {side}");
+        }
+    }
+}
+
+#[test]
+fn spreading_the_sockets_keeps_the_knit_above_the_nose() {
+    let mut look = bare(Look::default());
+    look.body = Body {
+        height: 0,
+        build: 0,
+        shape: 0,
+    };
+    look.set_features(0);
+    look.part_mut(Part::Face).style = 3;
+    look.sculpt = Sculpt([7, 1, 1, 7, 7, 1, 7, 7, 7, 1, 0, 0, 0, 1]);
+    let form = Form::of(look.body, look.features(), look.sculpt);
+    let mesh = Closet::default().parts(&look, Detail::Near, &[Part::Face]);
+    let skin = Cloth::new(&mesh, &[Slot::Skin]);
+    let knit = Cloth::new(&mesh, &[Slot::Face]);
+    for side in body::SIDES {
+        // The two edges of the knitted opening end on different triangles.
+        let mut checks = 0;
+        for y in 40..=50 {
+            let p = form.sized_head(head::at(Vec3::new(side * 12., y as f32, 0.)));
+            let face = skin.farthest(p, Vec3::Z);
+            let cover = knit.farthest(p, Vec3::Z);
+            if side > 0. && y == 50 {
+                assert!(face > 0. && cover > 0., "missed the hem at {p}");
+            }
+            if face > 0. && cover > 0. {
+                assert!(cover > face, "side {side} at {p}: {cover} vs {face}");
+                checks += 1;
+            }
+        }
+        assert!(checks >= 4, "missed the bridge on side {side}");
+    }
+}
+
 // Pinch the sockets while widening the nose, and stretch them on a narrow face.
 // The lenses and the covering must still stay in front of the skin.
 #[test]
@@ -205,6 +299,7 @@ fn lenses_and_coverings_clear_edited_faces() {
         (1, high),
         (1, [7; 14]),
         (2, [1; 14]),
+        (2, [1, 1, 1, 7, 7, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
         (2, high),
         (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7]),
     ] {
@@ -223,7 +318,8 @@ fn lenses_and_coverings_clear_edited_faces() {
                 let mut checks = 0;
                 let (low, top) = if cover == 0 { (35, 110) } else { (-38, 51) };
                 for x in (-60..=60).step_by(4) {
-                    for y in (low..top).step_by(4) {
+                    // Also sample the bottom rim of the shades at 50 mm.
+                    for y in (low..top).step_by(4).chain([50]) {
                         let p = form.sized_head(head::at(Vec3::new(x as f32, y as f32, 0.)));
                         let outer = over.farthest(p, Vec3::Z);
                         let skin = under.farthest(p, Vec3::Z);

@@ -40,6 +40,8 @@ pub struct Traits {
     /// Eyes: how far the upper lid is raised, how much higher the outer corner is,
     /// farther apart by, and how much of a fold hides the upper lid, 0 to 1.
     pub eyes: [f32; 4],
+    /// Vertical scale of the socket and the eye inside it.
+    pub eye_height: f32,
     /// Longer lashes, 0 to 1.
     pub lashes: f32,
     /// Brows: how thick, how much higher, and how much higher their arch.
@@ -70,6 +72,7 @@ const MIDDLE: Traits = Traits {
     stretch: 0.,
     pout: 0.,
     eyes: [0.; 4],
+    eye_height: 1.,
     lashes: 0.2,
     brows: [4.4, 0., 0.],
     age: 0.,
@@ -270,9 +273,10 @@ impl Traits {
         t.projection = end(1, -15., 26.);
         t.bone += 3.6 * sculpt.offset(2) + end(2, -10., 10.);
         t.broad_arch = matches!(sculpt.0[2], 1 | 7);
-        t.eyes[2] += 3.2 * sculpt.offset(3);
+        t.eyes[2] += 3.2 * sculpt.offset(3) + end(3, -8.8, 10.);
         t.eyes[0] += 1.8 * sculpt.offset(4);
-        t.brows[1] += 4.5 * sculpt.offset(5);
+        t.eye_height += end(4, -0.46, 0.66);
+        t.brows[1] += 4.5 * sculpt.offset(5) + end(5, -6., 12.);
         t.nose[0] += 0.18 * sculpt.offset(6);
         t.nose[2] += 4.5 * sculpt.offset(7);
         t.mouth += 0.14 * sculpt.offset(8);
@@ -372,8 +376,21 @@ impl Traits {
         q.x *= 1. - thin;
         q.z -= 0.8 * thin * (p.z + 12.);
         // The eyes with all around them.
-        let apart = Vec2::new(p.x - 32., p.y - 71.).length();
-        q.x += self.eyes[2] * step(34., 19., apart) * front;
+        let eye = Vec2::new(p.x - 32., p.y - 71.);
+        let socket = if self.eyes[2].abs() > 5. {
+            // Slide the entire eye, sharing the stretch across the space
+            // from the inner corner to the nose and from the outer to the ear.
+            let inner = (p.x / 18.).min(1.);
+            let outer = ((74. - p.x) / 27.).clamp(0., 1.);
+            inner * outer * step(33., 14., eye.y.abs())
+        } else {
+            step(34., 19., eye.length())
+        };
+        q.x += self.eyes[2] * socket * front;
+        if self.eye_height != 1. {
+            let opening = step(26., 9., eye.y.abs()) * step(25., 16., eye.x.abs());
+            q.y += (self.eye_height - 1.) * eye.y * opening * front;
+        }
         q
     }
 

@@ -521,6 +521,12 @@ fn lashes(form: &Form, out: &mut Piece) {
             };
             // Thin where it ends beside the nose.
             let full = step(1.05, 0.7, t);
+            // At full opening the smoothed lid sits below this guide
+            // curve. Let the lash meet it all the way across.
+            let mut p = p;
+            if form.face.eye_height > 1. {
+                p.y *= 0.92;
+            }
             let edge = on_eye(p.into(), 2.2);
             let low = on_eye([p.x * 0.99, p.y * mix(0.99, 0.93, full)], 0.9);
             let tip = edge + Vec3::new(away.x, away.y, long * 0.9);
@@ -548,6 +554,9 @@ pub fn eyes(w: &Wearer) -> Piece {
     if eyewear::over_eyes(w) {
         return out;
     }
+    // Scale the opening and its shading together. The iris stays round
+    // even when the lids nearly meet or the eye is wide open.
+    let height = w.form.face.eye_height;
     for side in SIDES {
         let mut cage = Cage::default();
         let mut last: Vec<u32> = vec![];
@@ -559,10 +568,11 @@ pub fn eyes(w: &Wearer) -> Piece {
                 let at = [c * 13.2 * size, s * 6.6 * size];
                 // Its edge is behind the lids.
                 let p = on_eye(at, if size > 1. { -1.2 } else { 0. });
-                ways.push(((p - BALL) / (ROUND * ROUND) * Vec3::new(side, 1., 1.)).normalize());
+                let n = (p - BALL) / (ROUND * ROUND);
+                ways.push((n * Vec3::new(side, height.recip(), 1.)).normalize());
                 let p = w.form.face.moved(p);
                 let mut c = point(p * Vec3::new(side, 1., 1.), Slot::Eye);
-                c.cloth = Vec2::new(at[0] * side, at[1]) * 0.001;
+                c.cloth = Vec2::new(at[0] * side, at[1] * height) * 0.001;
                 c.open = 1.;
                 c.snow = 0.;
                 cage.push(c)

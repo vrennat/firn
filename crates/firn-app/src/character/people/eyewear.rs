@@ -50,7 +50,9 @@ pub const KIND: Kind = Kind {
 
 /// Whether nobody sees the eyes.
 pub fn over_eyes(w: &Wearer) -> bool {
-    matches!(w.style(Part::Eyewear), SHIELD | CLASSIC | SHADES)
+    // At either spacing limit one can see past the rim of sunglasses
+    // from the side, or past the bridge from straight ahead.
+    sealed(w) || (w.style(Part::Eyewear) == SHADES && !matches!(w.form.sculpt.0[3], 1 | 7))
 }
 
 /// Whether goggles lie on the face from the cheeks to the brow.
@@ -319,6 +321,14 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
 /// Sunglasses: two dark glasses in a thin frame that goes over the ears.
 fn shades(w: &Wearer) -> Piece {
     let mut out = Piece::default();
+    // The frame rests on the bridge and cheeks. Opening the lids or
+    // pushing the eyes together must not fold the glass into the nose.
+    let mut fit = w.form.face;
+    fit.eye_height = 1.;
+    if w.form.sculpt.0[3] == 1 {
+        fit.eyes[2] = 0.;
+    }
+    let clearance = if w.form.sculpt.0[3] == 7 { 3.5 } else { 0. };
     let (cols, rings) = match w.detail {
         Detail::Close => (22, 2),
         Detail::Near => (16, 2),
@@ -332,8 +342,8 @@ fn shades(w: &Wearer) -> Piece {
         let n = Vec3::new(slant, 0.10, 1.).normalize();
         (
             head::at(
-                w.form.face.moved(Vec3::new(x.abs(), y, z)) * Vec3::new(x.signum(), 1., 1.)
-                    + n * lift,
+                fit.moved(Vec3::new(x.abs(), y, z)) * Vec3::new(x.signum(), 1., 1.)
+                    + n * (lift + clearance),
             ),
             n,
         )
