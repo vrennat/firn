@@ -1,27 +1,27 @@
-//! Afterglow. Only an explicit local file drop can supply a track.
-//! Everything lives in the native window. No paths, music or scores enter
-//! GameSession, multiplayer, settings, run files or the feedback log.
+//! Afterglow. A drop or an explicit solo launch supplies a local track.
+//! Music and its chart belong to the native window. Only transient status
+//! messages (including the final score) go to the ordinary game session.
 mod chart;
 mod decode;
 mod energy;
 mod hud;
 mod lights;
 mod line;
+mod player;
 mod show;
 mod slope;
 mod stage;
-use firn_sim::input::InputFrame;
-pub(crate) use show::Show;
-pub(crate) use slope::Slope;
-use stage::Stage;
-mod player;
 #[cfg(test)]
 mod study;
 
 use crate::game::{GameSession, Screen};
 use chart::Chart;
+use firn_sim::input::InputFrame;
 use line::Line;
 use player::Player;
+pub(crate) use show::Show;
+pub(crate) use slope::Slope;
+use stage::Stage;
 use std::{path::PathBuf, thread};
 use winit::keyboard::KeyCode;
 

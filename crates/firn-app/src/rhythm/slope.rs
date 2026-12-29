@@ -216,8 +216,7 @@ impl Slope {
             let limit = (to - 28.).min(z + 106.);
             let end = cues()
                 .map(|z| z - 1.3)
-                .filter(|&x| x > z + 37. && x < limit)
-                .next_back()
+                .rfind(|&x| x > z + 37. && x < limit)
                 .unwrap_or(limit);
             let tangent = arc.tangent(z);
             let pitch = |t: f64| (GRADE / (1. + t * t).sqrt()).atan().to_degrees();

@@ -41,8 +41,8 @@ struct Choice {
 }
 
 impl Choice {
-    /// Reads `--mountain ID`, `--drop N`, `--test-hill`, `--host` and `--join ADDRESS`
-    /// and returns what follows.
+    /// Reads location and LAN options and returns what follows.
+    /// A native rhythm build also accepts one `--rhythm FILE` for solo play.
     #[cfg(not(target_arch = "wasm32"))]
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
         let mut choice = Self::default();
@@ -50,10 +50,12 @@ impl Choice {
         loop {
             match rest {
                 #[cfg(feature = "rhythm")]
-                [flag, file, tail @ ..] if flag == "--rhythm" => {
-                    if choice.track.is_some() || file.is_empty() || file.starts_with("--") {
+                [flag, args @ ..] if flag == "--rhythm" => {
+                    let Some((file, tail)) = args.split_first().filter(|(file, _)| {
+                        choice.track.is_none() && !file.is_empty() && !file.starts_with("--")
+                    }) else {
                         return Err("Choose one local audio file for Afterglow.".into());
-                    }
+                    };
                     choice.track = Some(file.into());
                     rest = tail;
                 }
@@ -644,7 +646,10 @@ mod tests {
             parse("--drop 8 --rhythm ride.mp3").unwrap(),
             Some("ride.mp3".into())
         );
+        assert!(parse("--rhythm").is_err());
+        assert!(parse("--rhythm --drop 8").is_err());
         assert!(parse("--host --rhythm ride.mp3").is_err());
+        assert!(parse("--rhythm ride.mp3 --join local").is_err());
         assert!(parse("--rhythm one.mp3 --rhythm two.mp3").is_err());
         assert!(parse("--rhythm one.mp3 --robot 10").is_err());
     }
