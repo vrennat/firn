@@ -939,7 +939,8 @@ impl Game {
         let device = self.input.last_device();
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         {
-            self.ui.replace_hud = custom && self.session.screen == Screen::Skiing;
+            self.ui.replace_hud =
+                custom && self.session.screen == Screen::Skiing && self.session.confirm.is_none();
         }
         let ui_cmd = {
             #[cfg(not(target_arch = "wasm32"))]

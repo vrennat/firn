@@ -181,3 +181,27 @@ fn local_drop() {
     assert_eq!(g.screen, crate::game::Screen::Skiing);
     assert!(g.status_banner.as_ref().unwrap().0.contains("Best chain"));
 }
+
+#[test]
+fn the_photo_camera_can_take_over_the_paused_ridge() {
+    use crate::game::{UiCommand, photo};
+    let mut game = session();
+    let song = Run::Carve.clicks();
+    let (stage, _) = crate::rhythm::Stage::course(
+        Chart::read(&song),
+        song.frames.len() as f64 / f64::from(song.rate),
+    );
+    let rhythm = Rhythm {
+        stage: Some(Box::new(stage)),
+        ..Rhythm::default()
+    };
+    assert!(rhythm.stage(&game).is_some());
+    game.apply_command(UiCommand::Pause);
+    assert!(rhythm.stage(&game).is_some());
+    game.apply_command(UiCommand::Photo(photo::Command::Open));
+    assert!(game.photo.is_some());
+    assert!(
+        rhythm.stage(&game).is_none(),
+        "The paused ridge still covers the photo camera"
+    );
+}

@@ -239,7 +239,7 @@ pub(super) fn arcade(
     let frost = Color32::from_rgb(188, 255, 192);
     let bg = Color32::from_rgba_unmultiplied(3, 19, 39, 202);
     let left = screen.min + vec2(22., if game.settings.show_fps { 70. } else { 19. }) * scale;
-    let right = screen.right_top() + vec2(-22., 19.) * scale;
+    let right = screen.right_top() + vec2(-22., 35.) * scale;
     let at = |x, y| left + vec2(x, y) * scale;
     let end = |x: f32, y| right + vec2(-x, y) * scale;
     let font = |size: f32| FontId::proportional(size * scale);

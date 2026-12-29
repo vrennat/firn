@@ -98,7 +98,7 @@ pub fn draw_screen(
 
 /// Also present on the frame saved with feedback, even with the skiing HUD off.
 /// Return the first free row for the other top-right indicators.
-fn paint_version(ctx: &egui::Context, theme: &UiTheme, scale: f32) -> f32 {
+pub(super) fn paint_version(ctx: &egui::Context, theme: &UiTheme, scale: f32) -> f32 {
     let p = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::unique("version"),

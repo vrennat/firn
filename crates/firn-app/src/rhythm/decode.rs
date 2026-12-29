@@ -64,7 +64,11 @@ pub(super) fn load(path: &Path, cancel: &Cancel) -> Loaded {
     let mut buffer = [0u8; 64 * 1024];
     loop {
         cancel.check()?;
-        let n = file.read(&mut buffer).map_err(|_| UNREADABLE)?;
+        let n = match file.read(&mut buffer) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(UNREADABLE),
+        };
         if n == 0 {
             break;
         }

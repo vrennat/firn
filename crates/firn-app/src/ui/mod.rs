@@ -332,7 +332,9 @@ impl UiOverlay {
         let mut output = self.ctx.run_pass(raw, |ctx| {
             let scale = UiTheme::scale_for(ctx.content_rect(), session.settings.ui_size);
             theme.apply_to_ctx(ctx, scale);
-            if !self.replaces_hud() {
+            if self.replaces_hud() {
+                screens::paint_version(ctx, &theme, scale);
+            } else {
                 cmd = screens::draw_screen(ctx, &theme, session, device, scale);
             }
             extra(ctx, session);

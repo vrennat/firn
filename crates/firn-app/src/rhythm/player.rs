@@ -19,8 +19,11 @@ struct Transport {
     epoch: Instant,
     volume: AtomicU32,
     failed: AtomicBool,
-    /// Some output route changes stop callbacks without reporting a failure.
+    /// Start time of the last callback that supplied a block of music.
     last_callback: AtomicU64,
+    /// The render thread must wait for a fresh timing anchor after a pause.
+    resumed: AtomicU64,
+    heard: AtomicU64,
     /// Monotonic time (microseconds) at which frame zero would be heard.
     origin: AtomicU64,
     /// Never extrapolate beyond the last block delivered to the device.
@@ -34,6 +37,8 @@ impl Transport {
             volume: AtomicU32::new(PAUSE),
             failed: AtomicBool::new(false),
             last_callback: AtomicU64::new(0),
+            resumed: AtomicU64::new(0),
+            heard: AtomicU64::new(0),
             origin: AtomicU64::new(0),
             written: AtomicU64::new(0),
         }
@@ -46,23 +51,31 @@ impl Transport {
     fn volume(&self, master: Option<f32>, now: u64) {
         let next = master.map_or(PAUSE, f32::to_bits);
         if self.volume.swap(next, Ordering::Relaxed) == PAUSE && next != PAUSE {
-            self.last_callback.store(now, Ordering::Relaxed);
+            self.resumed.store(now, Ordering::Relaxed);
         }
     }
 
     fn position(&self, now: u64) -> Result<f64, &'static str> {
-        let stalled = self.volume.load(Ordering::Relaxed) != PAUSE
-            && now.saturating_sub(self.last_callback.load(Ordering::Relaxed)) > 2_000_000;
-        if self.failed.load(Ordering::Relaxed) || stalled {
+        let active = self.volume.load(Ordering::Relaxed) != PAUSE;
+        let resumed = self.resumed.load(Ordering::Relaxed);
+        let block = self.last_callback.load(Ordering::Acquire);
+        if self.failed.load(Ordering::Relaxed)
+            || active && now.saturating_sub(block.max(resumed)) > 2_000_000
+        {
             return Err(NO_AUDIO);
         }
-        Ok(self.head(now))
-    }
-
-    fn head(&self, now: u64) -> f64 {
-        let cap = self.written.load(Ordering::Acquire);
-        let played = now.saturating_sub(self.origin.load(Ordering::Relaxed));
-        played.min(cap) as f64 / 1e6 - LEAD
+        // While suspended, wall time advances but music time does not. The
+        // old anchor would jump ahead to the end of the queued samples and
+        // then back by the device latency when the first new buffer arrives.
+        let mut heard = self.heard.load(Ordering::Relaxed);
+        if active && block > resumed {
+            let cap = self.written.load(Ordering::Acquire);
+            let played = now.saturating_sub(self.origin.load(Ordering::Relaxed));
+            // A change of output latency must not replay a scored post.
+            heard = heard.max(played.min(cap));
+            self.heard.store(heard, Ordering::Relaxed);
+        }
+        Ok(heard as f64 / 1e6 - LEAD)
     }
 }
 
@@ -117,9 +130,7 @@ fn output<T: SizedSample + FromSample<f32>>(
         move |out: &mut [T], info| {
             let stamp = info.timestamp();
             let delay = stamp.playback.duration_since(stamp.callback).as_micros() as u64;
-            let now = clock.now();
-            clock.last_callback.store(now, Ordering::Relaxed);
-            tape.fill(out, channels, &clock, now.saturating_add(delay));
+            tape.fill(out, channels, &clock, clock.now(), delay);
         },
         move |e| {
             use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
@@ -177,7 +188,8 @@ impl Tape {
         out: &mut [T],
         channels: usize,
         clock: &Transport,
-        due: u64,
+        now: u64,
+        delay: u64,
     ) {
         let gain = clock.volume.load(Ordering::Relaxed);
         let paused = gain == PAUSE;
@@ -208,12 +220,14 @@ impl Tape {
             }
         }
         if !paused {
+            let due = now.saturating_add(delay);
             clock
                 .origin
                 .store(due.saturating_sub(start), Ordering::Relaxed);
             clock
                 .written
                 .store(self.sent * 1_000_000 / self.rate, Ordering::Release);
+            clock.last_callback.store(now, Ordering::Release);
         }
     }
 }
@@ -228,7 +242,7 @@ pub(super) fn monitor(song: Song) -> Vec<i16> {
     clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
     for block in output.chunks_mut(512) {
         let due = tape.sent * 1_000_000 / tape.rate;
-        tape.fill(block, 2, &clock, due);
+        tape.fill(block, 2, &clock, due, 0);
     }
     output
 }
@@ -236,6 +250,32 @@ pub(super) fn monitor(song: Song) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resuming_before_the_next_buffer_cannot_play_a_future_post_then_rewind() {
+        let clock = Transport::new();
+        let mut tape = Tape::new(
+            Song {
+                rate: 48_000,
+                frames: vec![[0; 2]; 48_000],
+            },
+            48_000,
+        );
+        // 2 s queued, with the last 101 ms still ahead of the listener.
+        clock.volume(Some(1.), 999_999);
+        tape.fill(&mut vec![0_f32; 2 * 96_000], 2, &clock, 1_000_000, 81_000);
+        let pause = clock.position(2_980_000).unwrap();
+        clock.volume(None, 2_980_000);
+        let mut buffer = [0_f32; 2 * 960];
+        tape.fill(&mut buffer, 2, &clock, 3_000_000, 81_000);
+        clock.volume(Some(1.), 8_000_000);
+        let before = clock.position(8_000_000).unwrap();
+        tape.fill(&mut buffer, 2, &clock, 8_000_001, 81_000);
+        let after = clock.position(8_000_001).unwrap();
+        assert_eq!(before, pause);
+        assert!(after >= before && after < 0.5);
+        assert_eq!(clock.position(8_081_001), Ok(0.5));
+    }
 
     #[test]
     fn a_missing_output_times_out_but_a_menu_never_does() {
@@ -264,8 +304,8 @@ mod tests {
             let mut tape = Tape::new(song, device);
             let clock = Transport::new();
             let mut buffer = vec![1.0_f32; 2048];
-            tape.fill(&mut buffer, 2, &clock, 0);
-            assert_eq!(clock.head(1_000_000), -LEAD);
+            tape.fill(&mut buffer, 2, &clock, 0, 0);
+            assert_eq!(clock.position(1_000_000).unwrap(), -LEAD);
             assert!(buffer.iter().all(|&v| v == 0.));
             let delay = 81_000;
             let mut origin = 1_000_000 + delay;
@@ -273,24 +313,21 @@ mod tests {
             let mut errors = Vec::new();
             for n in 0..700 {
                 let count = [127, 256, 511, 1024][n % 4];
-                clock.volume.store(
-                    if n < 50 { 0_f32 } else { 1_f32 }.to_bits(),
-                    Ordering::Relaxed,
-                );
                 let start = frames * 1_000_000 / u64::from(device);
                 let due = origin + start;
-                tape.fill(&mut buffer[..2 * count], 2, &clock, due);
+                clock.volume(Some(if n < 50 { 0. } else { 1. }), due - delay - 1);
+                tape.fill(&mut buffer[..2 * count], 2, &clock, due - delay, delay);
                 frames += count as u64;
                 let hear = due - delay;
-                let actual = clock.head(hear) + LEAD;
+                let actual = clock.position(hear).unwrap() + LEAD;
                 let expected = (start as f64 - delay as f64).max(0.) / 1e6;
                 errors.push((actual - expected).abs());
                 if n == 230 {
-                    clock.volume.store(PAUSE, Ordering::Relaxed);
-                    tape.fill(&mut buffer, 2, &clock, due + 100_000);
+                    clock.volume(None, hear + 1);
+                    tape.fill(&mut buffer, 2, &clock, hear + 100_000, delay);
                     assert_eq!(tape.sent, frames);
-                    let stopped = clock.head(due + 500_000);
-                    assert_eq!(stopped, clock.head(due + 60_000_000));
+                    assert_eq!(clock.position(hear + 500_000).unwrap() + LEAD, actual);
+                    assert_eq!(clock.position(hear + 60_000_000).unwrap() + LEAD, actual);
                     origin += 60_000_000;
                 }
             }
@@ -311,7 +348,7 @@ mod tests {
             let clock = Transport::new();
             clock.volume.store(1.0_f32.to_bits(), Ordering::Relaxed);
             let mut block = vec![0.0_f32; 4 * device as usize * 2 + 4];
-            tape.fill(&mut block, 4, &clock, 50_000);
+            tape.fill(&mut block, 4, &clock, 0, 50_000);
             let peak = block
                 .as_chunks::<4>()
                 .0
@@ -323,7 +360,7 @@ mod tests {
             assert_eq!(&block[4 * peak + 2..], &[0., 0.]);
             let sent = tape.sent;
             clock.volume.store(PAUSE, Ordering::Relaxed);
-            tape.fill(&mut block, 4, &clock, 2_050_000);
+            tape.fill(&mut block, 4, &clock, 2_000_000, 50_000);
             assert_eq!(tape.sent, sent);
             assert!(block[0] < 0.41 && block.last() == Some(&0.));
         }

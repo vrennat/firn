@@ -15,7 +15,8 @@ and choose **Drop in**. For a direct start, the built application also accepts
 `--rhythm FILE`. Use a file drop if you want to keep the path out of command
 history and process arguments. Files can be mono or stereo, 8–48 kHz, up to
 ten minutes and 128 MiB. A silent or unreadable replacement leaves an active
-track playing.
+track playing. Use a regular file on disk. If a cloud shortcut or link fails,
+copy the downloaded audio into a local folder and drop that copy.
 
 The first 1.5 seconds are a silent run-up. Watch for the next flag.
 **Tap toward its arrows on the beat** as it reaches your boots. Blue points
@@ -45,7 +46,9 @@ stopping the track.
 keeps a steady chase camera, turns off animated lighting and replaces the
 moving timing marks with text. **J** cancels a load or leaves Afterglow. At the
 end of the track your score appears and the original run resumes. Menus,
-loss of focus and replay pause the music. Master volume controls playback.
+loss of focus and replay pause the music. Photo mode and replay show the
+underlying mountain run. Close them to return to the ridge. Master volume
+controls playback.
 
 For an ordinary mountain run, start skiing first and then drop the track.
 Try the boxes and kickers at **Terrain parks → Freight Yard**. You control

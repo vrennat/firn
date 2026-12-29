@@ -144,9 +144,11 @@ impl Rhythm {
     }
 
     pub fn stage(&self, game: &GameSession) -> Option<&Stage> {
-        self.stage
-            .as_deref()
-            .filter(|_| matches!(game.screen, Screen::Skiing | Screen::Pause))
+        self.stage.as_deref().filter(|_| {
+            game.photo.is_none()
+                && !game.ride.is_playing_back()
+                && (game.screen == Screen::Pause || game.wants_active_haptics())
+        })
     }
 
     /// The original skier stays at the drop. The pause menu still belongs
@@ -318,6 +320,7 @@ impl Rhythm {
 
 fn live(game: &GameSession) -> bool {
     game.wants_active_haptics()
+        && game.confirm.is_none()
         && game.photo.is_none()
         && !game.note_open
         && !game.ride.is_playing_back()
