@@ -1300,7 +1300,7 @@ pub fn cabin(k: &mut Kit) {
     const RUBBER: Colour = [0.018, 0.024, 0.032, 2.12];
     const ENAMEL: Colour = [0.78, 0.042, 0.018, 2.3];
     const TRIM: Colour = [0.66, 0.72, 0.76, 2.25];
-    const PANE: Colour = [0.064, 0.17, 0.258, 2.78];
+    const PANE: Colour = [0.082, 0.203, 0.322, 2.68];
 
     k.block(v(0., -0.02, 0.), v(0.3, 0.3, 0.9), 0., STEEL);
     k.bar(v(0., -0.1, 0.), v(0., -1.9, 0.), 0.092, 0.12, 4, RUBBER);
@@ -1308,8 +1308,8 @@ pub fn cabin(k: &mut Kit) {
 
     // One skin all the way around. The short edges at +/-x split the doors
     // through the sill and glass without laying strips over the windows.
-    let ring = |y, x: f32, z: f32| {
-        let (a, b) = (x - 0.33, z - 0.33);
+    let ring = |y, x: f32, z: f32, bevel: f32| {
+        let (a, b) = (x - bevel, z - bevel);
         [
             v(-a, y, z),
             v(a, y, z),
@@ -1325,16 +1325,16 @@ pub fn cabin(k: &mut Kit) {
             v(-x, y, b),
         ]
     };
-    let floor = ring(-4.45, 0.78, 0.91);
-    let roof = ring(-2., 0.8, 0.94);
+    let floor = ring(-4.45, 0.78, 0.91, 0.3);
+    let roof = ring(-2., 0.8, 0.94, 0.3);
     let inside = v(0., -3.2, 0.);
     let mut low = floor;
     for (high, panel, jamb) in [
-        (ring(-4.28, 0.96, 1.09), RUBBER, RUBBER),
-        (ring(-3.72, 1.1, 1.25), ENAMEL, RUBBER),
-        (ring(-3.6, 1.1, 1.25), TRIM, RUBBER),
-        (ring(-2.4, 1.01, 1.15), PANE, TRIM),
-        (ring(-2.22, 1.01, 1.15), ENAMEL, ENAMEL),
+        (ring(-4.28, 0.96, 1.09, 0.26), RUBBER, RUBBER),
+        (ring(-3.72, 1.1, 1.25, 0.15), ENAMEL, RUBBER),
+        (ring(-3.6, 1.1, 1.25, 0.15), TRIM, RUBBER),
+        (ring(-2.4, 1.01, 1.15, 0.15), PANE, TRIM),
+        (ring(-2.22, 1.01, 1.15, 0.15), ENAMEL, ENAMEL),
         (roof, TRIM, TRIM),
     ] {
         // Share normals around the bevels so the sky rolls across the glass
@@ -1350,7 +1350,11 @@ pub fn cabin(k: &mut Kit) {
             let face = [low[i], low[j], high[j], high[i]];
             let (a, b) = (normal(i), normal(j));
             let normals = [a, b, b, a];
-            let colour = if matches!(i, 3 | 9) { jamb } else { panel };
+            let colour = match i {
+                3 | 9 => jamb,
+                1 | 5 | 7 | 11 if panel == PANE => RUBBER,
+                _ => panel,
+            };
             // Darken the glass at the sill. Plain keeps the sheen without
             // the world-space grain of metal or a building window's room.
             let sill = if colour == PANE { 0.48 } else { 1. };
