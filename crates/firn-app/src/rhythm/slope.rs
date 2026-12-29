@@ -271,6 +271,9 @@ impl Slope {
         );
         let sim = ride.sim_mut().unwrap();
         sim.falls.landing = 17.;
+        // At this pace a short rail bend can briefly unload a ski.
+        // Let the rider recover the balance before declaring a loss.
+        sim.skier.grind.tune.lost = 0.98;
         // Once the player opens up, allow the existing snow reach to
         // correct a larger rotation error. A held tuck stays demanding.
         let turns = &mut sim.skier.tune.tricks;
@@ -288,7 +291,7 @@ impl Slope {
         }
     }
 
-    fn nose(&self, z: f64) -> Option<&Rail> {
+    pub(super) fn nose(&self, z: f64) -> Option<&Rail> {
         let i = self.rails.partition_point(|r| r.lip().top.z < z - 4.25);
         self.rails.get(i)
     }

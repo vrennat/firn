@@ -107,6 +107,53 @@ fn course() {
 }
 
 #[test]
+fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
+    for case in ["slalom", "tuck", "flip"] {
+        let song = Run::Flow.clicks();
+        let chart = Chart::read(&song);
+        let duration = Run::Flow.length() as f64 - LEAD;
+        let mut stage = Stage::new(&chart, duration);
+        let mut line = Line::new(chart, duration);
+        let mut rails = 0;
+        let mut tricks = 0;
+        let mut carves = [false; 2];
+        for frame in 1..=Run::Flow.length() * HZ {
+            let t = frame as f64 / HZ as f64 - LEAD;
+            let air = stage.snap.mode == SkierMode::Airborne;
+            let axes = |x, y, go| InputFrame::from_axes(x, y, go, 0., Buttons::default());
+            let input = match case {
+                "slalom" => axes(((t + 0.1) * std::f64::consts::TAU).cos().signum(), 0., 0.),
+                "tuck" => axes(0., 1., 1.),
+                _ if air => axes(0., -1., 0.).with_body(-1., 0.),
+                _ => InputFrame::default().with_body(-1., 0.),
+            };
+            stage.advance(&mut line, t, input, false);
+            let s = &stage.snap;
+            assert_ne!(s.mode, SkierMode::Crashed, "{case} at {t}");
+            if s.mode == SkierMode::Skiing && !s.grind.on && s.control.stick.abs() > 0.18 {
+                carves[usize::from(s.control.stick > 0.)] = true;
+            }
+            for event in &s.events {
+                match event {
+                    SimEvent::RailOn { .. } => rails += 1,
+                    SimEvent::Trick {
+                        trick,
+                        landed: firn_sim::skier::Landed::Clean,
+                    } if trick.flips != 0 => tricks += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(rails >= 2, "{case} only touched {rails} boxes");
+        match case {
+            "slalom" => assert_eq!(carves, [true; 2]),
+            "tuck" => assert_eq!(tricks, 0, "a held run-in started a flip"),
+            _ => assert!(tricks >= 2, "a fresh throw should still rotate"),
+        }
+    }
+}
+
+#[test]
 fn reduced_descent_keeps_the_course_without_orbits_or_effects() {
     let mut history = crate::rhythm::lights::History::default();
     let mut landings = 0;

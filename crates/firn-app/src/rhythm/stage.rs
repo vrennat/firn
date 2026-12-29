@@ -23,6 +23,7 @@ pub(crate) struct Stage {
     pub(super) hill: Arc<Slope>,
     pub(super) seed: f32,
     chase: Chase,
+    assist: super::assist::Assist,
     clock: f64,
     down: f64,
     restart: bool,
@@ -49,6 +50,7 @@ impl Stage {
             seed,
             view: View::default(),
             chase: Chase::default(),
+            assist: Default::default(),
             clock: -LEAD,
             down: 0.,
             restart: false,
@@ -101,6 +103,7 @@ impl Stage {
         // should include that fraction, even after repeated restarts.
         self.clock = self.snap.time - LEAD;
         self.chase = Chase::default();
+        self.assist = Default::default();
         if self.down > 0.8 {
             self.fade = 1.;
         }
@@ -137,10 +140,14 @@ impl Stage {
             self.clock += piece;
             // Grade the contact and sample release cues on the solver
             // clock. A redraw can group several events or miss a cue.
-            self.snap = self.ride.advance_observed(piece, input, |snap| {
-                line.riding(snap.time - LEAD, snap, steering);
-                due |= snap.mode == SkierMode::Airborne && snap.trick.due;
-            });
+            self.snap = self.ride.advance_driven(
+                piece,
+                |ride| self.assist.guide(&self.hill, ride, input),
+                |snap| {
+                    line.riding(snap.time - LEAD, snap, steering);
+                    due |= snap.mode == SkierMode::Airborne && snap.trick.due;
+                },
+            );
             events.append(&mut self.snap.events);
             if self.snap.mode == SkierMode::Crashed {
                 self.down += piece;

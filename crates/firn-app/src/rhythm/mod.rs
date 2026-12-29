@@ -1,6 +1,7 @@
 //! Afterglow. A drop or an explicit solo launch supplies a local track.
 //! Music and its chart belong to the native window. Only transient status
 //! messages (including the final score) go to the ordinary game session.
+mod assist;
 mod chart;
 mod decode;
 mod energy;
