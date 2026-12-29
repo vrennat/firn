@@ -36,6 +36,21 @@ fn combo(trick: Trick) -> String {
     moves.join(" + ")
 }
 
+/// Quiet joints let the flip, the rotation and the grab read as separate
+/// moves at a glance.
+fn lettering(theme: &UiTheme, words: &str, size: f32, width: f32) -> egui::text::LayoutJob {
+    let ink = |color| egui::TextFormat::simple(FontId::proportional(size), color);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    for (i, part) in words.split(" + ").enumerate() {
+        if i > 0 {
+            job.append(" + ", 0., ink(theme.text_muted()));
+        }
+        job.append(part, 0., ink(theme.text_primary()));
+    }
+    job
+}
+
 pub(super) fn draw(
     p: &egui::Painter,
     theme: &UiTheme,
@@ -44,7 +59,7 @@ pub(super) fn draw(
     hint_width: f32,
     scale: f32,
 ) {
-    let (label, fill) = match landed {
+    let (label, ink) = match landed {
         Landed::Clean => ("Clean", theme.accent()),
         Landed::Sketchy => ("Sketchy", theme.accent_warm()),
         Landed::Bail => ("Bail", theme.accent_alert()),
@@ -52,27 +67,25 @@ pub(super) fn draw(
     let mut p = p.clone();
     p.set_opacity(ease(left / 0.35) * ease(strength));
     let screen = p.clip_rect();
-    let grade = p.layout_no_wrap(
-        label.into(),
-        FontId::proportional(16. * scale),
-        theme.text_dark(),
-    );
-    let badge = grade.size().x + 38. * scale;
+    // The verdict colours wash out on bright snow. Keep one dark surface
+    // under both, and let the size say that the trick comes first. A filled
+    // verdict would look like a button and shout down the name.
+    let grade = p.layout_no_wrap(label.into(), FontId::proportional(16. * scale), ink);
+    let verdict = grade.size().x + 19. * scale;
     // Leave space for the wind and speed on one side, the runout
     // shortcut on the other, even before the shortcut fades in.
     let lo = screen.left() + 244. * scale;
     let hi = screen.right() - (330. * scale).max(hint_width + 44. * scale);
-    let name = p.layout(
-        combo(trick),
-        FontId::proportional(21. * scale),
-        theme.text_primary(),
-        (hi - lo - 24. * scale).max(130. * scale),
-    );
-    let wide = name.size().x + badge + 35. * scale;
+    let words = combo(trick);
+    // The same size as the running rotation, so the result carries on from it.
+    let mut name = p.layout_job(lettering(theme, &words, 23. * scale, f32::INFINITY));
+    let wide = name.size().x + verdict + 50. * scale;
     let stacked = wide > hi - lo;
     let size = if stacked {
+        let width = (hi - lo - 24. * scale).max(130. * scale);
+        name = p.layout_job(lettering(theme, &words, 21. * scale, width));
         vec2(
-            name.size().x.max(badge) + 24. * scale,
+            name.size().x.max(verdict) + 24. * scale,
             name.size().y + 39. * scale,
         )
     } else {
@@ -86,27 +99,33 @@ pub(super) fn draw(
     let y = screen.bottom() - 14. * scale - size.y / 2.;
     let rect = Rect::from_center_size(pos2(x, y), size);
     p.rect_filled(rect, 7. * scale, theme.bar_bg());
+    // Left centre of each. Stacked, they share a left edge. In a row the
+    // smaller verdict sits a little lower, near the baseline of the name.
     let (at, grade_at) = if stacked {
+        let edge = rect.left() + 12. * scale;
         (
-            pos2(x, y - 14. * scale),
-            pos2(x, rect.bottom() - 18. * scale),
+            pos2(edge, y - 14. * scale),
+            pos2(edge, rect.bottom() - 18. * scale),
         )
     } else {
         (
-            pos2(rect.left() + 14. * scale + name.size().x / 2., y),
-            pos2(rect.right() - 7. * scale - badge / 2., y),
+            pos2(rect.left() + 16. * scale, y),
+            pos2(rect.right() - 16. * scale - verdict, y + 2. * scale),
         )
     };
-    p.galley(at - name.size() / 2., name, theme.text_primary());
-    let tag = Rect::from_center_size(grade_at, vec2(badge, 26. * scale));
-    p.rect_filled(tag, 4. * scale, fill);
     p.galley(
-        grade_at + vec2(8. * scale, 0.) - grade.size() / 2.,
-        grade,
-        theme.text_dark(),
+        at - vec2(0., name.size().y / 2.),
+        name,
+        theme.text_primary(),
     );
-    let mark = pos2(tag.left() + 15. * scale, grade_at.y);
-    let stroke = Stroke::new(1.8 * scale, theme.text_dark());
+    p.galley(
+        grade_at + vec2(19. * scale, -grade.size().y / 2.),
+        grade,
+        ink,
+    );
+    // The shape tells the verdicts apart without the colour.
+    let mark = grade_at + vec2(6. * scale, 0.);
+    let stroke = Stroke::new(2. * scale, ink);
     let point = |x, y| mark + vec2(x, y) * scale;
     match landed {
         Landed::Clean => {

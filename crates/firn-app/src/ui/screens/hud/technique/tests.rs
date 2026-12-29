@@ -247,6 +247,63 @@ fn landing_stays_below_the_sightline_and_clear_of_both_corners() {
 }
 
 #[test]
+fn the_trick_outranks_its_verdict_on_a_single_dark_surface() {
+    use firn_sim::skier::Trick;
+    let mut game = skier();
+    game.hints.feature = 1.;
+    let trick = Trick {
+        flips: -1,
+        spins: 3,
+        grab: None,
+    };
+    let theme = UiTheme::load_embedded();
+    let ctx = egui::Context::default();
+    for (landed, label, ink) in [
+        (Landed::Clean, "Clean", theme.accent()),
+        (Landed::Sketchy, "Sketchy", theme.accent_warm()),
+        (Landed::Bail, "Bail", theme.accent_alert()),
+    ] {
+        game.trick_note = Some((trick, landed, 1.));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_pass(input, |ctx| {
+            draw_skiing(ctx, &theme, &game, Gamepad, 1.);
+        });
+        output.textures_delta.clear();
+        let find = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        let area = Rect::from_min_size(t.pos, t.galley.size());
+                        Some((area, t.galley.job.sections[0].format.color))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"))
+        };
+        let (name, name_ink) = find("Backflip + 540°");
+        let (grade, grade_ink) = find(label);
+        assert!(name.height() > grade.height() * 1.25);
+        assert_eq!((name_ink, grade_ink), (theme.text_primary(), ink));
+        let behind: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Rect(r) if r.rect.contains(grade.center()) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(behind.len(), 1, "{label} has its own box");
+        assert_eq!(behind[0].fill, theme.bar_bg());
+        assert!(behind[0].rect.contains_rect(name.union(grade)));
+    }
+}
+
+#[test]
 fn grades_follow_the_hud_even_with_button_help_off() {
     use firn_sim::skier::Trick;
     let mut game = skier();
