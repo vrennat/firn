@@ -277,7 +277,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         var shade=v.uv;
         if v.ski==8u {
             shade=pennant(v.uv,panelPixel);
-            shade.w*=smoothstep(.36,.83,gap);
+            shade.w*=smoothstep(.36,.83,gap)*smoothstep(.75,2.65,1./v.pos.w);
         }
         if v.ski==4u {
             let q=frame.eye.xyz+look/v.pos.w;

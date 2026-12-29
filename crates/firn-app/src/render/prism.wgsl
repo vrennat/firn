@@ -521,6 +521,10 @@ fn pennant(uv:vec4f, pixel:f32) -> vec4f {
     bib=mix(bib,snow*(1.13+.26*beat),arrow);
     color=mix(color,bib,cloth);
     let lit=brush(mast,.14)*(1.-smoothstep(3.3,3.74,y))*(.18+.28*beat)*song.prism.y;
-    let fade=smoothstep(-.095,.014,uv.z)*(1.-smoothstep(1.78,2.46,uv.z));
-    return vec4f(mix(hem,color,max(pole,cloth)),fade*max(lit,max(pole,cloth)));
+    // Hand the line off to the two poles and the mark in the snow.
+    // At 36 m/s an opaque banner would fill the lens in a few frames.
+    let banner=cloth*smoothstep(.05,.26,uv.z);
+    let posts=max(pole,lit)*smoothstep(-.045,.097,uv.z);
+    let fade=1.-smoothstep(1.78,2.46,uv.z);
+    return vec4f(mix(hem,color,max(pole,cloth)),fade*max(posts,banner));
 }
