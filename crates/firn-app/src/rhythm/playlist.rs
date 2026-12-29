@@ -1,0 +1,322 @@
+//! The optional local soundtrack lives with the window. Only the Title and
+//! Pause menus have controls. Other screens keep their own button bindings.
+use super::{Rhythm, Soundtrack, message};
+use crate::{
+    controls::{InputDevice, MenuActions},
+    game::{GameSession, Screen},
+    ui::{
+        prompts::{PromptGlyph, paint_badge},
+        theme::UiTheme,
+    },
+};
+use egui::{Align2, Context, FontId, Rect, pos2, vec2};
+
+const GAIN: f32 = 0.32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Toggle,
+    Restart,
+    Next,
+}
+
+impl Action {
+    fn shortcut(a: MenuActions) -> Option<Self> {
+        // Navigation, the pin, feedback and Photo mode win simultaneous presses.
+        if a.confirm
+            || a.back
+            || a.pause
+            || a.action_y
+            || a.mountain_map
+            || a.feedback
+            || a.photo.open
+        {
+            None
+        } else if a.slow_mo {
+            Some(Self::Toggle)
+        } else if a.tab_prev {
+            Some(Self::Restart)
+        } else if a.tab_next {
+            Some(Self::Next)
+        } else {
+            None
+        }
+    }
+}
+
+impl Rhythm {
+    /// Discovery is window-only. Offscreen renders and simulations never
+    /// read a player's library.
+    pub(crate) fn windowed() -> Self {
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let soundtrack = std::env::var_os(home)
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| Soundtrack::new(p.join("Music").join("Firn")));
+        Self {
+            soundtrack,
+            ..Self::default()
+        }
+    }
+
+    fn afterglow_active(&self) -> bool {
+        self.song.is_some() || self.loading.is_some() && !self.cancel.stopped()
+    }
+
+    fn menu_available(&self, game: &GameSession) -> bool {
+        matches!(game.screen, Screen::Title | Screen::Pause)
+            && !game.note_open
+            && game.confirm.is_none()
+            && game.photo.is_none()
+            && !self.afterglow_active()
+            && self.soundtrack.as_ref().is_some_and(Soundtrack::available)
+    }
+
+    fn command(&mut self, action: Action) {
+        let Some(music) = &self.soundtrack else {
+            return;
+        };
+        match action {
+            Action::Toggle => self.listening = !self.listening,
+            // Only Play can opt in. Once loaded, choosing a track while
+            // paused leaves the playhead there until the next Play.
+            Action::Restart if music.credits().is_some() => music.restart(),
+            Action::Next if music.credits().is_some() => music.next(),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn soundtrack_input(&mut self, game: &GameSession, actions: MenuActions) {
+        if let Some(action) = Action::shortcut(actions)
+            && self.menu_available(game)
+        {
+            self.command(action);
+        }
+    }
+
+    pub(super) fn suspend_soundtrack(&self) {
+        if let Some(music) = &self.soundtrack {
+            music.volume(None);
+        }
+    }
+
+    fn soundtrack_gain(&self, game: &GameSession, visible: bool) -> Option<f32> {
+        let master = game.settings.volumes.master;
+        (self.listening
+            && visible
+            && !game.note_open
+            && game.photo.is_none()
+            && !self.afterglow_active()
+            && master.is_finite()
+            && master > 0.)
+            .then_some(master.min(1.) * GAIN)
+    }
+
+    pub(crate) fn sync_soundtrack(&mut self, game: &mut GameSession, visible: bool) {
+        let Some(music) = &self.soundtrack else {
+            return;
+        };
+        if self.listening && !music.available() {
+            self.listening = false;
+            message(game, "Soundtrack unavailable");
+        }
+        music.volume(self.soundtrack_gain(game, visible));
+    }
+
+    pub(crate) fn paint_soundtrack(
+        &mut self,
+        ctx: &Context,
+        theme: &UiTheme,
+        game: &GameSession,
+        device: InputDevice,
+    ) {
+        if !self.menu_available(game) {
+            return;
+        }
+        let credits = self.soundtrack.as_ref().and_then(Soundtrack::credits);
+        if let Some(action) = panel(ctx, theme, game, device, self.listening, credits) {
+            self.command(action);
+        }
+    }
+}
+
+fn panel(
+    ctx: &Context,
+    theme: &UiTheme,
+    game: &GameSession,
+    device: InputDevice,
+    playing: bool,
+    credits: Option<(usize, &str, &str)>,
+) -> Option<Action> {
+    let screen = ctx.content_rect();
+    let scale = UiTheme::scale_for(screen, game.settings.ui_size);
+    let s = scale.min(screen.width() / 820.);
+    // Title stacks above the Afterglow hint. Pause stacks above run stats.
+    let (corner, width) = if game.screen == Screen::Title {
+        (screen.right_bottom() - vec2(28., 134.) * s, 345. * s)
+    } else {
+        (
+            screen.right_bottom() - vec2(28., 238.) * scale,
+            368. * scale,
+        )
+    };
+    let height = if credits.is_some() { 104. } else { 46. };
+    let card = Rect::from_min_size(corner - vec2(width, height * s), vec2(width, height * s));
+    egui::Area::new(egui::Id::unique("soundtrack"))
+        .order(egui::Order::Middle)
+        .fade_in(false)
+        .fixed_pos(card.min)
+        .default_size(card.size())
+        .show(ctx, |ui| {
+            ui.set_min_size(card.size());
+            let p = ui.painter();
+            p.rect_filled(card, 8., theme.panel_bg());
+            let left = card.left() + 16. * s;
+            let top = card.top() + 22. * s;
+            p.text(
+                pos2(left, top),
+                Align2::LEFT_CENTER,
+                "Soundtrack",
+                FontId::proportional(17. * s),
+                theme.text_primary(),
+            );
+            let status = if game.settings.volumes.master <= 0. {
+                "Muted"
+            } else if playing && credits.is_none() {
+                "Loading…"
+            } else {
+                ""
+            };
+            if !status.is_empty() {
+                p.text(
+                    pos2(left + 112. * s, top),
+                    Align2::LEFT_CENTER,
+                    status,
+                    FontId::proportional(14. * s),
+                    theme.text_muted(),
+                );
+            }
+            if let Some((number, title, artist)) = credits {
+                p.text(
+                    pos2(card.right() - 16. * s, top),
+                    Align2::RIGHT_CENTER,
+                    format!("{number:02}"),
+                    FontId::monospace(14. * s),
+                    theme.accent(),
+                );
+                paint_credits(p, theme, card, s, title, artist);
+            }
+            buttons(ui, theme, game, device, card, s, playing, credits.is_some())
+        })
+        .inner
+}
+
+fn buttons(
+    ui: &egui::Ui,
+    theme: &UiTheme,
+    game: &GameSession,
+    device: InputDevice,
+    card: Rect,
+    s: f32,
+    playing: bool,
+    loaded: bool,
+) -> Option<Action> {
+    let p = ui.painter();
+    let pad = game.pad_style();
+    let mut clicked = None;
+    let mut button = |right: f32, glyph: PromptGlyph, label: &str, action| {
+        let target = Rect::from_min_size(
+            pos2(right - 103. * s, card.bottom() - 40. * s),
+            vec2(103., 34.) * s,
+        );
+        let hit = ui
+            .interact(target, ui.scope_id().with(label), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if hit.hovered() || action == Action::Toggle {
+            p.rect_filled(
+                target,
+                5.,
+                if hit.hovered() {
+                    theme.panel_hi()
+                } else {
+                    theme.bar_bg()
+                },
+            );
+        }
+        let key = glyph.width(device, pad, s);
+        let text = p.layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(15. * s),
+            if action == Action::Toggle {
+                theme.accent()
+            } else {
+                theme.text_primary()
+            },
+        );
+        let start = target.center() - vec2((key + 8. * s + text.size().x) * 0.5, 0.);
+        paint_badge(p, theme, start, glyph, device, pad, s);
+        p.galley(
+            start + vec2(key + 8. * s, -text.size().y * 0.5),
+            text,
+            theme.text_primary(),
+        );
+        if hit.clicked() {
+            clicked = Some(action);
+        }
+    };
+    if loaded {
+        button(
+            card.left() + 111. * s,
+            PromptGlyph::PrevShot,
+            "Restart",
+            Action::Restart,
+        );
+        button(
+            card.center().x + 51.5 * s,
+            PromptGlyph::NextShot,
+            "Next",
+            Action::Next,
+        );
+    }
+    button(
+        card.right() - 8. * s,
+        PromptGlyph::SlowMo,
+        if playing { "Pause" } else { "Play" },
+        Action::Toggle,
+    );
+    clicked
+}
+
+/// Reserve part of the line for the artist even with a very long title.
+fn paint_credits(
+    p: &egui::Painter,
+    theme: &UiTheme,
+    card: Rect,
+    s: f32,
+    title: &str,
+    artist: &str,
+) {
+    let line = |text, color, width| {
+        let mut job =
+            egui::text::LayoutJob::simple(text, FontId::proportional(15. * s), color, width);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        p.layout_job(job)
+    };
+    let width = card.width() - 32. * s;
+    let artist = line(format!("   ·   {artist}"), theme.text_muted(), width * 0.45);
+    let title = line(
+        title.to_owned(),
+        theme.text_primary(),
+        width - artist.size().x,
+    );
+    let mut start = card.min + vec2(16., 47.) * s;
+    for text in [title, artist] {
+        let size = text.size();
+        p.galley(start - vec2(0., size.y * 0.5), text, theme.text_primary());
+        start.x += size.x;
+    }
+}
+
+#[cfg(test)]
+mod tests;

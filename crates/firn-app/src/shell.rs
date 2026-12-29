@@ -314,7 +314,7 @@ impl Game {
             locals: Default::default(),
             audio: None,
             #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-            rhythm: Default::default(),
+            rhythm: crate::rhythm::Rhythm::windowed(),
             haptics,
             input: Controls::new(),
             cursor: SkiCursor::default(),
@@ -690,6 +690,14 @@ impl Game {
             self.perform_ab_swap();
         }
 
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let music_visible =
+            self.focused && !self.cursor.occluded && !self.cursor.suspended && !note_frozen;
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if music_visible && !self.tuning_open {
+            self.rhythm.soundtrack_input(&self.session, actions);
+        }
+
         let sim_t0 = now();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -748,11 +756,7 @@ impl Game {
             }
         }
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        self.rhythm.frame(
-            &mut self.session,
-            self.focused && !self.cursor.occluded && !self.cursor.suspended && !note_frozen,
-            offline,
-        );
+        self.rhythm.frame(&mut self.session, music_visible, offline);
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         self.rhythm
             .light(&self.session, &mut self.renderer.afterglow);
@@ -1038,6 +1042,10 @@ impl Game {
                     #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
                     if !tuning_open && !note_frozen {
                         self.rhythm.paint(ctx, &ui_theme, session);
+                        if music_visible {
+                            self.rhythm
+                                .paint_soundtrack(ctx, &ui_theme, session, device);
+                        }
                     }
                     self.cursor.apply_icon(ctx);
                 },
@@ -1071,6 +1079,10 @@ impl Game {
         if !note_frozen {
             self.session.apply_command(ui_cmd);
         }
+        // Pointer commands can toggle music or open Photo mode on this frame.
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.rhythm
+            .sync_soundtrack(&mut self.session, music_visible);
         // Clicks and closing Notes can change screens in this same frame.
         self.sync_cursor();
         // Controller and pointer commands can each start a run this frame.

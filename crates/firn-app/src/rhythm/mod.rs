@@ -10,6 +10,7 @@ mod hud;
 mod lights;
 mod line;
 mod player;
+mod playlist;
 mod pulse;
 mod show;
 mod slalom;
@@ -66,6 +67,8 @@ impl Cancel {
 
 #[derive(Default)]
 pub(crate) struct Rhythm {
+    soundtrack: Option<Soundtrack>,
+    listening: bool,
     loading: Option<thread::JoinHandle<Loaded>>,
     cancel: Cancel,
     launch: bool,
@@ -143,6 +146,7 @@ impl Rhythm {
             });
         match job {
             Ok(job) => {
+                self.suspend_soundtrack();
                 self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
                 self.loading = Some(job);
             }
@@ -219,6 +223,7 @@ impl Rhythm {
     }
 
     pub fn suspend(&self) {
+        self.suspend_soundtrack();
         if let Some((_, player)) = &self.song {
             player.set_volume(None);
         }
