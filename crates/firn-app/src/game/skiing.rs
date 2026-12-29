@@ -141,6 +141,10 @@ impl GameSession {
                 sim_input.buttons.0 &= !Buttons::POLE_PUSH.0;
             }
         }
+        if sim_input.buttons.has(Buttons::RESTART) {
+            // Keep the destination choice on the tape, including after a fall.
+            sim_input.buttons = sim_input.buttons.with(Buttons::RUN_START);
+        }
         if !self.settings.look.has_poles() {
             sim_input.buttons = sim_input.buttons.with(Buttons::NO_POLES);
         }

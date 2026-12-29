@@ -924,10 +924,10 @@ In airs of 3 m the spins still work, a backflip less than every second time
 - **Edge of the map.** Crossing it throws the body high and far back in with a
   burst of snow and a boom. A warning shows for the last 90 m. The run goes on
   from where the body lands, or from the pin.
-- **Restart.** Hold X at any time, or tap it in a fall: return to the last stable
-  spot, or to the pin. Tracks and craters stay. On the last stable spot the skier
-  turns up to 70° away from trees and rocks, to have 30 m of open snow ahead.
-  Races, parks and pins keep the way they face.
+- **Restart.** Hold X (Square on PlayStation) while skiing or tap it in a fall.
+  Return to the start of the selected run or drop. Taking a lift selects its
+  exit as the new start. A saved pin takes priority until cleared. Tracks and
+  craters stay. Expeditions keep their own rules for retrying a leg.
 
 ### 8.7 Robot skiers
 

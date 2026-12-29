@@ -170,8 +170,10 @@ impl Default for PushTuning {
             fastest: 10.0,
             last: 8.5,
             again: 7.0,
-            skating: [12.5, 11.5, 10.0],
-            kick: 240.,
+            // On a firm runout the legs can carry a stroke to about 30 mph.
+            // Hysteresis leaves space to glide before committing the next foot.
+            skating: [16.1, 13.4, 12.1],
+            kick: 410.,
             power: 700.0,
             skate: SkateTuning::default(),
             turning: 7.0,
@@ -235,6 +237,8 @@ pub struct Sim {
     start: Option<CrashStart>,
     snapshot: Snapshot,
     pin: Option<Spawn>,
+    /// Selected run or lift exit, independent of pins and intermediate restarts.
+    run_start: Spawn,
     /// The edge of the map threw the skier, who goes on from where they land.
     thrown: bool,
     /// Good places to restart, newest last.
@@ -288,6 +292,7 @@ impl Sim {
             start: None,
             snapshot: Snapshot::default(),
             pin: None,
+            run_start: spawn,
             thrown: false,
             stable: [spawn; 4],
             began: (spawn.x, spawn.z),
@@ -320,6 +325,11 @@ impl Sim {
 
     pub fn set_pin(&mut self, pin: Option<Spawn>) {
         self.pin = pin;
+    }
+
+    /// Taking a lift changes which start a restart should return to.
+    pub fn set_run_start(&mut self, spawn: Spawn) {
+        self.run_start = spawn;
     }
 
     /// The crash in progress, for tests and debug drawing.
@@ -521,6 +531,9 @@ impl Sim {
             }
             if before < self.falls.hold && self.held >= self.falls.hold {
                 let to = self.pin.unwrap_or_else(|| {
+                    if input.buttons.has(Buttons::RUN_START) {
+                        return self.run_start;
+                    }
                     let (last, at) = if self.thrown {
                         let down = self.landing(terrain);
                         (down, DVec3::new(down.x, 0.0, down.z))
@@ -695,7 +708,7 @@ impl Sim {
                 let shape = sin(PI * at / t.stroke);
                 // The extra kick comes from pushing against a loaded edge.
                 // Lose it in a turn, in soft snow and as the skis run away
-                // from the feet. Keep the old speed and climbing limits.
+                // from the feet. The climbing power limit still applies.
                 let lever = skates * (1. - smoothstep(3., 9., speed));
                 let effort = if backwards {
                     0.70 * skates

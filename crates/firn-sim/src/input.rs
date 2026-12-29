@@ -55,6 +55,9 @@ impl Buttons {
     pub const SLIDE: Self = Self(64);
     /// The crouch also tucks at speed, without requesting a pole push.
     pub const TUCK: Self = Self(128);
+    /// A player restart goes to the selected drop unless pinned. Older
+    /// recordings and recovery pilots can still ask the terrain for a retry.
+    pub const RUN_START: Self = Self(256);
 
     pub fn has(self, other: Self) -> bool {
         self.0 & other.0 == other.0

@@ -553,6 +553,34 @@ fn pin_survives_a_new_session_and_weather_change_on_same_hill() {
 }
 
 #[test]
+fn holding_restart_on_redline_returns_to_the_drop_instead_of_a_jump() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("sidetrack");
+    settings.drop_index = 4;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    let top = game.ride.spawn();
+    assert!((top.x - 475.).abs() < 1. && top.z < 20., "{top:?}");
+    // A reset here used to pick the second jump's approach at z = 171 m.
+    game.ride
+        .restart(Some(firn_sim::sim::Spawn { z: 307., ..top }));
+    assert!(game.ride.pin().is_none());
+    let back = InputFrame {
+        buttons: Buttons::RESTART,
+        ..InputFrame::default()
+    };
+    for _ in 0..40 {
+        game.step_frame(0.01, back, DVec2::ZERO, MenuActions::default());
+    }
+    let skier = game.ride.snapshot().com;
+    assert!(
+        (skier.z - top.z).abs() < 1. && (skier.x - top.x).abs() < 1.,
+        "{skier:?}"
+    );
+    assert!(game.ride.pin().is_none());
+}
+
+#[test]
 fn a_spillway_restart_never_goes_back_to_pendulum() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     // A pin saved by a build which only knew the mountain, not the start.

@@ -471,6 +471,52 @@ fn ski_away(spawn: Spawn, ski: firn_sim::ski::SkiPreset, obstacle: Obstacle) {
 }
 
 #[test]
+fn player_restart_uses_the_selected_start_after_a_hold_a_pin_and_a_crash() {
+    let hill = Lane {
+        slope: hill(),
+        asked_from: Default::default(),
+        began: Default::default(),
+    };
+    let mut sim = Sim::new(&hill, start(), Setup::default());
+    sim.falls.get_up = false;
+    let go = hold(Buttons::default());
+    let back = hold(Buttons::RESTART.with(Buttons::RUN_START));
+    for _ in 0..3000 {
+        sim.step(&hill, &go);
+    }
+    assert!(sim.snapshot().com.z > 25.);
+    let mut restarts = 0;
+    for _ in 0..750 {
+        sim.step(&hill, &back);
+        if sim.snapshot().events.contains(&SimEvent::Restart) {
+            assert!((sim.snapshot().com.z - start().z).abs() < 1.);
+            restarts += 1;
+        }
+    }
+    assert_eq!(restarts, 1);
+    sim.step(&hill, &go);
+    let exit = Spawn { z: 30., ..start() };
+    sim.set_run_start(exit);
+    sim.restart(&hill, exit);
+    sim.set_pin(Some(Spawn { z: 45., ..exit }));
+    for _ in 0..360 {
+        sim.step(&hill, &back);
+    }
+    assert!((sim.snapshot().com.z - 45.).abs() < 1.);
+    sim.set_pin(None);
+    sim.skier.pelvis.velocity.x += 9.;
+    sim.skier.upper.velocity.x += 9.;
+    for _ in 0..4000 {
+        sim.step(&hill, &go);
+    }
+    assert_eq!(sim.snapshot().mode, SkierMode::Crashed);
+    sim.step(&hill, &back);
+    assert!(sim.snapshot().events.contains(&SimEvent::Restart));
+    assert!((sim.snapshot().com.z - exit.z).abs() < 1.);
+    assert_eq!(hill.asked_from.get(), 0.);
+}
+
+#[test]
 fn restart_goes_where_the_hill_says_unless_there_is_a_pin() {
     let hill = Lane {
         slope: hill(),

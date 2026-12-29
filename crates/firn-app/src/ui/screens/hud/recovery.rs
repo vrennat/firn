@@ -20,7 +20,7 @@ pub(super) fn restart(
     let label = if game.ride.pin().is_some() {
         "Return to pin"
     } else {
-        "Restart"
+        "Back to start"
     };
     let text = p.layout_no_wrap(
         label.into(),

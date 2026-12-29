@@ -96,7 +96,7 @@ fn holding_the_button_gets_you_across_the_flat() {
 }
 
 /// On firm snow the legs push as well, the left and the right one in turn, and that is
-/// good for 25 mph. In deep snow only the poles do.
+/// good for about 30 mph. In deep snow only the poles do.
 #[test]
 fn skating_goes_faster_than_the_poles_alone() {
     let run = |snow| {
@@ -119,7 +119,10 @@ fn skating_goes_faster_than_the_poles_alone() {
     };
     let (firm, steps) = run(SnowPreset::FirmGroomed);
     let (powder, wading) = run(SnowPreset::ColdPowder);
-    assert!(firm > 10.8 && steps >= 10, "{firm:.1} m/s, {steps} steps");
+    assert!(
+        (13.2..14.2).contains(&firm) && steps >= 10,
+        "{firm:.1} m/s, {steps} steps"
+    );
     assert!(powder < 9.0 && wading < 3, "{powder:.1} m/s, {wading}");
 }
 
@@ -189,7 +192,7 @@ fn a_push_and_a_tuck_never_mix() {
             let pushed = s.events.contains(&SimEvent::PolePush);
             strokes += usize::from(pushed);
             // Skating goes on for longer than the poles alone.
-            let last = if slope > 12.0 { 8.5 } else { 11.5 };
+            let last = if slope > 12.0 { 8.5 } else { 13.4 };
             fast += usize::from(pushed && speed > last);
         }
         println!("{slope} degrees: {strokes} strokes, tuck during one {mixed:.2}");
@@ -226,7 +229,8 @@ fn no_push_at_speed_or_against_the_brakes() {
             .count()
     };
     assert_eq!(strokes(6.0, 0.0), 1);
-    assert_eq!(strokes(12.0, 0.0), 0);
+    assert_eq!(strokes(12.0, 0.0), 1);
+    assert_eq!(strokes(13.6, 0.0), 0);
     assert_eq!(strokes(2.0, 1.0), 0);
 }
 
@@ -262,11 +266,30 @@ fn the_legs_can_start_without_a_pole_plant() {
 }
 
 #[test]
+fn skating_without_poles_reaches_the_same_runout_speed() {
+    let hill = Plane::preset(0., SnowPreset::FirmGroomed);
+    let mut sim = stand(&hill, 0., SkiPreset::AllMountain);
+    let go = InputFrame::from_axes(0., 0., 1., 0., Buttons::NO_POLES);
+    let mut peak = 0_f64;
+    for tick in 1..=16_000 {
+        sim.step(&hill, &go);
+        let s = sim.snapshot();
+        assert!(!s.events.contains(&SimEvent::PolePush));
+        assert!(sim.fall().is_none());
+        if tick == 1000 {
+            assert!(s.velocity.z > 3.5);
+        }
+        peak = peak.max(s.velocity.z);
+    }
+    assert!((13.2..14.2).contains(&peak), "{peak:.2} m/s");
+}
+
+#[test]
 fn a_stride_reaches_the_inside_edge_early_and_yields_to_the_brake() {
     let hill = Plane::preset(0., SnowPreset::FirmGroomed);
     let mut sim = stand(&hill, 0., SkiPreset::AllMountain);
     let (v, n) = pushing(&mut sim, &hill, 3, |_| true);
-    assert!(v[0] > 3.25 && v[2] > 8.0 && n == 4, "{v:.2?}, strokes {n}");
+    assert!(v[0] > 4.0 && v[2] > 9.0 && n == 4, "{v:.2?}, strokes {n}");
     let both = InputFrame::from_axes(0., 0., 1., 1., Buttons::default());
     for _ in 0..800 {
         sim.step(&hill, &both);

@@ -443,6 +443,9 @@ impl Ride {
     /// then selects the destination run's pin.
     pub(crate) fn restart_at_drop(&mut self, drop: Spawn) {
         self.spawn = drop;
+        if let Some(sim) = self.sim_mut() {
+            sim.set_run_start(drop);
+        }
         self.restart(None);
     }
 
