@@ -19,19 +19,20 @@ pub(super) struct Mount {
     // orientation to distinguish actual rotation from a change of support.
     q: DQuat,
     chest: Option<DQuat>,
-    trick_neck: Option<DQuat>,
+    // Gaze and the vertical at takeoff, both in chest space.
+    trick_neck: Option<(DQuat, DVec3)>,
     look: DVec2,
     shoulder: f64,
 }
 
 /// When the lens turns past the cheek it must travel with the head.
 /// Pivoting in front of a bent chest would look through the near sleeve.
-pub(crate) fn helmet_eye(s: &Snapshot, eye: DVec3, direction: DVec3) -> DVec3 {
-    let level = direction.with_y(0.);
+pub(crate) fn helmet_eye(s: &Snapshot, eye: DVec3, direction: DVec3, up: DVec3) -> DVec3 {
+    let level = direction - up * direction.dot(up);
     let across = smoothstep(0.6, 0., level.dot(s.upper.forward()))
         * smoothstep(0.9, 0.45, direction.dot(s.upper.forward()));
     let beyond = level / level.length().max(0.45);
-    eye.lerp(s.upper.p + DVec3::Y * 0.33 + beyond * 0.28, across)
+    eye.lerp(s.upper.p + up * 0.33 + beyond * 0.28, across)
 }
 
 impl Camera {
@@ -54,19 +55,23 @@ impl Camera {
         if !s.trick.on {
             self.mount.trick_neck = None;
         }
+        let mut lift = DVec3::Y;
         let target = if self.reduced_motion && carrying {
             self.facing() * DQuat::from_rotation_x(-rig.tilt.to_radians())
         } else if helmet && s.trick.on {
             // Carry the neck turn through a trick. Re-evaluating which end
             // leads in mid-air would reverse the view halfway through a spin.
-            let neck = if let Some(q) = self.mount.trick_neck {
-                q
-            } else if backwards {
-                chest.conjugate() * self.mount.on_snow(s, slope, rig, helmet, false)
-            } else {
-                DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
-            };
-            self.mount.trick_neck = Some(neck);
+            let (neck, up) = self.mount.trick_neck.unwrap_or_else(|| {
+                let gaze = if backwards {
+                    chest.conjugate() * self.mount.on_snow(s, slope, rig, helmet, false)
+                } else {
+                    DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
+                };
+                (gaze, chest.conjugate() * DVec3::Y)
+            });
+            self.mount.trick_neck = Some((neck, up));
+            // World up would put the lens at the waist halfway through a flip.
+            lift = chest * up;
             chest * neck
         } else if carrying && !backwards {
             chest * DQuat::from_rotation_x(-rig.tilt.to_radians() * 0.45)
@@ -102,7 +107,7 @@ impl Camera {
         let mut arm = s.upper.p - s.com + s.upper.up() * rig.up - s.upper.left() * rig.side
             + s.upper.forward() * rig.back;
         if helmet {
-            arm = helmet_eye(s, s.com + arm, forward) - s.com;
+            arm = helmet_eye(s, s.com + arm, forward, lift) - s.com;
         }
         if !self.ready || rig.carry == 0. {
             self.drag = arm;

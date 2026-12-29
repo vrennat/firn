@@ -917,7 +917,12 @@ mod tests {
     #[test]
     fn steadying_a_flip_keeps_the_jacket_out_of_the_lens() {
         let ride = Ride::new(Lane::Groomed);
-        for mode in [Mode::Helmet, Mode::Chest] {
+        for (mode, yaw, sign) in [
+            (Mode::Helmet, 0., 1.),
+            (Mode::Chest, 0., 1.),
+            (Mode::Helmet, std::f64::consts::PI, 1.),
+            (Mode::Helmet, std::f64::consts::PI, -1.),
+        ] {
             let mut camera = Camera {
                 mode,
                 ..Camera::default()
@@ -929,8 +934,8 @@ mod tests {
             s.com.y += 6.;
             let mut last: Option<View> = None;
             for i in 0..=96 {
-                let angle = f64::from(i) * std::f64::consts::TAU / 96.;
-                s.upper.q = DQuat::from_rotation_x(angle);
+                let angle = sign * f64::from(i) * std::f64::consts::TAU / 96.;
+                s.upper.q = DQuat::from_rotation_y(yaw) * DQuat::from_rotation_x(angle);
                 s.upper.p = s.com + s.upper.up() * 0.28;
                 s.pelvis.p = s.com - s.upper.up() * 0.15;
                 let v = camera.update(
@@ -942,6 +947,10 @@ mod tests {
                 );
                 let chest = (s.upper.p - v.eye).dot(v.direction);
                 assert!(chest < 0.05, "{mode:?} frame {i}, chest {chest} m in front");
+                if mode == Mode::Helmet {
+                    let height = (v.eye - s.upper.p).dot(s.upper.up());
+                    assert!(height > 0.1, "yaw {yaw} flip {angle}, eye height {height}");
+                }
                 if let Some(prev) = last {
                     assert!(v.eye.distance(prev.eye) < 0.12);
                 }
