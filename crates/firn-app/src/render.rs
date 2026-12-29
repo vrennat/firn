@@ -1022,7 +1022,7 @@ impl Renderer {
             ),
             head,
             beam,
-            shot: Vec4::ZERO,
+            shot: Vec4::new(0., f32::from(view.shot.helmet), 0., 0.),
             gusts: (air.waves(view.eye, s.time)).map(|w| glam::DVec4::from(w).as_vec4()),
             air: Vec4::new(air.gusts as f32, swell as f32, fade, end),
             weather: Vec4::new(weather.cloud as f32, haze, drift.x, drift.z),

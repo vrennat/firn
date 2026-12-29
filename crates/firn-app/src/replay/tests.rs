@@ -395,9 +395,11 @@ fn a_director_helmet_cut_clears_the_jacket_and_orbit_shows_the_skier_again() {
     let view = View::from_replay(&frame);
     assert!(view.direction.z > 0.65);
     assert_eq!(view.shot.worn, 1.);
+    assert!(view.shot.helmet);
     assert_eq!(cam.aperture, 0.);
     frame.free_orbit = true;
     assert_eq!(View::from_replay(&frame).shot.worn, 0.);
+    assert!(!View::from_replay(&frame).shot.helmet);
     frame.free_orbit = false;
     frame.shot_kind = ShotKind::SkiTip;
     assert_eq!(View::from_replay(&frame).shot.worn, 0.);

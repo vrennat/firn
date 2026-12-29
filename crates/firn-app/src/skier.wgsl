@@ -122,7 +122,10 @@ fn veil(t: Body) -> u32 {
     var solid = skier.state.x * t.visible;
     let worn = frame.shot.x * skier.state.w;
     if worn > 0. {
-        let visible = (1. - smoothstep(.1, .65, t.state.w)) * smoothstep(.13, .25, length(t.p));
+        // A cuff passing the cheek stays solid. Only the chest mount
+        // needs the wider fade to clear the jacket.
+        let fade = select(vec2f(.13, .25), vec2f(.075, .14), frame.shot.y > 0.);
+        let visible = (1. - smoothstep(.1, .65, t.state.w)) * smoothstep(fade.x, fade.y, length(t.p));
         solid *= mix(1., visible, worn);
     }
     if solid >= 1. {
