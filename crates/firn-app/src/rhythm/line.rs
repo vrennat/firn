@@ -2,7 +2,8 @@
 //! simulation, replay, progression, snow, camera or run clock.
 use super::chart::{Accent, Chart};
 use super::player::LEAD;
-use super::slalom::{Side, Stick};
+use super::slalom::{Side, Trace};
+use super::slope::Bends;
 use firn_sim::{
     grind::Exit,
     skier::{Landed, Trick},
@@ -69,7 +70,7 @@ pub(super) struct Line {
     pub last: Option<Link>,
     next: usize,
     right: Option<bool>,
-    stick: Stick,
+    trace: Trace,
     in_flight: bool,
     grabbed_at: Option<f64>,
 }
@@ -91,7 +92,7 @@ impl Line {
             last: None,
             next: 0,
             right: None,
-            stick: Stick::default(),
+            trace: Trace::default(),
             in_flight: false,
             grabbed_at: None,
         }
@@ -152,8 +153,7 @@ impl Line {
         self.riding(now, s, None);
     }
 
-    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: Option<f64>) {
-        let tap = steering.and_then(|x| self.stick.tap(x));
+    pub fn riding(&mut self, now: f64, s: &Snapshot, steering: Option<(f64, Bends)>) {
         let dt = (now - self.time).clamp(0., 0.1);
         self.time = self.time.max(now);
         let lift = s.events.contains(&SimEvent::Takeoff);
@@ -190,6 +190,7 @@ impl Line {
             })
         {
             self.right = None;
+            self.trace = Trace::default();
             self.last = None;
             self.chain = 0;
             self.direction = DVec2::ZERO;
@@ -199,6 +200,7 @@ impl Line {
         }
         self.follow(dt, s);
         if s.velocity.length_squared() < 9. {
+            self.trace = Trace::default();
             self.in_flight = false;
             self.grabbed_at = None;
             self.right = None;
@@ -215,7 +217,23 @@ impl Line {
         }
         // Automatic steering can set a real edge. Only the player
         // can claim the turn for it.
-        let carve = steering.is_none_or(|x| x.abs() > 0.08) && self.edge(s);
+        let carve = steering.is_none_or(|(x, _)| x.abs() > 0.08) && self.edge(s);
+        let point = (s.skis[0].pose.p.xz() + s.skis[1].pose.p.xz()) * 0.5;
+        let pass = if let Some((stick, arc)) = steering
+            && s.mode == SkierMode::Skiing
+            && !s.grind.on
+        {
+            let across = arc.x(point.y) - point.x;
+            self.trace.pass(
+                self.time,
+                DVec2::new(across, point.y),
+                stick,
+                self.chart.accents.get(self.next).copied(),
+            )
+        } else {
+            self.trace = Trace::default();
+            None
+        };
         let trick = s.events.iter().find_map(|e| match *e {
             SimEvent::Trick {
                 trick,
@@ -266,7 +284,6 @@ impl Line {
         // A rail can still be under the skis on the beat and release a
         // few frames later. The pop gets priority over holding that slide.
         // Likewise a loaded edge just before a jump. Upgrade in place.
-        let point = (s.skis[0].pose.p.xz() + s.skis[1].pose.p.xz()) * 0.5;
         if let Some(old) = self.last {
             let upgrade = match old.action {
                 Move::Slide | Move::Grind if pop => Some((Move::Pop, 0.)),
@@ -301,7 +318,7 @@ impl Line {
         let action = if let Some(side) = gate
             && !bank
         {
-            if tap != Some(side) || s.grind.on || s.mode != SkierMode::Skiing || off_snow {
+            if pass != Some(side) || off_snow {
                 return;
             }
             Move::Gate(side)
@@ -394,8 +411,22 @@ mod tests {
         s
     }
 
+    fn cross(run: &mut Line, time: f64, x: f64, stick: f64, mut s: Snapshot) {
+        // A bend means neither a fixed world X nor the skier's body
+        // position tells us which side the two bindings passed on.
+        let arc = Bends {
+            width: 15.,
+            frequency: 0.013,
+        };
+        let z = crate::rhythm::slalom::plane(time);
+        for ski in &mut s.skis {
+            ski.pose.p = DVec3::new(arc.x(z) - x, 0., z);
+        }
+        run.riding(time, &s, Some((stick, arc)));
+    }
+
     #[test]
-    fn a_post_needs_a_new_push_to_the_shown_side_on_snow() {
+    fn weave_between_posts_on_the_snow_and_recover_after_a_miss() {
         let mut run = line();
         for (a, side) in run
             .chart
@@ -405,42 +436,88 @@ mod tests {
         {
             a.gate = Some(side);
         }
-        let on_snow = turn(true);
-        run.riding(0.70, &on_snow, Some(-1.));
-        run.riding(0.98, &on_snow, Some(-0.22));
-        run.riding(1.00, &on_snow, Some(-0.85));
-        run.riding(1.01, &on_snow, Some(0.8));
-        assert_eq!(run.hits, 0, "early hold, noise and wrong side");
-        run.riding(1.08, &on_snow, Some(-0.8));
+        cross(&mut run, 0.6, 0., -1., turn(false));
+        cross(&mut run, 0.999, -2.4, 0., turn(false));
+        assert_eq!(run.hits, 0, "early steering alone");
+        cross(&mut run, 1., -2.4, 0., turn(false));
         assert_eq!(run.last.unwrap().action, Move::Gate(Side::Left));
-        run.riding(1.91, &turn(false), Some(0.4));
-        assert_eq!((run.hits, run.chain, run.score), (2, 2, 400));
-        let mut air = on_snow.clone();
-        air.mode = SkierMode::Airborne;
-        run.riding(2.94, &air, Some(-1.));
-        run.riding(3., &on_snow, Some(-1.));
-        run.riding(3.01, &on_snow, Some(0.));
-        run.riding(3.20, &on_snow, Some(-1.));
-        assert_eq!((run.hits, run.chain), (2, 0));
-        assert_eq!(run.gates_hit, 2);
-        assert_eq!(run.missed_gate(), Some(Side::Left));
-        run.riding(3.75, &on_snow, Some(-1.));
+        cross(&mut run, 1.35, -2., 1., turn(true));
+        cross(&mut run, 1.999, 0.6, 1., turn(true));
+        cross(&mut run, 2., 0.6, 1., turn(true));
+        cross(&mut run, 2.03, 2., 1., turn(true));
+        cross(&mut run, 2.21, 2., -1., turn(false));
+        assert_eq!(
+            (run.hits, run.chain),
+            (1, 0),
+            "late correction after crossing"
+        );
+        assert_eq!(run.missed_gate(), Some(Side::Right));
+        cross(&mut run, 2.999, -3., -1., turn(false));
+        cross(&mut run, 3., -3., -1., turn(false));
+        assert_eq!((run.gates_hit, run.chain, run.score), (2, 1, 400));
         assert_eq!(run.missed_gate(), None);
     }
 
     #[test]
-    fn a_post_cannot_be_collected_by_assists_or_a_landing_bonus() {
+    fn only_an_intentional_crossing_in_the_opening_counts() {
+        use crate::rhythm::slalom::{INNER, OUTER};
+        for (x, stick, expect) in [
+            (0., 1., 0),
+            (-2.5, 1., 0),
+            (2.5, -1., 0),
+            (2.5, 0., 0),
+            (INNER - 0.01, 1., 0),
+            (OUTER + 0.01, 1., 0),
+            (INNER + 0.01, 1., 1),
+            (OUTER - 0.01, 1., 1),
+        ] {
+            let mut run = line();
+            run.chart.accents[0].gate = Some(Side::Right);
+            cross(&mut run, 0.5, 0., stick, turn(true));
+            cross(&mut run, 0.999, x, 0., turn(true));
+            cross(&mut run, 1.001, x, stick, turn(true));
+            assert_eq!(run.hits, expect, "{x} {stick}");
+        }
+    }
+
+    #[test]
+    fn camping_in_one_lane_or_flying_through_does_not_count() {
+        for i in 0..5 {
+            let mut run = line();
+            run.chart.accents[0].gate = Some(Side::Left);
+            cross(
+                &mut run,
+                0.65,
+                if i == 0 { -2. } else { 0. },
+                -1.,
+                turn(false),
+            );
+            cross(&mut run, 0.999, -2., -1., turn(false));
+            let mut s = turn(false);
+            match i {
+                1 => s.mode = SkierMode::Airborne,
+                2 => s.grind.on = true,
+                3 => s.skis.iter_mut().for_each(|ski| ski.load = 0.),
+                4 => s.events.push(SimEvent::Restart),
+                _ => {}
+            }
+            cross(&mut run, 1., -2., -1., s);
+            assert_eq!(run.gates_hit, 0, "case {i}");
+        }
+    }
+
+    #[test]
+    fn a_landing_bonus_cannot_collect_a_post() {
         let mut run = line();
         run.chart.accents[0].gate = Some(Side::Right);
-        run.riding(0.99, &turn(true), Some(0.));
+        cross(&mut run, 0.99, 0., 0., turn(true));
         run.in_flight = true;
         let mut touching = turn(false);
         touching.events.push(SimEvent::Landing { speed: 4. });
-        run.riding(1., &touching, Some(0.));
+        cross(&mut run, 1., 0., 0., touching);
         assert_eq!((run.hits, run.score), (0, Move::Land.base()));
-        run.riding(1.07, &turn(true), Some(0.56));
-        assert_eq!(run.last.unwrap().action, Move::Gate(Side::Right));
-        assert_eq!(run.hits, 1);
+        cross(&mut run, 1.07, 2., 1., turn(true));
+        assert_eq!(run.gates_hit, 0);
     }
 
     #[test]

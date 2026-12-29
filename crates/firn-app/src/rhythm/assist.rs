@@ -97,14 +97,16 @@ impl Assist {
                 .with_body(if tail < 0.72 { request.body() } else { 0. }, 0.);
         }
         self.rail = t;
-        // Keep a tap audible to the scorer immediately. Build the lean
-        // over several ticks so a left/right reversal cannot fold a knee.
+        // Build the lean over several ticks so a left/right reversal
+        // cannot fold a knee. Keep full travel between slalom posts.
         let settle = ((t - self.support) / 0.31 + 1.).clamp(0., 1.);
         if x.abs() < 0.22 || x.signum() != self.edge.signum() {
             self.held = t;
         }
-        let power = 0.48 - 0.30 * ((t - self.held - 0.38) / 0.48).clamp(0., 1.);
-        self.edge += ((x * power - self.edge) * 0.015).clamp(-0.012, 0.012);
+        let (sweep, _) = hill.slalom(t);
+        let power = 0.48 - 0.30 * (1. - sweep) * ((t - self.held - 0.38) / 0.48).clamp(0., 1.);
+        let response = 0.015 + 0.007 * sweep;
+        self.edge += ((x * power - self.edge) * response).clamp(-0.012, 0.012);
         let planted = s.skis.iter().any(|ski| ski.load > 20.);
         let ahead = hill
             .flights
@@ -117,7 +119,7 @@ impl Assist {
             .map_or(1., |r| ((r.lip().top.z - z - 15.) / 45.).clamp(0., 1.));
         let drive = settle * lip * box_approach * if planted { 1. } else { 0.3 };
         out.go = (request.go() * 0.42 * drive * 65535.) as u16;
-        out.steer = (self.edge * drive * 32767.) as i16;
+        out.steer = (self.edge * drive.max(sweep * settle) * 32767.) as i16;
         out.stance = (y * drive * 0.13 * 32767.) as i16;
         out.slow = (request.slow() * 0.2 * drive * 65535.) as u16;
         let launch = request.body() < -0.94 || request.body() > 0.94;

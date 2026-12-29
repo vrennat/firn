@@ -1,7 +1,19 @@
-//! Slalom is an instruction to change edges, never a collision object.
+//! Pass through a fixed opening on the snow. The posts cannot trip a skier.
 //! Lay it over the finished hill so jumps, landings and rails keep their room.
 use super::{Chart, Slope, chart::Accent, line::WINDOW, player::LEAD, slope::PACE};
 use firn_sim::terrain::Terrain;
+use glam::DVec2;
+
+// Distances in metres from the path down the valley. Both the inner
+// pole and the outer banner sit on the same plane as the scoring line.
+pub(super) const INNER: f64 = 1.25;
+pub(super) const OUTER: f64 = 4.55;
+const SWEEP: f64 = 0.78;
+
+pub(super) fn plane(at: f64) -> f64 {
+    // At cruise the bindings trail a frictionless skier by about 2 m.
+    (at + LEAD) * PACE - 2.1
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
@@ -26,48 +38,66 @@ impl Side {
 }
 
 #[derive(Default)]
-pub(super) struct Stick(Option<Side>);
+pub(super) struct Trace {
+    previous: Option<DVec2>,
+    approach: [Option<f64>; 2],
+}
 
-impl Stick {
-    /// Count a fresh push or a direct reversal. A small tremor at the
-    /// threshold and a held turn should each make just one input.
-    pub fn tap(&mut self, x: f64) -> Option<Side> {
-        if x.abs() < 0.16 {
-            self.0 = None;
+impl Trace {
+    /// Coordinates are across the bent course (positive to screen
+    /// right) and down it. Judge the actual crossing between solver
+    /// ticks, never the player's position after passing the pole.
+    pub fn pass(
+        &mut self,
+        now: f64,
+        point: DVec2,
+        steer: f64,
+        cue: Option<Accent>,
+    ) -> Option<Side> {
+        let before = self.previous.replace(point);
+        if steer.abs() >= 0.24 && point.x * steer.signum() <= 0.4 {
+            self.approach[usize::from(steer > 0.)] = Some(now);
         }
-        if x.abs() < 0.29 {
+        let before = before?;
+        let target = cue?;
+        let side = target.gate?;
+        let z = plane(target.at);
+        if before.y >= z || point.y < z {
             return None;
         }
-        let side = if x < 0. { Side::Left } else { Side::Right };
-        (self.0.replace(side) != Some(side)).then_some(side)
+        let x = before.lerp(point, (z - before.y) / (point.y - before.y)).x;
+        let since = self.approach[usize::from(side == Side::Right)].take()?;
+        ((INNER..=OUTER).contains(&(x * side.sign())) && now - since <= 1.4).then_some(side)
     }
 }
 
-pub(super) fn place(chart: &mut Chart, hill: &Slope, duration: f64) {
+pub(super) fn place(chart: &mut Chart, hill: &Slope, duration: f64) -> Vec<f64> {
     // The skier passes the lip slightly behind the music clock and a
     // pop off a box can stay in the air past its end. Allow for both.
     let mut blocked = hill
         .flights
         .iter()
-        .map(|f| f.lip - 0.60 * PACE..=f.catch + 0.96 * PACE)
+        .map(|f| f.lip - 0.75 * PACE..=f.catch + 1.20 * PACE)
         .chain(
             hill.rails()
                 .iter()
-                .map(|r| r.at(0.).p.z - 0.57 * PACE..=r.at(r.length()).p.z + 1.36 * PACE),
+                .map(|r| r.at(0.).p.z - 0.90 * PACE..=r.at(r.length()).p.z + 1.31 * PACE),
         )
         .collect::<Vec<_>>();
     blocked.sort_by(|a, b| a.start().total_cmp(b.start()));
     let mut clear = Vec::new();
     let mut section = 0;
     for &at in &chart.beats {
-        let z = (at + LEAD) * PACE;
+        let z = plane(at);
         while blocked.get(section).is_some_and(|band| *band.end() < z) {
             section += 1;
         }
         if at + WINDOW > duration || blocked.get(section).is_some_and(|band| band.contains(&z)) {
             continue;
         }
-        if clear.last().is_none_or(|&prev| at - prev >= 2. * WINDOW) {
+        // Leave a full sweep from one side to the other. On faster
+        // tracks the intervening pulse falls under the edge change.
+        if clear.last().is_none_or(|&prev| at - prev >= SWEEP) {
             clear.push(at);
         }
     }
@@ -77,7 +107,7 @@ pub(super) fn place(chart: &mut Chart, hill: &Slope, duration: f64) {
     // Always preview at least a pair. Leave isolated attacks open for
     // freestyle carving and don't give two turns overlapping windows.
     for group in clear
-        .chunk_by(|a, b| b - a <= 1.32)
+        .chunk_by(|a, b| b - a <= 1.52)
         .filter(|g| g.len() >= 2)
     {
         for &at in group {
@@ -98,6 +128,8 @@ pub(super) fn place(chart: &mut Chart, hill: &Slope, duration: f64) {
         }
         gates.get(next).is_none_or(|a| a.at > cue.at + 2. * WINDOW)
     });
+    let turns = gates.iter().map(|a| a.at + LEAD).collect();
     chart.accents.extend(gates);
     chart.accents.sort_by(|a, b| a.at.total_cmp(&b.at));
+    turns
 }

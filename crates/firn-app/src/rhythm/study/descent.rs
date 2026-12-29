@@ -47,24 +47,21 @@ impl Pilot {
             return InputFrame::default();
         }
         self.release = None;
-        // Turn with the player-facing cue. Hold each push for 170 ms
-        // and go through neutral well ahead of the following beat.
-        let i = line.chart.accents.partition_point(|a| a.at < t - 0.16);
+        // Start steering before the marker and carry the edge through
+        // the opening. Reverse without neutral on close pairs.
+        let i = line.chart.accents.partition_point(|a| a.at < t - 0.03);
         if let Some(cue) = line.chart.accents[i..]
             .iter()
-            .take_while(|a| a.at - t < 0.43)
+            .take_while(|a| a.at - t < 1.1)
             .find(|a| a.gate.is_some())
         {
             let side = cue.gate.unwrap();
-            return input(
-                if cue.at - t <= 0.01 {
-                    0.92 * side.sign()
-                } else {
-                    0.
-                },
-                0.,
-                free,
-            );
+            let x = if cue.at - t <= 0.72 {
+                0.94 * side.sign()
+            } else {
+                0.
+            };
+            return input(x, 0., free);
         }
         if t > self.next_turn {
             return input(0.48 * (3.08 * t).sin(), 0., free);
@@ -107,6 +104,10 @@ fn course() {
                 assert!(link.offset.abs() < 0.04);
                 assert_eq!(s.mode, SkierMode::Skiing);
                 assert!(!s.grind.on);
+                let x = (stage.hill.arc.x(link.point.y) - link.point.x) * side.sign();
+                let z = crate::rhythm::slalom::plane(link.at - link.offset);
+                assert!((1.25..=4.55).contains(&x), "bindings missed by {x}");
+                assert!((link.point.y - z).abs() < 0.05);
                 gates.push(side);
             }
         }
@@ -137,6 +138,31 @@ fn course() {
     assert!(peak > 26.);
     assert_eq!((tricks, rails, gates.len()), (2, 3, 6));
     assert!(gates.windows(2).all(|pair| pair[0] != pair[1]));
+}
+
+#[test]
+fn taps_on_the_beat_without_crossing_the_ridge_do_not_score_posts() {
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+    let mut taps = 0;
+    let mut held = false;
+    for frame in 1..=Run::Flow.length() * HZ {
+        let t = frame as f64 / HZ as f64 - LEAD;
+        let push = line
+            .chart
+            .accents
+            .iter()
+            .find(|a| (0.0..0.05).contains(&(t - a.at)))
+            .and_then(|a| a.gate);
+        taps += usize::from(push.is_some() && !held);
+        held = push.is_some();
+        let x = push.map_or(0., |d| d.sign());
+        let input = InputFrame::from_axes(x, 0., 0., 0., Buttons::default());
+        stage.advance(&mut line, t, input, false);
+        assert_ne!(stage.snap.mode, SkierMode::Crashed);
+    }
+    assert_eq!(taps, 6);
+    assert_eq!(line.gates_hit, 0);
 }
 
 #[test]

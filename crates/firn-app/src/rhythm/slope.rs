@@ -91,6 +91,7 @@ pub(crate) struct Slope {
     rails: Vec<Rail>,
     pub(super) flights: Vec<Flight>,
     end: f64,
+    pub(super) turns: Vec<f64>,
 }
 
 impl Slope {
@@ -191,6 +192,7 @@ impl Slope {
             knots,
             rails,
             flights,
+            turns: Vec::new(),
             end,
             profile: Plane::preset(0., SnowPreset::FirmGroomed).profile,
         }
@@ -296,6 +298,21 @@ impl Slope {
         self.rails.get(i)
     }
 
+    /// Turn response ramps up over the approach and eases out past the
+    /// last post. Only times are available here. The skier chooses a side.
+    pub(super) fn slalom(&self, time: f64) -> (f64, f64) {
+        let i = self.turns.partition_point(|&at| at < time);
+        let lead = self
+            .turns
+            .get(i)
+            .map_or(0., |at| ((time - at + 1.16) / 0.32).clamp(0., 1.));
+        let after = i.checked_sub(1).map_or(10., |j| time - self.turns[j]);
+        // Ease out of the traverse, then settle the skis before a box.
+        let input = lead.max(((0.33 - after) / 0.25).clamp(0., 1.));
+        let support = lead.max(((1.60 - after) / 0.48).clamp(0., 1.));
+        (input, support)
+    }
+
     pub(crate) fn drive(&self, sim: &mut Sim, mut input: InputFrame) -> InputFrame {
         // Tailwind moves all four masses equally. It can't rotate the
         // skier, change the snow normal, or prescribe an airborne pose.
@@ -336,8 +353,13 @@ impl Slope {
         let bend = self.arc.bend(s.com.z) * v.z * v.z;
         let bank = bend * 0.095;
         let tether = if loaded {
-            // Steering back onto the line works through the edges. A
-            // transverse force here would lever the skier over the skis.
+            let (sweep, support) = self.slalom(s.time);
+            // The same wind that keeps the run in musical time also
+            // banks with the player's edge on a slalom. Ease into a
+            // bounded traverse. Never move the skier or rotate the skis.
+            let target = -2.65 * sweep * (input.steer() / 0.42).clamp(-1., 1.);
+            let speed = ((target - dx) * 6.4).clamp(-9.8, 9.8);
+            let across = ((speed - side) * 13.).clamp(-42., 42.);
             let weight = self
                 .flights
                 .iter()
@@ -369,8 +391,11 @@ impl Slope {
                 } else {
                     1.
                 };
-            input.steer = (32767. * weight * (steer + guide).clamp(-0.66, 0.66)).round() as i16;
-            0.
+            let aim = steer + guide * (1. - 0.8 * support);
+            input.steer = (32767.
+                * (weight * aim + sweep * steer * (1. - weight)).clamp(-0.66, 0.66))
+            .round() as i16;
+            support * (across + bend)
         } else if !s.grind.on {
             (bend - dx * 0.65 - side * 1.3).clamp(-6., 6.)
         } else {
