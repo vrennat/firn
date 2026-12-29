@@ -18,6 +18,7 @@
     place: "alderhorn",
     drop_index: 0,
     ski: AllMountain,
+    progress: (mode: Earn),
     weather_index: 0,
     time_of_day: LowSun,
 )

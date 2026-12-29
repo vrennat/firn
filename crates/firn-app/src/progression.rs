@@ -1,5 +1,6 @@
-//! A small, opt-in reward track. Only the player's milestone is saved.
-//! Keep earlier milestones in place when extending the track.
+//! A first-day kit and a permanent, local gear track. A clean trick or
+//! completed run is worth one mark. All character features are available
+//! immediately. Previously saved free-ski profiles keep their equipment.
 use crate::character::look::{Look, Part};
 use firn_sim::ski::SkiPreset;
 use serde::{Deserialize, Serialize};
@@ -15,21 +16,38 @@ pub enum Mode {
 #[serde(default)]
 pub struct Progress {
     pub mode: Mode,
+    /// Name retained in settings so earlier clean landings carry over.
     clean_landings: u32,
 }
 
-// Place ids and wardrobe indices are the same stable keys used in saves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reward<'a> {
-    Place(&'a str),
+enum Reward {
     Skis(SkiPreset),
     Style(Part, u8),
 }
 
-const TRACK: [(Reward, &str); 3] = [
-    (Reward::Style(Part::Jacket, 1), "Puffer jacket"),
-    (Reward::Skis(SkiPreset::Float), "Float skis"),
-    (Reward::Place("halfmoon"), "Halfmoon"),
+// Style indices and milestone order are stable across profiles. The first
+// two are also the rewards from the earlier clean-landing-only track.
+const TRACK: &[(u32, Reward, &str)] = &[
+    (1, Reward::Style(Part::Jacket, 1), "Puffer jacket"),
+    (2, Reward::Skis(SkiPreset::Float), "Float skis"),
+    (3, Reward::Style(Part::Poles, 3), "Park poles"),
+    (4, Reward::Skis(SkiPreset::Powder), "Powder skis"),
+    (5, Reward::Style(Part::Jacket, 2), "Anorak"),
+    (6, Reward::Style(Part::Gloves, 2), "Mittens"),
+    (8, Reward::Skis(SkiPreset::Compact), "Compact skis"),
+    (10, Reward::Style(Part::Pack, 2), "Airbag pack"),
+    (12, Reward::Style(Part::Jacket, 4), "Racer jacket"),
+    (14, Reward::Style(Part::Poles, 1), "Race poles"),
+    (16, Reward::Skis(SkiPreset::FlatTail), "Flat tail skis"),
+    (18, Reward::Style(Part::Trousers, 3), "Bib pants"),
+    (20, Reward::Style(Part::Pack, 3), "Tour pack"),
+    (22, Reward::Style(Part::Poles, 2), "Touring poles"),
+    (
+        24,
+        Reward::Skis(SkiPreset::UltraCompact),
+        "Ultra-compact skis",
+    ),
 ];
 
 impl Progress {
@@ -37,13 +55,13 @@ impl Progress {
         self.mode == Mode::AllAccess
             || !TRACK
                 .iter()
-                .skip(self.clean_landings as usize)
-                .any(|&(r, _)| r == item)
+                .any(|&(at, reward, _)| reward == item && self.clean_landings < at)
     }
 
     pub fn place(self, id: &str) -> bool {
-        self.available(Reward::Place(id))
+        self.mode == Mode::AllAccess || id == firn_world::HOME
     }
+
     pub fn ski(self, ski: SkiPreset) -> bool {
         self.available(Reward::Skis(ski))
     }
@@ -62,13 +80,20 @@ impl Progress {
         look
     }
 
-    pub fn clean_landing(&mut self) -> Option<&'static str> {
+    pub fn next(self) -> Option<(u32, &'static str)> {
         if self.mode == Mode::AllAccess {
             return None;
         }
-        let (_, name) = TRACK.get(self.clean_landings as usize)?;
+        let (at, _, name) = TRACK.iter().find(|&&(at, _, _)| self.clean_landings < at)?;
+        Some((at - self.clean_landings, name))
+    }
+
+    /// True progress, even on the marks between two rewards. The caller
+    /// persists each earned mark and shows the name only when unlocked.
+    pub fn earn(&mut self) -> Option<&'static str> {
+        let (remaining, name) = self.next()?;
         self.clean_landings += 1;
-        Some(name)
+        (remaining == 1).then_some(name)
     }
 }
 
@@ -86,8 +111,47 @@ mod tests {
         for part in Part::ALL {
             assert!((0..part.styles().len()).all(|i| p.style(part, i as u8)));
         }
-        assert_eq!(p.clean_landing(), None);
+        assert_eq!(p.earn(), None);
         assert_eq!(p, Progress::default());
+    }
+
+    #[test]
+    fn fresh_players_can_create_a_skier_and_earn_every_item() {
+        let storage = crate::settings::MemoryStorage::default();
+        let mut s = UserSettings::load(&storage);
+        assert_eq!(s.progress.mode, Mode::Earn);
+        assert_eq!(
+            SkiPreset::ALL
+                .into_iter()
+                .filter(|&p| s.progress.ski(p))
+                .count(),
+            3
+        );
+        assert!(s.progress.ski(SkiPreset::TwinTip));
+        for part in [Part::Hair, Part::Headwear, Part::Face, Part::Eyewear] {
+            assert!((0..part.styles().len()).all(|i| s.progress.style(part, i as u8)));
+        }
+        assert!(s.progress.style(Part::Poles, 4));
+        let mut before = 0;
+        for &(at, reward, name) in TRACK {
+            assert!(at > before);
+            if let Reward::Style(part, style) = reward {
+                assert_eq!(part.styles()[style as usize].like, style);
+            }
+            assert!(!s.progress.available(reward));
+            for step in before..at {
+                assert_eq!(s.progress.next(), Some((at - step, name)));
+                assert_eq!(s.progress.earn(), (step + 1 == at).then_some(name));
+                s.save(&storage).unwrap();
+                s = UserSettings::load(&storage);
+            }
+            assert!(s.progress.available(reward));
+            before = at;
+        }
+        assert_eq!(s.progress.next(), None);
+        assert_eq!(s.progress.earn(), None);
+        assert!(SkiPreset::ALL.into_iter().all(|ski| s.progress.ski(ski)));
+        assert!(!s.progress.place("halfmoon"));
     }
 
     #[test]
@@ -101,18 +165,19 @@ mod tests {
         let mut look = s.look;
         look.part_mut(Part::Jacket).style = 1;
         assert_eq!(s.progress.fit(look, s.look), s.look);
-        assert_eq!(s.progress.clean_landing(), Some("Puffer jacket"));
+        assert_eq!(s.progress.earn(), Some("Puffer jacket"));
         assert_eq!(s.progress.fit(look, s.look), look);
         s.progress.mode = Mode::AllAccess;
-        assert_eq!(s.progress.clean_landing(), None);
+        assert_eq!(s.progress.earn(), None);
         let mut p = UserSettings::from_ron_recover(&s.to_ron().unwrap()).progress;
         p.mode = Mode::Earn;
         assert!(!p.ski(SkiPreset::Float));
-        assert_eq!(p.clean_landing(), Some("Float skis"));
+        assert_eq!(p.earn(), Some("Float skis"));
         assert!(p.ski(SkiPreset::Float));
         assert!(!p.place("halfmoon"));
-        assert_eq!(p.clean_landing(), Some("Halfmoon"));
-        assert!(p.place("halfmoon"));
-        assert_eq!(p.clean_landing(), None);
+        assert_eq!(p.earn(), Some("Park poles"));
+        assert!(!p.place("halfmoon"));
+        assert!(p.style(Part::Poles, 3));
+        assert_eq!(p.next(), Some((1, "Powder skis")));
     }
 }

@@ -124,7 +124,7 @@ impl GameSession {
             UiCommand::ChoosePlace | UiCommand::ChoosePlaceDrop(_) => {
                 let id = &places()[self.places_focus].id;
                 if !self.settings.progress.place(id) {
-                    self.show_banner("Locked • Land three clean tricks", 2.);
+                    self.show_banner("Retired • Choose a run on Alderhorn", 2.);
                     return;
                 }
                 self.settings.choose_place(id);
@@ -198,7 +198,14 @@ impl GameSession {
             UiCommand::OpenWardrobe => {
                 self.play_ui(UiSound::Select);
                 let return_to = self.return_to();
-                self.open_wardrobe(return_to, wardrobe::Tab::Looks);
+                let tab = if self.settings.progress.next().is_some()
+                    && self.settings.look == Default::default()
+                {
+                    wardrobe::Tab::Body
+                } else {
+                    wardrobe::Tab::Looks
+                };
+                self.open_wardrobe(return_to, tab);
             }
             UiCommand::Dress(dress) => self.dress(dress),
             UiCommand::ConfirmWardrobe => self.wardrobe_input(MenuActions {

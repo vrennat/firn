@@ -264,7 +264,7 @@ fn place_row(
         pos2(left, top.y + height * 0.70),
         Align2::LEFT_CENTER,
         if !session.settings.progress.place(&place.id) {
-            "Locked  •  Land three clean tricks".to_owned()
+            "Retired  •  Choose a run on Alderhorn".to_owned()
         } else if here {
             format!("Current  •  {vertical} vertical")
         } else {
@@ -724,9 +724,12 @@ mod tests {
             assert!(game.status_banner.is_some());
         }
 
-        for _ in 0..3 {
-            game.settings.progress.clean_landing();
+        for _ in 0..30 {
+            game.settings.progress.earn();
         }
+        click(&mut game, line);
+        assert_eq!(game.screen, Screen::Places);
+        game.settings.progress.mode = crate::progression::Mode::AllAccess;
         click(&mut game, line);
         assert_eq!(game.settings.place, "halfmoon");
         assert_eq!(game.settings.drop_index, 1);

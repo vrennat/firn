@@ -10,6 +10,15 @@ pub const TURNED_OVER: f64 = 1.;
 const TRICK_SECS: f32 = 1.8;
 
 impl GameSession {
+    fn earn_gear(&mut self) {
+        if self.settings.progress.next().is_some() {
+            self.settings_dirty = true;
+            if let Some(item) = self.settings.progress.earn() {
+                self.show_banner(format!("Unlocked {item}"), 2.6);
+            }
+        }
+    }
+
     fn remember_live_view(&mut self) {
         // Switching from the map to a replay is part of the same visit.
         if !matches!(self.screen, Screen::Replay | Screen::MountainMap) {
@@ -153,6 +162,7 @@ impl GameSession {
         let active_drop = self.settings.drop_index;
         self.race.place(&self.ride);
         self.finishes.place(&self.ride);
+        let mut completed = false;
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if tick.events.contains(&SimEvent::Restart) {
                 self.replay_buffer.clear();
@@ -163,17 +173,24 @@ impl GameSession {
                 let before = e.outcome;
                 e.observe(tick);
                 if before.is_none() && e.outcome == Some(expedition::Outcome::Clear) {
+                    completed = true;
                     self.finish_chime = true;
                 }
             }
             let bests = &mut self.settings.bests;
+            let awaiting_finish = self.race.result().is_none();
             self.settings_dirty |= self.race.look(tick, !playback, bests);
             if !playback && self.expedition.is_none() {
+                completed |=
+                    awaiting_finish && self.race.result().is_some_and(|race| race.missed == 0);
                 let racing = self.race.on().is_some();
                 if self
                     .finishes
                     .observe(active_drop, tick, &self.stats, racing)
                 {
+                    // Crossing a sibling finish on the way down is not a
+                    // completion of the selected run.
+                    completed |= self.finishes.arrival().is_some_and(|a| a.is_target);
                     self.finish_chime = true;
                 }
             }
@@ -251,13 +268,15 @@ impl GameSession {
                     self.settings_dirty = true;
                 }
                 if landed == Landed::Clean {
-                    if !playback && let Some(item) = self.settings.progress.clean_landing() {
-                        self.settings_dirty = true;
-                        self.show_banner(format!("Unlocked {item}"), 2.6);
+                    if !playback {
+                        self.earn_gear();
                     }
                     self.play_ui(UiSound::Drop);
                 }
             }
+        }
+        if completed {
+            self.earn_gear();
         }
         if restarted {
             self.hints.restart();

@@ -521,6 +521,17 @@ fn draw_title(
         } else {
             format!("{place}   /   {}", run.name)
         };
+        let location = match session.settings.progress.next() {
+            Some((remaining, name)) => {
+                let target = if remaining == 1 {
+                    "Finish a run or land a clean trick".to_owned()
+                } else {
+                    format!("{remaining} more finishes or clean tricks")
+                };
+                format!("{location}\n{target}  ·  {name}")
+            }
+            None => location,
+        };
         let text = bg.layout(
             location,
             FontId::proportional(15.5 * scale),

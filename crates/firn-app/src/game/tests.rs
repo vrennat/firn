@@ -1448,16 +1448,11 @@ fn gear_access_follows_the_next_drop() {
     let mut game = on_the_test_hill();
     game.settings.progress.mode = Mode::Earn;
     game.overview_tab = OverviewTab::GearAndLight;
-    game.apply_command(UiCommand::SelectSki(SkiPreset::Compact));
+    game.apply_command(UiCommand::SelectSki(SkiPreset::AllMountain));
     game.apply_command(UiCommand::SelectSki(SkiPreset::Float));
-    assert_eq!(game.settings.ski, SkiPreset::Compact);
-    // Skip the locked pair in both directions and wrap at the last tile.
-    for next in [
-        SkiPreset::UltraCompact,
-        SkiPreset::TwinTip,
-        SkiPreset::FlatTail,
-        SkiPreset::Carver,
-    ] {
+    assert_eq!(game.settings.ski, SkiPreset::AllMountain);
+    // Skip all the locked pairs in both directions and wrap at the last tile.
+    for next in [SkiPreset::TwinTip, SkiPreset::Carver] {
         game.step_overview(
             0.016,
             DVec2::ZERO,
@@ -1468,7 +1463,7 @@ fn gear_access_follows_the_next_drop() {
         );
         assert_eq!(game.settings.ski, next);
     }
-    game.apply_command(UiCommand::SelectSki(SkiPreset::UltraCompact));
+    game.apply_command(UiCommand::SelectSki(SkiPreset::TwinTip));
     let left = |game: &mut GameSession| {
         game.step_overview(
             0.016,
@@ -1480,10 +1475,10 @@ fn gear_access_follows_the_next_drop() {
         );
     };
     left(&mut game);
-    assert_eq!(game.settings.ski, SkiPreset::Compact);
-    game.settings.progress.clean_landing();
-    game.settings.progress.clean_landing();
-    game.apply_command(UiCommand::SelectSki(SkiPreset::UltraCompact));
+    assert_eq!(game.settings.ski, SkiPreset::AllMountain);
+    game.settings.progress.earn();
+    game.settings.progress.earn();
+    game.apply_command(UiCommand::SelectSki(SkiPreset::TwinTip));
     left(&mut game);
     assert_eq!(game.settings.ski, SkiPreset::Float);
     game.begin_drop_in();
