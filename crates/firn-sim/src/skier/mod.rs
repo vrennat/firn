@@ -339,33 +339,7 @@ impl Skier {
         // pelvis up with the heavy upper body.
         let given = on_pelvis.1 - (at - self.pelvis.com()).cross(pull);
         let bend = given * drive.grounded - drive.pelvis;
-        // At touchdown the hips can slow much faster than the shoulders.
-        // Brace against further folding from 20 to 52 degrees. This internal
-        // damper takes energy out of the bend without righting the skier or
-        // resisting a whole-body flip or opening back up.
-        let bend = if self.tricks.landing() {
-            let hip = self.pelvis.pose.up();
-            let chest = self.upper.pose.up();
-            let axis = hip.cross(chest);
-            let closing = (self.upper.spin - self.pelvis.spin).dot(axis);
-            let brace = smoothstep(0.94, 0.61, hip.dot(chest));
-            // The edges stop a spin long before the shoulders have. The same muscles
-            // keep those from winding up past the hips, and drag the skis round instead,
-            // unless they came down folded up.
-            let ahead = self.pelvis.pose.q.conjugate() * self.upper.pose.q;
-            let ahead = 2.0 * atan2(ahead.y, ahead.w);
-            let ahead = wrap_angle(ahead);
-            let winding = (self.upper.spin - self.pelvis.spin).dot(chest) * ahead.signum();
-            let held = if self.tricks.hangs_on() {
-                0.0
-            } else {
-                smoothstep(0.3, 0.9, fabs(ahead)) * fmax(winding, 0.0) * ahead.signum()
-            };
-            bend - axis * (2.0 * self.tune.waist_servo[1] * brace * fmax(0.0, closing))
-                - chest * (2.0 * self.tune.waist_twist[1] * held)
-        } else {
-            bend
-        };
+        let bend = self.brace_waist(bend, drive.grounded);
         let bend = bend.clamp_length_max(self.tune.waist_torque);
         let on_upper = (pull, bend + (at - self.upper.com()).cross(pull));
         on_pelvis.0 -= pull;
@@ -480,6 +454,50 @@ impl Skier {
             on_pelvis.1 + hand.pelvis + turn[1].1,
             dt,
         );
+    }
+
+    /// The ground can lift the hips faster than the shoulders follow.
+    /// Take energy out of the closing motion only. A flip of the whole
+    /// body and the return to upright both stay free.
+    fn brace_waist(&self, bend: DVec3, grounded: f64) -> DVec3 {
+        let landing = self.tricks.landing();
+        if !landing && grounded == 0.0 {
+            return bend;
+        }
+        let hip = self.pelvis.pose.up();
+        let chest = self.upper.pose.up();
+        let axis = hip.cross(chest);
+        let closing = (self.upper.spin - self.pelvis.spin).dot(axis);
+        // At touchdown start bracing at 20°. Over a dip, leave room to
+        // tuck and take the load progressively from 35° to 45°. The legs
+        // can keep bracing as the pressure peak passes, until they unload.
+        let alignment = hip.dot(chest);
+        let brace = if landing {
+            smoothstep(0.94, 0.61, alignment)
+        } else {
+            // A dip tips the chest at least 45° toward the surface. Leave
+            // the legs to absorb landings with 2.5 m/s or more still to take.
+            let impact = smoothstep(0.0, 2.5, self.control.flight.hit());
+            let tipped = smoothstep(0.71, 0.57, chest.dot(self.control.sense.normal));
+            2.0 * grounded * (1.0 - impact) * tipped * smoothstep(0.82, 0.71, alignment)
+        };
+        let bend = bend - axis * (2.0 * self.tune.waist_servo[1] * brace * fmax(0.0, closing));
+        if !landing {
+            return bend;
+        }
+        // The edges stop a spin long before the shoulders have. The same muscles
+        // keep those from winding up past the hips, and drag the skis round instead,
+        // unless they came down folded up.
+        let ahead = self.pelvis.pose.q.conjugate() * self.upper.pose.q;
+        let ahead = 2.0 * atan2(ahead.y, ahead.w);
+        let ahead = wrap_angle(ahead);
+        let winding = (self.upper.spin - self.pelvis.spin).dot(chest) * ahead.signum();
+        let held = if self.tricks.hangs_on() {
+            0.0
+        } else {
+            smoothstep(0.3, 0.9, fabs(ahead)) * fmax(winding, 0.0) * ahead.signum()
+        };
+        bend - chest * (2.0 * self.tune.waist_twist[1] * held)
     }
 
     /// Turns a wanted leg wrench into one human joints can give. `force` is

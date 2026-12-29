@@ -924,6 +924,52 @@ fn big_flights_onto_steep_slopes_land() {
     }
 }
 
+/// A dip that ends at a cliff. The hips follow the changing slope before the
+/// shoulders do. Hands off, the skier used to fold almost in half and then
+/// spin back upright in the air, even on a straight run.
+#[test]
+fn the_waist_takes_a_compression_before_a_drop() {
+    for over in [1.75, 2.5] {
+        let hill = Jump::shaped(SnowPreset::ColdPowder, |z| match z {
+            z if z < -over => tan(55.0),
+            z if z < 0.0 => tan(12.0 - 43.0 * z / over),
+            z if z < 2.0 => tan(12.0 + 26.0 * z),
+            z if z < 5.0 => tan(64.0),
+            _ => tan(18.0),
+        });
+        let spawn = Spawn {
+            z: -over - 1.5,
+            ..start(DVec3::Z, 12.0)
+        };
+        let setup = Setup {
+            ski: SkiPreset::Carver,
+            ..Setup::default()
+        };
+        let mut sim = Sim::new(&hill, spawn, setup);
+        let mut bend = 0.0_f64;
+        let mut spin = 0.0_f64;
+        let mut air = 0;
+        for _ in 0..seconds(2.4) {
+            sim.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            assert!(sim.fall().is_none(), "fell at {:.1} m", s.com.z);
+            if s.mode == SkierMode::Airborne {
+                air += 1;
+            }
+            if s.com.z < 5.0 {
+                let k = &sim.skier;
+                bend = bend.max(k.pelvis.pose.up().angle_between(k.upper.pose.up()));
+                spin = spin.max(k.upper.spin.length());
+            }
+        }
+        let bend = bend.to_degrees();
+        println!("{over} m dip: {bend:.1}° at the waist, chest {spin:.1} rad/s, {air} ms airborne");
+        assert!(air > seconds(0.8) && sim.snapshot().com.z > 10.0);
+        assert!(bend < 70.0, "waist folded {bend:.1}°");
+        assert!(spin < 5.0, "chest spun at {spin:.1} rad/s");
+    }
+}
+
 /// The foot of a steep face. The player sank onto the hip twice where it flattened at
 /// 30 m/s: the bend alone wants four or five times the skier's weight.
 #[test]
