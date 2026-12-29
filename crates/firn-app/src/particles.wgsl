@@ -270,7 +270,7 @@ fn snowLight(n: vec3f, lit: f32, wet: f32, thin: f32, least: f32) -> vec3f {
     // On its way through, warm light turns white.
     let white = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .20);
     let key = white * lit * mix(least, 1., smoothstep(-.4, .8, dot(n, frame.sun.xyz)));
-    return (sky + key) * (vec3f(.89, .972, 1.) - wet * vec3f(.19, .18, .14));
+    return (sky + key) * (vec3f(.91, .972, 1.) - wet * vec3f(.19, .18, .14));
 }
 
 // Sunlight on the side of thrown snow that faces away from the sun, more when one looks toward it.

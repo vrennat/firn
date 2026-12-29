@@ -103,7 +103,7 @@ struct Cloud {
     // Only thin sunward edges scatter the beam almost unchanged. At
     // the foot of a dense plume, light travels through several grains.
     let thin = saturate(.35*sky+.65*sun);
-    let core = mix(vec3f(.68,.78,.95),vec3f(1.),thin);
+    let core = mix(vec3f(.71,.78,.95),vec3f(1.),thin);
     let color = snowLight(n, sun, 0., thin, behind(ray)) * sky * core
         + through(ray, sun) * (.51+.92*thin) + .75 * warmLamps(p, n, .08);
     let alpha = min(light.x, .82);

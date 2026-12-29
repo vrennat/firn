@@ -216,7 +216,7 @@ fn clear(p: vec3f) -> f32 {
 }
 
 // A puff of radius `r`, drawn out by `half` to both ends.
-fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, loose: f32, velocity: vec3f) {
+fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, loose: f32, velocity: vec3f, phase: f32) {
     let long = length(half);
     let area = r * (r + long);
     thicken(p, area, depth);
@@ -236,7 +236,7 @@ fn soft(p: vec3f, r: f32, depth: f32, info: vec3f, half: vec3f, carried: f32, lo
     // A curling lip can cross the ski tips at arm's length.
     let visible = mix(clear(p), smoothstep(.54, 1.67, length(p)) * mix(.05, 1., open(p)), carried);
     let faint = depth * (1. - lifted) * visible;
-    let seen = max(faint, FAINT) * saturate(6. * few(p, sqrt(r * (r + long))) * min(1., faint / FAINT) - 5. * fract(info.x * 61.7));
+    let seen = max(faint, FAINT) * saturate(6. * few(p, sqrt(area)) * min(1., faint / FAINT) - 5. * fract(info.x * 61.7 + phase));
     if seen <= .01 || dot(p, cfg.ahead.xyz) < -r - long {
         return;
     }
@@ -453,7 +453,7 @@ fn thrown(i: u32, copies: u32) {
         let shown = smoothstep(.04, .3, age) * (1. - age) * (1. - smoothstep(.35, .9, age))
             * smoothstep(1.5, 4., length(p));
         soft(p, radius, HAZE * load * seed.v.w * shown, vec3f(r.x, age, wet), velocity * .04, 0.,
-            powder * .75 * (1. - smoothstep(.56, .94, t)), velocity);
+            powder * .75 * (1. - smoothstep(.56, .94, t)), velocity, 0.);
         return;
     }
     if puffy {
@@ -486,8 +486,14 @@ fn thrown(i: u32, copies: u32) {
         let depth = min(seed.more.w * seed.v.w * load * mix(1.4, .6, far) * 2. * fill, .15 + .5 * load) * packed
             * smoothstep(0., .02, t) * (1. - age * age);
         let area = select(1., chance / (spread * spread * (1. + .35 * travel)), sheet);
+        // A hard stop piles snow into a coherent fan. A fast moving
+        // edge stretches and breaks the sheet into airborne fines.
+        let fines = mix(.24, .74, max(travel, carried));
+        // Stagger the thinning of the four speeds from one root, so
+        // they don't vanish together when seen from close up.
+        let stagger = select(0., f32(sub % u32(STEPS)) / STEPS, sheet);
         soft(p, radius, depth * mix(area, 1., carried), vec3f(one.y, age, wet), half, carried,
-            powder * .74 * smoothstep(.024, .15, t), velocity);
+            powder * fines * smoothstep(.075, .22, t), velocity, stagger);
         return;
     }
     // Grains thin out by number, not by turning to grey glass.
