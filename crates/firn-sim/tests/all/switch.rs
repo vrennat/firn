@@ -323,3 +323,42 @@ fn skating_after_a_pivot_drives_the_tails_and_keeps_the_brake_free() {
         assert!(sim.fall().is_none());
     }
 }
+
+#[test]
+fn a_held_switch_stop_keeps_the_skis_across_the_slide() {
+    for snow in [SnowPreset::Ice, SnowPreset::FirmGroomed] {
+        let hill = Plane::preset(6., snow);
+        for side in [-1., 1.] {
+            let mut sim = Sim::new(
+                &hill,
+                Spawn {
+                    speed: 18.,
+                    heading: DVec3::Z,
+                    ..Default::default()
+                },
+                Setup {
+                    ski: SkiPreset::TwinTip,
+                    ..Default::default()
+                },
+            );
+            for _ in 0..400 {
+                sim.step(&hill, &InputFrame::default());
+            }
+            press(&mut sim, &hill, side);
+            let start = sim.snapshot().velocity.length();
+            let brake = InputFrame::from_axes(side, 0., 0., 1., Buttons::default());
+            for ms in 0..2300 {
+                sim.step(&hill, &brake);
+                assert!(sim.fall().is_none() && sim.skier.tricks.in_switch());
+                let across = side * sim.skier.control.sense.skid.to_degrees();
+                if ms > 750 && sim.snapshot().velocity.length() > 5. {
+                    assert!(
+                        across > 50.,
+                        "{snow:?} {side} at {ms} ms released to {across:.1} degrees"
+                    );
+                }
+            }
+            assert!(sim.snapshot().velocity.length() < start - 3.);
+        }
+    }
+}

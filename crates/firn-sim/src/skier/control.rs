@@ -933,8 +933,16 @@ impl Controller {
         // Letting go of the slope any faster would leave them sliding sideways.
         // A deliberate sideslip has no turn to catch up with. In particular,
         // signum(0.0) would treat it as a right turn on only one traverse.
-        let lagging = smoothstep(t.lag[0], t.lag[1], -f.skid * self.turn.signum())
-            * smoothstep(0.0, 0.1, fabs(self.turn));
+        // In switch the turn is reversed in boot space. Releasing the
+        // edge for a skid already going the right way kept restarting
+        // the pivot throughout a held stop. Preserve recorded inputs.
+        let ahead = if t.switch_braking {
+            skid_into
+        } else {
+            f.skid * self.turn.signum()
+        };
+        let lagging =
+            smoothstep(t.lag[0], t.lag[1], -ahead) * smoothstep(0.0, 0.1, fabs(self.turn));
         let carve = self.turn.signum() * carve * (1.0 - lagging);
         // Sideways push from the snow, per kilogram. With the stick centred the
         // skis hold the line across the slope, and the left trigger sets how

@@ -134,6 +134,10 @@ pub struct SkierTuning {
     /// Runs recorded before the change used the full pull at entry.
     #[serde(default)]
     pub rail_yield: f64,
+    /// Measure turn lag in the direction of travel when riding backwards.
+    /// Earlier recordings compared a boot-space turn with a travel-space skid.
+    #[serde(default)]
+    pub switch_braking: bool,
     /// How far the body tips back from square to the slope toward the way the
     /// ground is really pushing: none on frictionless snow, plumb at a steady
     /// speed.
@@ -444,6 +448,7 @@ impl Default for SkierTuning {
             parallel_transfer: 1.0,
             grind_drag: 0.35,
             rail_yield: 1.,
+            switch_braking: true,
             upright: 1.0,
             tilt: [0.05, 0.7],
             course: [0.8, 0.12, 9.0],
