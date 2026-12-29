@@ -19,6 +19,8 @@ struct Transport {
     epoch: Instant,
     volume: AtomicU32,
     failed: AtomicBool,
+    /// Some output route changes stop callbacks without reporting a failure.
+    last_callback: AtomicU64,
     /// Monotonic time (microseconds) at which frame zero would be heard.
     origin: AtomicU64,
     /// Never extrapolate beyond the last block delivered to the device.
@@ -31,6 +33,7 @@ impl Transport {
             epoch: Instant::now(),
             volume: AtomicU32::new(PAUSE),
             failed: AtomicBool::new(false),
+            last_callback: AtomicU64::new(0),
             origin: AtomicU64::new(0),
             written: AtomicU64::new(0),
         }
@@ -38,6 +41,22 @@ impl Transport {
 
     fn now(&self) -> u64 {
         self.epoch.elapsed().as_micros() as u64
+    }
+
+    fn volume(&self, master: Option<f32>, now: u64) {
+        let next = master.map_or(PAUSE, f32::to_bits);
+        if self.volume.swap(next, Ordering::Relaxed) == PAUSE && next != PAUSE {
+            self.last_callback.store(now, Ordering::Relaxed);
+        }
+    }
+
+    fn position(&self, now: u64) -> Result<f64, &'static str> {
+        let stalled = self.volume.load(Ordering::Relaxed) != PAUSE
+            && now.saturating_sub(self.last_callback.load(Ordering::Relaxed)) > 2_000_000;
+        if self.failed.load(Ordering::Relaxed) || stalled {
+            return Err(NO_AUDIO);
+        }
+        Ok(self.head(now))
     }
 
     fn head(&self, now: u64) -> f64 {
@@ -76,16 +95,11 @@ impl Player {
 
     /// A muted device still keeps time. Menus and loss of focus stop it.
     pub fn set_volume(&self, master: Option<f32>) {
-        self.shared
-            .volume
-            .store(master.map_or(PAUSE, f32::to_bits), Ordering::Relaxed);
+        self.shared.volume(master, self.shared.now());
     }
 
     pub fn time(&self) -> Result<f64, &'static str> {
-        if self.shared.failed.load(Ordering::Relaxed) {
-            return Err(NO_AUDIO);
-        }
-        Ok(self.shared.head(self.shared.now()))
+        self.shared.position(self.shared.now())
     }
 }
 
@@ -103,7 +117,9 @@ fn output<T: SizedSample + FromSample<f32>>(
         move |out: &mut [T], info| {
             let stamp = info.timestamp();
             let delay = stamp.playback.duration_since(stamp.callback).as_micros() as u64;
-            tape.fill(out, channels, &clock, clock.now().saturating_add(delay));
+            let now = clock.now();
+            clock.last_callback.store(now, Ordering::Relaxed);
+            tape.fill(out, channels, &clock, now.saturating_add(delay));
         },
         move |e| {
             use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
@@ -202,7 +218,7 @@ impl Tape {
     }
 }
 
-/// Only exercised with the test fixture's diagnostic clicks.
+/// Offline test monitor. The native player never writes its output to disk.
 #[cfg(test)]
 pub(super) fn monitor(song: Song) -> Vec<i16> {
     let mut output = vec![0_i16; 2 * (song.frames.len() + (LEAD * f64::from(song.rate)) as usize)];
@@ -220,6 +236,23 @@ pub(super) fn monitor(song: Song) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_output_times_out_but_a_menu_never_does() {
+        let clock = Transport::new();
+        assert_eq!(clock.position(10_000_000), Ok(-LEAD));
+        clock.volume(Some(0.), 10_000_000);
+        clock.last_callback.store(11_000_000, Ordering::Relaxed);
+        clock.volume(Some(0.2), 12_500_000);
+        assert_eq!(clock.position(12_500_000), Ok(-LEAD));
+        assert_eq!(clock.position(13_000_001), Err(NO_AUDIO));
+        clock.volume(None, 13_000_005);
+        assert_eq!(clock.position(25_000_000), Ok(-LEAD));
+        clock.volume(Some(1.), 30_000_000);
+        assert_eq!(clock.position(30_000_003), Ok(-LEAD));
+        clock.failed.store(true, Ordering::Relaxed);
+        assert_eq!(clock.position(30_000_004), Err(NO_AUDIO));
+    }
 
     #[test]
     fn projection_follows_the_device_across_rate_changes_stalls_and_pauses() {

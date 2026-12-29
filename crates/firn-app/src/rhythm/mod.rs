@@ -26,6 +26,7 @@ type Loaded = Result<(Line, Player), &'static str>;
 pub(crate) struct Rhythm {
     loading: Option<thread::JoinHandle<Loaded>>,
     cancelled: bool,
+    in_run: bool,
     song: Option<(Line, Player)>,
     quiet: bool,
 }
@@ -76,6 +77,7 @@ impl Rhythm {
         match job {
             Ok(job) => {
                 self.cancelled = false;
+                self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
                 self.loading = Some(job);
             }
             Err(_) => message(game, "Couldn’t open music."),
@@ -98,6 +100,7 @@ impl Rhythm {
 
     fn stop(&mut self) {
         self.cancelled = true;
+        self.in_run = false;
         self.song = None;
     }
 
@@ -130,8 +133,12 @@ impl Rhythm {
     }
 
     pub fn frame(&mut self, game: &mut GameSession, visible: bool, offline: bool) {
-        if !offline || !solo(game) {
+        // Leaving a run also cancels an import still decoding, even if
+        // not a single audio callback has been delivered yet.
+        if !offline || !solo(game) || self.in_run && game.screen == Screen::Title {
             self.stop();
+        } else if self.song.is_some() || self.loading.is_some() && !self.cancelled {
+            self.in_run |= game.screen == Screen::Skiing;
         }
         if self.loading.as_ref().is_some_and(|job| job.is_finished())
             && let Some(job) = self.loading.take()
@@ -145,10 +152,6 @@ impl Rhythm {
         let Some((line, player)) = self.song.as_mut() else {
             return;
         };
-        if line.time > -player::LEAD && game.screen == Screen::Title {
-            self.stop();
-            return;
-        }
         let playing = visible && live(game);
         player.set_volume(playing.then_some(game.settings.volumes.master));
         if !playing {
