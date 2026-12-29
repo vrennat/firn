@@ -261,9 +261,14 @@ impl Rhythm {
                 }
             }
             Ok(_) => {
+                let result = if line.gates_total != 0 {
+                    format!("{}/{} posts", line.gates_hit, line.gates_total)
+                } else {
+                    format!("{} linked", line.hits)
+                };
                 let summary = format!(
-                    "Afterglow   ·   {} pts   ·   {} linked   ·   Best chain {}",
-                    line.score, line.hits, line.best
+                    "Afterglow   ·   {} pts   ·   {result}   ·   Best chain {}",
+                    line.score, line.best
                 );
                 self.stop();
                 message(game, summary);

@@ -315,6 +315,14 @@ pub(super) fn arcade(
     }
     let (message, ink) = if let Some((message, _)) = &game.status_banner {
         (message.clone(), bright)
+    } else if let Some(side) = line.missed_gate()
+        && s.mode != SkierMode::Crashed
+    {
+        let text = match side {
+            super::slalom::Side::Left => "Missed left",
+            super::slalom::Side::Right => "Missed right",
+        };
+        (text.into(), dim)
     } else if let Some(link) = line.last.filter(|l| line.time - l.at < 1.16) {
         (award(link), frost)
     } else if line.time < 4. {
@@ -361,6 +369,11 @@ pub(super) fn arcade(
         .any(|f| (0. ..58.).contains(&(f.lip - s.com.z)))
     {
         ("Launch".into(), frost)
+    } else if line.gates_total > 0 {
+        (
+            format!("Slalom   {} / {}", line.gates_hit, line.gates_total),
+            ICE,
+        )
     } else {
         ("Afterglow".into(), ICE)
     };

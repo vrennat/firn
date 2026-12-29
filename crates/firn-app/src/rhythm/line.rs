@@ -63,6 +63,8 @@ pub(super) struct Line {
     pub chain: usize,
     pub best: usize,
     pub hits: usize,
+    pub gates_hit: usize,
+    pub gates_total: usize,
     pub score: usize,
     pub last: Option<Link>,
     next: usize,
@@ -75,6 +77,8 @@ pub(super) struct Line {
 impl Line {
     pub fn new(chart: Chart, duration: f64) -> Self {
         Self {
+            gates_total: chart.accents.iter().filter(|a| a.gate.is_some()).count(),
+            gates_hit: 0,
             chart,
             duration,
             time: -LEAD,
@@ -99,6 +103,15 @@ impl Line {
             .copied()
             .skip_while(|a| a.at < self.time - WINDOW)
             .take_while(|a| a.at <= self.time + PREVIEW)
+    }
+
+    /// Don't leave an old “On beat” in the score strip after a miss.
+    pub fn missed_gate(&self) -> Option<Side> {
+        let cue = self.chart.accents.get(self.next.checked_sub(1)?)?;
+        if self.time - cue.at > 0.72 || self.last.is_some_and(|l| l.at >= cue.at - WINDOW) {
+            return None;
+        }
+        cue.gate
     }
 
     pub fn multiplier(&self) -> usize {
@@ -329,6 +342,7 @@ impl Line {
         if timed {
             self.next += 1;
             self.hits += 1;
+            self.gates_hit += usize::from(gate.is_some());
             self.chain += 1;
             self.best = self.best.max(self.chain);
             self.in_flight |= matches!(action, Move::Launch | Move::Pop | Move::Spin | Move::Grab);
@@ -408,6 +422,10 @@ mod tests {
         run.riding(3.01, &on_snow, Some(0.));
         run.riding(3.20, &on_snow, Some(-1.));
         assert_eq!((run.hits, run.chain), (2, 0));
+        assert_eq!(run.gates_hit, 2);
+        assert_eq!(run.missed_gate(), Some(Side::Left));
+        run.riding(3.75, &on_snow, Some(-1.));
+        assert_eq!(run.missed_gate(), None);
     }
 
     #[test]
