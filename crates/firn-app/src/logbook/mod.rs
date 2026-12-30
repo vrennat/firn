@@ -312,11 +312,13 @@ impl Logbook {
     /// A late menu action can change the ride after this frame's run log
     /// was written. Never infer a file from the time of that transition.
     pub fn watch_run(&mut self, game: &GameSession, runs: &crate::runlog::RunLog) {
-        if game.screen != Screen::Skiing || game.ride.is_playing_back() {
+        // Stop Play can happen on Pause, before another skiing frame.
+        let tape = game.ride.began_with_playback();
+        if game.screen != Screen::Skiing && !tape {
             return;
         }
         let (start, _, again) = game.ride.start();
-        let stamp = runs.recording(start);
+        let stamp = if tape { None } else { runs.recording(start) };
         if self.recording == (start, stamp) {
             return;
         }

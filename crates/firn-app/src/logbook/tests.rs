@@ -528,3 +528,102 @@ fn notes_keep_the_actual_layout_and_only_reference_available_runs() {
         );
     }
 }
+
+#[test]
+fn stopping_a_tape_while_paused_does_not_reuse_the_prior_run() {
+    check_tape_exit(true);
+}
+
+#[test]
+fn finishing_a_tape_does_not_link_the_tail_of_the_recording() {
+    check_tape_exit(false);
+}
+
+fn check_tape_exit(paused: bool) {
+    let (root, mut game, mut book) = trial("tape-exit");
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    game.apply_command(UiCommand::DropTestHill);
+    game.start_recording();
+    let step = |game: &mut GameSession, dt, pause| {
+        game.step_frame(
+            dt,
+            InputFrame::default(),
+            Default::default(),
+            MenuActions {
+                pause,
+                ..Default::default()
+            },
+        );
+    };
+    let frame = |book: &mut Logbook, runs: &mut crate::runlog::RunLog, game: &GameSession| {
+        runs.frame(game, |_| glam::DVec3::ZERO);
+        book.watch_run(game, runs);
+    };
+    step(&mut game, 0.05, false);
+    if paused {
+        frame(&mut book, &mut runs, &game);
+        assert!(runs.recording(game.ride.start().0).is_some());
+    }
+    let tape = game.ride.stop_recording().unwrap();
+    game.start_playback(tape).unwrap();
+    step(&mut game, 0.04, false);
+    assert!(game.ride.is_playing_back());
+    frame(&mut book, &mut runs, &game);
+    step(&mut game, 0.01, paused);
+    runs.frame(&game, |_| glam::DVec3::ZERO);
+    if paused {
+        assert_eq!(game.screen, Screen::Pause);
+        // Stop Play is applied by the tuning panel before watch_run.
+        game.end_input_session();
+    } else {
+        // The last playback frame reaches the CSV, but the first 40 ticks did not.
+        let stamp = runs.recording(game.ride.start().0).unwrap();
+        runs.flush();
+        let csv = fs::read_to_string(root.join(format!("runs/run-{stamp}.csv"))).unwrap();
+        assert_eq!(game.last_snapshot.tick, 50);
+        assert_eq!(
+            crate::runlog::Run::parse(&csv).unwrap().tape().inputs.len(),
+            10
+        );
+    }
+    assert!(!game.ride.is_playing_back());
+    book.watch_run(&game, &runs);
+    assert_eq!(book.recording, (game.ride.start().0, None));
+    let mark = |book: &mut Logbook, game: &mut GameSession| {
+        book.begin_note(game, [1280, 720], None);
+        book.save_note(false);
+        game.note_open = false;
+    };
+    mark(&mut book, &mut game);
+    game.apply_command(UiCommand::RestartRun);
+    step(&mut game, 0.01, false);
+    frame(&mut book, &mut runs, &game);
+    mark(&mut book, &mut game);
+    book.sink.flush();
+    // Isolate the next recording even if the clock has not advanced a millisecond.
+    drop(runs);
+    fs::rename(root.join("runs"), root.join("previous")).unwrap();
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    if paused {
+        game.apply_command(UiCommand::DropTestHill);
+    } else {
+        game.start_recording();
+    }
+    step(&mut game, 0.02, false);
+    frame(&mut book, &mut runs, &game);
+    let stamp = runs.recording(game.ride.start().0).unwrap();
+    mark(&mut book, &mut game);
+    book.shutdown();
+    drop(runs);
+    let notes = fs::read_to_string(root.join("notes.log")).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let lines: Vec<_> = notes.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("run=none tick=none"), "{}", lines[0]);
+    assert!(lines[1].contains("run=none tick=none"), "{}", lines[1]);
+    assert!(
+        lines[2].contains(&format!("run=run-{stamp}.csv tick=20 ")),
+        "{}",
+        lines[2]
+    );
+}

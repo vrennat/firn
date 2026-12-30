@@ -185,6 +185,10 @@ pub struct Ride {
     #[cfg(not(target_arch = "wasm32"))]
     last_recording: Option<RecordedRun>,
     playback: Option<PlaybackState>,
+    // Playback input is skipped by the live CSV. Its tail and any same-file
+    // retries stay incomplete until the next fresh simulation.
+    #[cfg(not(target_arch = "wasm32"))]
+    began_with_playback: bool,
     /// Input of each tick in the latest frame, and how many ticks it lasted.
     inputs: Vec<(InputFrame, u32)>,
     /// Counts how often the skier was put on the snow, across all rides.
@@ -256,6 +260,7 @@ impl Ride {
             recording: None,
             last_recording: None,
             playback: None,
+            began_with_playback: false,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -309,6 +314,7 @@ impl Ride {
             recording: None,
             last_recording: None,
             playback: None,
+            began_with_playback: false,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -352,6 +358,8 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            began_with_playback: false,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -416,6 +424,8 @@ impl Ride {
             #[cfg(not(target_arch = "wasm32"))]
             last_recording: None,
             playback: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            began_with_playback: false,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -548,6 +558,10 @@ impl Ride {
         self.restart_ticks = 0;
         self.pending_buttons = Default::default();
         self.playback = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.began_with_playback = false;
+        }
         self.recording = None;
         self.spawned = spawn;
         self.start = next_start();
@@ -753,6 +767,7 @@ impl Ride {
         if let Some(sim) = self.sim_mut() {
             sim.set_pin(run.pin);
         }
+        self.began_with_playback = true;
         self.playback = Some(PlaybackState {
             frames,
             cursor: 0,
@@ -769,6 +784,11 @@ impl Ride {
 
     pub fn is_playing_back(&self) -> bool {
         self.playback.is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn began_with_playback(&self) -> bool {
+        self.began_with_playback
     }
 
     #[cfg(not(target_arch = "wasm32"))]

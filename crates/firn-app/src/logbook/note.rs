@@ -63,7 +63,7 @@ impl Logbook {
         let ms = self.sink.ms();
         let s = ridge.map_or(&game.last_snapshot, |(snap, _)| snap);
         let tick = (ridge.is_none()
-            && !game.ride.is_playing_back()
+            && !game.ride.began_with_playback()
             && matches!(
                 game.screen,
                 Screen::Skiing | Screen::Pause | Screen::Replay | Screen::MountainMap
