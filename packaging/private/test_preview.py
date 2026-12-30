@@ -137,6 +137,23 @@ class Build(Temporary):
         self.artifact('sign').write_bytes(b'changed')
         self.reject('verify')
 
+    def test_retries_resolve_only_the_checked_artifact(self):
+        self.green('review')
+        self.assertEqual(preview.artifact(self.batch, 'cross', 'Checks.exe'),
+                         str(self.artifact('cross')))
+        with self.assertRaises(ValueError):
+            preview.artifact(self.batch, 'cross', 'other.exe')
+        self.artifact('cross').write_bytes(b'unverified')
+        with self.assertRaises(ValueError):
+            preview.artifact(self.batch, 'cross', 'Checks.exe')
+        preview.main(['retire', 'interrupted scenario'])
+        preview.main(['freeze'])
+        self.assertFalse(preview.passed(self.batch, 'cross'))
+        prior, = self.root.glob(HEAD + '.retired-*')
+        self.assertEqual((prior / 'Checks.exe').read_bytes(), b'unverified')
+        preview.main(['run', 'cross'])
+        self.assertTrue(preview.passed(self.batch, 'cross'))
+
     def test_missing_file_or_bad_receipt(self):
         preview.main(['freeze'])
         marker = f'PASS mac {HEAD}\n'
