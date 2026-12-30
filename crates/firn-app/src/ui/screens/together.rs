@@ -252,7 +252,11 @@ pub(super) fn draw(
             }
             text(
                 hint_y,
-                "Only the first person with this invite can join. It expires in 2 minutes. Cloudflare relays gameplay for up to 1 hour.",
+                if crate::net::HAS_MOUNTAIN {
+                    "One friend at a time. Reuse this invite for 15 minutes between guests. The group lasts up to 1 hour."
+                } else {
+                    "Only the first person with this invite can join. It expires in 2 minutes. Cloudflare relays gameplay for up to 1 hour."
+                },
                 16.,
                 t.text_muted(),
             );
@@ -308,7 +312,11 @@ pub(super) fn draw(
         }) {
             text(
                 hint_y,
-                "One friend can join within 2 minutes.\nCloudflare relays gameplay for up to 1 hour.",
+                if crate::net::HAS_MOUNTAIN {
+                    "One guest at a time. A free spot waits 15 minutes.\nCloudflare relays gameplay for up to 1 hour."
+                } else {
+                    "One friend can join within 2 minutes.\nCloudflare relays gameplay for up to 1 hour."
+                },
                 17.,
                 t.accent(),
             );
@@ -523,9 +531,14 @@ fn online_invites_fit_the_small_screen_and_paste_never_starts_a_connection() {
         paint(&mut game);
         let words = paint(&mut game);
         let bounds_of = |prefix: &str| words.iter().find(|(t, _)| t.starts_with(prefix)).unwrap().1;
-        let disclosure = bounds_of("One friend can join");
+        let (prefix, wait) = if crate::net::HAS_MOUNTAIN {
+            ("One guest at a time", "15 minutes")
+        } else {
+            ("One friend can join", "2 minutes")
+        };
+        let disclosure = bounds_of(prefix);
         assert!(bounds.contains_rect(disclosure));
-        assert!(words.iter().any(|(text, _)| text.contains("2 minutes")
+        assert!(words.iter().any(|(text, _)| text.contains(wait)
             && text.contains("Cloudflare")
             && text.contains("1 hour")));
         assert!(bounds_of("Paste or enter").bottom() < disclosure.top());

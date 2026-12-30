@@ -739,7 +739,7 @@ impl Game {
             if self
                 .session
                 .lobby
-                .update(&mut self.net, crate::net::Net::open)
+                .update(&mut self.net, crate::net::Net::open_lobby)
             {
                 self.session.ride.part();
                 self.session.company = None;
@@ -760,6 +760,11 @@ impl Game {
             self.session.company =
                 Some(net.frame_with(&self.session, time, |i| self.renderer.skiers.fitting(i)));
             self.session.shared_arrival(net);
+            let can_drop = self.focused
+                && !self.cursor.occluded
+                && !self.cursor.suspended
+                && !self.tuning_open;
+            self.session.group_arrival(net, can_drop);
             if self.session.lobby.invitation.as_deref() != net.invitation() {
                 self.session.lobby.invitation = net.invitation().map(str::to_owned);
                 self.session.lobby.copied = false;
@@ -1051,7 +1056,7 @@ impl Game {
                             &mut session.camera.cfg,
                             &mut session.skier_tune,
                             &mut session.snow_tune,
-                            session.lobby.mountain_requested(),
+                            session.lobby.locks_snow_tuning(),
                             &session.ride,
                             dt,
                             &snap,
@@ -1206,7 +1211,7 @@ impl Game {
     fn perform_ab_swap(&mut self) {
         // F2 works even with the tuning panel closed. A saved slot can
         // replace the public snow with an offline experiment.
-        if self.session.lobby.mountain_requested() {
+        if self.session.lobby.locks_snow_tuning() {
             return;
         }
         if let Some(spawn) = self.tuning.swap_ab(
@@ -1242,7 +1247,7 @@ impl Game {
             self.perform_ab_swap();
         }
         if let Some(idx) = actions.apply_slot
-            && !self.session.lobby.mountain_requested()
+            && !self.session.lobby.locks_snow_tuning()
             && let Some(spawn) = self.tuning.apply_slot(
                 idx,
                 &mut self.session.skier_tune,

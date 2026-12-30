@@ -213,7 +213,7 @@ impl Lobby {
                 *self = Self {
                     guest: way.guest(),
                     group: matches!(way, Way::InternetHost | Way::InternetJoin(_))
-                        .then(group::Group::default),
+                        .then(|| group::Group::new(way.guest())),
                     shared: way == Way::Mountain,
                     pause_on_drop: way == Way::Mountain && pause_on_drop,
                     ..Self::default()
@@ -352,11 +352,20 @@ impl GameSession {
                         .detail("Share privately with one friend"),
                 );
             }
-            items.extend([
-                item("Meet at Bell House", Action::Meet, Tone::Normal)
-                    .detail("Alderhorn   /   Bluebird powder"),
-                item("Disconnect", Action::Disconnect, Tone::Danger),
-            ]);
+            if self.lobby.group_active() {
+                let label = if self.lobby.guest {
+                    "Join the host"
+                } else {
+                    "Start skiing"
+                };
+                items.push(item(label, Action::Meet, Tone::Normal).detail(self.group_detail()));
+            } else if !self.lobby.invited() {
+                items.push(
+                    item("Meet at Bell House", Action::Meet, Tone::Normal)
+                        .detail("Alderhorn   /   Bluebird powder"),
+                );
+            }
+            items.push(item("Disconnect", Action::Disconnect, Tone::Danger));
             items
         } else {
             let mut items = vec![

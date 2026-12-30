@@ -609,3 +609,29 @@ fn matching_world_changes_require_a_new_pose() {
     a.game.ride.advance(0.001, InputFrame::default());
     assert!(a.game.ride.pressed().is_empty());
 }
+
+#[test]
+fn changing_guests_in_one_frame_resets_the_visitor_and_not_the_host() {
+    let mut a = Alone::new();
+    a.net.repeat_host = true;
+    let start = a.game.ride.start();
+    let hello = a.hello(SkiPreset::AllMountain, 1);
+    a.frame([hello, pose_at(20., 100), one_cut(20, 45)]);
+    assert!(a.net.friend.peer.is_some());
+    assert!(a.net.friend.own_clothes);
+    let old_look = a.net.friend.dressed.unwrap().2;
+    a.net.friend.tracks.refused = 3;
+    let next = a.hello(SkiPreset::AllMountain, 2);
+    a.frame([Event::Closed, Event::Opened, next]);
+    assert_eq!(a.game.ride.start(), start);
+    assert_ne!(a.net.friend.dressed.unwrap().2, old_look);
+    assert_eq!(a.net.friend.tracks.refused, 0);
+    assert!(a.net.friend.partner.at().is_none());
+    assert!(a.net.friend.peer.as_ref().unwrap().away);
+    assert!(!a.net.group_departed());
+    assert_eq!(a.frame([Event::Closed]), "alone");
+    assert!(!a.net.group_departed());
+    assert!(!a.net.voice.on && a.net.friend.peer.is_none());
+    assert_eq!(a.frame([Event::Failed("Expired")]), "Expired");
+    assert!(a.net.group_departed());
+}

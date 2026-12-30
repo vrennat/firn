@@ -115,7 +115,7 @@ pub enum Way {
     InternetJoin(Invite),
 }
 
-/// Single-use bearer metadata, never an address or a URL.
+/// In-memory invite, never an address or a URL.
 #[derive(Clone, PartialEq)]
 pub struct Invite(String);
 
@@ -205,6 +205,7 @@ pub struct Net {
     /// What to say while nobody is there.
     alone: String,
     open: bool,
+    repeat_host: bool,
     friend: Visitor,
     mountain: Option<Mountain>,
     /// Why nobody can be let in.
@@ -278,6 +279,20 @@ impl Knocks {
 
 impl Net {
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_lobby(way: &Way) -> Result<Self, String> {
+        #[cfg(feature = "grpc")]
+        if *way == Way::InternetHost {
+            let mut net = Self::new(
+                Box::new(internet::Room::group()?),
+                "Waiting for a friend".into(),
+            );
+            net.repeat_host = true;
+            return Ok(net);
+        }
+        Self::open(way)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(way: &Way) -> Result<Self, String> {
         Ok(match way {
             #[cfg(feature = "grpc")]
@@ -347,6 +362,7 @@ impl Net {
             link,
             alone,
             open: false,
+            repeat_host: false,
             friend: Visitor::default(),
             mountain: None,
             trouble: None,
@@ -438,7 +454,7 @@ impl Net {
         if game.lobby.invited() {
             self.seen &= game.group_run();
         }
-        if !game.lobby.invited() || self.seen {
+        if (!game.lobby.invited() || self.seen) && (!self.repeat_host || self.open) {
             let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
             self.friend.tracks.look(&game.ride, jumped);
         }
@@ -551,7 +567,11 @@ impl Net {
                 Event::Rejoining => unreachable!("only public mountains rejoin"),
                 Event::Closed => {
                     self.forget();
-                    if game.lobby.invited() {
+                    if self.repeat_host {
+                        // VACANT is a live host, even when a replacement
+                        // already queued its greeting before this frame.
+                        self.trouble = None;
+                    } else if game.lobby.invited() {
                         self.trouble = Some("Your friend left the group");
                     }
                 }
@@ -629,7 +649,15 @@ impl Net {
         self.open = false;
         self.friend.peer = None;
         self.greeted = None;
-        self.friend.partner.leave();
+        if self.repeat_host {
+            // A new guest gets no earlier snow, voice, spray or poses.
+            // Discard pending remote cuts on follow, leaving the actual
+            // snow already under the host's skis untouched.
+            self.friend = Visitor::default();
+            self.voice = Voice::default();
+        } else {
+            self.friend.partner.leave();
+        }
         self.friend.tracks.part();
     }
 

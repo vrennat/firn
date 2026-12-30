@@ -1,9 +1,4 @@
 //! Conditions shared by an invited pair.
-//!
-//! Native shell integration: run `group_arrival(net, can_drop)` immediately
-//! after `shared_arrival(net)` every frame, even while paused. Set can_drop
-//! only for a focused, visible, unsuspended window with the tuning panel
-//! closed. Use `Lobby::locks_snow_tuning` for the panel and both slot paths.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -14,6 +9,8 @@ pub(super) struct Group {
     offline: Option<Offline>,
     meet: bool,
     departed: bool,
+    pub(super) join_on_arrival: bool,
+    destination: Option<(String, usize)>,
 }
 
 struct Offline {
@@ -34,6 +31,14 @@ impl Offline {
 }
 
 impl Group {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn new(join_on_arrival: bool) -> Self {
+        Self {
+            join_on_arrival,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn restore(&self, settings: &mut UserSettings) {
         if let Some(offline) = &self.offline {
             offline.restore(settings);
@@ -56,6 +61,26 @@ impl lobby::Lobby {
 }
 
 impl GameSession {
+    pub(super) fn group_detail(&self) -> String {
+        let (place, index) = if self.lobby.guest {
+            let Some(target) = self
+                .lobby
+                .group
+                .as_ref()
+                .and_then(|group| group.destination.as_ref())
+            else {
+                return "Waiting for the host’s mountain".into();
+            };
+            (&target.0, target.1)
+        } else {
+            (&self.settings.place, self.settings.weather_index)
+        };
+        let name = firn_world::mountain(place).map_or("Test Hill", |m| m.name.as_str());
+        self.weather_presets
+            .get(index)
+            .map_or_else(|| name.to_owned(), |w| format!("{name}   /   {}", w.name))
+    }
+
     pub(super) fn unsupported_group_conditions(&self) -> Option<&'static str> {
         if self.settings.weather_index >= self.custom_weather_index() {
             Some("Choose a weather preset before hosting.")
@@ -121,6 +146,14 @@ impl GameSession {
         };
         let meet = std::mem::take(&mut group.meet) && self.screen == Screen::Together;
         group.departed = net.group_departed();
+        group.join_on_arrival &= self.screen == Screen::Together;
+        let destination = net
+            .group_host()
+            .filter(|_| self.lobby.guest)
+            .map(|(host, _)| (host.place.as_str(), usize::from(host.weather)));
+        if destination != group.destination.as_ref().map(|(p, i)| (p.as_str(), *i)) {
+            group.destination = destination.map(|(p, i)| (p.to_owned(), i));
+        }
         let safe = can_drop
             && self.company.is_some()
             && !self.note_open
@@ -167,7 +200,11 @@ impl GameSession {
         };
         // Run numbers, pins and lap starts are local. Identical greetings
         // must not rebuild the ride or move a skier back to the gate.
-        if !meet && (!skiing || !self.group_skiing() || net.same_world()) {
+        let join = group.join_on_arrival && skiing;
+        if meet || join {
+            group.join_on_arrival = false;
+        }
+        if !meet && !join && (!skiing || !self.group_skiing() || net.same_world()) {
             return;
         }
         if self.settings.place != host.place {
@@ -230,6 +267,32 @@ mod tests {
         let mut net = net.unwrap();
         frame(game, &mut net, 0.);
         net
+    }
+
+    #[test]
+    fn pasted_invite_follows_a_skiing_host_only_on_first_arrival() {
+        let [a, b] = pair();
+        let mut host = hill();
+        let mut guest = hill();
+        host.apply_command(UiCommand::SelectWeather(2));
+        let mut send = open(&mut host, a, true);
+        let mut receive = open(&mut guest, b, false);
+        assert_eq!(guest.screen, Screen::Together);
+        host.together(Action::Meet);
+        frame(&mut host, &mut send, 0.10);
+        frame(&mut host, &mut send, 0.15);
+        guest.company = Some(receive.frame(&guest, 0.16));
+        guest.group_arrival(&receive, false);
+        assert_eq!(guest.screen, Screen::Together);
+        frame(&mut guest, &mut receive, 0.20);
+        assert_eq!(guest.screen, Screen::Skiing);
+        assert_eq!(guest.grounds(), host.grounds());
+        guest.apply_command(UiCommand::QuitToTitle);
+        guest.apply_command(UiCommand::OpenTogether);
+        frame(&mut host, &mut send, 0.30);
+        frame(&mut guest, &mut receive, 0.35);
+        assert_eq!(guest.screen, Screen::Together);
+        assert!(guest.group_detail().contains(&host.active_weather().name));
     }
 
     #[test]
