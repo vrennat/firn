@@ -382,6 +382,13 @@ impl Mountain {
             self.stamp(stamp, &mut land, seed)
         }
         fracture_rock(&mut land.h, n, seed, r);
+        // Freefall supplies the raw banks. Grade the neighboring pistes over
+        // them so the last bank does not rise across Ptarmigan's approach.
+        if self.id == crate::HOME
+            && let Some(drop) = self.drops.get(17).filter(|d| d.name == "Freefall")
+        {
+            freefall::sculpt(&mut land, drop, self.seed);
+        }
         for drop in &self.drops {
             if let Some(entry) = &drop.entry {
                 entry.sculpt(&mut land, drop.at, drop.line[0], seed);
@@ -399,11 +406,6 @@ impl Mountain {
         for way in &self.ways {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
-        }
-        if self.id == crate::HOME
-            && let Some(drop) = self.drops.get(17).filter(|d| d.name == "Freefall")
-        {
-            freefall::sculpt(&mut land, drop, self.seed);
         }
         let scape = &mut crate::shapes::Snowscape {
             h: &mut land.h,
