@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -245,6 +246,14 @@ def artifact(batch, step, name):
     return found[0]
 
 
+def guarded(target, cmd):
+    # The volume checker's argument parser consumes a bare -- even inside
+    # its --exec tail. Quote the complete fixed command as one argument.
+    if '--' in cmd:
+        cmd = ['/bin/bash', '-c', 'exec ' + shlex.join(cmd)]
+    return [*check.guard(target, 16), '--exec', *cmd]
+
+
 def suite(root, batch, env):
     # No dev overrides in the verification build. The executable includes rhythm.
     env = {**env, **check.profile(batch, Path(env['CARGO_TARGET_DIR'])),
@@ -296,11 +305,11 @@ def run(root: Path, batch: Path, step: str):
         # Cargo names each test binary on stderr. Adapter markers must come from stdout.
         with log.open('xb') as out, tempfile.TemporaryFile(dir=batch) as err:
             for cmd in commands[:-1]:
-                sp.run([*check.guard(target, 16), '--exec', *cmd], env=env, cwd=tree,
+                sp.run(guarded(target, cmd), env=env, cwd=tree,
                        check=True, stdout=out, stderr=sp.STDOUT)
             start = out.tell()
             try:
-                sp.run([*check.guard(target, 16), '--exec', *commands[-1]], env=env, cwd=tree,
+                sp.run(guarded(target, commands[-1]), env=env, cwd=tree,
                        check=True, stdout=out, stderr=sp.STDOUT if step == 'suite' else err)
             finally:
                 span = [start, out.tell()]

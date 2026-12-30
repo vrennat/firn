@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess as sp
 import tempfile
 import unittest
@@ -90,6 +91,9 @@ class Build(Temporary):
         self.assertEqual(env['FIRN_BATCH'], str(self.batch))
         self.assertEqual(env['FIRN_EXACT'], HEAD)
         cmd = args[args.index('--exec') + 1:]
+        self.assertNotIn('--', cmd)
+        if cmd[:2] == ['/bin/bash', '-c']:
+            cmd = shlex.split(cmd[2])[1:]
         if cmd[0] == str(check.CARGO):
             if cmd[1] == 'run':
                 stdout.write(self.output.get('inventory', INVENTORY).encode())
