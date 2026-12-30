@@ -665,7 +665,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let dx=dpdx(t.p);
     let dy=dpdy(t.p);
     // A machine has cut the built walls. Wind and sun have hardly had time for them.
-    let kept=select(t.a,vec4f(t.a.x,1.,t.a.zw),built);
+    let kept=vec4f(t.a.x,mix(t.a.y,1.,milled),t.a.zw);
     let fresh=untouched(w,normalize(t.normal),kept,t.b,pixelFoot.thin,dx,dy,travel*frame.groom.w);
     var landscape=vec3f(0.);
     var rangeNormal = vec3f(0.);
