@@ -28,6 +28,7 @@ pub static SCREEN_LABEL: LazyLock<String> = LazyLock::new(|| {
 
 #[test]
 fn packaged_version_has_three_numbers() {
+    assert_eq!(release(), env!("CARGO_PKG_VERSION"));
     let parts: Vec<_> = release().split('.').collect();
     assert_eq!(parts.len(), 3);
     assert!(parts.iter().all(|s| s.parse::<u32>().is_ok()));
