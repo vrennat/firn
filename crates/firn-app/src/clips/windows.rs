@@ -1,5 +1,6 @@
-//! Silent MP4 export on the clip worker. The sink writer supplies backpressure
+//! H.264 and AAC MP4 export on the clip worker. The sink writer supplies backpressure
 //! and drains synchronously on Finalize. No callbacks or render-thread waits.
+use super::foley::RATE;
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
 
 use ::windows::{
@@ -19,7 +20,7 @@ pub(super) struct Encoder {
     // on cancellation. Only finish() commits the MP4 index.
     writer: IMFSinkWriter,
     media: MediaFoundation,
-    stream: u32,
+    streams: [u32; 2],
     width: usize,
     fps: u32,
     frames: u32,
@@ -52,13 +53,13 @@ impl Encoder {
         let media = MediaFoundation::start().map_err(|e| {
             format!("Could not start Windows Media Foundation. Check the Media Feature Pack ({e})")
         })?;
-        let (writer, stream) = media
+        let (writer, streams) = media
             .writer(&name, width, height, fps)
-            .map_err(|e| format!("Could not open the Windows H.264 MP4 encoder ({e})"))?;
+            .map_err(|e| format!("Could not open the Windows H.264/AAC MP4 encoder ({e})"))?;
         Ok(Self {
             writer,
             media,
-            stream,
+            streams,
             width: width as usize,
             fps,
             frames: 0,
@@ -66,9 +67,12 @@ impl Encoder {
         })
     }
 
-    pub(super) fn push(&mut self, rgba: &[u8]) -> Result<(), String> {
+    pub(super) fn push(&mut self, rgba: &[u8], pcm: &[i16]) -> Result<(), String> {
         if rgba.len() != self.nv12.len() / 3 * 8 {
             return Err("Wrong RGBA frame size for Windows clip".into());
+        }
+        if pcm.len() != (RATE / self.fps * 2) as usize {
+            return Err("Wrong stereo frame size for Windows clip".into());
         }
         if self.frames >= self.fps * 60 {
             return Err("Clip too long".into());
@@ -77,11 +81,16 @@ impl Encoder {
         let start = timestamp(self.frames, self.fps);
         let duration = timestamp(next, self.fps) - start;
         to_nv12(rgba, self.width, &mut self.nv12);
-        self.media
-            .sample(&self.nv12, start, duration)
-            // SAFETY: the sample owns its buffer and stream belongs to this writer.
-            .and_then(|sample| unsafe { self.writer.WriteSample(self.stream, &sample) })
-            .map_err(|e| format!("Windows failed to encode frame {next} ({e})"))?;
+        // NV12 and interleaved PCM share the same boundaries, including
+        // the occasional extra 100 ns tick at 60 fps.
+        let buffers = [self.nv12.as_slice(), bytemuck::cast_slice(pcm)];
+        for (stream, bytes) in self.streams.into_iter().zip(buffers) {
+            self.media
+                .sample(bytes, start, duration)
+                // SAFETY: the sample owns its buffer and stream belongs to this writer.
+                .and_then(|sample| unsafe { self.writer.WriteSample(stream, &sample) })
+                .map_err(|e| format!("Windows failed to encode frame {next} ({e})"))?;
+        }
         self.frames = next;
         Ok(())
     }
@@ -220,23 +229,27 @@ impl MediaFoundation {
         width: u32,
         height: u32,
         fps: u32,
-    ) -> WinResult<(IMFSinkWriter, u32)> {
+    ) -> WinResult<(IMFSinkWriter, [u32; 2])> {
         assert_eq!(name.last(), Some(&0));
         // SAFETY: name is a terminated UTF-16 string. The factory
         // returns an owned IMFSinkWriter on success. All GUIDs and media
-        // types stay valid for the calls and both types share the same size,
-        // cadence and color space.
+        // types stay valid for the calls. Each input matches the dimensions
+        // or channel count and timing of its corresponding output.
         unsafe {
             let mut raw = null_mut();
             (self.create_writer)(PCWSTR(name.as_ptr()), null_mut(), null_mut(), &mut raw).ok()?;
             let writer = IMFSinkWriter::from_abi(raw)?;
-            let video = |subtype: &GUID| -> WinResult<IMFMediaType> {
+            let media_type = |major: &GUID, subtype: &GUID| -> WinResult<IMFMediaType> {
                 let mut raw = null_mut();
                 (self.create_type)(&mut raw).ok()?;
                 let ty = IMFMediaType::from_abi(raw)?;
-                let pair = |a: u32, b: u32| (u64::from(a) << 32) | u64::from(b);
-                ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                ty.SetGUID(&MF_MT_MAJOR_TYPE, major)?;
                 ty.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                Ok(ty)
+            };
+            let video = |subtype: &GUID| -> WinResult<IMFMediaType> {
+                let ty = media_type(&MFMediaType_Video, subtype)?;
+                let pair = |a: u32, b: u32| (u64::from(a) << 32) | u64::from(b);
                 ty.SetUINT64(&MF_MT_FRAME_SIZE, pair(width, height))?;
                 ty.SetUINT64(&MF_MT_FRAME_RATE, pair(fps, 1))?;
                 ty.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
@@ -247,18 +260,33 @@ impl MediaFoundation {
                 ty.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
                 Ok(ty)
             };
+            let audio = |subtype: &GUID, bytes: u32| -> WinResult<IMFMediaType> {
+                let ty = media_type(&MFMediaType_Audio, subtype)?;
+                ty.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+                ty.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
+                ty.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+                ty.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes)?;
+                Ok(ty)
+            };
             let output = video(&MFVideoFormat_H264)?;
             // Match the Mac writer, including for smaller portrait frames.
             let bitrate = (width * height * fps / 5).clamp(6_000_000, 24_000_000);
             output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
-            let stream = writer.AddStream(&output)?;
+            let aac = audio(&MFAudioFormat_AAC, 20_000)?; // 160 kb/s
+            aac.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?; // raw AAC for MP4
+            aac.SetUINT32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29)?;
+            let picture = writer.AddStream(&output)?;
+            let sound = writer.AddStream(&aac)?;
             let input = video(&MFVideoFormat_NV12)?;
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, width)?;
             input.SetUINT32(&MF_MT_SAMPLE_SIZE, width * height * 3 / 2)?;
-            writer.SetInputMediaType(stream, &input, None)?;
+            let pcm = audio(&MFAudioFormat_PCM, RATE * 4)?;
+            pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            writer.SetInputMediaType(picture, &input, None)?;
+            writer.SetInputMediaType(sound, &pcm, None)?;
             writer.BeginWriting()?;
-            Ok((writer, stream))
+            Ok((writer, [picture, sound]))
         }
     }
 
@@ -346,7 +374,8 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let path = Path::new(&folder).join("synthetic.mp4");
         let mut encoder = Encoder::new(&path, 1280, 720, 30).unwrap();
-        assert!(encoder.push(&[]).is_err());
+        let pcm = [0; (RATE / 30 * 2) as usize];
+        assert!(encoder.push(&[], &pcm).is_err());
         let mut rgba = vec![0; 1280 * 720 * 4];
         // The white bar moves right across red sky and blue ground for one second.
         for frame in 0..30 {
@@ -360,13 +389,13 @@ mod tests {
                 };
                 pixel.copy_from_slice(&color);
             }
-            encoder.push(&rgba).unwrap();
+            encoder.push(&rgba, &pcm).unwrap();
         }
         encoder.finish().unwrap();
         assert!(Encoder::new(&path, 1280, 720, 30).is_err());
         let mp4 = std::fs::read(&path).unwrap();
         assert_eq!(&mp4[4..8], b"ftyp");
-        for atom in [b"avc1", b"mdat", b"moov"] {
+        for atom in [b"avc1", b"mp4a", b"mdat", b"moov"] {
             assert!(mp4.windows(4).any(|bytes| bytes == atom));
         }
         eprintln!("Inspect {}", path.display());

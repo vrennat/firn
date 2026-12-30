@@ -2,6 +2,10 @@
 //! The display can wait for the encoder. The file never samples the desktop,
 //! the overlay, microphone, or audio mix.
 mod file;
+#[cfg(any(windows, target_os = "macos"))]
+mod foley;
+#[cfg(any(windows, target_os = "macos"))]
+use foley::Cues;
 #[cfg(target_os = "macos")]
 mod macos;
 pub(crate) mod smoke;
@@ -15,7 +19,7 @@ use windows::Encoder;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod ffmpeg;
 #[cfg(not(any(windows, target_os = "macos")))]
-use ffmpeg::Encoder;
+use ffmpeg::{Cues, Encoder};
 
 use crate::{
     game::{
@@ -48,7 +52,7 @@ struct Job {
     image: Option<Texture>,
     count: usize,
     sent: usize,
-    draw: bool,
+    pending: Option<Cues>,
 }
 
 #[derive(Default)]
@@ -97,7 +101,7 @@ impl Clips {
             image: None,
             count,
             sent: 0,
-            draw: true,
+            pending: Some(Cues::at(session)),
         });
         session.playback.clip = ClipState::Saving(0.);
         Ok(())
@@ -170,9 +174,9 @@ impl Clips {
                 }
                 session.playback.clip =
                     ClipState::Saving((job.sent as f32 / job.count as f32).min(0.99));
-                if !job.draw && job.sent < job.count && job.worker.ready(job.sent) {
+                if job.pending.is_none() && job.sent < job.count && job.worker.ready(job.sent) {
                     session.step_movie(1. / f64::from(FPS));
-                    job.draw = true;
+                    job.pending = Some(Cues::at(session));
                 }
             }
             _ => {}
@@ -191,7 +195,7 @@ impl Clips {
         let Some(job) = &mut self.job else {
             return scene(renderer, target, window);
         };
-        if job.draw {
+        if let Some(cues) = job.pending.take() {
             let image = texture(
                 &gpu.device,
                 "Replay clip",
@@ -213,11 +217,10 @@ impl Clips {
             });
             export.render(gpu, renderer, &view, scene);
             // A disconnected writer reports its specific error through poll.
-            if job.worker.push(image.clone()).is_ok() {
+            if job.worker.push(image.clone(), cues).is_ok() {
                 job.sent += 1;
             }
             job.image = Some(image);
-            job.draw = false;
         }
         if let Some(image) = &job.image {
             let mut cmd = gpu.device.create_command_encoder(&Default::default());

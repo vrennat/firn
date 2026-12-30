@@ -2,9 +2,13 @@
 // Every call drains temporary objects, including on hosts without a run loop.
 #import <AVFoundation/AVFoundation.h>
 
+static const uint32_t audioRate = 48000;
+
 @interface FirnMovie : NSObject
 @property(nonatomic, strong) AVAssetWriter *writer;
 @property(nonatomic, strong) AVAssetWriterInput *track;
+@property(nonatomic, strong) AVAssetWriterInput *audio;
+@property(nonatomic, strong) AVAudioFormat *pcm;
 @property(nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *pixels;
 @property(nonatomic) int32_t rate;
 @property(nonatomic) int64_t count;
@@ -33,8 +37,23 @@ static void *openMovie(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
         AVAssetWriterInput *track = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
                                                                        outputSettings:settings];
         if (!track || ![writer canAddInput:track]) return NULL;
-        track.expectsMediaDataInRealTime = NO;
+        // We push both inputs in lockstep. Offline interleaving can hold one
+        // input until the other has advanced several frames. Ask for push
+        // readiness, still waiting for both and using only our explicit clock.
+        track.expectsMediaDataInRealTime = YES;
         [writer addInput:track];
+        AVAudioFormat *pcm = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16
+            sampleRate:audioRate channels:2 interleaved:YES];
+        if (!pcm) return NULL;
+        NSDictionary *aac = @{
+            AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @(audioRate),
+            AVNumberOfChannelsKey: @2, AVEncoderBitRateKey: @160000,
+        };
+        AVAssetWriterInput *audio = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
+            outputSettings:aac sourceFormatHint:pcm.formatDescription];
+        if (!audio || ![writer canAddInput:audio]) return NULL;
+        audio.expectsMediaDataInRealTime = YES;
+        [writer addInput:audio];
         NSDictionary *attrs = @{
             (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (__bridge NSString *)kCVPixelBufferWidthKey: @(w),
@@ -50,6 +69,8 @@ static void *openMovie(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
         FirnMovie *movie = [FirnMovie new];
         movie.writer = writer;
         movie.track = track;
+        movie.audio = audio;
+        movie.pcm = pcm;
         movie.pixels = pixels;
         movie.rate = (int32_t)fps;
         movie.width = w;
@@ -58,13 +79,34 @@ static void *openMovie(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
     }
 }
 
-static bool writeFrame(void *handle, const uint8_t *rgba, size_t length) {
+// The writer can retain a sample after returning to Rust. Give Core Media
+// its own copy of exactly one exposure of stereo PCM.
+static bool writeAudio(FirnMovie *movie, const int16_t *pcm, size_t count, CMTime time) {
+    size_t bytes = count * sizeof(*pcm);
+    CMBlockBufferRef data = NULL;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, bytes, NULL, NULL, 0, bytes,
+                                         kCMBlockBufferAssureMemoryNowFlag, &data)) return false;
+    CMSampleBufferRef sample = NULL;
+    @try {
+        if (CMBlockBufferReplaceDataBytes(pcm, data, 0, bytes)) return false;
+        if (CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, data,
+            movie.pcm.formatDescription, count / 2, time, NULL, &sample)) return false;
+        return [movie.audio appendSampleBuffer:sample];
+    } @finally {
+        if (sample) CFRelease(sample);
+        CFRelease(data);
+    }
+}
+
+static bool writeFrame(void *handle, const uint8_t *rgba, size_t length,
+                       const int16_t *pcm, size_t count) {
     @autoreleasepool {
         FirnMovie *movie = (__bridge FirnMovie *)handle;
         size_t w = movie.width, h = movie.height;
-        if (length != 4 * w * h || movie.count >= 60 * movie.rate) return false;
+        if (length != 4 * w * h || count != 2 * (audioRate / movie.rate) ||
+            movie.count >= 60 * movie.rate) return false;
         double deadline = NSProcessInfo.processInfo.systemUptime + 4;
-        while (!movie.track.readyForMoreMediaData) {
+        while (!movie.track.readyForMoreMediaData || !movie.audio.readyForMoreMediaData) {
             if (movie.writer.status != AVAssetWriterStatusWriting ||
                 NSProcessInfo.processInfo.systemUptime >= deadline) return false;
             [NSThread sleepForTimeInterval:0.002];
@@ -92,7 +134,8 @@ static bool writeFrame(void *handle, const uint8_t *rgba, size_t length) {
             }
             CVPixelBufferUnlockBaseAddress(frame, 0);
             CMTime time = CMTimeMake(movie.count, movie.rate);
-            ok = valid && [movie.pixels appendPixelBuffer:frame withPresentationTime:time];
+            ok = valid && [movie.pixels appendPixelBuffer:frame withPresentationTime:time]
+                       && writeAudio(movie, pcm, count, time);
         } @finally {
             CVPixelBufferRelease(frame);
         }
@@ -110,6 +153,7 @@ static bool closeMovie(void *handle, bool finish) {
             return false;
         }
         [movie.track markAsFinished];
+        [movie.audio markAsFinished];
         [movie.writer endSessionAtSourceTime:CMTimeMake(movie.count, movie.rate)];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [movie.writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
@@ -131,10 +175,11 @@ void *firn_movie_open(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
     }
 }
 
-bool firn_movie_frame(void *handle, const uint8_t *rgba, size_t length) {
-    if (!handle || !rgba) return false;
+bool firn_movie_frame(void *handle, const uint8_t *rgba, size_t length,
+                      const int16_t *pcm, size_t count) {
+    if (!handle || !rgba || !pcm) return false;
     @try {
-        return writeFrame(handle, rgba, length);
+        return writeFrame(handle, rgba, length, pcm, count);
     } @catch (NSException *exception) {
         return false;
     }

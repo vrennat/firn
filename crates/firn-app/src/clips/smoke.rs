@@ -52,7 +52,7 @@ pub(crate) fn save(
         if Instant::now() >= deadline {
             return Err("Clip check timed out".into());
         }
-        if job.draw {
+        if job.pending.is_some() {
             if game.take_camera_cut() {
                 renderer.camera_cut();
             }

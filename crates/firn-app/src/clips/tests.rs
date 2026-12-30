@@ -229,7 +229,7 @@ fn export_jump() {
         let mut frames = 0;
         while let Some(job) = &clips.job {
             assert!(Instant::now() < deadline);
-            if job.draw {
+            if job.pending.is_some() {
                 let t = game.replay_player.as_ref().unwrap().replay_time();
                 if let Some(old) = last {
                     assert!((t - old - 0.005_f64).abs() < 1e-9);
@@ -308,13 +308,88 @@ fn encode_full_minute() {
     std::fs::create_dir(&folder).unwrap();
     let path = folder.join("minute.mp4");
     let mut encoder = Encoder::new(&path, 160, 96, FPS).unwrap();
-    let rgba = vec![0; 160 * 96 * 4];
-    for frame in 1..=60 * FPS {
+    let mut rgba = vec![0; 160 * 96 * 4];
+    let mut pcm = [0; foley::SAMPLES];
+    assert!(encoder.push(&rgba, &[]).is_err());
+    // Matching flashes and clicks one second from either end make a
+    // constant offset distinguishable from drift in the decoded tracks.
+    for frame in 0..60 * FPS {
+        let marker = frame == FPS || frame == 59 * FPS;
+        rgba.fill(if marker { 255 } else { 0 });
+        pcm[..2].fill(if marker { 24_000 } else { 0 });
         encoder
-            .push(&rgba)
-            .unwrap_or_else(|e| panic!("frame {frame}: {e}"));
+            .push(&rgba, &pcm)
+            .unwrap_or_else(|e| panic!("frame {}: {e}", frame + 1));
     }
-    assert!(encoder.push(&rgba).is_err());
+    assert!(encoder.push(&rgba, &pcm).is_err());
     encoder.finish().unwrap();
-    assert!(std::fs::metadata(path).unwrap().len() > 1000);
+    let mp4 = std::fs::read(path).unwrap();
+    for track in [b"avc1", b"mp4a"] {
+        assert!(mp4.windows(4).any(|bytes| bytes == track));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn effects_follow_the_movie_clock_and_ignore_the_live_mix() {
+    use crate::audio::{DEFAULT_SAMPLE_RATE, Synth};
+    use firn_sim::snapshot::{SimEvent, Snapshot};
+
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.apply_command(UiCommand::DropTestHill);
+    let cfg = ReplayConfig::default();
+    let mut tape = ReplayBuffer::new(&cfg);
+    let mut s = Snapshot::default();
+    s.velocity.z = 21.;
+    for i in 0..=120 {
+        s.time = f64::from(i) / 120.;
+        s.events.clear();
+        if i == 11 {
+            s.events.push(SimEvent::Landing { speed: 9. });
+        }
+        tape.record(&s, &[], &[]);
+    }
+    let mut player = ReplayPlayer::new(tape.freeze_clip(), &*game.ride.hill, cfg);
+    toggle_slow_motion(&mut player);
+    toggle_pause(&mut player);
+    game.replay_player = Some(player);
+    game.screen = Screen::Replay;
+    const FRAMES: usize = 30;
+    let mut render = |full, omit_landing, volume| {
+        game.settings.volumes.master = volume;
+        game.playback.clip = if full {
+            ClipState::RequestedFull
+        } else {
+            ClipState::Requested
+        };
+        let saved = Bookmark::start(&mut game, 0.).unwrap();
+        let mut synth = Synth::new(DEFAULT_SAMPLE_RATE, Default::default());
+        let mut output = Vec::new();
+        for frame in 0..FRAMES {
+            if frame > 0 {
+                game.step_movie(1. / f64::from(FPS));
+            }
+            if omit_landing {
+                game.last_snapshot.events.clear();
+            }
+            output.push(Cues::at(&game).render(&mut synth, frame, FRAMES));
+        }
+        saved.restore(&mut game);
+        output
+    };
+    // The event at 11/120 s crosses frame 6 at 1x and frame 19 at 0.3x.
+    for (full, expected) in [(true, 6), (false, 19)] {
+        let take = render(full, false, 1.);
+        let muted = render(full, false, 0.);
+        let wind = render(full, true, 1.);
+        assert!(take == muted);
+        assert!(wind.iter().flatten().any(|s| s.unsigned_abs() > 100));
+        assert_eq!(
+            take.iter().zip(&wind).position(|(a, b)| a != b),
+            Some(expected)
+        );
+        assert_eq!(take.len() * foley::SAMPLES, 48_000);
+        assert_eq!(&take[0][..2], &[0, 0]);
+        assert_eq!(&take[FRAMES - 1][foley::SAMPLES - 2..], &[0, 0]);
+    }
 }

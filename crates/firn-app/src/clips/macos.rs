@@ -1,5 +1,5 @@
 //! AVFoundation on the encoding thread. The bridge copies each row into
-//! its own pixel buffer before returning to Rust.
+//! its own pixel buffer and retains a copy of the associated PCM.
 use std::{
     ffi::{CString, c_char, c_void},
     os::unix::ffi::OsStrExt,
@@ -9,7 +9,13 @@ use std::{
 
 unsafe extern "C" {
     fn firn_movie_open(path: *const c_char, w: u32, h: u32, fps: u32) -> *mut c_void;
-    fn firn_movie_frame(handle: *mut c_void, rgba: *const u8, length: usize) -> bool;
+    fn firn_movie_frame(
+        handle: *mut c_void,
+        rgba: *const u8,
+        length: usize,
+        pcm: *const i16,
+        count: usize,
+    ) -> bool;
     fn firn_movie_close(handle: *mut c_void, finish: bool) -> bool;
 }
 
@@ -25,11 +31,19 @@ impl Encoder {
         Ok(Self(Some(handle)))
     }
 
-    pub(super) fn push(&mut self, rgba: &[u8]) -> Result<(), String> {
+    pub(super) fn push(&mut self, rgba: &[u8], pcm: &[i16]) -> Result<(), String> {
         let handle = self.0.unwrap();
         // SAFETY: exclusive access to the live handle. The bridge validates
-        // the byte count and keeps no pointer to this frame after the call.
-        if unsafe { firn_movie_frame(handle.as_ptr(), rgba.as_ptr(), rgba.len()) } {
+        // both lengths and copies both slices before returning.
+        if unsafe {
+            firn_movie_frame(
+                handle.as_ptr(),
+                rgba.as_ptr(),
+                rgba.len(),
+                pcm.as_ptr(),
+                pcm.len(),
+            )
+        } {
             Ok(())
         } else {
             Err("Couldn’t encode this frame".into())

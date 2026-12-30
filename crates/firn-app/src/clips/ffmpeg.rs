@@ -6,6 +6,14 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
+// This fallback accepts only video on stdin.
+pub(super) struct Cues;
+impl Cues {
+    pub fn at(_: &crate::game::GameSession) -> Self {
+        Self
+    }
+}
+
 pub(super) struct Encoder {
     child: Child,
     bytes: usize,
