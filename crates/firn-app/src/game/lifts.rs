@@ -2,6 +2,7 @@
 //! can open a station. The map cursor can never move the boarding point.
 use super::*;
 use firn_world::scenery::LiftKind;
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Lift {
@@ -18,7 +19,7 @@ struct Connection {
 }
 
 impl Lift {
-    /// The run the player asked for, including the leg after a change.
+    /// The final run, even if there are several changes ahead.
     pub fn destination(self) -> usize {
         self.change.map_or(self.drop, |leg| leg.destination)
     }
@@ -28,6 +29,19 @@ impl Lift {
         let m = game.ride.hill.world()?.mountain();
         Some(&m.stations.get(change.station)?.name)
     }
+}
+
+/// One possible unload. Several runs can share a cable, and only some
+/// of their gates may be within reach of the next lift.
+struct Leg {
+    lift: Lift,
+    exit: DVec3,
+    approach: f64,
+    walk: f64,
+}
+
+fn flat(p: DVec3) -> DVec2 {
+    DVec2::new(p.x, p.z)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +80,99 @@ impl Ascent {
 impl GameSession {
     /// Small park lifts have a smaller apron. Leave enough room on a
     /// mountain to brake beside the station without hitting its supports.
+    fn lift_legs(&self, world: &World, here: DVec3) -> impl Iterator<Item = Leg> {
+        const MAX_WALK: f64 = 105.;
+        let reach = (world.size() * 0.063).clamp(42., 110.);
+        world
+            .ropes()
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == LiftKind::Gondola)
+            .filter_map(move |(rope, r)| {
+                let bottom = *r.posts.first()?;
+                let top = *r.posts.last()?;
+                let approach = flat(here).distance(flat(bottom));
+                if approach > reach || top.y <= bottom.y {
+                    return None;
+                }
+                // The posts are overhead. Measure both walks on snow.
+                let bottom = bottom.with_y(world.height(bottom.x, bottom.z));
+                let top = top.with_y(world.height(top.x, top.z));
+                if (here.y - bottom.y).abs() > 32. || top.y <= bottom.y {
+                    return None;
+                }
+                Some((rope, flat(bottom), top, approach))
+            })
+            .flat_map(move |(rope, bottom, top, approach)| {
+                world
+                    .drop_points()
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(drop, point)| {
+                        let walk = point.position.distance(top);
+                        if walk > MAX_WALK {
+                            return None;
+                        }
+                        // Rank shared starts together, but check the exact gate
+                        // the skier will occupy before promising another lift.
+                        let gate = self.departure(world, drop).ok()?;
+                        let mut exit = point.position;
+                        if (gate.x, gate.z) != (exit.x, exit.z) {
+                            exit = DVec3::new(gate.x, world.height(gate.x, gate.z), gate.z);
+                        }
+                        (exit.distance(top) <= MAX_WALK).then_some(Leg {
+                            lift: Lift {
+                                rope,
+                                bottom,
+                                drop,
+                                change: None,
+                            },
+                            exit,
+                            approach,
+                            walk,
+                        })
+                    })
+            })
+    }
+
+    /// Breadth first for the fewest changes. Keep only the first ride and
+    /// replan from the skier's actual position after every unload.
+    fn connecting_lift(&self, world: &World, local: Vec<Leg>, destination: usize) -> Option<Lift> {
+        // Different gates on one apron need not reach the same ropes.
+        let mut seen = vec![false; world.drop_points().len()];
+        let mut queue = VecDeque::new();
+        for leg in local {
+            if !seen[leg.lift.drop] {
+                seen[leg.lift.drop] = true;
+                queue.push_back((leg.lift, leg.exit));
+            }
+        }
+        while let Some((first, exit)) = queue.pop_front() {
+            for (station, stop) in world.mountain().stations.iter().enumerate() {
+                if flat(exit).distance(stop.at.into()) > 42. {
+                    continue;
+                }
+                let mut ride = first;
+                ride.change.get_or_insert(Connection {
+                    station,
+                    destination,
+                });
+                for next in self.lift_legs(world, exit) {
+                    let drop = next.lift.drop;
+                    if seen[drop] || !stop.departures.contains(&drop) {
+                        continue;
+                    }
+                    if drop == destination {
+                        return Some(ride);
+                    }
+                    seen[drop] = true;
+                    queue.push_back((ride, next.exit));
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn nearby_lift(&self) -> Option<Lift> {
         if (self.screen == Screen::MountainMap && self.map.from_title)
             || !matches!(self.screen, Screen::Skiing | Screen::MountainMap)
@@ -87,80 +194,34 @@ impl GameSession {
         if world.mountain().courses.iter().any(|c| !c.plan.through) {
             return None;
         }
-        let p = self.last_snapshot.com;
-        let flat = |p: DVec3| DVec2::new(p.x, p.z);
-        let reach = (world.size() * 0.063).clamp(42., 110.);
         let planning = self.screen == Screen::MountainMap;
         let prefer = if planning {
             self.map.selected
         } else {
             self.settings.drop_index
         };
-        // Where a station serves a shared saddle, respect the selected line.
-        // A remote peak is never a destination, even on a short lift.
-        world
-            .ropes()
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.kind == LiftKind::Gondola)
-            .filter_map(|(index, rope)| {
-                let bottom = *rope.posts.first()?;
-                let top = *rope.posts.last()?;
-                let distance = flat(p).distance(flat(bottom));
-                if distance > reach || top.y <= bottom.y {
-                    return None;
-                }
-                // The rope posts are overhead. Measure both walks on snow.
-                let top = top.with_y(world.height(top.x, top.z));
-                let bottom = bottom.with_y(world.height(bottom.x, bottom.z));
-                if (p.y - bottom.y).abs() > 32. {
-                    return None;
-                }
-                let (drop, exit) = world
-                    .drop_points()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| d.position.distance(top) <= 105.)
-                    .min_by(|(i, a), (j, b)| {
-                        (*i != prefer).cmp(&(*j != prefer)).then_with(|| {
-                            a.position
-                                .distance_squared(top)
-                                .total_cmp(&b.position.distance_squared(top))
-                        })
-                    })?;
-                // An explicit map choice can include one change. Only a
-                // lift that actually ends on the next apron can serve it.
-                let change = if planning && drop != prefer {
-                    world
-                        .mountain()
-                        .stations
-                        .iter()
-                        .position(|station| {
-                            station.departures.contains(&prefer)
-                                && flat(exit.position).distance(station.at.into()) <= 42.
-                        })
-                        .map(|station| Connection {
-                            station,
-                            destination: prefer,
-                        })
-                } else {
-                    None
-                };
-                Some((
-                    distance,
-                    Lift {
-                        rope: index,
-                        bottom: flat(bottom),
-                        drop,
-                        change,
-                    },
-                ))
-            })
-            .min_by(|(a, x), (b, y)| {
-                let order = |l: &Lift| (planning && l.drop == prefer, l.change.is_some());
-                order(y).cmp(&order(x)).then_with(|| a.total_cmp(b))
-            })
-            .map(|(_, l)| l)
+        // Off the map, board the closest rope and repeat the same line
+        // where possible. On the map a direct ride wins across all ropes.
+        let local = self.lift_legs(world, self.last_snapshot.com);
+        let order = |a: &Leg, b: &Leg| {
+            let chosen = |leg: &Leg| leg.lift.drop == prefer;
+            (planning && chosen(b))
+                .cmp(&(planning && chosen(a)))
+                .then(a.approach.total_cmp(&b.approach))
+                .then(a.lift.rope.cmp(&b.lift.rope))
+                .then(chosen(b).cmp(&chosen(a)))
+                .then(a.walk.total_cmp(&b.walk))
+        };
+        if !planning || world.mountain().stations.is_empty() {
+            return local.min_by(order).map(|leg| leg.lift);
+        }
+        let mut local: Vec<_> = local.collect();
+        local.sort_by(order);
+        let nearest = local.first()?.lift;
+        if nearest.drop == prefer {
+            return Some(nearest);
+        }
+        self.connecting_lift(world, local, prefer).or(Some(nearest))
     }
 
     pub(super) fn board(&mut self) -> bool {
@@ -238,3 +299,6 @@ impl GameSession {
         self.show_banner(self.mapped_place().lines[lift.drop].0.clone(), 2.0);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

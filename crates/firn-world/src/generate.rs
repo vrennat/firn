@@ -1,5 +1,8 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
+mod freefall;
+pub(crate) mod kilometre;
+
 use crate::park::{Park, Plan};
 use crate::{
     Mountain, Mountainside,
@@ -397,6 +400,11 @@ impl Mountain {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
         }
+        if self.id == crate::HOME
+            && let Some(drop) = self.drops.get(17).filter(|d| d.name == "Freefall")
+        {
+            freefall::sculpt(&mut land, drop, self.seed);
+        }
         let scape = &mut crate::shapes::Snowscape {
             h: &mut land.h,
             mask: &mut land.mask,
@@ -411,6 +419,16 @@ impl Mountain {
         // a dam across the way in.
         for shape in &self.curved.list {
             bed(&mut land, shape);
+        }
+        // The surveyed speed chute has its final grade after the general
+        // drainage pass. Its local cut must not regrade the surrounding runs.
+        if self.id == crate::HOME
+            && let Some(drop) = self
+                .drops
+                .get(kilometre::DROP)
+                .filter(|d| kilometre::is_drop(d))
+        {
+            kilometre::sculpt(&mut land, drop);
         }
         Mountainside {
             mountain: self.clone(),

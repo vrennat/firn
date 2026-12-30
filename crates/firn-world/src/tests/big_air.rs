@@ -28,7 +28,7 @@ fn alderhorn_big_air() {
     let jumps: Vec<_> = all.iter().filter(|j| j.line == BIG_AIR).collect();
     assert_eq!(jumps.len(), 3);
     let mut failures = Vec::new();
-    for index in [0, 1, 3] {
+    for index in [0, 1, 3, 6] {
         let weather = &presets()[index];
         w.apply_with_workers(weather, &SnowTuning::default(), 1);
         let dp = &w.drop_points()[BIG_AIR];
@@ -38,8 +38,33 @@ fn alderhorn_big_air() {
             heading: dp.facing.with_y(0.).normalize(),
             speed: 2.5,
         };
-        let setup = Setup::in_weather(SkiPreset::AllMountain, weather);
+        let ski = if index == 6 {
+            SkiPreset::FlatTail
+        } else {
+            SkiPreset::AllMountain
+        };
+        let setup = Setup::in_weather(ski, weather);
         let mut sim = Sim::new(&w, start, setup);
+        // Make the moves with ordinary stick inputs on a fresh approach.
+        // Hold through the first spin before tipping into the double.
+        if index == 0 {
+            for release in [4.2, 4.35] {
+                first_turn(&w, &sim, jumps[0], [6, -2], release, |elapsed| {
+                    if elapsed < 1.3 {
+                        [1., 0.]
+                    } else {
+                        let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+                        [diagonal, -diagonal]
+                    }
+                });
+            }
+        } else if index == 6 {
+            // The slower wet approach still has room to open early or late.
+            for offset in [-0.15, 0., 0.15] {
+                first_turn(&w, &sim, jumps[0], [0, -2], 2.9 + offset, |_| [0., -1.]);
+                first_turn(&w, &sim, jumps[0], [6, 0], 3.4 + offset, |_| [1., 0.]);
+            }
+        }
         // Include early and late flicks in the default weather.
         for way in WAYS {
             let offsets: &[f64] = if index == 0 && way.pop {
@@ -89,16 +114,16 @@ fn link_jumps(
         println!("{run} {} at {at:.3?}: {told:.5?}", jump.name);
         // Get to a first trick quickly, with extra airtime for a tuck.
         let first = index == 0;
-        let required = if way.tuck {
-            2.5
-        } else if first {
-            1.5
-        } else {
-            1.
+        let (speed, air, high) = match (first, way.tuck) {
+            (true, true) => (27., 4., 11.),
+            (true, false) => (21., 2.2, 5.),
+            (false, true) => (30., 2.5, 6.),
+            (false, false) => (14., 1., 2.),
         };
         if (first && at.is_none_or(|t| t > 8.))
-            || told.air < required
-            || told.high <= 2.
+            || told.speed < speed
+            || told.air < air
+            || told.high <= high
             || told.climb <= 1.
             || told.fell
             || told.share >= 0.98
@@ -202,5 +227,53 @@ fn first_grab(w: &World, sim: &mut Sim, jump: &Leap) {
                 result,
                 Some((Some(Grab::Safety), Landed::Clean | Landed::Sketchy))
             )
+    );
+}
+
+// Pop out of a tuck, turn with the left stick and open up before the catch.
+// The event counts half turns for spins and full turns for flips. Keep skiing
+// past the event so a late fall cannot pass as a landed trick.
+fn first_turn(
+    w: &World,
+    start: &Sim,
+    jump: &Leap,
+    target: [i8; 2],
+    release: f64,
+    stick: impl Fn(f64) -> [f64; 2],
+) {
+    let mut sim = start.clone();
+    let mut lip = None;
+    let mut result = None;
+    let way = Way {
+        tuck: true,
+        pop: true,
+    };
+    let told = ride(w, jump, &mut sim, |sim, past| {
+        let s = sim.snapshot();
+        for event in &s.events {
+            if let SimEvent::Trick { trick, landed } = *event {
+                result = Some(([trick.spins, trick.flips], landed));
+            }
+        }
+        if past >= 0. {
+            lip.get_or_insert(s.time);
+        }
+        let elapsed = lip.map_or(0., |t| s.time - t);
+        let [spin, flip] = if (0.05..release).contains(&elapsed) {
+            stick(elapsed)
+        } else {
+            [0., 0.]
+        };
+        let before = -past / s.velocity.z.max(1.);
+        InputFrame::from_axes(spin, flip, 1., 0., Buttons::default())
+            .with_body(way.body(before), 0.)
+    });
+    println!("Turns {target:?}, released at {release:.2}: {result:?}, {told:.3?}");
+    assert!(
+        !told.fell
+            && told.share < 0.98
+            && sim.snapshot().mode == SkierMode::Skiing
+            && result == Some((target, Landed::Clean)),
+        "{target:?}, released at {release}: {result:?}, {told:.3?}"
     );
 }
