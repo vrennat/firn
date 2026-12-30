@@ -15,6 +15,8 @@ mod group;
 #[cfg(feature = "grpc")]
 mod grpc;
 #[cfg(feature = "grpc")]
+mod guest;
+#[cfg(feature = "grpc")]
 mod mountain;
 #[cfg(feature = "grpc")]
 use grpc::Socket;
@@ -77,7 +79,7 @@ struct State {
     stop: AtomicBool,
     sent: AtomicU64,
     #[cfg(feature = "grpc")]
-    group: std::sync::OnceLock<std::sync::Mutex<group::Inbox>>,
+    pair: std::sync::OnceLock<std::sync::Mutex<group::Inbox>>,
     #[cfg(feature = "grpc")]
     public_pending: AtomicUsize,
     #[cfg(feature = "grpc")]
@@ -102,6 +104,12 @@ impl Drop for Worker {
 
 impl Room {
     pub(super) fn open(code: Option<Invite>) -> Result<Self, String> {
+        #[cfg(feature = "grpc")]
+        if let Some(code) = code {
+            return Self::start(1, move |_, _, state, worker| {
+                guest::run(&code, state, worker)
+            });
+        }
         Self::start(RELAY_WINDOW, move |outgoing, notify, state, worker| {
             run(code, outgoing, notify, state, worker)
         })
@@ -180,8 +188,11 @@ impl Link for Room {
 
     fn invitation(&self) -> Option<&str> {
         #[cfg(feature = "grpc")]
-        if let Some(inbox) = self.state.group.get()
-            && (self.open || !matches!(inbox.try_lock().as_deref(), Ok(group::Inbox::Vacant)))
+        if let Some(inbox) = self.state.pair.get()
+            && (self.open
+                || !inbox
+                    .try_lock()
+                    .is_ok_and(|inbox| matches!(inbox.pairing, group::Pairing::Vacant)))
         {
             return None;
         }
@@ -228,7 +239,7 @@ impl Link for Room {
                 }
                 Err(TryRecvError::Empty) => {
                     #[cfg(feature = "grpc")]
-                    if let Some(inbox) = self.state.group.get() {
+                    if let Some(inbox) = self.state.pair.get() {
                         return inbox.try_lock().ok()?.next(&mut self.open, &mut self.post);
                     }
                     return None;
@@ -391,12 +402,13 @@ impl Outbox {
         outgoing: &Receiver<Vec<u8>>,
         now: Instant,
         state: &State,
-        mut send: impl FnMut(Packet) -> Result<(), ()>,
+        mut send: impl FnMut(Packet) -> Result<bool, ()>,
     ) -> Result<bool, &'static str> {
         let mut write = |data: Vec<u8>| {
             let size = data.len() as u64;
-            send(Packet::Binary(data)).map_err(|_| LOST)?;
-            state.sent.fetch_add(size, Relaxed);
+            if send(Packet::Binary(data)).map_err(|_| LOST)? {
+                state.sent.fetch_add(size, Relaxed);
+            }
             Ok::<_, &'static str>(())
         };
         match outgoing.try_recv() {
@@ -468,7 +480,9 @@ fn run(
             Err(()) => return session.failure(),
         };
         if session.phase == Phase::Paired {
-            match outbox.forward(outgoing, Instant::now(), state, |p| socket.send(p)) {
+            match outbox.forward(outgoing, Instant::now(), state, |p| {
+                socket.send(p).map(|()| true)
+            }) {
                 Ok(true) => continue,
                 Ok(false) => {}
                 Err(reason) => return reason,

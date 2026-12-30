@@ -1,10 +1,22 @@
-//! A private host keeps the call, but both game queues belong to one guest.
+//! A private host keeps the call, but both game queues belong to one pairing.
 //! Replacing the inbox drops even a completely full backlog in one step.
-//! The game never waits for the worker and only observes the latest guest.
+//! The game never waits for the worker and only observes the current peer.
 use super::*;
 use std::sync::Mutex;
 
-pub(super) enum Inbox {
+const HOST_ENDED: &str = "Your invite ended. Disconnect to get a new code.";
+
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub(super) pairing: Pairing,
+    // A game that slept through reconnection still learns of the handoff
+    // before the new pairing's Opened and first greeting.
+    pub(super) rejoining: bool,
+}
+
+#[derive(Default)]
+pub(super) enum Pairing {
+    #[default]
     Vacant,
     Matching,
     Ready {
@@ -15,18 +27,27 @@ pub(super) enum Inbox {
 }
 
 impl Inbox {
+    pub(super) fn rejoin(&mut self) {
+        self.pairing = Pairing::Matching;
+        self.rejoining = true;
+    }
+
     pub(super) fn next(
         &mut self,
         open: &mut bool,
         sender: &mut SyncSender<Vec<u8>>,
     ) -> Option<Event> {
+        if std::mem::take(&mut self.rejoining) {
+            *open = false;
+            return Some(Event::Rejoining);
+        }
         // A whole vacancy (or several guests) may have passed between frames.
         // Close the peer the game actually saw before installing any new sender.
-        if *open && !matches!(self, Self::Ready { post: None, .. }) {
+        if *open && !matches!(self.pairing, Pairing::Ready { post: None, .. }) {
             *open = false;
             return Some(Event::Closed);
         }
-        let Self::Ready { post, receive } = self else {
+        let Pairing::Ready { post, receive } = &mut self.pairing else {
             return None;
         };
         let Notice::Game(event) = receive.try_recv().ok()? else {
@@ -64,7 +85,7 @@ impl<'a> Host<'a> {
         Self {
             state,
             notify,
-            inbox: state.group.get_or_init(|| Mutex::new(Inbox::Vacant)),
+            inbox: state.pair.get_or_init(|| Mutex::new(Inbox::default())),
             session: Session::new(false, now),
             expires: now + Duration::from_secs(3600),
             keep: now,
@@ -80,6 +101,14 @@ impl<'a> Host<'a> {
         }
     }
 
+    fn ended(&self) -> &'static str {
+        if self.session.phase == Phase::Host {
+            UNAVAILABLE
+        } else {
+            HOST_ENDED
+        }
+    }
+
     fn wait(&mut self, now: Instant) -> Result<(), &'static str> {
         self.guest = None;
         self.session.phase = Phase::Waiting;
@@ -87,7 +116,7 @@ impl<'a> Host<'a> {
         self.session.resync = false;
         self.session.until = now + Duration::from_secs(900);
         self.keep = now + Duration::from_secs(3);
-        *self.inbox.lock().map_err(|_| LOST)? = Inbox::Vacant;
+        self.inbox.lock().map_err(|_| LOST)?.pairing = Pairing::Vacant;
         Ok(())
     }
 
@@ -128,7 +157,7 @@ impl<'a> Host<'a> {
                     return Err(LOST);
                 }
                 self.number = next;
-                *self.inbox.lock().map_err(|_| LOST)? = Inbox::Matching;
+                self.inbox.lock().map_err(|_| LOST)?.pairing = Pairing::Matching;
                 // BEGIN is ordered after all old writes. Allow the relay's 8 s
                 // reservation timeout plus time for VACANT to get back to us.
                 send(Packet::Text(format!("BEGIN {next}"))).map_err(|_| LOST)?;
@@ -144,7 +173,7 @@ impl<'a> Host<'a> {
                     outgoing,
                     outbox: Outbox::default(),
                 });
-                *self.inbox.lock().map_err(|_| LOST)? = Inbox::Ready {
+                self.inbox.lock().map_err(|_| LOST)?.pairing = Pairing::Ready {
                     post: Some(post),
                     receive,
                 };
@@ -159,7 +188,9 @@ impl<'a> Host<'a> {
         if let Some(guest) = &mut self.guest {
             if guest
                 .outbox
-                .forward(&guest.outgoing, now, self.state, send)?
+                .forward(&guest.outgoing, now, self.state, |packet| {
+                    send(packet).map(|()| true)
+                })?
             {
                 return Ok(true);
             }
@@ -178,18 +209,22 @@ pub(super) fn run(
     state: &State,
     worker: &Arc<Worker>,
 ) -> &'static str {
-    let mut host = Host::new(Instant::now(), state, notify);
-    let Ok(mut socket) = Socket::connect(HOST, grpc::Destination::HostGroup, Arc::clone(worker))
-    else {
+    let host = Host::new(Instant::now(), state, notify);
+    let Ok(socket) = Socket::connect(HOST, grpc::Destination::HostGroup, Arc::clone(worker)) else {
         return UNAVAILABLE;
     };
-    while !state.stop.load(Relaxed) {
+    drive(host, socket)
+}
+
+fn drive(mut host: Host<'_>, mut socket: Socket) -> &'static str {
+    while !host.state.stop.load(Relaxed) {
         let Ok(packet) = socket.read() else {
-            return host.failure();
+            return host.ended();
         };
         match host.step(packet, Instant::now(), |p| socket.send(p)) {
             Ok(true) => {}
             Ok(false) => thread::sleep(POLL),
+            Err(LOST) => return host.ended(),
             Err(reason) => return reason,
         }
     }
@@ -367,6 +402,27 @@ mod tests {
             room.sent(),
             (hello(1).len() + 2 * hello(4).len() + Message::Away.bytes().len()) as u64
         );
+    }
+
+    #[test]
+    fn a_dead_host_stream_invalidates_its_invite_even_after_vacancy() {
+        let (state, notify, mut room) = fixture();
+        let group = text(&format!("GROUP {}", "ab".repeat(16)));
+        let (socket, _writer) = Socket::scripted(vec![
+            group,
+            text("MATCH 1"),
+            text("PAIRED"),
+            Packet::Binary(hello(1)),
+            text("VACANT"),
+        ]);
+        // The gRPC layer emits no retry marker for a host reset or status 8.
+        // A socket closing just after VACANT must still end the invitation.
+        let reason = drive(Host::new(Instant::now(), &state, &notify), socket);
+        assert_eq!(reason, HOST_ENDED);
+        assert!(notify.try_send(Notice::Game(Event::Failed(reason))).is_ok());
+        assert_eq!(room.next(), Some(Event::Failed(HOST_ENDED)));
+        assert_eq!(room.invitation(), None);
+        assert_eq!(room.next(), None);
     }
 
     #[test]

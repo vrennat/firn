@@ -59,7 +59,7 @@ const BATCH: usize = 64;
 /// What a [`Link`] reports, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// The public stream ended and its one replacement is pending.
+    /// The stream ended and its one replacement is pending.
     #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
     Rejoining,
     /// Somebody new is there.
@@ -206,6 +206,8 @@ pub struct Net {
     alone: String,
     open: bool,
     repeat_host: bool,
+    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    rejoining_invite: bool,
     friend: Visitor,
     mountain: Option<Mountain>,
     /// Why nobody can be let in.
@@ -363,6 +365,8 @@ impl Net {
             alone,
             open: false,
             repeat_host: false,
+            #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+            rejoining_invite: false,
             friend: Visitor::default(),
             mountain: None,
             trouble: None,
@@ -564,7 +568,13 @@ impl Net {
                     self.open = true;
                 }
                 #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
-                Event::Rejoining => unreachable!("only public mountains rejoin"),
+                Event::Rejoining => {
+                    self.forget();
+                    self.friend = Visitor::default();
+                    self.voice = Voice::default();
+                    self.trouble = None;
+                    self.rejoining_invite = true;
+                }
                 Event::Closed => {
                     self.forget();
                     if self.repeat_host {
@@ -624,6 +634,10 @@ impl Net {
                 self.friend.partner.clear();
             }
             self.trouble = None;
+            #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+            {
+                self.rejoining_invite = false;
+            }
         }
         // The selected snow can be ahead of the menu backdrop.
         // Only presence belongs to a scene without a live run.
@@ -719,6 +733,8 @@ impl Net {
         let Some(peer) = &self.friend.peer else {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
+                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                None if self.rejoining_invite => "Rejoining your friend…".into(),
                 None if game.note_open => "Waiting for a friend".into(),
                 None => self.alone.clone(),
             };

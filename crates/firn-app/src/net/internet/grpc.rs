@@ -65,6 +65,8 @@ const OPEN: Duration = Duration::from_secs(8);
 const DIAL: Duration = Duration::from_millis(1500);
 /// The longest one packet may wait for flow control.
 const WRITE: Duration = Duration::from_secs(2);
+/// Time to read a Join's final status if its writer stops first.
+const FINAL_STATUS: Duration = Duration::from_millis(250);
 /// Time to flush the cancellation after the call ends.
 const FLUSH: Duration = Duration::from_millis(250);
 
@@ -73,6 +75,23 @@ pub(super) enum Destination {
     Pair(Option<String>),
     HostGroup,
     Mountain,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Call {
+    Host,
+    Join,
+    Mountain,
+}
+
+impl Destination {
+    fn call(&self) -> Call {
+        match self {
+            Self::Pair(Some(_)) => Call::Join,
+            Self::Pair(None) | Self::HostGroup => Call::Host,
+            Self::Mountain => Call::Mountain,
+        }
+    }
 }
 
 pub(super) struct Socket {
@@ -172,7 +191,16 @@ impl Socket {
 
     /// Queues one packet. A full queue means the connection has stalled.
     pub(super) fn send(&mut self, packet: Packet) -> Result<(), ()> {
-        self.outgoing.try_send(encode(packet)?).map_err(drop)
+        self.join_send(packet)?.then_some(()).ok_or(())
+    }
+
+    /// A closed writer can race the ordered status of a private Join.
+    pub(super) fn join_send(&mut self, packet: Packet) -> Result<bool, ()> {
+        match self.outgoing.try_send(encode(packet)?) {
+            Ok(()) => Ok(true),
+            Err(TrySendError::Closed(_)) => Ok(false),
+            Err(TrySendError::Full(_)) => Err(()),
+        }
     }
 }
 
@@ -208,14 +236,14 @@ async fn run(
     received: Sender<Packet>,
 ) {
     let mut driver = None;
-    let public = matches!(destination, Destination::Mountain);
+    let kind = destination.call();
     let call = async {
         let opening = async {
             let tls = dial(host).await?;
             open(tls, host, destination, &mut driver).await
         };
         let (send, body) = timeout(OPEN, opening).await.map_err(drop)??;
-        exchange(send, body, to_send, &received, public).await
+        exchange(send, body, to_send, &received, kind).await
     };
     let dropped = async {
         received.closed().await;
@@ -370,7 +398,7 @@ async fn exchange(
     mut body: RecvStream,
     mut to_send: Receiver<Bytes>,
     received: &Sender<Packet>,
-    public: bool,
+    kind: Call,
 ) -> Result<(), ()> {
     let sending = async {
         while let Some(message) = to_send.recv().await {
@@ -378,13 +406,36 @@ async fn exchange(
                 .await
                 .map_err(drop)??;
         }
-        Err(())
+        Ok::<_, ()>(())
     };
-    if let Ok(Unavailable) = race(receive(&mut body, received), sending).await
-        && public
+    let mut reading = pin!(receive(&mut body, received));
+    let end = match race(async { Some(reading.as_mut().await) }, async {
+        let _ = sending.await;
+        None
+    })
+    .await
     {
-        // Keep this behind all DATA, even when the worker queue is full.
-        let _ = received.send(Packet::Unavailable).await;
+        Some(end) => end,
+        None if kind == Call::Join => {
+            // A write failure can be the first sign of the same reset or
+            // trailer. Give the reader a bounded chance to classify it.
+            to_send.close();
+            timeout(FINAL_STATUS, reading).await.unwrap_or(Err(()))
+        }
+        None => Err(()),
+    };
+    if kind == Call::Join {
+        to_send.close();
+    }
+    // For a private guest, status 14 can mean the host deliberately left.
+    // Status 8 after admission can instead mean the relay cleared just its seat.
+    match (kind, end) {
+        (Call::Mountain, Ok(ReadEnd::Unavailable | ReadEnd::Reset))
+        | (Call::Join, Ok(ReadEnd::Exhausted | ReadEnd::Reset)) => {
+            // Keep this behind all DATA, even when the worker queue is full.
+            let _ = received.send(Packet::Unavailable).await;
+        }
+        _ => {}
     }
     Err(())
 }
@@ -408,7 +459,11 @@ async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(),
     Ok(())
 }
 
-struct Unavailable;
+enum ReadEnd {
+    Reset,
+    Exhausted,
+    Unavailable,
+}
 
 // A gateway can reset just the active stream. Keep GOAWAY, local h2
 // errors, cancellation and policy resets terminal.
@@ -423,12 +478,12 @@ fn transient_reset(error: &h2::Error) -> bool {
 
 /// Reopens the relay's window only once the worker's queue has every packet
 /// from a chunk, so a slow worker slows the relay instead of using memory.
-async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Unavailable, ()> {
+async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<ReadEnd, ()> {
     let mut decoder = Decoder::default();
     while let Some(chunk) = body.data().await {
         let mut chunk = match chunk {
             Ok(data) => data,
-            Err(e) if decoder.0.is_empty() && transient_reset(&e) => return Ok(Unavailable),
+            Err(e) if decoder.0.is_empty() && transient_reset(&e) => return Ok(ReadEnd::Reset),
             Err(_) => return Err(()),
         };
         let size = chunk.len();
@@ -443,7 +498,8 @@ async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Una
     let trailers = body.trailers().await.map_err(drop)?.ok_or(())?;
     let mut statuses = trailers.get_all("grpc-status").iter();
     match (statuses.next(), statuses.next()) {
-        (Some(status), None) if status == "14" => Ok(Unavailable),
+        (Some(status), None) if status == "8" => Ok(ReadEnd::Exhausted),
+        (Some(status), None) if status == "14" => Ok(ReadEnd::Unavailable),
         _ => Err(()),
     }
 }
@@ -851,6 +907,39 @@ mod tests {
     }
 
     #[test]
+    fn private_resource_exhaustion_is_ordered_after_complete_gameplay() {
+        let guest = || Destination::Pair(Some("a1".repeat(16)));
+        assert_eq!(ending(guest(), &["8"], &[]), Some(Packet::Unavailable));
+        assert_eq!(ending(guest(), &["8"], &[0, 0]), None);
+        assert_eq!(ending(guest(), &["8", "8"], &[]), None);
+        for status in ["0", "1", "3", "4", "5", "7", "9", "12", "14"] {
+            assert_eq!(ending(guest(), &[status], &[]), None);
+        }
+        for destination in [
+            Destination::Mountain,
+            Destination::HostGroup,
+            Destination::Pair(None),
+        ] {
+            assert_eq!(ending(destination, &["8"], &[]), None);
+        }
+    }
+
+    #[test]
+    fn a_private_guest_can_observe_a_remote_internal_reset() {
+        use h2::Reason;
+        let reset = |reason| {
+            ending_with_fault(
+                Destination::Pair(Some("a1".repeat(16))),
+                &[],
+                &[],
+                Some(Failure::Reset(reason)),
+            )
+        };
+        assert_eq!(reset(Reason::INTERNAL_ERROR), Some(Packet::Unavailable));
+        assert_eq!(reset(Reason::CANCEL), None);
+    }
+
+    #[test]
     fn trailers_only_recover_a_complete_public_stream_with_one_status_14() {
         for statuses in [
             &[][..],
@@ -903,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_remote_internal_reset_between_public_messages_allows_recovery() {
+    fn only_a_remote_internal_reset_between_messages_allows_recovery() {
         use h2::Reason;
         let reset = |destination, tail, reason| {
             ending_with_fault(destination, &[], tail, Some(Failure::Reset(reason)))
@@ -922,11 +1011,7 @@ mod tests {
         ] {
             assert_eq!(reset(Destination::Mountain, &[], reason), None);
         }
-        for destination in [
-            Destination::Pair(None),
-            Destination::Pair(Some("a1".repeat(16))),
-            Destination::HostGroup,
-        ] {
+        for destination in [Destination::Pair(None), Destination::HostGroup] {
             assert_eq!(reset(destination, &[], Reason::INTERNAL_ERROR), None);
         }
         assert_eq!(
@@ -971,7 +1056,18 @@ mod tests {
         tail: &'static [u8],
         failure: Option<Failure>,
     ) -> Option<Packet> {
-        let public = matches!(destination, Destination::Mountain);
+        let kind = destination.call();
+        let game = move || match kind {
+            Call::Mountain => [
+                Packet::Text("MOUNTAIN 3".into()),
+                Packet::Text("PING".into()),
+            ],
+            Call::Join => [Packet::Text("PAIRED".into()), Packet::Binary(vec![1; 32])],
+            Call::Host => [
+                Packet::Text(format!("GROUP {}", "a1".repeat(16))),
+                Packet::Text("MATCH 1".into()),
+            ],
+        };
         let mut trailers = HeaderMap::new();
         for &status in statuses {
             trailers.append("grpc-status", HeaderValue::from_static(status));
@@ -1002,10 +1098,8 @@ mod tests {
                     .body(())
                     .unwrap();
                 let mut send = respond.send_response(response, false).unwrap();
-                for line in ["MOUNTAIN 3", "PING"] {
-                    write(&mut send, encode(Packet::Text(line.into())).unwrap())
-                        .await
-                        .unwrap();
+                for packet in game() {
+                    write(&mut send, encode(packet).unwrap()).await.unwrap();
                 }
                 write(&mut send, Bytes::from_static(tail)).await.unwrap();
                 if inject {
@@ -1023,10 +1117,10 @@ mod tests {
             let (_outgoing, to_send) = mpsc::channel(1);
             let (received, mut incoming) = mpsc::channel(1);
             let call =
-                tokio::spawn(async move { exchange(send, body, to_send, &received, public).await });
+                tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
             let mut live = relay.await.unwrap();
-            for line in ["MOUNTAIN 3", "PING"] {
-                assert_eq!(incoming.recv().await, Some(Packet::Text(line.into())));
+            for packet in game() {
+                assert_eq!(incoming.recv().await, Some(packet));
             }
             match failure {
                 Some(Failure::Io(error)) => fail.send(error).unwrap(),
@@ -1043,7 +1137,7 @@ mod tests {
     }
 
     fn check_backpressure(destination: Destination, room: usize, packets: usize) {
-        let public = matches!(destination, Destination::Mountain);
+        let kind = destination.call();
         const SENT: usize = 40;
         // The reader stays paused until the relay has received all uploads.
         // Exceed the queue and h2 window so the relay cannot finish early
@@ -1096,7 +1190,7 @@ mod tests {
             let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
             let (received, mut incoming) = mpsc::channel(room);
             let call =
-                tokio::spawn(async move { exchange(send, body, to_send, &received, public).await });
+                tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
             for i in 0..SENT {
                 outgoing.send(encode(game(i)).unwrap()).await.unwrap();
             }
