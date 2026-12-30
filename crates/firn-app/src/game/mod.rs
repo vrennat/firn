@@ -22,6 +22,7 @@ pub mod places;
 pub(crate) mod playback;
 pub mod race;
 mod runs;
+pub mod score;
 mod skiing;
 pub use skiing::TURNED_OVER;
 mod stats;
