@@ -226,6 +226,30 @@ fn plant(model: Model) -> bool {
     )
 }
 
+/// Leave a visible tuft at each brush contact. The open bowls extend well
+/// beyond the groomed pistes, so let tall growth return with the forest.
+/// Only the renderer's copy changes. Leave all trunk and marker sizes alone.
+fn undergrowth(mut t: Thing, tree_density: impl FnOnce() -> f32) -> Thing {
+    match t.model {
+        Model::Bush | Model::Sapling => {
+            let shelter = firn_sim::math::smoothstep(0.08, 0.48, f64::from(tree_density()));
+            let low = (0.18 + 0.14 * t.size).min(0.52).min(t.size);
+            t.size -= (t.size - low) * (1. - shelter);
+        }
+        Model::Straw => t.size = (0.67 * t.size).min(0.55),
+        _ => {}
+    }
+    t
+}
+
+/// The camera fade deliberately leaves obstacles beside the skier visible.
+/// Fade soft growth under the full length of a fallen rider.
+fn brush_visibility(t: &Thing, rider: DVec3) -> f32 {
+    let distance = (t.position - rider).with_y(0.).length_squared();
+    let room = 1.05 + 0.42 * t.size;
+    firn_sim::math::smoothstep(room * room, (room + 1.6).powi(2), distance) as f32
+}
+
 // Cable clearance can raise the tower by more than the buried part of its
 // shaft. Extend only the vertices below the origin, leaving the sheaves fixed.
 fn seat_tower(mut t: Thing, low: f32) -> Thing {
@@ -311,7 +335,10 @@ impl Scenery {
         };
         self.wisps.place(d, Some(world));
         let mut all = vec![];
-        world.things(0., 0., 1e4, &mut |t| all.push(*t));
+        world.things(0., 0., 1e4, &mut |t| {
+            let p = t.position;
+            all.push(undergrowth(*t, || world.land(p.x, p.z).tree_density));
+        });
         self.show(&all);
         for rope in world.ropes() {
             let start = rope.posts[0];
@@ -446,7 +473,7 @@ impl Scenery {
         out
     }
     /// Calls `visit` for the saplings near the eye, which are drawn with the forest.
-    pub fn saplings(&self, eye: DVec3, visit: &mut dyn FnMut(&Thing, f32)) {
+    pub fn saplings(&self, eye: DVec3, rider: DVec3, visit: &mut dyn FnMut(&Thing, f32)) {
         for cell in &self.saplings {
             if cell.middle.distance(eye.as_vec3()) > cell.reach {
                 continue;
@@ -454,7 +481,7 @@ impl Scenery {
             for t in &cell.things {
                 let far = reach(t.model, t.size as f32);
                 let dist = (t.position - eye).length() as f32;
-                let fade = ((far - dist) / (0.14 * far)).clamp(0., 1.);
+                let fade = ((far - dist) / (0.14 * far)).clamp(0., 1.) * brush_visibility(t, rider);
                 if fade > 0. {
                     visit(t, fade);
                 }
@@ -510,6 +537,9 @@ impl Scenery {
                     continue;
                 }
                 let mut fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
+                if matches!(t.model, Model::Bush | Model::Straw) {
+                    fade *= brush_visibility(t, skier);
+                }
                 if plant(t.model) {
                     // Nothing hides the skier from the camera behind them. A narrow
                     // edge, or a bush beside a camera at rest hangs there half faded.
@@ -706,6 +736,29 @@ mod tests {
             assert_eq!(cable_map(&short, 3.4, eye, sun), 0);
             assert_eq!(cable_map(&line(side * 55.), 3.4, eye, sun), 1);
             assert_eq!(cable_map(&line(side * 500.), 3.4, eye, sun), MAPS.len());
+        }
+    }
+
+    #[test]
+    fn undergrowth_stays_low_in_clearings_and_clear_of_a_fallen_rider() {
+        let foot = DVec3::new(2., 15., 7.);
+        for model in Model::ALL {
+            let t = Thing::new(model, foot, DVec2::Y, 2.4, 3);
+            let open = undergrowth(t, || 0.);
+            if !matches!(model, Model::Bush | Model::Sapling | Model::Straw) {
+                assert_eq!(t, open);
+                continue;
+            }
+            assert_eq!(open.position, foot);
+            assert!((0.2..=0.55).contains(&open.size));
+            if model != Model::Straw {
+                assert_eq!(t, undergrowth(t, || 0.6));
+            }
+            for plant in [open, t] {
+                assert_eq!(brush_visibility(&plant, foot + DVec3::Y), 0.);
+                assert_eq!(brush_visibility(&plant, foot + DVec3::X), 0.);
+                assert_eq!(brush_visibility(&plant, foot + DVec3::Z * 4.), 1.);
+            }
         }
     }
 

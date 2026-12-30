@@ -431,7 +431,7 @@ impl Objects {
             crate::range::fringe(cell, hill, &mut |o| self.fringe.push(*o));
         }
         self.fringe.iter().for_each(|o| add(o, 1.));
-        self.scenery.saplings(eye, &mut |t, seen| {
+        self.scenery.saplings(eye, rider, &mut |t, seen| {
             let sapling = firn_sim::terrain::Obstacle {
                 kind: ObstacleKind::Tree,
                 position: t.position - DVec3::Y * 0.06 * t.size,

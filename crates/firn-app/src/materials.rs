@@ -517,34 +517,41 @@ fn bake_pbr(layer: u32) -> (Vec<[u8; 4]>, Vec<[u8; 4]>) {
     (albedo, detail)
 }
 
-/// At the margins of a bough the mantle breaks into separate fingers.
-/// The same cutout runs through its top and underside. Red and green store
-/// the small changes of slope within a finger, blue the light between them.
+/// Overlapping loads on the spine and its two forks. The same surface gives
+/// the cutout, the slope in red and green, and the shade between lobes in blue.
 fn spruce_snow() -> Vec<[u8; 4]> {
     let mut relief = vec![0.; SIZE * SIZE];
     let mut texels = vec![[0; 4]; SIZE * SIZE];
     for y in 0..SIZE {
         let v = (y as f32 + 0.5) / SIZE as f32;
-        let span = 0.13 + 0.29 * (std::f32::consts::PI * v).sin();
         for x in 0..SIZE {
             let u = (x as f32 + 0.5) / SIZE as f32;
-            let across = (u - 0.5).abs();
-            let edge = smoothstep(0.05, 0.28, across);
-            let grain = fbm(u, v, 19, 27, 341) - 0.5;
-            // Adjacent snow pillows settle together, while the two sides
-            // break at different needles. Keep this in the branch UVs so
-            // the rim stays attached through flex and shedding.
-            let pocket = fbm(u, v, 4, 8, 593) - 0.5;
-            let row = (v - across * 0.47) * 6.1 + u * 0.75 + grain * 0.38 + pocket * 0.69;
-            let bulge = (std::f32::consts::PI * row).cos().powi(2);
-            let inside = span * (0.48 + 0.61 * bulge.sqrt()) - across
-                + (0.20 * grain + 0.23 * pocket) * edge;
+            let curl = tnoise(u, v, 5, 7, 593) - 0.5;
+            let grain = tnoise(u, v, 17, 23, 341) - 0.5;
+            let across = u - 0.5 + 0.034 * curl;
+            let along = v - 0.19 * across.abs() + 0.012 * grain;
+            let dome = |a: f32, b: f32, width: f32, length: f32| {
+                1. - ((across - a) / width).powi(2) - ((along - b) / length).powi(2)
+            };
+            let mut load = dome(0., 0.49, 0.22, 0.54);
+            // Round the joins while keeping a shallow crease where two
+            // pillows settle together. Shorter fingers trail off the end.
+            for lobe in [
+                dome(-0.16, 0.23, 0.20, 0.127),
+                dome(0.17, 0.30, 0.20, 0.129),
+                dome(-0.19, 0.52, 0.22, 0.135),
+                dome(0.17, 0.59, 0.20, 0.122),
+                dome(-0.12, 0.75, 0.15, 0.115),
+                dome(0.07, 0.83, 0.14, 0.12),
+            ] {
+                let join = (0.5 - (load - lobe).abs()).max(0.);
+                load = load.max(lobe) + 0.5 * join * join;
+            }
+            let depth = load.max(0.).sqrt();
             let i = y * SIZE + x;
-            texels[i][3] = byte(smoothstep(-0.012, 0.012, inside));
-            texels[i][2] = byte(0.94 + 0.19 * pocket - 0.36 * edge * (1. - bulge));
-            relief[i] = 0.028 * grain
-                + 0.063 * pocket
-                + edge * (0.047 * bulge + 0.066 * smoothstep(0., 0.1, inside));
+            texels[i][3] = byte(smoothstep(-0.06, 0.06, load));
+            texels[i][2] = byte(0.72 + 0.26 * depth);
+            relief[i] = 0.085 * depth + 0.012 * curl + 0.003 * grain;
         }
     }
     for y in 0..SIZE {

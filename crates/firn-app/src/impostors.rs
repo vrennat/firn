@@ -53,7 +53,8 @@ fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
             (at * size).extend(q.dot(dir))
         });
         let across = Mat2::from_cols((b - a).xy(), (c - a).xy());
-        if across.determinant().abs() < 1e-4 {
+        let winding = across.determinant();
+        if winding.abs() < 1e-4 {
             continue;
         }
         let inverse = across.inverse();
@@ -95,9 +96,14 @@ fn draw(mesh: &PropMesh, dir: Vec3, foliage: &[Foliage]) -> Vec<Point> {
                     let tint = (0.82 + 1.8 * color) * deep * deep * (3. - 2. * deep);
                     (needle * tint, snow * t * t * (3. - 2. * t), open)
                 } else if is(PropMat::Snow) {
-                    // Under the snow it is green, for when it falls off.
+                    // Match the green backs of the two-sided boughs in painted.
                     let green = Vec3::new(0.012, 0.074, 0.056);
-                    (green, 0.78 + 0.22 * n[1].max(0.), open * 0.92)
+                    if v[0].meta[1] > 1. && winding < 0. {
+                        n = Vec3::NEG_Y.into();
+                        (green, 0., open * 0.68)
+                    } else {
+                        (green, 0.78 + 0.22 * n[1].max(0.), open * 0.92)
+                    }
                 } else {
                     let bark = is(PropMat::Bark);
                     let (tint, share) = if bark {

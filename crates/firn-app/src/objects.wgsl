@@ -715,7 +715,18 @@ fn paint(t: Object) -> vec4f {
 }
 
 // Only what `mask` has left in the depth comes here, so nothing has to be cut out again.
-@fragment fn painted(t: Object) -> @location(0) vec4f {return paint(t);}
+@fragment fn painted(t: Object, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    // Beyond the close mesh the back of the mantle stands in for the
+    // needles underneath. Keep its silhouette through the same depth mask.
+    var face = t;
+    if !front && u32(t.props.z + .5) == MAT_SNOW && t.props.y > 3.5 {
+        face.color = vec3f(.012, .074, .056);
+        face.n = vec3f(0., -1., 0.);
+        face.surface.z = 0.;
+        face.props.x *= .68;
+    }
+    return paint(face);
+}
 
 struct Paint {
     @location(0) color: vec4f,

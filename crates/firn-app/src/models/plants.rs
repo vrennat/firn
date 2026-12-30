@@ -198,12 +198,13 @@ pub fn bush(k: &mut Kit, shape: usize, lod: usize) {
 }
 
 pub fn straw(k: &mut Kit) {
-    for i in 0..13 {
+    // A few fine blades flattened in the same direction by the wind.
+    for i in 0..8 {
         let a = i as f32 * 2.4;
-        let from = level(a) * k.range(0.02, 0.24);
-        let lean = level(a + k.range(-0.6, 0.6)) * k.range(0.1, 0.5) + v(0.18, 0., 0.);
-        let tip = from + lean + v(0., k.range(0.5, 1.), 0.);
-        k.foliage_card(from, tip, 0.09, a, STRAW, 3.0, [0.15, 1.0]);
+        let from = level(a) * k.range(0.02, 0.16) - Vec3::Y * 0.07;
+        let lean = level(a + k.range(-0.6, 0.6)) * k.range(0.1, 0.34) + v(0.26, 0., 0.);
+        let tip = from + lean + v(0., k.range(0.46, 0.82), 0.);
+        k.foliage_card(from, tip, 0.062, a, STRAW, 3.0, [0.15, 1.0]);
     }
 }
 
