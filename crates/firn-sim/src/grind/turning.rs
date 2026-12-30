@@ -1,12 +1,12 @@
 //! Which way the skis lie on a rail, and the stick that turns them.
 //!
-//! A stance is straight along the rail or across it, with either end of the skis ahead.
-//! On a narrow top two skis fit only across it. A tap goes on to the next stance. A
-//! stick held longer turns the skis at an even rate until it is let go, and then they
-//! run out into the first stance they can still stop in.
+//! A light nudge turns the skis partway across a box. On a narrow top two skis fit
+//! only across it. A full tap goes on to the next stance. A strong hold turns
+//! the skis at an even rate until the stick is let go, and then they run out
+//! into the first stance they can still stop in.
 
 use super::GrindTuning;
-use crate::math::{PI, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, sqrt};
+use crate::math::{PI, TAU, clamp, cos, fabs, fmax, fmin, lerp, sin, smoothstep, sqrt};
 
 /// From one stance to the next, rad.
 const QUARTER: f64 = 0.5 * PI;
@@ -31,6 +31,8 @@ pub(super) struct Turning {
     vague: bool,
     /// Seconds for which a push still counts as such a one.
     soon: f64,
+    /// A wide top with room for a diagonal stance.
+    diagonal: bool,
     /// The stick has been held and turns the skis, and what it did still goes on.
     running: bool,
     spun: bool,
@@ -75,6 +77,7 @@ impl Turning {
 
     /// Stands straight for a new rail.
     pub fn ready(&mut self) {
+        self.diagonal = false;
         self.goal = self.straight(self.goal);
         self.from = self.goal;
         (self.push, self.running, self.spun) = (0.0, false, false);
@@ -106,7 +109,8 @@ impl Turning {
     }
 
     /// The skis are down on the rail. A skier who `popped` onto it does not steer any more.
-    pub fn touch(&mut self, t: &GrindTuning, popped: bool) {
+    pub fn touch(&mut self, t: &GrindTuning, popped: bool, diagonal: bool) {
+        self.diagonal = diagonal;
         self.soon = if popped { 0.0 } else { t.planned };
         if self.early {
             self.held = 0.0;
@@ -126,7 +130,9 @@ impl Turning {
         if self.push == 0.0 && far > press {
             self.push = stick.signum();
             (self.held, self.early, self.trails) = (0.0, self.soon > 0.0, false);
-            self.goal = if self.early {
+            self.goal = if self.diagonal && self.goal == self.from {
+                self.from + self.push * QUARTER * 0.5
+            } else if self.early {
                 self.from + self.push * QUARTER
             } else {
                 stance(narrow, self.goal * self.push + 0.1, self.push)
@@ -135,9 +141,16 @@ impl Turning {
         self.soon = fmax(self.soon - dt, 0.0);
         if self.push != 0.0 {
             let [tap, clear, meant] = t.hold;
+            // A fresh push from straight on a box can stop on the
+            // diagonal. Follow its peak so easing off doesn't undo it.
+            let arc = self.push * (self.goal - self.from);
+            if self.diagonal && arc > 0. && arc < QUARTER {
+                let asked = QUARTER * lerp(0.5, 1., smoothstep(0.45, 0.75, far));
+                self.goal = self.from + self.push * fmax(arc, asked);
+            }
             self.far = clamp((far - press) / (0.95 - press), 0.0, 1.0);
             self.vague = far < clear;
-            self.held = if self.early && self.vague {
+            self.held = if self.vague && (self.early || self.diagonal) {
                 0.0
             } else {
                 self.held + dt

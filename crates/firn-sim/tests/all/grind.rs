@@ -291,6 +291,48 @@ fn a_tap_builds_rotation_before_settling_sideways() {
 }
 
 #[test]
+fn a_fresh_nudge_picks_a_diagonal_on_a_box_and_a_full_tap_still_turns_across() {
+    let hill = one(plan(Style::Box, 1.15, 18.));
+    for side in [-1., 1.] {
+        for (live, far, want) in [
+            (false, 0.45, 90.),
+            (true, 0.45, 45.),
+            (true, 0.60, 67.5),
+            (true, 1.00, 90.),
+        ] {
+            let mut sim = Sim::new(&hill, start(0., 9.), Setup::default());
+            sim.skier.tune.rail_release = live;
+            let mut on = 0;
+            for _ in 0..3000 {
+                let steer = if sim.skier.grind.mode == Mode::On {
+                    on += 1;
+                    match on {
+                        200..300 => side * far,
+                        // Let the thumb drift back slowly without losing
+                        // the angle or starting a spin.
+                        300..550 if live && far < 1. => side * 0.4,
+                        800..900 => -side,
+                        _ => 0.,
+                    }
+                } else {
+                    0.
+                };
+                sim.step(&hill, &keys(steer, 0.));
+                let yaw = -side * sim.snapshot().grind.yaw.to_degrees();
+                if on == 750 {
+                    assert!((yaw - want).abs() < 4., "{live} {steer} {far}: {yaw}");
+                }
+                if on == 1350 {
+                    assert!(yaw.abs() < 4., "reverse from {want}: {yaw}");
+                    break;
+                }
+            }
+            assert_eq!(on, 1350);
+        }
+    }
+}
+
+#[test]
 fn a_tap_lays_the_skis_across_and_another_brings_them_back() {
     let hill = one(plan(Style::Box, 0.6, 14.0));
     let tap = |t: f64, at: f64| (at..at + 0.1).contains(&t);
@@ -1287,6 +1329,74 @@ fn skiing_parallel_just_outside_a_bench_does_not_trip_a_shin() {
         }
         assert!((0.08..0.18).contains(&closest), "gap {closest}");
         assert!(sim.snapshot().com.z > 11.);
+    }
+}
+
+#[test]
+fn an_off_balance_crossing_can_slide_off_a_log_still_upright() {
+    let mut log = plan(Style::Log, 0.44, 12.);
+    log.height = 0.34;
+    log.lip.run = 7.5;
+    log.lip.kick = 2.6;
+    let mut hill = Garden::new(11., &[(0., 14., log)]);
+    hill.slope = Plane::preset(11., SnowPreset::Ice);
+    for sign in [-1., 1.] {
+        let spawn = Spawn {
+            z: 8.5,
+            ..start(0.5 * sign, 9.85)
+        };
+        for live in [false, true] {
+            let mut sim = Sim::new(&hill, spawn, Setup::default());
+            sim.skier.tune.rail_release = live;
+            let mut on = 0;
+            let mut fell = false;
+            for tick in 0..2200 {
+                // Cut back just before contact, then let go.
+                let steer = match tick {
+                    0..380 => 0.95,
+                    440..605 => -0.85,
+                    _ => 0.,
+                };
+                sim.step(&hill, &keys(sign * steer, 0.));
+                on += usize::from(sim.skier.grind.mode == Mode::On);
+                fell |= sim.snapshot().mode == SkierMode::Crashed;
+            }
+            assert!((250..450).contains(&on), "{sign} {live}: {on}");
+            assert_eq!(fell, !live, "{sign} {live}: {on}");
+        }
+    }
+}
+
+#[test]
+fn a_ski_grazing_a_tube_on_the_way_past_does_not_start_a_grind() {
+    let mut tube = plan(Style::Tube, 0.24, 13.);
+    tube.lip.run = 7.5;
+    tube.lip.kick = 2.6;
+    let mut hill = Garden::new(17., &[(0., 14., tube)]);
+    hill.slope = Plane::preset(17., SnowPreset::Ice);
+    for sign in [-1., 1.] {
+        let angle = 6_f64.to_radians() * sign;
+        // The first line grazes the bar. On the closer one the inside
+        // boot can still land across it and ride to the end.
+        for (live, x, duration) in [
+            (false, -2.4, 40..80),
+            (true, -2.4, 0..1),
+            (true, -0.6, 350..420),
+        ] {
+            let spawn = Spawn {
+                heading: DVec3::new(angle.sin(), 0., angle.cos()),
+                ..start(x * sign, 19.)
+            };
+            let mut sim = Sim::new(&hill, spawn, Setup::default());
+            sim.skier.tune.rail_release = live;
+            let mut on = 0;
+            for _ in 0..1900 {
+                sim.step(&hill, &InputFrame::default());
+                on += usize::from(sim.skier.grind.mode == Mode::On);
+            }
+            assert!(duration.contains(&on), "{sign} {live} {x}: {on} ms");
+            assert_eq!(sim.snapshot().mode, SkierMode::Skiing);
+        }
     }
 }
 

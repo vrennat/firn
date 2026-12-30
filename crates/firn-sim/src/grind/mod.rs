@@ -37,6 +37,10 @@ const BRUSH: f64 = 0.3;
 /// So far below the rail their boots still get over its end, m: the tips are on top of it.
 const BELOW: f64 = 0.3;
 
+/// How far a ski across a thin rail can reach past the edge and still
+/// support its skier, m. A tip brushing the bar isn't a landing.
+const OVERHANG: f64 = 0.4;
+
 /// What a pop without the legs saves of the time they would need to lift the skier, s.
 const SPARED: f64 = 0.07;
 
@@ -196,6 +200,8 @@ pub struct Grind {
     /// The way the skier's stance is laid out.
     frame: Frame,
     lean: f64,
+    /// How much sideways hold the feet give up near the balance limit.
+    release: f64,
     /// Height of the skis over the rail, and how it bends a moment ahead.
     high: f64,
     turn: DVec3,
@@ -460,7 +466,11 @@ impl Grind {
                 self.turning
                     .approach(&self.tune, -input.steer(), rail.narrow());
             }
-            self.turning.touch(&self.tune, self.popped);
+            self.turning.touch(
+                &self.tune,
+                self.popped,
+                s.tune.rail_release && !rail.narrow(),
+            );
             if rail.narrow() {
                 self.turning.lie_across(entry);
             }
@@ -532,6 +542,7 @@ impl Grind {
 
     fn enter(&mut self, mode: Mode) {
         self.mode = mode;
+        self.release = 0.;
         self.time = 0.0;
         self.loose = 0.0;
         self.stood = 0.0;
@@ -607,8 +618,23 @@ impl Grind {
         if fabs(coming) > wide + rail.half() {
             return None;
         }
-        // Steering away from the rail on purpose.
         let stick = -input.steer();
+        let quiet = 1. - smoothstep(0., 0.35, fabs(stick));
+        // Past the lip and crossing away, the long approach reach can
+        // turn the skis sideways just to catch the tip of one. Allow for
+        // the pull left in flight and, while gliding straight, the inside
+        // boot. Once the skis turn across, the boots are in line.
+        let inside = quiet * (1. - self.weight) * t.stance[1];
+        let reach = rail.half() + OVERHANG + inside + 0.5 * t.pull[1] * time * time;
+        if s.tune.rail_release
+            && rail.narrow()
+            && seen.s > 0.
+            && side * aside > 0.
+            && fabs(coming) > reach
+        {
+            return None;
+        }
+        // Steering away from the rail on purpose.
         if to_start > 0.35 && fabs(stick) > 0.5 && stick * (coming + 0.4 * stick) > 0.0 {
             return None;
         }
@@ -619,7 +645,6 @@ impl Grind {
         let guide = s.tune.rail_guide;
         // Allow time to arrest a diagonal drift. An active turn keeps
         // the short window even on a fast approach to a thin rail.
-        let quiet = 1. - smoothstep(0., 0.35, fabs(stick));
         let crossing = smoothstep(0.05, 0.12, fabs(aside) / speed)
             * (1. - smoothstep(rail.half(), rail.half() + 0.6, fabs(coming)))
             * quiet;
@@ -900,12 +925,19 @@ impl Grind {
         let turn = seen.frame.bend.dot(seen.frame.left) * self.speed * self.speed;
         self.lean = atan2(off.dot(seen.frame.left), off.dot(seen.frame.up))
             - atan2(turn, G * seen.frame.up.y);
+        // When the skier is hanging far to the side the bar can't pull
+        // the skis back under them as hard as when they are balanced.
+        self.release = if s.tune.rail_release && rail.narrow() {
+            0.75 * smoothstep(0.5 * t.lost, 0.9 * t.lost, fabs(self.lean))
+        } else {
+            0.
+        };
         self.high = seen.high;
         self.turn = rail.at(seen.s + self.speed * t.foresight).bend;
 
         // A pop straight up comes back from farther out, where the rail bends away below it.
         let straight = self.flies() && self.hop.is_none_or(|h| h.side == 0.0);
-        let beside = fabs(seen.side) > rail.half() + if straight { 0.4 } else { 0.12 };
+        let beside = fabs(seen.side) > rail.half() + if straight { OVERHANG } else { 0.12 };
         let gone = self.loose > 0.05;
         let exit = if fabs(self.lean) > t.lost {
             Some(Exit::Lost)

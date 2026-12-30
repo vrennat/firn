@@ -145,6 +145,10 @@ pub struct SkierTuning {
     /// checked only the boots beside it.
     #[serde(default)]
     pub rail_tips: bool,
+    /// Let a glancing entry go and read partial taps on wide tops.
+    /// Older runs held the skis in and always tapped a whole stance.
+    #[serde(default)]
+    pub rail_release: bool,
     /// Measure turn lag in the direction of travel when riding backwards.
     /// Earlier recordings compared a boot-space turn with a travel-space skid.
     #[serde(default)]
@@ -470,6 +474,7 @@ impl Default for SkierTuning {
             rail_guide: 0.55,
             rail_seats: true,
             rail_tips: true,
+            rail_release: true,
             switch_braking: true,
             switch_slash: true,
             upright: 1.0,

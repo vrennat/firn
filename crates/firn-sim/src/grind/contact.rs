@@ -188,7 +188,7 @@ impl Grind {
             let place = self.slot + [1.0, -1.0][i] * self.half * self.ski_axes()[1].dot(frame.left);
             let aside = foot.velocity.dot(frame.left);
             let want = -pull * (side - place) - slow * aside;
-            let most = most * load;
+            let most = most * load * (1. - self.release);
             hold = clamp(want, -most, most);
             if want == hold {
                 let n = to_body * frame.left;
