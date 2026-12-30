@@ -41,7 +41,19 @@ fn fixture(name: &str) -> (PathBuf, Rhythm) {
 
 #[test]
 fn installed_tracks_appear_before_play() {
-    let (dir, mut r) = fixture("picker");
+    check_title_layout("picker", false);
+}
+
+#[test]
+fn installed_tracks_fit_below_soundtrack_credits() {
+    check_title_layout("picker-credits", true);
+}
+
+fn check_title_layout(name: &str, credits: bool) {
+    let (dir, mut r) = fixture(name);
+    if credits {
+        r.soundtrack.as_ref().unwrap().simulate_loaded_credits();
+    }
     let mut g = GameSession::new_sync(Default::default(), false).unwrap();
     let theme = UiTheme::load_embedded();
     for (size, ui) in [
@@ -83,16 +95,42 @@ fn installed_tracks_appear_before_play() {
                 frame
                     .shapes
                     .iter()
-                    .find_map(|s| match &s.shape {
+                    .filter_map(|s| match &s.shape {
                         egui::Shape::Text(t) if t.galley.text() == name => {
                             Some(Rect::from_min_size(t.pos, t.galley.size()))
                         }
                         _ => None,
                     })
+                    .max_by(|a, b| a.top().total_cmp(&b.top()))
                     .unwrap_or_else(|| panic!("missing {name}"))
             };
             let [first, second] = ["First Light", "Northern Crossing"].map(rect);
-            assert!(rect("Play").bottom() < rect("Choose a track").top());
+            let panel = |label: &str| {
+                let center = rect(label).center();
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(r)
+                            if r.fill == theme.panel_bg() && r.rect.contains(center) =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let top = panel("Soundtrack");
+            let bottom = panel("Choose a track");
+            assert!(screen.contains_rect(top) && screen.contains_rect(bottom));
+            assert!(top.bottom() < bottom.top());
+            assert!(top.contains_rect(rect("Play")));
+            if credits {
+                assert!(top.contains_rect(rect("Restart")) && top.contains_rect(rect("Next")));
+                assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text() == "First Light" && top.contains(t.pos))));
+            }
+            assert!(bottom.contains_rect(first) && bottom.contains_rect(second));
             assert!(first.bottom() < second.top());
             for (row, key) in [first, second].into_iter().zip(keys) {
                 assert!(screen.contains_rect(row) && row.left() > screen.width() * 0.45);

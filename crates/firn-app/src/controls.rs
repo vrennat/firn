@@ -916,13 +916,20 @@ impl Controls {
     // An analog trigger hovering near half travel must not skip through outfits.
     fn trigger_edges(&mut self, pad: PadSnapshot) -> [bool; 2] {
         let values = [pad.lt, pad.rt];
-        // The first frame after a modal may report a neutral pad. A trigger
-        // held across it must be released before it can select a track.
+        // A modal can suppress the entire pad for one or more frames.
+        // Only the physical samples can release or latch a trigger during
+        // that gap. Only unsuppressed input can fire a menu action.
+        let raw = self
+            .pads
+            .iter()
+            .find(|(id, _)| Some(*id) == self.active_pad)
+            .map_or(pad, |(_, sample)| *sample);
+        let travel = [raw.lt, raw.rt];
         let previous = [self.prev_pad.lt, self.prev_pad.rt];
         std::array::from_fn(|i| {
             let held = &mut self.trigger_held[i];
             let edge = !*held && values[i] >= 0.55 && previous[i] < 0.55;
-            *held = values[i] >= 0.55 || (*held && values[i] > 0.25);
+            *held = travel[i] >= 0.55 || (*held && travel[i] > 0.25);
             edge
         })
     }
@@ -1011,11 +1018,18 @@ mod tests {
             [actions.outfit_prev, actions.outfit_next]
         };
         assert_eq!(poll(&mut controls, 1.), [true; 2]);
-        controls.disarm_after_modal();
-        for value in [1., 1., 0.4, 0.8, 0.] {
-            assert_eq!(poll(&mut controls, value), [false; 2]);
+        for samples in [
+            [1., 1., 0.4, 0.8],
+            [1., 0.4, 0.4, 0.8],
+            [0.4, 0.4, 0.4, 0.8],
+        ] {
+            controls.disarm_after_modal();
+            for value in samples {
+                assert_eq!(poll(&mut controls, value), [false; 2], "{samples:?}");
+            }
+            assert_eq!(poll(&mut controls, 0.25), [false; 2]);
+            assert_eq!(poll(&mut controls, 0.55), [true; 2]);
         }
-        assert_eq!(poll(&mut controls, 1.), [true; 2]);
     }
 
     #[test]

@@ -57,6 +57,12 @@ impl Soundtrack {
         self.shared.choices.get().map_or(&[], Vec::as_slice)
     }
 
+    #[cfg(test)]
+    pub(super) fn simulate_loaded_credits(&self) {
+        let credits = self.choices().iter().map(|c| c.credit.clone()).collect();
+        self.shared.credits.set(credits).unwrap();
+    }
+
     pub(crate) fn volume(&self, master: Option<f32>) {
         let gain = master
             .filter(|v| v.is_finite() && *v > 0.)
