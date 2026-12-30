@@ -43,6 +43,60 @@ fn wait_loading(r: &mut Rhythm, g: &mut GameSession) {
 }
 
 #[test]
+#[ignore = "requires a default audio output and an empty test folder"]
+fn installed_ridge_waits_for_drop_in() {
+    use crate::{controls::MenuActions, game::Screen, rhythm::Soundtrack};
+    let out = PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let out = out.join("installed");
+    std::fs::create_dir(&out).unwrap();
+    #[cfg(unix)]
+    let out = out.canonicalize().unwrap();
+    let clicks = wave(&out, false);
+    for slot in ["01", "02"] {
+        std::fs::copy(&clicks, out.join(format!("{slot}.wav"))).unwrap();
+        std::fs::write(
+            out.join(format!("{slot}.txt")),
+            format!("Test {slot}\nFixture"),
+        )
+        .unwrap();
+    }
+    let mut g = GameSession::new_sync(UserSettings::default(), false).unwrap();
+    g.settings.volumes.master = 0.;
+    let music = Soundtrack::new(out);
+    let start = Instant::now();
+    while !music.available() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let mut r = Rhythm {
+        soundtrack: Some(music),
+        ..Default::default()
+    };
+    for slot in 1..=2 {
+        let pick = MenuActions {
+            outfit_prev: slot == 1,
+            outfit_next: slot == 2,
+            ..Default::default()
+        };
+        r.picker_input(&mut g, pick);
+        wait_loading(&mut r, &mut g);
+        assert_eq!(g.screen, Screen::Title);
+        assert!(r.stage.is_some() && !r.listening && !r.starting());
+        assert_eq!(r.installed, Some(slot));
+        assert_eq!(r.song.as_ref().unwrap().1.time().unwrap(), -LEAD);
+        if slot == 1 {
+            r.picker_input(&mut g, pick);
+            assert!(r.song.is_none() && r.installed.is_none());
+        }
+    }
+    g.drop_in_sync().unwrap();
+    assert!(r.stage(&g).is_some());
+    r.key(&mut g, KeyCode::KeyJ);
+    assert!(r.stage(&g).is_none() && r.installed.is_none());
+}
+
+#[test]
 #[ignore = "requires a default audio output, ffmpeg, and an empty test folder"]
 fn local_drop() {
     let out = PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));

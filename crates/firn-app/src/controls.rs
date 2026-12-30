@@ -916,10 +916,13 @@ impl Controls {
     // An analog trigger hovering near half travel must not skip through outfits.
     fn trigger_edges(&mut self, pad: PadSnapshot) -> [bool; 2] {
         let values = [pad.lt, pad.rt];
+        // The first frame after a modal may report a neutral pad. A trigger
+        // held across it must be released before it can select a track.
+        let previous = [self.prev_pad.lt, self.prev_pad.rt];
         std::array::from_fn(|i| {
             let held = &mut self.trigger_held[i];
-            let edge = !*held && values[i] >= 0.55;
-            *held = edge || (*held && values[i] > 0.25);
+            let edge = !*held && values[i] >= 0.55 && previous[i] < 0.55;
+            *held = values[i] >= 0.55 || (*held && values[i] > 0.25);
             edge
         })
     }
@@ -958,6 +961,61 @@ mod tests {
             mac: None,
             active_pad: None,
         }
+    }
+
+    #[cfg(feature = "rhythm")]
+    #[test]
+    fn title_track_shortcuts_are_single_edges_without_menu_navigation() {
+        use crate::game::{GameSession, Screen};
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        let focus = game.title_focus;
+        for (key, lt, rt) in [(BracketLeft, 1., 0.), (BracketRight, 0., 1.)] {
+            for keyboard in [true, false] {
+                let mut controls = test_controls(HashSet::new());
+                let mut pad = PadSnapshot::default();
+                if keyboard {
+                    controls.key_event(key, true);
+                } else {
+                    pad.lt = lt;
+                    pad.rt = rt;
+                }
+                for frame in 0..40 {
+                    let pad = controls.select_pad(&[(0, pad)]);
+                    let (input, look, a) =
+                        controls.frame_with_pad(pad, 1. / 60., InputOptions::default());
+                    assert_eq!(
+                        [a.outfit_prev, a.outfit_next],
+                        [frame == 0 && lt > 0., frame == 0 && rt > 0.]
+                    );
+                    assert!(!a.confirm && !a.slow_mo && !a.tab_prev && !a.tab_next);
+                    game.step_frame(1. / 60., input, look, a);
+                    assert_eq!((game.screen, game.title_focus), (Screen::Title, focus));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn held_triggers_do_not_rearm_when_a_modal_closes() {
+        let mut controls = test_controls(HashSet::new());
+        let poll = |controls: &mut Controls, value| {
+            let pad = controls.select_pad(&[(
+                0,
+                PadSnapshot {
+                    lt: value,
+                    rt: value,
+                    ..Default::default()
+                },
+            )]);
+            let (_, _, actions) = controls.frame_with_pad(pad, 1. / 60., InputOptions::default());
+            [actions.outfit_prev, actions.outfit_next]
+        };
+        assert_eq!(poll(&mut controls, 1.), [true; 2]);
+        controls.disarm_after_modal();
+        for value in [1., 1., 0.4, 0.8, 0.] {
+            assert_eq!(poll(&mut controls, value), [false; 2]);
+        }
+        assert_eq!(poll(&mut controls, 1.), [true; 2]);
     }
 
     #[test]

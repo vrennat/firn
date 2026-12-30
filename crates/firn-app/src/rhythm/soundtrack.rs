@@ -1,6 +1,9 @@
 //! Optional local soundtrack. The worker owns file I/O, decoding, and the
 //! stream's lifetime. Only the callback moves the playhead. No song paths
 //! or credits are logged, serialized or passed to the gameplay recorder.
+mod installed;
+pub(super) use installed::Choice;
+
 use super::{Cancel, decode, soundcheck};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
@@ -22,6 +25,7 @@ struct Shared {
     volume: AtomicU32,
     commands: AtomicU32,
     current: AtomicUsize,
+    choices: OnceLock<Vec<Choice>>,
     credits: OnceLock<Vec<(usize, String, String)>>,
 }
 
@@ -47,6 +51,10 @@ impl Soundtrack {
     /// Discovery is asynchronous, even when the folder is missing.
     pub(crate) fn available(&self) -> bool {
         self.shared.available.load(Ordering::Acquire) && !self.shared.cancel.stopped()
+    }
+
+    pub(super) fn choices(&self) -> &[Choice] {
+        self.shared.choices.get().map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn volume(&self, master: Option<f32>) {
@@ -93,10 +101,15 @@ impl Drop for Soundtrack {
 }
 
 fn play(directory: PathBuf, state: &Arc<Shared>) -> Option<()> {
-    let sources = discover(&directory);
+    let mut sources = discover(&directory);
     if sources.is_empty() {
         return None;
     }
+    let choices = sources
+        .iter_mut()
+        .filter_map(|s| s.choice(&directory, &state.cancel))
+        .collect();
+    state.choices.set(choices).ok()?;
     state.available.store(true, Ordering::Release);
     while state.volume.load(Ordering::Relaxed) == 0 && !state.cancel.stopped() {
         thread::park();
@@ -233,7 +246,7 @@ fn regular(path: &Path, cap: u64) -> Option<File> {
 const TEXT_LIMIT: u64 = 1024;
 const AUDIO_LIMIT: u64 = 128 * 1024 * 1024;
 
-fn read(mut file: File, limit: u64, cancel: &Cancel) -> Option<Vec<u8>> {
+fn read(file: &mut File, limit: u64, cancel: &Cancel) -> Option<Vec<u8>> {
     let len = file.metadata().ok()?.len();
     if len > limit || cancel.stopped() {
         return None;
@@ -249,16 +262,10 @@ fn read(mut file: File, limit: u64, cancel: &Cancel) -> Option<Vec<u8>> {
 }
 
 impl Source {
-    fn load(self, cancel: &Cancel) -> Option<((usize, String, String), Track)> {
-        let text = String::from_utf8(read(self.text, TEXT_LIMIT, cancel)?).ok()?;
-        let mut lines = text.lines();
-        let mut label = || {
-            let s = lines.next()?.trim();
-            (!s.is_empty() && s.chars().count() <= 96 && !s.chars().any(char::is_control))
-                .then(|| s.to_owned())
-        };
-        let credit = (self.number, label()?, label()?);
-        let song = decode::stereo_wave(&read(self.audio, AUDIO_LIMIT, cancel)?, cancel).ok()?;
+    fn load(mut self, cancel: &Cancel) -> Option<((usize, String, String), Track)> {
+        let credit = self.credit(cancel)?;
+        let song =
+            decode::stereo_wave(&read(&mut self.audio, AUDIO_LIMIT, cancel)?, cancel).ok()?;
         let level = soundcheck::volume(&song, cancel).ok()?;
         Some((credit, Track { song, level }))
     }
@@ -355,6 +362,15 @@ impl Deck {
 }
 
 #[cfg(test)]
+pub(super) fn wav() -> Vec<u8> {
+    let mut bytes = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
+    bytes.extend_from_slice(&48000_u32.to_le_bytes());
+    bytes.extend_from_slice(&192000_u32.to_le_bytes());
+    bytes.extend_from_slice(b"\x04\0\x10\0data\x08\0\0\0\x01\0\x02\0\x03\0\x04\0");
+    bytes
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
@@ -446,14 +462,6 @@ mod tests {
         assert!(!ui.available() && ui.credits().is_none());
     }
 
-    fn wav() -> Vec<u8> {
-        let mut bytes = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
-        bytes.extend_from_slice(&48000_u32.to_le_bytes());
-        bytes.extend_from_slice(&192000_u32.to_le_bytes());
-        bytes.extend_from_slice(b"\x04\0\x10\0data\x08\0\0\0\x01\0\x02\0\x03\0\x04\0");
-        bytes
-    }
-
     #[test]
     fn only_local_regular_bounded_pairs_are_playable() {
         let tmp = std::env::temp_dir();
@@ -513,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_only_opens_files_until_play_and_a_bad_pair_stays_silent() {
+    fn discovery_only_reads_credits_until_play_and_a_bad_pair_stays_silent() {
         use std::time::{Duration, Instant};
         let tmp = std::env::temp_dir();
         // Resolve /var on macOS. Windows canonicalization adds a verbatim

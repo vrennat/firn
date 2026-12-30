@@ -20,17 +20,14 @@ enum Action {
     Next,
 }
 
+// Navigation, the pin, feedback and Photo mode win simultaneous presses.
+pub(super) fn reserved(a: MenuActions) -> bool {
+    a.confirm || a.back || a.pause || a.action_y || a.mountain_map || a.feedback || a.photo.open
+}
+
 impl Action {
     fn shortcut(a: MenuActions) -> Option<Self> {
-        // Navigation, the pin, feedback and Photo mode win simultaneous presses.
-        if a.confirm
-            || a.back
-            || a.pause
-            || a.action_y
-            || a.mountain_map
-            || a.feedback
-            || a.photo.open
-        {
+        if reserved(a) {
             None
         } else if a.slow_mo {
             Some(Self::Toggle)
@@ -59,7 +56,7 @@ impl Rhythm {
         }
     }
 
-    fn afterglow_active(&self) -> bool {
+    pub(super) fn afterglow_active(&self) -> bool {
         self.song.is_some() || self.loading.is_some() && !self.cancel.stopped()
     }
 
@@ -124,18 +121,27 @@ impl Rhythm {
         music.volume(self.soundtrack_gain(game, visible));
     }
 
-    pub(crate) fn paint_soundtrack(
+    pub(super) fn paint_soundtrack(
         &mut self,
         ctx: &Context,
         theme: &UiTheme,
         game: &GameSession,
         device: InputDevice,
+        ridge_height: f32,
     ) {
         if !self.menu_available(game) {
             return;
         }
         let credits = self.soundtrack.as_ref().and_then(Soundtrack::credits);
-        if let Some(action) = panel(ctx, theme, game, device, self.listening, credits) {
+        if let Some(action) = panel(
+            ctx,
+            theme,
+            game,
+            device,
+            self.listening,
+            credits,
+            ridge_height,
+        ) {
             self.command(action);
         }
     }
@@ -148,13 +154,17 @@ fn panel(
     device: InputDevice,
     playing: bool,
     credits: Option<(usize, &str, &str)>,
+    ridge_height: f32,
 ) -> Option<Action> {
     let screen = ctx.content_rect();
     let scale = UiTheme::scale_for(screen, game.settings.ui_size);
     let s = scale.min(screen.width() / 820.);
     // Title stacks above the Afterglow hint. Pause stacks above run stats.
     let (corner, width) = if game.screen == Screen::Title {
-        (screen.right_bottom() - vec2(28., 134.) * s, 345. * s)
+        (
+            screen.right_bottom() - vec2(28., ridge_height + 36.) * s,
+            345. * s,
+        )
     } else {
         (
             screen.right_bottom() - vec2(28., 238.) * scale,
@@ -205,7 +215,11 @@ fn panel(
                     FontId::monospace(14. * s),
                     theme.accent(),
                 );
-                paint_credits(p, theme, card, s, title, artist);
+                let row = Rect::from_center_size(
+                    card.center_top() + vec2(0., 47.) * s,
+                    vec2(card.width() - 32. * s, 20. * s),
+                );
+                paint_credits(p, theme, row, s, title, artist);
             }
             buttons(ui, theme, game, device, card, s, playing, credits.is_some())
         })
@@ -289,7 +303,7 @@ fn buttons(
 }
 
 /// Reserve part of the line for the artist even with a very long title.
-fn paint_credits(
+pub(super) fn paint_credits(
     p: &egui::Painter,
     theme: &UiTheme,
     card: Rect,
@@ -304,14 +318,14 @@ fn paint_credits(
         job.wrap.break_anywhere = true;
         p.layout_job(job)
     };
-    let width = card.width() - 32. * s;
+    let width = card.width();
     let artist = line(format!("   ·   {artist}"), theme.text_muted(), width * 0.45);
     let title = line(
         title.to_owned(),
         theme.text_primary(),
         width - artist.size().x,
     );
-    let mut start = card.min + vec2(16., 47.) * s;
+    let mut start = card.left_center();
     for text in [title, artist] {
         let size = text.size();
         p.galley(start - vec2(0., size.y * 0.5), text, theme.text_primary());

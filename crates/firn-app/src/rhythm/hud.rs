@@ -12,8 +12,8 @@ use crate::{
 };
 use egui::{Align2, Color32, Context, FontId, Id, LayerId, Order, Painter, Rect, vec2};
 
-const ICE: Color32 = Color32::from_rgb(108, 239, 232);
-const MINT: Color32 = Color32::from_rgb(113, 255, 178);
+pub(super) const ICE: Color32 = Color32::from_rgb(108, 239, 232);
+pub(super) const MINT: Color32 = Color32::from_rgb(113, 255, 178);
 const GLACIER: Color32 = Color32::from_rgb(117, 203, 255);
 
 impl Rhythm {

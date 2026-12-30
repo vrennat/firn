@@ -30,7 +30,10 @@ fn opt_in_and_interruptions_preserve_the_players_choice() {
     assert_eq!(r.soundtrack_gain(&game, true), None);
     game.apply_command(UiCommand::Back);
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
-    r.loading = Some(std::thread::spawn(|| Err("synthetic load")));
+    r.loading = Some(crate::rhythm::Import {
+        task: std::thread::spawn(|| Err("synthetic load")),
+        slot: None,
+    });
     assert_eq!(r.soundtrack_gain(&game, true), None);
     r.stop();
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
@@ -194,6 +197,7 @@ fn playback_and_credits_fit_beside_both_menus() {
                                 device,
                                 true,
                                 Some((2, "Example", "Artist")),
+                                98.,
                             );
                         },
                     );

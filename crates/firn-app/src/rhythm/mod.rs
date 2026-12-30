@@ -1,4 +1,4 @@
-//! Afterglow. A drop or an explicit solo launch supplies a local track.
+//! Afterglow. Choose an installed track, drop a file or launch directly.
 //! Music and its chart belong to the native window. Only transient status
 //! messages (including the final score) go to the ordinary game session.
 mod assist;
@@ -9,6 +9,7 @@ mod fork;
 mod hud;
 mod lights;
 mod line;
+mod picker;
 mod player;
 mod playlist;
 mod pulse;
@@ -42,6 +43,11 @@ use winit::keyboard::KeyCode;
 
 type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
 
+struct Import {
+    task: thread::JoinHandle<Loaded>,
+    slot: Option<usize>,
+}
+
 // The importer owns its file, analysis and device setup. Keep its handle
 // until it finishes so cancelling never lets two imports run at once.
 #[derive(Default, Clone)]
@@ -69,7 +75,8 @@ impl Cancel {
 pub(crate) struct Rhythm {
     soundtrack: Option<Soundtrack>,
     listening: bool,
-    loading: Option<thread::JoinHandle<Loaded>>,
+    loading: Option<Import>,
+    installed: Option<usize>,
     cancel: Cancel,
     launch: bool,
     in_run: bool,
@@ -100,6 +107,15 @@ impl Rhythm {
     }
 
     pub fn file(&mut self, game: &mut GameSession, path: PathBuf) {
+        self.import(game, None, move |cancel| decode::load(&path, cancel));
+    }
+
+    fn import(
+        &mut self,
+        game: &mut GameSession,
+        slot: Option<usize>,
+        load: impl FnOnce(&Cancel) -> Result<decode::Song, &'static str> + Send + 'static,
+    ) {
         if self.loading.is_some()
             || game.note_open
             || game.confirm.is_some()
@@ -124,8 +140,7 @@ impl Rhythm {
         let job = thread::Builder::new()
             .name("firn-rhythm".into())
             .spawn(move || {
-                let song = decode::load(&path, &cancel)?;
-                drop(path);
+                let song = load(&cancel)?;
                 let duration = song.frames.len() as f64 / f64::from(song.rate);
                 let chart = Chart::analyse(&song, &cancel)?;
                 cancel.check()?;
@@ -147,7 +162,7 @@ impl Rhythm {
             Ok(job) => {
                 self.suspend_soundtrack();
                 self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
-                self.loading = Some(job);
+                self.loading = Some(Import { task: job, slot });
             }
             Err(_) => message(game, "Couldn’t open music."),
         }
@@ -230,6 +245,7 @@ impl Rhythm {
         self.in_run = false;
         self.launch = false;
         self.song = None;
+        self.installed = None;
         self.stage = None;
         self.input = InputFrame::default();
     }
@@ -257,14 +273,18 @@ impl Rhythm {
         } else if self.song.is_some() || self.loading.is_some() && !self.cancel.stopped() {
             self.in_run |= game.screen == Screen::Skiing;
         }
-        if self.loading.as_ref().is_some_and(|job| job.is_finished())
-            && let Some(job) = self.loading.take()
+        if self
+            .loading
+            .as_ref()
+            .is_some_and(|job| job.task.is_finished())
+            && let Some(Import { task, slot }) = self.loading.take()
             && !self.cancel.stopped()
         {
             let launch = std::mem::take(&mut self.launch);
-            match job.join().unwrap_or(Err("Couldn’t read this track.")) {
+            match task.join().unwrap_or(Err("Couldn’t read this track.")) {
                 Ok((line, player, stage)) => {
                     self.song = Some((line, player));
+                    self.installed = slot;
                     self.stage = stage;
                     self.input = InputFrame::default();
                     if launch && game.screen == Screen::Title {

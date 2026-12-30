@@ -10,8 +10,22 @@ use the timing and lights on an ordinary run.
 cargo run --locked -p firn-app --features rhythm --bin firn-app
 ```
 
-Drop a local MP3 or 16-bit PCM WAV on the **title screen**. Wait for **Ready**
-and choose **Drop in**. For a direct start, the built application also accepts
+On the **title screen**, choose a track under **Afterglow**. Click its name,
+press `[` or `]`, or pull the left or right trigger (**LT / RT** on Xbox,
+**L2 / R2** on PlayStation). Wait for **Ready**, then choose **Drop in**.
+To change tracks, click **Clear** or press the same key or trigger again.
+**J** also cancels a selection. The separate **Soundtrack** controls play
+background music without building a ridge.
+
+Afterglow lists installed [soundtrack pairs](../README.md#local-soundtrack)
+from `~/Music/Firn` at launch. Slots `01` and `02` each need a stereo 48 kHz
+PCM16 WAV and a matching UTF-8 text file, for example `01.wav` and `01.txt`.
+Put the title on the first line and the artist on the second. Restart Firn
+after changing these files. Listing or selecting a track leaves it silent.
+
+With or without installed tracks, you can drop a local MP3 or 16-bit PCM WAV
+on the title screen. Wait for **Ready** and choose **Drop in**. For a direct
+start, the built application also accepts
 `--rhythm FILE`. Use a file drop if you want to keep the path out of command
 history and process arguments. Files can be mono or stereo, 8–48 kHz, up to
 ten minutes and 128 MiB. A silent or unreadable replacement leaves an active

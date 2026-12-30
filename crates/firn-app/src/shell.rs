@@ -696,6 +696,9 @@ impl Game {
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         if music_visible && !self.tuning_open {
             self.rhythm.soundtrack_input(&self.session, actions);
+            if self.net.is_none() {
+                self.rhythm.picker_input(&mut self.session, actions);
+            }
         }
 
         let sim_t0 = now();
@@ -1045,11 +1048,14 @@ impl Game {
                     let _ = session;
                     #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
                     if !tuning_open && !note_frozen {
-                        self.rhythm.paint(ctx, &ui_theme, session);
-                        if music_visible {
-                            self.rhythm
-                                .paint_soundtrack(ctx, &ui_theme, session, device);
-                        }
+                        self.rhythm.paint_windowed(
+                            ctx,
+                            &ui_theme,
+                            session,
+                            device,
+                            music_visible,
+                            offline,
+                        );
                     }
                     self.cursor.apply_icon(ctx);
                 },
