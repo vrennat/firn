@@ -25,7 +25,7 @@ pub(super) fn draw_wardrobe(
     };
     let mut picked = None;
     let poles = room.tab == Tab::POLES;
-    let face = matches!(room.tab, Tab::Sculpt(_));
+    let face = room.on_face();
     let screen = ctx.content_rect();
     // Leave room for the whole colour grid and the skier, even at large UI.
     let scale = scale.min(screen.height() / 590.).min(screen.width() / 985.);
@@ -152,11 +152,16 @@ pub(super) fn draw_wardrobe(
     if !poles {
         actions.push((PromptGlyph::Tabs, "Section", UiCommand::None));
     }
-    if face {
+    if room.tab.columns() == 1 && !room.in_palette && !poles {
         actions.push((PromptGlyph::Vertical, "Row", UiCommand::None));
         actions.push((
             PromptGlyph::Horizontal,
-            if row == Row::Piece { "Part" } else { "Adjust" },
+            match row {
+                Row::Piece if face => "Page",
+                Row::Piece => "Part",
+                Row::Dye(_) => "Colour",
+                _ => "Adjust",
+            },
             UiCommand::None,
         ));
     } else {
@@ -170,11 +175,12 @@ pub(super) fn draw_wardrobe(
         (Row::Share, _) => Some("Open"),
         (Row::Preset(_), _) => Some("Wear"),
         (Row::Copy | Row::Paste, _) => Some("Select"),
-        (Row::Style, Tab::Part(part)) => (0..row.count(room.tab))
-            .any(|i| {
-                row.offered(part, i, session.settings.progress) && i != row.value(room.tab, &look)
-            })
-            .then_some("Next"),
+        (Row::Style, tab) => {
+            let chosen = row.value(tab, &look);
+            (0..row.count(tab))
+                .any(|i| i != chosen && tab.style_choice(i, session.settings.progress).is_some())
+                .then_some("Next")
+        }
         _ if row.is_slider() => {
             (row.value(room.tab, &look) + 1 < row.count(room.tab)).then_some("Increase")
         }
@@ -194,7 +200,7 @@ pub(super) fn draw_wardrobe(
     } else if !poles {
         actions.push((
             PromptGlyph::ActionX,
-            if face { "Random face" } else { "Random" },
+            if face { "Random face" } else { "Random outfit" },
             UiCommand::Dress(Dress::Random),
         ));
     }
@@ -417,7 +423,14 @@ impl Page<'_> {
                 self.note(ui, "Choose skis and poles under Skis & light.");
             } else if part == Part::Hair {
                 self.note(ui, "Headwear is hidden in this preview.");
+            } else if part == Part::Face && Row::Style.value(Tab::FacialHair, self.look) != 0 {
+                self.note(ui, "Choosing a face cover removes your facial hair.");
             }
+        } else if self.room.tab == Tab::FacialHair {
+            if Row::Style.value(Tab::Part(Part::Face), self.look) != 0 {
+                self.note(ui, "Choosing facial hair removes your face cover.");
+            }
+            self.note(ui, "Facial hair matches your hair colour.");
         }
         picked
     }
@@ -436,7 +449,8 @@ impl Page<'_> {
         let (theme, scale) = (self.theme, self.scale);
         let height = if self.compact { 24. } else { 28. };
         let size = vec2(self.width, height * scale);
-        let response = choice_row(ui, theme, size, focused, scale);
+        let response = choice_row(ui, theme, size, focused, scale)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let rect = response.rect;
         let color = if focused {
             theme.text_primary()
@@ -467,22 +481,19 @@ impl Page<'_> {
     fn chips(&self, ui: &mut Ui, row: Row, i: usize, focused: bool) -> Option<Dress> {
         let (theme, scale) = (self.theme, self.scale);
         let heading = self.heading(ui, row, focused, None);
-        let names: Vec<&str> = match (row, self.room.tab) {
-            (Row::Style, Tab::Part(part)) => part.styles().iter().map(|s| s.name).collect(),
-            (Row::Pattern, Tab::Part(part)) => part.patterns().iter().map(|p| p.label()).collect(),
-            _ => unreachable!("only style and pattern rows use chips"),
-        };
-        let chosen = row.value(self.room.tab, self.look);
+        let tab = self.room.tab;
+        let chosen = row.value(tab, self.look);
         let mut picked = heading.clicked().then_some(Dress::Focus(i));
         let line_w = self.width - 10.0 * scale;
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(line_w);
-            for (i, name) in names.into_iter().enumerate() {
-                if let Tab::Part(part) = self.room.tab
-                    && !row.offered(part, i, self.progress)
-                {
-                    continue;
-                }
+            for i in 0..row.count(tab) {
+                let name = match (row, tab) {
+                    (Row::Style, _) => tab.style_choice(i, self.progress),
+                    (Row::Pattern, Tab::Part(part)) => Some(part.patterns()[i].label()),
+                    _ => unreachable!("only style and pattern rows use chips"),
+                };
+                let Some(name) = name else { continue };
                 let on = i == chosen;
                 let color = if on {
                     theme.text_dark()
@@ -493,6 +504,7 @@ impl Page<'_> {
                 let text = ui.painter().layout_no_wrap(name.to_owned(), font, color);
                 let size = vec2(text.size().x + 24.0 * scale, CHIP_H * scale);
                 let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let fill = if on {
                     theme.accent()
                 } else if response.hovered() {

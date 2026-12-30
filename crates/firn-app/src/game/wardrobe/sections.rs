@@ -34,12 +34,13 @@ impl Section {
         use Part::*;
         match self {
             Self::Looks => &[Tab::Looks],
-            Self::Body => &[Tab::Body, Tab::Part(Hair), Tab::Part(Face)],
+            Self::Body => &[Tab::Body, Tab::Part(Hair)],
             Self::Face => &[
                 Tab::Sculpt(FacePage::Shape),
                 Tab::Sculpt(FacePage::Eyes),
                 Tab::Sculpt(FacePage::NoseLips),
                 Tab::Sculpt(FacePage::Skin),
+                Tab::FacialHair,
             ],
             Self::Clothing => &[
                 Tab::Part(Jacket),
@@ -52,6 +53,7 @@ impl Section {
                 Tab::Part(Skis),
                 Tab::Part(Headwear),
                 Tab::Part(Eyewear),
+                Tab::Part(Face),
                 Tab::Part(Pack),
             ],
         }
@@ -130,7 +132,7 @@ mod tests {
             .into_iter()
             .flat_map(|s| s.tabs().iter().copied())
             .collect();
-        assert_eq!(all.len(), Part::ALL.len() - 1 + 2 + FacePage::ALL.len());
+        assert_eq!(all.len(), Tab::all().count());
         for tab in Tab::all() {
             assert_eq!(all.iter().filter(|&&t| t == tab).count(), 1, "{tab:?}");
             assert!(tab.section().unwrap().tabs().contains(&tab));

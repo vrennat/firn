@@ -62,6 +62,7 @@ pub enum Tab {
     Share,
     Body,
     Sculpt(FacePage),
+    FacialHair,
     Part(Part),
 }
 
@@ -76,6 +77,7 @@ impl Tab {
         [Self::Looks, Self::Body]
             .into_iter()
             .chain(FacePage::ALL.map(Self::Sculpt))
+            .chain([Self::FacialHair])
             .chain(Part::ALL.map(Self::Part))
             .filter(|&tab| tab != Self::POLES)
     }
@@ -86,9 +88,44 @@ impl Tab {
             Self::Share => "Share outfit",
             Self::Body => "Body",
             Self::Sculpt(page) => page.label(),
+            Self::FacialHair => "Facial hair",
             Self::Part(Part::Face) => "Face cover",
             Self::Part(part) => part.label(),
         }
+    }
+
+    fn style_part(self) -> Option<Part> {
+        match self {
+            Self::FacialHair => Some(Part::Face),
+            Self::Part(part) => Some(part),
+            _ => None,
+        }
+    }
+
+    /// Both face tabs share one saved style. Each shows None when the other is worn.
+    fn includes_style(self, i: usize) -> bool {
+        let facial_hair = matches!(i, 1 | 4); // Beard, Stubble
+        match self {
+            Self::FacialHair => i == 0 || facial_hair,
+            Self::Part(Part::Face) => !facial_hair,
+            _ => true,
+        }
+    }
+
+    /// One source for the visible buttons and the stops on either arrow.
+    pub(crate) fn style_choice(
+        self,
+        i: usize,
+        progress: crate::progression::Progress,
+    ) -> Option<&'static str> {
+        let part = self.style_part()?;
+        let style = part.styles().get(i)?;
+        let name = if part == Part::Face && i == 0 {
+            "None"
+        } else {
+            style.name
+        };
+        (self.includes_style(i) && Row::Style.offered(part, i, progress)).then_some(name)
     }
 
     pub fn rows(self) -> Vec<Row> {
@@ -100,12 +137,18 @@ impl Tab {
             Self::Share => vec![Row::Copy, Row::Paste],
             Self::Body => BODY.to_vec(),
             Self::Sculpt(page) => page.rows().to_vec(),
+            Self::FacialHair => vec![Row::Piece, Row::Style],
             Self::Part(part) => {
+                let style = part
+                    .styles()
+                    .windows(2)
+                    .any(|pair| pair[0].like != pair[1].like)
+                    .then_some(Row::Style);
                 let pattern = (part.patterns().len() > 1).then_some(Row::Pattern);
                 (part != Part::Poles)
                     .then_some(Row::Piece)
                     .into_iter()
-                    .chain([Row::Style])
+                    .chain(style)
                     .chain(pattern)
                     .chain((0..part.dyes().len()).map(Row::Dye))
                     .collect()
@@ -189,7 +232,7 @@ impl Row {
             (Self::Face, _) => FACES.len(),
             (Self::Sculpt(feature), _) => feature.last() + 1,
             (Self::Skin, _) => SKIN_TONES.len(),
-            (Self::Style, Tab::Part(part)) => part.styles().len(),
+            (Self::Style, _) => tab.style_part().map_or(0, |part| part.styles().len()),
             (Self::Pattern, Tab::Part(part)) => part.patterns().len(),
             (Self::Dye(_), Tab::Part(_)) => DYES.len(),
             _ => 0,
@@ -209,7 +252,10 @@ impl Row {
             (Self::Sculpt(feature), _) => look.sculpt.level(feature as usize).into(),
             (Self::Skin, _) => look.skin.into(),
             // Styles that are drawn alike are one here.
-            (Self::Style, Tab::Part(part)) => look.drawn().part(part).style.into(),
+            (Self::Style, _) => tab.style_part().map_or(0, |part| {
+                let i = usize::from(look.drawn().part(part).style);
+                if tab.includes_style(i) { i } else { 0 }
+            }),
             (Self::Pattern, Tab::Part(part)) => {
                 let pattern = look.part(part).pattern;
                 let mut all = part.patterns().iter();
@@ -243,9 +289,12 @@ impl Row {
                 look.skin = small;
                 look.set_features(face);
             }
-            // Whoever picks what is drawn already keeps the style that was saved.
-            (Self::Style, Tab::Part(_)) if self.value(tab, look) == value => {}
-            (Self::Style, Tab::Part(part)) => look.part_mut(part).style = small,
+            // Keep aliases and the other face tab's style when the selection is unchanged.
+            (Self::Style, _) if self.value(tab, look) != value => {
+                if let Some(part) = tab.style_part() {
+                    look.part_mut(part).style = small;
+                }
+            }
             (Self::Pattern, Tab::Part(part)) => {
                 let patterns: &[Pattern] = part.patterns();
                 look.part_mut(part).pattern = patterns[value.min(patterns.len() - 1)];
@@ -542,6 +591,7 @@ impl Wardrobe {
                 _ if page == FacePage::Eyes => c.eyes,
                 _ => c.portrait,
             },
+            Tab::FacialHair => c.portrait,
             Tab::Looks | Tab::Share | Tab::Body => c.whole,
             Tab::Part(part) => match part {
                 Part::Hair | Part::Headwear | Part::Eyewear | Part::Face | Part::Scarf => c.head,
@@ -556,8 +606,8 @@ impl Wardrobe {
     }
 
     /// Whether the face itself is being chosen.
-    fn on_face(&self) -> bool {
-        matches!(self.tab, Tab::Sculpt(_))
+    pub(crate) fn on_face(&self) -> bool {
+        matches!(self.tab, Tab::Sculpt(_) | Tab::FacialHair)
     }
 
     /// What the skier has on in the picture: nothing before a face that is being chosen.
@@ -568,7 +618,7 @@ impl Wardrobe {
             if let Some(none) = Part::Headwear.styles().iter().find(|s| s.name == "None") {
                 preview.part_mut(Part::Headwear).style = none.like;
             }
-            if self.on_face() {
+            if matches!(self.tab, Tab::Sculpt(_)) {
                 preview.part_mut(Part::Face).style = 0;
             }
             preview
@@ -626,7 +676,7 @@ impl Wardrobe {
                 row
             }
             Tab::Share | Tab::POLES => 0,
-            Tab::Body | Tab::Sculpt(_) | Tab::Part(_) => usize::from(!browse),
+            _ => usize::from(!browse),
         };
         self.in_palette = false;
         self.zoom = 1.;
@@ -803,10 +853,13 @@ impl GameSession {
             } else {
                 (now + by).rem_euclid(last)
             };
-            if let (Row::Style, Tab::Part(part)) = (row, tab) {
+            if row == Row::Style {
                 for step in 0..last {
                     let i = (to + step * by.signum()).rem_euclid(last);
-                    if row.offered(part, i as usize, self.settings.progress) {
+                    if tab
+                        .style_choice(i as usize, self.settings.progress)
+                        .is_some()
+                    {
                         return Dress::Set(row, i as usize);
                     }
                 }
@@ -917,6 +970,8 @@ impl GameSession {
                     self.play_ui(UiSound::Move);
                 }
             }
+            Dress::Set(Row::Style, i)
+                if room.tab.style_choice(i, self.settings.progress).is_none() => {}
             Dress::Set(row, value) => {
                 // A click also moves the focus to what it changes.
                 if let Some(at) = room.tab.rows_for(&before).iter().position(|&r| r == row) {
@@ -1164,11 +1219,10 @@ mod tests {
         let mut game = open();
         let first = game.settings.look;
         game.wardrobe.as_mut().unwrap().worn = Some(first);
-        for part in Part::ALL.into_iter().filter(|&part| part != Part::Poles) {
-            let tab = Tab::Part(part);
+        for tab in Tab::all().filter(|tab| tab.rows().contains(&Row::Style)) {
             game.dress(Dress::Tab(tab));
-            let offered: Vec<_> = (0..part.styles().len())
-                .filter(|&i| Row::Style.offered(part, i, game.settings.progress))
+            let offered: Vec<_> = (0..Row::Style.count(tab))
+                .filter(|&i| tab.style_choice(i, game.settings.progress).is_some())
                 .collect();
             let i = offered
                 .iter()
@@ -1191,6 +1245,31 @@ mod tests {
         assert!(room.waiting());
         room.worn = Some(game.settings.look);
         assert!(!room.waiting());
+    }
+
+    #[test]
+    fn boot_navigation_skips_aliases_but_preserves_them_when_dyeing() {
+        let mut game = open();
+        let boots = Tab::Part(Part::Boots);
+        game.settings.look.part_mut(Part::Boots).style = 1;
+        let before = game.settings.look;
+        game.dress(Dress::Browse(Tab::Part(Part::Jacket)));
+        press(&mut game, |a| a.left = true);
+        assert_eq!(game.wardrobe.as_ref().unwrap().tab, boots);
+        press(&mut game, |a| a.confirm = true);
+        press(&mut game, |a| a.confirm = true);
+        assert!(game.wardrobe.as_ref().unwrap().in_palette);
+        press(&mut game, |a| a.down = true);
+        let mut expected = before;
+        let dye = &mut expected.part_mut(Part::Boots).dyes[0];
+        dye.0 = ((usize::from(dye.0) + PALETTE_COLUMNS) % DYES.len()) as u8;
+        assert_eq!(game.settings.look, expected);
+        assert_eq!(Look::from_code(&expected.code()).unwrap(), expected);
+        press(&mut game, |a| a.back = true);
+        press(&mut game, |a| a.up = true);
+        assert_eq!(game.wardrobe.as_ref().unwrap().row, 0);
+        press(&mut game, |a| a.action_y = true);
+        assert_eq!(game.settings.look, before);
     }
 
     #[test]
@@ -1323,6 +1402,8 @@ mod tests {
         assert_eq!(room.row, 1);
         press(&mut game, |a| a.outfit_prev = true);
         press(&mut game, |a| a.up = true);
+        press(&mut game, |a| a.outfit_prev = true);
+        assert_eq!(game.wardrobe.as_ref().unwrap().tab, Tab::FacialHair);
         press(&mut game, |a| a.outfit_prev = true);
         let room = game.wardrobe.as_ref().unwrap();
         assert_eq!(room.tab, Tab::Sculpt(FacePage::Skin));
@@ -1514,8 +1595,26 @@ mod tests {
         assert_eq!(seen.features(), 1);
         // He keeps what he has on, and has it on again after that.
         assert_eq!(worn.part(Part::Face), look.part(Part::Face));
+        session.dress(Dress::Tab(Tab::FacialHair));
+        let fitted_face = |game: &GameSession| {
+            game.wardrobe
+                .as_ref()
+                .unwrap()
+                .fitted(&game.settings.look)
+                .part(Part::Face)
+                .style
+        };
+        assert_eq!(fitted_face(&session), 0);
+        press(&mut session, |a| a.right = true);
+        let mut beard = worn;
+        beard.part_mut(Part::Face).style = 1;
+        assert_eq!(session.settings.look, beard);
+        assert_eq!(fitted_face(&session), 1);
+        assert_eq!(Look::from_code(&beard.code()).unwrap(), beard);
+        press(&mut session, |a| a.action_y = true);
         session.dress(Dress::Tab(Tab::Body));
         let room = session.wardrobe.as_ref().unwrap();
+        assert_eq!(session.settings.look, worn);
         assert_eq!(room.fitted(&worn), worn);
         assert!(room.wanted().away == whole);
     }
