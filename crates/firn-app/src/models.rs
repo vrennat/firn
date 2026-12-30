@@ -825,6 +825,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bell_house_ground_floor_window_frames_are_timber() {
+        let refuge = scenery(Model::Refuge, 0, 0);
+        let mut pieces = std::collections::HashSet::new();
+        for (piece, tri) in parts(&refuge) {
+            // Outward faces proud of the recessed glass, below the belt
+            // course. Exclude the porch, rack backs, corner stones and snow.
+            let v = tri[0];
+            let centre = tri.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / 3.;
+            let [x, y, z] = centre.to_array();
+            let along = v.normal[2] * z.signum() > 0.99
+                && (1.9..6.5).contains(&x.abs())
+                && (4.14..4.32).contains(&z.abs());
+            let gable =
+                v.normal[0] * x.signum() > 0.99 && (7.59..7.77).contains(&x.abs()) && z.abs() < 3.;
+            if (along || gable)
+                && (0.8..2.65).contains(&y)
+                && v.meta[2] != PropMat::Snow as u8 as f32
+            {
+                assert_eq!(
+                    v.meta[2],
+                    PropMat::Timber as u8 as f32,
+                    "frame at {:?}",
+                    v.position
+                );
+                pieces.insert(piece);
+            }
+        }
+        // Two jambs, a lintel, a sill and both inset bars per opening.
+        assert_eq!(pieces.len(), 12 * 6);
+    }
+
     /// Bell House (`Refuge` & `Bell`) and sibling alpine buildings must have finite
     /// geometry, deeply grounded foundations, a single chimney on `Refuge`, recessed
     /// glazing well clear of wall planes (no Z-fighting/pop-in), and smooth bell casting.

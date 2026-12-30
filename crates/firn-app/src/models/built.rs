@@ -212,6 +212,7 @@ pub fn refuge(k: &mut Kit) {
     k.chimney(3.8, -1.2, 8.0, 11.4, 1.30, STONE_WALL);
 
     // Front (+z) and back (-z) recessed windows, shutters, and grand lodge entry porch.
+    let frame = TIMBER_WALL;
     for (row, y) in [(0, 1.68), (1, 4.10)] {
         for i in 0..5 {
             let x = -5.6 + 2.8 * i as f32;
@@ -242,7 +243,6 @@ pub fn refuge(k: &mut Kit) {
                 continue;
             }
             let z = if row == 0 { 4.05 } else { 3.80 };
-            let frame = if row == 0 { STONE_QUOIN } else { TIMBER_WALL };
             let shutter = if row == 1 { Some(SHUTTER_GREEN) } else { None };
             let front_glass = if row == 1 && i == 4 { GLASS } else { WINDOW };
             let back_glass = if (row + i) % 3 == 0 { GLASS } else { WINDOW };
@@ -254,16 +254,8 @@ pub fn refuge(k: &mut Kit) {
     // Gable ends (x = ±7.50 stone ground floor, x = ±7.25 upper larch story & attic).
     for sx in [-1.0f32, 1.0] {
         for z in [-1.85_f32, 1.85] {
-            // Raised ground-floor stone-framed windows (cleanly above uphill snowdrifts).
-            k.window_ex(
-                v(sx * 7.50, 2.04, z),
-                1.08,
-                0.88,
-                true,
-                WINDOW,
-                STONE_QUOIN,
-                None,
-            );
+            // Raised ground-floor timber windows (cleanly above uphill snowdrifts).
+            k.window_ex(v(sx * 7.50, 2.04, z), 1.08, 0.88, true, WINDOW, frame, None);
             // Upper-floor shuttered timber windows.
             k.window_ex(
                 v(sx * 7.25, 4.18, z),
