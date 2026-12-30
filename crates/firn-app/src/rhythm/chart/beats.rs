@@ -1,4 +1,4 @@
-//! A separate pulse for lights and slalom. Big changes in the music
+//! A separate pulse for lighting and landings. Big changes in the music
 //! still build the jumps, even if there is no reliable metre underneath.
 use super::HZ;
 

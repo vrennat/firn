@@ -1,9 +1,6 @@
 //! Visual score in mountain coordinates. The history records both actual
 //! ski tails, including crossings, inverts and slides over a box.
-use super::{
-    Line,
-    line::{Move, PREVIEW},
-};
+use super::{Line, line::Move};
 use crate::game::places::places;
 use firn_sim::snapshot::{SkierMode, Snapshot};
 use glam::{DVec2, Vec3Swizzles, Vec4};
@@ -11,16 +8,14 @@ use std::collections::VecDeque;
 
 mod shards;
 const N: usize = 72;
-// Up to 2.4 s ahead plus 0.55 s of wake, at least 349 ms apart.
 const WAVES: usize = 9;
-const GATES: usize = 8;
 
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 struct Pair {
     left: Vec4,
     right: Vec4,
-    // Local attack, steering, flight and chain at the instant of emission.
+    // Local attack, signed edge pressure, flight and chain at the instant of emission.
     accent: Vec4,
 }
 
@@ -33,7 +28,7 @@ pub(super) struct Lights {
     music: Vec4,
     // Midpoint between skis, horizontal travel speed.
     feet: Vec4,
-    // Centre of mass, then direction of the last successful post.
+    // Centre of mass.
     body: Vec4,
     // Travel direction (xz), power of last link, link type.
     along: Vec4,
@@ -45,38 +40,28 @@ pub(super) struct Lights {
     // Position and direction across the nearest actual lip.
     lip: Vec4,
     rail: [Vec4; 2],
-    // Time to arrival, distance, strength, timbre (negative for a playable air cue).
+    // A short history of sound for the distant sky.
     waves: [Vec4; WAVES],
     tails: [Pair; N],
+    // History segments, chips, rejoin fade and trail visibility.
     counts: Vec4,
     chips: [shards::Shard; shards::COUNT],
     // Generated course only. Mode, animation, seed, ground beneath subject.
     prism: Vec4,
     // Width and spatial frequency of the bend, current offset, tangent.
     bend: Vec4,
-    // Launch z and elevation, landing z and elevation.
-    flight: Vec4,
     // The valley's ice formations.
     ridges: [Vec4; 28],
     // Glass, low rims, warm panels and beat curtains in song time.
     cue: Vec4,
-    // Base of each slalom post in world space, then requested direction.
-    gates: [Vec4; GATES],
-    // Side hit alongside the next box. Lip, end and signed side.
-    fork: Vec4,
-    // Scoring centres and turn signs. Last collection xz, age, strength.
-    ice: [Vec4; 4],
-    ripple: Vec4,
     // Colours of the current musical section with travel and local lift.
     sky: [Vec4; 2],
     // Snow gradient, height and strength of the last physical contact.
     snow: Vec4,
     spectrum: [Vec4; 3],
     spectrogram: super::chart::Window,
-    // Beat plane and three snow heights beneath the outer ribbons.
+    // World anchors for the northern lights beyond the ridge.
     fans: [Vec4; WAVES],
-    // Airborne velocity and time to snow while a grab is possible.
-    velocity: Vec4,
     // Smoothed low, middle and high bands, then attack density.
     balance: Vec4,
     // Time since the hit, strength and relative bass and treble.
@@ -154,7 +139,7 @@ fn pair(s: &Snapshot, t: f32, rail: f32, accent: Vec4) -> Pair {
 }
 
 impl History {
-    fn sample(&mut self, s: &Snapshot, t: f32, pulse: f32, chain: f32) -> [Pair; N] {
+    fn sample(&mut self, s: &Snapshot, t: f32, pulse: f32, pressure: f32, chain: f32) -> [Pair; N] {
         let dt = t - self.time;
         self.time = t;
         let last = self.samples.front();
@@ -172,7 +157,7 @@ impl History {
         self.rail += (u8::from(s.grind.on) as f32 - self.rail) * rate;
         self.air += (u8::from(s.mode == SkierMode::Airborne) as f32 - self.air) * rate;
         // Interpolate at display rate but retain enough history at 144 Hz.
-        let accent = Vec4::new(pulse, s.control.stick.abs() as f32, self.air, chain);
+        let accent = Vec4::new(pulse, pressure, self.air, chain);
         let now = pair(s, t, self.rail, accent);
         if self
             .samples
@@ -222,7 +207,7 @@ impl History {
         let age = time - *self.start.get_or_insert(time);
         let energy = line.chart.light(line.time);
         let chain = (line.chain as f32 / 8.).min(1.);
-        let tails = self.sample(s, time, energy.pulse, chain);
+        let tails = self.sample(s, time, energy.pulse, line.pressure(), chain);
         let (chips, count) = self.spray.tick(dt, line, s);
         let segments = self
             .samples
@@ -232,37 +217,21 @@ impl History {
             .count();
         let foot = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
         let origin = foot.xz();
-        let mut waves = [Vec4::ZERO; WAVES];
-        let index = line
-            .chart
-            .accents
-            .partition_point(|a| a.at < line.time - 0.55);
-        for (wave, a) in waves.iter_mut().zip(&line.chart.accents[index..]) {
-            let dt = a.at - line.time;
-            if dt > PREVIEW {
-                break;
-            }
-            *wave = Vec4::new(dt as f32, (dt * line.speed) as f32, a.strength, a.bright);
-        }
-        let opacity = smooth(age / 1.2)
-            * smooth(energy.presence)
-            * smooth((line.duration as f32 - time) / 0.85);
+        let visibility = smooth(age / 1.2) * smooth((line.duration as f32 - time) / 0.85);
+        let opacity = visibility * smooth(energy.presence);
         let mut along = line.direction.as_vec2().extend(0.).extend(0.);
         let power = |age: f32| (1. - smooth(age / 0.85)) * smooth(age / 0.10);
-        let touchdown = line
-            .last
-            .filter(|link| matches!(link.action, Move::Land | Move::Trick(_)))
-            .map_or(Vec4::ZERO, |link| {
-                let elapsed = (line.time - link.at) as f32;
-                link.point.as_vec2().extend(elapsed).extend(power(elapsed))
-            });
+        let touchdown = line.last_landing.map_or(Vec4::ZERO, |link| {
+            let elapsed = (line.time - link.at) as f32;
+            link.point.as_vec2().extend(elapsed).extend(power(elapsed))
+        });
         let mut reward = Vec4::ZERO;
         if let Some(link) = line.last {
             let age = (line.time - link.at) as f32;
             reward = link.point.as_vec2().extend(age).extend(chain);
             along.z = power(age);
             along.w = match link.action {
-                Move::Gate(_) | Move::Carve => 0.,
+                Move::Carve { .. } => 0.,
                 Move::Slide | Move::Grind | Move::Pop => 1.,
                 Move::Land | Move::Trick(_) => 3.,
                 _ => 2.,
@@ -296,37 +265,25 @@ impl History {
             } else {
                 line.speed as f32
             }),
-            body: s
-                .com
-                .as_vec3()
-                .extend(match line.last.map(|link| link.action) {
-                    Some(Move::Gate(side)) => side.sign() as f32,
-                    _ => 0.,
-                }),
+            body: s.com.as_vec3().extend(0.),
             along,
             reward,
             touchdown,
             lip,
             rail,
-            waves,
+            waves: [Vec4::ZERO; WAVES],
             tails,
-            counts: Vec4::new(segments as f32, count as f32, 0., 0.),
+            counts: Vec4::new(segments as f32, count as f32, 0., visibility),
             chips,
             prism: Vec4::ZERO,
             bend: Vec4::ZERO,
-            flight: Vec4::ZERO,
             ridges: [Vec4::ZERO; 28],
             cue: Vec4::ZERO,
-            gates: [Vec4::ZERO; GATES],
-            fork: Vec4::ZERO,
-            ice: [Vec4::ZERO; 4],
-            ripple: Vec4::ZERO,
             sky: [Vec4::ZERO; 2],
             snow: Vec4::ZERO,
             spectrum: [Vec4::ZERO; 3],
             spectrogram: bytemuck::Zeroable::zeroed(),
             fans: [Vec4::ZERO; WAVES],
-            velocity: Vec4::ZERO,
             balance: Vec4::ZERO,
             strokes: [Vec4::ZERO; 4],
         }
@@ -409,101 +366,11 @@ impl Lights {
             self.balance = line.chart.balance(line.time);
             self.strokes = line.chart.strokes(line.time);
         }
-        self.velocity = if !quiet && stage.snap.mode == SkierMode::Airborne && !stage.let_go() {
-            let room = stage.ride.sim().unwrap().skier.control.flight.left;
-            stage.snap.velocity.as_vec3().extend(room as f32)
-        } else {
-            Vec4::ZERO
-        };
-        self.fork = hill.fork(z).map_or(Vec4::ZERO, |f| {
-            Vec4::new(f.lip as f32, f.end as f32, f.side as f32, 0.)
-        });
-        // The binding midpoint must cross the illuminated opening.
-        // Keep it fixed on the snow, even if the rider veers away.
-        use super::slalom::{INNER, OUTER, plane};
-        let cues = &line.chart.accents;
-        let first = cues.partition_point(|a| a.at < line.time - 0.28);
-        let on_snow = cues[first..]
-            .iter()
-            .take_while(|a| a.at < line.time + 2.5)
-            .filter_map(|a| a.gate.map(|side| (plane(a.at), side.sign())));
-        self.gates.fill(Vec4::ZERO);
-        for (slot, (at, side)) in self.gates.iter_mut().rev().zip(on_snow) {
-            let x = hill.arc.x(at) - side * INNER;
-            *slot = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, side as f32);
-        }
-        self.counts.w = (OUTER - INNER) as f32;
-        // The gem marks the existing scoring opening. Spent gates stay
-        // on the ridge for the camera, but their crystals disappear on hit.
-        self.ice.fill(Vec4::ZERO);
-        self.ripple = Vec4::ZERO;
-        if !quiet {
-            let targets = line
-                .upcoming()
-                .filter_map(|a| Some((plane(a.at), a.gate?.sign())));
-            for (slot, (at, side)) in self.ice.iter_mut().rev().zip(targets) {
-                let x = hill.arc.x(at) - side * (INNER + OUTER) * 0.5;
-                *slot = Vec4::new(
-                    x as f32,
-                    hill.height(x, at) as f32 + 0.93,
-                    at as f32,
-                    side as f32,
-                );
-            }
-            if let Some(link) = line.last
-                && matches!(link.action, Move::Gate(_))
-            {
-                let age = (line.time - link.at) as f32;
-                // Chips mark the beat. Let the two edges open over a few frames.
-                let glow = smooth(age / 0.055) * (1. - smooth((age - 0.115) / 0.46));
-                self.ripple = link.point.as_vec2().extend(age).extend(glow);
-            }
-        }
-        // The curtain and playable air cues share the same beat planes.
-        let beats = &line.chart.beats;
-        let first_beat = beats.partition_point(|at| *at < line.time - 0.55);
-        self.waves.fill(Vec4::ZERO);
-        self.fans.fill(Vec4::ZERO);
-        for ((wave, fan), &at) in self
-            .waves
-            .iter_mut()
-            .zip(&mut self.fans)
-            .zip(&beats[first_beat..])
-        {
-            let dt = at - line.time;
-            if dt > PREVIEW {
-                break;
-            }
-            let light = line.chart.light(at);
-            if !quiet {
-                let z = plane(at);
-                let mid = hill.arc.x(z);
-                let h = |d| hill.height(mid + d, z) as f32;
-                *fan = Vec4::new(z as f32, h(6.8), h(17.3), h(27.8));
-            }
-            let i = cues.partition_point(|a| a.at < at);
-            let cue = cues.get(i).filter(|a| a.at == at);
-            let hue = match cue {
-                Some(a) if a.gate.is_none() && self.velocity.w > 0. => -1. - light.bright,
-                Some(a) => a
-                    .gate
-                    .map_or(light.bright, |side| (0.5 + 0.5 * side.sign()) as f32),
-                None => light.bright,
-            };
-            *wave = Vec4::new(
-                dt as f32,
-                (dt * super::slope::PACE) as f32,
-                0.73 + 0.27 * light.level,
-                hue,
-            );
-        }
-        // World-locked rows. Only the invisible row behind the camera
-        // recycles as the skier passes. Each reads its own time on the song.
+        // Anchor the scenery to the hill. The sound ripples out
+        // from the rider's current position.
         for (i, row) in self.ridges.iter_mut().enumerate() {
             let at = ((z / 19.).floor() + 22. - i as f64) * 19.;
-            let light = line
-                .chart
-                .light(at / super::slope::PACE - super::player::LEAD);
+            let light = line.chart.light(line.time - (at - z).abs() / 290.);
             *row = Vec4::new(
                 at as f32,
                 hill.height(hill.arc.x(at), at) as f32,
@@ -511,30 +378,22 @@ impl Lights {
                 if quiet { 0. } else { light.pulse },
             );
         }
-        if let Some(f) = hill
-            .flights
-            .iter()
-            .find(|f| f.catch > z - 45. && f.lip < z + 250.)
-        {
-            self.flight = Vec4::new(
-                f.lip as f32,
-                hill.height(0., f.lip) as f32,
-                f.catch as f32,
-                hill.height(0., f.catch) as f32,
-            );
-            self.lip = Vec4::new(
-                hill.arc.x(f.lip) as f32,
-                f.lip as f32,
-                8.5,
-                -8.5 * hill.arc.tangent(f.lip) as f32,
-            );
+        self.waves.fill(Vec4::ZERO);
+        self.fans.fill(Vec4::ZERO);
+        if self.cue.w > 0. {
+            for (i, (wave, fan)) in self.waves.iter_mut().zip(&mut self.fans).enumerate() {
+                let at = ((z / 38.).floor() + WAVES as f64 - i as f64) * 38.;
+                let x = hill.arc.x(at);
+                let light = line.chart.light(line.time - (at - z) / 290.);
+                *wave = Vec4::new((at - z) as f32, light.level, light.pulse, light.bright);
+                *fan = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, 0.);
+            }
         }
         if quiet {
-            self.counts = Vec4::new(0., 0., stage.fade, self.counts.w);
+            self.counts = Vec4::new(0., 0., stage.fade, 0.);
             self.timing = Vec4::ZERO;
             self.music = Vec4::new(0., 0., self.music.z, self.music.w);
             self.along.z = 0.;
-            self.waves.fill(Vec4::ZERO);
         }
     }
 
@@ -543,11 +402,8 @@ impl Lights {
             // Keep the same ranges and order as emit in afterglow.wgsl.
             let crystals = self.ridges.len() as u32 * 4 * 18;
             let wind = 12 * 18 * 6;
-            let curtains = u32::from(self.cue.w > 0.) * WAVES as u32 * 2 * 3 * 6;
-            let rings = WAVES as u32 * 2 * 6;
-            let flags = GATES as u32 * 6;
-            let animated = u32::from(self.prism.y > 0.) * (wind + curtains + rings);
-            crystals + animated + flags + self.ice.len() as u32 * 24
+            let curtains = u32::from(self.cue.w > 0.) * WAVES as u32 * 2 * 6;
+            crystals + u32::from(self.prism.y > 0.) * (wind + curtains)
         } else {
             0
         };
@@ -561,7 +417,7 @@ impl Lights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rhythm::{Chart, Stage, decode::Song, line::Impact, slalom};
+    use crate::rhythm::{Chart, Stage, decode::Song, line::Impact};
 
     #[test]
     fn afterglow_shader_matches_lights() {
@@ -607,7 +463,7 @@ mod tests {
         assert_eq!(*span as usize, size_of::<Lights>());
         for (name, offset) in [
             ("cue", offset_of!(Lights, cue)),
-            ("gates", offset_of!(Lights, gates)),
+            ("fans", offset_of!(Lights, fans)),
             ("spectrogram", offset_of!(Lights, spectrogram)),
             ("strokes", offset_of!(Lights, strokes)),
         ] {
@@ -636,81 +492,18 @@ mod tests {
     #[test]
     fn scenery_ends_at_the_first_ski_vertex() {
         let mut lights: Lights = bytemuck::Zeroable::zeroed();
-        let still = 3 + 28 * 4 * 18 + 8 * 6 + 4 * 24;
-        let live = still + 12 * 18 * 6 + 9 * 12;
+        let still = 3 + 28 * 4 * 18;
+        let live = still + 12 * 18 * 6;
         assert_eq!(lights.vertices(), 3);
         lights.prism.x = 1.;
         assert_eq!(lights.vertices(), still);
         lights.prism.y = 1.;
         assert_eq!(lights.vertices(), live);
         lights.cue.w = 0.01;
-        assert_eq!(lights.vertices(), live + 9 * 36);
+        assert_eq!(lights.vertices(), live + 9 * 12);
         lights.feet.w = 36.;
         lights.counts = Vec4::new(71., 128., 0., 0.);
-        assert_eq!(lights.vertices(), live + 9 * 36 + 71 * 12 + 128 * 6);
-    }
-
-    #[test]
-    fn a_gate_crystal_bursts_once_only_on_a_scored_crossing() {
-        use glam::DVec3;
-        for deliberate in [true, false] {
-            let mut chart = Chart::read(&Song {
-                rate: 8000,
-                frames: vec![[0; 2]; 6 * 8000],
-            });
-            chart.beats = vec![0.5, 1.4];
-            let (mut stage, mut line) = Stage::course(chart, 6.);
-            let arc = stage.hill.arc;
-            let mut history = History::default();
-            let mut preview = history.next(&stage.ride, &stage.snap, &line);
-            line.time = 0.15;
-            preview.course(&stage, &line, false);
-            let crystal = preview.ice[3];
-            let flag = preview.gates[GATES - 1];
-            assert_eq!(crystal.z, flag.z);
-            assert!((crystal.x - flag.x + flag.w * preview.counts.w * 0.5).abs() < 1e-4);
-            assert_ne!(crystal.w, 0.);
-            let side = f64::from(crystal.w);
-            let s = &mut stage.snap;
-            s.mode = SkierMode::Skiing;
-            s.velocity = DVec3::Z * 36.;
-            s.events.clear();
-            for (at, across) in [(0.2, 0.), (0.499, 2.4), (0.5, 2.4)] {
-                let z = slalom::plane(at);
-                let p = DVec3::new(arc.x(z) - side * across, 0., z);
-                s.com = p + DVec3::Y;
-                for ski in &mut s.skis {
-                    ski.pose.p = p;
-                    ski.load = 350.;
-                }
-                line.riding(at, s, Some((if deliberate { side } else { 0. }, arc)));
-            }
-            assert_eq!(line.gates_hit, usize::from(deliberate));
-            line.time = 0.51;
-            let mut lights = history.next(&stage.ride, &stage.snap, &line);
-            lights.course(&stage, &line, false);
-            if deliberate {
-                assert!(lights.ice.iter().all(|gem| gem.z != crystal.z));
-                assert!((0.05..0.15).contains(&lights.ripple.w));
-                assert_eq!(lights.counts.y, 76.);
-                let again = history.next(&stage.ride, &stage.snap, &line);
-                assert_eq!(again.counts.y, lights.counts.y);
-                assert_eq!(
-                    bytemuck::bytes_of(&again.chips),
-                    bytemuck::bytes_of(&lights.chips)
-                );
-                line.time = 0.57;
-                lights.course(&stage, &line, false);
-                assert!(lights.ripple.w > 0.99);
-                lights.course(&stage, &line, true);
-                assert_eq!(lights.counts.y, 0.);
-                assert_eq!(lights.ripple, Vec4::ZERO);
-                assert_eq!(lights.ice, [Vec4::ZERO; 4]);
-            } else {
-                assert_eq!(lights.counts.y, 0.);
-                assert_eq!(lights.ripple, Vec4::ZERO);
-            }
-        }
+        assert_eq!(lights.vertices(), live + 9 * 12 + 71 * 12 + 128 * 6);
     }
 
     #[test]
@@ -769,41 +562,20 @@ mod tests {
     }
 
     #[test]
-    fn snow_markers_stay_put_when_the_player_moves() {
-        let mut song = Song {
-            rate: 8000,
-            frames: vec![[0; 2]; 8000 * 6],
-        };
-        for i in 1..6 {
-            song.frames[8000 * i] = [24000; 2];
-        }
-        let mut chart = Chart::read(&song);
-        chart.beats = vec![0.5, 1.4, 2.3];
-        chart.accents.clear();
-        let (mut stage, mut line) = Stage::course(chart, 6.);
-        line.time = 0.25;
-        let mut lights = History::default().next(&stage.ride, &stage.snap, &line);
-        lights.course(&stage, &line, false);
-        let fixed = lights.gates;
-        let roots = lights.fans;
-        let active = lights.vertices();
-        assert!(roots.iter().any(|root| root.x > 0.));
-        line.time = 1.01;
-        lights.course(&stage, &line, false);
-        assert!(lights.spectrum.iter().any(|band| band.max_element() > 0.));
-        line.time = 0.25;
-        assert_eq!(fixed.iter().filter(|g| g.w != 0.).count(), 3);
-        let one = fixed[GATES - 1];
-        assert!((one.z as f64 - slalom::plane(0.5)).abs() < 1e-4);
-        assert!((one.x as f64 - stage.hill.arc.x(one.z as f64) - slalom::INNER).abs() < 1e-4);
-        stage.snap.com.x += 3.;
-        stage.snap.com.z += 1.7;
-        line.time += 0.15;
-        lights.course(&stage, &line, true);
-        assert_eq!(lights.gates, fixed);
-        assert_eq!(lights.spectrum, [Vec4::ZERO; 3]);
-        assert_eq!(lights.fans, [Vec4::ZERO; WAVES]);
-        assert_eq!(lights.vertices() + 12 * 18 * 6 + 9 * 12, active);
-        assert_eq!(lights.counts.w, (slalom::OUTER - slalom::INNER) as f32);
+    fn the_trail_keeps_the_load_and_position_of_each_edge() {
+        let mut history = History::default();
+        let mut s = Snapshot::default();
+        let first = history.sample(&s, 0., 0.4, -0.7, 0.)[0];
+        s.skis[0].pose.p.x += 2.;
+        s.skis[1].pose.p.x += 2.;
+        let trail = history.sample(&s, 0.05, 0., 0.6, 0.25);
+        assert_eq!(trail[0].accent.y, 0.6);
+        assert_eq!(trail[0].left.x, first.left.x + 2.);
+        assert_eq!(trail[2].left, first.left);
+        assert_eq!(trail[2].accent.y, -0.7);
+        // Rejoining cannot draw a strand across the cut.
+        s.com.z += 30.;
+        let fresh = history.sample(&s, 0.1, 0., 0., 0.);
+        assert!(fresh.iter().all(|sample| sample.left.w == 0.1));
     }
 }

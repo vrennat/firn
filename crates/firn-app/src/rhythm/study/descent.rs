@@ -12,7 +12,7 @@ pub(super) struct Pilot {
 }
 
 impl Pilot {
-    pub(super) fn input(&mut self, stage: &Stage, line: &Line, t: f64) -> InputFrame {
+    pub(super) fn input(&mut self, stage: &Stage, t: f64) -> InputFrame {
         let s = &stage.snap;
         let slope = &stage.hill;
         let input = |turn, stance, buttons| InputFrame::from_axes(turn, stance, 0., 0., buttons);
@@ -47,22 +47,6 @@ impl Pilot {
             return InputFrame::default();
         }
         self.release = None;
-        // Start steering before the marker and carry the edge through
-        // the opening. Reverse without neutral on close pairs.
-        let i = line.chart.accents.partition_point(|a| a.at < t - 0.03);
-        if let Some(cue) = line.chart.accents[i..]
-            .iter()
-            .take_while(|a| a.at - t < 1.1)
-            .find(|a| a.gate.is_some())
-        {
-            let side = cue.gate.unwrap();
-            let x = if cue.at - t <= 0.72 {
-                0.94 * side.sign()
-            } else {
-                0.
-            };
-            return input(x, 0., free);
-        }
         // Aim for the middle of the box. This is one possible route,
         // and a sweeping edge can now go around it on either side.
         if slope
@@ -88,11 +72,10 @@ fn run(reduced: bool, mut observe: impl FnMut(usize, &mut Stage, &Line)) {
     println!("Flights {:?}", stage.hill.flights);
     for frame in 1..=Run::Flow.length() * HZ {
         let time = frame as f64 / HZ as f64 - LEAD;
-        let input = pilot.input(&stage, &line, time);
+        let input = pilot.input(&stage, time);
         stage.advance(&mut line, time, input, reduced);
         observe(frame, &mut stage, &line);
     }
-    assert_eq!((line.gates_hit, line.gates_total), (6, 6));
     println!("{} points, {} links", line.score, line.hits);
 }
 
@@ -101,7 +84,7 @@ fn course() {
     let mut peak = 0_f64;
     let mut rails = 0;
     let mut tricks = 0;
-    let mut gates = Vec::new();
+    let mut carves = [false; 2];
     let mut last_hit = 0;
     let mut previous = crate::camera::View::default();
     run(false, |frame, stage, line| {
@@ -109,16 +92,11 @@ fn course() {
         if line.hits != last_hit {
             last_hit = line.hits;
             if let Some(link) = line.last
-                && let Move::Gate(side) = link.action
+                && let Move::Carve { right } = link.action
             {
-                assert!(link.offset.abs() < 0.04);
                 assert_eq!(s.mode, SkierMode::Skiing);
                 assert!(!s.grind.on);
-                let x = (stage.hill.arc.x(link.point.y) - link.point.x) * side.sign();
-                let z = crate::rhythm::slalom::plane(link.at - link.offset);
-                assert!((1.25..=4.55).contains(&x), "bindings missed by {x}");
-                assert!((link.point.y - z).abs() < 0.05);
-                gates.push(side);
+                carves[usize::from(right)] = true;
             }
         }
         peak = peak.max(s.com.y - stage.hill.height(s.com.x, s.com.z));
@@ -146,33 +124,8 @@ fn course() {
     });
     println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
     assert!((23. ..25.).contains(&peak), "peak {peak:.2} m");
-    assert_eq!((tricks, rails, gates.len()), (2, 3, 6));
-    assert!(gates.windows(2).all(|pair| pair[0] != pair[1]));
-}
-
-#[test]
-fn taps_on_the_beat_without_crossing_the_ridge_do_not_score_posts() {
-    let chart = Chart::read(&Run::Flow.clicks());
-    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
-    let mut taps = 0;
-    let mut held = false;
-    for frame in 1..=Run::Flow.length() * HZ {
-        let t = frame as f64 / HZ as f64 - LEAD;
-        let push = line
-            .chart
-            .accents
-            .iter()
-            .find(|a| (0.0..0.05).contains(&(t - a.at)))
-            .and_then(|a| a.gate);
-        taps += usize::from(push.is_some() && !held);
-        held = push.is_some();
-        let x = push.map_or(0., |d| d.sign());
-        let input = InputFrame::from_axes(x, 0., 0., 0., Buttons::default());
-        stage.advance(&mut line, t, input, false);
-        assert_ne!(stage.snap.mode, SkierMode::Crashed);
-    }
-    assert_eq!(taps, 6);
-    assert_eq!(line.gates_hit, 0);
+    assert_eq!((tricks, rails), (2, 3));
+    assert_eq!(carves, [true; 2]);
 }
 
 #[test]
@@ -209,7 +162,7 @@ fn a_box_a_side_hit_and_open_snow_are_three_different_lines() {
             grind |= s.grind.on;
             airborne += usize::from(s.mode == SkierMode::Airborne);
             grab |= s.trick.grab.is_some();
-            linked |= line.last.is_some_and(|a| matches!(a.action, Move::Launch));
+            linked |= line.last.is_some_and(|a| matches!(a.action, Move::Launch | Move::Grab));
         }
         println!(
             "edge {edge} grind {grind} peak {peak} frames {airborne} grab {grab} linked {linked}"
@@ -225,7 +178,7 @@ fn a_box_a_side_hit_and_open_snow_are_three_different_lines() {
 
 #[test]
 fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
-    for case in ["slalom", "tuck", "flip"] {
+    for case in ["turns", "tuck", "flip"] {
         let song = Run::Flow.clicks();
         let chart = Chart::read(&song);
         let duration = Run::Flow.length() as f64 - LEAD;
@@ -238,7 +191,7 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
             let air = stage.snap.mode == SkierMode::Airborne;
             let axes = |x, y, go| InputFrame::from_axes(x, y, go, 0., Buttons::default());
             let input = match case {
-                "slalom" => axes(((t + 0.1) * std::f64::consts::TAU).cos().signum(), 0., 0.),
+                "turns" => axes(((t + 0.1) * std::f64::consts::TAU).cos().signum(), 0., 0.),
                 "tuck" => axes(0., 1., 1.),
                 _ if air => axes(0., -1., 0.).with_body(-1., 0.),
                 _ => InputFrame::default().with_body(-1., 0.),
@@ -262,7 +215,7 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
         }
         assert!(rails >= 2, "{case} only touched {rails} boxes");
         match case {
-            "slalom" => assert_eq!(carves, [true; 2]),
+            "turns" => assert_eq!(carves, [true; 2]),
             "tuck" => assert_eq!(tricks, 0, "a held run-in started a flip"),
             _ => assert!(tricks >= 2, "a fresh throw should still rotate"),
         }
@@ -469,7 +422,7 @@ fn box_contact_and_score_do_not_depend_on_display_rate() {
                 false,
             );
         }
-        let link = line.last.expect("the first accent is on a box");
+        let link = line.last.expect("the first contact is on a box");
         assert_eq!(link.action, Move::Grind);
         let result = (line.hits, line.score, link.at, link.offset);
         assert_eq!(*reference.get_or_insert(result), result, "{hz} Hz");
@@ -667,7 +620,7 @@ fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
     let mut before = 0;
     let mut streak = 0;
     let mut longest = 0;
-    let mut posts = [0; 2];
+    let mut carves = [false; 2];
     let mut stopped = false;
     run(false, |_, stage, line| {
         let old = continuous.step(&stage.snap, 1. / HZ as f32, &cfg, Some(1.));
@@ -687,12 +640,12 @@ fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
             streak = 0;
         }
         if let Some(link) = line.last
-            && let Move::Gate(side) = link.action
+            && let Move::Carve { right } = link.action
             && line.time - link.at < 1. / HZ as f64
         {
             let direction = signal.right.mean() - signal.left.mean();
-            assert!(direction * side.sign() as f32 > 0.);
-            posts[usize::from(direction > 0.)] += 1;
+            assert!(if right { direction > 0. } else { direction < 0. });
+            carves[usize::from(right)] = true;
         }
     });
     println!(
@@ -701,6 +654,6 @@ fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
     );
     assert!(active > 0 && active < before / 2);
     assert!(longest <= HZ / 4);
-    assert!(posts.iter().all(|&n| n >= 3));
+    assert_eq!(carves, [true; 2]);
     assert!(stopped);
 }

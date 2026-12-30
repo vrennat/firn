@@ -109,7 +109,6 @@ pub(crate) struct Slope {
     pub(super) forks: Vec<Fork>,
     pub(super) flights: Vec<Flight>,
     end: f64,
-    pub(super) turns: Vec<f64>,
 }
 
 impl Slope {
@@ -257,7 +256,6 @@ impl Slope {
                 .collect(),
             rails,
             flights,
-            turns: Vec::new(),
             end,
             profile: Plane::preset(0., SnowPreset::FirmGroomed).profile,
         }

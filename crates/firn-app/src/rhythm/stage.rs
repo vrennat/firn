@@ -40,7 +40,7 @@ pub(crate) struct Stage {
 
 impl Stage {
     pub(super) fn course(mut chart: Chart, duration: f64) -> (Self, Line) {
-        let mut hill = Slope::new(&mut chart, duration);
+        let hill = Slope::new(&mut chart, duration);
         let seed = chart
             .accents
             .iter()
@@ -48,7 +48,6 @@ impl Stage {
             .map(|a| a.at as f32 + 2. * a.bright)
             .sum::<f32>()
             .fract();
-        hill.turns = super::slalom::place(&mut chart, &hill, duration);
         let hill = Arc::new(hill);
         let ride = hill.ride();
         let line = Line::new(chart, duration);

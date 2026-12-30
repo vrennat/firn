@@ -18,19 +18,13 @@ struct Lights {
     chips: array<Shard,128>,
     prism: vec4f,
     bend: vec4f,
-    flight: vec4f,
     ridges: array<vec4f,28>,
     cue: vec4f, // glass, rims, panels, curtains
-    gates: array<vec4f,8>,
-    fork: vec4f,
-    ice: array<vec4f,4>,
-    ripple: vec4f,
     sky: array<vec4f,2>,
     snow: vec4f,
     spectrum: array<vec4f,3>,
     spectrogram: array<vec4u,288>, // 48 rows of 24 (body, crest) pairs
     fans: array<vec4f,9>,
-    velocity: vec4f,
     balance: vec4f,
     strokes: array<vec4f,4>,
 }
@@ -54,15 +48,11 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let at = select(sample.left.xyz, sample.right.xyz, ski == 2u);
     let tail = mix(at,(prev+next)*.5,select(.42,0.,i <= 1u));
     let elapsed = max(0.,song.timing.x-sample.left.w);
-    let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
-    let spread = 1.-exp(-elapsed*7.);
-    let air = mix(song.music.w,sample.accent.z,.44);
-    let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w + .23*song.prism.x) +
-        air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
-    // Loose snow carried by a ski falls at half g times age squared.
-    // Keep the original light trails for ordinary mountain runs.
-    let fall = mix(.95,4.905,song.prism.x);
-    return tail + side*fan + vec3f(0.,.055*spread-air*fall*elapsed*elapsed+.17*spread*sample.accent.x,0.);
+    // Let the two measured paths braid naturally on spins and rolls.
+    // Turning now must never swing an old sample around the new heading.
+    let air = sample.accent.z;
+    let rise = .036*smoothstep(0.,.09,elapsed);
+    return tail + vec3f(0.,rise-.72*air*elapsed*elapsed,0.);
 }
 
 @vertex fn emit(@builtin(vertex_index) i:u32) -> Glider {
@@ -73,8 +63,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     // Match Lights::vertices. Only the generated course uses scenery.
     let animated=song.prism.y>.5;
     let wind=select(0u,12u*18u*6u,animated);
-    let curtains=select(0u,9u*2u*3u*6u,animated && song.cue.w>0.);
-    let rings=select(0u,9u*2u*6u,animated);
+    let curtains=select(0u,9u*2u*6u,animated && song.cue.w>0.);
     var index=i-3u;
     if song.prism.x>.5 {
         let icicles=28u*4u*18u;
@@ -84,12 +73,6 @@ fn strand(i:u32, ski:u32) -> vec3f {
         index-=wind;
         if index<curtains {return beamCurtain(index);}
         index-=curtains;
-        if index<rings {return airCue(index);}
-        index-=rings;
-        if index<8u*6u {return post(index);}
-        index-=8u*6u;
-        if index<4u*24u {return crystal(index);}
-        index-=4u*24u;
     }
     let j = index % 6u;
     let along = select(0u, 1u, j == 2u || j >= 4u);
@@ -108,10 +91,9 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let travel = velocity + gravity*age - metal*skier;
         let axis = normalize(cross(path,travel) + vec3f(.00001));
         let t = f32(along)*2.-1.;
-        let gem=chip.velocity.w<0.;
-        let radius=select(.013+.011*chip.velocity.w,.009-.026*chip.velocity.w,gem)*(1.+.64*song.prism.x);
+        let radius=(.013+.011*chip.velocity.w)*(1.+.46*song.prism.x);
         let halfSize = mix(radius,.028+.007*t,metal);
-        let exposure=select(.009,.007,gem)+metal*(.009+.009*sin(116.*chip.velocity.w));
+        let exposure=.009+metal*(.009+.009*sin(116.*chip.velocity.w));
         let clip = onScreen(path + t*travel*exposure + u*halfSize*axis);
         return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u,1.);
     }
@@ -123,17 +105,18 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let axis = across / max(.0001,length(across));
     let age = song.timing.x-song.tails[n].left.w;
     let rail = song.tails[n].right.w;
-    // Each attack travels down both ribbons as the skis move on.
-    let light = song.tails[n].accent.x;
-    let chain = song.tails[n].accent.w;
-    let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .277*light + .055*chain;
-    // Grow from the ski base to full width over the first few metres.
-    let growth = mix(.119,.148,song.prism.x);
-    let ribbon = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,growth,age))*
-        (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
+    // A held edge draws a fine, brighter core on the outside ski. Keep
+    // the pressure, music and combo of that moment in the older snow.
+    let accent = song.tails[n].accent;
+    let outside = max(0.,accent.y*select(1.,-1.,ski == 2u));
+    let light = .23*accent.x + .57*outside + .19*accent.z + .11*accent.w;
+    let spread = .087 + .125*outside + .14*accent.z + .061*rail + .069*light;
+    let root = select(song.tails[0].left.xyz,song.tails[0].right.xyz,ski == 2u);
+    let lengthBehind = length(p-(root-frame.eye.xyz));
+    let ribbon = spread*(1.-.71*saturate(age))*(.08+.92*smoothstep(0.,.86,lengthBehind));
     // A flip can carry an older part of the trail right through the
     // lens. Bound the angle it covers without cutting the strip in two.
-    let limit = max(.01,.235*straight(p).w);
+    let limit = max(.01,.09*straight(p).w);
     let ratio = ribbon / limit;
     let wide = ribbon * inverseSqrt(1.+song.prism.x*ratio*ratio);
     let clip = onScreen(p + axis*(u*wide));
@@ -223,48 +206,10 @@ fn ring(delta:vec2f, age:f32, size:f32, foot:f32)->f32 {
     return brush(dt,.166+foot*.39)+.239*brush(dt-.88,.108+foot*.36);
 }
 
-// A pulse is a contour on the visible surface, timed relative to the
-// boots. Its distance varies with travel speed and shrinks to zero on beat.
+// On the mountain the snow echoes a physical contact at its origin.
 fn contour(w:vec3f,foot:f32)->vec3f {
-    if song.feet.w <= 0. || dot(song.along.xy,song.along.xy)<.5 {
-        return vec3f(0.);
-    }
-    let delta = w.xz - song.feet.xz;
-    let across = vec2f(song.along.y,-song.along.x);
-    let x = abs(dot(delta,across));
-    let z = dot(delta,song.along.xy);
     var color = vec3f(0.);
-    let opened = song.music.x;
-    let cold = mix(vec3f(.016,.35,1.),vec3f(.02,.56,1.),opened);
-    let mint = mix(vec3f(.004,.53,.28),vec3f(.061,.635,.16),opened);
-    for (var k=0u;k<9u;k++) {
-        let a = song.waves[k];
-        if a.z < .001 {break;}
-        let width = 6.2 + 1.7*max(a.x,0.);
-        let edge = x/width;
-        let vis = (1.-smoothstep(.78,1.,edge))*smoothstep(-.55,-.06,a.x)
-            * (1.-smoothstep(1.65,2.4,a.x));
-        let dy = z - a.y - edge*edge*2.4;
-        let notch = .25+.75*smoothstep(.4,1.65,x);
-        let band = brush(dy,.128+min(foot*.47,.28));
-        let hair = brush(dy+.62,.041+min(foot*.33,.17));
-        let wing = brush(dy,.49)*.174;
-        let hue = select(a.w,-1.-a.w,a.w<0.);
-        let paint = mix(cold,mint,smoothstep(.36,.57,hue));
-        color += paint*vis*notch*(band+wing+hair*.49)*(.55+.31*a.z);
-        // A new beat passes through the feet and rolls away sideways.
-        // This is a moving ring on the snow, not a whole-screen flash.
-        if a.x < 0. && a.x > -.43 {
-            let age=-a.x;
-            let wake=length(vec2f(x,z*.83))-(.38+age*25.);
-            let sweep=brush(wake,.12+age*.49+foot*.23)+.16*brush(wake+.79,.15+foot*.26);
-            let fade=smoothstep(0.,.073,age)*(1.-smoothstep(.16,.43,age));
-            // Keep both rims out of the skier's silhouette.
-            let sides=.11+.89*smoothstep(.76,2.68,x);
-            color+=paint*sweep*fade*(.366+.224*a.z)*(1.-song.music.w)*sides;
-        }
-    }
-    // On regular mountains, keep the landing ring at the contact point.
+    let mint = mix(vec3f(.004,.53,.28),vec3f(.061,.635,.16),song.music.x);
     let land = song.touchdown;
     if land.w > 0. {
         color += .56*vec3f(.61,1.,.45)*land.w*ring(w.xz-land.xy,land.z,8.84,foot);
@@ -302,7 +247,6 @@ fn illuminate(v:Glider) -> vec4f {
     let dx = dpdx(p);
     let dy = dpdy(p);
     let foot = min(1.,length(abs(dx.xz)+abs(dy.xz)));
-    let panelPixel=clamp(.57*length(fwidth(v.uv.xy)),.002,.073);
     let mixIn = song.timing.y*(1.-song.counts.z);
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
     if v.ski >= 4u {
@@ -316,20 +260,9 @@ fn illuminate(v:Glider) -> vec4f {
         let gap=length(relative-ray*dot(ray,relative));
         let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
-        if v.ski==11u {
-            shade.w*=smoothstep(.29,.61,gap)*smoothstep(.65,1.65,1./v.pos.w);
-        }
-        if v.ski==10u {
-            shade=sundog(v.uv,v.halfWidth);
-            shade.w*=smoothstep(.64,1.15,gap)*smoothstep(1.1,2.6,1./v.pos.w);
-        }
         if v.ski==9u {
             shade=curtainLight(v.uv);
             shade.w*=clear*smoothstep(5.,13.,1./v.pos.w);
-        }
-        if v.ski==8u {
-            shade=pennant(v.uv,panelPixel);
-            shade.w*=smoothstep(.36,.83,gap)*smoothstep(.75,2.65,1./v.pos.w);
         }
         if v.ski==4u {
             let q=frame.eye.xyz+look/v.pos.w;
@@ -359,13 +292,6 @@ fn illuminate(v:Glider) -> vec4f {
         let tip = saturate(1.-dot(v.uv.xy,v.uv.xy));
         let visible = smoothstep(.0,.042,age)*(1.-smoothstep(.09,.58,age));
         let clear = (1.-smoothstep(.015,.08,1./v.pos.w-d))*smoothstep(.8,2.6,1./v.pos.w);
-        if v.uv.w < 0. {
-            let cut=abs(v.uv.x)+abs(v.uv.y)*1.15;
-            let tint=mix(vec3f(1.38,.52,.07),vec3f(.92,1.,.72),-v.uv.w);
-            let facet=select(.68,1.08,v.uv.x>0.)+.31*tip;
-            let edge=1.-smoothstep(.81,1.,cut);
-            return vec4f(tint*daylight()*facet,edge*visible*clear*mixIn*subject);
-        }
         let ice = mix(vec3f(.03,.62,1.),vec3f(.054,1.,.27),v.uv.w);
         let lime = vec3f(.51,1.,.33);
         let ink = mix(ice,lime,smoothstep(.65,.84,v.uv.w));
@@ -383,36 +309,32 @@ fn illuminate(v:Glider) -> vec4f {
     if v.ski != 0u {
         let u = abs(v.uv.x)/max(.0001,v.halfWidth);
         let age = max(0.,v.uv.y);
-        // Leave clean snow between the bindings and their wake.
-        // On a box the skier and the sliding edge are the whole cue.
-        let lift=saturate(song.music.w);
-        let space=mix(.044,.082,saturate(v.uv.z))-lift*.023;
-        let wake=smoothstep(space,space+mix(.088,.045,lift),age);
-        let tail = (1.-smoothstep(.14,1.035,age))*mix(smoothstep(0.,.067,age),wake,song.prism.x)
+        // A short chase boom shows only the first metre of the trail.
+        // On a box let the sliding edge take over.
+        let wake=smoothstep(0.,mix(.053,.018,song.prism.x),age);
+        let tail = (1.-smoothstep(.14,1.035,age))*wake
             *(1.-.83*v.uv.z*song.prism.x);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
-        let bright = brush(u,.128) + .51*brush(u,.395) + song.prism.x*.15*brush(u,.58);
+        let core = brush(u,.125);
+        let haze = brush(u,.49);
         let hot = v.uv.w;
-        let flare = .081*sin(age*14.+f32(v.ski)*2.+hot*3.7)*song.prism.x;
-        let echo = brush(u-.39-flare,.065)*song.reward.w;
-        let lime = vec3f(.52,.97,.23);
-        let hand=f32(v.ski-1u);
+        let hand = f32(v.ski-1u);
         let spray = mix(mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),hand),
             polarDye(hand),song.prism.x*.84);
-        let ink = mix(spray,lime,v.uv.z*.82);
-        let edge=select(-1.,1.,v.ski==2u);
-        let lean=max(0.,song.body.w*edge);
-        let c = ink*(.69+1.21*hot+(.32+.55*lean)*song.along.z) + vec3f(.22*brush(u,.068)+.44*echo);
-        let a = min(.94,bright+.42*echo+.18*song.prism.x*brush(u-.41-flare,.11))*(1.-smoothstep(.67,1.,u));
+        let ink = mix(spray,vec3f(.52,.97,.23),v.uv.z*.82);
+        let glint = song.along.z*(1.-smoothstep(.06,.48,age));
+        let c = ink*(.79+1.18*hot+.26*glint) + vec3f(.36*core+.21*glint);
+        let a = min(.92,core+.48*haze)*(1.-smoothstep(.65,1.,u));
         // Leave the skier clear even when silhouetted against the sky.
         let body=song.body.xyz-frame.eye.xyz;
         let ray=normalize(look);
         let gap=length(body-ray*dot(body,ray));
         let near=smoothstep(.45,2.48,1./v.pos.w);
         let suit=smoothstep(.37,.88,length(w-song.body.xyz));
-        let clearFeet=smoothstep(.90,1.46,length(w-song.feet.xyz));
+        let clearFeet=smoothstep(.6,1.02,length(w-song.feet.xyz));
         let aperture=near*suit*clearFeet*smoothstep(.34,.85,gap);
-        return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,aperture,song.prism.x));
+        let trace = mix(mixIn,song.counts.w*(1.-song.counts.z),song.prism.x);
+        return vec4f(c*daylight(),a*tail*trace*hidden*mix(subject,aperture,song.prism.x));
     }
     let scene = textureLoad(original,pixel,0);
     let source = scene.rgb;

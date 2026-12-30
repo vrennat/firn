@@ -19,9 +19,9 @@ impl Pulse {
             return;
         }
         if let Some(link) = line.last.filter(|l| l.at > before)
-            && let Move::Gate(side) = link.action
+            && let Move::Carve { right } = link.action
         {
-            self.strike(link.at, 0.10, 0.31, side.sign() as f32);
+            self.strike(link.at, 0.10, 0.31, if right { 1. } else { -1. });
         }
         for event in events {
             match *event {

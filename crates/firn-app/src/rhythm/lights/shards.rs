@@ -29,18 +29,17 @@ impl Spray {
             .last
             .filter(|link| Some(link.at) != self.last && line.time - link.at < 0.09);
         self.last = line.last.map(|l| l.at);
-        let gem = linked.filter(|link| matches!(link.action, Move::Gate(_)));
         let snow = line
             .impact
             .filter(|h| Some(h.at) != self.landed && line.time - h.at < 0.09);
         self.landed = line.impact.map(|h| h.at);
         let impulse = linked.map_or(0, |link| match link.action {
-            Move::Land | Move::Trick(_) if line.impact.is_some_and(|h| h.at == link.at) => 0,
-            Move::Land | Move::Trick(_) => 62,
+            // The first contact has already thrown its spray by the
+            // time a clean catch is confirmed.
+            Move::Land | Move::Trick(_) => 0,
             Move::Grind | Move::Pop | Move::Slide => 28,
             Move::Launch => 36,
-            Move::Gate(_) => 0, // The crystal supplies its burst below.
-            Move::Carve => 15,
+            Move::Carve { .. } => 9,
             Move::Grab | Move::Spin => 0,
         });
         let mut chips = [Shard::default(); COUNT];
@@ -58,31 +57,23 @@ impl Spray {
             }
         }
         self.on_box = grind;
-        let burst = if gem.is_some() {
-            76
-        } else {
-            snow.map_or(0, |hit| 16 + (hit.strength * 88.) as usize)
-        };
+        let burst = snow.map_or(0, |hit| 12 + (hit.strength * 46.) as usize);
         let n = impulse.max(burst) + self.left as usize;
         self.left = self.left.fract();
         let dir = line.direction;
         let side = DVec3::new(dir.y, 0., -dir.x);
         // A slow redraw still starts the burst at the solver's contact time.
-        let contact = gem.map(|g| g.at).or_else(|| snow.map(|hit| hit.at));
+        let contact = snow.map(|hit| hit.at);
         let mut rng = Pcg32::new(contact.map_or(s.tick, f64::to_bits), 212);
         for _ in 0..n {
             let sign = if rng.unit() > 0.5 { 1. } else { -1. };
             let ski = s.skis[usize::from(sign < 0.)];
-            let at = if let Some(link) = gem {
-                DVec3::new(link.point.x, ski.pose.p.y + 0.87, link.point.y)
-            } else if grind {
+            let at = if grind {
                 s.grind.at + side * sign * rng.range(0.14, 0.39)
             } else {
                 ski.pose.p - ski.pose.forward() * rng.range(0.25, 0.72)
             };
-            let lift = if gem.is_some() {
-                rng.range(0.8, 8.0)
-            } else if let Some(impact) = snow {
+            let lift = if let Some(impact) = snow {
                 rng.range(1.3, 3. + 6. * f64::from(impact.strength))
             } else if grind {
                 rng.range(1.6, 6.2)
@@ -98,10 +89,7 @@ impl Spray {
                 (rng.range(0.29, 0.72), rng.range(0.8, 4.8))
             };
             let velocity = s.velocity * along + DVec3::Y * lift + side * (sign * across * scale);
-            let warmth = if gem.is_some() {
-                // Negative values select amber shards in the ridge pass.
-                rng.range(-1., -0.25)
-            } else if grind {
+            let warmth = if grind {
                 rng.range(0.85, 1.)
             } else {
                 rng.range(0., 0.58)

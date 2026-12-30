@@ -170,16 +170,17 @@ fn freight_yard() {
         (Run::Air, 0.),
     ] {
         let mut shifted = [-0.35, 0.35].map(|offset| {
-            (
-                offset,
-                Line::new(Chart::read(&run.clicks()), run.length() as f64 - LEAD),
-            )
+            let mut chart = Chart::read(&run.clicks());
+            for accent in &mut chart.accents {
+                accent.at += offset;
+            }
+            Line::new(chart, run.length() as f64 - LEAD)
         });
         let mut linked = Vec::new();
         let mut last = None;
         let line = ski(&mut game, run, phase, |_, g, line| {
-            for (offset, other) in &mut shifted {
-                other.step(line.time + *offset, &g.last_snapshot);
+            for other in &mut shifted {
+                other.step(line.time, &g.last_snapshot);
             }
             if let Some(link) = line.last
                 && Some(link.action) != last
@@ -204,14 +205,15 @@ fn freight_yard() {
             "{run:?} {phase:.2} {} hits · best {} · {} pts · {linked:?}",
             line.hits, line.best, line.score
         );
-        let controls = shifted.map(|(_, l)| l.hits);
-        println!("retimed {controls:?}");
+        for other in shifted {
+            assert_eq!((other.hits, other.score), (line.hits, line.score));
+        }
         match run {
-            Run::Carve if phase == 0. => {
-                assert!(line.hits >= 7);
-                assert!(controls.iter().all(|&n| n <= 1));
+            Run::Carve => {
+                for right in [false, true] {
+                    assert!(linked.contains(&Move::Carve { right }));
+                }
             }
-            Run::Carve => assert!(line.hits <= 3),
             Run::Rail => assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop)),
             Run::Flow => {
                 assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop));
@@ -224,7 +226,6 @@ fn freight_yard() {
                 );
             }
             Run::Air => {
-                assert!(linked.contains(&Move::Launch));
                 assert!(linked.contains(&Move::Grab));
                 assert!(linked.iter().any(|a| {
                     matches!(a, Move::Trick(trick) if trick.flips == -1 && trick.grab.is_some())

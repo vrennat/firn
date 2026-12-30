@@ -15,7 +15,6 @@ pub(super) struct Accent {
     pub at: f64,
     pub strength: f32,
     pub bright: f32,
-    pub gate: Option<super::slalom::Side>,
 }
 
 pub(super) struct Chart {
@@ -73,7 +72,6 @@ impl Chart {
             let [bass, middle, treble] = levels[i];
             accents.push(Accent {
                 at: i as f64 / HZ as f64,
-                gate: None,
                 strength: (amount / 6.).clamp(0.25, 1.),
                 bright: (treble + 0.32 * middle) / (bass + middle + treble + floor),
             });
@@ -166,7 +164,7 @@ impl Chart {
         let width = 2. * super::line::WINDOW;
         let i = self.accents.partition_point(|a| a.at < at - width);
         let end = self.accents.partition_point(|a| a.at <= at + width);
-        // An existing launch keeps its strength and gate, even when a
+        // An existing launch keeps its strength, even when a
         // pickup falls just before it in the same scoring window.
         if self.accents[i..end].iter().any(|a| a.at == at) {
             return;
@@ -176,7 +174,6 @@ impl Chart {
             at,
             strength: 0.76 + 0.24 * e.level,
             bright: e.bright,
-            gate: None,
         };
         self.accents.splice(i..end, [launch]);
     }
@@ -258,7 +255,6 @@ mod tests {
                     at,
                     strength: 0.9,
                     bright: 0.4,
-                    gate: None,
                 })
                 .into(),
             beats: vec![],
@@ -277,7 +273,6 @@ mod tests {
             at,
             strength: 0.8,
             bright: 0.6,
-            gate: None,
         };
         // A change of timbre at constant level. The two pickups
         // straddle it, close enough that either could steal the jump.

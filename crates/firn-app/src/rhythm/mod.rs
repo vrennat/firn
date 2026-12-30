@@ -15,7 +15,6 @@ mod playlist;
 mod pulse;
 mod recording;
 mod show;
-mod slalom;
 mod slope;
 mod soundcheck;
 mod soundtrack;
@@ -385,11 +384,7 @@ impl Rhythm {
                 }
             }
             Ok(_) => {
-                let result = if line.gates_total != 0 {
-                    format!("{}/{} posts", line.gates_hit, line.gates_total)
-                } else {
-                    format!("{} linked", line.hits)
-                };
+                let result = format!("{} linked", line.hits);
                 let summary = format!(
                     "Afterglow   ·   {} pts   ·   {result}   ·   Best chain {}",
                     line.score, line.best
