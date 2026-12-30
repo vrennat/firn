@@ -20,6 +20,13 @@ The first public build is free. Create a skier, pick a pair of skis and go
 anywhere on Alderhorn. [Earn more gear](#earning-gear) as you ski. If you
 want to build your own snow sports game, [start with a turn](#make-a-turn-in-code).
 
+## Play the desktop preview
+
+Both skiers should use the same [Mac or Windows preview](https://github.com/vrennat/firn/releases/tag/preview).
+Choose [Ski together](#two-computers-one-mountain) to invite a friend online.
+For a solo ride, choose a song under [Afterglow](docs/rhythm.md) on the title
+screen. The preview plays the [soundtrack](#soundtrack) by default.
+
 ## Your first lap
 
 The simulation updates at 1,000 Hz. Each ski flexes and cuts into a layered
@@ -377,14 +384,24 @@ skis, hold to spin, crouch and flick up to pop off, to the side you hold. A load
 takes longer to start rotating. In a pipe, steer left up one wall and right up the next.
 Centre the stick to coast or steer down the pipe to leave the line.
 
-### Local soundtrack
+### Soundtrack
 
-In a native build with the `rhythm` feature, put a stereo 48 kHz PCM16 WAV
-named `01.wav` and a UTF-8 text file named `01.txt` in the `Music/Firn`
-folder in your home directory. Put the track title on the first line and
-artist on the second. A second pair can use `02.wav` and `02.txt`.
-Launch the game and choose **Play** on the title or pause screen. The
-soundtrack starts off and stays out of exported clips.
+The desktop preview starts playing music by [Seafarer](https://soundcloud.com/seafarer1)
+when the game has focus. On the title or pause screen, use **Soundtrack** to
+pause, resume or skip a track. The master volume also controls music.
+
+Firn downloads *Firn Soundtrack 1a* and *Mesabi* from
+`firn-music.vrennat.com` in the background, about 17 MB in total. It
+checks each file and caches it for offline play. You can ski while the
+music loads or if you're offline. These recordings are separate from
+the MIT-licensed source and stay out of game archives and exported clips.
+
+To supply your own music, put a stereo 48 kHz PCM16 WAV named `01.wav`
+and a UTF-8 file named `01.txt` in `Music/Firn` in your home folder.
+Put the title on the first line and the artist on the second. A second
+pair can use `02.wav` and `02.txt`. A valid local pair takes priority
+over the corresponding download. Restart Firn after changing the files.
+See [Afterglow](docs/rhythm.md) for other supported files and cache locations.
 
 ### Replay and photo mode
 

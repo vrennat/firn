@@ -1,6 +1,6 @@
 # Afterglow
 
-Afterglow is an optional solo mode for native Firn. Choose a local track to
+Afterglow is an optional solo mode for native Firn. Choose a track to
 build an arcade ridge from its accents and changes of energy. You can also
 use the timing and lights on an ordinary run.
 
@@ -17,11 +17,20 @@ To change tracks, click **Clear** or press the same key or trigger again.
 **J** also cancels a selection. The separate **Soundtrack** controls play
 background music without building a ridge.
 
-Afterglow lists installed [soundtrack pairs](../README.md#local-soundtrack)
-from `~/Music/Firn` at launch. Slots `01` and `02` each need a stereo 48 kHz
-PCM16 WAV and a matching UTF-8 text file, for example `01.wav` and `01.txt`.
-Put the title on the first line and the artist on the second. Restart Firn
-after changing these files. Listing or selecting a track leaves it silent.
+In the desktop preview, **Firn Soundtrack 1a** and **Mesabi** by
+[Seafarer](https://soundcloud.com/seafarer1) appear as each song becomes
+available. [Local soundtrack pairs](../README.md#soundtrack) take priority.
+Selecting a track pauses background playback so you can hear the start
+of the ride.
+
+For empty slots Firn checks its cache, then requests missing recordings
+over HTTPS from `firn-music.vrennat.com`. It verifies each MP3 against its
+expected size and SHA-256 before use. Clearing these files causes the next
+launch to download them again. The cache lives in the following locations.
+
+- Windows — `%LOCALAPPDATA%\Firn\cache\soundtrack`
+- Mac — `~/Library/Caches/local.firn.ski/soundtrack`
+- Linux — `$XDG_CACHE_HOME/firn/soundtrack`, normally `~/.cache/firn/soundtrack`
 
 With or without installed tracks, you can drop a local MP3 or 16-bit PCM WAV
 on the title screen. Wait for **Ready** and choose **Drop in**. For a direct
@@ -111,8 +120,9 @@ is held in flight. An independent ride keeps its snow, restarts and tricks
 separate from the ordinary run. A file dropped during free skiing leaves
 that physics alone.
 
-Music, paths, timing maps and rhythm scores stay out of settings, run files
-and network messages. Native preview packages include this feature. Standard packages omit it.
+Firn keeps music, paths, timing maps and rhythm scores out of settings,
+run files and multiplayer messages. It never uploads your local songs.
+Native preview packages include Afterglow. Standard packages omit it.
 
 ## Repeatable tests
 
