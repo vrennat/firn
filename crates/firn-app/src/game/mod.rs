@@ -901,6 +901,12 @@ impl GameSession {
 
     /// The window lost focus.
     pub fn focus_lost(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.lobby.mountain_requested()
+            && (self.lobby.seat.is_none() || matches!(self.screen, Screen::Loading { .. }))
+        {
+            self.lobby.pause_on_drop = true;
+        }
         self.pause();
     }
 

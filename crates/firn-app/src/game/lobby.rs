@@ -44,6 +44,9 @@ pub struct Lobby {
     pub(crate) seat: Option<u8>,
     pub(crate) locations: Vec<DVec3>,
     solo: Option<Solo>,
+    /// Focus was lost before the public start could be paused.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) pause_on_drop: bool,
     pub entering: bool,
     pub tailscale: Option<Role>,
     pub address: String,
@@ -190,12 +193,14 @@ impl Lobby {
         if net.is_some() {
             return false;
         }
+        let pause_on_drop = std::mem::take(&mut self.pause_on_drop);
         match open(&way) {
             Ok(link) => {
                 *net = Some(link);
                 *self = Self {
                     guest: way.guest(),
                     shared: way == Way::Mountain,
+                    pause_on_drop: way == Way::Mountain && pause_on_drop,
                     ..Self::default()
                 };
                 true
@@ -227,6 +232,7 @@ impl GameSession {
         self.lobby.locations.extend(net.mountain_positions());
         if self.lobby.seat.is_none()
             && self.screen == Screen::Together
+            && !self.note_open
             && !self.lobby.disconnect
             && let Some(seat) = net.seat()
         {
@@ -274,6 +280,10 @@ impl GameSession {
         self.play_ui(UiSound::Back);
         self.lobby.error = None;
         self.lobby.pending = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.lobby.pause_on_drop = false;
+        }
         if self.lobby.entering {
             self.lobby.entering = false;
             self.lobby.address.clear();

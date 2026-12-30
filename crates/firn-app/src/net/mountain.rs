@@ -179,6 +179,12 @@ impl Mountain {
             }
         }
         self.departed = 0;
+        // Ride already rejects live strips while a tape is running. Keep
+        // them out of its final snow after Stop or the last recorded tick.
+        #[cfg(not(target_arch = "wasm32"))]
+        if ride.began_with_playback() {
+            return;
+        }
         let n = self.visitors.len();
         if n == 0 {
             return;

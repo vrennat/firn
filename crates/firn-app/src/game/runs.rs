@@ -277,17 +277,17 @@ impl GameSession {
             return Err("Select the recorded mountain and conditions first");
         }
         self.ride.start_playback(tape)?;
-        if let Some(sim) = self.ride.sim() {
+        // Keep both F1 tunings on the playback sim. A recording can use
+        // settings different from the last bake and the next live run.
+        if !self.lobby.shared
+            && let Some(sim) = self.ride.sim()
+        {
             // Everybody weighs the same now; an old run may have been skied heavier.
             self.skier_tune = SkierTuning {
                 size: Default::default(),
                 ..sim.skier.tune.clone()
             };
-            // The tape owns its simulated snow. F1 edits made between
-            // bakes can differ from its mountain's conditions.
-            if !self.lobby.shared {
-                self.snow_tune = sim.snow.clone();
-            }
+            self.snow_tune = sim.snow.clone();
         }
         self.finish_enter_skiing();
         Ok(())
@@ -362,6 +362,10 @@ impl GameSession {
         self.replay_buffer.record(&self.last_snapshot, &[], &[]);
         self.set_screen(Screen::Skiing);
         self.hints = hints::Hints::at_drop(self.nearby_lift().map(|l| l.drop));
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::take(&mut self.lobby.pause_on_drop) {
+            self.pause();
+        }
     }
 
     /// Enters Scout free-flight camera above the currently selected drop point.

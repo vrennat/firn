@@ -30,8 +30,8 @@ downloading earlier tracks. The game sends no name, chat, voice, songs,
 replays, video or feedback notes to other skiers. Cloudflare relays the
 gameplay over gRPC on port 443. If you play a recorded input run,
 sharing pauses until you use **Choose a run → Drop in**. You can start
-another input recording after that drop. The recorded snow settings
-apply only during playback. Wait for the mountain to load before using
+another input recording after that drop. Your next live run uses your
+own skier tuning and the mountain’s shared snow. Wait for the mountain to load before using
 the F1 recorder.
 For a run with just one friend, use an invitation instead.
 

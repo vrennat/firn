@@ -362,6 +362,106 @@ fn gate() -> (GameSession, Wire, Net) {
 }
 
 #[test]
+fn an_interrupted_join_waits_for_the_note_and_starts_paused_after_focus_loss() {
+    for before_open in [true, false] {
+        let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+        game.settings.weather_index = 0;
+        game.apply_command(UiCommand::OpenTogether);
+        game.apply_command(UiCommand::Together(Action::Mountain));
+        if before_open {
+            game.focus_lost();
+        }
+        let wire = Wire::at(4);
+        let mut net = None;
+        game.lobby
+            .update(&mut net, |_| Ok(Net::shared(Box::new(wire.clone()))));
+        let link = net.as_mut().unwrap();
+        if !before_open {
+            game.focus_lost();
+        }
+        wire.queue.borrow_mut().push_back(Event::Opened);
+        game.note_open = true;
+        game.company = Some(link.frame(&game, 0.1));
+        game.shared_arrival(link);
+        assert_eq!(game.screen, Screen::Together);
+        game.note_open = false;
+        game.company = Some(link.frame(&game, 0.2));
+        game.shared_arrival(link);
+        assert_eq!(game.lobby.seat, Some(4));
+        assert_eq!(game.screen, Screen::Pause);
+        link.frame(&game, 0.3);
+        assert!(!wire.outgoing.borrow().iter().any(|bytes| matches!(
+            Message::read(bytes),
+            Ok(Message::Skier(_) | Message::Cuts(_))
+        )));
+        game.apply_command(UiCommand::Resume);
+        assert_eq!(game.screen, Screen::Skiing);
+        link.frame(&game, 0.4);
+        assert!(
+            wire.outgoing
+                .borrow()
+                .iter()
+                .any(|bytes| matches!(Message::read(bytes), Ok(Message::Skier(_))))
+        );
+    }
+}
+
+#[test]
+fn public_tracks_wait_through_private_playback_and_its_final_pose() {
+    let (mut game, wire, mut link) = gate();
+    let (mut other, sender, mut visitor) = gate();
+    let step = |g: &mut GameSession| {
+        g.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+    };
+    game.start_recording().unwrap();
+    let mut frames = Vec::new();
+    for _ in 0..120 {
+        step(&mut game);
+        frames.push(game.ride.snapshot().clone());
+    }
+    let tape = game.ride.stop_recording().unwrap();
+    game.start_playback(tape).unwrap();
+    let mut live = 0;
+    for i in 0..300 {
+        let now = (i + 1) as f64 / 60.;
+        if i == 150 {
+            assert!(!game.ride.is_playing_back() && game.ride.began_with_playback());
+            game.apply_command(UiCommand::Pause);
+            game.apply_command(UiCommand::GoOverview);
+            game.apply_command(UiCommand::DropIn);
+        }
+        step(&mut other);
+        step(&mut game);
+        visitor.frame(&other, now);
+        for data in sender.outgoing.borrow_mut().drain(..) {
+            wire.receive(2, &data);
+        }
+        link.frame(&game, now);
+        link.follow(&mut game.ride);
+        if let Some(expected) = frames.get(i) {
+            assert_eq!(game.ride.snapshot(), expected);
+        }
+        if i < 150 {
+            assert!(
+                game.ride.pressed().is_empty(),
+                "live track in a private run at {i}"
+            );
+        } else {
+            live += game.ride.pressed().len();
+        }
+    }
+    assert!(
+        live > 10,
+        "expected live tracks after a new drop, got {live}"
+    );
+}
+
+#[test]
 fn tape_controls_cannot_interrupt_a_public_join() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
     game.settings.weather_index = 0;
@@ -417,7 +517,13 @@ fn private_tape_uses_its_own_snow_without_changing_the_next_public_run() {
     // A solo F1 edit changes the simulation independently of the last bake.
     tape.snow.stiffness[0].1 *= 1.1;
     let edited = tape.snow.clone();
+    let live_edge = game.skier_tune.most_edge;
+    tape.skier.most_edge = live_edge * 0.9;
     game.start_playback(tape).unwrap();
+    assert_eq!(
+        game.ride.sim().unwrap().skier.tune.most_edge,
+        live_edge * 0.9
+    );
     assert_eq!(game.ride.sim().unwrap().snow, edited);
     assert_eq!(game.snow_tune, Default::default());
     game.end_input_session();
@@ -427,6 +533,7 @@ fn private_tape_uses_its_own_snow_without_changing_the_next_public_run() {
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.ride.sim().unwrap().snow, Default::default());
     assert_eq!(game.grounds().world, live);
+    assert_eq!(game.ride.sim().unwrap().skier.tune.most_edge, live_edge);
     net.frame(&game, 0.6);
     assert!(net.failure().is_none());
 }
