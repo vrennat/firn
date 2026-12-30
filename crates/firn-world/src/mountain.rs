@@ -98,6 +98,7 @@ const fn key(text: &str, heights: &[u8]) -> u64 {
     let parts: &[&[u8]] = &[
         include_bytes!("generate.rs"),
         include_bytes!("generate/freefall.rs"),
+        include_bytes!("generate/kilometre.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
@@ -261,6 +262,7 @@ impl Descent {
         self.on_piste
             || self.entry.as_ref().is_some_and(|e| e.groomed)
             || groomed(self.run.as_ref())
+            || crate::generate::kilometre::is_drop(self)
     }
 
     fn simple(name: &str, note: String, at: (f64, f64), end: (f64, f64)) -> Self {

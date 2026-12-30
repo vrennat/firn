@@ -15,7 +15,7 @@
     stations: [
         (name:"Bell House",at:(2688,3594),departures:[1,2,3,4,5,11,14,15,17,19,24]),
         (name:"Village Square",at:(2688,5108),departures:[0,6,7,8,9,10,12,13,16,18]),
-        (name:"North Star",at:(3296,360),departures:[20,21,22,23]),
+        (name:"North Star",at:(3296,360),departures:[20,21,22,23,25]),
     ],
     drops: [
         // Bell House. The two ways out share their first sixty metres.
@@ -267,6 +267,16 @@
                 (3730,753),(3648,688),(3490,652),(3378,592),(3324,530),(3296,490),(3296,360),
             ],
         ),
+        (
+            name: "White Arrow",
+            note: "Double-black speed chute. Hold a straight line, then stand up and brake before the left turn to North Star",
+            at: (1760,2206), facing: Some(50),
+            line: [
+                (1844.265,2135.293),(2181.324,1852.467),(2518.384,1569.640),(2817.141,1318.953),
+                (3054.615,1119.689),(3253.787,952.564),(3368.693,856.146),
+                (3353,802),(3348,752),(3343,701),(3339,626),(3338,557),(3317,506),(3296,490),(3296,360),
+            ],
+        ),
     ],
     ways: [
         (path:[(2304,2872),(2205,2965),(2115,3089),(2058,3178),(2010,3288)],run:(width:17,bank:1,even:25,clear:Some(24),pitch:Some((5,36)))),
@@ -300,6 +310,10 @@
         // Fishhook meets Sundial above the last pitch.
         (path:[(3456,1624),(3544,1486),(3652,1389),(3774,1306),(3860,1202),(3896,1080),(3861,951),(3800,841),(3730,753),(3648,688)],
             run:(width:15,bank:2.5,mouth:Some((27,1.6,138)),even:26,clear:Some(24),pitch:Some((10,52)))),
+        // The speed chute stops above this slow link. The existing apron
+        // takes over below the merge, so the other routes keep their grades.
+        (path:[(3368.693,856.146),(3353,802),(3348,752),(3343,701),(3339,626),(3338,575)],
+            run:(width:10,bank:0.35,even:19,clear:Some(15),groomed:true,pitch:Some((4,25)))),
     ],
     stamps: [
         Spines(1648,2578,241,346,19), Spines(3636,2818,172,410,15),
@@ -421,6 +435,8 @@
             // The Wall and Big Air within reach at the finish arch.
             (kind:Gondola,setback:28,from:(2604,5132),to:(1598,4268),towers:20,height:35),
             (kind:Gondola,setback:26,from:(2770,5126),to:(3140,3704),towers:20,height:32),
+            // The speed chute has its own rope, clear of the straight fall line.
+            (kind:Gondola,setback:45,from:(3336,451),to:(1786,2263),towers:37,height:45),
         ],
         places: [
             // Bell House is visible from both bowl exits. Ski past the bell
@@ -571,6 +587,12 @@
             (what:Pole,line:19,from:129,to:2310,every:54,sides:[-29,29],size:1.4),
             (what:PaperLantern,line:22,from:2640,to:3540,every:34,sides:[32],size:1.54),
             (what:Lantern,line:17,from:2588,to:2658,every:28,sides:[-38,38],size:1.64),
+            // Paired yielding poles mark the lane and the 100 m measured section.
+            (what:Pole,line:25,from:76,to:872,every:100,sides:[-31,31],size:1.38),
+            (what:Pole,line:25,from:920,to:979,every:59,sides:[-26,26],size:2.1),
+            (what:Pole,line:25,from:1040,to:1350,every:100,sides:[-31,31],size:1.38),
+            (what:Pole,line:25,from:1380,to:1950,every:56,sides:[-28,28],size:1.72),
+            (what:Lantern,line:25,from:2140,to:2370,every:46,sides:[-11],size:1.44),
         ],
         shapes: [
             // Grade both approaches to the crossing in the trees. The final
@@ -667,6 +689,11 @@
             (By(17,1616,-3),65,10,Ice),
             (By(17,1731,8),55,15,Ice),
             (By(17,1836,17),47,9,Ice),
+            // A prepared race surface through the braking lane. The
+            // return to North Star goes back to the day's groomed snow.
+            (By(25,420,0),580,49,FirmGroomed),
+            (By(25,1050,0),700,49,FirmGroomed),
+            (By(25,1650,0),540,42,FirmGroomed),
         ],
         flocks: [
             (at:By(0,235,63),height:57,radius:69,birds:7),
