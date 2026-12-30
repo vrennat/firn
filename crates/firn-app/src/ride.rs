@@ -49,6 +49,14 @@ impl std::ops::Deref for Hill {
 }
 
 impl Hill {
+    pub fn replay_surface(&self, _time: f64) -> &dyn Terrain {
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if let Self::Descent(hill) = self {
+            hill.seek(_time);
+        }
+        &**self
+    }
+
     /// Which way the groomer went past here.
     pub fn grain(&self, x: f64, z: f64) -> glam::DVec2 {
         match self {
@@ -1036,7 +1044,15 @@ mod tests {
             SkierTuning::default(),
             SnowTuning::default(),
         );
-        let shoulder = |ride: &Ride| ride.hill.surface(1849.8, 2093.).height;
+        let rail = ride
+            .hill
+            .rails()
+            .iter()
+            .find(|r| r.plan.name == "Siding")
+            .unwrap();
+        let lip = rail.lip();
+        let point = lip.top - lip.along * 1.5 - rail.at(0.).left * 2.2;
+        let shoulder = |ride: &Ride| ride.hill.surface(point.x, point.z).height;
         let broad = shoulder(&ride);
         ride.start_recording(None);
         ride.advance(TICK, InputFrame::default());

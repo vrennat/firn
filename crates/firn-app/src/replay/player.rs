@@ -254,6 +254,16 @@ impl ReplayPlayer {
 
     /// Advances playback by `real_dt` seconds and produces the next [`ReplayFrame`].
     pub fn step(&mut self, real_dt: f64, terrain: &dyn Terrain) -> Option<ReplayFrame> {
+        self.step_on(real_dt, |_| terrain)
+    }
+
+    // A moving landing follows the sampled solver time, including on the
+    // first frame of an export or a cut across a restart.
+    pub(crate) fn step_on<'a>(
+        &mut self,
+        real_dt: f64,
+        terrain_at: impl FnOnce(f64) -> &'a dyn Terrain,
+    ) -> Option<ReplayFrame> {
         if self.clip.is_empty() {
             return None;
         }
@@ -290,6 +300,7 @@ impl ReplayPlayer {
         };
 
         let mut sampled = self.clip.sample_snapshot(self.replay_time)?;
+        let terrain = terrain_at(sampled.snapshot.time);
         // Emit only events traversed by playback, never those skipped by a seek.
         // For sub-frame loops coalesce repeated copies of the same impulse.
         if elapsed > 0.0 && duration > 0.0 {

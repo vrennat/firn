@@ -708,3 +708,27 @@ fn switch_pitch_stays_quiet_on_a_glide_and_held_carves() {
         assert!(peak < 1., "edge {edge}, pitch jumped {peak} degrees");
     }
 }
+
+#[test]
+fn scrubbing_moves_the_landing_before_the_first_camera_frame() {
+    use crate::game::UiCommand;
+    let mut game = session();
+    let mut chart = Chart::read(&Run::Flow.clicks());
+    chart.beats = vec![6.90];
+    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+    for frame in 1..=10 * HZ {
+        stage.advance(&mut line, frame as f64 / HZ as f64 - LEAD, InputFrame::default(), false);
+    }
+    let hill = stage.hill.clone();
+    let high = hill.wave();
+    assert!(high.z.abs() > 0.05, "{high:?}");
+    game.apply_command(UiCommand::Pause);
+    game.paused_ridge = Some(Box::new(stage));
+    game.enter_replay();
+    assert!(game.last_snapshot.time < 1.);
+    assert_eq!(hill.wave(), glam::Vec4::ZERO);
+    game.apply_command(UiCommand::ReplayScrub(9.5));
+    assert_eq!(hill.wave(), high);
+    game.apply_command(UiCommand::ReplayScrub(2.));
+    assert_eq!(hill.wave(), glam::Vec4::ZERO);
+}

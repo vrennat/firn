@@ -56,9 +56,6 @@ impl Show {
     }
 
     pub(super) fn review(&mut self, game: &GameSession, recording: &Recording) {
-        if let crate::ride::Hill::Descent(hill) = &game.ride.hill {
-            hill.seek(game.last_snapshot.time);
-        }
         let time = game
             .last_replay_frame
             .as_ref()

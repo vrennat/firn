@@ -67,7 +67,7 @@ impl GameSession {
         self.clear_spray_needed = true;
         self.replay_spray_cursor = None;
         self.reset_replay_snow_state();
-        let first_frame = player.step(0.0, &*self.ride.hill);
+        let first_frame = player.step_on(0.0, |t| self.ride.hill.replay_surface(t));
         self.replay_player = Some(player);
         if let Some(frame) = first_frame {
             self.queue_replay_spray(&frame);
@@ -469,7 +469,7 @@ impl GameSession {
 
     pub(super) fn present_replay(&mut self, dt: f64) {
         if let Some(player) = &mut self.replay_player {
-            let stepped = player.step(dt, &*self.ride.hill);
+            let stepped = player.step_on(dt, |t| self.ride.hill.replay_surface(t));
             if let Some(frame) = stepped {
                 if frame.cut {
                     self.camera_cut_needed = true;
