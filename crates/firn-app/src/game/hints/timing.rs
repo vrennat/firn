@@ -15,7 +15,9 @@ fn the_first_drop_teaches_skiing_without_a_flash_of_the_departure_lift() {
     game.apply_command(UiCommand::DropIn);
     let start = game.last_snapshot.com;
     let lift = game.nearby_lift().expect("station beside the first drop");
-    for frame in 1..=330 {
+    // The Fishhook gondola beside Bell Run stays in boarding range well
+    // after the starting controls fade. Follow the skier off the apron.
+    for frame in 1..=15 * 60 {
         game.step_frame(
             1. / 60.,
             InputFrame::default(),
@@ -30,7 +32,15 @@ fn the_first_drop_teaches_skiing_without_a_flash_of_the_departure_lift() {
             !matches!(game.hints.cue, Some(Cue::Lift(_))),
             "frame {frame}"
         );
+        if frame == 330 {
+            assert_eq!(game.hints.cue, None);
+            assert_eq!(game.nearby_lift().unwrap().drop, lift.drop);
+        }
+        if frame > 330 && game.nearby_lift().is_none() {
+            break;
+        }
     }
+    assert_eq!(game.last_snapshot.mode, SkierMode::Skiing);
     assert!(game.nearby_lift().is_none());
     assert_eq!(game.hints.cue, None);
     // Returning to the same platform should offer a ride as usual.
