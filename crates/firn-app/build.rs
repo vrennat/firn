@@ -5,6 +5,8 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     const BRIDGES: &[(&str, &str)] = &[
         ("src/clips/movie.m", "movie.o"),
+        #[cfg(feature = "rhythm")]
+        ("src/rhythm/decode/m4a/audio.m", "audio.o"),
         #[cfg(not(feature = "grpc"))]
         ("src/net/internet/room.m", "room.o"),
     ];
@@ -57,6 +59,8 @@ fn main() {
     assert!(archive.success(), "archiving macOS bridges");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=firn_apple");
+    #[cfg(feature = "rhythm")]
+    println!("cargo:rustc-link-lib=framework=AudioToolbox");
     for name in ["AVFoundation", "Foundation", "CoreMedia", "CoreVideo"] {
         println!("cargo:rustc-link-lib=framework={name}");
     }

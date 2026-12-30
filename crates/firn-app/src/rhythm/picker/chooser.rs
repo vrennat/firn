@@ -15,9 +15,9 @@ pub(super) fn choose() -> Selection {
     panel.setCanChooseFiles(true);
     panel.setAllowsMultipleSelection(false);
     panel.setMessage(Some(&NSString::from_str("Choose a track for Afterglow")));
-    let types = ["mp3", "wav"].map(NSString::from_str);
+    let types = ["mp3", "m4a", "wav"].map(NSString::from_str);
     // The extension filter also works before macOS 11 and avoids linking
-    // another framework solely to convert two extensions to UTTypes.
+    // another framework solely to convert extensions to UTTypes.
     #[allow(deprecated)]
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&types)));
     let answer = panel.runModal();
@@ -42,7 +42,9 @@ pub(super) fn choose() -> Selection {
         OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
 
-    let filter: Vec<_> = "Afterglow tracks\0*.mp3;*.wav\0\0".encode_utf16().collect();
+    let filter: Vec<_> = "Afterglow tracks\0*.mp3;*.m4a;*.wav\0\0"
+        .encode_utf16()
+        .collect();
     let mut file = vec![0u16; 32768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,

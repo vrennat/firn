@@ -22,6 +22,7 @@ rhythm = [
     "objc2-app-kit/NSSavePanel",
     "objc2-app-kit/NSWindow",
     "objc2-foundation/std",
+    "windows/Win32_UI_Shell",
     "windows-sys/Win32_UI_Controls_Dialogs",
 ]
 # Only native targets link the transport.

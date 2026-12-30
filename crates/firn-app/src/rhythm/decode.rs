@@ -4,9 +4,16 @@ use super::Cancel;
 use std::io::Read;
 use std::path::Path;
 
+#[cfg(any(target_os = "macos", windows, test))]
+mod m4a;
+
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SECONDS: usize = 600;
-const INVALID: &str = "Use an MP3 or a 16-bit PCM WAV.";
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) const INVALID: &str = "Use an MP3, AAC M4A, or 16-bit PCM WAV.";
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(super) const INVALID: &str = "Use an MP3 or a 16-bit PCM WAV.";
 const LARGE: &str = "Choose a track up to 10 minutes and 128 MiB.";
 const UNREADABLE: &str = "Couldn’t read that local file.";
 
@@ -28,12 +35,12 @@ pub(super) fn load(path: &Path, cancel: &Cancel) -> Loaded {
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default();
-    let decode = if extension.eq_ignore_ascii_case("wav") {
-        wave
-    } else if extension.eq_ignore_ascii_case("mp3") {
-        mp3
-    } else {
-        return Err(INVALID);
+    let decode = match extension {
+        e if e.eq_ignore_ascii_case("wav") => wave,
+        e if e.eq_ignore_ascii_case("mp3") => mp3,
+        #[cfg(any(target_os = "macos", windows))]
+        e if e.eq_ignore_ascii_case("m4a") => m4a::decode,
+        _ => return Err(INVALID),
     };
     // Check the opened file and keep using that handle through the last read.
     let mut options = std::fs::File::options();
@@ -229,6 +236,19 @@ mod tests {
             super::super::Chart::analyse(&song, &worker).err(),
             Some("Music off")
         );
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    #[ignore = "requires FIRN_TEST_M4A_DIR with one second of mono and stereo AAC silence"]
+    fn synthetic_m4a() {
+        let dir = std::env::var_os("FIRN_TEST_M4A_DIR").expect("provide a fixture directory");
+        for (name, rate) in [("silence.M4A", 44_100), ("stereo.m4a", 48_000)] {
+            let song = open(&Path::new(&dir).join(name)).unwrap();
+            assert_eq!(song.rate, rate);
+            assert!(song.frames.len().abs_diff(rate as usize) <= 2048);
+            assert!(song.frames.iter().all(|frame| *frame == [0, 0]));
+        }
     }
 
     #[test]
