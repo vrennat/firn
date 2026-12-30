@@ -1080,7 +1080,7 @@ fn dialog_defaults_to_cancel_and_takes_all_input() {
     press(&mut game, |a| a.up = true);
     assert_eq!(game.pause_focus, last);
     press(&mut game, |a| a.confirm = true);
-    assert_eq!(game.confirm, Some(Confirm::Leave));
+    assert_eq!(game.confirm, Some(Confirm::Quit));
 
     // Confirming straight away is a safe no, and the menu behind stays put.
     press(&mut game, |a| a.confirm = true);

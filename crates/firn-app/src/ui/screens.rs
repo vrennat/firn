@@ -591,10 +591,10 @@ fn draw_title(
             ui.horizontal(|ui| {
                 for (index, item) in items.iter().enumerate().skip(shortcuts) {
                     let small = scale * 0.82;
-                    let width = if item.command == UiCommand::OpenSettings {
-                        117.
-                    } else {
+                    let width = if item.command == UiCommand::OpenControls {
                         88.
+                    } else {
+                        116.
                     };
                     let response = menu_button(
                         ui,
@@ -654,6 +654,7 @@ fn draw_pause(
     scale: f32,
 ) -> UiCommand {
     let screen = ctx.content_rect();
+    let scale = scale.min(screen.height() / 540.).min(screen.width() / 900.);
     let slide = theme.slide_offset(session.transition_t, scale);
     let mut cmd = UiCommand::None;
 

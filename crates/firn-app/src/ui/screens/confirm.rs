@@ -27,15 +27,16 @@ pub(super) fn draw_confirm(
             let card = Rect::from_center_size(screen.center(), size);
             painter.rect_filled(card, 10., theme.panel_solid());
             let left = card.left() + 26. * scale;
+            let (title, action) = confirm.prompt(session);
             painter.text(
                 pos2(left, card.top() + 22. * scale),
                 Align2::LEFT_TOP,
-                confirm.title(),
+                title,
                 FontId::proportional(26. * scale),
                 theme.text_primary(),
             );
             let body = painter.layout(
-                confirm.body(),
+                confirm.body(session),
                 FontId::proportional(16. * scale),
                 theme.text_muted(),
                 card.width() - 52. * scale,
@@ -45,25 +46,17 @@ pub(super) fn draw_confirm(
                 body,
                 theme.text_muted(),
             );
-            let choices = confirm.choices();
+            let choices = [("Cancel", theme.accent()), (action, theme.accent_alert())];
             let gap = 10.0 * scale;
-            let n = choices.len() as f32;
-            let w = (card.right() - 26.0 * scale - left - gap * (n - 1.0)) / n;
+            let w = (card.width() - 52.0 * scale - gap) * 0.5;
             let moved = pointer_moved(ui);
-            for (i, (label, tone, _)) in choices.into_iter().enumerate() {
-                let accent = match tone {
-                    Tone::Normal => theme.accent(),
-                    Tone::Warm => theme.accent_warm(),
-                    Tone::Danger => theme.accent_alert(),
-                };
-                let rect = Rect::from_min_size(
+            for (i, (label, accent)) in choices.into_iter().enumerate() {
+                let button = Rect::from_min_size(
                     pos2(left + (w + gap) * i as f32, card.bottom() - 70.0 * scale),
                     vec2(w, 44.0 * scale),
                 );
-                let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                let (button, resp) = slot.allocate_exact_size(rect.size(), egui::Sense::click());
-                let focused = session.confirm_choice == i;
-                let (fill, ink) = if focused {
+                let resp = ui.interact(button, ui.scope_id().with(label), egui::Sense::click());
+                let (fill, ink) = if session.confirm_choice == i {
                     (accent, theme.text_dark())
                 } else {
                     (theme.well(), theme.text_primary())

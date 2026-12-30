@@ -140,81 +140,59 @@ impl MenuItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Quit,
+    /// End the current activity and return to the main menu.
     Leave,
-    QuitToTitle,
     ClearTracks,
     ResetOptions(OptionsTab),
 }
 
 impl Confirm {
-    pub fn title(self) -> &'static str {
+    pub(super) fn command(self) -> UiCommand {
         match self {
-            Self::Quit => "Quit Firn?",
-            Self::Leave => "Leave this run?",
-            Self::QuitToTitle => "End this expedition?",
-            Self::ClearTracks => "Clear tracks?",
-            Self::ResetOptions(_) => "Reset this section?",
+            Self::Quit => UiCommand::Quit,
+            Self::Leave => UiCommand::QuitToTitle,
+            Self::ClearTracks => UiCommand::ClearTracks,
+            Self::ResetOptions(tab) => UiCommand::ResetOptions(tab),
         }
     }
 
-    pub fn body(self) -> String {
+    /// The same action label appears in the menu and on the confirmation button.
+    pub fn prompt(self, game: &GameSession) -> (&'static str, &'static str) {
         match self {
-            Self::Quit => "Settings and pins are saved. The current run is not.".into(),
-            Self::Leave => "This run and its replay will not be saved.".into(),
-            Self::QuitToTitle => "You’ll lose your progress and return to the title screen.".into(),
-            Self::ClearTracks => {
-                "Smooths every track on the mountain. This cannot be undone.".into()
+            Self::Quit => ("Quit Firn?", "Quit Firn"),
+            Self::Leave if game.on_ridge() => ("Leave Afterglow?", "Leave Afterglow"),
+            Self::Leave if game.expedition.is_some() => ("End this expedition?", "End expedition"),
+            Self::Leave => ("Return to the main menu?", "Main menu"),
+            Self::ClearTracks => ("Clear tracks?", "Clear"),
+            Self::ResetOptions(_) => ("Reset this section?", "Reset"),
+        }
+    }
+
+    fn item(self, game: &GameSession) -> MenuItem {
+        MenuItem::new(self.prompt(game).1, UiCommand::Ask(self), Tone::Danger)
+    }
+
+    pub fn body(self, game: &GameSession) -> String {
+        match self {
+            Self::Quit if game.screen == Screen::Title => "Your settings and pins are saved.",
+            Self::Quit if game.expedition.is_some() => "You’ll lose your expedition progress.",
+            Self::Leave if game.expedition.is_some() => {
+                "You’ll lose your expedition progress and return to the main menu."
             }
-            Self::ResetOptions(tab) => format!(
-                "Only {} settings will return to their defaults.",
-                tab.label()
-            ),
+            Self::Quit if game.on_ridge() => "You’ll lose this Afterglow run and its replay.",
+            Self::Leave if game.on_ridge() => {
+                "You’ll return to the main menu and lose this run and its replay."
+            }
+            Self::Quit | Self::Leave => "You’ll lose this run and its replay.",
+            Self::ClearTracks => "Smooths every track on the mountain. This cannot be undone.",
+            Self::ResetOptions(tab) => {
+                return format!(
+                    "Only {} settings will return to their defaults.",
+                    tab.label()
+                );
+            }
         }
-    }
-
-    /// Buttons shown in the dialog: `(label, tone, command)`.
-    pub fn choices(self) -> Vec<(&'static str, Tone, UiCommand)> {
-        use Tone::*;
-        match self {
-            Self::Quit => vec![
-                ("Cancel", Normal, UiCommand::None),
-                ("Quit", Danger, UiCommand::Quit),
-            ],
-            Self::Leave if CAN_QUIT => vec![
-                ("To title", Warm, UiCommand::QuitToTitle),
-                ("Cancel", Normal, UiCommand::None),
-                ("Quit", Danger, UiCommand::Quit),
-            ],
-            Self::Leave | Self::QuitToTitle => vec![
-                ("Cancel", Normal, UiCommand::None),
-                (
-                    if self == Self::QuitToTitle {
-                        "End expedition"
-                    } else {
-                        "End run"
-                    },
-                    Danger,
-                    UiCommand::QuitToTitle,
-                ),
-            ],
-            Self::ClearTracks => vec![
-                ("Cancel", Normal, UiCommand::None),
-                ("Clear", Danger, UiCommand::ClearTracks),
-            ],
-            Self::ResetOptions(tab) => vec![
-                ("Cancel", Normal, UiCommand::None),
-                ("Reset", Danger, UiCommand::ResetOptions(tab)),
-            ],
-        }
-    }
-
-    /// Index of the safe default (`Cancel`) button when the dialog opens.
-    pub fn cancel_index(self) -> usize {
-        if matches!(self, Self::Leave) && CAN_QUIT {
-            1
-        } else {
-            0
-        }
+        .into()
     }
 }
 
@@ -308,7 +286,7 @@ impl GameSession {
         items.push(MenuItem::new("Help", UiCommand::OpenControls, Normal));
         items.push(MenuItem::new("Settings", UiCommand::OpenSettings, Normal));
         if CAN_QUIT {
-            items.push(MenuItem::new("Quit", UiCommand::Ask(Confirm::Quit), Danger));
+            items.push(Confirm::Quit.item(self));
         }
         items
     }
@@ -322,31 +300,18 @@ impl GameSession {
 
     pub fn pause_items(&self) -> Vec<MenuItem> {
         use Tone::*;
+        let normal = |label, command| MenuItem::new(label, command, Normal);
+        let map = normal("Mountain map", UiCommand::EnterMountainMap);
+        let replay = normal("Watch replay", UiCommand::EnterReplay);
+        let photo = normal("Photo mode", UiCommand::Photo(photo::Command::Open));
+        let help = normal("Help", UiCommand::OpenControls);
+        let mut items = Vec::with_capacity(10);
+        items.push(normal("Resume", UiCommand::Resume));
         if self.on_ridge() {
-            return vec![
-                MenuItem::new("Resume", UiCommand::Resume, Normal),
-                MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
-                MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
-                MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
-                MenuItem::new("Leave Afterglow", UiCommand::Ask(Confirm::Leave), Danger),
-            ];
-        }
-        if let Some(e) = &self.expedition {
-            let mut items = vec![
-                MenuItem::new("Resume", UiCommand::Resume, Normal),
-                MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
-                MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
-                MenuItem::new("Help", UiCommand::OpenControls, Normal),
-                MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
-                MenuItem::new(
-                    "End expedition",
-                    UiCommand::Ask(Confirm::QuitToTitle),
-                    Danger,
-                ),
-            ];
+            items.extend([replay, photo]);
+        } else if let Some(e) = &self.expedition {
             if e.recoveries > 0 && e.outcome.is_none() {
-                items.insert(
-                    1,
+                items.push(
                     MenuItem::new(
                         "Retry line",
                         UiCommand::ExpeditionChoice(expedition::Choice::Retry),
@@ -355,24 +320,28 @@ impl GameSession {
                     .detail(format!("Spend one recovery   /   {} left", e.recoveries)),
                 );
             }
-            return items;
-        }
-        let restart = if self.ride.pin().is_some() {
-            "Restart from pin"
+            items.extend([map, photo, help]);
         } else {
-            "Restart run"
-        };
-        vec![
-            MenuItem::new("Resume", UiCommand::Resume, Normal),
-            MenuItem::new(restart, UiCommand::RestartRun, Warm),
-            MenuItem::new("Mountain map", UiCommand::EnterMountainMap, Normal),
-            MenuItem::new("Watch replay", UiCommand::EnterReplay, Normal),
-            MenuItem::new("Photo mode", UiCommand::Photo(photo::Command::Open), Normal),
-            MenuItem::new("Skier", UiCommand::OpenWardrobe, Normal),
-            MenuItem::new("Help", UiCommand::OpenControls, Normal),
-            MenuItem::new("Settings", UiCommand::OpenSettings, Normal),
-            MenuItem::new("Leave run", UiCommand::Ask(Confirm::Leave), Danger),
-        ]
+            let restart = if self.ride.pin().is_some() {
+                "Restart from pin"
+            } else {
+                "Restart run"
+            };
+            items.extend([
+                MenuItem::new(restart, UiCommand::RestartRun, Warm),
+                map,
+                replay,
+                photo,
+                normal("Skier", UiCommand::OpenWardrobe),
+                help,
+            ]);
+        }
+        items.push(normal("Settings", UiCommand::OpenSettings));
+        items.push(Confirm::Leave.item(self));
+        if CAN_QUIT {
+            items.push(Confirm::Quit.item(self));
+        }
+        items
     }
 
     fn step_conditions(&mut self, actions: MenuActions) {
@@ -685,19 +654,14 @@ impl GameSession {
     }
 
     pub(super) fn step_confirm(&mut self, actions: MenuActions) {
-        let Some(confirm) = self.confirm else {
-            return;
-        };
-        let count = confirm.choices().len();
         if actions.back {
-            self.apply_command(UiCommand::ChooseConfirm(confirm.cancel_index()));
+            self.apply_command(UiCommand::ChooseConfirm(0));
         } else if actions.confirm {
             self.apply_command(UiCommand::ChooseConfirm(self.confirm_choice));
-        } else if actions.left || actions.up {
-            self.confirm_choice = (self.confirm_choice + count - 1) % count;
-            self.play_ui(UiSound::Move);
-        } else if actions.right || actions.down {
-            self.confirm_choice = (self.confirm_choice + 1) % count;
+        } else if !actions.nav_repeat
+            && (actions.left || actions.up || actions.right || actions.down)
+        {
+            self.confirm_choice = 1 - self.confirm_choice;
             self.play_ui(UiSound::Move);
         }
     }

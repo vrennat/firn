@@ -553,7 +553,7 @@ impl GameSession {
             if done {
                 UiCommand::QuitToTitle
             } else {
-                UiCommand::Ask(Confirm::QuitToTitle)
+                UiCommand::Ask(Confirm::Leave)
             },
             Tone::Normal,
         ));

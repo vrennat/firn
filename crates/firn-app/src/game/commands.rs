@@ -289,18 +289,14 @@ impl GameSession {
             UiCommand::Ask(confirm) => {
                 self.play_ui(UiSound::Select);
                 self.confirm = Some(confirm);
-                self.confirm_choice = confirm.cancel_index();
+                self.confirm_choice = 0;
             }
             UiCommand::ChooseConfirm(idx) => {
                 if let Some(confirm) = self.confirm.take() {
-                    let choices = confirm.choices();
-                    let cmd = choices
-                        .get(idx)
-                        .map_or(UiCommand::None, |(_, _, c)| c.clone());
-                    if cmd == UiCommand::None {
-                        self.play_ui(UiSound::Back);
+                    if idx == 1 {
+                        self.apply_command(confirm.command());
                     } else {
-                        self.apply_command(cmd);
+                        self.play_ui(UiSound::Back);
                     }
                 }
             }

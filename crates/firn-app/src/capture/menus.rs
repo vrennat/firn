@@ -545,7 +545,7 @@ pub(crate) fn run(
     game.set_controller(Some("Xbox Controller"), PadStyle::Xbox);
     settle(game);
     capture("15-expedition", game, Gamepad)?;
-    game.apply_command(Ask(Confirm::QuitToTitle));
+    game.apply_command(Ask(Confirm::Leave));
     capture("14d-end-expedition", game, Gamepad)?;
     game.apply_command(ChooseConfirm(0));
     game.apply_command(game.expedition_items()[0].command.clone());

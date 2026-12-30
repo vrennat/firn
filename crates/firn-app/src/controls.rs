@@ -79,6 +79,8 @@ pub struct MenuActions {
     pub down: bool,
     pub left: bool,
     pub right: bool,
+    /// A held direction may scroll a list but must not change a dialog's answer.
+    pub nav_repeat: bool,
     pub confirm: bool,
     pub back: bool,
     pub backspace: bool,
@@ -862,7 +864,9 @@ impl Controls {
             self.held_or_tapped(Comma) || pad.dpad_left,
             self.held_or_tapped(Period) || pad.dpad_right,
         ];
-        let [up, down, left, right, earlier, later] = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
+        let held = self.nav.held;
+        let nav = self.nav.update(raw_nav, dt.clamp(0.0, 0.1));
+        let [up, down, left, right, earlier, later] = nav;
 
         let [older, newer] = self.trigger_edges(pad);
         let key_edge = |code: KeyCode| self.held_or_tapped(code) && !self.prev_keys.contains(&code);
@@ -871,6 +875,7 @@ impl Controls {
             down,
             left,
             right,
+            nav_repeat: (0..4).any(|i| nav[i] && held[i]),
             confirm: key_edge(Enter) || key_edge(Space) || pad_edge(pad.south, self.prev_pad.south),
             back: key_edge(Escape) || key_edge(Backspace) || pad_edge(pad.east, self.prev_pad.east),
             backspace: key_edge(Backspace),
@@ -988,6 +993,43 @@ mod tests {
             #[cfg(target_os = "macos")]
             mac: None,
             active_pad: None,
+        }
+    }
+
+    #[test]
+    fn held_navigation_cannot_arm_a_pause_exit() {
+        use crate::game::{Confirm, GameSession, Screen, UiCommand};
+        for keyboard in [true, false] {
+            let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+            game.apply_command(UiCommand::DropTestHill);
+            game.apply_command(UiCommand::Pause);
+            let mut controls = test_controls(HashSet::new());
+            let mut step = |game: &mut GameSession, up, select| {
+                let mut pad = PadSnapshot::default();
+                if keyboard {
+                    controls.key_event(ArrowUp, up);
+                    controls.key_event(Enter, select);
+                } else {
+                    pad.dpad_up = up;
+                    pad.south = select;
+                }
+                let pad = controls.select_pad(&[(1, pad)]);
+                let (input, look, actions) = controls.frame_with_pad(pad, 0.1, Default::default());
+                game.step_frame(0.1, input, look, actions);
+            };
+            for exit in [Confirm::Quit, Confirm::Leave] {
+                step(&mut game, true, false);
+                let row = game.pause_focus;
+                for _ in 0..8 {
+                    step(&mut game, true, true);
+                    assert_eq!((game.confirm, game.confirm_choice), (Some(exit), 0));
+                }
+                step(&mut game, false, false);
+                step(&mut game, false, true);
+                step(&mut game, false, false);
+                assert!(game.confirm.is_none() && !game.quit_requested);
+                assert_eq!((game.screen, game.pause_focus), (Screen::Pause, row));
+            }
         }
     }
 
@@ -1484,8 +1526,8 @@ mod tests {
             press(&mut game, ArrowDown);
             let row = game.options_focus;
             press(&mut game, KeyX);
-            let dialog = game.confirm.unwrap();
-            assert_eq!(game.confirm_choice, dialog.cancel_index());
+            assert!(game.confirm.is_some());
+            assert_eq!(game.confirm_choice, 0);
             press(&mut game, Enter);
             assert!(game.confirm.is_none());
             assert_eq!(game.options_focus, row);

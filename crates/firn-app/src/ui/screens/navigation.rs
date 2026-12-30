@@ -1090,6 +1090,44 @@ fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused()
 }
 
 #[test]
+fn pause_exits_fit_above_the_footer_and_main_menu_keeps_firn_open() {
+    let mut game = session();
+    game.settings.ui_size = UiSize::Large;
+    game.begin_drop_in();
+    game.focus_lost();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    let click = |game: &mut GameSession, label| click_label(&ctx, game, size, label);
+    painted(&ctx, &mut game, size, vec![]);
+    let texts = painted(&ctx, &mut game, size, vec![]).0;
+    let bounds = |label: &str| texts.iter().find(|(s, _)| s == label).unwrap().1;
+    assert!(bounds("Main menu").bottom() < bounds("Quit Firn").top());
+    assert!(bounds("Quit Firn").bottom() < bounds("Choose").top());
+
+    click(&mut game, "Quit Firn");
+    assert_eq!(game.confirm, Some(Confirm::Quit));
+    assert!(Confirm::Quit.body(&game).contains("replay"));
+    click(&mut game, "Cancel");
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.pause_items()[game.pause_focus].label, "Quit Firn");
+    click(&mut game, "Main menu");
+    assert_eq!(game.confirm, Some(Confirm::Leave));
+    painted(&ctx, &mut game, size, vec![]);
+    let button = painted(&ctx, &mut game, size, vec![])
+        .0
+        .into_iter()
+        .find(|(s, r)| s == "Main menu" && r.left() > size.x * 0.5)
+        .unwrap()
+        .1;
+    let command = click_at(&ctx, &mut game, size, button.center());
+    game.apply_command(command);
+    assert_eq!((game.screen, game.quit_requested), (Screen::Title, false));
+    click(&mut game, "Quit Firn");
+    assert_eq!(game.confirm, Some(Confirm::Quit));
+    assert!(!Confirm::Quit.body(&game).contains("run"));
+}
+
+#[test]
 fn pause_help_returns_to_same_row_and_preserves_the_run() {
     let mut game = session();
     game.settings.ui_size = UiSize::Large;
