@@ -127,7 +127,21 @@ pub(super) fn draw_controls(
     let (rows, tip): (&[(PromptGlyph, &str)], &str) = match session.guide {
         Guide::Basics => (
             &[],
-            "Three gamepad layouts are in Settings, under Controls: Classic, Trigger Turns and Two Feet.",
+            "Choose Classic, Trigger Turns, Two Feet or Carve in Settings under Controls.",
+        ),
+        Guide::Skiing if layout == SkiControls::Carve => (
+            &[
+                (Turn, "Steer"),
+                (Pressure, "Lean into the turn to carve tighter"),
+                (Go, "Push off, then tuck for speed"),
+                (Slow, "Brake to slow down. Hold and turn hard to stop."),
+                (Pop, "Crouch, then flick up to pop"),
+                (Shift, "Shift your weight"),
+                (Switch, "Ski backwards or face forward again"),
+                (SetPin, "Set a restart pin"),
+                (HoldRestart, restart),
+            ],
+            "Carve   •   Steer with the left stick and squeeze the left trigger to tighten your turn.",
         ),
         Guide::Skiing if layout == SkiControls::TwoFeet => (
             &[
@@ -168,6 +182,18 @@ pub(super) fn draw_controls(
                 (HoldRestart, restart),
             ],
             "To stop quickly, brake and steer hard across the slope.",
+        ),
+        Guide::Tricks if layout == SkiControls::Carve => (
+            &[
+                (Pop, "Crouch, then flick up or release the key to pop"),
+                (Spin, "Wind up at takeoff or turn in the air to spin"),
+                (Flip, "Pull back or push forward in the air to flip"),
+                (Grab, "Reach left for mute or right for tail"),
+                (Grab, "Reach up for truck driver or down for safety"),
+                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Switch, "Land a 180 backwards, then turn forward"),
+            ],
+            "Carve   •   Release the left trigger to wind up. After a carve, center the left stick and push sideways early in the air.",
         ),
         Guide::Tricks if layout == SkiControls::TriggerTurns => (
             &[
@@ -394,6 +420,7 @@ fn basics_fit_every_layout_and_device_on_small_and_large_screens() {
             SkiControls::Classic,
             SkiControls::TriggerTurns,
             SkiControls::TwoFeet,
+            SkiControls::Carve,
         ] {
             game.settings.ski_controls = layout;
             for (device, pad) in [
@@ -471,6 +498,47 @@ fn trigger_turns_explains_both_sticks_and_fresh_trigger_spins_on_small_screens()
                 Rect::from_min_size(Pos2::ZERO, size).contains_rect(*bounds),
                 "{phrase} {bounds:?}"
             );
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn carve_help_pairs_the_trigger_and_brake_and_names_the_grabs() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.ski_controls = SkiControls::Carve;
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.transition_t = 1.;
+    let size = vec2(800., 450.);
+    for (style, trigger, brake) in [
+        (PadStyle::Xbox, "LT", "RB"),
+        (PadStyle::PlayStation, "L2", "R1"),
+    ] {
+        game.set_controller(Some("Pad"), style);
+        let ctx = egui::Context::default();
+        for guide in [Guide::Skiing, Guide::Tricks] {
+            game.guide = guide;
+            let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+                draw_controls(ctx, theme, g, InputDevice::Gamepad, scale)
+            });
+            let rect = |phrase: &str| labels.iter().find(|(s, _)| s.contains(phrase)).unwrap().1;
+            if guide == Guide::Skiing {
+                for (action, button) in [("Lean into", trigger), ("Brake to slow", brake)] {
+                    let (row, glyph) = (rect(action), rect(button));
+                    assert!(
+                        row.right() < glyph.left()
+                            && (row.center().y - glyph.center().y).abs() < 2.
+                    );
+                }
+            } else {
+                assert!(rect("mute").bottom() < rect("truck driver").top());
+            }
+            for (text, bounds) in labels {
+                assert!(
+                    Rect::from_min_size(Pos2::ZERO, size).contains_rect(bounds),
+                    "{text} {bounds:?}"
+                );
+            }
         }
     }
 }

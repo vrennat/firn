@@ -255,7 +255,7 @@ impl GraphicsTier {
 }
 
 /// Gamepad layout while skiing. Menus, the map, replay and the keyboard keep
-/// their bindings in all three layouts.
+/// their bindings in every layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkiControls {
     #[default]
@@ -264,6 +264,7 @@ pub enum SkiControls {
     // Keep both sticks and the familiar brake and go triggers on older saves.
     #[serde(alias = "TwinEdges")]
     TwoFeet,
+    Carve,
 }
 
 /// Offline free skiing. Every skier on the slope leaves physical tracks.

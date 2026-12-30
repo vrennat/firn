@@ -220,10 +220,11 @@ const SKIERS: [LocalSkiers; 5] = [
     LocalSkiers::Racer,
     LocalSkiers::Mixed,
 ];
-const LAYOUTS: [SkiControls; 3] = [
+const LAYOUTS: [SkiControls; 4] = [
     SkiControls::Classic,
     SkiControls::TriggerTurns,
     SkiControls::TwoFeet,
+    SkiControls::Carve,
 ];
 const HUDS: [HudMode; 2] = [HudMode::Off, HudMode::Minimal];
 const TIERS: [GraphicsTier; 3] = [GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High];
@@ -443,7 +444,7 @@ impl OptionId {
                 index_of(&SKIERS, s.local_skiers),
             ),
             Self::SkiLayout => Choice(
-                &["Classic", "Trigger Turns", "Two Feet"],
+                &["Classic", "Trigger Turns", "Two Feet", "Carve"],
                 index_of(&LAYOUTS, s.ski_controls),
             ),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -604,13 +605,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn three_distinct_ski_layouts_round_trip_and_old_pads_keep_their_brake() {
+    fn ski_layouts_round_trip_and_old_pads_keep_their_brake() {
+        assert_eq!(UserSettings::default().ski_controls, SkiControls::Classic);
         assert_eq!(
             LAYOUTS,
             [
                 SkiControls::Classic,
                 SkiControls::TriggerTurns,
-                SkiControls::TwoFeet
+                SkiControls::TwoFeet,
+                SkiControls::Carve,
             ]
         );
         for ski_controls in LAYOUTS {
@@ -625,6 +628,12 @@ mod tests {
                 ski_controls
             );
         }
+        let mut current = UserSettings::default();
+        let layout = OptionId::SkiLayout;
+        assert!(layout.set(&mut current, Value::Index(3), None));
+        assert_eq!(current.ski_controls, SkiControls::Carve);
+        layout.reset(&mut current, &UserSettings::default());
+        assert_eq!(current.ski_controls, SkiControls::Classic);
         let old = UserSettings::from_ron_recover("(ski_controls:TwinEdges, fov:72.0, rumble:0.42)");
         assert_eq!(
             (old.ski_controls, old.fov, old.rumble),

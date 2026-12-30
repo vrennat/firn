@@ -316,6 +316,9 @@ fn explanation(ctx: &egui::Context, game: &GameSession, id: OptionId) -> String 
     let settings = &game.settings;
     let camera = settings.camera;
     match id {
+        OptionId::SkiLayout if settings.ski_controls == crate::settings::SkiControls::Carve => {
+            "Steer with the left stick. Squeeze the left trigger to carve tighter. Brake with the right bumper.".into()
+        }
         OptionId::Camera => match camera {
             CameraPreset::Action => "Close behind you with a wide lens and a clear view of your line.",
             CameraPreset::Chase => "Further back with straighter edges and less roll through turns.",

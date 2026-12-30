@@ -66,6 +66,7 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
         SkiControls::Classic,
         SkiControls::TwoFeet,
         SkiControls::TriggerTurns,
+        SkiControls::Carve,
     ] {
         game.settings.ski_controls = layout;
         for cue in [Cue::Start, Cue::Pop, Cue::Air, Cue::Grab] {
@@ -77,9 +78,10 @@ fn mouse_motion_does_not_switch_pop_or_air_glyphs_on_any_layout() {
                 Cue::Start => {
                     assert_eq!(count("Push"), usize::from(trigger));
                     assert_eq!(count("Tuck"), usize::from(trigger));
+                    assert_eq!(count("Carve"), usize::from(layout == SkiControls::Carve));
                     (
                         usize::from(!trigger),
-                        usize::from(layout != SkiControls::Classic),
+                        usize::from(trigger || layout == SkiControls::TwoFeet),
                     )
                 }
                 Cue::Pop => (usize::from(layout == SkiControls::TwoFeet), 1),

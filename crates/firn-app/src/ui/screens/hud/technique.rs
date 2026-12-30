@@ -43,6 +43,16 @@ fn controls(
     use PromptGlyph::*;
     match cue {
         Cue::Start
+            if device == InputDevice::Gamepad && layout == crate::settings::SkiControls::Carve =>
+        {
+            &[
+                (Turn, "Turn"),
+                (Pressure, "Carve"),
+                (Go, "Go"),
+                (Slow, "Brake"),
+            ]
+        }
+        Cue::Start
             if device == InputDevice::Gamepad
                 && layout == crate::settings::SkiControls::TriggerTurns =>
         {

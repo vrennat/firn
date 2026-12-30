@@ -7,6 +7,8 @@ mod photo;
 mod touchpad;
 pub(crate) use photo::PhotoInput;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod carve_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod feet_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod look_behind_tests;
@@ -749,7 +751,7 @@ impl Controls {
             looking,
             dt,
         );
-        if layout == SkiControls::TriggerTurns && options.backwards {
+        if matches!(layout, SkiControls::TriggerTurns | SkiControls::Carve) && options.backwards {
             axes.pressure = -axes.pressure;
         }
         let air = |key| if self.air_keys.contains(&key) { 1. } else { 0. };

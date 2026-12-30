@@ -2,6 +2,8 @@
 //! Keep gestures here, upstream of the 1 kHz recording. The simulation only
 //! needs the resulting steering and the requests to each leg.
 
+mod carve;
+
 use crate::settings::SkiControls;
 use firn_sim::{math::smoothstep, skier::PopTuning};
 use glam::DVec2;
@@ -9,6 +11,7 @@ use glam::DVec2;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Footwork {
     layout: SkiControls,
+    carve: carve::Carve,
     fingers: FingerSpin,
     recently_turning: f64,
     inward: f64,
@@ -177,6 +180,9 @@ impl Footwork {
                 body: right,
                 ..Axes::default()
             };
+        }
+        if layout == SkiControls::Carve {
+            return self.carve.map(aloft, left, right, triggers, stop, dt);
         }
         let trigger_turns = layout == SkiControls::TriggerTurns;
         // Keep the same roles as the skier leaves the snow. In Trigger

@@ -672,7 +672,13 @@ mod tests {
             );
             assert_eq!(binding(Pop, TwoFeet), BothPop.binding(Gamepad, pad));
             assert_eq!(binding(Turn, TwoFeet), BothTurn.binding(Gamepad, pad));
-            for layout in [TwoFeet, TriggerTurns] {
+            assert_eq!(binding(Pressure, Carve), One(Trigger(l)));
+            assert_eq!(binding(Slow, Carve), NextShot.binding(Gamepad, pad));
+            assert_eq!(binding(Camera, Carve), ReplayView.binding(Gamepad, pad));
+            for glyph in [Go, Turn, Pop, Grab, Spin, Flip, Look] {
+                assert_eq!(binding(glyph, Carve), binding(glyph, Classic));
+            }
+            for layout in [TwoFeet, TriggerTurns, Carve] {
                 for glyph in [Slow, Go, Turn, Pop, Camera, Grab, Spin] {
                     assert_eq!(glyph.skiing(layout, KeyboardMouse), glyph);
                 }
