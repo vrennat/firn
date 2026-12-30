@@ -1,15 +1,18 @@
 //! A guest can rejoin its original invitation after an established call fails.
 //! The old stream and both of its game queues end before another Join starts.
-use super::{group::Pairing, *};
+use super::{group::Pairing, grpc::JoinReadError, *};
 use std::sync::Mutex;
 
 const GUEST_ENDED: &str = "Connection to your host ended. Check their invitation.";
 const REJOIN_FAILED: &str = "Couldn’t reconnect. Ask your host for their current code.";
 // A covered host sends a greeting and Away every three seconds. Leave
-// a second for ordinary lag, then let cancellation clear the stuck seat
-// before the relay's five-second ACK watchdog needs to act.
+// a second for ordinary lag before cancelling the stuck call.
 const SILENCE: Duration = Duration::from_secs(4);
 const RETRY_DELAY: Duration = Duration::from_millis(250);
+// If cancellation is lost and the relay rejects the next Join, use the last
+// valid traffic to estimate when its five-second ACK timeout can clear the
+// seat. Allow a watchdog tick for outstanding deliveries.
+const SEAT_RELEASE: Duration = Duration::from_millis(5250);
 // Rejoins keep the original lifetime (at most an hour).
 const MAX_RETRIES: usize = 2;
 const REJOIN_BY: Duration = Duration::from_secs(20);
@@ -46,16 +49,31 @@ fn run_with(
         .pair
         .get_or_init(|| Mutex::new(group::Inbox::default()));
     let mut lifetime = None;
+    let mut seat_release = None;
     let mut retries = 0;
     loop {
-        let attempt_until = match Attempt::run(state, inbox, lifetime, || connect(code)) {
-            Ok(until) => until,
+        let retry = match Attempt::run(state, inbox, lifetime, || connect(code)) {
+            Ok(retry) => retry,
             Err(reason) => return reason,
         };
-        let until = *lifetime.get_or_insert(attempt_until);
-        let retry_at = Instant::now() + RETRY_DELAY;
+        let mut retry_at = Instant::now() + RETRY_DELAY;
+        let failure = match retry {
+            Retry::Interrupted { until, heard } => {
+                lifetime.get_or_insert(until);
+                seat_release = Some(heard + SEAT_RELEASE);
+                GUEST_ENDED
+            }
+            Retry::Unavailable => REJOIN_FAILED,
+            Retry::SeatRejected => {
+                if let Some(seat_release) = seat_release {
+                    retry_at = retry_at.max(seat_release);
+                }
+                REJOIN_FAILED
+            }
+        };
+        let Some(until) = lifetime else { return MISSED };
         if retries == MAX_RETRIES || retry_at >= until || state.stop.load(Relaxed) {
-            return GUEST_ENDED;
+            return failure;
         }
         match inbox.lock() {
             Ok(mut handoff) => handoff.rejoin(),
@@ -66,11 +84,18 @@ fn run_with(
     }
 }
 
+enum Retry {
+    Interrupted { until: Instant, heard: Instant },
+    Unavailable,
+    SeatRejected,
+}
+
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 enum Progress {
     Idle,
     Busy,
     Interrupted,
+    SeatRejected,
 }
 
 struct Attempt<'a> {
@@ -135,18 +160,32 @@ impl<'a> Attempt<'a> {
         inbox: &'a Mutex<group::Inbox>,
         previous_lifetime: Option<Instant>,
         connect: impl FnOnce() -> Result<Socket, ()>,
-    ) -> Result<Instant, &'static str> {
+    ) -> Result<Retry, &'static str> {
         let now = Instant::now();
         let mut attempt = Self::new(now, state, inbox, previous_lifetime);
         if !attempt.active(now) {
             return Err(attempt.failure());
         }
-        let mut socket = connect().map_err(|_| attempt.failure())?;
+        let mut socket = match connect() {
+            Ok(socket) => socket,
+            Err(()) if previous_lifetime.is_some() => return Ok(Retry::Unavailable),
+            Err(()) => return Err(attempt.failure()),
+        };
         loop {
             match attempt.step(&mut socket, Instant::now())? {
                 Progress::Idle => thread::sleep(POLL),
                 Progress::Busy => {}
-                Progress::Interrupted => return Ok(attempt.session.until),
+                Progress::Interrupted => {
+                    return Ok(if attempt.session.greeting.is_some() {
+                        Retry::Interrupted {
+                            until: attempt.session.until,
+                            heard: attempt.session.heard,
+                        }
+                    } else {
+                        Retry::Unavailable
+                    });
+                }
+                Progress::SeatRejected => return Ok(Retry::SeatRejected),
             }
         }
     }
@@ -155,7 +194,13 @@ impl<'a> Attempt<'a> {
         if !self.active(now) {
             return Err(self.failure());
         }
-        let packet = socket.read().map_err(|_| self.failure())?;
+        let packet = match socket.join_read() {
+            Ok(packet) => packet,
+            Err(JoinReadError::SeatRejected) if self.previous_lifetime.is_some() => {
+                return Ok(Progress::SeatRejected);
+            }
+            Err(_) => return Err(self.failure()),
+        };
         // A scheduled delay alone is harmless if valid data is already queued.
         if packet.is_none()
             && self.writable
@@ -167,7 +212,7 @@ impl<'a> Attempt<'a> {
         let pending = packet.is_some();
         if let Some(packet) = packet {
             if matches!(packet, Packet::Unavailable) {
-                return if self.session.greeting.is_some() {
+                return if self.session.greeting.is_some() || self.previous_lifetime.is_some() {
                     Ok(Progress::Interrupted)
                 } else {
                     Err(self.failure())
@@ -281,6 +326,40 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_replacement_dial_can_use_the_remaining_attempt() {
+        let (state, _notify, mut room) = fixture();
+        let code = invite();
+        let stream = |world| {
+            Socket::scripted(vec![
+                paired(),
+                Packet::Binary(hello(world)),
+                Packet::Unavailable,
+            ])
+            .0
+        };
+        let mut calls = [Ok(stream(1)), Err(()), Ok(stream(2))].into_iter();
+        let mut waits = Vec::new();
+        assert_eq!(
+            run_with(
+                &code,
+                &state,
+                |retry| {
+                    assert_eq!(*retry, code);
+                    calls.next().expect("only two replacement calls")
+                },
+                |at| waits.push(at),
+            ),
+            GUEST_ENDED
+        );
+        assert!(calls.next().is_none());
+        assert_eq!(waits.len(), 2);
+        assert!(waits[1].duration_since(waits[0]) < RETRY_DELAY * 2);
+        assert_eq!(room.next(), Some(Event::Rejoining));
+        assert_eq!(room.next(), Some(Event::Opened));
+        assert_eq!(room.next(), Some(Event::Message(hello(2))));
+    }
+
+    #[test]
     fn a_covered_host_and_buffered_packets_do_not_trip_the_silence_watchdog() {
         let (state, _notify, _room) = fixture();
         let inbox = Mutex::new(group::Inbox::default());
@@ -296,7 +375,7 @@ mod tests {
         );
         assert!(
             relay
-                .try_send(Packet::Binary(Message::Away.bytes()))
+                .try_send(Ok(Packet::Binary(Message::Away.bytes())))
                 .is_ok()
         );
         assert_eq!(attempt.step(&mut socket, now + SILENCE), Ok(Progress::Busy));
@@ -346,6 +425,23 @@ mod tests {
             );
             assert!(call.is_none());
         }
+    }
+
+    #[test]
+    fn an_initial_seat_rejection_does_not_retry() {
+        let (state, _notify, _room) = fixture();
+        let (socket, received, _writer) = Socket::scripted_open(vec![]);
+        received.try_send(Err(JoinReadError::SeatRejected)).unwrap();
+        let mut call = Some(socket);
+        assert_eq!(
+            run_with(
+                &invite(),
+                &state,
+                |_| Ok(call.take().unwrap()),
+                |_| panic!("unexpected retry"),
+            ),
+            MISSED
+        );
     }
 
     #[test]
@@ -435,6 +531,15 @@ mod tests {
 
     #[test]
     fn the_game_waits_for_a_fresh_host_without_ending_the_current_run() {
+        game_rejoins(true);
+    }
+
+    #[test]
+    fn the_game_handles_rejoining_when_it_slept_through_opened() {
+        game_rejoins(false);
+    }
+
+    fn game_rejoins(observed_open: bool) {
         use crate::{
             game::{GameSession, Screen, UiCommand, lobby::Action},
             net::Net,
@@ -473,8 +578,10 @@ mod tests {
         let mut original = Attempt::new(now, &state, inbox, None);
         assert_eq!(original.step(&mut stream, now), Ok(Progress::Busy));
         assert_eq!(original.step(&mut stream, now), Ok(Progress::Busy));
-        game.company = Some(net.frame(&game, 0.));
-        assert!(net.group_host().is_some());
+        if observed_open {
+            game.company = Some(net.frame(&game, 0.));
+            assert!(net.group_host().is_some());
+        }
         drop(original);
         inbox.lock().unwrap().rejoin();
 

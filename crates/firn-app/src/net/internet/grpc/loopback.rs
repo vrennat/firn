@@ -17,17 +17,25 @@ use tokio::{net::TcpListener, sync::oneshot};
 const HOST: &str = "ski.example.test";
 const CODE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const RESEAT: Duration = Duration::from_secs(5);
+// Five seconds of unacknowledged deliveries plus 100 ms to reach the modeled
+// watchdog tick. This fault deliberately cannot reseat in five seconds.
+const OCCUPIED: Duration = Duration::from_millis(5100);
 static TEST: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
 enum Fault {
     Reset,
+    Dial,
     Stall,
+    Occupied,
+    Flow,
+    Trailers(&'static str),
 }
 
 enum Output {
     Packet(Packet),
     Reset,
+    Trailers(&'static str),
 }
 
 type Send = mpsc::UnboundedSender<Output>;
@@ -41,6 +49,8 @@ struct Relay {
     rejected: u32,
     paired: bool,
     silent: bool,
+    flow_blocked: bool,
+    occupied_until: Option<Instant>,
     suppressed: [u32; 2],
     departed: Option<h2::Reason>,
 }
@@ -55,6 +65,10 @@ impl Relay {
             self.host = Some(output);
             Some(0)
         } else {
+            if self.occupied_until.is_some_and(|at| Instant::now() >= at) {
+                self.occupied_until = None;
+                self.end(self.joins, self.departed);
+            }
             if self.host.is_none() || self.guest.is_some() {
                 self.rejected += 1;
                 return None;
@@ -96,9 +110,13 @@ impl Relay {
             self.host = None;
         } else if peer == self.joins {
             self.departed = reason;
+            if self.occupied_until.is_some() {
+                return;
+            }
             self.guest = None;
             self.paired = false;
             self.silent = false;
+            self.flow_blocked = false;
             if let Some(host) = &self.host {
                 Self::control(host, "VACANT");
             }
@@ -111,7 +129,11 @@ impl Relay {
 }
 
 async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
-    let mut connection = h2::server::handshake(io).await.unwrap();
+    let mut connection = h2::server::Builder::new()
+        .initial_window_size(1024)
+        .handshake(io)
+        .await
+        .unwrap();
     let (req, mut reply) = connection.accept().await.unwrap().unwrap();
     tokio::spawn(async move { while let Some(Ok(_)) = connection.accept().await {} });
     let host = match req.uri().path() {
@@ -156,7 +178,10 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
                 Ok(chunk) => chunk,
                 Err(err) => return err.reason(),
             };
-            body.flow_control().release_capacity(chunk.len()).unwrap();
+            let blocked = !host && relay.lock().unwrap().flow_blocked;
+            if !blocked {
+                body.flow_control().release_capacity(chunk.len()).unwrap();
+            }
             while let Some(packet) = decoder.take(&mut chunk).unwrap() {
                 relay.lock().unwrap().input(peer, packet);
             }
@@ -174,6 +199,12 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
                 Output::Reset => {
                     send.send_reset(h2::Reason::INTERNAL_ERROR);
                     return Some(h2::Reason::INTERNAL_ERROR);
+                }
+                Output::Trailers(status) => {
+                    let mut trailers = HeaderMap::new();
+                    trailers.insert("grpc-status", HeaderValue::from_static(status));
+                    let _ = send.send_trailers(trailers);
+                    return None;
                 }
             }
         }
@@ -225,8 +256,24 @@ impl Server {
         let mut state = self.state.lock().unwrap();
         let at = Instant::now();
         match fault {
-            Fault::Reset => state.guest.as_ref().unwrap().send(Output::Reset).unwrap(),
+            Fault::Reset | Fault::Dial => {
+                state.guest.as_ref().unwrap().send(Output::Reset).unwrap()
+            }
+            Fault::Trailers(status) => state
+                .guest
+                .as_ref()
+                .unwrap()
+                .send(Output::Trailers(status))
+                .unwrap(),
             Fault::Stall => state.silent = true,
+            Fault::Occupied => {
+                state.silent = true;
+                state.occupied_until = Some(at + OCCUPIED);
+            }
+            Fault::Flow => {
+                state.silent = true;
+                state.flow_blocked = true;
+            }
         }
         at
     }
@@ -246,7 +293,9 @@ fn connect(addr: SocketAddr, destination: Destination, worker: &Arc<Worker>) -> 
         destination,
         worker.clone(),
         move || async move {
-            let io = TcpStream::connect(addr).await.map_err(drop)?;
+            let io = TcpStream::connect(addr)
+                .await
+                .map_err(|_| OpenError::Interrupted)?;
             io.set_nodelay(true).map_err(drop)?;
             Ok(io)
         },
@@ -286,7 +335,7 @@ impl Skier {
                     self.next = Instant::now();
                 }
                 Event::Closed | Event::Rejoining => {
-                    assert!(self.open);
+                    assert!(self.open || matches!(event, Event::Rejoining));
                     self.open = false;
                     self.heard = false;
                     self.handoffs += 1;
@@ -360,7 +409,17 @@ fn loopback(fault: Fault, soak: bool) {
     let code = Invite::parse(CODE).unwrap();
     let mut guest = Skier::new(
         Room::start(1, move |_, _, state, worker| {
+            let mut dials = 0;
             guest::run_connecting(&code, state, |code| {
+                dials += 1;
+                if matches!(fault, Fault::Dial) && dials == 2 {
+                    return Socket::start(
+                        HOST.into(),
+                        Destination::Pair(Some(code.0.clone())),
+                        worker.clone(),
+                        || async { Err::<TcpStream, _>(OpenError::Interrupted) },
+                    );
+                }
                 connect(addr, Destination::Pair(Some(code.0.clone())), worker)
             })
         })
@@ -374,7 +433,23 @@ fn loopback(fault: Fault, soak: bool) {
     };
     until(Instant::now() + RESEAT, || frame(1));
     let at = relay.inject(fault);
-    until(at + RESEAT, || frame(2));
+    if matches!(fault, Fault::Trailers(_)) {
+        until(at + RESEAT, || guest.frame(1337).is_err());
+        assert_eq!((guest.opened, guest.handoffs), (1, 0));
+        let state = relay.state.lock().unwrap();
+        assert_eq!((state.hosts, state.joins, state.rejected), (1, 1, 0));
+        return;
+    }
+    let limit = match fault {
+        Fault::Occupied => Duration::from_secs(6),
+        Fault::Dial => Duration::from_secs(2),
+        Fault::Flow => Duration::from_millis(3900),
+        _ => RESEAT,
+    };
+    until(at + limit, || frame(2));
+    if matches!(fault, Fault::Occupied) {
+        assert!(at.elapsed() >= OCCUPIED);
+    }
     eprintln!(
         "private loopback reseated in {} ms",
         at.elapsed().as_millis()
@@ -384,13 +459,17 @@ fn loopback(fault: Fault, soak: bool) {
     assert_eq!(guest.room.invitation(), None);
     let state = relay.state.lock().unwrap();
     assert!(state.host.is_some());
-    assert_eq!((state.hosts, state.joins, state.rejected), (1, 2, 0));
+    assert_eq!(
+        (state.hosts, state.joins, state.rejected),
+        (1, 2, u32::from(matches!(fault, Fault::Occupied)))
+    );
     match fault {
-        Fault::Reset => assert_eq!(state.departed, Some(h2::Reason::INTERNAL_ERROR)),
-        Fault::Stall => {
+        Fault::Reset | Fault::Dial => assert_eq!(state.departed, Some(h2::Reason::INTERNAL_ERROR)),
+        Fault::Stall | Fault::Occupied | Fault::Flow => {
             assert_eq!(state.departed, Some(h2::Reason::CANCEL));
             assert!(state.suppressed.iter().all(|count| *count > 0));
         }
+        Fault::Trailers(_) => unreachable!(),
     }
     drop(state);
     if soak {
@@ -422,4 +501,26 @@ fn silent_both_directions_reseat_without_moving_the_host() {
     // Run this exact test with FIRN_PRIVATE_LOOPBACK_SOAK=1 to opt in.
     let soak = std::env::var("FIRN_PRIVATE_LOOPBACK_SOAK").as_deref() == Ok("1");
     loopback(Fault::Stall, soak);
+}
+
+#[test]
+fn a_replacement_waits_for_the_old_relay_seat_to_clear() {
+    loopback(Fault::Occupied, false);
+}
+
+#[test]
+fn a_stalled_http2_write_recovers_before_the_game_silence_watchdog() {
+    loopback(Fault::Flow, false);
+}
+
+#[test]
+fn a_failed_http2_replacement_dial_can_reseat_on_the_second_attempt() {
+    loopback(Fault::Dial, false);
+}
+
+#[test]
+fn clean_deliberate_forbidden_and_invalid_ends_do_not_rejoin() {
+    for status in ["0", "14", "7", "3"] {
+        loopback(Fault::Trailers(status), false);
+    }
 }
