@@ -48,7 +48,15 @@ windows = { version = "=0.62.2", default-features = false, features = [
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
 ] }
-windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "=0.61.2", default-features = false, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+] }
 
 [dev-dependencies]
 # Exercise the Bluetooth report format on any test host.
