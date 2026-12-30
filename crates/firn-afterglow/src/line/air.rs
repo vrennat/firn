@@ -55,14 +55,15 @@ impl Air {
         });
     }
 
+    pub(super) fn leaving_rail(&self, now: f64) -> bool {
+        self.flight
+            .as_ref()
+            .is_some_and(|f| f.pop && now - f.at < 0.30)
+    }
+
     pub(super) fn lift(&mut self, now: f64, pop: bool) {
         // A pop precedes the solver's Takeoff event for the same air.
-        if !pop
-            && self
-                .flight
-                .as_ref()
-                .is_some_and(|f| f.pop && now - f.at < 0.30)
-        {
+        if !pop && self.leaving_rail(now) {
             return;
         }
         self.catch = None;

@@ -220,12 +220,16 @@ fn rail_contact_slide_rotation_and_pop_each_link_once() {
     }
     assert_eq!(run.last.unwrap().rail_spin, Some(180));
     assert_eq!((run.hits, run.score), (3, 200 + 300 + 450));
-    s.grind.on = false;
+    // The departure event can precede the last tick of contact.
     s.events = vec![SimEvent::RailOff {
         matter,
         exit: Exit::Pop,
     }];
     ride(&mut run, 1.2, &s);
+    assert_eq!(run.last.unwrap().action, Move::Pop);
+    s.events.clear();
+    ride(&mut run, 1.25, &s);
+    s.grind.on = false;
     s.events = vec![SimEvent::Takeoff];
     s.mode = SkierMode::Airborne;
     ride(&mut run, 1.32, &s);

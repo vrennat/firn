@@ -203,14 +203,19 @@ impl Line {
             SimEvent::Landing { speed } => Some(speed),
             _ => None,
         });
-        let rail = s
-            .events
-            .iter()
-            .any(|e| matches!(e, SimEvent::RailOn { .. }));
-        let exit = s.events.iter().find_map(|event| match *event {
-            SimEvent::RailOff { exit, .. } => Some(exit),
-            _ => None,
-        });
+        // A display frame can contain both departure and a new entry.
+        let mut rail = false;
+        let mut exit = None;
+        for event in &s.events {
+            match *event {
+                SimEvent::RailOn { .. } => {
+                    rail = true;
+                    exit = None;
+                }
+                SimEvent::RailOff { exit: how, .. } => exit = Some(how),
+                _ => {}
+            }
+        }
         if self.impact.is_some_and(|hit| now - hit.at >= 0.8) {
             self.impact = None;
         }
@@ -231,12 +236,14 @@ impl Line {
         if rail || exit.is_some() || !s.grind.on {
             self.reset_rail();
         }
-        if s.grind.on || rail {
+        if rail {
+            self.link(Move::Grind, point, None, 0.);
+        }
+        // The skier can still load the tail for a few ticks after popping.
+        // That residual pressure is not a second rail or a cancelled jump.
+        if exit.is_none() && (rail || (s.grind.on && !self.air.leaving_rail(now))) {
             self.air = Default::default();
             self.carves = Default::default();
-            if rail {
-                self.link(Move::Grind, point, None, 0.);
-            }
             self.ride_rail(s, point);
             return;
         }
