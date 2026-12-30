@@ -428,7 +428,7 @@ fn first_ski_frame_must_not_link_the_previous_run() {
 fn tape_feedback_cannot_claim_the_live_run() {
     let (root, mut game, mut book) = trial("tape-note");
     game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
+    game.start_recording().unwrap();
     game.step_frame(
         0.05,
         InputFrame::default(),
@@ -543,7 +543,7 @@ fn check_tape_exit(paused: bool) {
     let (root, mut game, mut book) = trial("tape-exit");
     let mut runs = crate::runlog::RunLog::new(root.join("runs"));
     game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
+    game.start_recording().unwrap();
     let step = |game: &mut GameSession, dt, pause| {
         game.step_frame(
             dt,
@@ -607,7 +607,7 @@ fn check_tape_exit(paused: bool) {
     if paused {
         game.apply_command(UiCommand::DropTestHill);
     } else {
-        game.start_recording();
+        game.start_recording().unwrap();
     }
     step(&mut game, 0.02, false);
     frame(&mut book, &mut runs, &game);

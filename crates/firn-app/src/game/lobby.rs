@@ -59,6 +59,11 @@ pub struct Lobby {
 }
 
 impl Lobby {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn mountain_requested(&self) -> bool {
+        self.shared || self.pending == Some(Way::Mountain)
+    }
+
     pub(super) fn restore_solo(&self, settings: &mut UserSettings) {
         if let Some(solo) = &self.solo {
             settings.place.clone_from(&solo.place);

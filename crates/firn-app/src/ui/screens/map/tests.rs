@@ -80,7 +80,7 @@ fn map_travel_cannot_skip_an_expedition_or_interrupt_an_input_tape() {
     g.expedition = Some(crate::game::expedition::Expedition::new(1, g.settings.ski));
     blocked(&mut g);
     g.expedition = None;
-    g.start_recording();
+    g.start_recording().unwrap();
     g.step_frame(
         0.05,
         Default::default(),

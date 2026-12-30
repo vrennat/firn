@@ -241,12 +241,29 @@ impl GameSession {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn start_recording(&mut self) {
+    fn check_tape_start(&self) -> Result<(), &'static str> {
+        // Both tape actions switch screens. Admission has to finish on
+        // Ski together, even when the request is still queued this frame.
+        if self.lobby.mountain_requested() && self.lobby.seat.is_none() {
+            return Err("Wait until you join Alderhorn");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn start_recording(&mut self) -> Result<(), &'static str> {
+        self.check_tape_start()?;
+        // Recording resets the sim at the current pose. A tape's last
+        // position must stay private until the player drops in again.
+        if self.lobby.shared && self.ride.began_with_playback() {
+            return Err("Choose a run and drop in before recording");
+        }
         self.end_input_session();
         // The panel can start a recording before the first drop-in.
         self.restore_pin();
         self.ride.start_recording(self.recorded_mountain());
         self.finish_enter_skiing();
+        Ok(())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -254,6 +271,7 @@ impl GameSession {
         &mut self,
         tape: crate::ride::RecordedRun,
     ) -> Result<(), &'static str> {
+        self.check_tape_start()?;
         let place = place_of(&tape.place, tape.mountain.is_some());
         if place != self.ride.place() || tape.mountain != self.recorded_mountain() {
             return Err("Select the recorded mountain and conditions first");
@@ -265,7 +283,11 @@ impl GameSession {
                 size: Default::default(),
                 ..sim.skier.tune.clone()
             };
-            self.snow_tune = sim.snow.clone();
+            // The tape owns its simulated snow. F1 edits made between
+            // bakes can differ from its mountain's conditions.
+            if !self.lobby.shared {
+                self.snow_tune = sim.snow.clone();
+            }
         }
         self.finish_enter_skiing();
         Ok(())

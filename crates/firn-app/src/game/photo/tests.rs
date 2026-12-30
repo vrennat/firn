@@ -9,7 +9,7 @@ fn carve() -> GameSession {
     settings.weather_index = 2;
     let mut game = GameSession::new_sync(settings, false).unwrap();
     game.drop_in_sync().unwrap();
-    game.start_recording();
+    game.start_recording().unwrap();
     for i in 0..260 {
         let steer = if i < 220 { 0. } else { 0.72 };
         let input = InputFrame::from_axes(steer, 0.1, 0.9, 0., Buttons::default());

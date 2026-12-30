@@ -554,7 +554,7 @@ fn menu_restart_cuts_history_and_dismisses_replay() {
 fn recorded_run_survives_a_tuning_change() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
+    game.start_recording().unwrap();
     for _ in 0..4 {
         game.step_frame(
             0.05,
@@ -1057,7 +1057,7 @@ fn frame_limit_focus_recovers_when_the_display_changes_during_preview() {
 fn cancelling_a_preview_keeps_the_paused_run_and_its_recording() {
     let mut game = on_the_test_hill();
     game.begin_drop_in();
-    game.start_recording();
+    game.start_recording().unwrap();
     press(&mut game, |_| {});
     press(&mut game, |a| a.pause = true);
     let setup = game.setup_summary();
@@ -1151,7 +1151,7 @@ fn losing_focus_or_the_pad_pauses_only_a_live_run() {
 fn leaving_a_run_stops_recording_before_attract_mode() {
     let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
     game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
+    game.start_recording().unwrap();
     game.step_frame(
         0.02,
         InputFrame::default(),
@@ -1188,7 +1188,7 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
         *k *= 0.6;
     }
     game.apply_command(UiCommand::DropTestHill);
-    game.start_recording();
+    game.start_recording().unwrap();
     for _ in 0..8 {
         game.step_frame(
             0.025,

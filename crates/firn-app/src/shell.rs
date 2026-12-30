@@ -1035,7 +1035,7 @@ impl Game {
                             &mut session.camera.cfg,
                             &mut session.skier_tune,
                             &mut session.snow_tune,
-                            session.lobby.shared,
+                            session.lobby.mountain_requested(),
                             &session.ride,
                             dt,
                             &snap,
@@ -1190,7 +1190,7 @@ impl Game {
     fn perform_ab_swap(&mut self) {
         // F2 works even with the tuning panel closed. A saved slot can
         // replace the public snow with an offline experiment.
-        if self.session.lobby.shared {
+        if self.session.lobby.mountain_requested() {
             return;
         }
         if let Some(spawn) = self.tuning.swap_ab(
@@ -1226,7 +1226,7 @@ impl Game {
             self.perform_ab_swap();
         }
         if let Some(idx) = actions.apply_slot
-            && !self.session.lobby.shared
+            && !self.session.lobby.mountain_requested()
             && let Some(spawn) = self.tuning.apply_slot(
                 idx,
                 &mut self.session.skier_tune,
@@ -1238,8 +1238,10 @@ impl Game {
             self.session.restart_with_tuning(spawn);
         }
         if actions.start_record {
-            self.session.start_recording();
-            self.tuning.status = "Recording inputs...".into();
+            self.tuning.status = match self.session.start_recording() {
+                Ok(()) => "Recording inputs...".into(),
+                Err(err) => err.into(),
+            };
         }
         if actions.stop_record
             && let Some(rec) = self.session.ride.stop_recording()
@@ -2624,7 +2626,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn verify_mountain_recording(session: &mut GameSession) -> Result<(), String> {
     use firn_sim::{input::Buttons, sim::TICK, snapshot::SimEvent};
-    session.start_recording();
+    session.start_recording()?;
     let mut ticks = Vec::new();
     let mut restarts = 0;
     for i in 0..1000 {

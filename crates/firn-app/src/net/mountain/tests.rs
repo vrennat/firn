@@ -362,6 +362,76 @@ fn gate() -> (GameSession, Wire, Net) {
 }
 
 #[test]
+fn tape_controls_cannot_interrupt_a_public_join() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.settings.weather_index = 0;
+    game.drop_in_sync().unwrap();
+    game.start_recording().unwrap();
+    game.step_frame(
+        0.05,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let tape = game.ride.stop_recording().unwrap();
+    game.screen = Screen::Title;
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Mountain));
+    let try_tapes = |game: &mut GameSession| {
+        assert!(game.start_recording().is_err());
+        assert!(game.start_playback(tape.clone()).is_err());
+        assert!(!game.ride.is_playing_back() && !game.ride.is_recording());
+        assert_eq!(game.screen, Screen::Together);
+    };
+    try_tapes(&mut game);
+    let wire = Wire::at(6);
+    let mut net = None;
+    assert!(
+        game.lobby
+            .update(&mut net, |_| Ok(Net::shared(Box::new(wire.clone()))))
+    );
+    let link = net.as_mut().unwrap();
+    game.company = Some(link.frame(&game, 0.));
+    game.shared_arrival(link);
+    try_tapes(&mut game);
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    game.company = Some(link.frame(&game, 0.1));
+    game.shared_arrival(link);
+    assert_eq!(game.lobby.seat, Some(6));
+    assert_eq!(game.screen, Screen::Skiing);
+    game.start_playback(tape).unwrap();
+}
+
+#[test]
+fn private_tape_uses_its_own_snow_without_changing_the_next_public_run() {
+    let (mut game, _wire, mut net) = gate();
+    let live = game.grounds().world;
+    game.start_recording().unwrap();
+    game.step_frame(
+        0.05,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    let mut tape = game.ride.stop_recording().unwrap();
+    // A solo F1 edit changes the simulation independently of the last bake.
+    tape.snow.stiffness[0].1 *= 1.1;
+    let edited = tape.snow.clone();
+    game.start_playback(tape).unwrap();
+    assert_eq!(game.ride.sim().unwrap().snow, edited);
+    assert_eq!(game.snow_tune, Default::default());
+    game.end_input_session();
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::DropIn);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.sim().unwrap().snow, Default::default());
+    assert_eq!(game.grounds().world, live);
+    net.frame(&game, 0.6);
+    assert!(net.failure().is_none());
+}
+
+#[test]
 fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
     for natural in [true, false] {
         let (mut game, wire, mut net) = gate();
@@ -373,11 +443,12 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
                 MenuActions::default(),
             )
         };
-        game.start_recording();
+        game.start_recording().unwrap();
         step(&mut game, 0.05);
         let recording = game.ride.stop_recording().unwrap();
         game.start_playback(recording).unwrap();
         step(&mut game, 0.04);
+        assert!(game.start_recording().is_err());
         assert!(game.ride.is_playing_back());
         net.frame(&game, 0.1);
         wire.outgoing.borrow_mut().clear();
@@ -387,6 +458,7 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
             game.end_input_session();
         }
         assert!(!game.ride.is_playing_back());
+        assert!(game.start_recording().is_err());
         assert!(game.ride.began_with_playback());
         net.frame(&game, 0.2);
         step(&mut game, 0.02);
@@ -413,6 +485,8 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
         assert!(!game.ride.began_with_playback());
         net.frame(&game, 0.6);
         assert!(gameplay(), "fresh live run should transmit");
+        game.start_recording().unwrap();
+        assert!(game.ride.is_recording());
     }
 }
 
