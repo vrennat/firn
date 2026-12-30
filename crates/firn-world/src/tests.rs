@@ -438,15 +438,19 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
         }
     }
 
+    // These three street and backcountry features sit outside the park lines.
+    // Keep their normal approach when the mountain moves in the map grid.
+    let in_park = |name: &str| !matches!(name, "Windfall" | "Farm Stile" | "Market Steps");
+
     // On Boilerplate the skier can sail over the entire Bow Rail. Check
     // the eastern parks at three approach speeds, including the fast line.
     let mut park_rails = 0;
     for (idx, rail) in w.rails().iter().enumerate() {
-        if rail.at(0.0).p.x < 1830.0 {
+        let name = &rail.plan.name;
+        if !in_park(name) {
             continue;
         }
         park_rails += 1;
-        let name = &rail.plan.name;
         for pace in [1.0, 1.8, 2.2] {
             let ride = attempt(
                 &w,
@@ -518,11 +522,12 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
                 other.plan.name
             );
         }
-        // Real simulated skier rides onto and clears the rail cleanly.
-        // Park rails (x >= 1830) must hold across slow, normal and fast approaches;
-        // backcountry creek/street logs must hold at normal pace.
-        let in_park = rail.at(0.0).p.x >= 1830.0;
-        let paces: &[f64] = if in_park { &[1.0, 0.9, 1.15] } else { &[1.0] };
+        // Ride every rail at normal pace and the park rails slow and fast too.
+        let paces: &[f64] = if in_park(name) {
+            &[1.0, 0.9, 1.15]
+        } else {
+            &[1.0]
+        };
         for &pace in paces {
             let entry = Entry {
                 pace,
