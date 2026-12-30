@@ -1583,6 +1583,22 @@ mod tests {
             game.focus_lost();
             press(&mut game, ArrowDown);
             press(&mut game, ArrowDown);
+            let tick = game.last_snapshot.tick;
+            let setup = game.setup_summary();
+            press(&mut game, Enter);
+            assert_eq!(game.screen, Screen::Overview);
+            press(&mut game, KeyE);
+            press(&mut game, ArrowRight);
+            assert_ne!(game.setup_summary(), setup);
+            press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::Pause);
+            assert_eq!(game.last_snapshot.tick, tick);
+            assert_eq!(game.setup_summary(), setup);
+            assert_eq!(
+                game.pause_items()[game.pause_focus].command,
+                UiCommand::GoOverview
+            );
+            press(&mut game, ArrowDown);
             press(&mut game, Enter);
             assert_eq!(game.screen, Screen::MountainMap);
             press(&mut game, Escape);

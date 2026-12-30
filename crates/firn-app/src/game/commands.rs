@@ -212,6 +212,14 @@ impl GameSession {
                 }
                 let live = self.screen == Screen::Pause || (from_map && !self.map.from_title);
                 if self.screen == Screen::Pause {
+                    if self.on_ridge()
+                        || self.expedition.is_some()
+                        || self.ride.is_playing_back()
+                        || self.note_open
+                        || self.confirm.is_some()
+                    {
+                        return;
+                    }
                     self.live_view = self.last_view;
                 }
                 self.overview_return = OverviewOrigin {

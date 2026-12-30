@@ -14,11 +14,11 @@ pub(super) fn draw_overview(
     // The two fixed bars share a scale even in a short, wide window.
     let scale = scale.min(screen.height() / 575.).min(screen.width() / 880.);
     let slide = theme.slide_offset(session.transition_t, scale);
-    let back_label = match session.overview_return.back {
-        Screen::MountainMap => "Map",
-        Screen::Pause => "Pause",
-        Screen::Places => "Mountains",
-        _ => "Title",
+    let (start_label, back_label) = match session.overview_return.back {
+        Screen::MountainMap => ("Drop in", "Map"),
+        Screen::Pause => ("Apply & restart", "Cancel"),
+        Screen::Places => ("Drop in", "Mountains"),
+        _ => ("Drop in", "Title"),
     };
     let mut cmd = UiCommand::None;
 
@@ -132,7 +132,7 @@ pub(super) fn draw_overview(
         device,
         session.pad_style(),
         &[
-            (PromptGlyph::Confirm, "Drop in", UiCommand::DropIn),
+            (PromptGlyph::Confirm, start_label, UiCommand::DropIn),
             (PromptGlyph::ActionY, "Scout", UiCommand::ScoutDrop),
             (PromptGlyph::Tabs, "Section", UiCommand::None),
             (choose.0, choose.1, UiCommand::None),

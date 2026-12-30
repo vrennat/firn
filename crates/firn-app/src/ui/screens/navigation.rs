@@ -205,19 +205,25 @@ fn picker_actions_fit_for_keyboard_and_both_controller_layouts() {
             .0
         };
         frame(&mut game);
-        let texts = frame(&mut game);
-        let mut prev = 0.;
-        for label in ["Drop in", "Scout", "Section", "Choose", "Settings", "Title"] {
-            let rect = texts
-                .iter()
-                .find(|(s, _)| s == label)
-                .unwrap_or_else(|| panic!("{label} on {device:?} {pad:?}"))
-                .1;
-            assert!(
-                rect.left() >= prev && rect.right() <= size.x && rect.bottom() <= size.y,
-                "{label} on {device:?} {pad:?}: {rect:?}"
-            );
-            prev = rect.right();
+        for (origin, start, back) in [
+            (Screen::Title, "Drop in", "Title"),
+            (Screen::Pause, "Apply & restart", "Cancel"),
+        ] {
+            game.overview_return.back = origin;
+            let texts = frame(&mut game);
+            let mut prev = 0.;
+            for label in [start, "Scout", "Section", "Choose", "Settings", back] {
+                let rect = texts
+                    .iter()
+                    .find(|(s, _)| s == label)
+                    .unwrap_or_else(|| panic!("{label} on {device:?} {pad:?}"))
+                    .1;
+                assert!(
+                    rect.left() >= prev && rect.right() <= size.x && rect.bottom() <= size.y,
+                    "{label} on {device:?} {pad:?}: {rect:?}"
+                );
+                prev = rect.right();
+            }
         }
     }
 }
@@ -1026,9 +1032,9 @@ fn a_pin_confirmed_in_the_corner_replaces_the_drop_in_controls() {
     }
 }
 
-#[test]
-fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused() {
+fn skiing_with_pin() -> GameSession {
     use firn_sim::input::{Buttons, InputFrame};
+
     let mut game = session();
     game.settings.ui_size = UiSize::Large;
     game.begin_drop_in();
@@ -1042,6 +1048,54 @@ fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused()
         glam::DVec2::ZERO,
         Default::default(),
     );
+    game
+}
+
+#[test]
+fn pause_run_setup_cancels_without_losing_the_pin_or_applies_at_a_fresh_start() {
+    let mut game = skiing_with_pin();
+    ski(&mut game, 10);
+    game.apply_command(UiCommand::Pause);
+    let pin = game.ride.pin().unwrap();
+    let before = game.ride.snapshot().clone();
+    let settings = game.settings.clone();
+    let setup = game.ride.sim().unwrap().setup;
+    let snow = game.weather_presets[1].name.clone();
+    let ctx = egui::Context::default();
+    let click = |g: &mut GameSession, label| click_label(&ctx, g, vec2(960., 540.), label);
+    let edit = |g: &mut GameSession| {
+        click(g, "Run setup");
+        assert_eq!(g.screen, Screen::Overview);
+        click(g, &snow);
+        click(g, "Skis & light");
+        click(g, SkiPreset::Powder.name());
+        click(g, "Night");
+        assert_eq!(g.ride.sim().unwrap().setup, setup);
+    };
+    edit(&mut game);
+    click(&mut game, "Cancel");
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.ride.snapshot(), &before);
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.settings, settings);
+    click(&mut game, "Resume");
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.snapshot(), &before);
+
+    game.apply_command(UiCommand::Pause);
+    edit(&mut game);
+    click(&mut game, "Apply & restart");
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.snapshot().tick, 0);
+    assert_eq!(game.ride.pin(), Some(pin));
+    assert_eq!(game.ride.sim().unwrap().setup.ski, SkiPreset::Powder);
+    assert_eq!(game.settings.weather_index, 1);
+    assert_eq!(game.settings.time_of_day, TimeOfDay::Night);
+}
+
+#[test]
+fn pause_pin_shortcut_is_one_clickable_footer_action_and_keeps_restart_focused() {
+    let mut game = skiing_with_pin();
     let pin = game.ride.pin().unwrap();
     game.apply_command(UiCommand::Pause);
     game.pause_focus = 1;
@@ -1107,6 +1161,8 @@ fn pause_exits_fit_above_the_footer_and_main_menu_keeps_firn_open() {
     click(&mut game, "Quit Firn");
     assert_eq!(game.confirm, Some(Confirm::Quit));
     assert!(Confirm::Quit.body(&game).contains("replay"));
+    game.apply_command(UiCommand::GoOverview);
+    assert_eq!(game.screen, Screen::Pause);
     click(&mut game, "Cancel");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.pause_items()[game.pause_focus].label, "Quit Firn");

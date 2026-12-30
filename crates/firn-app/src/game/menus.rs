@@ -305,7 +305,7 @@ impl GameSession {
         let replay = normal("Watch replay", UiCommand::EnterReplay);
         let photo = normal("Photo mode", UiCommand::Photo(photo::Command::Open));
         let help = normal("Help", UiCommand::OpenControls);
-        let mut items = Vec::with_capacity(10);
+        let mut items = Vec::with_capacity(11);
         items.push(normal("Resume", UiCommand::Resume));
         if self.on_ridge() {
             items.extend([replay, photo]);
@@ -327,8 +327,11 @@ impl GameSession {
             } else {
                 "Restart run"
             };
+            items.push(MenuItem::new(restart, UiCommand::RestartRun, Warm));
+            if !self.ride.is_playing_back() {
+                items.push(normal("Run setup", UiCommand::GoOverview));
+            }
             items.extend([
-                MenuItem::new(restart, UiCommand::RestartRun, Warm),
                 map,
                 replay,
                 photo,
