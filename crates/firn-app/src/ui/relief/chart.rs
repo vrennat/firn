@@ -41,9 +41,21 @@ impl Relief {
 
 impl<'a> Projection<'a> {
     pub fn fit(room: Rect, model: &'a Relief, focus: DVec2, zoom: f64, turn: f64) -> Self {
-        // Rise above the shoulder of the hill when zooming in to place a mark.
-        let pitch = (38. + 9. * zoom.log2()).min(77.).to_radians();
+        // Ink covers both faces, but a tap lands on the nearest ridge. Estimate
+        // the climb over the divide from the north rim to an interior peak.
+        let g = &model.ground;
+        let rim = g.heights[..g.across]
+            .iter()
+            .copied()
+            .fold(f32::MIN, f32::max);
+        let climb = (model.high - f64::from(rim)).atan2(model.camera_span() / 3.);
+        let overview = (48. + climb.to_degrees()).min(71.);
+        // Turn halfway toward the overhead marking view when looking across
+        // or up the back side. Zoom closes the remaining gap continuously.
         let front = DVec2::from_angle(turn).rotate(DVec2::Y);
+        let facing = 0.5 + 0.5 * front.y.max(0.).powi(2);
+        let wide = 1. - zoom.log2() / 24_f64.log2();
+        let pitch = (84. - (84. - overview) * facing * wide).to_radians();
         let mut view = model.camera(front, dvec2(pitch.sin(), pitch.cos()));
         let mut bounds = Rect::NOTHING;
         let size = model.size();
@@ -53,7 +65,6 @@ impl<'a> Projection<'a> {
                 bounds.extend_with(view.at(dvec3(x, foot, z)));
             }
         }
-        let g = &model.ground;
         // Include interior summits as well as all four edges.
         let stride = (g.across.min(g.rows()) / 48).max(1);
         for j in (0..g.rows()).step_by(stride).chain([g.rows() - 1]) {
@@ -169,12 +180,20 @@ mod tests {
         let room = Rect::from_min_size(pos2(279., 22.), vec2(456., 448.));
         let mut samples = 0;
         let mut worst = 0_f64;
-        for name in ["alderhorn", "sidetrack", crate::settings::TEST_HILL] {
+        for name in ["alderhorn", "kiln", "sidetrack", crate::settings::TEST_HILL] {
             let place = places().iter().find(|p| p.id == name).unwrap();
             let hill = place.relief.as_ref().unwrap();
             for (_, line) in &place.lines {
                 for &p in line.iter().step_by((line.len() / 8).max(1)) {
-                    for (zoom, turn) in [(1., 0.), (1., 0.52), (5., -0.42), (24., 2.8)] {
+                    for (zoom, turn) in [
+                        (1., 0.),
+                        (1., 0.52),
+                        (1., -std::f64::consts::FRAC_PI_2),
+                        (1., std::f64::consts::FRAC_PI_2),
+                        (1., std::f64::consts::PI),
+                        (5., -0.42),
+                        (24., 2.8),
+                    ] {
                         let view = Projection::fit(room, hill, p, zoom, turn);
                         let at = view.at(p);
                         assert!(room.contains(at), "{name} {zoom}x at {p}: {at:?}");
