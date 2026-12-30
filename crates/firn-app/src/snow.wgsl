@@ -2,7 +2,7 @@
 @group(0) @binding(2) var material: texture_2d_array<f32>;
 // What skiers dug and piled up around the viewer. 5 cm cells hold the height
 // change and the loose snow, 20 cm ones the height change and the stain. The
-// archive holds the stain of the whole mountain. See trails.rs.
+// archive holds the stain past the last ring. See trails.rs.
 @group(0) @binding(3) var cells: texture_2d<f32>;
 @group(0) @binding(4) var archive: texture_2d<f32>;
 @group(0) @binding(5) var imprints: texture_2d<f32>;
@@ -15,6 +15,9 @@
 const CELLS=153.6;
 const BLOCKS=614.4;
 const ARCHIVE=4096.;
+// Allow 1.5 pages for snapping and scrolling and half a page for bilinear
+// filtering at the last mip. Even the farthest clip vertex is within 1.6 km.
+const ARCHIVE_REACH=1800.;
 
 fn detail(p: vec2f) -> vec4f {
     let d = textureSampleLevel(imprints, bilinear, p / frame.grooves.z, 0);
@@ -387,7 +390,10 @@ fn stain(p: vec2f, f: Foot, drawn: f32) -> f32 {
     for (var i = 0.; i < taps; i += 1.) {
         let q = spread(p, f, i, taps);
         if far < 1. {sum += block(q).y * (1. - far);}
-        if far > 0. {sum += textureSampleLevel(archive, bilinear, q / ARCHIVE, lod).x * far;}
+        // A grazing pixel can reach far beyond its centre. Test each tap.
+        if far > 0. && all(abs(q - frame.relief.zw) < vec2f(ARCHIVE_REACH)) {
+            sum += textureSampleLevel(archive, bilinear, q / ARCHIVE, lod).x * far;
+        }
     }
     return max(sum / taps, drawn);
 }

@@ -191,13 +191,13 @@ impl Divide {
 
 // Steepest descent gives a drainage forest. Accumulate area upstream to
 // downstream, then solve implicit stream power with the new bed downstream.
-fn erode(h: &mut [f32], axis: &[f32]) {
+fn erode(h: &mut [f32], axis: &[f32], start: f32) {
     let n = axis.len();
     // Nothing inside the apron can be cut. Keep those dense samples
     // out of the sort and let the streams end where they reach it.
     let mut order: Vec<_> = (1..n - 1)
         .flat_map(|z| (1..n - 1).map(move |x| z * n + x))
-        .filter(|i| Vec2::new(axis[i % n], axis[i / n]).length_squared() > 3700. * 3700.)
+        .filter(|i| Vec2::new(axis[i % n], axis[i / n]).length_squared() > start * start)
         .collect();
     order.sort_unstable_by(|&a, &b| h[a].total_cmp(&h[b]));
     let mut area = vec![0f32; h.len()];
@@ -231,7 +231,7 @@ fn erode(h: &mut [f32], axis: &[f32]) {
     for i in order {
         if let Some((j, l)) = next[i] {
             let r = Vec2::new(axis[i % n], axis[i / n]).length();
-            let k = 0.33 * area[i].sqrt() / l * ease((r - 3700.) / 1600.);
+            let k = 0.33 * area[i].sqrt() / l * ease((r - start) / 1600.);
             h[i] = (h[i] + k * h[j]) / (1. + k);
         }
     }
@@ -240,7 +240,7 @@ fn erode(h: &mut [f32], axis: &[f32]) {
 // is wide. Filter the eroded height field over both axes
 // before deriving both the normals and the long-range shadows. Vary
 // the radius continuously to avoid steps where a new tap enters.
-fn filter_relief(h: &mut [f32], axis: &[f32]) {
+fn filter_relief(h: &mut [f32], axis: &[f32], start: f32) {
     let n = axis.len();
     for stride in [1, n] {
         let input = h.to_vec();
@@ -248,7 +248,7 @@ fn filter_relief(h: &mut [f32], axis: &[f32]) {
             for i in 1..n - 1 {
                 let width = (axis[i + 1] - axis[i - 1]).max(axis[j + 1] - axis[j - 1]);
                 let radius =
-                    width * 0.72 * ease((axis[i].abs().max(axis[j].abs()) - 2550.) / 1650.);
+                    width * 0.72 * ease((axis[i].abs().max(axis[j].abs()) - start) / 1650.);
                 let centre = if stride == 1 { i } else { j };
                 let k = j * n + i;
                 let mut sum = input[k];
@@ -311,18 +311,73 @@ fn tiles(vertices: &[[f32; 6]], n: usize) -> (Vec<u32>, Vec<Tile>) {
 // Change in grade across one vertex. Positive in a gully that catches
 // snow, negative on a spur. A planar slope stays neutral on this
 // nonuniform grid, even where cells begin to stretch toward the horizon.
-fn shelter(h: &[f32], axis: &[f32], x: usize, z: usize) -> f32 {
+fn shelter(h: &[f32], axis: &[f32], x: usize, z: usize, start: f32) -> f32 {
     let n = axis.len();
     let i = z * n + x;
     let r = Vec2::new(axis[x], axis[z]).length();
-    if r <= 3700. || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+    if r <= start || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
         return 0.;
     }
     let bend = |k: usize, stride: usize| {
         (h[i + stride] - h[i]) / (axis[k + 1] - axis[k])
             - (h[i] - h[i - stride]) / (axis[k] - axis[k - 1])
     };
-    (bend(x, 1) + bend(z, n)).clamp(-1., 1.) * ease((r - 3700.) / 1600.)
+    (bend(x, 1) + bend(z, n)).clamp(-1., 1.) * ease((r - start) / 1600.)
+}
+
+/// Keep two full cells past the square for interpolation and the normals.
+/// Limit the dense half to about 112 cells (24 m spacing at 5376 m,
+/// still finer than the last 25.6 m clip ring).
+struct Grid {
+    step: f32,
+    dense: f32,
+    filter: f32,
+    blend: f32,
+    erosion: f32,
+}
+
+impl Grid {
+    fn new(half: f32) -> Self {
+        let step = (half / 112.).max(21.);
+        let dense = (half + 2. * step).max(2300.);
+        // Spacing and filtering follow the sides. The divide and its
+        // drainage follow the corners and keep the same apron beyond them.
+        let blend = 3500. + (dense - 2300.) * std::f32::consts::SQRT_2;
+        Self {
+            step,
+            dense,
+            filter: dense + 250.,
+            blend,
+            erosion: blend + 200.,
+        }
+    }
+
+    fn backdrop(&self, p: Vec2) -> f32 {
+        ease((p.length() - self.blend) / 1700.)
+    }
+
+    fn axis(&self) -> Vec<f32> {
+        let mut half = vec![0f32];
+        let mut step = self.step;
+        while *half.last().unwrap() < EXTENT {
+            let v = half.last().unwrap() + step;
+            half.push(v);
+            if v > self.dense {
+                // Keep the skyline resolved. The back slope needs fewer triangles.
+                step = if v < 9800. {
+                    (step * 1.020).min(162.)
+                } else {
+                    (step * 1.053).min(340.)
+                };
+            }
+        }
+        half.iter()
+            .skip(1)
+            .rev()
+            .map(|x| -x)
+            .chain(half.iter().copied())
+            .collect()
+    }
 }
 
 /// The position and slope of each vertex, and where the rows and columns are.
@@ -334,27 +389,8 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
     } else {
         Vec2::new(140., 280.)
     };
-    let mut half = vec![0f32];
-    let mut step = 21f32;
-    while *half.last().unwrap() < EXTENT {
-        let v = half.last().unwrap() + step;
-        half.push(v);
-        if v > 2300. {
-            // Keep the skyline resolved. The back slope needs fewer triangles.
-            step = if v < 9800. {
-                (step * 1.020).min(162.)
-            } else {
-                (step * 1.053).min(340.)
-            };
-        }
-    }
-    let axis: Vec<_> = half
-        .iter()
-        .skip(1)
-        .rev()
-        .map(|x| -x)
-        .chain(half.iter().copied())
-        .collect();
+    let layout = Grid::new(center.x);
+    let axis = layout.axis();
     let n = axis.len();
     let divide = Divide::new(match hill {
         Hill::Mountain(world) => world.mountain().seed,
@@ -364,8 +400,7 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
         let height = |&x: &f32| {
             let p = Vec2::new(x, axis[j]);
             let q = p + center;
-            // Clear even the corners of a 4.8 km square before blending.
-            let t = ease((p.length() - 3500.) / 1700.);
+            let t = layout.backdrop(p);
             let y = if t >= 1. {
                 0.
             } else if real {
@@ -379,8 +414,8 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
         axis.iter().map(height).collect()
     };
     let mut h = each(0..n, row).concat();
-    erode(&mut h, &axis);
-    filter_relief(&mut h, &axis);
+    erode(&mut h, &axis, layout.erosion);
+    filter_relief(&mut h, &axis, layout.filter);
     let vertex = |i: usize| {
         let (x, z) = (i % n, i / n);
         let (l, r) = (x.saturating_sub(1), (x + 1).min(n - 1));
@@ -390,7 +425,14 @@ fn grid(hill: &Hill) -> (Vec<[f32; 6]>, Vec<f32>) {
         let q = Vec2::new(axis[x], axis[z]) + center;
         // The unnormalized normal is (-dx, 1, -dz). Store shelter
         // in place of the constant so the mesh layout stays the same.
-        [q.x, h[i], q.y, -dx, shelter(&h, &axis, x, z), -dz]
+        [
+            q.x,
+            h[i],
+            q.y,
+            -dx,
+            shelter(&h, &axis, x, z, layout.erosion),
+            -dz,
+        ]
     };
     let row = |j: usize| (j * n..(j + 1) * n).map(vertex).collect::<Vec<_>>();
     (each(0..n, row).concat(), axis)
@@ -860,21 +902,53 @@ mod tests {
     }
 
     #[test]
+    fn outer_cells_and_their_normals_still_use_the_mountain() {
+        let old = Grid::new(3328. / 2.);
+        let half = 5376. / 2.;
+        let grid = Grid::new(half);
+        let axis = grid.axis();
+        assert_eq!((old.step, old.dense, old.filter), (21., 2300., 2550.));
+        assert_eq!((old.blend, old.erosion), (3500., 3700.));
+        assert!(old.backdrop(Vec2::splat(half)) > 0.08);
+        assert!(axis.len() <= old.axis().len());
+        let edge = axis.partition_point(|&v| v < half);
+        assert_eq!(axis[edge], half);
+        let margin = axis[edge + 2];
+        assert_eq!(margin - half, 2. * grid.step);
+        assert!(margin < grid.filter);
+        let corner = Vec2::splat(margin);
+        assert_eq!(grid.backdrop(corner), 0.);
+        assert!(corner.length() < grid.erosion);
+        assert_eq!(grid.backdrop(Vec2::X * 6000.), 1.);
+    }
+
+    #[test]
     fn back_slope_hides_the_edge_from_above_the_summit() {
-        // Use a high viewpoint before applying the local elevation offset.
-        let eye = 3600.;
-        let fraction = BACK_SLOPE / EXTENT;
+        // At any bearing, even from the nearest playable corner, the ray
+        // to the highest edge must pass below the lowest back slope.
+        let half = 5376. / 2.;
+        let eye = 4800.;
+        let axis = Grid::new(half).axis();
+        let back = axis[axis.partition_point(|&v| v <= BACK_SLOPE) - 1];
+        let edge = *axis.last().unwrap();
+        let fraction = (back - half) / (edge - half);
         for seed in [83, 121, 216] {
             let divide = Divide::new(seed);
-            for i in -32..=32 {
-                let s = i as f32 / 32.;
-                for side in [Vec2::new(1., s), Vec2::new(s, 1.)] {
-                    for edge in [side * EXTENT, -side * EXTENT] {
-                        let ray = eye + (divide.height(edge) - eye) * fraction;
-                        assert!(divide.height(edge * fraction) > ray);
-                    }
-                }
-            }
+            let rim = |r: f32| {
+                axis.iter()
+                    .filter(move |v| v.abs() <= r)
+                    .flat_map(move |&v| {
+                        [
+                            Vec2::new(r, v),
+                            Vec2::new(v, r),
+                            Vec2::new(-r, v),
+                            Vec2::new(v, -r),
+                        ]
+                    })
+            };
+            let high = rim(edge).map(|p| divide.height(p)).fold(f32::MIN, f32::max);
+            let low = rim(back).map(|p| divide.height(p)).fold(f32::MAX, f32::min);
+            assert!(low > eye + (high - eye) * fraction);
         }
     }
 
@@ -918,7 +992,7 @@ mod tests {
         for row in field.chunks_mut(n) {
             row[5] = 120.;
         }
-        filter_relief(&mut field, &axis);
+        filter_relief(&mut field, &axis, 2550.);
         assert_eq!(field[5 * n + 5], 120.);
         assert!(field[n + 5] < 95.);
         assert!(field[n + 4] > 70.);
@@ -928,11 +1002,11 @@ mod tests {
     fn gullies_collect_snow_on_a_stretched_grid_and_spurs_shed_it() {
         let axis = [6000., 6030., 6110.];
         let mut h: Vec<_> = (0..9).map(|i| axis[i % 3] - axis[i / 3]).collect();
-        assert_eq!(shelter(&h, &axis, 1, 1), 0.);
+        assert_eq!(shelter(&h, &axis, 1, 1, 3700.), 0.);
         h[4] -= 10.;
-        assert!(shelter(&h, &axis, 1, 1) > 0.8);
+        assert!(shelter(&h, &axis, 1, 1, 3700.) > 0.8);
         h[4] += 20.;
-        assert!(shelter(&h, &axis, 1, 1) < -0.8);
+        assert!(shelter(&h, &axis, 1, 1, 3700.) < -0.8);
     }
 
     #[test]
@@ -943,7 +1017,7 @@ mod tests {
             let mut h: Vec<_> = (0..n * n)
                 .map(|i| 3000. - (i % n) as f32 * 60. + (i / n).abs_diff(3) as f32 * bank)
                 .collect();
-            erode(&mut h, &axis);
+            erode(&mut h, &axis, 3700.);
             h[3 * n + 3]
         };
         assert!(channel(95.) < channel(0.) - 10.);
@@ -957,7 +1031,7 @@ mod tests {
             .map(|i| 3000. - (i % n) as f32 * 70. + (i / n).abs_diff(2) as f32 * 90.)
             .collect();
         let old = h.clone();
-        erode(&mut h, &axis);
+        erode(&mut h, &axis, 3700.);
         for (i, y) in h.iter().enumerate() {
             assert!(y.is_finite() && *y <= old[i]);
             if i % n == n - 1 || Vec2::new(axis[i % n], axis[i / n]).length() <= 3700. {

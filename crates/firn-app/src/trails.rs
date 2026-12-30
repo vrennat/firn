@@ -1,7 +1,7 @@
 //! What skiers dug and piled up, for drawing at any distance. A map of 5 cm
 //! cells follows the viewer, a map of 20 cm cells reaches four times as far,
-//! and an archive of 80 cm cells covers the mountain. Each coarser map holds
-//! the average of the finer one, so a trail gets fainter with distance and
+//! and an archive of 80 cm cells reaches past the last ring. Each coarser map
+//! holds the average of the finer one, so a trail gets fainter with distance and
 //! never wider or darker.
 mod powder;
 use crate::{
@@ -16,7 +16,7 @@ use firn_sim::{
 };
 use glam::{DVec2, IVec2, Vec4};
 pub(crate) use powder::{PrintTimes, Storm};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wgpu::*;
 
 /// Edge of a snow tile, m.
@@ -26,9 +26,13 @@ const N: usize = 3072;
 /// Cells of 20 cm and of 80 cm along a tile.
 const MID: usize = 16;
 const COARSE: usize = 4;
-/// The archive, 4.1 km on a side.
+/// The archive, 4.1 km on a side. One page ends in one texel of its last
+/// mip, so no average can straddle pages as the viewer moves.
 const ARCHIVE: usize = 5120;
 const MIPS: u32 = 8;
+const PAGE: usize = 1 << (MIPS - 1);
+const PAGE_TILES: i32 = (PAGE / COARSE) as i32;
+const PAGE_METRES: f64 = TILE * PAGE_TILES as f64;
 /// Frames between two updates of the archive, which only shows far away.
 const PAUSE: u32 = 30;
 /// Seconds to restore old tracks. Always finish a tile we have started.
@@ -338,10 +342,7 @@ pub struct Trails {
     seen: HashMap<IVec2, Vec<[f32; 2]>>,
     mid: Window,
     archive: Texture,
-    /// Every mip of the archive, the finest first.
-    memory: Vec<u8>,
-    /// Where in the archive there are tracks, in tiles. The rest is blank.
-    filed: Option<Area>,
+    pages: Pages,
     /// Tiles the archive still lacks, and 60 Hz frame units since it was last
     /// brought up to date.
     waiting: Vec<IVec2>,
@@ -378,8 +379,7 @@ impl Trails {
                 sample_count: 1,
                 view_formats: &[],
             }),
-            memory: vec![0; mip(MIPS).0],
-            filed: None,
+            pages: Pages::new(),
             waiting: Vec::new(),
             waited: 0.0,
             step_frames: 1.0,
@@ -467,63 +467,27 @@ impl Trails {
             *self.session() = Session::default();
         }
         if other || forget {
-            self.redraw(q);
+            self.near.lo = None;
+            self.banks.clear();
+            self.coming.clear();
+            self.seen.clear();
+            self.mid.lo = None;
+            self.waiting.clear();
+            self.refresh(q, None);
         }
         other || forget
     }
 
-    fn redraw(&mut self, q: &Queue) {
-        self.near.lo = None;
-        self.banks.clear();
-        self.coming.clear();
-        self.seen.clear();
-        self.mid.lo = None;
-        self.waiting.clear();
+    fn refresh(&mut self, q: &Queue, viewer: Option<DVec2>) {
         let session = if self.replaying {
             &self.replay
         } else {
             &self.live
         };
-        let now = (session.averages.keys())
-            .map(|key| [filed(*key); 2])
-            .reduce(both);
-        let before = std::mem::replace(&mut self.filed, now);
-        let Some([first, last]) = before.into_iter().chain(now).reduce(both) else {
-            return;
-        };
-        // Tiles along a texel of the smallest mip.
-        let step = (1 << (MIPS - 1)) / COARSE as i32;
-        let [lo, hi] = [first / step, last / step + 1].map(|at| at * step * COARSE as i32);
-        let [lo, hi] = [lo, hi].map(|at| at.as_uvec2());
-        for level in 0..MIPS {
-            let (to, side) = mip(level);
-            let [lo, hi] = [lo, hi].map(|at| at >> level);
-            let [columns, lines] = [lo.x as usize..hi.x as usize, lo.y as usize..hi.y as usize];
-            if level == 0 {
-                for z in lines.clone() {
-                    self.memory[z * side..][columns.clone()].fill(0);
-                }
-                for (key, tile) in &session.averages {
-                    let at = filed(*key) * COARSE as i32;
-                    for (i, v) in tile.coarse.iter().enumerate() {
-                        let x = at.x as usize + i % COARSE;
-                        self.memory[(at.y as usize + i / COARSE) * side + x] = *v;
-                    }
-                }
-            } else {
-                let (from, wide) = mip(level - 1);
-                for z in lines.clone() {
-                    for x in columns.clone() {
-                        let v = quarter(&self.memory, from + 2 * z * wide + 2 * x, wide);
-                        self.memory[to + z * side + x] = v;
-                    }
-                }
-            }
-            let rows = lines.map(|z| &self.memory[to + z * side..][columns.clone()]);
-            let data = rows.collect::<Vec<_>>().concat();
-            let size = (hi - lo).to_array();
-            put(q, &self.archive, level, lo.as_ivec2(), size, 1, &data);
-        }
+        self.pages
+            .refresh(viewer, &session.averages, |level, at, n, data| {
+                put(q, &self.archive, level, at, [n; 2], 1, data);
+            });
     }
 
     /// Brings the maps up to date. `skis` is where they matter most. Returns the middles
@@ -536,6 +500,7 @@ impl Trails {
         viewer: DVec2,
         skis: DVec2,
     ) -> Vec4 {
+        self.refresh(q, Some(viewer));
         let new = self.near.scroll(viewer);
         let mut mid = self.mid.scroll(viewer);
         // Borrow open tiles. Only archived tracks need unpacking.
@@ -700,31 +665,14 @@ impl Trails {
         waiting.sort_unstable_by_key(|k| (k.y, k.x));
         waiting.dedup();
         restore(&mut waiting, until, |key| {
-            let coarse = self.session().averages.get(&key);
-            let coarse = coarse.map_or([0; COARSE * COARSE], |a| a.coarse);
-            let at = filed(key);
-            self.filed = Some(self.filed.map_or([at; 2], |area| both(area, [at; 2])));
-            let at = at * COARSE as i32;
-            for (i, v) in coarse.iter().enumerate() {
-                let x = at.x as usize + i % COARSE;
-                self.memory[(at.y as usize + i / COARSE) * ARCHIVE + x] = *v;
-            }
-            put(q, &self.archive, 0, at, [COARSE as u32; 2], 1, &coarse);
-            for level in 1..MIPS {
-                let (from, wide) = mip(level - 1);
-                let (to, side) = mip(level);
-                // Two texels, then one: a tile lies wholly inside.
-                let n = (COARSE >> level).max(1);
-                let (x, z) = (at.x as usize >> level, at.y as usize >> level);
-                let mut patch = Vec::with_capacity(n * n);
-                for i in 0..n * n {
-                    let (x, z) = (x + i % n, z + i / n);
-                    let v = quarter(&self.memory, from + 2 * z * wide + 2 * x, wide);
-                    self.memory[to + z * side + x] = v;
-                    patch.push(v);
-                }
-                let at = IVec2::new(x as i32, z as i32);
-                put(q, &self.archive, level, at, [n as u32; 2], 1, &patch);
+            let tile = self.session().averages.get(&key);
+            let coarse = tile.map_or([0; COARSE * COARSE], |a| a.coarse);
+            // A pending edit may have scrolled out, even by a whole period.
+            if self.pages.write(key, &coarse) {
+                self.pages
+                    .upload(filed(key), COARSE, &mut |level, at, n, data| {
+                        put(q, &self.archive, level, at, [n; 2], 1, data);
+                    });
             }
         });
         self.waiting = waiting;
@@ -735,9 +683,122 @@ fn tile(key: IVec2) -> TileKey {
     TileKey { x: key.x, z: key.y }
 }
 
-/// Where a tile lies in the archive.
+/// First texel of a tile. Only use after testing the world page.
 fn filed(key: IVec2) -> IVec2 {
-    key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32))
+    key.rem_euclid(IVec2::splat((ARCHIVE / COARSE) as i32)) * COARSE as i32
+}
+
+/// World pages in the 40 by 40 window and a CPU copy of its mips, finest first.
+struct Pages {
+    centre: IVec2,
+    occupied: HashSet<IVec2>,
+    memory: Vec<u8>,
+}
+
+fn covers(centre: IVec2, page: IVec2) -> bool {
+    let half = (ARCHIVE / PAGE / 2) as i32;
+    let d = page - centre;
+    d.min_element() >= -half && d.max_element() < half
+}
+
+impl Pages {
+    fn new() -> Self {
+        Self {
+            centre: IVec2::ZERO,
+            occupied: HashSet::new(),
+            memory: vec![0; mip(MIPS).0],
+        }
+    }
+
+    fn write(&mut self, key: IVec2, data: &[u8; COARSE * COARSE]) -> bool {
+        let page = key.div_euclid(IVec2::splat(PAGE_TILES));
+        if !covers(self.centre, page) {
+            return false;
+        }
+        let at = filed(key);
+        // A clear can dirty a whole run after its pages were already wiped.
+        let mut changed = false;
+        for (i, row) in data.chunks_exact(COARSE).enumerate() {
+            let start = (at.y as usize + i) * ARCHIVE + at.x as usize;
+            let old = &mut self.memory[start..start + COARSE];
+            if old != row {
+                old.copy_from_slice(row);
+                changed = true;
+            }
+        }
+        if changed {
+            self.occupied.insert(page);
+        }
+        changed
+    }
+
+    /// On a cut or a scroll, replace only pages that leave or enter. On a
+    /// change of session (no viewer), replace everything that had tracks.
+    fn refresh(
+        &mut self,
+        viewer: Option<DVec2>,
+        tiles: &HashMap<IVec2, Averages>,
+        mut send: impl FnMut(u32, IVec2, u32, &[u8]),
+    ) {
+        let before = if let Some(viewer) = viewer {
+            let centre = (viewer / PAGE_METRES).round().as_ivec2();
+            // Allow one page of slack to avoid bouncing at a boundary.
+            if (centre - self.centre).abs().max_element() < 2 {
+                return;
+            }
+            Some(std::mem::replace(&mut self.centre, centre))
+        } else {
+            None
+        };
+        let mut changed = HashSet::new();
+        self.occupied.retain(|&page| {
+            if before.is_some() && covers(self.centre, page) {
+                return true;
+            }
+            let at = filed(page * PAGE_TILES);
+            changed.insert(at);
+            for i in 0..PAGE {
+                let start = (at.y as usize + i) * ARCHIVE + at.x as usize;
+                self.memory[start..start + PAGE].fill(0);
+            }
+            false
+        });
+        for (&key, tile) in tiles {
+            let page = key.div_euclid(IVec2::splat(PAGE_TILES));
+            if !before.is_some_and(|c| covers(c, page)) && self.write(key, &tile.coarse) {
+                changed.insert(filed(page * PAGE_TILES));
+            }
+        }
+        for at in changed {
+            self.upload(at, PAGE, &mut send);
+        }
+    }
+
+    /// A tile or a whole page, aligned in every mip. Once smaller than a
+    /// texel, update that one texel from all four of its children.
+    fn upload(&mut self, at: IVec2, width: usize, send: &mut impl FnMut(u32, IVec2, u32, &[u8])) {
+        let mut patch = Vec::with_capacity(width * width);
+        for level in 0..MIPS {
+            let (to, side) = mip(level);
+            let n = (width >> level).max(1);
+            let (x, z) = (at.x as usize >> level, at.y as usize >> level);
+            patch.clear();
+            if level > 0 {
+                let (from, wide) = mip(level - 1);
+                for j in z..z + n {
+                    for i in x..x + n {
+                        let v = quarter(&self.memory, from + 2 * j * wide + 2 * i, wide);
+                        self.memory[to + j * side + i] = v;
+                    }
+                }
+            }
+            for j in z..z + n {
+                let start = to + j * side + x;
+                patch.extend_from_slice(&self.memory[start..start + n]);
+            }
+            send(level, IVec2::new(x as i32, z as i32), n as u32, &patch);
+        }
+    }
 }
 
 /// Where a mip starts in the memory of the archive, and its side.
@@ -1054,6 +1115,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn archive_has_room_for_the_outer_ring_and_last_mip_taps() {
+        // 60 cells, up to two more for snapping, then clip::middle's offset.
+        let ring = 62. * CELL * 512. + 2.8 + 6.;
+        let side = ARCHIVE as f64 * TILE / COARSE as f64;
+        let reach = 1800.;
+        assert!(ring < reach && reach + 2. * PAGE_METRES < side / 2.);
+        let shader = include_str!("snow.wgsl");
+        assert!(shader.contains(&format!("const ARCHIVE={side:.0}.")));
+        assert!(shader.contains(&format!("const ARCHIVE_REACH={reach:.0}.")));
+        assert!(covers(IVec2::ZERO, IVec2::splat(-20)));
+        assert!(!covers(IVec2::ZERO, IVec2::splat(20)));
+    }
+
+    #[test]
+    fn distant_tracks_follow_the_world_page_through_cuts_and_rewinds() {
+        let mut pages = Pages::new();
+        let a = IVec2::splat(20);
+        let b = IVec2::splat(1300);
+        assert_eq!(filed(a), filed(b));
+        let mut tiles = HashMap::new();
+        // A 4 by 4 patch of tiles survives even the last average.
+        for (key, value) in [(a, 64), (b, 192)] {
+            for i in 0..16 {
+                tiles.insert(
+                    key + IVec2::new(i % 4, i / 4),
+                    Averages {
+                        mid: Box::default(),
+                        coarse: [value; COARSE * COARSE],
+                        extent: ALL,
+                    },
+                );
+            }
+        }
+        let read = |pages: &mut Pages, viewer, tiles: &HashMap<_, _>| {
+            let mut mips = vec![];
+            pages.refresh(viewer, tiles, |level, at, n, data| {
+                assert_eq!(at, IVec2::ZERO);
+                let i = filed(a).x as usize >> level;
+                mips.push(data[i * n as usize + i]);
+            });
+            mips
+        };
+        let near = [64, 64, 64, 64, 64, 16, 4, 1];
+        let far = [192, 192, 192, 192, 192, 48, 12, 3];
+        assert_eq!(read(&mut pages, None, &tiles), near);
+        // Negative tiles just beyond the window must round down a page.
+        assert!(!pages.write(IVec2::splat(-641), &[255; COARSE * COARSE]));
+        assert!(read(&mut pages, Some(DVec2::splat(210.)), &tiles).is_empty());
+        assert_eq!(read(&mut pages, Some(DVec2::splat(5376.)), &tiles), far);
+        assert!(!pages.write(a, &[255; COARSE * COARSE]));
+        // An empty corner sharing the same slot clears every mip.
+        assert_eq!(
+            read(&mut pages, Some(DVec2::new(5376., 0.)), &tiles),
+            [0; 8]
+        );
+        assert_eq!(read(&mut pages, Some(DVec2::splat(-1.)), &tiles), near);
+        assert_eq!(read(&mut pages, None, &HashMap::new()), [0; 8]);
+        assert_eq!(read(&mut pages, None, &tiles), near);
+    }
+
+    #[test]
     #[ignore = "requires a WebGPU adapter"]
     fn looking_back_across_old_tracks() {
         let g = pollster::block_on(crate::render::Gpu::new(&Instance::default(), None));
@@ -1207,7 +1329,7 @@ mod tests {
             for _ in 0..PAUSE {
                 trails.update(&g.queue, &hill, tiles, DVec2::ZERO, DVec2::ZERO);
             }
-            let dark = |x: f64| trails.memory[(x / 0.8) as usize] > 0;
+            let dark = |x: f64| trails.pages.memory[(x / 0.8) as usize] > 0;
             [dark(10.), dark(30.)]
         };
         track(&mut live, 10.);

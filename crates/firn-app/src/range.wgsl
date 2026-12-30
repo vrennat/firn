@@ -69,14 +69,23 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let edge=abs(w.xz-half)-half;
     let outside=max(edge.x,edge.y);
     // Follow the same skylight and shadows as the snow on the clipmap.
-    // Ease into the higher light of the surrounding ranges at the boundary.
-    let inside=select(0.,smoothstep(0.,150.,-outside),frame.baked.z>0.);
+    // As the dense grid grows past its original half-width (Grid in
+    // range.rs), move the lighting transition out onto the apron too.
+    let apron=clamp(half-2300.,0.,150.);
+    let inside=select(0.,smoothstep(0.,150.,apron-outside),frame.baked.z>0.);
     // The otherwise constant up component holds the grade change. A
     // narrow gully sees less of the sky and keeps snow on steeper rock.
     let sheltered=s.n.y;
     let grade=vec3f(s.n.x,1.,s.n.z);
     let n=normalize(mix(normalize(grade),geom*sign(geom.y),.29*(1.-inside)));
-    let land=terrainMap4(s.p);
+    var land=terrainMap4(s.p);
+    if outside>0. && inside>0. {
+        // Extend the last shadow and sky samples across the fade. Leave
+        // trees and pistes on their own side of the boundary.
+        let at=clamp(w.xz,vec2f(.01),vec2f(frame.baked.y-.01));
+        let rim=terrainMap4(vec3f(at.x,w.y,at.y)-frame.eye.xyz);
+        land=vec4f(rim.x,land.yz,rim.w);
+    }
     let cloud=cloudShade(s.p);
     var sun=0.;
     var snow=vec3f(0.);
