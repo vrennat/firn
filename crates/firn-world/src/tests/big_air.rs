@@ -47,7 +47,7 @@ fn alderhorn_big_air() {
         let mut sim = Sim::new(&w, start, setup);
         // Make the moves with ordinary stick inputs on a fresh approach.
         // Hold through the first spin before tipping into the double.
-        if index == 0 {
+        if matches!(index, 0 | 6) {
             for release in [4.2, 4.35] {
                 first_turn(&w, &sim, jumps[0], [6, -2], release, |elapsed| {
                     if elapsed < 1.3 {
@@ -58,11 +58,13 @@ fn alderhorn_big_air() {
                     }
                 });
             }
-        } else if index == 6 {
-            // The slower wet approach still has room to open early or late.
-            for offset in [-0.15, 0., 0.15] {
-                first_turn(&w, &sim, jumps[0], [0, -2], 2.9 + offset, |_| [0., -1.]);
-                first_turn(&w, &sim, jumps[0], [6, 0], 3.4 + offset, |_| [1., 0.]);
+        }
+        if index == 6 {
+            // Open earlier for the double than the 1080. Leave 0.2 s either
+            // way to release the stick and still ride away in heavy snow.
+            for offset in [-0.2, 0., 0.2] {
+                first_turn(&w, &sim, jumps[0], [0, -2], 2.0 + offset, |_| [0., -1.]);
+                first_turn(&w, &sim, jumps[0], [6, 0], 2.8 + offset, |_| [1., 0.]);
             }
         }
         // Include early and late flicks in the default weather.
