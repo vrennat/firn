@@ -271,6 +271,8 @@ pub struct ReplayBuffer {
     max_plausible_speed_ms: f64,
 
     snapshots: FixedRing<SnapshotSlot>,
+    /// Latest skipped tick. A takeoff or landing needs both sides of the transition.
+    skipped: SnapshotSlot,
     events: FixedRing<TimedEvent>,
     spray: FixedRing<TimedThrown>,
     marks: FixedRing<TimedMark>,
@@ -312,6 +314,12 @@ impl ReplayBuffer {
         let spray_cap = ((config.max_spray as f64 * ratio) as usize).min(remaining / spray_sz);
         remaining -= spray_cap * spray_sz;
         let mark_cap = config.max_marks.min(remaining / mark_sz);
+        remaining -= mark_cap * mark_sz;
+        // The sim needs 120 ms off the snow to register a jump. Allow one
+        // extra tick before each takeoff and landing, using only space left
+        // after the original pose, event, spray and track budgets.
+        let edges = (duration_s * 2. / 0.12).ceil() as usize;
+        let snap_cap = snap_cap + edges.min(remaining / snap_sz);
 
         Self {
             duration_s,
@@ -319,6 +327,7 @@ impl ReplayBuffer {
             teleport_margin_m: config.teleport_margin_m.max(0.5),
             max_plausible_speed_ms: config.max_plausible_speed_ms.max(20.0),
             snapshots: FixedRing::with_capacity(snap_cap),
+            skipped: SnapshotSlot::default(),
             events: FixedRing::with_capacity(event_cap),
             spray: FixedRing::with_capacity(spray_cap),
             marks: FixedRing::with_capacity(mark_cap),
@@ -352,6 +361,7 @@ impl ReplayBuffer {
 
     pub fn clear(&mut self) {
         self.snapshots.clear();
+        self.skipped.record_time = 0.0;
         self.events.clear();
         self.spray.clear();
         self.marks.clear();
@@ -449,6 +459,17 @@ impl ReplayBuffer {
             Some(next) => is_cut || mode_changed || t >= next - 1e-9,
         };
         if due {
+            // There is no interpolation between modes. Keep the last tick of
+            // the old mode too, so the skier and camera don't stop for a full
+            // recording interval before takeoff or touchdown.
+            if mode_changed
+                && !is_cut
+                && let Some(last) = self.snapshots.back()
+                && last.record_time < self.skipped.record_time
+                && self.skipped.record_time < t
+            {
+                std::mem::swap(self.snapshots.push_slot(), &mut self.skipped);
+            }
             self.snapshots.push_slot().write_from(t, seg, snap);
             let next = self.next_sample_record_time.unwrap_or(t);
             if is_cut || t >= next - 1e-9 {
@@ -459,6 +480,8 @@ impl ReplayBuffer {
                 };
                 self.next_sample_record_time = Some(base + self.sample_dt);
             }
+        } else {
+            self.skipped.write_from(t, seg, snap);
         }
 
         self.last_sim_time = Some(snap.time);

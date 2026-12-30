@@ -667,3 +667,98 @@ fn a_tuck_advances_at_display_rate_without_anticipating_the_push() {
         }
     }
 }
+
+#[test]
+fn slow_orbit_reaches_the_last_real_tick_before_liftoff_and_touchdown() {
+    let hill = TestHill::default();
+    let cfg = ReplayConfig::default();
+    let mut buf = ReplayBuffer::new(&cfg);
+    // Both transitions fall several milliseconds after a scheduled sample.
+    for i in 0..=80 {
+        let mut s = Snapshot {
+            tick: i,
+            time: i as f64 * 0.001,
+            ..Default::default()
+        };
+        s.upper.p = DVec3::new(20. * s.time, 100., 0.);
+        s.com = s.upper.p;
+        if (8..25).contains(&i) {
+            s.mode = SkierMode::Airborne;
+            s.trick.grab = Some(Grab::Mute);
+        }
+        if i == 8 {
+            s.events.push(SimEvent::Takeoff);
+        }
+        if i == 25 {
+            s.events.push(SimEvent::Landing { speed: 8. });
+        }
+        buf.record(&s, &[], &[]);
+    }
+    let clip = buf.freeze_clip();
+    // Keep the real pre-contact pose right up to the impact, even on a seek.
+    for ms in [24, 7] {
+        let s = clip
+            .sample_snapshot((ms as f64 + 0.5) * 0.001)
+            .unwrap()
+            .snapshot;
+        assert_eq!(s.tick, ms);
+        assert_eq!(s.trick.grab.is_some(), ms == 24);
+    }
+    let mut p = ReplayPlayer::new(clip, &hill, cfg);
+    enter_free_orbit(&mut p);
+    toggle_slow_motion(&mut p);
+    let start = p.step(0., &hill).unwrap().camera_position;
+    let mut events = Vec::new();
+    for i in 1..=7 {
+        let f = p.step(1. / 60., &hill).unwrap();
+        let x = 0.1 * f64::from(i);
+        assert!((f.camera_position.x - start.x - x).abs() < 1e-9, "{i}");
+        assert!((f.snapshot.upper.p.x - x).abs() < 1e-9);
+        events.extend(f.snapshot.events);
+    }
+    assert_eq!(events, [SimEvent::Takeoff, SimEvent::Landing { speed: 8. }]);
+    // Stepping in either direction is a seek. Catching up as playback
+    // crosses both transitions must still emit both impulses exactly once.
+    super::player::scrub(&mut p, 0.025);
+    for (forward, tick) in [(false, 24), (true, 25)] {
+        p.step_sample(forward);
+        let frame = p.step(0., &hill).unwrap();
+        assert_eq!(frame.snapshot.tick, tick);
+        assert!(frame.snapshot.events.is_empty());
+    }
+    super::player::scrub(&mut p, 0.);
+    toggle_pause(&mut p);
+    let caught = p.step(0.1, &hill).unwrap();
+    assert_eq!(caught.snapshot.events, events);
+    assert!(p.step(0.01, &hill).unwrap().snapshot.events.is_empty());
+}
+
+#[test]
+fn frequent_jumps_keep_the_full_window_within_the_recording_budget() {
+    let cfg = ReplayConfig::default();
+    let mut buf = ReplayBuffer::new(&cfg);
+    let budget = buf.memory_usage();
+    let mut snap = Snapshot::default();
+    // A new mode every 163 ms, out of step with the 120 Hz recorder.
+    for i in 0..=25_000 {
+        snap.time = f64::from(i) * 0.001;
+        snap.mode = if i / 163 % 2 == 0 {
+            SkierMode::Skiing
+        } else {
+            SkierMode::Airborne
+        };
+        buf.record(&snap, &[], &[]);
+    }
+    let (start, end) = buf.time_range().unwrap();
+    assert!(end - start >= cfg.duration_s - 0.01);
+    assert_eq!(budget, buf.memory_usage());
+    assert!(budget.total_bytes <= cfg.hard_memory_cap_bytes);
+    let clip = buf.freeze_clip();
+    for pair in clip.snapshots.windows(2) {
+        let dt = pair[1].record_time - pair[0].record_time;
+        assert!(dt > 0.);
+        if pair[0].snapshot.mode != pair[1].snapshot.mode {
+            assert!((dt - 0.001).abs() < 1e-9);
+        }
+    }
+}
