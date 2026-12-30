@@ -302,6 +302,7 @@ impl TuningPanel {
         c: &mut camera::Settings,
         skier_tune: &mut SkierTuning,
         snow_tune: &mut SnowTuning,
+        shared: bool,
         ride: &Ride,
         dt: f64,
         s: &Snapshot,
@@ -398,7 +399,7 @@ impl TuningPanel {
                         }
                         if ui
                             .add_enabled(
-                                self.slots[idx].is_some(),
+                                !shared && self.slots[idx].is_some(),
                                 egui::Button::new(format!("Run {key}")),
                             )
                             .clicked()
@@ -408,7 +409,7 @@ impl TuningPanel {
                     }
                     if ui
                         .add_enabled(
-                            self.slots[0].is_some() && self.slots[1].is_some(),
+                            !shared && self.slots[0].is_some() && self.slots[1].is_some(),
                             egui::Button::new("Swap [F2]"),
                         )
                         .clicked()
@@ -459,11 +460,15 @@ impl TuningPanel {
                 if editor(ui, "Skier Tuning", skier_tune) {
                     actions.skier_edited = true;
                 }
-                if editor(ui, "Snow Tuning", snow_tune) {
-                    actions.snow_edited = true;
-                }
-                if ui.button("Re-bake Mountain Snowpack").clicked() {
-                    actions.rebake_snow = true;
+                if shared {
+                    ui.weak("Disconnect to tune snow or run an A/B comparison.");
+                } else {
+                    if editor(ui, "Snow Tuning", snow_tune) {
+                        actions.snow_edited = true;
+                    }
+                    if ui.button("Re-bake Mountain Snowpack").clicked() {
+                        actions.rebake_snow = true;
+                    }
                 }
                 editor(ui, "Rendering", &mut r.cfg);
                 editor(ui, "Camera", c);

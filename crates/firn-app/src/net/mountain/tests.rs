@@ -419,6 +419,8 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
 #[test]
 fn public_failed_admission_returns_to_choices_without_entering_skiing() {
     let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.snow_tune.stiffness[0].1 *= 1.1;
+    let solo = game.snow_tune.clone();
     game.apply_command(UiCommand::OpenTogether);
     game.apply_command(UiCommand::Together(Action::Mountain));
     let wire = Wire::at(1);
@@ -435,6 +437,7 @@ fn public_failed_admission_returns_to_choices_without_entering_skiing() {
         game.company = None;
     }
     assert_eq!(game.screen, Screen::Together);
+    assert_eq!(game.snow_tune, solo);
     assert_eq!(game.lobby.error.as_deref(), Some("Mountain full"));
     assert_eq!(
         game.friends_menu()[0].command,
@@ -560,4 +563,47 @@ fn public_wardrobe_changes_coalesce_and_send_the_last_choice() {
     assert_eq!(greetings().len(), sequence.len() + 1);
     net.frame(&game, 4.25);
     assert_eq!(greetings().len(), sequence.len() + 2);
+}
+
+#[test]
+fn custom_solo_snow_joins_the_same_mountain_and_returns_on_disconnect() {
+    let normal = gate().0.grounds().world;
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.snow_tune.stiffness[0].1 *= 1.1;
+    let custom = game.snow_tune.clone();
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Mountain));
+    let wire = Wire::at(4);
+    let mut net = None;
+    assert!(
+        game.lobby
+            .update(&mut net, |_| Ok(Net::shared(Box::new(wire.clone()))))
+    );
+    let link = net.as_mut().unwrap();
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    game.company = Some(link.frame(&game, 0.1));
+    game.shared_arrival(link);
+    let started = std::time::Instant::now();
+    while matches!(game.screen, Screen::Loading { .. }) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        game.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(
+        game.grounds().world,
+        normal,
+        "shared mountain split by offline snow tuning"
+    );
+    assert_eq!(game.snow_tune, Default::default());
+    assert_eq!(game.ride.sim().unwrap().snow, game.snow_tune);
+    game.screen = Screen::Together;
+    game.apply_command(UiCommand::Together(Action::Disconnect));
+    assert!(game.lobby.update(&mut net, |_| unreachable!()));
+    assert_eq!(game.snow_tune, custom);
 }

@@ -35,6 +35,7 @@ struct Solo {
     place: String,
     drop: usize,
     weather: usize,
+    snow: SnowTuning,
 }
 
 #[derive(Default)]
@@ -229,6 +230,9 @@ impl GameSession {
                 place: self.settings.place.clone(),
                 drop: self.settings.drop_index,
                 weather: self.settings.weather_index,
+                // Snow tuning is part of the shared world ID. A local F1 edit
+                // must not put two skiers on different copies of Alderhorn.
+                snow: std::mem::take(&mut self.snow_tune),
             });
             self.settings.place = firn_world::HOME.into();
             self.settings.drop_index = 0;
@@ -239,6 +243,9 @@ impl GameSession {
 
     fn disconnect(&mut self) {
         self.lobby.restore_solo(&mut self.settings);
+        if let Some(solo) = self.lobby.solo.take() {
+            self.snow_tune = solo.snow;
+        }
         self.lobby.invitation = None;
         self.lobby.disconnect = true;
     }

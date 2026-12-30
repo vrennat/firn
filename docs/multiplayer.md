@@ -12,7 +12,9 @@ Choose **Ski together → Go online** on the title screen. You start skiing
 at Bell House on Alderhorn as soon as you connect. You can arrive first,
 take a lift, or meet someone already on a run. The map marks other skiers
 and the arrow points to the closest one. Everyone shares Bluebird powder.
-You choose your own gear and light.
+You choose your own gear and light. If you edited snow in the F1 tuning
+panel, joining sets those edits aside until you disconnect. Snow editing
+and A/B comparison runs are available again when you leave.
 
 There is one public mountain, with space for 16 skiers. If it fills up,
 try again after someone leaves. The first skier can leave at any time.

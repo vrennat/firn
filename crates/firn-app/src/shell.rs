@@ -1035,6 +1035,7 @@ impl Game {
                             &mut session.camera.cfg,
                             &mut session.skier_tune,
                             &mut session.snow_tune,
+                            session.lobby.shared,
                             &session.ride,
                             dt,
                             &snap,
@@ -1187,6 +1188,11 @@ impl Game {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn perform_ab_swap(&mut self) {
+        // F2 works even with the tuning panel closed. A saved slot can
+        // replace the public snow with an offline experiment.
+        if self.session.lobby.shared {
+            return;
+        }
         if let Some(spawn) = self.tuning.swap_ab(
             &mut self.session.skier_tune,
             &mut self.session.snow_tune,
@@ -1220,6 +1226,7 @@ impl Game {
             self.perform_ab_swap();
         }
         if let Some(idx) = actions.apply_slot
+            && !self.session.lobby.shared
             && let Some(spawn) = self.tuning.apply_slot(
                 idx,
                 &mut self.session.skier_tune,
