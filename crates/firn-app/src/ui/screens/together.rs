@@ -1,6 +1,6 @@
 //! One invited guest. The skier stays in view while the two games connect.
 use super::*;
-use crate::game::lobby::{Action, HAS_TAILSCALE, JOIN, Lobby};
+use crate::game::lobby::{Action, HAS_INTERNET, HAS_TAILSCALE, JOIN};
 use crate::net::Role;
 
 pub(super) fn draw(
@@ -21,13 +21,17 @@ pub(super) fn draw(
     };
     let entry = g.lobby.entering;
     let connected = g.company.is_some();
+    let online = g.lobby.invite_entry.is_some();
+    let join_key = g.lobby.submit();
     let role = g.lobby.tailscale;
     let submit = if role == Some(Role::Host) {
         "Host"
     } else {
         "Join"
     };
-    let title = if entry {
+    let title = if online {
+        "Join online"
+    } else if entry {
         match role {
             Some(Role::Host) => "Host with Tailscale",
             Some(Role::Join) => "Join with Tailscale",
@@ -46,6 +50,13 @@ pub(super) fn draw(
         ctx.input(|i| {
             for e in &i.events {
                 match e {
+                    egui::Event::Paste(value) if online => g.lobby.enter_invite(value, true),
+                    egui::Event::Text(value) if online => {
+                        if value.bytes().any(|b| b.is_ascii_hexdigit()) {
+                            g.lobby.enter_invite(value, false);
+                            g.lobby.focus = join_key;
+                        }
+                    }
                     egui::Event::Paste(value) => g.lobby.paste_address(value),
                     egui::Event::Text(value)
                         if value.chars().any(|ch| ch.is_ascii_digit() || ch == '.') =>
@@ -57,19 +68,24 @@ pub(super) fn draw(
                 }
             }
         });
-        let help = if role.is_some() {
+        let help = if online {
+            "Paste or enter the 32-character invite.\nCloudflare relays gameplay for up to 1 hour."
+        } else if role.is_some() {
             "Enter your friend’s Tailscale IPv4 address."
         } else if device == InputDevice::KeyboardMouse {
             "Type or paste your friend’s address."
         } else {
             "Enter the address on your friend’s screen."
         };
-        text(48., help, 17., t.text_muted());
+        text(45., help, if online { 16. } else { 17. }, t.text_muted());
         let display = Rect::from_min_size(origin + vec2(0., 87.) * s, vec2(width, 52. * s));
         bg.rect_filled(display, 4., t.well());
-        let (address, font, ink) = if g.lobby.address.is_empty() {
+        let value = g.lobby.invite_entry.as_deref().unwrap_or(&g.lobby.address);
+        let (address, font, ink) = if value.is_empty() {
             (
-                if role.is_some() {
+                if online {
+                    "Invite code"
+                } else if role.is_some() {
                     "Friend’s Tailscale IP"
                 } else {
                     "Host address"
@@ -79,8 +95,8 @@ pub(super) fn draw(
             )
         } else {
             (
-                g.lobby.address.as_str(),
-                FontId::monospace(23. * s),
+                value,
+                FontId::monospace(if online { 17. } else { 23. } * s),
                 t.text_primary(),
             )
         };
@@ -97,27 +113,27 @@ pub(super) fn draw(
             text(146., error, 15., t.accent_alert());
         }
         let mut focus = g.lobby.focus;
-        egui::Area::new(egui::Id::unique("join_keys"))
+        egui::Area::new(egui::Id::unique("join_keys").with(online))
             .fade_in(false)
             .fixed_pos(origin + vec2(0., 190.) * s)
             .default_size(vec2(width, 254. * s))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = vec2(5., 5.) * s;
                 let moved = pointer_moved(ui);
-                for row in 0..4 {
+                for row in 0..join_key / 3 {
                     ui.horizontal(|ui| {
                         for col in 0..3 {
                             let i = row * 3 + col;
-                            let key = Lobby::key(i);
-                            let name = if let Action::Key(ch) = key {
-                                ch.to_string()
-                            } else {
-                                "Erase".to_owned()
+                            let key = g.lobby.entry_key(i);
+                            let name = match key {
+                                Action::Key(ch) => ch.to_string(),
+                                Action::PasteInvite => "Paste".to_owned(),
+                                _ => "Erase".to_owned(),
                             };
                             let response = action_button(
                                 ui,
                                 t,
-                                vec2((width - 10. * s) / 3., 43. * s),
+                                vec2((width - 10. * s) / 3., if online { 33. } else { 43. } * s),
                                 &name,
                                 i == focus,
                                 s,
@@ -132,9 +148,9 @@ pub(super) fn draw(
                     });
                 }
                 ui.add_space(5. * s);
-                let join = action_button(ui, t, vec2(width, 47. * s), submit, focus == JOIN, s);
+                let join = action_button(ui, t, vec2(width, 47. * s), submit, focus == join_key, s);
                 if moved && join.hovered() || join.clicked() {
-                    focus = JOIN;
+                    focus = join_key;
                 }
                 if join.clicked() {
                     command = UiCommand::Together(Action::Join);
@@ -152,12 +168,32 @@ pub(super) fn draw(
             UiCommand::Together(Action::Join),
         ));
     } else {
-        let intro = if HAS_TAILSCALE {
+        let invite = g.lobby.host_invite().filter(|_| connected);
+        let intro = if HAS_INTERNET {
+            "Local network, Tailscale or Internet."
+        } else if HAS_TAILSCALE {
             "Two players on a local network or Tailscale."
         } else {
             "One friend on the same local network."
         };
-        let status = g.company.as_ref().map_or(intro, |c| c.line.as_str());
+        let status = if let Some(code) = invite {
+            let display = Rect::from_min_size(origin + vec2(0., 87.) * s, vec2(width, 52. * s));
+            bg.rect_filled(display, 4., t.well());
+            bg.text(
+                display.center(),
+                Align2::CENTER_CENTER,
+                code,
+                FontId::monospace(17. * s),
+                t.text_primary(),
+            );
+            if g.lobby.copied {
+                "Invite copied"
+            } else {
+                "Your private invite"
+            }
+        } else {
+            g.company.as_ref().map_or(intro, |c| c.line.as_str())
+        };
         text(
             49.,
             status,
@@ -169,13 +205,21 @@ pub(super) fn draw(
             },
         );
         let menu = g.friends_menu();
-        let menu_height = menu.len() as f32 * 68.;
+        let compact = menu.len() > 4;
+        let top = if invite.is_some() {
+            154.
+        } else if compact {
+            82.
+        } else {
+            112.
+        };
+        let menu_height = menu.len() as f32 * if compact { 52. } else { 68. };
         let height = menu_height * s;
-        let hint_y = 126. + menu_height;
+        let hint_y = top + menu_height + 10.;
         let mut focus = g.lobby.focus;
         egui::Area::new(egui::Id::unique("together_choices"))
             .fade_in(false)
-            .fixed_pos(origin + vec2(-14., 112.) * s)
+            .fixed_pos(origin + vec2(-14., top) * s)
             .default_size(vec2(width + 24. * s, height))
             .show(ctx, |ui| {
                 command = menu_list(
@@ -188,8 +232,17 @@ pub(super) fn draw(
                     s,
                 );
             });
-        g.lobby.focus = focus;
-        if connected {
+        if invite.is_some() {
+            if command == UiCommand::None && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
+                command = UiCommand::Together(Action::CopyInvite);
+            }
+            text(
+                hint_y,
+                "Only the first person with this invite can join. It expires in 2 minutes. Cloudflare relays gameplay for up to 1 hour.",
+                16.,
+                t.text_muted(),
+            );
+        } else if connected {
             text(
                 281.,
                 "Back lets you choose another run. Your session stays open until you disconnect or quit.",
@@ -216,10 +269,23 @@ pub(super) fn draw(
                 17.,
                 t.accent(),
             );
+        } else if menu.get(focus).is_some_and(|item| {
+            matches!(
+                item.command,
+                UiCommand::Together(Action::InternetHost | Action::InternetJoin)
+            )
+        }) {
+            text(
+                hint_y,
+                "One friend can join within 2 minutes.\nCloudflare relays gameplay for up to 1 hour.",
+                17.,
+                t.accent(),
+            );
         }
         if let Some(error) = &g.lobby.error {
-            text(453., error, 16., t.accent_alert());
+            text(457., error, 16., t.accent_alert());
         }
+        g.lobby.focus = focus;
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
     let bar = action_bar(ctx, t, device, g.pad_style(), &actions, s);
@@ -394,4 +460,98 @@ fn compact_tailscale_choices_and_keypad_work_for_both_input_families() {
         assert!(g.lobby.address.is_empty());
         assert_eq!(g.lobby.focus, i);
     }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn online_invites_fit_the_small_screen_and_paste_never_starts_a_connection() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.reduced_motion = true;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    let bounds = Rect::from_min_size(Pos2::ZERO, size);
+    let code = "1a92bf03".repeat(4);
+    game.apply_command(UiCommand::OpenTogether);
+    game.lobby.focus = game.friends_menu().len() - 1;
+    for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+        let paint = |g: &mut GameSession| {
+            painted_by(&ctx, g, size, vec![], |ctx, t, g, s| {
+                draw(ctx, t, g, device, s)
+            })
+            .0
+        };
+        paint(&mut game);
+        let words = paint(&mut game);
+        let bounds_of = |prefix: &str| words.iter().find(|(t, _)| t.starts_with(prefix)).unwrap().1;
+        let disclosure = bounds_of("One friend can join");
+        assert!(bounds.contains_rect(disclosure));
+        assert!(words.iter().any(|(text, _)| text.contains("2 minutes")
+            && text.contains("Cloudflare")
+            && text.contains("1 hour")));
+        assert!(bounds_of("Paste or enter").bottom() < disclosure.top());
+        assert!(bounds.contains_rect(bounds_of("Host online")));
+    }
+    click_label(&ctx, &mut game, size, "Join online");
+    click_label(&ctx, &mut game, size, "a");
+    painted(&ctx, &mut game, size, vec![egui::Event::Text("Be2".into())]);
+    assert_eq!(game.lobby.invite_entry.as_deref(), Some("abe2"));
+    painted(
+        &ctx,
+        &mut game,
+        size,
+        vec![egui::Event::Paste(format!(" {}\n", code.to_uppercase()))],
+    );
+    assert_eq!(game.lobby.invite_entry.as_deref(), Some(code.as_str()));
+    assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+    let words = painted(&ctx, &mut game, size, vec![]).0;
+    let find = |name: &str| words.iter().find(|(t, _)| t == name).unwrap().1;
+    let join = find("Join");
+    assert!(find(&code).bottom() < find("1").top());
+    let info = words
+        .iter()
+        .find(|(text, _)| text.starts_with("Paste or enter"))
+        .unwrap()
+        .1;
+    assert!(info.bottom() < find(&code).top());
+    assert!(bounds.contains_rect(join));
+    assert!(find("Paste").bottom() < join.top());
+    assert_eq!(
+        click_at(&ctx, &mut game, size, find("Paste").center()),
+        UiCommand::Together(Action::PasteInvite)
+    );
+    click_label(&ctx, &mut game, size, "Join");
+    let mut asked = false;
+    game.lobby.update(&mut None, |way| {
+        asked = true;
+        assert!(way.guest());
+        Err("Invite expired. Ask your friend for another.".into())
+    });
+    assert!(asked);
+    assert!(
+        !painted(&ctx, &mut game, size, vec![])
+            .0
+            .iter()
+            .any(|(s, _)| s == &code)
+    );
+    click_label(&ctx, &mut game, size, "Back");
+    game.company = Some(crate::net::Company {
+        line: "Waiting".into(),
+        at: None,
+    });
+    game.lobby.invitation = Some(code.clone());
+    painted(&ctx, &mut game, size, vec![]);
+    let words = painted(&ctx, &mut game, size, vec![]).0;
+    let find = |name: &str| words.iter().find(|(t, _)| t == name).unwrap().1;
+    assert!(bounds.contains_rect(find(&code)));
+    assert!(find(&code).bottom() < find("Copy invite").top());
+    assert_eq!(
+        click_at(&ctx, &mut game, size, find("Copy invite").center()),
+        UiCommand::Together(Action::CopyInvite)
+    );
+    let copy = |g: &mut GameSession| painted(&ctx, g, size, vec![egui::Event::Copy]).1;
+    assert_eq!(copy(&mut game), UiCommand::Together(Action::CopyInvite));
+    game.lobby.invitation = None;
+    assert_eq!(copy(&mut game), UiCommand::None);
+    let words = painted(&ctx, &mut game, size, vec![]).0;
+    assert!(!words.iter().any(|(s, _)| s == &code || s == "Copy invite"));
 }

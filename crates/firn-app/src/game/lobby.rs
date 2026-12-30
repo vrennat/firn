@@ -3,13 +3,17 @@
 use super::*;
 use crate::net::{Role, Way};
 
-pub use crate::net::HAS_TAILSCALE;
+pub use crate::net::{HAS_INTERNET, HAS_TAILSCALE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Host,
     Address,
     Tailscale(Role),
+    InternetHost,
+    InternetJoin,
+    CopyInvite,
+    PasteInvite,
     Key(char),
     Erase,
     Join,
@@ -20,12 +24,19 @@ pub enum Action {
 pub const KEYS: [char; 11] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0'];
 pub const ERASE: usize = KEYS.len();
 pub const JOIN: usize = ERASE + 1;
+const HEX: &[u8; 16] = b"1234567890abcdef";
+const PASTE: usize = HEX.len() + 1;
+const CODE_JOIN: usize = PASTE + 1;
 
 #[derive(Default)]
 pub struct Lobby {
     pub entering: bool,
     pub tailscale: Option<Role>,
     pub address: String,
+    /// Supplied only while waiting for an invited guest.
+    pub invitation: Option<String>,
+    pub(crate) invite_entry: Option<String>,
+    pub(crate) copied: bool,
     pub error: Option<String>,
     pub focus: usize,
     pub guest: bool,
@@ -34,12 +45,76 @@ pub struct Lobby {
 }
 
 impl Lobby {
+    pub(crate) fn submit(&self) -> usize {
+        if self.invite_entry.is_some() {
+            CODE_JOIN
+        } else {
+            JOIN
+        }
+    }
+
+    pub(crate) fn entry_key(&self, index: usize) -> Action {
+        if self.invite_entry.is_some() {
+            return match index {
+                CODE_JOIN => Action::Join,
+                PASTE => Action::PasteInvite,
+                i if i == HEX.len() => Action::Erase,
+                i => Action::Key(char::from(HEX[i])),
+            };
+        }
+        Self::key(index)
+    }
+
     pub fn key(index: usize) -> Action {
         match index {
             JOIN => Action::Join,
             ERASE => Action::Erase,
             i => Action::Key(KEYS[i]),
         }
+    }
+
+    /// Keep the bearer code out of the address field and settings. An
+    /// invalid paste cannot leave a previous invite ready for submission.
+    pub(crate) fn enter_invite(&mut self, input: &str, paste: bool) {
+        let Some(code) = &mut self.invite_entry else {
+            return;
+        };
+        let text = input.trim();
+        if paste {
+            code.clear();
+            self.focus = PASTE;
+            if Way::internet_join(text).is_err() {
+                self.error = Some("Paste the 32 characters from your friend’s invite.".into());
+                return;
+            }
+        } else if code.len().saturating_add(text.len()) > 32
+            || !text.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            self.error = Some("Use 32 characters, 0–9 and A–F.".into());
+            return;
+        }
+        code.extend(text.chars().map(|ch| ch.to_ascii_lowercase()));
+        self.error = None;
+        if code.len() == 32 {
+            self.focus = CODE_JOIN;
+        }
+    }
+
+    pub(crate) fn host_invite(&self) -> Option<&str> {
+        self.invitation.as_deref().filter(|code| {
+            HAS_INTERNET
+                && !self.guest
+                && code.len() == 32
+                && code.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    }
+
+    fn copy_invite(&mut self, copy: impl FnOnce(&str) -> bool) {
+        let Some(code) = self.host_invite() else {
+            return;
+        };
+        self.copied = copy(code);
+        self.error = (!self.copied).then(|| "Couldn’t copy. Share the code shown above.".into());
     }
 
     /// Keypad or direct typing. A connection always takes a separate action.
@@ -109,6 +184,8 @@ impl GameSession {
         self.lobby.focus = 0;
         self.lobby.entering = false;
         self.lobby.tailscale = None;
+        self.lobby.invite_entry = None;
+        self.lobby.copied = false;
         self.lobby.address.clear();
         self.lobby.error = None;
         self.play_ui(UiSound::Select);
@@ -122,11 +199,19 @@ impl GameSession {
         if self.lobby.entering {
             self.lobby.entering = false;
             self.lobby.address.clear();
-            self.lobby.focus = match self.lobby.tailscale.take() {
-                Some(Role::Host) => 2,
-                Some(Role::Join) => 3,
-                None => 1,
+            let action = if self.lobby.invite_entry.take().is_some() {
+                Action::InternetJoin
+            } else {
+                self.lobby
+                    .tailscale
+                    .take()
+                    .map_or(Action::Address, Action::Tailscale)
             };
+            self.lobby.focus = self
+                .friends_menu()
+                .iter()
+                .position(|item| item.command == UiCommand::Together(action))
+                .unwrap_or_default();
         } else {
             self.set_screen(Screen::Title);
         }
@@ -135,17 +220,25 @@ impl GameSession {
     pub fn friends_menu(&self) -> Vec<MenuItem> {
         let item = |name, action, tone| MenuItem::new(name, UiCommand::Together(action), tone);
         if self.company.is_some() {
-            vec![
+            let mut items = Vec::new();
+            if self.lobby.host_invite().is_some() {
+                items.push(
+                    item("Copy invite", Action::CopyInvite, Tone::Warm)
+                        .detail("Share privately with one friend"),
+                );
+            }
+            items.extend([
                 item("Meet at Bell House", Action::Meet, Tone::Normal)
                     .detail("Alderhorn   /   Bluebird powder"),
                 item("Disconnect", Action::Disconnect, Tone::Danger),
-            ]
+            ]);
+            items
         } else {
             let mut items = vec![
                 item("Host a run", Action::Host, Tone::Normal)
                     .detail("Show your local address to share with a friend"),
                 item("Join a friend", Action::Address, Tone::Normal)
-                    .detail("Enter the address from their screen"),
+                    .detail("Enter your friend’s local network address"),
             ];
             if HAS_TAILSCALE {
                 items.extend([
@@ -161,6 +254,14 @@ impl GameSession {
                         Tone::Normal,
                     )
                     .detail("Enter the host’s Tailscale address"),
+                ]);
+            }
+            if HAS_INTERNET {
+                items.extend([
+                    item("Host online", Action::InternetHost, Tone::Warm)
+                        .detail("Create a private Internet invite for one friend"),
+                    item("Join online", Action::InternetJoin, Tone::Warm)
+                        .detail("Paste or enter your friend’s invite"),
                 ]);
             }
             items
@@ -181,20 +282,21 @@ impl GameSession {
         } else if a.action_y {
             self.together(Action::Join);
         } else if a.confirm {
-            self.together(Lobby::key(self.lobby.focus));
+            self.together(self.lobby.entry_key(self.lobby.focus));
         } else {
             let i = self.lobby.focus;
+            let join = self.lobby.submit();
             self.lobby.focus = if a.up {
-                if i == JOIN {
-                    10
+                if i == join {
+                    join - 2
                 } else if i < 3 {
-                    JOIN
+                    join
                 } else {
                     i - 3
                 }
             } else if a.down {
-                if i == JOIN { 1 } else { (i + 3).min(JOIN) }
-            } else if i < JOIN && (a.left || a.right) {
+                if i == join { 1 } else { (i + 3).min(join) }
+            } else if i < join && (a.left || a.right) {
                 i / 3 * 3 + (i + if a.left { 2 } else { 1 }) % 3
             } else {
                 i
@@ -215,6 +317,19 @@ impl GameSession {
         self.lobby.error = None;
         match action {
             Action::Host if !entering && !connected => self.lobby.pending = Some(Way::Host),
+            Action::InternetHost if HAS_INTERNET && !entering && !connected => {
+                self.lobby.pending = Some(Way::InternetHost);
+            }
+            Action::InternetJoin if HAS_INTERNET && !entering && !connected => {
+                self.lobby.entering = true;
+                self.lobby.invite_entry = Some(String::new());
+                self.lobby.focus = PASTE;
+            }
+            Action::CopyInvite if connected => self.lobby.copy_invite(crate::clipboard::copy),
+            Action::PasteInvite if entering && self.lobby.invite_entry.is_some() => {
+                self.lobby
+                    .enter_invite(&crate::clipboard::paste().unwrap_or_default(), true);
+            }
             Action::Address | Action::Tailscale(_) if !entering && !connected => {
                 self.lobby.tailscale = match action {
                     Action::Tailscale(role) if HAS_TAILSCALE => Some(role),
@@ -225,11 +340,18 @@ impl GameSession {
                 self.lobby.focus = 0;
                 self.lobby.address.clear();
             }
+            Action::Key(ch) if entering && self.lobby.invite_entry.is_some() => {
+                self.lobby.enter_invite(&ch.to_string(), false);
+            }
             Action::Key(ch) if entering => self.lobby.type_address(&ch.to_string()),
             Action::Erase if entering => {
-                self.lobby.address.pop();
+                if let Some(code) = &mut self.lobby.invite_entry {
+                    code.pop();
+                } else {
+                    self.lobby.address.pop();
+                }
             }
-            Action::Join if entering => {
+            Action::Join if entering && self.lobby.invite_entry.is_none() => {
                 if self.lobby.address.parse::<std::net::Ipv4Addr>().is_err() {
                     let mut parts = self.lobby.address.split('.');
                     let help = if parts.clone().count() != 4 || parts.clone().any(str::is_empty) {
@@ -253,6 +375,21 @@ impl GameSession {
                     None => Way::Join(self.lobby.address.clone()),
                 });
             }
+            Action::Join if entering => {
+                let Some(code) = &mut self.lobby.invite_entry else {
+                    return;
+                };
+                match Way::internet_join(code) {
+                    Ok(way) => {
+                        code.clear();
+                        self.lobby.pending = Some(way);
+                    }
+                    Err(text) => {
+                        self.lobby.error = Some(text.into());
+                        return;
+                    }
+                }
+            }
             Action::Meet if connected => {
                 // The two machines may have last visited different worlds.
                 if self.settings.place != firn_world::HOME {
@@ -264,7 +401,10 @@ impl GameSession {
                 self.begin_drop_in();
                 return;
             }
-            Action::Disconnect if connected => self.lobby.disconnect = true,
+            Action::Disconnect if connected => {
+                self.lobby.invitation = None;
+                self.lobby.disconnect = true;
+            }
             _ => return,
         }
         self.play_ui(UiSound::Select);
@@ -276,6 +416,122 @@ mod tests {
     use super::*;
     use crate::net::{Company, Net, pretend};
     use std::{cell::Cell, rc::Rc};
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn online_join_is_explicit_and_the_pad_can_enter_and_clear_an_invite() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::OpenTogether);
+        // Wrapping up lands on Join online. Paste is a separate, focused action.
+        let up = MenuActions {
+            up: true,
+            ..Default::default()
+        };
+        let yes = MenuActions {
+            confirm: true,
+            ..Default::default()
+        };
+        game.step_together(up);
+        let join_focus = game.lobby.focus;
+        game.step_together(yes);
+        assert_eq!(game.lobby.entry_key(game.lobby.focus), Action::PasteInvite);
+        assert!(game.lobby.entering && game.lobby.address.is_empty());
+        game.step_together(up);
+        game.step_together(yes);
+        assert_eq!(game.lobby.invite_entry.as_deref(), Some("e"));
+        game.step_together(MenuActions {
+            action_x: true,
+            ..Default::default()
+        });
+        assert_eq!(game.lobby.invite_entry.as_deref(), Some(""));
+        game.step_together(MenuActions {
+            action_y: true,
+            ..Default::default()
+        });
+        assert!(game.lobby.error.is_some());
+        assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+        let code = "Ab3C".repeat(8);
+        for invalid in ["192.0.2.2", "code", &"a".repeat(33), &"g".repeat(32)] {
+            game.lobby.enter_invite(&code, true);
+            game.lobby.enter_invite(invalid, true);
+            assert!(game.lobby.error.is_some());
+            assert_eq!(game.lobby.invite_entry.as_deref(), Some(""));
+            game.together(Action::Join);
+            assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+        }
+        game.lobby.enter_invite(&code, true);
+        assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+        game.step_together(yes);
+        game.apply_command(UiCommand::Back);
+        assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+        assert!(game.lobby.invite_entry.is_none());
+        assert_eq!(game.lobby.focus, join_focus);
+        game.step_together(yes);
+        for ch in code.chars() {
+            game.together(Action::Key(ch));
+        }
+        assert_eq!(game.lobby.entry_key(game.lobby.focus), Action::Join);
+        game.step_together(yes);
+        assert_eq!(game.lobby.invite_entry.as_deref(), Some(""));
+        let clock = Rc::new(Cell::new(0.));
+        let delay: pretend::Delay = Rc::new(|_| 0.004);
+        let [mine, _other] = pretend::pair(&clock, &delay);
+        assert!(game.lobby.update(&mut None, |way| {
+            assert!(way.guest() && way == &Way::internet_join(&code).unwrap());
+            Ok(Net::new(Box::new(mine), "Joining".into()))
+        }));
+        assert!(game.lobby.guest && game.lobby.invite_entry.is_none());
+        assert!(!game.lobby.entering && game.lobby.address.is_empty());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn online_host_shows_only_the_active_invite() {
+        let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        game.apply_command(UiCommand::OpenTogether);
+        game.together(Action::InternetHost);
+        let clock = Rc::new(Cell::new(0.));
+        let delay: pretend::Delay = Rc::new(|_| 0.004);
+        let [mine, _other] = pretend::pair(&clock, &delay);
+        let mut link = None;
+        assert!(game.lobby.update(&mut link, |way| {
+            assert!(matches!(way, Way::InternetHost));
+            Ok(Net::new(Box::new(mine), "Waiting".into()))
+        }));
+        assert!(!game.lobby.guest);
+        game.company = Some(Company {
+            line: "Waiting".into(),
+            at: None,
+        });
+        let can_copy = |g: &GameSession| {
+            g.friends_menu()
+                .iter()
+                .any(|item| item.command == UiCommand::Together(Action::CopyInvite))
+        };
+        assert!(!can_copy(&game));
+        game.lobby.invitation = Some("abc".into());
+        assert!(!can_copy(&game));
+        game.lobby.invitation = Some("b".repeat(32));
+        assert!(can_copy(&game));
+        let mut clipboard = String::new();
+        game.lobby.copy_invite(|code| {
+            clipboard.push_str(code);
+            true
+        });
+        assert!(game.lobby.copied);
+        assert!(game.lobby.invitation.as_deref() == Some(clipboard.as_str()));
+        game.lobby.copy_invite(|_| false);
+        assert!(!game.lobby.copied && game.lobby.error.is_some());
+        game.lobby.invitation = None;
+        assert!(!can_copy(&game));
+        game.lobby.copy_invite(|_| unreachable!());
+        assert!(!game.lobby.copied);
+        game.lobby.invitation = Some("a".repeat(32));
+        game.together(Action::Disconnect);
+        assert!(!can_copy(&game));
+        assert!(game.lobby.update(&mut link, |_| unreachable!()));
+        assert!(link.is_none() && game.lobby.invitation.is_none());
+    }
 
     #[test]
     fn host_is_explicit_and_errors_can_be_retried_without_a_restart() {
