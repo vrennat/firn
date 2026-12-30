@@ -1,4 +1,4 @@
-# The adapter supplies $stage, $commit, $expectedGame and $expectedChecks.
+# The adapter supplies $stage, $commit, $phase and $expected for one executable.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 function Test-FirnInput([string] $file, [string] $expected) {
@@ -39,7 +39,7 @@ function Invoke-FirnCheck($name, $arguments, $seconds) {
         $log.Result | Set-Content -LiteralPath (Join-Path $dir 'stdout.txt')
         $err.Result | Set-Content -LiteralPath (Join-Path $dir 'stderr.txt')
         if ($proc.ExitCode -ne 0) {
-            ($log.Result -split '\r?\n' | Select-Object -Last 36) | Write-Host
+            ($log.Result -split '\r?\n' | Select-Object -Last 100) | Write-Host
             ($err.Result -split '\r?\n' | Select-Object -Last 10) | Write-Host
             throw "$name exited with $($proc.ExitCode)"
         }
@@ -51,15 +51,22 @@ function Invoke-FirnCheck($name, $arguments, $seconds) {
 }
 
 if ((Get-Item -LiteralPath $stage -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Unexpected stage'}
+if ($phase -eq 'win-tests') {
+    $checks = Join-Path $stage 'Checks.exe'
+    Test-FirnInput $checks $expected
+    Write-Output "Running desktop tests for $commit"
+    $threads = if ([Environment]::ProcessorCount -ge 12) {3} else {2}
+    $tests = Invoke-FirnCheck 'Checks' "--test-threads=$threads" 1200
+    $summary = @($tests -split '\r?\n' | Where-Object {$_ -match '^test result: ok\. '})
+    if ($summary.Count -ne 1) {throw 'Expected one desktop test suite'}
+    Test-FirnInput $checks $expected
+    Write-Output $summary[0]
+    Write-Output "Verified $commit Windows tests"
+    return
+}
+if ($phase -ne 'win-remote') {throw 'Unknown Windows phase'}
 $game = Join-Path $stage 'Firn.exe'
-$checks = Join-Path $stage 'Checks.exe'
-Test-FirnInput $game $expectedGame
-Test-FirnInput $checks $expectedChecks
-Write-Output "Running desktop tests for $commit"
-$tests = Invoke-FirnCheck 'Checks' '--test-threads=2' 1200
-$summary = @($tests -split '\r?\n' | Where-Object {$_ -match '^test result: ok\. '})
-if ($summary.Count -ne 1) {throw 'Expected one desktop test suite'}
-Write-Output $summary[0]
+Test-FirnInput $game $expected
 $result = Invoke-FirnCheck 'Firn' '--scenario shell --clip --out shell --size 1280x720' 240
 foreach ($marker in 'matched 1000 complete mountain snapshots','scenario shell completed cleanly','Saved 60 replay frames and restored the camera') {
     if (!$result.Contains($marker)) {throw "No proof of $marker"}
@@ -73,6 +80,5 @@ $logs = @(Get-ChildItem -LiteralPath (Join-Path $frames 'logbook\sessions') -Fil
 if ($logs.Count -ne 1 -or (Get-Content -LiteralPath $logs[0].FullName -TotalCount 1) -notmatch "commit=$commit ") {throw 'Wrong session revision'}
 $movies = @(Get-ChildItem -LiteralPath $frames -Filter 'Firn-clip-*.mp4' -File)
 if ($movies.Count -ne 1 -or $movies[0].Length -lt 4096) {throw 'Missing clip'}
-Test-FirnInput $game $expectedGame
-Test-FirnInput $checks $expectedChecks
+Test-FirnInput $game $expected
 Write-Output "Verified $commit on Windows"

@@ -20,7 +20,7 @@ Focused checks use an isolated profile. On a disk identity permission failure on
 
 ## Manual verification
 
-The package slot must fast-forward to the reviewed integration commit. The gate checks both trees again before packaging. All shell commands below stop on failure. Independent steps can run concurrently within the host's workload budget. Cross and windows share one Cargo cache, so run them in sequence.
+The package slot must fast-forward to the reviewed integration commit. The gate checks both trees again before packaging. All shell commands below stop on failure. Independent steps can run concurrently within the host's workload budget. Cross and windows share one Cargo cache. Once cross finishes, run win-tests on the Windows host while windows compiles. The Windows playtest can then run in a second isolated profile. Both results are required to package either platform.
 
 ```sh
 set -e
@@ -28,6 +28,7 @@ preview() { python3 -B packaging/private/preview.py "$@"; }
 preview freeze
 preview run suite
 preview run cross
+preview run win-tests
 preview run windows
 preview run mac
 preview run review
@@ -53,5 +54,5 @@ Each adapter exits successfully only after verifying its work. Report a separate
 
 * Review records an independent clearance for the exact commit.
 * The second Mac runs `shell.sh` with the checked executable, a clean scratch directory and the short commit.
-* A Windows host runs `test-windows.ps1` in a private directory with the verified `Firn.exe` and `Checks.exe`. Supply `$stage`, `$commit`, `$expectedGame` and `$expectedChecks`. Return the unfiltered test summary once. The gate compares both desktop results to the platform-specific ignored-test inventory.
+* Run `test-windows.ps1` in separate private directories for `win-tests` (Checks.exe) and `win-remote` (Firn.exe). Supply `$stage`, `$commit`, `$phase` and `$expected` (SHA-256 of that executable). Return the unfiltered test summary once. The gate compares both desktop results to the platform-specific ignored-test inventory.
 * Each scenario uses a disposable profile and must reach the final quit frame after recorded skiing, replay and clip export. Keep symbols and signed packages separate from disposable output.

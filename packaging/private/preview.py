@@ -28,7 +28,8 @@ STEPS = {
     'windows': (),
     'mac-local': ('mac',),
     'mac-remote': ('mac',),
-    'win-remote': ('windows', 'cross'),
+    'win-tests': ('cross',),
+    'win-remote': ('windows',),
 }
 GREEN = tuple(STEPS)
 STEPS.update({'pack-mac': GREEN, 'pack-win': GREEN, 'sign': ('pack-mac', 'pack-win')})
@@ -187,7 +188,7 @@ def evidence(batch: Path, step: str, data: bytes, span: list[int]):
     counts = {}
     if step == 'cross':
         require(any(Path(path).name == 'Checks.exe' for path in artifacts), 'missing Checks.exe')
-    if step == 'win-remote':
+    if step == 'win-tests':
         counts = desktop_tests(output)
         # The suite can finish later. Recheck on every use, including both pack gates.
         suite_note = batch / 'suite.ok'

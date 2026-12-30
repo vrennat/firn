@@ -103,7 +103,7 @@ class Build(Temporary):
             return
         step = Path(cmd[0]).name
         self.calls.append(step)
-        text = WIN if step == 'win-remote' else ''
+        text = WIN if step == 'win-tests' else ''
         if step in ('cross', 'mac', 'windows', 'pack-mac', 'pack-win', 'sign'):
             file = self.artifact(step)
             file.write_bytes(b'stable')
@@ -262,27 +262,44 @@ class Build(Temporary):
         self.output['suite'] = MAC + '    Running unittests src/lib.rs (deps/firn_sim-dead)\n' + OK
         preview.main(['run', 'suite'])
         preview.main(['run', 'windows'])
-        self.reject('run', 'win-remote')
+        self.reject('run', 'win-tests')
         self.output['cross'] = f"ARTIFACT {self.artifact('windows')}\nPASS cross {HEAD}\n"
         self.reject('run', 'cross')
         self.output.clear()
         preview.main(['run', 'cross'])
         for bad in ('', WIN * 2, WIN.replace('1040 passed', '1 passed'),
                     WIN.replace('62 ignored', '61 ignored'), WIN.replace('0 filtered', '2 filtered')):
-            self.output['win-remote'] = bad + f'PASS win-remote {HEAD}\n'
-            self.reject('run', 'win-remote')
+            self.output['win-tests'] = bad + f'PASS win-tests {HEAD}\n'
+            self.reject('run', 'win-tests')
+
+    def test_windows_tests_overlap_game_build_but_both_are_required(self):
+        preview.main(['freeze'])
+        preview.main(['run', 'cross'])
+        preview.main(['run', 'win-tests'])
+        self.reject('run', 'win-remote')
+        for step in preview.GREEN:
+            if step not in ('cross', 'win-tests', 'win-remote'):
+                preview.main(['run', step])
+        self.reject('run', 'pack-win')
+        self.reject('run', 'pack-mac')
+        preview.main(['run', 'win-remote'])
+        preview.main(['run', 'pack-win'])
+        self.artifact('windows').unlink()
+        self.assertFalse(preview.passed(self.batch, 'win-remote'))
+        self.assertTrue(preview.passed(self.batch, 'win-tests'))
+        self.assertFalse(preview.passed(self.batch, 'pack-win'))
 
     def test_parallel_windows_count_checked_before_packaging(self):
         preview.main(['freeze'])
-        self.output['win-remote'] = WIN.replace('62 ignored', '61 ignored') + f'PASS win-remote {HEAD}\n'
+        self.output['win-tests'] = WIN.replace('62 ignored', '61 ignored') + f'PASS win-tests {HEAD}\n'
         for step in (*preview.GREEN[1:], 'suite'):
             preview.main(['run', step])
         self.reject('run', 'pack-win')
         self.output.clear()
-        preview.main(['run', 'win-remote'])
+        preview.main(['run', 'win-tests'])
         preview.main(['run', 'pack-win'])
         self.artifact('cross').unlink()
-        self.assertFalse(preview.passed(self.batch, 'win-remote'))
+        self.assertFalse(preview.passed(self.batch, 'win-tests'))
 
     def test_slots_and_wip(self):
         preview.main(['take', 'client', 'work/client'])
