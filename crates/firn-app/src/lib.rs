@@ -158,10 +158,34 @@ fn find_mountain(id: &str) -> Result<&'static std::sync::Arc<firn_world::Mountai
         .ok_or_else(|| format!("Unknown mountain {id}. Try --mountain {}", firn_world::HOME))
 }
 
+// These headless probes are standalone. Do not let another option consume
+// one as a file or address, or expose an invitation through the usual CLI.
+#[cfg(not(target_arch = "wasm32"))]
+fn invite_robot(args: &[String]) -> Result<Option<(net::Role, &str)>, &'static str> {
+    let role = |flag: &str| match flag {
+        "--robot-invite-host" => Some(net::Role::Host),
+        "--robot-invite-join" => Some(net::Role::Join),
+        _ => None,
+    };
+    if let [flag, seconds] = args
+        && let Some(side) = role(flag)
+        && role(seconds).is_none()
+    {
+        return Ok(Some((side, seconds)));
+    }
+    if args.iter().any(|arg| role(arg).is_some()) {
+        return Err("An invitation robot takes only a duration in seconds.");
+    }
+    Ok(None)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run() -> Result<(), String> {
     logbook::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((role, seconds)) = invite_robot(&args)? {
+        return net::robot::invite(role, seconds);
+    }
     let (choice, rest) = Choice::parse(&args)?;
     match rest {
         [] => shell::run(None, choice),
@@ -691,6 +715,35 @@ mod tests {
         assert_eq!(returning.place, firn_world::HOME);
         assert_eq!(returning.drop_index, 12);
         assert_eq!(returning.drops.get("sidetrack"), Some(&3));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn invitation_robots_take_only_a_duration() {
+        for (flag, side) in [
+            ("--robot-invite-host", net::Role::Host),
+            ("--robot-invite-join", net::Role::Join),
+        ] {
+            let args = [flag, "60"].map(String::from);
+            assert_eq!(invite_robot(&args), Ok(Some((side, "60"))));
+            for args in [
+                vec![flag],
+                vec![flag, "60", "more"],
+                vec![flag, "--robot-invite-host"],
+                vec!["--host", flag, "60"],
+                vec!["--join", flag],
+                vec!["--rhythm", "solo.wav", flag, "60"],
+                vec![flag, "60", "--rhythm", "solo.wav"],
+            ] {
+                assert!(
+                    invite_robot(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err()
+                );
+            }
+        }
+        assert_eq!(
+            invite_robot(&["--host", "--robot", "60"].map(String::from)),
+            Ok(None)
+        );
     }
 
     #[cfg(not(target_arch = "wasm32"))]
