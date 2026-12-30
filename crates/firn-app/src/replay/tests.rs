@@ -762,3 +762,34 @@ fn frequent_jumps_keep_the_full_window_within_the_recording_budget() {
         }
     }
 }
+
+#[test]
+fn a_second_mode_change_cannot_reuse_a_pose_from_before_clear() {
+    let mut tape = ReplayBuffer::new(&ReplayConfig::default());
+    let record = |tape: &mut ReplayBuffer, tick, time, x, mode| {
+        let s = Snapshot {
+            tick,
+            time,
+            com: DVec3::new(x, 1., 0.),
+            mode,
+            ..Default::default()
+        };
+        tape.record(&s, &[], &[]);
+    };
+    use SkierMode::{Airborne, Skiing};
+    // Leave a different run's 9 ms pose in the second physical ring slot.
+    record(&mut tape, 8000, 8., 0., Skiing);
+    record(&mut tape, 8009, 8.009, 50., Skiing);
+    tape.clear();
+
+    record(&mut tape, 1000, 1., 0., Skiing);
+    record(&mut tape, 1003, 1.003, 0.03, Skiing);
+    // Saving the skipped 3 ms pose consumes that second slot. The landing
+    // follows immediately, without another skipped tick to replace it.
+    record(&mut tape, 1005, 1.005, 0.05, Airborne);
+    record(&mut tape, 1010, 1.010, 0.10, Skiing);
+    let clip = tape.freeze_clip();
+    let ticks: Vec<_> = clip.snapshots.iter().map(|s| s.snapshot.tick).collect();
+    assert_eq!(ticks, [1000, 1003, 1005, 1010]);
+    assert!(clip.snapshots.iter().all(|s| s.segment_id == 0));
+}

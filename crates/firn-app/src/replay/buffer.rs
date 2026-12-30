@@ -361,7 +361,7 @@ impl ReplayBuffer {
 
     pub fn clear(&mut self) {
         self.snapshots.clear();
-        self.skipped.record_time = 0.0;
+        self.skipped.record_time = f64::NEG_INFINITY;
         self.events.clear();
         self.spray.clear();
         self.marks.clear();
@@ -470,6 +470,9 @@ impl ReplayBuffer {
             {
                 std::mem::swap(self.snapshots.push_slot(), &mut self.skipped);
             }
+            // A swapped-out slot can belong to a previous run. Only a new
+            // skipped tick may supply a pose for the next transition.
+            self.skipped.record_time = f64::NEG_INFINITY;
             self.snapshots.push_slot().write_from(t, seg, snap);
             let next = self.next_sample_record_time.unwrap_or(t);
             if is_cut || t >= next - 1e-9 {
