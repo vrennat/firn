@@ -318,14 +318,17 @@ fn siding_softens_a_diagonal_crossing_without_catching_the_skier() {
     assert!(broad < 2400., "diagonal load {broad} N");
 
     let current = w.rails().to_vec();
-    let center = w.surface(1852., 2094.5);
-    let edge = w.surface(1849.8, 2093.);
+    // Sample the same centre and shoulder as the lip moves on the mountain.
+    let lip = current[i].lip();
+    let shoulder = lip.top - lip.along * 1.5 - current[i].at(0.).left * 2.2;
+    let center = w.surface(lip.top.x, lip.top.z);
+    let edge = w.surface(shoulder.x, shoulder.z);
     let old: firn_sim::sim::Setup = ron::from_str("()").unwrap();
     w.select_siding(old.original_siding);
     assert_eq!(w.rails()[i].lip().half, 1.3);
     assert_eq!(w.rails()[i].plan.lip.gap, 0.5);
-    assert_eq!(w.surface(1852., 2094.5), center);
-    assert!(edge.height > w.surface(1849.8, 2093.).height + 0.15);
+    assert_eq!(w.surface(lip.top.x, lip.top.z), center);
+    assert!(edge.height > w.surface(shoulder.x, shoulder.z).height + 0.15);
     for (j, r) in current.iter().enumerate() {
         if j != i {
             assert_eq!(w.rails()[j], *r, "{}", r.plan.name);
@@ -337,5 +340,5 @@ fn siding_softens_a_diagonal_crossing_without_catching_the_skier() {
     let fresh: firn_sim::sim::Setup = ron::from_str(&encoded).unwrap();
     w.select_siding(fresh.original_siding);
     assert_eq!(w.rails(), current);
-    assert_eq!(w.surface(1849.8, 2093.), edge);
+    assert_eq!(w.surface(shoulder.x, shoulder.z), edge);
 }
