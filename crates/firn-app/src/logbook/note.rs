@@ -35,7 +35,7 @@ impl Note {
     pub fn path(&self) -> String {
         format!("marks/mark-{}-{}.png", self.unix, self.ms)
     }
-    pub fn line(&self, session: &str, run: &str, before: &str) -> String {
+    pub fn line(&self, session: &str, commit: &str, run: &str, before: &str) -> String {
         let file = if self.picture.is_some() {
             self.path()
         } else {
@@ -48,8 +48,12 @@ impl Note {
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
         format!(
-            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} {} before_10s={before} text=\"{text}\"\n",
-            self.ms, self.unix, self.ms, self.facts
+            "{} note unix_ms={} session={session} session_ms={} picture={file} run={run} tick={tick} version={} commit={commit} {} before_10s={before} text=\"{text}\"\n",
+            self.ms,
+            self.unix,
+            self.ms,
+            crate::version::release(),
+            self.facts
         )
     }
 }
@@ -59,6 +63,7 @@ impl Logbook {
         let ms = self.sink.ms();
         let s = ridge.map_or(&game.last_snapshot, |(snap, _)| snap);
         let tick = (ridge.is_none()
+            && !game.ride.is_playing_back()
             && matches!(
                 game.screen,
                 Screen::Skiing | Screen::Pause | Screen::Replay | Screen::MountainMap
@@ -107,7 +112,8 @@ impl Logbook {
         };
         let [spin, flip] = s.trick.turned.map(|r| r.to_degrees().round() as i32);
         let facts = format!(
-            "screen={} place={place} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} {scene} fps={:.1} picture_size={}x{}",
+            "ski_controls={:?} screen={} place={place} pos={:.1},{:.1},{:.1} speed_mps={:.2} skier={:?} spin={spin} flip={flip} grab={:?} {scene} fps={:.1} picture_size={}x{}",
+            game.settings.ski_controls,
             screen_name(game.screen),
             s.com.x,
             s.com.y,

@@ -277,6 +277,8 @@ fn files(
 fn report(root: &Path) -> std::io::Result<String> {
     fs::metadata(root)?;
     let sessions = files(root, "sessions", "session-", ".log")?;
+    let mut runs = files(root, "marks/runs", "run-", ".csv")?;
+    runs.extend(files(root, "runs", "run-", ".csv")?);
     let mut notes = String::from("Feedback notes\n");
     let mut summary = String::from("\nSessions and runs\n");
     let mut details = String::from("\nTiming and errors\n");
@@ -288,7 +290,7 @@ fn report(root: &Path) -> std::io::Result<String> {
     } else {
         String::new()
     };
-    let mut note = |line: &str, events: &[Event]| {
+    let mut note = |line: &str, header: &str, events: &[Event]| {
         let id = (
             field(line, "session").to_owned(),
             field(line, "session_ms").to_owned(),
@@ -299,9 +301,24 @@ fn report(root: &Path) -> std::io::Result<String> {
         let text = line.split_once(" text=").map_or("", |(_, s)| s);
         let v = |key| field(line, key);
         let ms = number(line, "session_ms") as u64;
+        let commit = match (v("commit"), field(header, "commit")) {
+            ("", "") => "unknown",
+            ("", old) => old,
+            (stamp, _) => stamp,
+        };
+        let layout = match v("ski_controls") {
+            "" => "unknown",
+            layout => layout,
+        };
+        // Look up a filename only in the inventory, never open a path from a note.
+        let status = match v("run") {
+            "" | "none" => "unavailable",
+            name if runs.contains_key(name) => "available",
+            _ => "missing",
+        };
         let _ = writeln!(
             notes,
-            "  {} +{ms}ms {text}\n    picture={} run={} tick={} place={} skier={} camera={}\n    preceding 10s {}",
+            "  {} +{ms}ms {text}\n    picture={} run={} tick={} run_status={status} commit={commit} ski_controls={layout} place={} skier={} camera={}\n    preceding 10s {}",
             v("session"),
             v("picture"),
             v("run"),
@@ -359,7 +376,7 @@ fn report(root: &Path) -> std::io::Result<String> {
                     }
                     detail(&mut body, e, &events, offscreen);
                 }
-                "note" => note(e.line, &events),
+                "note" => note(e.line, header, &events),
                 "volume" => volume(&mut body, e, &events),
                 "error" | "panic" | "prev_session" | "limit" | "dropped" => {
                     let _ = writeln!(body, "  {}", e.line);
@@ -385,13 +402,11 @@ fn report(root: &Path) -> std::io::Result<String> {
         }
     }
     for line in saved.lines() {
-        note(line, &[]);
+        note(line, "", &[]);
     }
     if seen.is_empty() {
         notes.push_str("  none\n");
     }
-    let mut runs = files(root, "marks/runs", "run-", ".csv")?;
-    runs.extend(files(root, "runs", "run-", ".csv")?);
     for (name, path) in runs {
         let csv = fs::read_to_string(path)?;
         let rows = frames::rows(&csv);

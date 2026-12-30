@@ -201,6 +201,31 @@ fn append(path: &Path, line: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+// A repeated mark may already have a retained copy. If retention fails,
+// keep the live filename only while it is still a regular recording.
+fn note_run<'a>(root: &Path, note: &Note, run: &'a str, out: &mut String) -> &'a str {
+    if note.tick.is_none() || run == "none" {
+        return "none";
+    }
+    let marks = root.join("marks");
+    let copies = marks.join("runs");
+    let can_retain = directory(&marks) && directory(&copies);
+    let retained = copies.join(run);
+    if can_retain && retained.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return run;
+    }
+    let live = root.join("runs");
+    let file = live.join(run);
+    if !directory(&live) || !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        let _ = writeln!(out, "{} error source=run_missing", note.ms);
+        return "none";
+    }
+    if !can_retain || fs::hard_link(file, retained).is_err() {
+        let _ = writeln!(out, "{} error source=run_link", note.ms);
+    }
+    run
+}
+
 fn write_session(
     root: PathBuf,
     unix: u64,
@@ -221,6 +246,12 @@ fn write_session(
     let mut file = directory(&dir)
         .then(|| File::create_new(dir.join(&session)).ok())
         .flatten();
+    // Reuse the host stamp, including the bundle commit on macOS.
+    let commit = header
+        .split_ascii_whitespace()
+        .find_map(|word| word.strip_prefix("commit="))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unbundled");
     let mut out = format!(
         "0 session unix_ms={unix} version={} {header}\n",
         crate::version::release()
@@ -264,7 +295,8 @@ fn write_session(
             Msg::Save(note, ack) => {
                 // A retry may follow another mark or a new run.
                 let (run, before) = note.context.get().expect("mark precedes save");
-                let line = note.line(&session, run, before);
+                let run = note_run(&root, &note, run, &mut out);
+                let line = note.line(&session, commit, run, before);
                 let saved = append(&root.join("notes.log"), &line);
                 let closing = ack.is_none_or(|ack| ack.send(saved.is_ok()).is_err());
                 if saved.is_err() {
@@ -273,13 +305,6 @@ fn write_session(
                 // Keep a last copy in the session if there is no UI left for retry.
                 if saved.is_ok() || closing {
                     out.push_str(&line);
-                    if note.tick.is_some()
-                        && run != "none"
-                        && directory(&marks)
-                        && directory(&copies)
-                    {
-                        let _ = fs::hard_link(root.join("runs").join(run), copies.join(run));
-                    }
                     let path = root.join(note.path());
                     if let Some((gpu, tex)) = note.picture
                         && (!directory(&marks) || !pictures.send(note.ms, path, gpu, tex))

@@ -358,7 +358,7 @@ fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
             .note
             .take()
             .unwrap()
-            .line("test", "previous.csv", "slow:0/1");
+            .line("test", "unbundled", "previous.csv", "slow:0/1");
         assert!(line.contains("run=none tick=none"), "{line}");
         assert!(
             line.contains("place=afterglow drop=none ridge_tick=4321 music_s=2.821 pos=-13.0,")
@@ -366,11 +366,11 @@ fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
         assert!(line.contains("camera=Afterglow steer=0.610"));
         game.note_open = false;
         book.begin_note(&mut game, size, None);
-        let mountain = book
-            .note
-            .take()
-            .unwrap()
-            .line("test", "previous.csv", "slow:0/1");
+        let mountain =
+            book.note
+                .take()
+                .unwrap()
+                .line("test", "unbundled", "previous.csv", "slow:0/1");
         assert!(mountain.contains("run=previous.csv tick="));
         assert!(!mountain.contains("ridge_tick="));
         game.note_open = false;
@@ -422,4 +422,109 @@ fn first_ski_frame_must_not_link_the_previous_run() {
         "{log}"
     );
     assert!(links[1].contains("run file=none "), "{log}");
+}
+
+#[test]
+fn tape_feedback_cannot_claim_the_live_run() {
+    let (root, mut game, mut book) = trial("tape-note");
+    game.apply_command(UiCommand::DropTestHill);
+    game.start_recording();
+    game.step_frame(
+        0.05,
+        InputFrame::default(),
+        Default::default(),
+        MenuActions::default(),
+    );
+    let mut runs = crate::runlog::RunLog::new(root.join("runs"));
+    runs.frame(&game, |_| glam::DVec3::ZERO);
+    let stamp = runs.recording(game.ride.start().0).unwrap();
+    book.watch_run(&game, &runs);
+
+    let tape = game.ride.stop_recording().unwrap();
+    game.start_playback(tape).unwrap();
+    game.step_frame(
+        0.01,
+        InputFrame::default(),
+        Default::default(),
+        MenuActions::default(),
+    );
+    assert!(game.ride.is_playing_back());
+    runs.frame(&game, |_| glam::DVec3::ZERO);
+    book.watch_run(&game, &runs);
+    game.settings.ski_controls = crate::settings::SkiControls::TriggerTurns;
+    book.begin_note(&mut game, [1280, 720], None);
+    game.settings.ski_controls = crate::settings::SkiControls::Classic;
+    book.save_note(false);
+    book.shutdown();
+    drop(runs);
+    let text = fs::read_to_string(root.join("notes.log")).unwrap();
+    let linked = root.join(format!("marks/runs/run-{stamp}.csv")).exists();
+    fs::remove_dir_all(root).unwrap();
+    assert!(text.contains("run=none tick=none") && !linked, "{text}");
+    assert!(text.contains("ski_controls=TriggerTurns"), "{text}");
+    assert!(text.contains("commit="), "{text}");
+}
+
+#[test]
+fn notes_keep_the_actual_layout_and_only_reference_available_runs() {
+    use crate::settings::SkiControls;
+    let (root, mut game, mut book) = trial("note-sources");
+    game.apply_command(UiCommand::DropTestHill);
+    let runs = root.join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("run-7.csv"), "tick,frame_ms\n2,8\n").unwrap();
+    // Force a retention failure while the source file is still available.
+    fs::write(runs.join("run-9.csv"), "tick,frame_ms\n2,8\n").unwrap();
+    fs::create_dir_all(root.join("marks/runs/run-9.csv")).unwrap();
+    for (stamp, layout) in [
+        (7, SkiControls::TwoFeet),
+        (7, SkiControls::Classic),
+        (8, SkiControls::TriggerTurns),
+        (9, SkiControls::Classic),
+    ] {
+        book.sink.send(Msg::Run(0, Some(stamp), String::new()));
+        game.settings.ski_controls = layout;
+        book.begin_note(&mut game, [1280, 720], None);
+        game.settings.ski_controls = SkiControls::Classic;
+        book.save_note(false);
+        game.note_open = false;
+    }
+    book.shutdown();
+    let text = fs::read_to_string(root.join("notes.log")).unwrap();
+    let linked = root.join("marks/runs/run-7.csv").is_file();
+    let session = fs::read_dir(root.join("sessions"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let session = fs::read_to_string(session.path()).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let commit = session
+        .lines()
+        .next()
+        .unwrap()
+        .split_ascii_whitespace()
+        .find(|s| s.starts_with("commit="))
+        .unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(session.contains("error source=run_missing"));
+    assert_eq!(session.matches("error source=run_link").count(), 1);
+    assert!(
+        linked && lines[..2].iter().all(|l| l.contains("run=run-7.csv ")),
+        "{text}"
+    );
+    assert!(lines[2].contains("run=none "), "{text}");
+    assert!(lines[3].contains("run=run-9.csv "), "{text}");
+    for (line, layout) in lines
+        .iter()
+        .zip(["TwoFeet", "Classic", "TriggerTurns", "Classic"])
+    {
+        assert!(line.contains(commit) && session.contains(line), "{line}");
+        assert!(line.contains(&format!("ski_controls={layout} ")), "{line}");
+        assert!(
+            line.contains(&format!("version={} ", crate::version::release())),
+            "{line}"
+        );
+    }
 }
