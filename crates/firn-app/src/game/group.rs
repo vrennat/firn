@@ -9,6 +9,7 @@ pub(super) struct Group {
     offline: Option<Offline>,
     meet: bool,
     departed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) join_on_arrival: bool,
     destination: Option<(String, usize)>,
 }

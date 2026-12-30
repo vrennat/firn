@@ -251,6 +251,10 @@ pub enum UiCommand {
     GoHome,
     OpenTogether,
     Together(lobby::Action),
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "direct navigation is a native capture command")
+    )]
     GoPlaces,
     SelectPlacesTab(PlacesTab),
     SelectPlace(usize),
@@ -279,6 +283,7 @@ pub enum UiCommand {
     QuitToTitle,
     DropIn,
     ScoutDrop,
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     SelectDrop(usize),
     SelectOverviewTab(OverviewTab),
     SelectWeather(usize),

@@ -420,6 +420,7 @@ impl GameSession {
                 self.begin_drop_in();
             }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
+            #[cfg(any(test, not(target_arch = "wasm32")))]
             UiCommand::SelectDrop(i) => {
                 if i >= self.drop_infos.len() {
                     return;
