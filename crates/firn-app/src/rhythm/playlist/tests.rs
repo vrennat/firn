@@ -76,14 +76,14 @@ fn player_shortcuts_are_only_available_in_menu_and_defer_to_navigation() {
     ] {
         assert_eq!(Action::shortcut(other), None);
     }
-    // An invalid pair is discoverable, but can never open an audio device.
+    // The worker parks with a valid pair until volume is enabled.
     let tmp = std::env::temp_dir();
     // Resolve /var on macOS without turning a Windows drive into a verbatim path.
     #[cfg(unix)]
     let tmp = tmp.canonicalize().unwrap();
     let dir = tmp.join(format!("firn-menu-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("01.wav"), b"fixture").unwrap();
+    std::fs::write(dir.join("01.wav"), crate::rhythm::soundtrack::wav()).unwrap();
     std::fs::write(dir.join("01.txt"), b"Title\nArtist").unwrap();
     let mut game = session();
     let mut r = Rhythm::default();
@@ -127,9 +127,10 @@ fn player_shortcuts_are_only_available_in_menu_and_defer_to_navigation() {
     game.note_open = false;
     r.soundtrack_input(&game, toggle);
     assert!(!r.listening);
-    // The first actual Play discovers that the data is malformed. Don't leave
-    // a stuck Pause button or repeat the error after the worker has stopped.
+    // Don't leave a stuck Pause button or repeat the error after losing
+    // an output device. Simulate this without opening a real device.
     r.soundtrack_input(&game, toggle);
+    r.soundtrack.as_ref().unwrap().simulate_device_loss();
     r.sync_soundtrack(&mut game, true);
     let start = std::time::Instant::now();
     while r.listening {

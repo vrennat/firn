@@ -19,7 +19,7 @@ impl Rhythm {
         }
     }
 
-    fn choices(&self, game: &GameSession) -> &[Choice] {
+    fn choices(&self, game: &GameSession) -> [Option<&Choice>; 2] {
         if game.screen != Screen::Title
             || !solo(game)
             || game.confirm.is_some()
@@ -29,13 +29,20 @@ impl Rhythm {
             || self.loading.is_some() && self.cancel.stopped()
             || self.afterglow_active() && self.selected().is_none()
         {
-            return &[];
+            return [None; 2];
         }
-        self.soundtrack.as_ref().map_or(&[], Soundtrack::choices)
+        self.soundtrack
+            .as_ref()
+            .map_or([None; 2], Soundtrack::choices)
     }
 
     fn choose(&mut self, game: &mut GameSession, number: usize) {
-        let Some(choice) = self.choices(game).iter().find(|c| c.credit.0 == number) else {
+        let Some(choice) = self
+            .choices(game)
+            .into_iter()
+            .flatten()
+            .find(|c| c.credit.0 == number)
+        else {
             return;
         };
         if let Some(selected) = self.selected() {
@@ -74,7 +81,7 @@ impl Rhythm {
     ) {
         let choices = self.choices(game);
         let mut height = 98.;
-        if visible && offline && !choices.is_empty() {
+        if visible && offline && choices.iter().any(Option::is_some) {
             height = card_height(choices, self.selected());
             if let Some(slot) = panel(
                 ctx,
@@ -96,8 +103,12 @@ impl Rhythm {
     }
 }
 
-fn card_height(choices: &[Choice], selected: Option<usize>) -> f32 {
-    let count = if selected.is_some() { 1 } else { choices.len() };
+fn card_height(choices: [Option<&Choice>; 2], selected: Option<usize>) -> f32 {
+    let count = if selected.is_some() {
+        1
+    } else {
+        choices.iter().flatten().count()
+    };
     71. + count as f32 * 38.
 }
 
@@ -114,7 +125,7 @@ fn panel(
     theme: &UiTheme,
     game: &GameSession,
     device: InputDevice,
-    choices: &[Choice],
+    choices: [Option<&Choice>; 2],
     selected: Option<usize>,
     loading: bool,
 ) -> Option<usize> {
@@ -155,7 +166,8 @@ fn panel(
             );
             let mut clicked = None;
             for (i, choice) in choices
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter(|c| selected.is_none_or(|n| n == c.credit.0))
                 .enumerate()
             {

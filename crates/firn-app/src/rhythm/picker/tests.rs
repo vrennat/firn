@@ -26,7 +26,7 @@ fn fixture(name: &str) -> (PathBuf, Rhythm) {
     }
     let music = Soundtrack::new(dir.clone());
     let start = Instant::now();
-    while !music.available() {
+    while !music.available() || music.choices().iter().any(Option::is_none) {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -148,7 +148,7 @@ fn check_title_layout(name: &str, credits: bool) {
 fn only_a_fresh_solo_title_choice_can_load_and_cancel() {
     let (dir, mut r) = fixture("pick-guards");
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();
-    assert!(Rhythm::default().choices(&game).is_empty());
+    assert!(Rhythm::default().choices(&game).iter().all(Option::is_none));
     let first = MenuActions {
         outfit_prev: true,
         ..Default::default()

@@ -12,10 +12,21 @@ type Credit = (usize, String, String);
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::rhythm) struct Choice {
-    directory: PathBuf,
     pub(in crate::rhythm) credit: Credit,
-    audio: Stamp,
-    text: Stamp,
+    location: Location,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Location {
+    Pair {
+        directory: PathBuf,
+        audio: Stamp,
+        text: Stamp,
+    },
+    // Both players decode the same verified bytes. Eviction, a read-only
+    // cache, or a later disk edit cannot change the title selection.
+    #[cfg(any(feature = "grpc", test))]
+    Recording(std::sync::Arc<Vec<u8>>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -59,22 +70,37 @@ impl Source {
 
     pub(super) fn choice(&mut self, directory: &Path, cancel: &Cancel) -> Option<Choice> {
         Some(Choice {
-            directory: directory.to_owned(),
-            audio: Stamp::of(&self.audio)?,
-            text: Stamp::of(&self.text)?,
             credit: self.credit(cancel)?,
+            location: Location::Pair {
+                directory: directory.to_owned(),
+                audio: Stamp::of(&self.audio)?,
+                text: Stamp::of(&self.text)?,
+            },
         })
     }
 }
 
 impl Choice {
+    #[cfg(any(feature = "grpc", test))]
+    pub(super) fn recording(credit: Credit, bytes: std::sync::Arc<Vec<u8>>) -> Self {
+        Self {
+            credit,
+            location: Location::Recording(bytes),
+        }
+    }
+
     pub(in crate::rhythm) fn load(self, cancel: &Cancel) -> Result<decode::Song, &'static str> {
         cancel.check()?;
-        let mut source = discover(&self.directory)
+        let directory = match &self.location {
+            Location::Pair { directory, .. } => directory,
+            #[cfg(any(feature = "grpc", test))]
+            Location::Recording(bytes) => return decode::mp3(bytes, cancel),
+        };
+        let mut source = discover(directory)
             .into_iter()
             .find(|s| s.number == self.credit.0)
             .ok_or("Track unavailable. Check the soundtrack folder.")?;
-        if source.choice(&self.directory, cancel).as_ref() != Some(&self) {
+        if source.choice(directory, cancel).as_ref() != Some(&self) {
             return Err("Track changed. Restart Firn to refresh the list.");
         }
         let bytes =

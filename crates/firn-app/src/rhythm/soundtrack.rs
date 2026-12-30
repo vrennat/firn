@@ -1,6 +1,8 @@
-//! Optional local soundtrack. The worker owns file I/O, decoding, and the
-//! stream's lifetime. Only the callback moves the playhead. No song paths
+//! Native soundtrack. Workers own I/O, decoding and the stream lifetime.
+//! Only the callback moves the playhead. No song paths
 //! or credits are logged, serialized or passed to the gameplay recorder.
+#[cfg(feature = "grpc")]
+mod catalog;
 mod installed;
 pub(super) use installed::Choice;
 
@@ -22,11 +24,13 @@ use std::{
 struct Shared {
     cancel: Cancel,
     available: AtomicBool,
+    loading: AtomicBool,
     volume: AtomicU32,
     commands: AtomicU32,
     current: AtomicUsize,
-    choices: OnceLock<Vec<Choice>>,
-    credits: OnceLock<Vec<(usize, String, String)>>,
+    // Each slot is published once. The device callback never waits for a
+    // later download, allocates, or drops an old track.
+    tracks: [OnceLock<Track>; 2],
 }
 
 pub(crate) struct Soundtrack {
@@ -53,14 +57,29 @@ impl Soundtrack {
         self.shared.available.load(Ordering::Acquire) && !self.shared.cancel.stopped()
     }
 
-    pub(super) fn choices(&self) -> &[Choice] {
-        self.shared.choices.get().map_or(&[], Vec::as_slice)
+    pub(super) fn finished(&self) -> bool {
+        self.shared.cancel.stopped()
+            || self
+                .worker
+                .as_ref()
+                .is_none_or(thread::JoinHandle::is_finished)
+    }
+
+    pub(super) fn choices(&self) -> [Option<&Choice>; 2] {
+        self.shared
+            .tracks
+            .each_ref()
+            .map(|slot| slot.get().map(|track| &track.choice))
     }
 
     #[cfg(test)]
     pub(super) fn simulate_loaded_credits(&self) {
-        let credits = self.choices().iter().map(|c| c.credit.clone()).collect();
-        self.shared.credits.set(credits).unwrap();
+        self.shared.current.store(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn simulate_device_loss(&self) {
+        self.shared.cancel.stop();
     }
 
     pub(crate) fn volume(&self, master: Option<f32>) {
@@ -70,7 +89,7 @@ impl Soundtrack {
             .min(1.);
         if self.shared.volume.swap(gain.to_bits(), Ordering::Relaxed) == 0
             && gain > 0.
-            && self.shared.credits.get().is_none()
+            && self.shared.current.load(Ordering::Relaxed) == 0
             && let Some(worker) = &self.worker
         {
             worker.thread().unpark();
@@ -91,8 +110,8 @@ impl Soundtrack {
         if !self.available() {
             return None;
         }
-        let index = self.shared.current.load(Ordering::Relaxed);
-        let (number, title, artist) = self.shared.credits.get()?.get(index)?;
+        let index = self.shared.current.load(Ordering::Relaxed).checked_sub(1)?;
+        let (number, title, artist) = &self.shared.tracks[index].get()?.choice.credit;
         Some((*number, title, artist))
     }
 }
@@ -106,27 +125,59 @@ impl Drop for Soundtrack {
     }
 }
 
-fn play(directory: PathBuf, state: &Arc<Shared>) -> Option<()> {
-    let mut sources = discover(&directory);
-    if sources.is_empty() {
-        return None;
+impl Shared {
+    fn publish(&self, choice: Choice, song: decode::Song) {
+        let Ok(level) = soundcheck::volume(&song, &self.cancel) else {
+            return;
+        };
+        let index = choice.credit.0 - 1;
+        let _ = self.tracks[index].set(Track {
+            song,
+            level,
+            choice,
+        });
     }
-    let choices = sources
-        .iter_mut()
-        .filter_map(|s| s.choice(&directory, &state.cancel))
-        .collect();
-    state.choices.set(choices).ok()?;
-    state.available.store(true, Ordering::Release);
-    while state.volume.load(Ordering::Relaxed) == 0 && !state.cancel.stopped() {
+
+    fn wait_for_audio(&self) -> Option<usize> {
+        while !self.cancel.stopped() {
+            // Read completion first so the final publication is visible.
+            let pending = self.loading.load(Ordering::Acquire);
+            let first = self.tracks.iter().position(|slot| slot.get().is_some());
+            if !pending && first.is_none() {
+                break;
+            }
+            self.available.store(true, Ordering::Release);
+            if first.is_some() && self.volume.load(Ordering::Relaxed) != 0 {
+                return first;
+            }
+            thread::park();
+        }
+        None
+    }
+}
+
+fn play(directory: PathBuf, state: &Arc<Shared>) -> Option<()> {
+    // Validate both local files first. A bad pair cannot mask a good
+    // recording or poison the other slot.
+    for source in discover(&directory) {
+        if let Some((choice, song)) = source.load(&directory, &state.cancel) {
+            state.publish(choice, song);
+        }
+    }
+    #[cfg(feature = "grpc")]
+    if !cfg!(test) {
+        catalog::fill(state);
+    }
+    let first = state.wait_for_audio()?;
+    let _stream = start(state, first)?;
+    while !state.cancel.stopped() {
         thread::park();
     }
-    let (credits, tracks): (Vec<_>, Vec<_>) = sources
-        .into_iter()
-        .filter_map(|source| source.load(&state.cancel))
-        .unzip();
-    if tracks.is_empty() || state.cancel.stopped() {
-        return None;
-    }
+    Some(())
+}
+
+fn start(state: &Arc<Shared>, index: usize) -> Option<cpal::Stream> {
+    state.cancel.check().ok()?;
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
     let output = match config.sample_format() {
@@ -136,23 +187,20 @@ fn play(directory: PathBuf, state: &Arc<Shared>) -> Option<()> {
         SampleFormat::U16 => output::<u16>,
         _ => return None,
     };
-    let stream = output(&device, config.into(), tracks, state.clone()).ok()?;
+    let stream = output(&device, config.into(), index, state.clone()).ok()?;
+    state.current.store(index + 1, Ordering::Relaxed);
     stream.play().ok()?;
-    state.credits.set(credits).ok()?;
-    while !state.cancel.stopped() {
-        thread::park();
-    }
-    Some(())
+    Some(stream)
 }
 
 fn output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
-    tracks: Vec<Track>,
+    index: usize,
     state: Arc<Shared>,
 ) -> Result<cpal::Stream, cpal::Error> {
     let channels = usize::from(config.channels.max(1));
-    let mut deck = Deck::new(tracks, config.sample_rate);
+    let mut deck = Deck::new(index, config.sample_rate);
     let stop = state.cancel.clone();
     let worker = thread::current();
     device.build_output_stream(
@@ -228,24 +276,26 @@ fn regular(path: &Path, cap: u64) -> Option<File> {
     if !eligible(&path.symlink_metadata().ok()?) {
         return None;
     }
-    let mut options = File::options();
-    options.read(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
         #[cfg(target_os = "macos")]
-        let nofollow = libc::O_NOFOLLOW_ANY;
+        let nofollow = OFlags::NOFOLLOW_ANY;
         #[cfg(not(target_os = "macos"))]
-        let nofollow = libc::O_NOFOLLOW;
-        options.custom_flags(nofollow | libc::O_NONBLOCK);
-    }
+        let nofollow = OFlags::NOFOLLOW;
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | nofollow | OFlags::NONBLOCK;
+        File::from(open(path, flags, Mode::empty()).ok()?)
+    };
     #[cfg(windows)]
-    {
+    let file = {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path).ok()?;
+        File::options()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+            .ok()?
+    };
     eligible(&file.metadata().ok()?).then_some(file)
 }
 
@@ -268,38 +318,36 @@ fn read(file: &mut File, limit: u64, cancel: &Cancel) -> Option<Vec<u8>> {
 }
 
 impl Source {
-    fn load(mut self, cancel: &Cancel) -> Option<((usize, String, String), Track)> {
-        let credit = self.credit(cancel)?;
+    fn load(mut self, directory: &Path, cancel: &Cancel) -> Option<(Choice, decode::Song)> {
+        let choice = self.choice(directory, cancel)?;
         let song =
             decode::stereo_wave(&read(&mut self.audio, AUDIO_LIMIT, cancel)?, cancel).ok()?;
-        let level = soundcheck::volume(&song, cancel).ok()?;
-        Some((credit, Track { song, level }))
+        Some((choice, song))
     }
 }
 
 struct Track {
+    choice: Choice,
     song: decode::Song,
     level: f32,
 }
 
 struct Deck {
-    tracks: Vec<Track>,
     index: usize,
     commands: u32,
     position: f64,
-    step: f64,
+    interval: f64,
     gain: f32,
     last: [f32; 2],
 }
 
 impl Deck {
-    fn new(tracks: Vec<Track>, rate: u32) -> Self {
+    fn new(index: usize, rate: u32) -> Self {
         Self {
-            tracks,
-            index: 0,
+            index,
             commands: 0,
             position: 0.,
-            step: 48_000. / f64::from(rate.max(1)),
+            interval: 1. / f64::from(rate.max(1)),
             gain: 0.,
             last: [0.; 2],
         }
@@ -320,12 +368,17 @@ impl Deck {
         }
         // 10 ms fades, independent of hardware rate. Fade to zero before
         // moving either playhead. Muting holds the exact next source frame.
-        const FADE: f64 = 480.;
-        let ramp = (self.step / FADE) as f32;
+        const FADE_SECONDS: f64 = 0.01;
+        let ramp = (self.interval / FADE_SECONDS) as f32;
         let mut frames = out.chunks_exact_mut(channels);
         for frame in frames.by_ref() {
             let pending = commands != self.commands;
-            let track = &self.tracks[self.index];
+            let Some(track) = shared.tracks[self.index].get() else {
+                frame.fill(T::EQUILIBRIUM);
+                continue;
+            };
+            let source_rate = f64::from(track.song.rate);
+            let step = source_rate * self.interval;
             let samples = &track.song.frames;
             let end = samples.len() as f64;
             let target = if pending { 0. } else { master };
@@ -337,13 +390,14 @@ impl Deck {
                 let b = samples.get(i + 1).unwrap_or(&a);
                 // Reach zero on the last output frame. Otherwise opposite
                 // polarities make a double step where two fades meet.
-                let tail = ((end - self.position - self.step) / FADE).clamp(0., 1.) as f32;
+                let tail = ((end - self.position - step) / (FADE_SECONDS * source_rate))
+                    .clamp(0., 1.) as f32;
                 self.last = std::array::from_fn(|ch| {
                     let x = f32::from(a[ch]);
                     let y = f32::from(b[ch]);
                     (x + frac * (y - x)) * (track.level * tail / 32768.)
                 });
-                self.position += self.step;
+                self.position += step;
             }
             let [l, r] = self.last.map(|x| x * self.gain);
             if channels == 1 {
@@ -354,13 +408,15 @@ impl Deck {
                 frame[2..].fill(T::EQUILIBRIUM);
             }
             if self.position >= end || (pending && self.gain == 0.) {
-                if !pending || (commands ^ self.commands) & 1 != 0 {
-                    self.index = (self.index + 1) % self.tracks.len();
+                if (!pending || (commands ^ self.commands) & 1 != 0)
+                    && shared.tracks[1 - self.index].get().is_some()
+                {
+                    self.index = 1 - self.index;
                 }
                 self.position = 0.;
                 self.gain = 0.;
                 self.commands = commands;
-                shared.current.store(self.index, Ordering::Relaxed);
+                shared.current.store(self.index + 1, Ordering::Relaxed);
             }
         }
         frames.into_remainder().fill(T::EQUILIBRIUM);
@@ -381,8 +437,10 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn track(sample: i16) -> Track {
+    fn track(number: usize, sample: i16) -> Track {
+        let (title, artist) = if number == 1 { ("A", "X") } else { ("B", "Y") };
         Track {
+            choice: Choice::recording((number, title.into(), artist.into()), Arc::default()),
             song: decode::Song {
                 rate: 48_000,
                 frames: vec![[sample; 2]; 2048],
@@ -394,13 +452,9 @@ mod tests {
     fn transport() -> Soundtrack {
         let shared = Arc::new(Shared::default());
         shared.available.store(true, Ordering::Relaxed);
-        shared
-            .credits
-            .set(vec![
-                (1, "A".into(), "X".into()),
-                (2, "B".into(), "Y".into()),
-            ])
-            .unwrap();
+        shared.current.store(1, Ordering::Relaxed);
+        shared.tracks[0].set(track(1, 32767)).ok().unwrap();
+        shared.tracks[1].set(track(2, -32767)).ok().unwrap();
         Soundtrack {
             shared,
             worker: None,
@@ -408,9 +462,83 @@ mod tests {
     }
 
     #[test]
+    fn autoplay_waits_for_discovery_and_respects_pause_before_the_first_track_arrives() {
+        use crate::{controls::MenuActions, game::GameSession, rhythm::Rhythm};
+        assert!(Rhythm::windowed().soundtrack.is_none(), "tests are offline");
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.settings.volumes.master = 0.5;
+        let shared = Arc::new(Shared::default());
+        let state = shared.clone();
+        state.loading.store(true, Ordering::Release);
+        let (begin, discovery) = std::sync::mpsc::channel();
+        let (started, result) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            discovery.recv().unwrap();
+            started.send(state.wait_for_audio()).unwrap();
+            while !state.cancel.stopped() {
+                thread::park();
+            }
+        });
+        let mut rhythm = Rhythm::with_soundtrack(Some(Soundtrack {
+            shared: shared.clone(),
+            worker: Some(worker),
+        }));
+        let gain = || f32::from_bits(shared.volume.load(Ordering::Relaxed));
+        rhythm.sync_soundtrack(&mut game, true);
+        assert!(rhythm.listening && game.status_banner.is_none());
+        assert_eq!(gain(), 0.16);
+        begin.send(()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !shared.available.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let toggle = MenuActions {
+            slow_mo: true,
+            ..Default::default()
+        };
+        rhythm.soundtrack_input(&game, toggle);
+        rhythm.sync_soundtrack(&mut game, true);
+        assert_eq!(gain(), 0.);
+        shared.tracks[0].set(track(1, 32767)).ok().unwrap();
+        rhythm.sync_soundtrack(&mut game, true);
+        assert!(!rhythm.listening);
+        assert_eq!(gain(), 0.);
+        rhythm.soundtrack_input(&game, toggle);
+        rhythm.sync_soundtrack(&mut game, false);
+        assert_eq!(gain(), 0.);
+        rhythm.sync_soundtrack(&mut game, true);
+        assert_eq!(gain(), 0.16);
+        // Still waiting for the second slot. The first is playable now.
+        assert_eq!(
+            result.recv_timeout(std::time::Duration::from_secs(3)),
+            Ok(Some(0))
+        );
+        game.settings.volumes.master = 0.;
+        rhythm.sync_soundtrack(&mut game, true);
+        assert_eq!(gain(), 0.);
+    }
+
+    #[test]
+    fn a_second_slot_can_arrive_during_playback_at_a_different_rate() {
+        let shared = Shared::default();
+        shared.volume.store(1_f32.to_bits(), Ordering::Relaxed);
+        shared.tracks[1].set(track(2, 32767)).ok().unwrap();
+        let mut deck = Deck::new(1, 48_000);
+        deck.fill(&mut [0_f32; 2048], 1, &shared);
+        assert_eq!(deck.index, 1);
+        let mut first = track(1, -32767);
+        first.song.rate = 44_100;
+        shared.tracks[0].set(first).ok().unwrap();
+        deck.fill(&mut [0_f32; 2048 + 480], 1, &shared);
+        assert_eq!(deck.index, 0);
+        assert!((deck.position - 441.).abs() < 1e-6);
+    }
+
+    #[test]
     fn fades_between_opposite_samples_on_wrap_skip_and_restart() {
         let ui = transport();
-        let mut deck = Deck::new(vec![track(32767), track(-32767)], 48_000);
+        let mut deck = Deck::new(0, 48_000);
         let mut samples = vec![0_f32; 4096 + 3000];
         ui.volume(Some(1.));
         deck.fill(&mut samples[..4096], 1, &ui.shared);
@@ -436,7 +564,7 @@ mod tests {
     #[test]
     fn mute_freezes_the_source_clock_and_paused_controls_still_work() {
         let ui = transport();
-        let mut deck = Deck::new(vec![track(32767), track(-32767)], 44_100);
+        let mut deck = Deck::new(0, 44_100);
         let mut frames = [0_f32; 4 * 882];
         ui.volume(Some(1.));
         deck.fill(&mut frames, 4, &ui.shared);
@@ -480,17 +608,32 @@ mod tests {
         let file = dir.join("02.wav");
         let info = dir.join("02.txt");
         let cancel = Cancel::default();
-        let load = || discover(&dir).into_iter().find_map(|s| s.load(&cancel));
+        let load = || {
+            discover(&dir)
+                .into_iter()
+                .find_map(|s| s.load(&dir, &cancel))
+        };
         assert!(discover(Path::new("https://example.invalid")).is_empty());
         assert!(discover(&dir).is_empty());
         fs::write(&file, wav()).unwrap();
         assert!(discover(&dir).is_empty());
         fs::write(&info, " title \r\nartist\r\n").unwrap();
-        let (credit, track) = load().unwrap();
-        assert_eq!(credit, (2, "title".into(), "artist".into()));
-        assert_eq!(track.song.frames, [[1, 2], [3, 4]]);
-        let mut deck = Deck::new(vec![track], 48_000);
-        let ui = transport();
+        let (choice, song) = load().unwrap();
+        assert_eq!(choice.credit, (2, "title".into(), "artist".into()));
+        assert_eq!(song.frames, [[1, 2], [3, 4]]);
+        let mut deck = Deck::new(1, 48_000);
+        let ui = Soundtrack {
+            shared: Arc::default(),
+            worker: None,
+        };
+        ui.shared.tracks[1]
+            .set(Track {
+                choice,
+                song,
+                level: 1.,
+            })
+            .ok()
+            .unwrap();
         ui.volume(Some(1.));
         deck.fill(&mut [0_i16; 15], 2, &ui.shared);
         assert_eq!(deck.position, 1.);
@@ -508,7 +651,7 @@ mod tests {
         fs::write(&info, "title\nartist").unwrap();
         let source = discover(&dir).pop().unwrap();
         fs::write(&info, [0; 1025]).unwrap();
-        assert!(source.load(&cancel).is_none());
+        assert!(source.load(&dir, &cancel).is_none());
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
@@ -527,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_only_reads_credits_until_play_and_a_bad_pair_stays_silent() {
+    fn bad_pair_never_publishes_a_choice_or_opens_an_output() {
         use std::time::{Duration, Instant};
         let tmp = std::env::temp_dir();
         // Resolve /var on macOS. Windows canonicalization adds a verbatim
@@ -549,11 +692,12 @@ mod tests {
             }
         };
         music.volume(Some(-0.));
-        wait(&|| music.available());
+
         assert_eq!(music.credits(), None);
         assert_eq!(music.shared.volume.load(Ordering::Relaxed), 0);
         music.volume(Some(0.5));
-        wait(&|| !music.available());
+        wait(&|| music.finished());
+        assert!(!music.available() && music.choices().iter().all(Option::is_none));
         music.worker.take().unwrap().join().unwrap();
         assert_eq!(music.credits(), None);
         fs::remove_dir_all(dir).unwrap();

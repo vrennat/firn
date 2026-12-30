@@ -13,8 +13,8 @@ crate-type = ["rlib", "cdylib"]
 # Native gRPC on desktop. --no-default-features keeps the OS WebSocket
 # transports on Mac and Windows for testing older installations.
 default = ["grpc"]
-# Native, local-only prototype. The normal game ships without a music decoder.
-rhythm = ["dep:nanomp3"]
+# Native preview. With grpc, also fetch the two soundtrack recordings.
+rhythm = ["dep:nanomp3", "dep:rustix"]
 # Only native targets link the transport.
 grpc = ["dep:bytes", "dep:h2", "dep:http", "dep:tokio", "dep:tokio-rustls", "dep:webpki-roots"]
 
@@ -79,6 +79,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.192"
+rustix = { version = "=1.1.7", optional = true, default-features = false, features = ["std", "fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal"] }

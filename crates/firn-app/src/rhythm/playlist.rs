@@ -1,4 +1,4 @@
-//! The optional local soundtrack lives with the window. Only the Title and
+//! The native soundtrack lives with the window. Only the Title and
 //! Pause menus have controls. Other screens keep their own button bindings.
 use super::{Rhythm, Soundtrack, message};
 use crate::{
@@ -45,12 +45,20 @@ impl Rhythm {
     /// Discovery is window-only. Offscreen renders and simulations never
     /// read a player's library.
     pub(crate) fn windowed() -> Self {
+        if cfg!(test) || std::env::args_os().any(|arg| arg == "--smoke") {
+            return Self::default();
+        }
         let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let soundtrack = std::env::var_os(home)
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_absolute())
             .map(|p| Soundtrack::new(p.join("Music").join("Firn")));
+        Self::with_soundtrack(soundtrack)
+    }
+
+    pub(super) fn with_soundtrack(soundtrack: Option<Soundtrack>) -> Self {
         Self {
+            listening: soundtrack.is_some(),
             soundtrack,
             ..Self::default()
         }
@@ -75,8 +83,7 @@ impl Rhythm {
         };
         match action {
             Action::Toggle => self.listening = !self.listening,
-            // Only Play can opt in. Once loaded, choosing a track while
-            // paused leaves the playhead there until the next Play.
+            // Changing tracks while paused must not resume playback.
             Action::Restart if music.credits().is_some() => music.restart(),
             Action::Next if music.credits().is_some() => music.next(),
             _ => {}
@@ -114,9 +121,13 @@ impl Rhythm {
         let Some(music) = &self.soundtrack else {
             return;
         };
-        if self.listening && !music.available() {
+        // A worker still discovering files is not a failed worker. Keep
+        // the player's current intent, including Pause during download.
+        if self.listening && music.finished() {
             self.listening = false;
-            message(game, "Soundtrack unavailable");
+            if music.choices().iter().any(Option::is_some) {
+                message(game, "Soundtrack unavailable");
+            }
         }
         music.volume(self.soundtrack_gain(game, visible));
     }

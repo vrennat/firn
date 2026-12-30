@@ -87,7 +87,7 @@ fn limit(rate: u32, channels: usize) -> Result<usize, &'static str> {
     Ok(MAX_SECONDS * rate as usize)
 }
 
-fn mp3(bytes: &[u8], cancel: &Cancel) -> Loaded {
+pub(super) fn mp3(bytes: &[u8], cancel: &Cancel) -> Loaded {
     let mut reader = nanomp3::SliceReader::<i16>::with_options(
         bytes,
         nanomp3::Options::default().skip_scan(true),
