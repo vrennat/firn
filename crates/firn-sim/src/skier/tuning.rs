@@ -411,6 +411,11 @@ pub struct SkierTuning {
     pub counter: f64,
     /// Drag area upright and tucked, m².
     pub drag_area: [f64; 2],
+    /// At racing airspeeds the tuck shelters less of the skier. Onset and full
+    /// effect in m/s, then the extra drag area in a full tuck, m².
+    /// Runs recorded before this curve keep their original drag.
+    #[serde(default)]
+    pub tuck_drag_rise: [f64; 3],
     /// Hidden help.
     pub steady: SteadyTuning,
     /// Pipes, quarterpipes and other curved walls.
@@ -588,6 +593,7 @@ impl Default for SkierTuning {
             body_roll: [0.797, 0.433],
             counter: 0.103,
             drag_area: [0.65, 0.25],
+            tuck_drag_rise: [72.0, 80.0, 0.20],
             steady: SteadyTuning::default(),
             ride: RideTuning::default(),
             fore_rate: 4.0,
