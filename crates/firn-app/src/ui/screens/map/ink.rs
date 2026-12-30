@@ -3,6 +3,8 @@
 use super::*;
 use crate::game::trail::TrailPoint;
 
+mod visitors;
+
 pub(super) const INK: Color32 = Color32::from_rgb(23, 48, 62);
 pub(super) const ROUTE: Color32 = Color32::from_rgb(17, 114, 128);
 pub(super) const YOU: Color32 = Color32::from_rgb(242, 94, 39);
@@ -363,13 +365,12 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         flag(p, at, MARK, s);
         avoid.push(at);
     }
-    let friend = game
-        .company
-        .as_ref()
-        .and_then(|c| c.at)
-        .filter(|_| !game.lobby.shared);
-    for other in friend.iter().chain(&game.lobby.locations) {
-        let at = view.at(map.on_sheet(other.x, other.z));
+    let project = |other: DVec3| view.at(map.on_sheet(other.x, other.z));
+    if game.lobby.shared {
+        let positions = game.lobby.locations.iter().copied().map(project);
+        visitors::paint(p, positions, here, s, &mut avoid);
+    } else if let Some(other) = game.company.as_ref().and_then(|c| c.at) {
+        let at = project(other);
         p.circle(at, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
         avoid.push(at);
     }

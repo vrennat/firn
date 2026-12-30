@@ -239,3 +239,37 @@ fn map_honours_hidden_hints_and_leaves_boarding_available() {
     click_label(&ctx, &mut game, size, "Board lift");
     assert_eq!(game.screen, Screen::Skiing);
 }
+
+#[test]
+fn the_shared_start_counts_visitors_once_and_splits_as_the_map_zooms_in() {
+    let mut game = GameSession::new_sync(Default::default(), true).unwrap();
+    game.drop_in_sync().unwrap();
+    game.apply_command(UiCommand::EnterMountainMap);
+    let ctx = egui::Context::default();
+    let here = game.last_snapshot.com;
+    game.lobby.shared = true;
+    game.company = Some(crate::net::Company {
+        line: String::new(),
+        at: Some(here),
+    });
+    for size in [vec2(960., 540.), vec2(1600., 900.)] {
+        game.map.zoom = 1.;
+        // Four rows at the gate, with one newcomer farther up the slope.
+        game.lobby.locations = (0..14)
+            .map(|i| here - DVec3::new(f64::from(i % 4), 0., f64::from(i / 4)) * 3.5)
+            .chain([here - DVec3::Z * 42.])
+            .collect();
+        let groups = |g: &mut GameSession| {
+            painted(&ctx, g, size, vec![])
+                .0
+                .into_iter()
+                .filter_map(|(label, _)| label.starts_with('×').then_some(label))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(groups(&mut game), ["×15"]);
+        game.map.zoom = 24.;
+        assert_eq!(groups(&mut game), ["×14"]);
+        game.lobby.locations.clear();
+        assert!(groups(&mut game).is_empty());
+    }
+}
