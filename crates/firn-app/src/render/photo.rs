@@ -8,8 +8,11 @@ fn photo_size([w, h]: [u32; 2], limit: u32) -> [u32; 2] {
     // both the longest edge and the multisampled HDR working set.
     let long = f64::from(w.max(h).max(1));
     let pixels = f64::from(w) * f64::from(h);
-    let factor = (long.clamp(2560., 3840.).min(f64::from(limit)) / long)
-        .min((3840. * 2160. / pixels.max(1.)).sqrt());
+    #[cfg(target_arch = "wasm32")]
+    let edge = long.clamp(2560., 3840.);
+    #[cfg(not(target_arch = "wasm32"))]
+    let edge = 3840.0_f64;
+    let factor = (edge.min(f64::from(limit)) / long).min((3840. * 2160. / pixels.max(1.)).sqrt());
     [w, h].map(|n| ((f64::from(n) * factor).round() as u32).max(1))
 }
 
@@ -35,6 +38,31 @@ impl Renderer {
             1,
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         );
+        let target = image.create_view(&Default::default());
+        let scene = |r: &mut Renderer, target: &TextureView, size| {
+            r.draw_with_snow(
+                gpu,
+                target,
+                size,
+                ride,
+                snapshot,
+                view,
+                Some(Vec::new()),
+                tiles,
+            );
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let history = self.history;
+            Export::photo(gpu, self, format, size, window).render(gpu, self, &target, scene);
+            self.history = history;
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.offscreen(|r| scene(r, &target, size));
+        image
+    }
+
+    pub(super) fn offscreen(&mut self, draw: impl FnOnce(&mut Self)) {
         let saved = self.cfg;
         let timing = self.timer.take();
         let live = std::mem::replace(&mut self.clip.live, false);
@@ -42,35 +70,32 @@ impl Renderer {
         self.cfg.scale = 1.;
         self.cfg.glass = 0.;
         self.cfg.effects = 1.;
-        // Restore shadows and shading even on Low. Retain the medium flag
-        // and particle fraction so snow and spray match the preview.
         self.cfg.low = false;
         #[cfg(not(target_arch = "wasm32"))]
-        self.freeze(gpu);
-        self.draw_with_snow(
-            gpu,
-            &image.create_view(&Default::default()),
-            size,
-            ride,
-            snapshot,
-            view,
-            Some(Vec::new()),
-            tiles,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        self.thaw();
+        {
+            // Lift adaptive limits, retaining explicit switches and artistic
+            // settings applied by Settings::picture.
+            self.cfg.medium = false;
+            self.cfg.particles = 1.;
+            self.far_map = None;
+        }
+        draw(self);
         self.trails.budgeted = budgeted;
         self.clip.live = live;
         self.timer = timing;
         self.cfg = saved;
-        image
     }
 }
 
 #[test]
 fn still_resolution_follows_the_window_without_following_the_frame_budget() {
-    assert_eq!(photo_size([960, 540], 8192), [2560, 1440]);
-    assert_eq!(photo_size([600, 960], 8192), [1600, 2560]);
+    if cfg!(target_arch = "wasm32") {
+        assert_eq!(photo_size([960, 540], 8192), [2560, 1440]);
+        assert_eq!(photo_size([600, 960], 8192), [1600, 2560]);
+    } else {
+        assert_eq!(photo_size([960, 540], 8192), [3840, 2160]);
+        assert_eq!(photo_size([600, 960], 8192), [2277, 3643]);
+    }
     assert_eq!(photo_size([5120, 1440], 8192), [3840, 1080]);
     assert_eq!(photo_size([3840, 2160], 2048), [2048, 1152]);
     assert_eq!(photo_size([4096, 4096], 8192), [2880; 2]);

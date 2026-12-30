@@ -19,7 +19,7 @@ use ffmpeg::Encoder;
 
 use crate::{
     game::{GameSession, Screen, movie::Bookmark, playback::ClipState},
-    render::{Gpu, Renderer, texture},
+    render::{Export, Gpu, Renderer, texture},
 };
 use std::path::PathBuf;
 use wgpu::{Texture, TextureFormat, TextureUsages, TextureView, util::TextureBlitter};
@@ -41,6 +41,7 @@ struct Job {
     size: [u32; 2],
     format: TextureFormat,
     blit: TextureBlitter,
+    export: Option<Export>,
     image: Option<Texture>,
     count: usize,
     sent: usize,
@@ -83,6 +84,7 @@ impl Clips {
             size,
             format,
             blit: TextureBlitter::new(&gpu.device, format),
+            export: None,
             image: None,
             count,
             sent: 0,
@@ -161,8 +163,7 @@ impl Clips {
         }
     }
 
-    /// Draw a fresh texture once per movie sample. The worker can still be
-    /// reading the previous texture while the GPU renders the next one.
+    /// Draw once per movie tick. Encoding can overlap the next exposure.
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -188,13 +189,13 @@ impl Clips {
                     | TextureUsages::TEXTURE_BINDING,
             );
             let view = image.create_view(&Default::default());
-            let cfg = renderer.cfg;
-            let timer = renderer.timer.take();
-            renderer.cfg.scale = 1.;
-            renderer.cfg.glass = 0.;
-            scene(renderer, &view, job.size);
-            renderer.cfg = cfg;
-            renderer.timer = timer;
+            let export = job.export.get_or_insert_with(|| {
+                // The first movie frame is a cut, even if it happens to
+                // fall within one tick of the paused replay.
+                renderer.camera_cut();
+                Export::movie(gpu, renderer, job.format, job.size, window)
+            });
+            export.render(gpu, renderer, &view, scene);
             // A disconnected writer reports its specific error through poll.
             if job.worker.push(image.clone()).is_ok() {
                 job.sent += 1;

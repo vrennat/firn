@@ -24,7 +24,8 @@ static void *openMovie(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
             AVVideoCodecKey: AVVideoCodecTypeH264,
             AVVideoWidthKey: @(w), AVVideoHeightKey: @(h),
             AVVideoCompressionPropertiesKey: @{
-                AVVideoAverageBitRateKey: @6000000,
+                // A fifth of a bit per pixel per frame, up to 24 Mbps at 1080p60.
+                AVVideoAverageBitRateKey: @(MIN(24000000u, MAX(6000000u, w * h * fps / 5))),
                 AVVideoExpectedSourceFrameRateKey: @(fps),
                 AVVideoMaxKeyFrameIntervalKey: @(fps * 2),
             },

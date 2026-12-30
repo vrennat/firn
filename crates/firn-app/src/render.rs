@@ -1,5 +1,9 @@
 mod contact;
 mod crystals;
+#[cfg(not(target_arch = "wasm32"))]
+mod exposure;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use exposure::Export;
 mod photo;
 
 use crate::{camera::View, character::Bone, ride::Ride};
@@ -342,6 +346,8 @@ pub struct Renderer {
     pub(crate) afterglow: crate::rhythm::Show,
     #[cfg(not(target_arch = "wasm32"))]
     still: Option<still::Still>,
+    #[cfg(not(target_arch = "wasm32"))]
+    exposure: Option<exposure::Projection>,
     animator: crate::character::Animator,
     poles: crate::poles::Poles,
     pose: crate::mesh::SkinPose,
@@ -502,6 +508,8 @@ impl Renderer {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             still: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            exposure: None,
             #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             afterglow: Default::default(),
             animator,
@@ -856,6 +864,8 @@ impl Renderer {
         let sun = self.place(g, ride);
         let hour = self.hour;
         let aspect = w as f32 / h as f32;
+        #[cfg(not(target_arch = "wasm32"))]
+        let aspect = self.exposure.as_ref().map_or(aspect, |e| e.aspect);
         let vp = view.matrix(aspect);
         let lens = view.lens(aspect);
         // The bent picture shows more than the straight one it is made from.
@@ -1114,7 +1124,8 @@ impl Renderer {
             (lights[1], Vec4::ZERO),
             (lights[2], Vec4::ZERO),
         ];
-        for (i, (buf, eye)) in self.frames.iter().zip(eyes).enumerate() {
+        // Write the camera last so frame retains the centred view for export.
+        for (i, (buf, eye)) in self.frames.iter().zip(eyes).enumerate().rev() {
             // Even with the lens inside the jacket, cast a complete shadow.
             frame.shot.x = if i == 0 { view.shot.worn as f32 } else { 0. };
             (frame.vp, frame.lens) = eye;
@@ -1128,7 +1139,6 @@ impl Renderer {
             self.crystals.place(&mut enc, &self.groups[0], frozen);
         }
         self.size_targets(g, size);
-        let t = self.targets.as_ref().unwrap();
         #[cfg(not(target_arch = "wasm32"))]
         let stage_t2 = std::time::Instant::now();
 
@@ -1198,6 +1208,73 @@ impl Renderer {
                 self.particles.cast_slide(&mut pass, &self.groups[i + 1]);
             }
         }
+        let take = Take {
+            previous,
+            sun: on_picture(vp * sun.extend(0.), lens),
+            dof: self.dof,
+            lens,
+            shutter,
+            smear: view.shot.smear.map(|v| v as f32),
+            stops: view.shot.stops as f32 - 0.18 * grazing,
+            glass: (view.shot.glass as f32).max(glass),
+            optics: view.shot.optics as f32,
+            white: {
+                // Under cloud a little of the cold stays.
+                let share = if night {
+                    0.
+                } else {
+                    self.cfg.white * (1. - 0.35 * storm) * (1. - 0.56 * grazing)
+                };
+                balance(frame.direct.truncate(), frame.ambient.truncate(), share)
+            },
+            time: s.time as f32,
+            step: step.filter(|dt| (0. ..0.5).contains(dt)),
+        };
+        let picture = picture.at(hour);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(exposure) = self.exposure.take() {
+            // Finish all simulation-dependent work with the centred camera.
+            g.queue.submit([enc.finish()]);
+            self.draw_samples(g, target, frame, picture, take, crystals, &exposure);
+            return;
+        }
+        self.draw_sample(
+            g, &mut enc, target, picture, full, take, crystals, frozen, None,
+        );
+        let cmd = enc.finish();
+        #[cfg(not(target_arch = "wasm32"))]
+        let stage_t3 = std::time::Instant::now();
+        g.queue.submit([cmd]);
+        if let Some(t) = &mut self.timer {
+            t.finish(g);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1e3;
+            self.stage_ms = [
+                ms(stage_t0, stage_t1),
+                ms(stage_t1, stage_t2),
+                ms(stage_t2, stage_t3),
+                ms(stage_t3, std::time::Instant::now()),
+            ];
+        }
+    }
+
+    // Only passes that depend on the pixel ray belong below this point.
+    fn draw_sample(
+        &mut self,
+        g: &Gpu,
+        enc: &mut CommandEncoder,
+        target: &TextureView,
+        picture: Settings,
+        full: [u32; 2],
+        take: Take,
+        crystals: bool,
+        frozen: bool,
+        sample: Option<(&RenderPipeline, bool)>,
+    ) {
+        use crate::character::draw::Pass as SkierPass;
+        let t = self.targets.as_ref().unwrap();
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(2)),
@@ -1216,7 +1293,7 @@ impl Renderer {
         }
         self.effects.run(
             &g.device,
-            &mut enc,
+            enc,
             t,
             &self.groups[0],
             &self.light,
@@ -1273,7 +1350,7 @@ impl Renderer {
         // The powder pass reuses alpha for its optical depth and belongs
         // in front of both the snow and the projected lights.
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        self.afterglow.draw(&mut enc, t);
+        self.afterglow.draw(enc, t);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(19)),
@@ -1285,52 +1362,15 @@ impl Renderer {
         }
         self.post.run(
             g,
-            &mut enc,
+            enc,
             t,
             target,
-            picture.at(hour),
+            picture,
             full,
-            Take {
-                previous,
-                sun: on_picture(vp * sun.extend(0.), lens),
-                dof: self.dof,
-                lens,
-                shutter,
-                smear: view.shot.smear.map(|v| v as f32),
-                stops: view.shot.stops as f32 - 0.18 * grazing,
-                glass: (view.shot.glass as f32).max(glass),
-                optics: view.shot.optics as f32,
-                white: {
-                    // Under cloud a little of the cold stays.
-                    let share = if night {
-                        0.
-                    } else {
-                        self.cfg.white * (1. - 0.35 * storm) * (1. - 0.56 * grazing)
-                    };
-                    balance(frame.direct.truncate(), frame.ambient.truncate(), share)
-                },
-                time: s.time as f32,
-                step: step.filter(|dt| (0. ..0.5).contains(dt)),
-            },
+            take,
+            sample,
             self.timer.as_ref(),
         );
-        let cmd = enc.finish();
-        #[cfg(not(target_arch = "wasm32"))]
-        let stage_t3 = std::time::Instant::now();
-        g.queue.submit([cmd]);
-        if let Some(t) = &mut self.timer {
-            t.finish(g);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1e3;
-            self.stage_ms = [
-                ms(stage_t0, stage_t1),
-                ms(stage_t1, stage_t2),
-                ms(stage_t2, stage_t3),
-                ms(stage_t3, std::time::Instant::now()),
-            ];
-        }
     }
 }
 

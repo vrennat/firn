@@ -248,7 +248,8 @@ impl MediaFoundation {
                 Ok(ty)
             };
             let output = video(&MFVideoFormat_H264)?;
-            let bitrate = 6_000_000;
+            // Match the Mac writer, including for smaller portrait frames.
+            let bitrate = (width * height * fps / 5).clamp(6_000_000, 24_000_000);
             output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
             let stream = writer.AddStream(&output)?;

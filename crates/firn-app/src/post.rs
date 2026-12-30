@@ -63,6 +63,7 @@ impl Targets {
     }
 }
 /// What the camera does to one frame, on top of the settings.
+#[derive(Clone, Copy)]
 pub struct Take {
     /// From this frame's picture without the lens to the last one's.
     pub previous: glam::Mat4,
@@ -116,10 +117,11 @@ pub struct Post {
     develop: ComputePipeline,
     bake: BindGroup,
     last: [f32; 3],
-    params: Buffer,
+    pub(crate) params: Buffer,
     sampler: Sampler,
     srgb: bool,
     cached_id: u64,
+    cached_accumulator: Option<RenderPipeline>,
     cached_groups: Vec<BindGroup>,
     /// The finished picture, if it is smaller than the window.
     small: Option<TextureView>,
@@ -219,11 +221,18 @@ impl Post {
             }),
             srgb: fmt.is_srgb(),
             cached_id: 0,
+            cached_accumulator: None,
             cached_groups: Vec::new(),
             small: None,
         }
     }
-    fn rebuild_groups(&mut self, d: &Device, t: &Targets, smaller: bool) {
+    fn rebuild_groups(
+        &mut self,
+        d: &Device,
+        t: &Targets,
+        smaller: bool,
+        accumulator: Option<&RenderPipeline>,
+    ) {
         self.cached_groups.clear();
         let make = |pipe: &RenderPipeline, views: &[(u32, &TextureView)]| {
             let mut entries: Vec<_> = views
@@ -265,7 +274,7 @@ impl Post {
             if smaller {
                 &self.grade_small
             } else {
-                &self.grade
+                accumulator.unwrap_or(&self.grade)
             },
             &[
                 (2, &t.hdr),
@@ -287,6 +296,7 @@ impl Post {
         }
         self.small = small;
         self.cached_id = t.id;
+        self.cached_accumulator = accumulator.cloned();
     }
     pub fn run(
         &mut self,
@@ -297,6 +307,7 @@ impl Post {
         c: Settings,
         size: [u32; 2],
         take: Take,
+        sample: Option<(&RenderPipeline, bool)>,
         timer: Option<&crate::timing::Timer>,
     ) {
         g.queue.write_buffer(
@@ -366,8 +377,12 @@ impl Post {
             self.last = controls;
         }
         let smaller = t.size != size;
-        if self.cached_id != t.id || self.small.is_some() != smaller {
-            self.rebuild_groups(&g.device, t, smaller);
+        let accumulator = sample.map(|(pipe, _)| pipe);
+        if self.cached_id != t.id
+            || self.small.is_some() != smaller
+            || self.cached_accumulator.as_ref() != accumulator
+        {
+            self.rebuild_groups(&g.device, t, smaller, accumulator);
         }
         let mut groups = self.cached_groups.iter();
         // How much of the wider surroundings goes into the brightness around a
@@ -377,8 +392,16 @@ impl Post {
             ..Color::BLACK
         };
         let mut apply = |pipe: &RenderPipeline, dest: &TextureView, add: bool, clock| {
+            let group = groups.next();
+            // Adapt once per replay instant, including on a cut. Subsequent
+            // rays read that same exposure, even with a wide-open shutter.
+            if matches!(sample, Some((_, true))) && std::ptr::eq(pipe, &self.metering) {
+                return;
+            }
             let load = if add {
                 LoadOp::Load
+            } else if accumulator == Some(pipe) {
+                LoadOp::Clear(Color::TRANSPARENT)
             } else {
                 LoadOp::Clear(Color::BLACK)
             };
@@ -389,7 +412,7 @@ impl Post {
             });
             pass.set_blend_constant(wide);
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, groups.next(), &[]);
+            pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         };
         let mut slots = 8..;
@@ -407,6 +430,10 @@ impl Post {
         // What the glow does not need any more takes the rays.
         apply(&self.rays, &chain[1], false, None);
         let clock = clock();
+        if let Some((pipe, continuing)) = sample {
+            debug_assert!(!smaller);
+            return apply(pipe, target, continuing, clock);
+        }
         let Some(small) = &self.small else {
             return apply(&self.grade, target, false, clock);
         };
@@ -592,7 +619,7 @@ mod tests {
             step: None,
         };
         let view = shown.create_view(&Default::default());
-        post.run(&gpu, &mut enc, &t, &view, cfg, SIZE, take, None);
+        post.run(&gpu, &mut enc, &t, &view, cfg, SIZE, take, None, None);
         gpu.queue.submit([enc.finish()]);
         crate::capture::read_pixels(&gpu, &shown, extent)
     }

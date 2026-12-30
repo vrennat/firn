@@ -169,7 +169,7 @@ fn frozen_photographs() {
         .unwrap();
     let mut disk = vec![0; clean.len()];
     let info = decoder.next_frame(&mut disk).unwrap();
-    assert_eq!([info.width, info.height], [2560, 1440]);
+    assert_eq!([info.width, info.height], [3840, 2160]);
     assert_eq!(changed(&clean, &disk), 0);
     game.apply_command(Photo(Hide));
     for _ in 0..180 {
@@ -191,12 +191,16 @@ fn frozen_photographs() {
     game.status_banner = None;
     let view = b.create_view(&Default::default());
     let mut ui = UiOverlay::new_headless(&gpu, FORMAT);
-    ui.draw_headless(&gpu, &view, [2560, 1440], 1., &mut game, keyboard);
+    let [w, h] = [b.width(), b.height()];
+    ui.draw_headless(&gpu, &view, [w, h], 1., &mut game, keyboard);
     let stamped = pixels(&gpu, &b);
     capture::save(&out.join("stamped.png"), b.size(), &stamped).unwrap();
     let badge = changed(&repeat, &stamped);
     println!("Badge comparison: {badge} pixels changed");
     assert!(badge > 100);
+    // Same top-right portion of the image at each export resolution.
+    // The preview channel and full build ID make this badge wider than dev.
+    let (w, h) = (w as usize, h as usize);
     assert!(
         repeat
             .as_chunks::<4>()
@@ -204,7 +208,7 @@ fn frozen_photographs() {
             .iter()
             .zip(stamped.as_chunks::<4>().0)
             .enumerate()
-            .all(|(i, (p, q))| p == q || (i / 2560 < 80 && i % 2560 > 2100))
+            .all(|(i, (p, q))| p == q || (i / w < h / 18 && i % w > w * 2100 / 2560))
     );
     game.apply_command(UiCommand::Back);
     game.enter_replay();

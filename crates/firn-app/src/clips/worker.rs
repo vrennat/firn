@@ -14,11 +14,10 @@ use std::{
 };
 use wgpu::Texture;
 
-const QUEUE: usize = 2;
-
 #[derive(Default)]
 struct Progress {
     stop: AtomicBool,
+    read: AtomicUsize,
     encoded: AtomicUsize,
 }
 
@@ -34,7 +33,7 @@ impl Worker {
         let gpu = gpu.clone();
         let progress = Arc::new(Progress::default());
         let state = progress.clone();
-        let (tx, rx) = mpsc::sync_channel::<Texture>(QUEUE);
+        let (tx, rx) = mpsc::sync_channel::<Texture>(1);
         let writer = std::thread::Builder::new()
             .name("clip".into())
             .spawn(move || {
@@ -48,6 +47,11 @@ impl Worker {
                     }
                     let mut pixels =
                         crate::capture::try_read_pixels(&gpu, &image, image.size(), stop)?;
+                    // A supersampled frame can still be in flight at Cancel.
+                    if stop() {
+                        return Err("Clip cancelled".into());
+                    }
+                    state.read.store(i + 1, Ordering::Relaxed);
                     crate::photos::rgba(&image, &mut pixels);
                     video.push(&pixels)?;
                     state.encoded.store(i + 1, Ordering::Relaxed);
@@ -68,7 +72,9 @@ impl Worker {
     }
 
     pub fn ready(&self, sent: usize) -> bool {
-        sent.saturating_sub(self.last.0) < QUEUE
+        // Overlap rendering with encoding, but keep at most one expensive
+        // GPU frame ahead of the controls on a slow card.
+        self.progress.read.load(Ordering::Relaxed) == sent
     }
 
     pub fn push(&self, image: Texture) -> Result<(), String> {
