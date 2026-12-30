@@ -206,7 +206,10 @@ pub(super) fn draw(
                 18.,
                 t.accent(),
             );
-        } else if HAS_TAILSCALE && focus >= 2 {
+        } else if menu
+            .get(focus)
+            .is_some_and(|item| matches!(item.command, UiCommand::Together(Action::Tailscale(_))))
+        {
             text(
                 hint_y,
                 "Join the same Tailscale network. Each player enters the other’s Tailscale IPv4 address.",

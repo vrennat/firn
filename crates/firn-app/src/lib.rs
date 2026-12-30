@@ -704,7 +704,7 @@ mod tests {
             let (choice, rest) = Choice::parse(&args).unwrap();
             assert_eq!(
                 choice.way,
-                Some(net::Way::tailscale(role, &args[1]).unwrap())
+                Some(net::Way::tailscale(role, " 100.79.12.33\r\n").unwrap())
             );
             assert_eq!(rest, &args[2..]);
             for rejected in [

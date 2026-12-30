@@ -3,7 +3,7 @@
 use super::*;
 use crate::net::{Role, Way};
 
-pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+pub use crate::net::HAS_TAILSCALE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {

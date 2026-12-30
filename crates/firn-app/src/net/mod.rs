@@ -74,6 +74,8 @@ pub trait Link {
     fn sent(&self) -> u64;
 }
 
+pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
 /// How to find the other game from the title screen or command line.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Way {
@@ -95,6 +97,7 @@ impl Way {
 
     pub fn tailscale(role: Role, address: &str) -> Result<Self, &'static str> {
         let peer = address
+            .trim()
             .parse::<std::net::Ipv4Addr>()
             .ok()
             .filter(|ip| tailscale_address(*ip))
@@ -242,6 +245,12 @@ impl Net {
                 Self::new(Box::new(link), format!("Looking for a friend at {address}"))
             }
             Way::Tailscale(role, peer) => {
+                if !HAS_TAILSCALE {
+                    return Err(
+                        "Play over Tailscale needs macOS or Windows. Local play is available here."
+                            .into(),
+                    );
+                }
                 let link = tcp::Tcp::tailscale(*role, *peer)?;
                 let status = match role {
                     Role::Host => "Waiting for your friend on Tailscale",
