@@ -390,8 +390,6 @@ impl Grooves {
                 map.storm = bands.storm;
             }
         }
-        bands.add(&marks);
-        self.waiting.extend(bands.fresh());
         let mut data = Vec::with_capacity(marks.len());
         let (areas, wipe) = self.profile.scroll(&g.queue, viewer);
         for (lo, hi) in areas {
@@ -399,6 +397,22 @@ impl Grooves {
                 self.profile.lay(band, &mut data);
             }
         }
+        // Restore only older bands above. A seek sends the whole track
+        // at once. Drawing its compressed bands over the exact slices
+        // would spread each band's deepest point across its full length.
+        bands.add(&marks);
+        let fresh = bands.fresh();
+        if wipe {
+            // A broad sideslip is different: each slice prints just
+            // the edge. Keep its swept patch between slices. The wipe
+            // falloff in freshPrint starts at 10 cm half-width.
+            for band in &fresh {
+                if band.skid == 1. && band.half_width > 0.10 && band.pressure >= 0. {
+                    self.profile.lay(band, &mut data);
+                }
+            }
+        }
+        self.waiting.extend(fresh);
         for m in marks {
             if let Some(band) = self.fresh(m) {
                 self.profile.lay(&band, &mut data);
@@ -576,6 +590,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    // A replay seek sends the complete cut with the first frame. It should
+    // leave the same profile as playing through it on an already open map.
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_diagonal_track_matches_when_seeking_or_playing_through() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        let along = DVec3::new(0.14, -0.62, 0.77).normalize();
+        let across = DVec3::Y.cross(along).normalize();
+        let marks: Vec<_> = (0..100)
+            .map(|i| {
+                let t = f64::from(i) / 100.;
+                let depth = 0.005 + 0.03 * t as f32;
+                SkiMark {
+                    position: DVec3::new(1., 0., 0.2) + along * (3.4 * t),
+                    along,
+                    across,
+                    half_width: 0.063,
+                    length: 0.034,
+                    depth: [depth - 0.025, depth],
+                    slip: -1.,
+                    pressure: 20. + 300. * t as f32,
+                    hardness: 0.045,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let mut render = |seek: bool| {
+            map.reset();
+            let mut bands = Bands::default();
+            let mut stamp = |batch| {
+                let mut e = g.device.create_command_encoder(&Default::default());
+                map.stamp(&g, &mut e, DVec2::ZERO, batch, &mut bands, None);
+                g.queue.submit([e.finish()]);
+            };
+            if seek {
+                stamp(marks.clone());
+            } else {
+                stamp(vec![]);
+                for frame in marks.chunks(4) {
+                    stamp(frame.to_vec());
+                }
+            }
+            square(&g, &map)
+        };
+        let played = render(false);
+        let sought = render(true);
+        assert!(played.iter().any(|t| t[0] > 40));
+        let changed = played.iter().zip(&sought).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 0, "a seek changed {changed} imprint texels");
     }
 
     // A rolling tail can still be below the original surface as the ski
