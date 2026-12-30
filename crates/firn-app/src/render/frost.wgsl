@@ -116,7 +116,74 @@ fn fanStrike(u:f32) -> vec2f {
     return strike;
 }
 
-// Each beat sprouts a pair of fans of 24 strands. Bass draws them
+// Eight cut-glass spires under each fan. Heights follow the local
+// bands. In flight the skyline steadies to give the rider a height reference.
+// They're on the outer bank, beyond both the fork and the gate line.
+fn bankSpire(index:u32, local:u32, side:f32, beat:vec4f, base:vec4f) -> Glider {
+    let u=f32(local)/7.;
+    let energy=radianceAt(u,.0);
+    let history=radianceAt(u,.105);
+    let low=bandLevel(0u)+bandLevel(1u);
+    let level=saturate(energy.x+.37*history.x+.18*low);
+    let gain=percussion(.83*u,.12);
+    let strike=min(1.,gain.x+gain.y);
+    let x=13.9+u*17.4;
+    let z=base.x-1.3+2.1*u;
+    let y=mix(base.z,base.w,saturate((x-17.3)/10.5));
+    let seed=.5+.5*sin(29.5*u+base.x*.16+song.prism.z);
+    let advance=.5+.5*cos(3.6*u+song.sky[0].w);
+    let fold=mix(.65+13.*level+3.5*strike+advance,7.6+1.2*level,song.music.w);
+    let tilt=1.1+5.7*u+2.7*seed+mix(3.*level,1.,song.music.w);
+    let load=song.touchdown;
+    let at=vec2f(axisX(z)+side*x,z);
+    // The crest nearest the impact folds first. Keep the light travelling
+    // outward on the rims as it reaches the higher notes.
+    let age=load.z-distance(at,load.xy)/135.;
+    let pressure=song.snow.w*smoothstep(.0,.045,age)*(1.-smoothstep(.086,.34,age));
+    let height=(1.4+2.4*u+fold+6.9*seed)*(1.-.57*pressure);
+    // Four faces plus a bevel. Opposite sides share exactly the same
+    // cap and base, including in an orbit looking back up the course.
+    let face=(index/6u)%5u;
+    let j=index%6u;
+    let far=j==1u || j==3u || j==5u;
+    let upper=j==2u || j>=4u;
+    let corners=array<vec2f,4>(vec2f(-1.,-.52),vec2f(.31,-1.),vec2f(1.,.43),vec2f(-.48,1.));
+    let capCorner=select(select(0u,1u,far),select(3u,2u,far),upper);
+    let edge=select((face+select(0u,1u,far))%4u,capCorner,face==4u);
+    let corner=corners[edge];
+    let top=select(0.,1.,upper || face==4u);
+    let r=corner.x*(1.45-1.21*top)+top*tilt;
+    let dz=corner.y*(1.86-1.5*top)+top*(1.+3.5*seed);
+    let cap=y+height+1.8*corner.x+.85*corner.y;
+    let p=vec3f(at.x+side*r,mix(y-5.,cap,top),z+dz);
+    let live=beat.x;
+    let visibility=smoothstep(.04,.39,live)*(1.-smoothstep(1.39,2.3,live))*song.timing.y;
+    let tint=.02+.86*u+.26*(gain.y-gain.x)+.13*side;
+    let light=.11+.52*level+.48*energy.y+.61*strike+1.1*pressure;
+    let facet=array<f32,5>(.13,.42,.078,.30,.96)[face];
+    let edgeX=select(-1.,1.,far);
+    let uv=vec4f(edgeX,top,tint,visibility);
+    return Glider(onScreen(p-frame.eye.xyz),uv,14u,light*facet);
+}
+
+// A thin seam up each facet catches the treble. The darker bodies
+// preserve the silhouette of the bank when several beats overlap.
+fn spireFacet(uv:vec4f, light:f32, pixel:f32) -> vec4f {
+    let h=uv.y;
+    let corner=brush(uv.x+.82,.064+pixel);
+    let echo=brush(uv.x-.72,.099+pixel);
+    let wave=brush(h-.13-.78*song.sky[1].w,.031+pixel);
+    let top=smoothstep(.56,1.,h);
+    let dye=polarDye(uv.z);
+    let ink=mix(vec3f(.009,.009,.069),dye,.045+.23*top);
+    let rim=vec3f(.49,.81,1.14);
+    let flash=light*(.35+1.4*top+.72*wave);
+    let shine=(corner+.53*echo)*(.18+1.12*top+light*1.6)+.38*wave;
+    let color=ink+dye*flash+mix(dye,rim,.38)*shine;
+    return vec4f(color,uv.w*(.61+.16*top+.10*corner));
+}
+
+// Each beat sprouts a pair of fans of 16 strands. Bass draws them
 // into a canopy, mids spread them low across the bank, and treble
 // lifts individual tips. Stay well clear of the flight line.
 fn iceFan(index:u32) -> Glider {
@@ -133,7 +200,8 @@ fn iceFan(index:u32) -> Glider {
     let top=.2*f32((index/6u)%5u+select(0u,1u,j==2u || j>=4u));
     let side=select(-1.,1.,strand%48u>=24u);
     let band=strand%24u;
-    let u=f32(band)/23.;
+    if band>=16u {return bankSpire(index,band-16u,side,beat,root);}
+    let u=f32(band)/15.;
     let body=radianceAt(u,0.);
     let past=radianceAt(u,.17+.16*u);
     let section=smoothstep(.14,.91,song.music.x);
@@ -190,4 +258,22 @@ fn fanFacet(uv:vec4f, reach:f32) -> vec4f {
     let color=frost*(.32+.64*uv.y+.23*split+.5*hem+.33*climb);
     let flare=face*(.24+.21*uv.y+.26*reach+.36*climb+.26*split+.51*hem);
     return vec4f(color,min(.87,uv.w*flare*end*growth));
+}
+
+// Always project onto the snow. In flight the patch widens and softens.
+// Keep an elongated impression just inside the bright rim on touchdown.
+fn skiShadow(offset:vec2f, slope:f32, height:f32) -> f32 {
+    let travel=song.along.xy;
+    if dot(travel,travel)<.5 { return 0.; }
+    let across=vec2f(travel.y,-travel.x);
+    let along=dot(offset,travel);
+    let local=vec2f(dot(offset,across),along*.64);
+    let rise=smoothstep(.0,21.,song.feet.y-song.snow.z);
+    let radius=.76+2.4*rise;
+    let umbra=brush(length(local),radius)*mix(.38,.19,rise);
+    let shade=umbra*smoothstep(.0,.73,max(0.,height)+.14);
+    let hit=song.touchdown;
+    let load=song.snow.w*hit.w;
+    let press=brush(length(local),1.2+load*1.4)*load;
+    return slope*song.timing.y*min(.62,shade+.69*press);
 }

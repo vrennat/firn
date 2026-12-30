@@ -517,7 +517,7 @@ impl Lights {
             let arches = self.arches.len() as u32 * 32 * 6;
             let curtains = 2 * 100 * 6;
             let wind = 12 * 18 * 6;
-            // One ribbon and 24 five-segment spectrum peaks per bank.
+            // Each bank uses 16 five-segment strands and eight five-face ice spires.
             let fans = WAVES as u32 * 2 * (12 + 24 * 5) * 6;
             let rings = WAVES as u32 * 2 * 6;
             let currents = 4 * 200 * 6;

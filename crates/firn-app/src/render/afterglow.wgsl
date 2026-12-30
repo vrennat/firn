@@ -59,7 +59,10 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let air = mix(song.music.w,sample.accent.z,.44);
     let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w + .23*song.prism.x) +
         air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
-    return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed+.17*spread*sample.accent.x,0.);
+    // Loose snow carried by a ski falls at half g times age squared.
+    // Keep the original light trails for ordinary mountain runs.
+    let fall = mix(.95,4.905,song.prism.x);
+    return tail + side*fan + vec3f(0.,.055*spread-air*fall*elapsed*elapsed+.17*spread*sample.accent.x,0.);
 }
 
 @vertex fn emit(@builtin(vertex_index) i:u32) -> Glider {
@@ -340,6 +343,10 @@ fn illuminate(v:Glider) -> vec4f {
         let gap=length(relative-ray*dot(ray,relative));
         let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
+        if v.ski==14u {
+            shade=spireFacet(v.uv,v.halfWidth,panelPixel);
+            shade.w*=clear*smoothstep(6.,18.,1./v.pos.w);
+        }
         if v.ski==13u {
             shade=fanFacet(v.uv,v.halfWidth);
             shade.w*=clear*smoothstep(5.,18.,1./v.pos.w);
