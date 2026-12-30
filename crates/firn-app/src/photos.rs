@@ -35,6 +35,18 @@ impl Photos {
             game.status_banner = Some((result.unwrap_or_else(save_failed), 3.));
         }
         let Some(photo) = &mut game.photo else { return };
+        // Pointer commands arrive after drawing. Sample that exact frame and
+        // hold a simultaneous shutter press until its focus is available.
+        let eye = photo.camera.view.eye;
+        match photo.focus.resolve(|uv| renderer.focus_point(gpu, eye, uv)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                photo.shutter = false;
+                game.status_banner = Some(("Could not read focus point".into(), 2.));
+                return;
+            }
+        }
         if !std::mem::take(&mut photo.shutter) {
             return;
         }
@@ -50,7 +62,7 @@ impl Photos {
                 window,
                 &mut game.ride,
                 &game.last_snapshot,
-                photo.camera.view,
+                photo.view(),
                 game.replay_tiles.as_mut(),
             );
             match Job::start(gpu, image) {

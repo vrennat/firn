@@ -70,6 +70,9 @@ pub struct Take {
     /// The sun on the picture.
     pub sun: glam::Vec4,
     pub dof: [f32; 2],
+    pub focus: crate::camera::photo::Focus,
+    /// Rotate the blur disc between native still samples.
+    pub focus_phase: f32,
     /// See `lens.wgsl`.
     pub lens: glam::Vec4,
     /// How long the shutter is open, in times from one frame to the next.
@@ -160,7 +163,7 @@ impl Post {
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         )
         .create_view(&Default::default());
-        let params = buffer(d, 224, BufferUsages::UNIFORM);
+        let params = buffer(d, 240, BufferUsages::UNIFORM);
         let film = d
             .create_texture(&TextureDescriptor {
                 label: Some("film curve"),
@@ -363,6 +366,10 @@ impl Post {
                 take.white.y,
                 take.white.z,
                 f32::from(c.shaded()),
+                take.focus.distance,
+                take.focus.aperture,
+                f32::from(take.focus.peaking),
+                take.focus_phase,
             ]),
         );
         let controls = [c.saturation, c.contrast, c.shade];
@@ -608,6 +615,8 @@ mod tests {
             previous: glam::Mat4::IDENTITY,
             sun: glam::Vec4::NEG_ONE,
             dof,
+            focus: Default::default(),
+            focus_phase: 0.,
             lens: glam::Vec4::ZERO,
             shutter: 0.,
             smear: [0., 1., 0.],

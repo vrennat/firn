@@ -212,6 +212,7 @@ impl Renderer {
                 size,
                 Take {
                     previous: ray.previous,
+                    focus_phase: i as f32 * (std::f32::consts::TAU / PHOTO.len() as f32),
                     ..take
                 },
                 crystals,

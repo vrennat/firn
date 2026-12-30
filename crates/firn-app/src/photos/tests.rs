@@ -146,6 +146,23 @@ fn frozen_photographs() {
     game.set_controller(Some("Gamepad"), PadStyle::PlayStation);
     game.settings.ui_size = UiSize::Large;
     preview("orbit", &mut game, &mut renderer, pad);
+    // Read the centre through the banked lens. Compare prints below with
+    // peaking visible in the first viewfinder and hidden in the second.
+    game.apply_command(Photo(Spot([0.5; 2])));
+    let mut photos = Photos::default();
+    photos.update(&gpu, &mut renderer, &mut game, FORMAT, [960, 540]);
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    photos.update(&gpu, &mut renderer, &mut game, FORMAT, [960, 540]);
+    let photo = game.photo.as_ref().unwrap();
+    let crate::game::photo::Plane::Spot(Some(point)) = photo.focus.plane else {
+        panic!("missed the centre of the skier");
+    };
+    let (u, v) = game.view().project_uv(point, 16. / 9.).unwrap();
+    assert!((u - 0.5).abs().max((v - 0.5).abs()) < 0.003);
+    assert!(game.view().shot.focus.peaking);
+    preview("focus", &mut game, &mut renderer, pad);
     let take = |g: &mut GameSession, r: &mut Renderer| {
         let view = g.view();
         r.photograph(
@@ -172,6 +189,7 @@ fn frozen_photographs() {
     assert_eq!([info.width, info.height], [3840, 2160]);
     assert_eq!(changed(&clean, &disk), 0);
     game.apply_command(Photo(Hide));
+    assert!(!game.view().shot.focus.peaking);
     for _ in 0..180 {
         game.step_frame(DT, InputFrame::default(), DVec2::ZERO, Default::default());
     }

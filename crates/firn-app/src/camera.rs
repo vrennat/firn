@@ -118,6 +118,8 @@ pub struct Shot {
     pub stops: f64,
     /// Snow stuck to the glass, 0 to 1.
     pub glass: f64,
+    /// Only the independent Photo Mode lens sets this.
+    pub focus: photo::Focus,
 }
 
 impl Default for Shot {
@@ -131,6 +133,7 @@ impl Default for Shot {
             smear: [0.0, 0.01, 0.02],
             stops: 0.0,
             glass: 0.0,
+            focus: photo::Focus::default(),
         }
     }
 }
@@ -518,6 +521,7 @@ impl Camera {
             smear: self.cfg.smear,
             stops: rig.stops,
             glass: self.glass * calm,
+            focus: photo::Focus::default(),
         };
         if self.mode == Mode::Scout {
             return View {

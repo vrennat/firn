@@ -8,9 +8,20 @@ pub(crate) const FOV: [f64; 2] = [12., 120.];
 const PITCH: f64 = 89.5_f64.to_radians();
 const CLEARANCE: f64 = 0.16;
 
+/// Forward metres (the plane perpendicular to the lens), f-stop and a
+/// viewfinder-only guide. A closed aperture (0) keeps the whole image sharp.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Focus {
+    pub distance: f32,
+    pub aperture: f32,
+    pub peaking: bool,
+}
+
 pub(crate) struct Lens {
     pub view: View,
     pub orbit: bool,
+    /// The frozen skier. A panned replay can orbit a different point.
+    pub subject: DVec3,
     target: DVec3,
     initial: View,
     initial_orbit: Option<DVec3>,
@@ -27,6 +38,7 @@ impl Lens {
             initial: view,
             view,
             orbit: initial_orbit.is_some(),
+            subject: chest,
             target: initial_orbit.unwrap_or(chest),
             initial_orbit,
         }
@@ -44,11 +56,11 @@ impl Lens {
         self.target.distance(self.view.eye)
     }
 
-    pub fn toggle_orbit(&mut self, skier: &Snapshot, hill: &dyn Terrain) {
+    pub fn toggle_orbit(&mut self, hill: &dyn Terrain) {
         self.orbit = !self.orbit;
         if self.orbit {
             // Explicitly choosing Orbit skier recentres even a panned replay.
-            self.target = skier_chest_world(skier);
+            self.target = self.subject;
             // From a body-mounted lens pull back outside the model. Otherwise
             // hold the eye still and aim it at the skier, even in a fall.
             if self.distance() < 0.8 || self.view.shot.worn > 0. {

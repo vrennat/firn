@@ -3,6 +3,9 @@
 use super::*;
 use crate::camera::photo::{FOV, Lens};
 
+mod focus;
+pub(crate) use focus::{APERTURES, FAR, Plane};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Command {
     Open,
@@ -12,12 +15,19 @@ pub(crate) enum Command {
     Hide,
     Reset,
     Save,
+    FocusTools,
+    Spot([f32; 2]),
+    Auto,
+    Distance(f64),
+    Aperture(usize),
+    Peaking,
     Fov(f64),
     Roll(f64),
 }
 
 pub(crate) struct Photo {
     pub camera: Lens,
+    pub focus: focus::Controls,
     pub grid: bool,
     pub fine: bool,
     pub hidden: bool,
@@ -46,6 +56,7 @@ impl GameSession {
                 .and_then(ReplayPlayer::orbit_pan);
             self.photo = Some(Photo {
                 camera: Lens::new(self.last_view, &self.last_snapshot, pan),
+                focus: Default::default(),
                 grid: false,
                 fine: false,
                 hidden: false,
@@ -58,14 +69,21 @@ impl GameSession {
         }
         let Some(photo) = &mut self.photo else { return };
         match command {
-            Orbit => photo
-                .camera
-                .toggle_orbit(&self.last_snapshot, &*self.ride.hill),
+            Orbit => photo.camera.toggle_orbit(&*self.ride.hill),
             Fine => photo.fine = !photo.fine,
             Grid => photo.grid = !photo.grid,
             Hide => photo.hidden = !photo.hidden,
-            Reset => photo.camera.reset(),
+            Reset => {
+                photo.camera.reset();
+                photo.focus = Default::default();
+            }
             Save => photo.shutter = true,
+            FocusTools => photo.focus.tools = !photo.focus.tools,
+            Spot(uv) => photo.focus.spot(uv),
+            Auto => photo.focus.set(Plane::Auto),
+            Distance(m) => photo.focus.set(Plane::manual(m)),
+            Aperture(index) => photo.focus.stop = index.min(APERTURES.len() - 1),
+            Peaking => photo.focus.peaking = !photo.focus.peaking,
             Fov(fov) => photo.camera.view.fov = fov.clamp(FOV[0], FOV[1]),
             Roll(roll) => photo.camera.view.roll = roll,
             Open => unreachable!(),
@@ -79,10 +97,17 @@ impl GameSession {
             return;
         }
         let p = a.photo;
+        if p.focus_tools {
+            self.frame_photo(FocusTools);
+        }
+        if p.spot {
+            self.frame_photo(Spot([0.5; 2]));
+        }
+        let focusing = self.photo.as_ref().unwrap().focus.tools;
         for (pressed, cmd) in [
-            (a.free_orbit, Orbit),
+            (a.free_orbit, if focusing { Auto } else { Orbit }),
             (p.fine, Fine),
-            (p.grid, Grid),
+            (p.grid, if focusing { Peaking } else { Grid }),
             (p.hide, Hide),
             (p.save, Save),
         ] {
@@ -108,6 +133,20 @@ impl GameSession {
         }
         let motion = DVec3::new(walk.x, lift.x - lift.y, walk.y);
         photo.camera.travel(step, motion, aim, &*self.ride.hill);
+        if focusing {
+            if p.lens != 0 {
+                // Equal time per doubling, including when starting from a spot.
+                let metres = photo.distance() * (step * 2. * f64::from(p.lens)).exp();
+                photo.focus.set(Plane::manual(metres));
+            }
+            let change = isize::from(a.tab_next) - isize::from(a.tab_prev);
+            photo.focus.stop = photo
+                .focus
+                .stop
+                .saturating_add_signed(change)
+                .min(APERTURES.len() - 1);
+            return;
+        }
         let view = &mut photo.camera.view;
         if p.lens != 0 {
             view.fov = (view.fov + step * 40. * f64::from(p.lens)).clamp(FOV[0], FOV[1]);
@@ -118,7 +157,10 @@ impl GameSession {
     }
 }
 
-fn axes(input: InputFrame, look: DVec2) -> [DVec2; 3] {
+fn axes(mut input: InputFrame, look: DVec2) -> [DVec2; 3] {
+    // Enter / south is also a pole push. Pressing the shutter must not lift
+    // the camera away from the chosen plane. Keep the actual trigger axis.
+    input.buttons.0 &= !Buttons::POLE_PUSH.0;
     [
         DVec2::new(input.steer(), input.stance()),
         look,

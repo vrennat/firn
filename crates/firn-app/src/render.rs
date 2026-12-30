@@ -397,6 +397,7 @@ pub struct Renderer {
     pub ground_ms: [f32; 2],
     sky_lut: (f32, [Vec4; 32]),
     dof: [f32; 2],
+    focus_picker: Option<ComputePipeline>,
     /// Nothing casts a shadow in the far map, and it was wiped.
     far_blank: bool,
     /// What the far map holds otherwise.
@@ -555,6 +556,7 @@ impl Renderer {
             ground_ms: [0.; 2],
             sky_lut: (f32::NAN, [Vec4::ZERO; 32]),
             dof: [0., 0.],
+            focus_picker: None,
             far_blank: false,
             far_map: None,
         }
@@ -1224,6 +1226,8 @@ impl Renderer {
             previous,
             sun: on_picture(vp * sun.extend(0.), lens),
             dof: self.dof,
+            focus: view.shot.focus,
+            focus_phase: 0.,
             lens,
             shutter,
             smear: view.shot.smear.map(|v| v as f32),

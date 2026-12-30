@@ -39,6 +39,73 @@ fn view(v: View) -> (DVec3, DVec3, f64, f64, crate::camera::Shot) {
     (v.eye, v.direction, v.roll, v.fov, v.shot)
 }
 
+#[test]
+fn spot_tracks_a_world_point_and_manual_holds_forward_metres() {
+    use std::sync::mpsc::{TryRecvError, channel};
+    let mut game = carve();
+    let original = view(game.view());
+    game.frame_photo(Open);
+    game.frame_photo(Spot([0.25, 0.75]));
+    let photo = game.photo.as_mut().unwrap();
+    let camera = &mut photo.camera.view;
+    camera.direction = DVec3::Z;
+    camera.shot.bend = 0.7;
+    camera.roll = 0.5;
+    let point = camera.eye + DVec3::new(3., 0., 4.);
+    let (tx, rx) = channel();
+    assert_eq!(
+        photo.focus.resolve(|uv| {
+            assert_eq!(uv, [0.25, 0.75]);
+            rx
+        }),
+        Err(TryRecvError::Empty)
+    );
+    camera.eye.z += 1.;
+    tx.send(Some(point)).unwrap();
+    photo
+        .focus
+        .resolve(|_| panic!("duplicate reading"))
+        .unwrap();
+    assert_eq!(photo.view().shot.focus.distance, 3.);
+    assert!(photo.view().shot.focus.peaking);
+    game.frame_photo(Distance(7.5));
+    game.frame_photo(Aperture(0));
+    game.frame_photo(Hide);
+    game.photo.as_mut().unwrap().camera.view.eye.z += 2.;
+    let lens = game.view().shot.focus;
+    assert_eq!((lens.distance, lens.aperture), (7.5, 1.4));
+    assert!(!lens.peaking);
+    game.frame_photo(Hide);
+    assert!(game.view().shot.focus.peaking);
+    game.frame_photo(FocusTools);
+    assert_eq!(game.view().shot.focus, lens);
+    game.apply_command(UiCommand::Back);
+    assert_eq!(view(game.view()), original);
+}
+
+#[test]
+fn focus_ring_covers_the_near_plane_to_infinity_and_cancels_stale_picks() {
+    let mut controls = focus::Controls::default();
+    let (old, rx) = std::sync::mpsc::channel();
+    controls.spot([0.5; 2]);
+    assert!(controls.resolve(|_| rx).is_err());
+    controls.spot([0.8, 0.2]);
+    assert!(old.send(Some(DVec3::ZERO)).is_err());
+    controls
+        .resolve(|_| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(None).unwrap();
+            rx
+        })
+        .unwrap();
+    assert_eq!(controls.plane, Plane::Spot(None));
+    for depth in [0.06, 0.4, 2., 37., 240., 1500., FAR] {
+        let t = Plane::fraction(depth);
+        assert!((0. ..=1.).contains(&t));
+        assert!((Plane::metres(t) / depth - 1.).abs() < 1e-6);
+    }
+}
+
 fn photograph(game: &mut GameSession) {
     let underlying = game.screen;
     let settings = game.settings.clone();

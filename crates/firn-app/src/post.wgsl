@@ -15,6 +15,8 @@ struct Options {
     more: vec4f,
     // White balance, and whether there are any shade and shafts.
     white: vec4f,
+    // Photo Mode only: plane in metres, f-stop, peaking and disc rotation.
+    photo: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> cfg: Options;
@@ -353,6 +355,56 @@ struct Whole {
     return Whole(q.p, q.uv, cfg.film.x * exp2(stops()) * cfg.white.rgb, vec3f(sun, ghost));
 }
 
+// Reverse Z is .06 / forward metres. Defocus follows the difference in
+// reciprocal distances. Ease off at landscape distances and measure the disc
+// in fractions of picture height so the preview and full still agree.
+fn photoBlur(q: Whole, size: vec2f, z: f32, color: vec3f) -> vec3f {
+    let focus = cfg.photo.x;
+    let scale = min(focus, 12.);
+    let pixels = size.y / (60. * cfg.photo.y);
+    let radius = min(1.2, abs(z / .06 - 1. / focus) * scale) * pixels;
+    var sharp = color;
+    if radius < 1. && cfg.picture.y > 0. && cfg.more.z == 1. {
+        sharp = sharpen(color, vec2i(q.p.xy), vec2i(size) - 1, cfg.picture.y);
+    }
+    if radius < .4 {return sharp;}
+
+    // A spiral with a stable rotation per pixel. Each exposure ray fills
+    // different gaps in the disc. Reject taps whose blur cannot reach us,
+    // keeping a sharp ski or pole out of the defocused background.
+    let angle = scatter2(q.p.xy).x * 6.2831853 + cfg.photo.w;
+    var dir = vec2f(cos(angle), sin(angle));
+    var sum = color * .5;
+    var weight = .5;
+    for (var i = 0; i < 16; i++) {
+        let r = sqrt((f32(i) + .5) / 16.) * radius;
+        let uv = q.uv + dir * r / size;
+        let pixel = clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1);
+        let other = textureLoad(depth, pixel, 0);
+        let reach = abs(other / .06 - 1. / focus) * scale * pixels;
+        let w = smoothstep(r - .35, r + .35, reach);
+        sum += textureSampleLevel(source, linear, uv, 0).rgb * w;
+        weight += w;
+        dir = -.7373689 * dir + .6754903 * vec2f(-dir.y, dir.x);
+    }
+    return mix(sharp, sum / weight, smoothstep(.4, 1., radius));
+}
+
+// Trace the plane where it crosses geometry. A thin line shows on smooth
+// snow, with nearby high-contrast detail picked out on the jacket and skis.
+fn peakFocus(c: vec3f, z: f32) -> vec3f {
+    let error = 1. - cfg.photo.x * z / .06;
+    let slope = fwidth(error);
+    let width = clamp(1.3 * slope, .004, .026);
+    let line = 1. - smoothstep(.15 * width, width, abs(error));
+    let luma = dot(c, LUMA);
+    let edge = smoothstep(.03, .14, fwidth(luma));
+    let band = 1. - smoothstep(.018, .065, abs(error));
+    let ink = mix(vec3f(.06, 1., .63), vec3f(0., .32, .23), smoothstep(.2, .7, luma));
+    let strength = mix(.14, .68, smoothstep(.00025, .003, slope));
+    return mix(c, ink, max(strength * line, .85 * band * edge));
+}
+
 // Everything that happens to the light between the mountain and the picture. Alpha is
 // how much motion has blurred it: all of it from a way of five pixels on.
 fn developed(q: Whole) -> vec4f {
@@ -378,7 +430,9 @@ fn developed(q: Whole) -> vec4f {
     let smear = smoothstep(.75, 1.5, span);
     let still = 1. - smear * max(center.a, 0.);
     let fast = smoothstep(3., 5., span) * step(.99, center.a);
-    if cfg.dof.y > 0.001 {
+    if cfg.photo.y > 0. {
+        c = photoBlur(q, size, z, c);
+    } else if cfg.dof.y > 0.001 && cfg.photo.x == 0. {
         let focus = cfg.dof.x;
         let lin_d = 0.06 / max(z, 1e-5);
         let coc = clamp(abs(lin_d - focus) / max(lin_d, 0.5) * cfg.dof.y, 0.0, 6.0);
@@ -460,6 +514,7 @@ fn developed(q: Whole) -> vec4f {
     }
     c = max(c * q.gain * (1. - cfg.film.w * dot(d, d)), vec3f(0.));
     c = textureSampleLevel(film, linear, (31. * c / (1. + c) + .5) / 32., 0).xyz;
+    if cfg.photo.z > 0. { c = peakFocus(c, z); }
     return vec4f(c, (2. * (1. - still) + fast) / 3.);
 }
 

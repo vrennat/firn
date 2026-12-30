@@ -2,6 +2,9 @@
 //! Draw directly into a private texture. Neither egui nor the build badge
 //! ever sees this target.
 use super::*;
+use std::sync::mpsc;
+
+const PICKER: &str = concat!(include_str!("../light.wgsl"), include_str!("focus.wgsl"));
 
 fn photo_size([w, h]: [u32; 2], limit: u32) -> [u32; 2] {
     // Preserve the framing on ultrawide and portrait displays too. Bound
@@ -17,6 +20,62 @@ fn photo_size([w, h]: [u32; 2], limit: u32) -> [u32; 2] {
 }
 
 impl Renderer {
+    /// Read just one camera-relative point, only on a fresh focus request.
+    /// Keep the original eye even when the camera moves before mapping finishes.
+    pub(crate) fn focus_point(
+        &mut self,
+        gpu: &Gpu,
+        eye: DVec3,
+        uv: [f32; 2],
+    ) -> mpsc::Receiver<Option<DVec3>> {
+        let (tx, rx) = mpsc::channel();
+        let Some(targets) = &self.targets else {
+            return rx;
+        };
+        let d = &gpu.device;
+        let pipe = self.focus_picker.get_or_insert_with(|| {
+            d.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some("Spot focus"),
+                layout: None,
+                module: &shader(d, PICKER),
+                entry_point: Some("focusPoint"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+        let spot = buffer(d, 16, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+        let read = buffer(d, 16, BufferUsages::MAP_READ);
+        gpu.queue.write_buffer(&spot, 0, bytemuck::bytes_of(&uv));
+        let group = bind(
+            d,
+            &pipe.get_bind_group_layout(0),
+            &[
+                self.frames[0].as_entire_binding(),
+                BindingResource::TextureView(&targets.depth),
+                spot.as_entire_binding(),
+            ],
+        );
+        let mut enc = d.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&spot, 0, &read, 0, 16);
+        gpu.queue.submit([enc.finish()]);
+        read.clone().map_async(MapMode::Read, .., move |result| {
+            if result.is_ok()
+                && let Ok(bytes) = read.get_mapped_range(..)
+            {
+                let [x, y, z, depth]: [f32; 4] = bytemuck::pod_read_unaligned(&bytes);
+                let point = (depth > 0.).then(|| eye + glam::Vec3::new(x, y, z).as_dvec3());
+                let _ = tx.send(point);
+            }
+        });
+        rx
+    }
+
     pub(crate) fn photograph(
         &mut self,
         gpu: &Gpu,
@@ -24,9 +83,12 @@ impl Renderer {
         window: [u32; 2],
         ride: &mut Ride,
         snapshot: &Snapshot,
-        view: View,
+        mut view: View,
         tiles: Option<&mut firn_sim::snow::SnowTiles>,
     ) -> Texture {
+        // Both the native accumulation rays and the browser's single frame
+        // keep the chosen plane and aperture, never the viewfinder overlay.
+        view.shot.focus.peaking = false;
         let size = photo_size(window, gpu.device.limits().max_texture_dimension_2d);
         let image = texture(
             &gpu.device,
@@ -85,6 +147,18 @@ impl Renderer {
         self.timer = timing;
         self.cfg = saved;
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn photo_focus_picker_validates_with_the_scene_projection() {
+    use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+    let source = whole(PICKER);
+    let module = wgpu::naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap();
 }
 
 #[test]

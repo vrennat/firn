@@ -2,13 +2,15 @@
 //! ski layout. Only a fresh press of the shutter takes a picture.
 use super::{Controls, PadSnapshot};
 use winit::keyboard::KeyCode::{
-    self, BracketLeft, BracketRight, Enter, KeyE, KeyG, KeyH, KeyQ, KeyR, KeyV, KeyZ,
+    self, BracketLeft, BracketRight, Enter, KeyB, KeyE, KeyG, KeyH, KeyN, KeyQ, KeyR, KeyV, KeyZ,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PhotoInput {
     pub open: bool,
     pub pad_down: bool,
+    pub focus_tools: bool,
+    pub spot: bool,
     pub roll: i8,
     pub lens: i8,
     pub grid: bool,
@@ -67,6 +69,8 @@ impl Controls {
         PhotoInput {
             open: key(KeyV),
             pad_down: down,
+            focus_tools: key(KeyN) || pad.left_click && !old.left_click,
+            spot: key(KeyB) || pad.right_click && !old.right_click,
             roll: i8::from(held(KeyE) || pad.rb) - i8::from(held(KeyQ) || pad.lb),
             lens: i8::from(held(BracketRight) || pad.dpad_right)
                 - i8::from(held(BracketLeft) || pad.dpad_left),
@@ -228,6 +232,53 @@ mod tests {
             );
             let p = game.photo.as_ref().unwrap();
             assert!(p.fine && p.grid && p.camera.orbit);
+            // The same adjustments on the Focus page must leave framing alone.
+            let camera = game.view();
+            for _ in 0..2 {
+                frame(
+                    &mut game,
+                    &[KeyN],
+                    PadSnapshot {
+                        left_click: true,
+                        ..still
+                    },
+                );
+            }
+            assert!(game.view().shot.focus.peaking);
+            let adjust = PadSnapshot {
+                rb: true,
+                dpad_right: true,
+                ..still
+            };
+            for _ in 0..2 {
+                frame(&mut game, &[KeyE, BracketRight], adjust);
+            }
+            let focused = game.view();
+            assert_eq!((focused.fov, focused.roll), (camera.fov, camera.roll));
+            assert!(focused.shot.focus.distance > camera.shot.focus.distance);
+            assert_eq!(focused.shot.focus.aperture, 5.6);
+            frame(
+                &mut game,
+                &[KeyB],
+                PadSnapshot {
+                    right_click: true,
+                    ..still
+                },
+            );
+            assert_eq!(game.photo.as_ref().unwrap().focus.pick, Some([0.5; 2]));
+            frame(
+                &mut game,
+                &[KeyG, KeyO],
+                PadSnapshot {
+                    dpad_up: true,
+                    north: true,
+                    ..still
+                },
+            );
+            let p = game.photo.as_ref().unwrap();
+            assert!(p.grid && p.camera.orbit && p.focus.pick.is_none());
+            assert!(!game.view().shot.focus.peaking);
+            assert_eq!(game.view().shot.focus.distance, camera.shot.focus.distance);
             frame(
                 &mut game,
                 &[KeyH],
@@ -241,6 +292,7 @@ mod tests {
             assert!(p.hidden && std::mem::take(&mut p.shutter));
             frame(&mut game, &[Enter], shutter);
             assert!(!game.photo.as_ref().unwrap().shutter);
+            assert_eq!(game.view().eye, camera.eye, "shutter changed the plane");
             frame(
                 &mut game,
                 &[KeyR],

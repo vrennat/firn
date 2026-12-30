@@ -537,7 +537,7 @@ impl GameSession {
     /// The view to draw, with the player's share of the motion blur.
     pub fn view(&self) -> View {
         if let Some(photo) = &self.photo {
-            return photo.camera.view;
+            return photo.view();
         }
         let mut view = self.last_view;
         // The title pilot can demonstrate a camera in motion. In pause,

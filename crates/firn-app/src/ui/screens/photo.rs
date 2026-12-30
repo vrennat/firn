@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     camera::photo::FOV,
-    game::photo::Command,
+    game::photo::{APERTURES, Command, FAR, Plane},
     ui::prompts::{ActionRow, paint_badge},
 };
 
@@ -27,13 +27,33 @@ pub(super) fn draw(
     if photo.grid {
         thirds(ctx, screen);
     }
-    let s = scale.min(screen.width() / 1056.);
+    let s = scale
+        .min(screen.width() / 1056.)
+        .min(screen.height() / 450.);
     let size = vec2(1024., 86.) * s;
     let panel = Rect::from_center_size(
         screen.center_bottom() - vec2(0., size.y * 0.5 + 8. * s),
         size,
     );
     let camera = &photo.camera;
+    let focus = &photo.focus;
+    let tools = focus.tools;
+    let viewport = ctx.viewport_rect();
+    if tools {
+        let spot = focus.pick.or_else(|| {
+            let (u, v) = camera
+                .view
+                .project_uv(photo.target()?, viewport.aspect_ratio())?;
+            Some([u, v])
+        });
+        viewfinder(ctx, theme, viewport, spot, s);
+    }
+    let cursor = ctx
+        .input(|i| i.pointer.interact_pos())
+        .filter(|&at| screen.contains(at) && !panel.contains(at));
+    if tools && cursor.is_some() {
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
     let replay = session.replay_player.as_ref();
     let view = camera.view;
     let pad = session.pad_style();
@@ -53,13 +73,20 @@ pub(super) fn draw(
     let actions = [
         (PromptGlyph::Confirm, "Save photo", Photo(Save)),
         (
+            PromptGlyph::MapSkier, // N / left stick click
+            if tools { "Camera" } else { "Focus" },
+            Photo(FocusTools),
+        ),
+        (
             PromptGlyph::FreeOrbit,
-            if camera.orbit {
+            if tools {
+                "Auto focus"
+            } else if camera.orbit {
                 "Free camera"
             } else {
                 "Orbit skier"
             },
-            Photo(Orbit),
+            Photo(if tools { Auto } else { Orbit }),
         ),
         (
             PromptGlyph::PhotoFine,
@@ -68,8 +95,18 @@ pub(super) fn draw(
         ),
         (
             PromptGlyph::PhotoGrid,
-            if photo.grid { "No grid" } else { "Grid" },
-            Photo(Grid),
+            if tools {
+                if focus.peaking {
+                    "Peaking on"
+                } else {
+                    "Peaking off"
+                }
+            } else if photo.grid {
+                "No grid"
+            } else {
+                "Grid"
+            },
+            Photo(if tools { Peaking } else { Grid }),
         ),
         (PromptGlyph::PhotoReset, "Reset", Photo(Reset)),
         (PromptGlyph::PhotoTools, "Hide tools", Photo(Hide)),
@@ -83,7 +120,19 @@ pub(super) fn draw(
             UiCommand::Back,
         ),
     ];
-    let movement = ActionRow::new(ctx, theme, device, pad, &controls, s);
+    let center = [(
+        PromptGlyph::LookBehind,
+        "Focus center",
+        Photo(Spot([0.5; 2])),
+    )];
+    let movement = ActionRow::new(
+        ctx,
+        theme,
+        device,
+        pad,
+        if tools { &center } else { &controls },
+        s,
+    );
     let commands = ActionRow::new(ctx, theme, device, pad, &actions, s);
     egui::Area::new(egui::Id::unique("photo_tools"))
         .order(egui::Order::Foreground)
@@ -97,7 +146,16 @@ pub(super) fn draw(
             let top = Rect::from_min_size(panel.min, vec2(size.x, size.y * 0.5));
             let y = top.center().y;
             let left = |x: f32| top.left() + x * s;
-            let mode = if camera.orbit {
+            let mode = if tools {
+                match focus.plane {
+                    _ if focus.pick.is_some() => "Focusing…",
+                    Plane::Auto if photo.distance() < FAR => "Auto skier",
+                    Plane::Auto => "Auto",
+                    Plane::Spot(_) => "Spot",
+                    Plane::Manual(_) => "Manual",
+                }
+                .into()
+            } else if camera.orbit {
                 format!("Orbit   {:.1} m", camera.distance())
             } else {
                 "Free camera".into()
@@ -121,38 +179,95 @@ pub(super) fn draw(
                 FontId::proportional(16. * s),
                 theme.accent(),
             );
-            let mut adjust = |x, glyph, label, value: f64, [low, high]: [f64; 2]| {
-                let width = paint_badge(&p, theme, pos2(left(x), y), glyph, device, pad, s);
-                // A level replay camera can carry a tiny negative roll.
-                let degrees = if value.abs() < 0.05 { 0. } else { value };
-                p.text(
-                    pos2(left(x + 8.) + width, y),
-                    Align2::LEFT_CENTER,
-                    format!("{label}  {degrees:.1}°"),
-                    FontId::proportional(15. * s),
-                    theme.text_primary(),
-                );
-                let track = Rect::from_min_max(pos2(left(x + 169.), y), pos2(left(x + 245.), y));
-                slider_track(
-                    ui,
-                    theme,
-                    ui.scope_id().with(label),
-                    track,
-                    ((value - low) / (high - low)) as f32,
-                    true,
-                    s,
+            let mut adjust =
+                |x, glyph, label: &str, display: String, fraction, [start, end]: [f32; 2]| {
+                    let width = paint_badge(&p, theme, pos2(left(x), y), glyph, device, pad, s);
+                    p.text(
+                        pos2(left(x + 8.) + width, y),
+                        Align2::LEFT_CENTER,
+                        display,
+                        FontId::proportional(15. * s),
+                        theme.text_primary(),
+                    );
+                    let track = Rect::from_min_max(pos2(left(start), y), pos2(left(end), y));
+                    slider_track(
+                        ui,
+                        theme,
+                        ui.scope_id().with(label),
+                        track,
+                        fraction,
+                        true,
+                        s,
+                    )
+                };
+            let (first, second, tail) = if tools {
+                let m = photo.distance();
+                let distance = adjust(
+                    118.,
+                    PromptGlyph::PhotoFov,
+                    "Distance",
+                    metres(m),
+                    Plane::fraction(m),
+                    [276., 464.],
                 )
-                .map(|t| low + (high - low) * f64::from(t))
+                .map(|t| Distance(Plane::metres(t)));
+                let stop = APERTURES[focus.stop];
+                let last = (APERTURES.len() - 1) as f32;
+                let aperture = adjust(
+                    488.,
+                    PromptGlyph::Tabs,
+                    "Aperture",
+                    if stop == 0. {
+                        "Aperture  Off".into()
+                    } else {
+                        format!("Aperture  f/{stop}")
+                    },
+                    focus.stop as f32 / last,
+                    [688., 773.],
+                )
+                .map(|t| Aperture((t * last).round() as usize));
+                let mut tail = Rect::from_min_max(pos2(left(788.), top.top()), top.max);
+                if device == InputDevice::KeyboardMouse {
+                    tail.max.x = left(925.);
+                    p.text(
+                        pos2(left(1002.), y),
+                        Align2::RIGHT_CENTER,
+                        "Click a spot",
+                        FontId::proportional(14. * s),
+                        theme.text_muted(),
+                    );
+                }
+                (distance, aperture, tail)
+            } else {
+                let mut angle = |x, glyph, label, degrees: f64, [low, high]: [f64; 2]| {
+                    // A level replay camera can carry a tiny negative roll.
+                    let shown = if degrees.abs() < 0.05 { 0. } else { degrees };
+                    adjust(
+                        x,
+                        glyph,
+                        label,
+                        format!("{label}  {shown:.1}°"),
+                        ((degrees - low) / (high - low)) as f32,
+                        [x + 169., x + 245.],
+                    )
+                    .map(|t| low + (high - low) * f64::from(t))
+                };
+                let fov = angle(140., PromptGlyph::PhotoFov, "FOV", view.fov, FOV).map(Fov);
+                let roll = angle(
+                    415.,
+                    PromptGlyph::Tabs,
+                    "Roll",
+                    view.roll.to_degrees(),
+                    [-180., 180.],
+                )
+                .map(|v| Roll(v.to_radians()));
+                (
+                    fov,
+                    roll,
+                    Rect::from_min_max(pos2(left(673.), top.top()), top.max),
+                )
             };
-            let fov = adjust(140., PromptGlyph::PhotoFov, "FOV", view.fov, FOV);
-            let roll = adjust(
-                415.,
-                PromptGlyph::Tabs,
-                "Roll",
-                view.roll.to_degrees(),
-                [-180., 180.],
-            );
-            movement.draw(ui, Rect::from_min_max(pos2(left(673.), top.top()), top.max));
+            let spot = movement.draw(ui, tail);
             p.line_segment(
                 [
                     pos2(left(22.), top.bottom()),
@@ -161,15 +276,54 @@ pub(super) fn draw(
                 Stroke::new(1., theme.outline()),
             );
             let command = commands.draw(ui, Rect::from_min_max(top.left_bottom(), panel.max));
-            if let Some(value) = fov {
-                Photo(Fov(value))
-            } else if let Some(value) = roll {
-                Photo(Roll(value.to_radians()))
+            if let Some(change) = first.or(second) {
+                Photo(change)
+            } else if spot != UiCommand::None {
+                spot
+            } else if let Some(at) = cursor
+                && ctx.input(|i| i.pointer.primary_clicked())
+            {
+                let uv = (at - viewport.min) / viewport.size();
+                Photo(Spot([uv.x, uv.y]))
             } else {
                 command
             }
         })
         .inner
+}
+
+fn metres(m: f64) -> String {
+    if m >= FAR {
+        "∞".into()
+    } else if m >= 1000. {
+        format!("{:.2} km", m / 1000.)
+    } else if m >= 10. {
+        format!("{m:.1} m")
+    } else {
+        format!("{m:.2} m")
+    }
+}
+
+fn viewfinder(ctx: &egui::Context, theme: &UiTheme, screen: Rect, spot: Option<[f32; 2]>, s: f32) {
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let center = screen.center();
+    let spot = spot.map(|[u, v]| screen.min + screen.size() * vec2(u, v));
+    for ink in [
+        Stroke::new(3.5 * s, Color32::from_black_alpha(145)),
+        Stroke::new(1.7 * s, theme.accent()),
+    ] {
+        for (x, y) in [(1., 1.), (-1., 1.), (-1., -1.), (1., -1.)] {
+            let axis = if x == y { vec2(x, 0.) } else { vec2(0., y) };
+            if spot.is_none_or(|at| at.distance(center) > 30. * s) {
+                p.line_segment([center + axis * (3. * s), center + axis * (8. * s)], ink);
+            }
+            if let Some(at) = spot {
+                let corner = at + vec2(x, y) * (13. * s);
+                p.line_segment([corner, corner - vec2(x, 0.) * (7. * s)], ink);
+                p.line_segment([corner, corner - vec2(0., y) * (7. * s)], ink);
+            }
+        }
+    }
 }
 
 fn thirds(ctx: &egui::Context, screen: Rect) {
@@ -208,6 +362,18 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     click(&mut game, "Photo mode");
     click(&mut game, "Orbit skier");
     click(&mut game, "Grid");
+    click(&mut game, "Focus");
+    assert!(game.view().shot.focus.peaking);
+    let spot = click_at(&ctx, &mut game, size, pos2(240., 135.));
+    assert_eq!(spot, UiCommand::Photo(Command::Spot([0.25; 2])));
+    game.apply_command(spot);
+    click(&mut game, "Focus center");
+    assert_eq!(game.photo.as_ref().unwrap().focus.pick, Some([0.5; 2]));
+    click(&mut game, "Peaking on");
+    assert!(!game.view().shot.focus.peaking);
+    click(&mut game, "Auto focus");
+    assert!(game.photo.as_ref().unwrap().focus.pick.is_none());
+    click(&mut game, "Camera");
     click(&mut game, "Save photo");
     let photo = game.photo.as_ref().unwrap();
     assert!(photo.camera.orbit && photo.grid && photo.shutter);
@@ -233,4 +399,47 @@ fn photo_buttons_leave_the_stamp_and_return_to_the_selected_frame() {
     let player = game.replay_player.as_ref().unwrap();
     assert!(player.is_paused());
     assert_eq!(player.replay_time(), start + 0.375);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn focus_tools_fit_the_large_hud_and_leave_the_center_clear() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.apply_command(UiCommand::DropTestHill);
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::Photo(Command::Open));
+    game.apply_command(UiCommand::Photo(Command::FocusTools));
+    game.apply_command(UiCommand::Photo(Command::Distance(999.9)));
+    game.apply_command(UiCommand::Photo(Command::Aperture(0)));
+    for size in [
+        vec2(640., 360.),
+        vec2(960., 540.),
+        vec2(1280., 720.),
+        vec2(1920., 450.),
+    ] {
+        for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+            let ctx = egui::Context::default();
+            let mut paint = || {
+                painted_by(&ctx, &mut game, size, vec![], |ctx, theme, game, s| {
+                    draw(ctx, theme, game, device, s)
+                })
+            };
+            paint();
+            let (lines, _) = paint();
+            assert!(lines.iter().any(|(t, _)| t == "999.9 m"));
+            assert!(lines.iter().any(|(t, _)| t == "Aperture  f/1.4"));
+            let labels: Vec<_> = lines.iter().filter(|(t, _)| t.len() > 3).collect();
+            for (i, (name, rect)) in labels.iter().enumerate() {
+                assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(*rect));
+                assert!(rect.top() > size.y * 0.7);
+                for (other, next) in &labels[..i] {
+                    assert!(
+                        !rect.intersects(*next),
+                        "{name} overlaps {other} at {size:?}"
+                    );
+                }
+            }
+        }
+    }
 }
