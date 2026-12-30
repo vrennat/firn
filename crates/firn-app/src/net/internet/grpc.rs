@@ -102,12 +102,18 @@ pub(super) struct Socket {
 impl Socket {
     #[cfg(test)]
     pub(super) fn scripted(packets: Vec<Packet>) -> (Self, Receiver<Bytes>) {
+        let (socket, _, writer) = Self::scripted_open(packets);
+        (socket, writer)
+    }
+
+    #[cfg(test)]
+    pub(super) fn scripted_open(packets: Vec<Packet>) -> (Self, Sender<Packet>, Receiver<Bytes>) {
         let (received, incoming) = mpsc::channel(packets.len().max(1));
         for packet in packets {
             received.try_send(packet).unwrap();
         }
         let (outgoing, writer) = mpsc::channel(SEND_QUEUE);
-        (Self { outgoing, incoming }, writer)
+        (Self { outgoing, incoming }, received, writer)
     }
 
     // Handshake completion and failure are observed through read().
@@ -124,6 +130,21 @@ impl Socket {
             return Err(());
         }
         let host = hostname.to_owned();
+        Self::start(host.clone(), destination, worker, || async move {
+            dial(&host).await
+        })
+    }
+
+    fn start<T, F>(
+        host: String,
+        destination: Destination,
+        worker: Arc<super::Worker>,
+        dial: impl FnOnce() -> F + Send + 'static,
+    ) -> Result<Self, ()>
+    where
+        T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        F: Future<Output = Result<T, ()>>,
+    {
         // KEEP and BEGIN can follow a full window of the departing guest's ACKs.
         let extra = if matches!(destination, Destination::HostGroup) {
             2
@@ -144,7 +165,7 @@ impl Socket {
                 // as soon as the call ends, so neither the room nor the UI waits.
                 let _guard = worker;
                 let Ok(runtime) = runtime() else { return };
-                runtime.block_on(run(&host, destination, to_send, received));
+                runtime.block_on(run(&host, destination, to_send, received, dial()));
             })
             .map_err(drop)?;
         Ok(Self { outgoing, incoming })
@@ -229,18 +250,19 @@ fn runtime() -> Result<Runtime, ()> {
         .map_err(drop)
 }
 
-async fn run(
+async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     host: &str,
     destination: Destination,
     to_send: Receiver<Bytes>,
     received: Sender<Packet>,
+    dial: impl Future<Output = Result<T, ()>>,
 ) {
     let mut driver = None;
     let kind = destination.call();
     let call = async {
         let opening = async {
-            let tls = dial(host).await?;
-            open(tls, host, destination, &mut driver).await
+            let io = dial.await?;
+            open(io, host, destination, &mut driver).await
         };
         let (send, body) = timeout(OPEN, opening).await.map_err(drop)??;
         exchange(send, body, to_send, &received, kind).await
@@ -1212,3 +1234,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "grpc/loopback.rs"]
+mod loopback;

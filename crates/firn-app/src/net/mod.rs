@@ -59,7 +59,7 @@ const BATCH: usize = 64;
 /// What a [`Link`] reports, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// The stream ended and its one replacement is pending.
+    /// A replacement stream is pending.
     #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
     Rejoining,
     /// Somebody new is there.

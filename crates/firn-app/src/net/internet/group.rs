@@ -209,11 +209,18 @@ pub(super) fn run(
     state: &State,
     worker: &Arc<Worker>,
 ) -> &'static str {
-    let host = Host::new(Instant::now(), state, notify);
     let Ok(socket) = Socket::connect(HOST, grpc::Destination::HostGroup, Arc::clone(worker)) else {
         return UNAVAILABLE;
     };
-    drive(host, socket)
+    run_on_socket(notify, state, socket)
+}
+
+pub(super) fn run_on_socket(
+    notify: &SyncSender<Notice>,
+    state: &State,
+    socket: Socket,
+) -> &'static str {
+    drive(Host::new(Instant::now(), state, notify), socket)
 }
 
 fn drive(mut host: Host<'_>, mut socket: Socket) -> &'static str {

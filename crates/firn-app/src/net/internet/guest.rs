@@ -1,59 +1,68 @@
-//! A guest may make one fresh Join to its original invitation. The old
-//! stream and both of its game queues end before the next Join starts.
+//! A guest can rejoin its original invitation after an established call fails.
+//! The old stream and both of its game queues end before another Join starts.
 use super::{group::Pairing, *};
 use std::sync::Mutex;
 
 const GUEST_ENDED: &str = "Connection to your host ended. Check their invitation.";
 const REJOIN_FAILED: &str = "Couldn’t reconnect. Ask your host for their current code.";
-// A reset may not reach the relay. A covered host sends every three
-// seconds, then the relay can take five more to expire an unacked seat.
-const RETRY_DELAY: Duration = Duration::from_secs(9);
+// A covered host sends a greeting and Away every three seconds. Leave
+// a second for ordinary lag, then let cancellation clear the stuck seat
+// before the relay's five-second ACK watchdog needs to act.
+const SILENCE: Duration = Duration::from_secs(4);
+const RETRY_DELAY: Duration = Duration::from_millis(250);
+// Rejoins keep the original lifetime (at most an hour).
+const MAX_RETRIES: usize = 2;
 const REJOIN_BY: Duration = Duration::from_secs(20);
 
 pub(super) fn run(code: &Invite, state: &State, worker: &Arc<Worker>) -> &'static str {
-    run_with(
-        code,
-        state,
-        |code| {
-            Socket::connect(
-                HOST,
-                grpc::Destination::Pair(Some(code.0.clone())),
-                worker.clone(),
-            )
-        },
-        |retry_at| {
-            while !state.stop.load(Relaxed) && Instant::now() < retry_at {
-                thread::sleep(POLL);
-            }
-        },
-    )
+    run_connecting(code, state, |code| {
+        Socket::connect(
+            HOST,
+            grpc::Destination::Pair(Some(code.0.clone())),
+            worker.clone(),
+        )
+    })
+}
+
+pub(super) fn run_connecting(
+    code: &Invite,
+    state: &State,
+    connect: impl FnMut(&Invite) -> Result<Socket, ()>,
+) -> &'static str {
+    run_with(code, state, connect, |retry_at| {
+        while !state.stop.load(Relaxed) && Instant::now() < retry_at {
+            thread::sleep(POLL);
+        }
+    })
 }
 
 fn run_with(
     code: &Invite,
     state: &State,
     mut connect: impl FnMut(&Invite) -> Result<Socket, ()>,
-    wait: impl FnOnce(Instant),
+    mut wait: impl FnMut(Instant),
 ) -> &'static str {
     let inbox = state
         .pair
         .get_or_init(|| Mutex::new(group::Inbox::default()));
-    let lifetime = match Attempt::run(state, inbox, None, || connect(code)) {
-        Ok(lifetime) => lifetime,
-        Err(reason) => return reason,
-    };
-    let retry_at = Instant::now() + RETRY_DELAY;
-    if retry_at >= lifetime || state.stop.load(Relaxed) {
-        return GUEST_ENDED;
-    }
-    match inbox.lock() {
-        Ok(mut handoff) => handoff.rejoin(),
-        Err(_) => return GUEST_ENDED,
-    }
-    wait(retry_at);
-    match Attempt::run(state, inbox, Some(lifetime), || connect(code)) {
-        Ok(_) => GUEST_ENDED,
-        Err(reason) => reason,
+    let mut lifetime = None;
+    let mut retries = 0;
+    loop {
+        let attempt_until = match Attempt::run(state, inbox, lifetime, || connect(code)) {
+            Ok(until) => until,
+            Err(reason) => return reason,
+        };
+        let until = *lifetime.get_or_insert(attempt_until);
+        let retry_at = Instant::now() + RETRY_DELAY;
+        if retries == MAX_RETRIES || retry_at >= until || state.stop.load(Relaxed) {
+            return GUEST_ENDED;
+        }
+        match inbox.lock() {
+            Ok(mut handoff) => handoff.rejoin(),
+            Err(_) => return GUEST_ENDED,
+        }
+        retries += 1;
+        wait(retry_at);
     }
 }
 
@@ -147,6 +156,14 @@ impl<'a> Attempt<'a> {
             return Err(self.failure());
         }
         let packet = socket.read().map_err(|_| self.failure())?;
+        // A scheduled delay alone is harmless if valid data is already queued.
+        if packet.is_none()
+            && self.writable
+            && self.session.greeting.is_some()
+            && now.duration_since(self.session.heard) >= SILENCE
+        {
+            return Ok(Progress::Interrupted);
+        }
         let pending = packet.is_some();
         if let Some(packet) = packet {
             if matches!(packet, Packet::Unavailable) {
@@ -230,19 +247,17 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_pairing_dials_the_same_invite_once_and_keeps_only_the_latest_hello() {
+    fn repeated_interruptions_spend_at_most_two_rejoins_and_keep_only_the_latest_hello() {
         let (state, _notify, mut room) = fixture();
         let code = invite();
-        let mut calls = [1, 2]
-            .map(|world| {
-                Socket::scripted(vec![
-                    paired(),
-                    Packet::Binary(hello(world)),
-                    Packet::Unavailable,
-                ])
-                .0
-            })
-            .into_iter();
+        let mut calls = (1..=3).map(|world| {
+            Socket::scripted(vec![
+                paired(),
+                Packet::Binary(hello(world)),
+                Packet::Unavailable,
+            ])
+            .0
+        });
         assert_eq!(
             run_with(
                 &code,
@@ -251,7 +266,7 @@ mod tests {
                     assert_eq!(*retry, code);
                     Ok(calls
                         .next()
-                        .expect("only the original Join and one replacement"))
+                        .expect("only the original Join and two replacements"))
                 },
                 |_| {}
             ),
@@ -260,9 +275,35 @@ mod tests {
         assert!(calls.next().is_none());
         assert_eq!(room.next(), Some(Event::Rejoining));
         assert_eq!(room.next(), Some(Event::Opened));
-        assert_eq!(room.next(), Some(Event::Message(hello(2))));
+        assert_eq!(room.next(), Some(Event::Message(hello(3))));
         assert_eq!(room.next(), None);
         assert_eq!(room.invitation(), None);
+    }
+
+    #[test]
+    fn a_covered_host_and_buffered_packets_do_not_trip_the_silence_watchdog() {
+        let (state, _notify, _room) = fixture();
+        let inbox = Mutex::new(group::Inbox::default());
+        let now = Instant::now();
+        let (mut socket, relay, _writer) =
+            Socket::scripted_open(vec![paired(), Packet::Binary(hello(1))]);
+        let mut attempt = Attempt::new(now, &state, &inbox, None);
+        assert_eq!(attempt.step(&mut socket, now), Ok(Progress::Busy));
+        assert_eq!(attempt.step(&mut socket, now), Ok(Progress::Busy));
+        assert_eq!(
+            attempt.step(&mut socket, now + Duration::from_millis(3900)),
+            Ok(Progress::Idle)
+        );
+        assert!(
+            relay
+                .try_send(Packet::Binary(Message::Away.bytes()))
+                .is_ok()
+        );
+        assert_eq!(attempt.step(&mut socket, now + SILENCE), Ok(Progress::Busy));
+        assert_eq!(
+            attempt.step(&mut socket, now + SILENCE * 2),
+            Ok(Progress::Interrupted)
+        );
     }
 
     #[test]
