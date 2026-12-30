@@ -14,9 +14,48 @@ pub(super) struct Assist {
     held: f64,
     gesture: Gesture,
     rotate: Option<[f64; 2]>,
-    open: Option<f64>,
+    open: Opening,
     support: f64,
     rail: f64,
+}
+
+/// Open a held trick once, without locking the skier out of the rest of
+/// the jump. Keep the four stick axes independent so a grab can outlast
+/// a spin or a fresh push can brake it.
+#[derive(Default)]
+struct Opening {
+    at: Option<f64>,
+    held: [f64; 4],
+}
+
+impl Opening {
+    fn guide(&mut self, now: f64, due: bool, hand: InputFrame, [spin, flip]: [f64; 2]) -> [f64; 4] {
+        let raw = [hand.steer(), hand.stance(), hand.body(), hand.side()];
+        let mut air = [spin, flip, raw[2], raw[3]];
+        if self.at.is_none() && !due {
+            // The cue describes the previous solver tick. A change on
+            // the very next tick is already the player's response.
+            self.held = raw;
+            return air;
+        }
+        let at = *self.at.get_or_insert(now + 0.19);
+        for ((held, input), value) in self.held.iter_mut().zip(raw).zip(&mut air) {
+            // Neutral, reversal or a harder push returns this axis to
+            // the player. It must not re-arm on later release cues.
+            if held.abs() < 0.18 || input * held.signum() < 0.15 || input.abs() > held.abs() + 0.30
+            {
+                *held = 0.;
+                *value = if input.abs() >= 0.18 { input } else { 0. };
+            } else if now >= at {
+                *value = 0.;
+            } else if input * *value < 0. {
+                // Honour a brake already held against the assisted throw.
+                // Never turn the suppressed part of a diagonal into a trick.
+                *value = input;
+            }
+        }
+        air
+    }
 }
 
 /// Remember the push, not just the value of the stick on the first
@@ -100,13 +139,16 @@ impl Assist {
             if big && self.rotate.is_none() {
                 self.rotate = self.gesture.take(t, takeoff, left);
             }
-            if s.trick.due {
-                self.open.get_or_insert(t + 0.19);
-            }
-            if self.open.is_some_and(|at| t >= at) || left < 0.44 {
+            let [spin, flip, body, side] =
+                self.open
+                    .guide(t, s.trick.due, request, self.rotate.unwrap_or_default());
+            if left < 0.44 {
                 return InputFrame::default();
             }
             if !big {
+                if self.open.at.is_some_and(|at| t >= at) {
+                    return InputFrame::default();
+                }
                 // The short side hit has time for a grab. Keep steering
                 // into it separate from throwing a full rotation.
                 let side_hit = hill.fork(z).is_some_and(|f| {
@@ -118,23 +160,19 @@ impl Assist {
                     InputFrame::default()
                 };
             }
-            let [spin, flip] = self.rotate.unwrap_or_default();
+            // A/D and some stick layouts carry only an axis. Mark the
+            // resulting spin regardless of which device supplied it.
+            buttons.0 &= !(Buttons::AIR_SPIN.0 | Buttons::POLE_PUSH.0 | Buttons::TUCK.0);
             if spin != 0. {
                 buttons = buttons.with(Buttons::AIR_SPIN);
             }
-            // Once the rider opens up, ignore a new stick throw during
-            // the catch. Keep grabs under the player's right hand.
-            if self.open.is_some() && x.abs().max(y.abs()) < 0.18 {
-                return InputFrame::default();
-            }
-            return InputFrame::from_axes(spin, flip, 0., 0., buttons)
-                .with_body(request.body(), request.side());
+            return InputFrame::from_axes(spin, flip, 0., 0., buttons).with_body(body, side);
         }
         if self.takeoff.take().is_some() {
             self.support = t + 0.48;
         }
         self.rotate = None;
-        self.open = None;
+        self.open = Opening::default();
         if s.grind.on {
             self.edge = 0.;
             let tail = (s.grind.end.z - s.grind.at.z) / s.grind.speed.max(1.);
@@ -183,5 +221,37 @@ impl Assist {
         out.split = 0;
         out.lead = 0;
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_is_per_axis_and_uses_the_hold_that_led_to_the_cue() {
+        let mut open = Opening::default();
+        let stick = |x, y| InputFrame::from_axes(x, y, 0., 0., Buttons::default());
+        let held = stick(0.9, 0.4).with_body(0., 1.);
+        let mut guide = |t, due, hand| open.guide(t, due, hand, [1., 0.]);
+        assert_eq!(guide(1., false, held), [1., 0., 0., 1.]);
+        // Reverse the spin on the first cue tick. The weaker diagonal
+        // component must remain suppressed until deliberately punched.
+        let brake = stick(-1., 0.4).with_body(0., 1.);
+        assert_eq!(guide(1.01, true, brake), [-1., 0., 0., 1.]);
+        assert_eq!(guide(1.19, false, brake), [-1., 0., 0., 1.]);
+        assert_eq!(guide(1.21, true, brake), [-1., 0., 0., 0.]);
+        let punch = stick(-1., 1.).with_body(-1., 1.);
+        assert_eq!(guide(1.22, true, punch), [-1., 1., -1., 0.]);
+        assert_eq!(guide(1.5, true, punch), [-1., 1., -1., 0.]);
+    }
+
+    #[test]
+    fn a_flick_ends_at_the_cue_but_a_grab_can_stay() {
+        let mut open = Opening::default();
+        let grab = InputFrame::default().with_body(1., 0.);
+        assert_eq!(open.guide(0., false, grab, [1., 0.]), [1., 0., 1., 0.]);
+        assert_eq!(open.guide(0.1, true, grab, [1., 0.]), [0., 0., 1., 0.]);
+        assert_eq!(open.guide(0.3, false, grab, [1., 0.]), [0.; 4]);
     }
 }

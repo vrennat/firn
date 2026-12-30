@@ -2,7 +2,7 @@
 //! controls and renderer used after a drop at the title.
 use super::*;
 use crate::rhythm::Stage;
-use firn_sim::{snapshot::SimEvent, terrain::Terrain};
+use firn_sim::{skier::Landed, snapshot::SimEvent, terrain::Terrain};
 
 #[derive(Default)]
 pub(super) struct Pilot {
@@ -266,6 +266,105 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
             "tuck" => assert_eq!(tricks, 0, "a held run-in started a flip"),
             _ => assert!(tricks >= 2, "a fresh throw should still rotate"),
         }
+    }
+}
+
+/// Same first jump and initial spin each time. With no thumb on a
+/// dedicated spin button, compare the recorded inputs and actual rotations.
+fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], Landed) {
+    let chart = Chart::read(&Run::Flow.clicks());
+    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+    let lip = stage.hill.flights[0].lip;
+    let mut cue = None;
+    let mut angle = None;
+    let mut guarded = false;
+    for frame in 1..=13 * HZ {
+        let t = frame as f64 / HZ as f64 - LEAD;
+        if stage.let_go() {
+            cue.get_or_insert(frame);
+        }
+        let elapsed = cue.map(|at| (frame - at) as f64 / HZ as f64);
+        let mut hand = InputFrame::default();
+        if stage.snap.mode == SkierMode::Airborne && stage.snap.com.z > lip {
+            let mut x = 0.9 * sign;
+            let mut reach = 0.86;
+            if let (Some(dt), Some(next)) = (elapsed, second) {
+                x = if dt > 0.26 { next * sign } else { 0. };
+                reach = 0.;
+            }
+            hand = InputFrame::from_axes(
+                x,
+                if diagonal { 0.5 } else { 0. },
+                0.8,
+                0.7,
+                Buttons::NO_POLES
+                    .with(Buttons::POLE_PUSH)
+                    .with(Buttons::TUCK),
+            )
+            .with_body(0., reach)
+            .with_feet(0.3, 0.2, 0.2);
+        }
+        stage.advance(&mut line, t, hand, false);
+        let Some(dt) = elapsed else {
+            continue;
+        };
+        for event in &stage.snap.events {
+            if let SimEvent::Trick { landed, .. } = event {
+                assert!(guarded, "missed the landing guard");
+                return (angle.expect("room for a second throw"), *landed);
+            }
+        }
+        if stage.snap.mode != SkierMode::Airborne {
+            continue;
+        }
+        let sent = stage.ride.inputs().last().unwrap().0;
+        let left = stage.ride.sim().unwrap().skier.control.flight.left;
+        if left < 0.35 {
+            assert_eq!(sent, InputFrame::default(), "late landing guard");
+            guarded = true;
+        } else if left > 0.5 {
+            assert_eq!((sent.stance, sent.go, sent.slow), (0, 0, 0));
+            assert_eq!((sent.pressure, sent.split, sent.lead), (0, 0, 0));
+            assert_eq!(sent.go(), 0.);
+            assert!(!sent.buttons.has(Buttons::TUCK));
+            assert!(sent.buttons.has(Buttons::NO_POLES));
+            if second.is_some() {
+                assert_eq!(sent.steer, hand.steer);
+                assert_eq!(sent.side, 0);
+            } else if dt < 0.14 {
+                assert_eq!(sent.steer, (sign * 32767.) as i16);
+                assert_eq!(sent.side, hand.side);
+            } else if dt > 0.22 {
+                assert_eq!((sent.steer, sent.side), (0, 0));
+            }
+            assert_eq!(sent.buttons.has(Buttons::AIR_SPIN), sent.steer != 0);
+        }
+        if dt > 0.76 {
+            angle.get_or_insert(stage.snap.trick.turned);
+        }
+    }
+    panic!("missed the cue or catch on the first jump");
+}
+
+#[test]
+fn a_held_diagonal_is_the_same_spin_through_the_cue() {
+    let spin = opening_spin(1., false, None);
+    assert_eq!(spin.1, Landed::Clean);
+    assert_eq!(opening_spin(1., true, None), spin);
+}
+
+#[test]
+fn a_fresh_throw_after_opening_can_brake_or_speed_up_the_spin() {
+    for sign in [-1., 1.] {
+        let turn = |next| {
+            let (angle, landing) = opening_spin(sign, false, Some(next));
+            (sign * angle[0], landing)
+        };
+        let (coast, _) = turn(0.);
+        let (brake, _) = turn(-1.);
+        let (faster, landing) = turn(0.4);
+        assert!(brake < coast - 0.1 && faster > coast + 0.1);
+        assert_eq!(landing, Landed::Clean);
     }
 }
 
