@@ -349,6 +349,14 @@ impl GameSession {
             return;
         }
         let custom = self.custom_weather_index();
+        if self.lobby.group_active() {
+            if actions.up || actions.down {
+                let step = if actions.down { 1 } else { custom - 1 };
+                let preset = (self.settings.weather_index + step) % custom;
+                self.apply_command(UiCommand::SelectWeather(preset));
+            }
+            return;
+        }
         // Preset rows (0..custom) + Custom button + seed + 6 sliders.
         let rows = custom + 8;
         if actions.up || actions.down {

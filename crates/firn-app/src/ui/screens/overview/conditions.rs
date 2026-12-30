@@ -82,6 +82,12 @@ pub(super) fn draw(
         return cmd;
     }
 
+    // An invited guest may still have a solo custom preset before meeting.
+    // These controls write to settings directly, outside SelectWeather.
+    if session.lobby.group_active() {
+        ui.label("The host chooses snow and weather");
+        return cmd;
+    }
     ui.add_space(6. * scale);
     let slider_h = ((height - list_h - 45. * scale) / 6. - gap).min(32. * scale);
     let mut pointed = None;

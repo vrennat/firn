@@ -370,6 +370,20 @@ impl Net {
         self.trouble
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn group_departed(&self) -> bool {
+        !self.open && self.trouble.is_some()
+    }
+
+    /// Only the invited guest consumes this. listen checks the host's
+    /// mountain, preset and stock snow fingerprint before accepting a peer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn group_host(&self) -> Option<(&Greeting, bool)> {
+        let peer = self.friend.peer.as_ref()?;
+        (self.open && self.mountain.is_none() && self.trouble.is_none())
+            .then_some((&peer.greeting, !peer.away))
+    }
+
     pub(crate) fn seat(&self) -> Option<u8> {
         self.link
             .seat()
@@ -394,16 +408,40 @@ impl Net {
             return self.shared_frame(game, now, fit);
         }
         let ground = game.ride.ground();
-        let stale = |(g, at, _): &(u64, f64, Grounds)| *g != ground || now - at >= AGAIN;
+        // A host can choose a preset before inviting. The title backdrop
+        // may still have yesterday's snow, and loading uses a temporary hill.
+        let selected = game.lobby.invited()
+            && !game.lobby.guest
+            && matches!(
+                game.screen,
+                Screen::Title | Screen::Together | Screen::Loading { .. }
+            );
+        let stale = |(g, at, own): &(u64, f64, Grounds)| {
+            *g != ground
+                || now - at >= AGAIN
+                || selected
+                    && (own.place != game.settings.place
+                        || usize::from(own.weather) != game.settings.weather_index)
+        };
         if self.grounds.as_ref().is_none_or(stale) {
             if self.grounds.as_ref().is_some_and(|(g, ..)| *g != ground) {
                 self.friend.partner.clear();
                 self.friend.tracks.part();
             }
-            self.grounds = Some((ground, now, game.grounds()));
+            let own = if selected && game.snow_tune == Default::default() {
+                game.preset_grounds(&game.settings.place, game.settings.weather_index)
+            } else {
+                None
+            };
+            self.grounds = Some((ground, now, own.unwrap_or_else(|| game.grounds())));
         }
-        let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
-        self.friend.tracks.look(&game.ride, jumped);
+        if game.lobby.invited() {
+            self.seen &= game.group_run();
+        }
+        if !game.lobby.invited() || self.seen {
+            let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
+            self.friend.tracks.look(&game.ride, jumped);
+        }
         self.listen(game, now);
         self.speak(game, now);
         if self.seen {
@@ -411,7 +449,11 @@ impl Net {
         } else {
             self.friend.partner.clear();
         }
-        let at = self.friend.partner.at().filter(|_| self.seen);
+        let at = self.friend.partner.at().filter(|_| {
+            self.seen
+                && (!game.lobby.invited()
+                    || self.same_world() && self.friend.peer.as_ref().is_some_and(|p| !p.away))
+        });
         Company {
             line: self.line(game),
             at,
@@ -444,7 +486,7 @@ impl Net {
         self.link.sent()
     }
 
-    fn same_world(&self) -> bool {
+    pub(crate) fn same_world(&self) -> bool {
         self.grounds
             .as_ref()
             .is_some_and(|(.., own)| self.friend.same_world(own.world))
@@ -500,37 +542,85 @@ impl Net {
                     self.friend.partner = Partner::default();
                     self.friend.own_clothes = false;
                     self.friend.tracks.meet();
+                    self.away_at = 0.;
                     // Only a greeting shows that another version is no more.
                     self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
                 }
                 #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
                 Event::Rejoining => unreachable!("only public mountains rejoin"),
-                Event::Closed => self.forget(),
+                Event::Closed => {
+                    self.forget();
+                    if game.lobby.invited() {
+                        self.trouble = Some("Your friend left the group");
+                    }
+                }
                 Event::Failed(why) => {
                     self.forget();
                     self.trouble = Some(why);
                 }
                 Event::Message(bytes) if self.open => match Message::read(&bytes) {
-                    Ok(message) => {
-                        if matches!(message, Message::Greeting(_)) {
-                            self.trouble = None;
-                        }
-                        if let Some((.., own)) = &self.grounds {
-                            self.friend.hear(message, game, now, own.world);
-                        }
-                    }
+                    Ok(message) => self.hear_pair(message, game, now),
                     // The other one has to hear this too, so the link ends it.
                     Err(Bad::Version) => {
+                        if game.lobby.invited() {
+                            self.forget();
+                        }
                         self.trouble = Some(OTHER_VERSION);
                     }
                     Err(Bad::Nonsense) => {
                         self.link.hang_up();
                         self.forget();
+                        if game.lobby.invited() {
+                            self.trouble = Some("Lost connection to your friend");
+                        }
                     }
                 },
                 Event::Message(_) => {}
             }
+        }
+    }
+
+    fn hear_pair(&mut self, message: Message, game: &GameSession, now: f64) {
+        if let Message::Greeting(hello) = &message {
+            if game.lobby.invited()
+                && game.lobby.guest
+                && game
+                    .preset_grounds(&hello.place, usize::from(hello.weather))
+                    .is_none_or(|own| own.world != hello.world)
+            {
+                self.friend.peer = None;
+                self.friend.partner.clear();
+                self.friend.tracks.part();
+                self.trouble = Some("Ask the host to use a preset and default snow.");
+                return;
+            }
+            if game.lobby.invited()
+                && let Some(peer) = &mut self.friend.peer
+                && peer.greeting.world != hello.world
+            {
+                // A pose from the old mountain cannot start a move.
+                peer.away = true;
+                self.friend.partner.clear();
+            }
+            self.trouble = None;
+        }
+        // The selected snow can be ahead of the menu backdrop.
+        // Only presence belongs to a scene without a live run.
+        if game.lobby.invited() && !self.seen {
+            match message {
+                Message::Skier(_) => {
+                    if let Some(peer) = &mut self.friend.peer {
+                        peer.away = false;
+                    }
+                    return;
+                }
+                Message::Have(_) | Message::Cuts(_) => return,
+                _ => {}
+            }
+        }
+        if let Some((.., own)) = &self.grounds {
+            self.friend.hear(message, game, now, own.world);
         }
     }
 
@@ -564,9 +654,15 @@ impl Net {
             self.link.send(message.bytes());
             self.greeted = Some((now, greeting));
         }
-        if game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open {
-            // Without the same ground under them a pose means nothing.
-            if !self.same_world() {
+        let skiing = if game.lobby.invited() {
+            game.group_skiing()
+        } else {
+            game.screen == Screen::Skiing && !game.scout_from_overview && !game.note_open
+        };
+        if skiing {
+            // The guest needs a live signal even across a change of world.
+            // Visitor still discards mismatched poses and cuts.
+            if !self.same_world() && !game.lobby.invited() {
                 self.voice.on = false;
             } else if let Some(moment) = self.voice.moment(game, now) {
                 self.link.send(Message::Skier(Box::new(moment)).bytes());
@@ -579,7 +675,7 @@ impl Net {
                 self.link.send(Message::Away.bytes());
             }
         }
-        if !self.same_world() {
+        if !self.same_world() || game.lobby.invited() && !self.seen {
             self.friend.partner.leave();
             self.friend.tracks.part();
         } else if let Some(sim) = game.ride.sim() {
@@ -599,6 +695,18 @@ impl Net {
                 None => self.alone.clone(),
             };
         };
+        if game.lobby.invited() {
+            if peer.away {
+                return "Your friend is in the menus".into();
+            }
+            if !self.same_world() {
+                return if game.lobby.guest {
+                    "Your host is on different snow".into()
+                } else {
+                    "Waiting for your friend to join this run".into()
+                };
+            }
+        }
         if self.same_world() {
             return if peer.away {
                 "Your friend is in the menus".into()

@@ -21,12 +21,34 @@ impl GameSession {
         }
         // Its name changes with every change to the mountain.
         let ground = ground.map_or(TEST_HILL.into(), |w| w.mountain().web_file());
-        let snow = ron::to_string(&key).unwrap_or_default();
-        Grounds {
-            world: number(&[&ground, &snow]),
-            place: self.ride.place().into(),
-            weather: key.weather_index.min(255) as u8,
+        grounds(&ground, self.ride.place(), &key)
+    }
+
+    /// Reconstruct a stock world ID without loading terrain or using a peer's
+    /// string as a filename. The Test Hill has no mountain asset.
+    pub(crate) fn preset_grounds(&self, place: &str, weather: usize) -> Option<Grounds> {
+        if !self.settings.progress.place(place) || weather >= self.weather_presets.len() {
+            return None;
         }
+        let ground = if place == TEST_HILL {
+            TEST_HILL.into()
+        } else {
+            firn_world::mountain(place)?.web_file()
+        };
+        let key = WeatherKey {
+            weather_index: weather,
+            ..Default::default()
+        };
+        Some(grounds(&ground, place, &key))
+    }
+}
+
+fn grounds(ground: &str, place: &str, key: &WeatherKey) -> Grounds {
+    let snow = ron::to_string(key).unwrap_or_default();
+    Grounds {
+        world: number(&[ground, &snow]),
+        place: place.into(),
+        weather: key.weather_index.min(255) as u8,
     }
 }
 

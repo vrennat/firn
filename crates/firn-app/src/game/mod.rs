@@ -6,6 +6,7 @@ mod commands;
 mod company;
 pub mod expedition;
 pub mod finishes;
+mod group;
 pub(crate) mod hints;
 mod lifts;
 pub mod loader;
@@ -782,7 +783,7 @@ impl GameSession {
                 &self.settings
             };
             let mut offline;
-            let saved = if self.lobby.seat.is_some() {
+            let saved = if self.lobby.seat.is_some() || self.lobby.group.is_some() {
                 offline = saved.clone();
                 self.lobby.restore_solo(&mut offline);
                 &offline
@@ -908,8 +909,15 @@ impl GameSession {
     /// The window lost focus.
     pub fn focus_lost(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.lobby.mountain_requested()
-            && (self.lobby.seat.is_none() || matches!(self.screen, Screen::Loading { .. }))
+        if (self.lobby.mountain_requested()
+            && (self.lobby.seat.is_none() || matches!(self.screen, Screen::Loading { .. })))
+            || (self.lobby.invited()
+                && matches!(
+                    self.screen,
+                    Screen::Loading {
+                        next: PostLoadTarget::DropIn
+                    }
+                ))
         {
             self.lobby.pause_on_drop = true;
         }

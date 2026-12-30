@@ -41,10 +41,11 @@ struct Solo {
 #[derive(Default)]
 pub struct Lobby {
     pub(crate) shared: bool,
+    pub(super) group: Option<group::Group>,
     pub(crate) seat: Option<u8>,
     pub(crate) locations: Vec<DVec3>,
     solo: Option<Solo>,
-    /// Focus was lost before the public start could be paused.
+    /// Focus was lost before the online start could be paused.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) pause_on_drop: bool,
     pub entering: bool,
@@ -67,7 +68,18 @@ impl Lobby {
         self.shared || self.pending == Some(Way::Mountain)
     }
 
+    /// F1 snow editing and A/B slots replace the snow used by a preset.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn locks_snow_tuning(&self) -> bool {
+        self.mountain_requested()
+            || self.group_active()
+            || matches!(self.pending, Some(Way::InternetHost | Way::InternetJoin(_)))
+    }
+
     pub(super) fn restore_solo(&self, settings: &mut UserSettings) {
+        if let Some(group) = &self.group {
+            group.restore(settings);
+        }
         if let Some(solo) = &self.solo {
             settings.place.clone_from(&solo.place);
             settings.drop_index = solo.drop;
@@ -199,6 +211,8 @@ impl Lobby {
                 *net = Some(link);
                 *self = Self {
                     guest: way.guest(),
+                    group: matches!(way, Way::InternetHost | Way::InternetJoin(_))
+                        .then(group::Group::default),
                     shared: way == Way::Mountain,
                     pause_on_drop: way == Way::Mountain && pause_on_drop,
                     ..Self::default()
@@ -263,6 +277,7 @@ impl GameSession {
     }
 
     fn disconnect(&mut self) {
+        self.leave_group();
         self.lobby.restore_solo(&mut self.settings);
         if let Some(solo) = self.lobby.solo.take() {
             self.snow_tune = solo.snow;
@@ -432,6 +447,10 @@ impl GameSession {
             }
             Action::Host if !entering && !connected => self.lobby.pending = Some(Way::Host),
             Action::InternetHost if HAS_INTERNET && !entering && !connected => {
+                if let Some(reason) = self.unsupported_group_conditions() {
+                    self.lobby.error = Some(reason.into());
+                    return;
+                }
                 self.lobby.pending = Some(Way::InternetHost);
             }
             Action::InternetJoin if HAS_INTERNET && !entering && !connected => {
@@ -503,6 +522,10 @@ impl GameSession {
                         return;
                     }
                 }
+            }
+            Action::Meet if connected && self.lobby.group.is_some() => {
+                self.meet_group();
+                return;
             }
             Action::Meet if connected => {
                 // The two machines may have last visited different worlds.

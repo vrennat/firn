@@ -105,6 +105,11 @@ impl GameSession {
             UiCommand::OpenTogether => self.open_together(),
             UiCommand::Together(action) => self.together(action),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
+            UiCommand::GoHome
+                if self.lobby.group_guest() && self.settings.place != firn_world::HOME =>
+            {
+                self.show_banner("The host chooses the mountain", 3.);
+            }
             UiCommand::GoHome => {
                 self.settings.choose_place(firn_world::HOME);
                 self.settings_dirty = true;
@@ -149,6 +154,10 @@ impl GameSession {
             }
             UiCommand::ChoosePlace | UiCommand::ChoosePlaceDrop(_) => {
                 let id = &places()[self.places_focus].id;
+                if self.lobby.group_guest() && id != &self.settings.place {
+                    self.show_banner("The host chooses the mountain", 3.);
+                    return;
+                }
                 if !self.settings.progress.place(id) {
                     self.show_banner("Retired • Choose a run on Alderhorn", 2.);
                     return;
@@ -194,6 +203,10 @@ impl GameSession {
             }
             #[cfg(not(target_arch = "wasm32"))]
             UiCommand::DropTestHill => {
+                if self.lobby.group_guest() && self.settings.place != TEST_HILL {
+                    self.show_banner("The host chooses the mountain", 3.);
+                    return;
+                }
                 if self.lobby.shared {
                     self.show_banner("Disconnect in Ski together to change mountains", 3.);
                     return;
@@ -395,6 +408,14 @@ impl GameSession {
             }
             UiCommand::SelectWeather(_) if self.lobby.shared => {
                 self.show_banner("Shared Alderhorn uses Bluebird powder", 3.);
+            }
+            UiCommand::SelectWeather(_) if self.lobby.group_guest() => {
+                self.show_banner("The host chooses snow and weather", 3.);
+            }
+            UiCommand::SelectWeather(i)
+                if self.lobby.group_active() && i >= self.custom_weather_index() =>
+            {
+                self.show_banner("Choose a preset to share conditions", 3.);
             }
             UiCommand::SelectWeather(i) => {
                 self.scroll_to_focus = true;
