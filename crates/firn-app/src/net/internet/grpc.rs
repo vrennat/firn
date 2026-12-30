@@ -119,7 +119,15 @@ impl Destination {
 
 pub(super) struct Socket {
     outgoing: Sender<Bytes>,
-    incoming: Receiver<Packet>,
+    incoming: Receiver<Delivery>,
+}
+
+type Delivery = Result<Packet, JoinReadError>;
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(super) enum JoinReadError {
+    Closed,
+    SeatRejected,
 }
 
 impl Socket {
@@ -130,10 +138,10 @@ impl Socket {
     }
 
     #[cfg(test)]
-    pub(super) fn scripted_open(packets: Vec<Packet>) -> (Self, Sender<Packet>, Receiver<Bytes>) {
+    pub(super) fn scripted_open(packets: Vec<Packet>) -> (Self, Sender<Delivery>, Receiver<Bytes>) {
         let (received, incoming) = mpsc::channel(packets.len().max(1));
         for packet in packets {
-            received.try_send(packet).unwrap();
+            received.try_send(Ok(packet)).unwrap();
         }
         let (outgoing, writer) = mpsc::channel(SEND_QUEUE);
         (Self { outgoing, incoming }, received, writer)
@@ -196,10 +204,14 @@ impl Socket {
 
     /// Packets that arrived before a failure are still delivered first.
     pub(super) fn read(&mut self) -> Result<Option<Packet>, ()> {
+        self.join_read().map_err(drop)
+    }
+
+    pub(super) fn join_read(&mut self) -> Result<Option<Packet>, JoinReadError> {
         match self.incoming.try_recv() {
-            Ok(packet) => Ok(Some(packet)),
+            Ok(packet) => packet.map(Some),
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(()),
+            Err(TryRecvError::Disconnected) => Err(JoinReadError::Closed),
         }
     }
 
@@ -277,7 +289,7 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     host: &str,
     destination: Destination,
     to_send: Receiver<Bytes>,
-    received: Sender<Packet>,
+    received: Sender<Delivery>,
     dial: impl Future<Output = Result<T, OpenError>>,
 ) {
     let mut driver = None;
@@ -290,7 +302,7 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         match timeout(OPEN, opening).await {
             Ok(Ok((send, body))) => exchange(send, body, to_send, &received, kind).await,
             Ok(Err(OpenError::Interrupted)) | Err(_) if kind == Call::Join => {
-                let _ = received.send(Packet::Unavailable).await;
+                let _ = received.send(Ok(Packet::Unavailable)).await;
                 Err(())
             }
             _ => Err(()),
@@ -456,7 +468,7 @@ async fn exchange(
     mut send: SendStream<Bytes>,
     mut body: RecvStream,
     mut to_send: Receiver<Bytes>,
-    received: &Sender<Packet>,
+    received: &Sender<Delivery>,
     kind: Call,
 ) -> Result<(), ()> {
     let sending = async {
@@ -493,14 +505,14 @@ async fn exchange(
     }
     // For a private guest, status 14 can mean the host deliberately left.
     // Status 8 after admission can instead mean the relay cleared just its seat.
-    match (kind, end) {
+    let notice = match (kind, end) {
         (Call::Mountain, Ok(ReadEnd::Unavailable | ReadEnd::Reset))
-        | (Call::Join, Ok(ReadEnd::NotFound | ReadEnd::Exhausted | ReadEnd::Reset)) => {
-            // Keep this behind all DATA, even when the worker queue is full.
-            let _ = received.send(Packet::Unavailable).await;
-        }
-        _ => {}
-    }
+        | (Call::Join, Ok(ReadEnd::Exhausted | ReadEnd::Reset)) => Ok(Packet::Unavailable),
+        (Call::Join, Ok(ReadEnd::NotFound)) => Err(JoinReadError::SeatRejected),
+        _ => return Err(()),
+    };
+    // Keep this behind all DATA, even when the worker queue is full.
+    let _ = received.send(notice).await;
     Err(())
 }
 
@@ -553,7 +565,7 @@ fn join_reset(error: &h2::Error) -> bool {
 /// from a chunk, so a slow worker slows the relay instead of using memory.
 async fn receive(
     body: &mut RecvStream,
-    received: &Sender<Packet>,
+    received: &Sender<Delivery>,
     kind: Call,
 ) -> Result<ReadEnd, ()> {
     let mut decoder = Decoder::default();
@@ -571,7 +583,7 @@ async fn receive(
         };
         let size = chunk.len();
         while let Some(packet) = decoder.take(&mut chunk)? {
-            received.send(packet).await.map_err(drop)?;
+            received.send(Ok(packet)).await.map_err(drop)?;
             delivered = true;
         }
         body.flow_control().release_capacity(size).map_err(drop)?;
@@ -917,7 +929,9 @@ mod tests {
         // The relay can deliver all 256 outstanding messages while this
         // thread is paused. The connection may then take its own turn off.
         for i in 0..256 {
-            received.try_send(Packet::Binary(vec![i as u8])).unwrap();
+            received
+                .try_send(Ok(Packet::Binary(vec![i as u8])))
+                .unwrap();
         }
         for i in 0..256 {
             assert_eq!(room.read(), Ok(Some(Packet::Binary(vec![i as u8]))));
@@ -1227,7 +1241,7 @@ mod tests {
                 tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
             let mut live = relay.await.unwrap();
             for packet in game() {
-                assert_eq!(incoming.recv().await, Some(packet));
+                assert_eq!(incoming.recv().await, Some(Ok(packet)));
             }
             match failure {
                 Some(Failure::Io(error)) => fail.send(error).unwrap(),
@@ -1250,7 +1264,7 @@ mod tests {
                 .unwrap();
             assert_eq!(incoming.recv().await, None);
             assert_eq!(call.await.unwrap(), Err(()));
-            end
+            end.map(Result::unwrap)
         })
     }
 
@@ -1321,7 +1335,7 @@ mod tests {
             assert!(!writer.is_finished());
 
             for i in 0..packets {
-                assert_eq!(incoming.recv().await, Some(game(i)));
+                assert_eq!(incoming.recv().await, Some(Ok(game(i))));
             }
             // An OK status is still the end of the room.
             assert_eq!(incoming.recv().await, None);

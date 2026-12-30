@@ -17,6 +17,9 @@ use tokio::{net::TcpListener, sync::oneshot};
 const HOST: &str = "ski.example.test";
 const CODE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const RESEAT: Duration = Duration::from_secs(5);
+// Five seconds of unacknowledged deliveries plus 100 ms to reach the modeled
+// watchdog tick. This fault deliberately cannot reseat in five seconds.
+const OCCUPIED: Duration = Duration::from_millis(5100);
 static TEST: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy)]
@@ -265,7 +268,7 @@ impl Server {
             Fault::Stall => state.silent = true,
             Fault::Occupied => {
                 state.silent = true;
-                state.occupied_until = Some(at + Duration::from_secs(5));
+                state.occupied_until = Some(at + OCCUPIED);
             }
             Fault::Flow => {
                 state.silent = true;
@@ -438,11 +441,15 @@ fn loopback(fault: Fault, soak: bool) {
         return;
     }
     let limit = match fault {
-        Fault::Occupied | Fault::Dial => Duration::from_secs(12),
+        Fault::Occupied => Duration::from_secs(6),
+        Fault::Dial => Duration::from_secs(2),
         Fault::Flow => Duration::from_millis(3900),
         _ => RESEAT,
     };
     until(at + limit, || frame(2));
+    if matches!(fault, Fault::Occupied) {
+        assert!(at.elapsed() >= OCCUPIED);
+    }
     eprintln!(
         "private loopback reseated in {} ms",
         at.elapsed().as_millis()
