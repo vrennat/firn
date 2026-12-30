@@ -1175,24 +1175,41 @@ fn playback_rebuilds_test_hill_profiles_with_recorded_snow() {
     }
     let end = game.ride.snapshot().clone();
     let tape = game.ride.stop_recording().unwrap();
+    // This run also predates free pipe entrances.
+    let recorded = ron::to_string(&tape).unwrap();
+    let old = recorded.replace(",free_entry:true", "");
+    assert_ne!(old, recorded);
     game.snow_tune = SnowTuning::default();
     game.skier_tune.size = SkierSize::Standard;
-    game.apply_command(UiCommand::DropTestHill);
-    game.start_playback(tape).unwrap();
-    let mass = game.ride.sim().unwrap().skier.mass();
-    assert!((mass - 102.).abs() < 1e-9);
-    while game.ride.is_playing_back() {
-        game.step_frame(
-            0.05,
-            InputFrame::default(),
-            DVec2::ZERO,
-            MenuActions::default(),
-        );
+    // Distinguish keeping the live values from resetting to defaults.
+    game.skier_tune.most_edge *= 0.9;
+    game.snow_tune.stiffness[0].1 *= 1.1;
+    let live = (game.skier_tune.clone(), game.snow_tune.clone());
+    for natural in [true, false] {
+        game.apply_command(UiCommand::DropTestHill);
+        game.start_playback(ron::from_str(&old).unwrap()).unwrap();
+        let sim = game.ride.sim().unwrap();
+        assert!((sim.skier.mass() - 102.).abs() < 1e-9);
+        assert!(!sim.skier.tune.ride.free_entry);
+        if natural {
+            while game.ride.is_playing_back() {
+                game.step_frame(0.05, Default::default(), DVec2::ZERO, Default::default());
+            }
+            assert_eq!(&end, game.ride.snapshot());
+        } else {
+            game.step_frame(0.05, Default::default(), DVec2::ZERO, Default::default());
+            assert!(game.ride.is_playing_back());
+            game.end_input_session();
+        }
+        game.apply_command(UiCommand::RestartRun);
+        assert!(game.ride.began_with_playback());
+        assert!(!game.ride.sim().unwrap().skier.tune.ride.free_entry);
+        game.apply_command(UiCommand::DropTestHill);
+        let sim = game.ride.sim().unwrap();
+        assert!(!game.ride.began_with_playback());
+        assert_eq!(sim.skier.tune, live.0);
+        assert_eq!(sim.snow, live.1);
     }
-    assert_eq!(end.pelvis, game.ride.snapshot().pelvis);
-    assert_eq!(&end, game.ride.snapshot());
-    // The next drop is at the common weight again.
-    assert_eq!(game.skier_tune.size, SkierSize::Standard);
 }
 
 /// A replay that starts over or goes back hands the camera an earlier moment.

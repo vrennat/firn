@@ -126,6 +126,10 @@ pub struct RideTuning {
     /// both there, in the middle of the air.
     #[serde(default)]
     pub beyond: bool,
+    /// Keep the rider's stance through a pipe entrance and treat a drop
+    /// from its deck as ordinary air. Older runs forced a wall turn.
+    #[serde(default)]
+    pub free_entry: bool,
     /// After a trick on a wall: how far the skis may be across the path, rad, until the
     /// help with the balance begins to let go, and has done so.
     pub across: [f64; 2],
@@ -149,6 +153,7 @@ impl Default for RideTuning {
             half: [0.4, 1.2],
             tidy: [9.0, 0.25, 0.4],
             beyond: true,
+            free_entry: true,
             across: [0.5, 0.7],
             holds: [0.88, 0.45, 0.25],
             leave: [72.0, 58.0],
@@ -176,6 +181,17 @@ impl Default for RideTuning {
     }
 }
 
+/// Only a skier supported on the outside deck can drop in. A reversal
+/// just below the lip still gets the ordinary wall catch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Entry {
+    #[default]
+    Other,
+    Pipe,
+    Deck,
+    Dropping,
+}
+
 /// A flight from the wall back to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Flight {
@@ -187,7 +203,10 @@ struct Flight {
     to: DVec3,
     /// Direction of the skis at both, radians up the wall from straight along it.
     angles: [f64; 2],
-    /// Along the wall, the way the skier is going.
+    /// Keep the takeoff stance through the landing.
+    #[serde(default)]
+    switch: bool,
+    /// Along the wall, the way the tips point.
     along: DVec3,
     /// Pull that lines the landing up, m/s².
     drift: DVec3,
@@ -216,6 +235,8 @@ pub struct Ride {
     tip: DVec3,
     shaken: f64,
     flight: Option<Flight>,
+    #[serde(default)]
+    entry: Entry,
     /// How fast the last flight ended straight into the snow, m/s, if that was on the
     /// deck or the flat floor and not on a wall.
     pub missed: f64,
@@ -225,6 +246,19 @@ impl Ride {
     /// Whether the skier is on a curved wall or in the air over one.
     pub fn on(&self) -> bool {
         self.stick.is_some() || self.up.is_some()
+    }
+
+    pub(super) fn keeps_stance(&self) -> bool {
+        self.entry != Entry::Other
+    }
+
+    /// Wall angles follow travel, but the boots point the other way in switch.
+    fn direction(&self, s: &Skier) -> f64 {
+        if self.keeps_stance() {
+            s.tricks.direction()
+        } else {
+            1.0
+        }
     }
 
     /// Seconds in the air so far and to come, if the skier has left a lip.
@@ -258,10 +292,43 @@ impl Ride {
         let velocity = s.velocity();
         let load = s.skis[0].report.load + s.skis[1].report.load;
         let climb = velocity.dot(spot.up);
+        let pipe = t.free_entry && spot.across.is_finite();
+        let mut landed = false;
         match &mut self.flight {
+            None if pipe && self.entry == Entry::Dropping => {
+                // A tail can brush the lip while the feet are clear and
+                // moving away from the wall. That isn't a landing.
+                let leaving = spot.off > 0.08 && velocity.dot(spot.normal) > 0.0;
+                if load <= 60.0 || leaving {
+                    return;
+                }
+                self.entry = Entry::Pipe;
+                landed = true;
+            }
             None => {
                 // Over the edge, or thrown off below it.
                 let clear = load < 30.0 && spot.off > 0.02;
+                self.entry = if !pipe {
+                    Entry::Other
+                } else if load > 60.0 && spot.inside < -0.5 {
+                    Entry::Deck
+                } else if self.entry == Entry::Deck
+                    && spot.over > -0.5
+                    && climb < 0.0
+                    && velocity.dot(spot.out) < 0.0
+                {
+                    // Ordinary air until contact, even over the opposite wall.
+                    if clear {
+                        *self = Self {
+                            entry: Entry::Dropping,
+                            ..Self::default()
+                        };
+                        return;
+                    }
+                    Entry::Deck
+                } else {
+                    Entry::Pipe
+                };
                 let gone =
                     spot.to_lip < 0.0 && climb > 0.8 && spot.over < 3.0 && spot.inside > -1.0;
                 // Or hopped off the wall near the highest point.
@@ -270,7 +337,7 @@ impl Ride {
                     || hopped
                     || clear && spot.off > 0.08 && (spot.normal.y < 0.8 || spot.over > 0.0)
                 {
-                    self.flight = Flight::begin(s, &spot, terrain);
+                    self.flight = Flight::begin(s, &spot, terrain, self.direction(s));
                     self.missed = 0.0;
                 }
             }
@@ -281,12 +348,13 @@ impl Ride {
                 let there = f.left < 0.12 || f.since > 0.25 && spot.normal.dot(f.to) > 0.85;
                 let down = load > 60.0 && there;
                 if down || f.left < -0.3 {
-                    if spot.along <= 0.0 || spot.to_lip < -0.5 {
-                        self.missed = fmax(-velocity.dot(spot.normal), 0.0);
-                    }
+                    landed = true;
                     self.flight = None;
                 }
             }
+        }
+        if landed && (spot.along <= 0.0 || spot.to_lip < -0.5) {
+            self.missed = fmax(-velocity.dot(spot.normal), 0.0);
         }
         self.press = 0.0;
         self.gives = 0.0;
@@ -307,11 +375,12 @@ impl Ride {
         self.press = fmax(pull, -0.6 * G * spot.normal.y);
         let [from, to, least] = t.holds;
         self.gives = (1.0 - least) * smoothstep(from, to, spot.normal.y);
-        self.stick = Some(steer(t, &spot, ankles, stick));
+        self.stick = Some(steer(t, &spot, ankles, stick) * self.direction(s));
         let bent = smoothstep(0.15, 0.6, spot.bend * climb * climb / G);
         let sheer = smoothstep(t.stand[0], t.stand[1], spot.normal.y);
         self.shaken = fmax(fmax(bent, sheer), self.shaken - dt / t.calm);
-        self.tip = catch(t, s, &spot, ankles, climb) * (self.shaken * s.tricks.held());
+        self.tip =
+            catch(t, s, &spot, ankles, climb, self.direction(s)) * (self.shaken * s.tricks.held());
         self.legs = Some(legs(t, &s.tune, &spot, ankles, s.velocity().length()));
     }
 
@@ -369,7 +438,7 @@ impl Ride {
 }
 
 /// How hard to turn the skier so that they stay with the bend, rad/s².
-fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64) -> DVec3 {
+fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64, direction: f64) -> DVec3 {
     let ahead = v.reject_from(spot.normal).normalize_or(DVec3::ZERO);
     let [slack, aside, firm, calm, most] = t.catch;
     let pull = spot.normal.y + spot.bend * climb * climb / G;
@@ -391,7 +460,7 @@ fn catch(t: &RideTuning, s: &Skier, spot: &Spot, v: DVec3, climb: f64) -> DVec3 
     };
     let right = ahead.cross(spot.normal);
     // Nothing to lean on where the wall stands up straight.
-    let lean = s.control.lean * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
+    let lean = s.control.lean * direction * smoothstep(t.stand[1], t.stand[0], spot.normal.y);
     let side = body.dot(right) - sin(lean);
     axis * back(body.dot(ahead), slack, trunk.dot(ahead) - bend.dot(axis))
         + ahead * back(side, aside, trunk.dot(right) - bend.dot(ahead))
@@ -589,15 +658,16 @@ fn legs(t: &RideTuning, tune: &SkierTuning, spot: &Spot, v: DVec3, speed: f64) -
 }
 
 impl Flight {
-    fn begin(s: &Skier, spot: &Spot, terrain: &dyn Terrain) -> Option<Self> {
+    fn begin(s: &Skier, spot: &Spot, terrain: &dyn Terrain, direction: f64) -> Option<Self> {
         let velocity = s.velocity();
-        let along = if velocity.dot(spot.down) < 0.0 {
+        let along = if velocity.dot(spot.down) * direction < 0.0 {
             -spot.down
         } else {
             spot.down
         };
         let skis = s.feet[0].pose.forward() + s.feet[1].pose.forward();
         let mut f = Self {
+            switch: direction < 0.0,
             from: spot.normal,
             to: spot.normal,
             along,
@@ -722,6 +792,7 @@ impl Flight {
         self.left = time;
         self.to = n;
         let way = now(time).reject_from(n);
+        let way = if self.switch { -way } else { way };
         let up = self.up_wall(n);
         self.angles[1] = atan2(way.dot(up), way.dot(self.along));
     }

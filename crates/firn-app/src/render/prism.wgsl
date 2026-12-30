@@ -234,7 +234,8 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f,rider:f32) -> v
         }
         let contact=brush(length(delta.xz),.87)*(1.-smoothstep(.19,.68,song.feet.y-floorHeight));
         snow*=1.-.26*contact;
-        if song.prism.y>.5 && d<95. {
+        // Keep the contact shadow with the same patch of snow as the rider.
+        if song.prism.y>.5 && fogDistance<95. {
             snow*=1.-skiShadow(delta.xz,flatness,song.feet.y-floorHeight);
         }
         snow=mix(snow,ice*.18+mint*.1,smoothstep(69.,190.,fogDistance));

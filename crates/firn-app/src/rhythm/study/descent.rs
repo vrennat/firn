@@ -805,6 +805,10 @@ fn scrubbing_moves_the_landing_before_the_first_camera_frame() {
     assert_eq!(hill.wave(), glam::Vec4::ZERO);
     game.apply_command(UiCommand::ReplayScrub(9.5));
     assert_eq!(hill.wave(), high);
+    let saved = crate::game::movie::Bookmark::start(&mut game, 2.).unwrap();
+    assert_eq!(hill.wave(), glam::Vec4::ZERO);
+    saved.restore(&mut game);
+    assert_eq!(hill.wave(), high);
     game.apply_command(UiCommand::ReplayScrub(2.));
     assert_eq!(hill.wave(), glam::Vec4::ZERO);
 }

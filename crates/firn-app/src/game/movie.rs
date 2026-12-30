@@ -42,6 +42,7 @@ impl Bookmark {
         session.replay_player = Some(self.player);
         session.replay_camera = self.camera;
         session.last_snapshot = self.snapshot;
+        session.ride.hill.replay_surface(session.last_snapshot.time);
         session.last_view = self.view;
         session.reset_replay_snow_state();
         session.replay_spray_cursor = None;

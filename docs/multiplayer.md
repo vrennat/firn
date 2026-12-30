@@ -56,11 +56,12 @@ and Linux. The 0.1.0 release predates this feature.
 
 With the default transport, the invitation lasts up to an hour from
 creation. The host can wait for a guest for up to 15 minutes at a time.
-If an established guest loses the connection, Firn can try the same code
-again, up to twice during the call. Both skiers can continue locally.
-A lost host connection ends the room. Create a fresh invite to play again
-or to stop sharing a code someone else has. The invitation identifies
-the room. There are no accounts or identity checks.
+If either player loses an established connection, Firn can try to reconnect
+to the same room up to twice. Host recovery requires a relay that supports
+it and allows up to eight seconds to resume. Both skiers can continue
+locally. The guest code gives no hosting access. Choosing **Disconnect**
+ends the host's invitation. Create a fresh invite if recovery expires or
+the relay restarts. There are no accounts.
 
 Both clients make an outgoing gRPC call over HTTP/2 and TLS on port 443.
 The invite contains no address. Cloudflare terminates each connection

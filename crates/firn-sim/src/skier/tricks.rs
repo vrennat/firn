@@ -811,7 +811,8 @@ impl Tricks {
             && !self.pivoting()
             && touching
             && s.grind.weight == 0.0
-            && (s.ride.on() || s.velocity().dot(s.pelvis.pose.forward()) > 1.0)
+            && (s.ride.on() && !s.ride.keeps_stance()
+                || s.velocity().dot(s.pelvis.pose.forward()) > 1.0)
         {
             self.switch = false;
         }

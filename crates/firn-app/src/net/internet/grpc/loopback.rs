@@ -16,6 +16,8 @@ use tokio::{net::TcpListener, sync::oneshot};
 
 const HOST: &str = "ski.example.test";
 const CODE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const TICKET: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+const HOST_PEER: u32 = 1 << 31;
 const RESEAT: Duration = Duration::from_secs(5);
 // Five seconds of unacknowledged deliveries plus 100 ms to reach the modeled
 // watchdog tick. This fault deliberately cannot reseat in five seconds.
@@ -30,91 +32,210 @@ enum Fault {
     Occupied,
     Flow,
     Trailers(&'static str),
+    HostReset,
+    HostStall,
+    HostFlow,
+    HostPaused(&'static str),
+    HostTrailers(&'static str),
+    HostHalfClose,
 }
 
 enum Output {
     Packet(Packet),
     Reset,
     Trailers(&'static str),
+    HalfClose,
 }
 
-type Send = mpsc::UnboundedSender<Output>;
+enum Method {
+    Host,
+    Resume,
+    Join,
+}
+
+type RelaySender = mpsc::UnboundedSender<Output>;
 
 #[derive(Default)]
 struct Relay {
-    host: Option<Send>,
-    guest: Option<Send>,
+    host: Option<RelaySender>,
+    guest: Option<RelaySender>,
     hosts: u32,
     joins: u32,
+    reservation: u32,
     rejected: u32,
+    resumable: bool,
+    resumes: u32,
+    resume_requests: u32,
+    paused: Option<Instant>,
+    ended: bool,
+    end_controls: u32,
+    stale: u32,
     paired: bool,
     silent: bool,
+    guest_quiet: bool,
+    alive: u32,
     flow_blocked: bool,
+    host_flow_blocked: bool,
+    hold_host_cancel: bool,
     occupied_until: Option<Instant>,
     suppressed: [u32; 2],
     departed: Option<h2::Reason>,
 }
 
 impl Relay {
-    // Use 0 for the single host and the reservation number for each guest.
-    fn admit(&mut self, host: bool, output: Send) -> Option<u32> {
-        if host {
-            assert_eq!(self.hosts, 0, "a guest must never replace the host");
-            self.hosts += 1;
-            Self::control(&output, format!("GROUP {CODE}"));
-            self.host = Some(output);
-            Some(0)
+    fn admit(&mut self, method: Method, output: RelaySender) -> Option<u32> {
+        match method {
+            Method::Host => {
+                assert_eq!(self.hosts, 0, "the host must keep the original room");
+                self.hosts += 1;
+                let group = if self.resumable {
+                    format!("GROUP {CODE} {TICKET}")
+                } else {
+                    format!("GROUP {CODE}")
+                };
+                Self::control(&output, group);
+                self.host = Some(output);
+                Some(HOST_PEER)
+            }
+            Method::Resume => {
+                self.resume_requests += 1;
+                if !self.resumable
+                    || self.ended
+                    || self.resumes >= 2
+                    || self.paused.is_some_and(|until| Instant::now() >= until)
+                {
+                    return None;
+                }
+                if self.host.is_some() {
+                    self.pause("9");
+                }
+                self.resumes += 1;
+                self.paused = None;
+                self.silent = false;
+                self.host_flow_blocked = false;
+                self.hold_host_cancel = false;
+                Self::control(&output, format!("RESUMED {}", self.reservation));
+                self.host = Some(output);
+                self.match_guest();
+                Some(HOST_PEER + self.resumes)
+            }
+            Method::Join => {
+                if self.occupied_until.is_some_and(|at| Instant::now() >= at) {
+                    self.occupied_until = None;
+                    self.end(self.joins, self.departed);
+                }
+                if self.ended
+                    || (self.host.is_none() && self.paused.is_none())
+                    || self.guest.is_some()
+                {
+                    self.rejected += 1;
+                    return None;
+                }
+                self.joins += 1;
+                self.guest = Some(output);
+                self.match_guest();
+                Some(self.joins)
+            }
+        }
+    }
+
+    fn match_guest(&mut self) {
+        if let Some(host) = &self.host
+            && self.guest.is_some()
+        {
+            self.reservation += 1;
+            if !self.hold_host_cancel {
+                Self::control(host, format!("MATCH {}", self.reservation));
+            }
+        }
+    }
+
+    fn pause(&mut self, status: &'static str) {
+        self.paused = Some(Instant::now() + Duration::from_secs(8));
+        self.paired = false;
+        Self::close(self.host.take(), status);
+        Self::close(self.guest.take(), "8");
+    }
+
+    fn close(socket: Option<RelaySender>, status: &'static str) {
+        if let Some(socket) = socket {
+            let _ = socket.send(Output::Trailers(status));
+        }
+    }
+
+    fn current(&self, peer: u32) -> bool {
+        if peer >= HOST_PEER {
+            self.host.is_some() && peer == HOST_PEER + self.resumes
         } else {
-            if self.occupied_until.is_some_and(|at| Instant::now() >= at) {
-                self.occupied_until = None;
-                self.end(self.joins, self.departed);
-            }
-            if self.host.is_none() || self.guest.is_some() {
-                self.rejected += 1;
-                return None;
-            }
-            let host = self.host.as_ref().unwrap();
-            self.joins += 1;
-            self.guest = Some(output);
-            Self::control(host, format!("MATCH {}", self.joins));
-            Some(self.joins)
+            self.guest.is_some() && peer == self.joins
         }
     }
 
     fn input(&mut self, peer: u32, packet: Packet) {
-        if peer != 0 && peer != self.joins {
+        if !self.current(peer) {
+            self.stale += 1;
             return;
         }
+        let host = peer >= HOST_PEER;
         match packet {
-            Packet::Text(s) if s == "ACK" || (peer == 0 && s == "KEEP") => {}
-            Packet::Text(s) if peer == 0 => {
-                assert_eq!(s, format!("BEGIN {}", self.joins));
+            Packet::Text(s) if s == "ACK" => {}
+            Packet::Text(s) if host && s == "KEEP" => {
+                if self.resumable && !self.hold_host_cancel {
+                    self.alive += 1;
+                    Self::control(self.host.as_ref().unwrap(), "ALIVE");
+                }
+            }
+            Packet::Text(s) if host && s == "END" => {
+                assert!(self.resumable);
+                self.end_controls += 1;
+                self.ended = true;
+                Self::close(self.host.take(), "0");
+                Self::close(self.guest.take(), "14");
+            }
+            Packet::Text(s) if host => {
+                assert_eq!(s, format!("BEGIN {}", self.reservation));
                 self.paired = true;
                 Self::control(self.host.as_ref().unwrap(), "PAIRED");
                 Self::control(self.guest.as_ref().unwrap(), "PAIRED");
             }
             Packet::Binary(data) if self.paired => {
-                if self.silent {
-                    self.suppressed[usize::from(peer != 0)] += 1;
-                } else if let Some(recipient) = if peer == 0 { &self.guest } else { &self.host } {
+                if self.silent || (!host && self.guest_quiet) {
+                    self.suppressed[usize::from(!host)] += 1;
+                } else if let Some(recipient) = if host { &self.guest } else { &self.host } {
                     let _ = recipient.send(Output::Packet(Packet::Binary(data)));
                 }
             }
-            Packet::Binary(_) if peer == 0 => {} // Host can still have an old write pending.
+            Packet::Binary(_) if host => {} // Host can still have an old write pending.
             _ => panic!("unexpected game control"),
         }
     }
 
     fn end(&mut self, peer: u32, reason: Option<h2::Reason>) {
-        if peer == 0 {
-            self.host = None;
-        } else if peer == self.joins {
+        if !self.current(peer) {
+            self.stale += 1;
+            return;
+        }
+        if peer >= HOST_PEER {
+            if self.hold_host_cancel && reason == Some(h2::Reason::CANCEL) {
+                return;
+            }
+            if self.resumable && reason.is_some() && self.resumes < 2 {
+                self.pause("8");
+            } else {
+                self.ended = true;
+                self.host = None;
+                Self::close(self.guest.take(), "14");
+            }
+        } else {
             self.departed = reason;
             if self.occupied_until.is_some() {
                 return;
             }
             self.guest = None;
             self.paired = false;
+            if self.hold_host_cancel {
+                return;
+            }
             self.silent = false;
             self.flow_blocked = false;
             if let Some(host) = &self.host {
@@ -123,7 +244,7 @@ impl Relay {
         }
     }
 
-    fn control(out: &Send, line: impl Into<String>) {
+    fn control(out: &RelaySender, line: impl Into<String>) {
         let _ = out.send(Output::Packet(Packet::Text(line.into())));
     }
 }
@@ -136,17 +257,23 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
         .unwrap();
     let (req, mut reply) = connection.accept().await.unwrap().unwrap();
     tokio::spawn(async move { while let Some(Ok(_)) = connection.accept().await {} });
-    let host = match req.uri().path() {
+    let method = match req.uri().path() {
         "/firn.v1.Pair/HostGroup" => {
             assert!(!req.headers().contains_key(header::AUTHORIZATION));
-            true
+            assert_eq!(req.headers()["x-firn-resume"], "1");
+            Method::Host
+        }
+        "/firn.v1.Pair/ResumeHostGroup" => {
+            assert!(!req.headers().contains_key("x-firn-resume"));
+            assert!(req.headers()[header::AUTHORIZATION] == format!("Bearer {CODE}.{TICKET}"));
+            Method::Resume
         }
         "/firn.v1.Pair/Join" => {
             assert_eq!(
                 req.headers()[header::AUTHORIZATION],
                 format!("Bearer {CODE}")
             );
-            false
+            Method::Join
         }
         _ => panic!("unexpected fallback"),
     };
@@ -165,7 +292,7 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
         .unwrap();
     let mut send = reply.send_response(response, false).unwrap();
     let (out, mut incoming) = mpsc::unbounded_channel();
-    let peer = relay.lock().unwrap().admit(host, out);
+    let peer = relay.lock().unwrap().admit(method, out);
     let Some(peer) = peer else {
         let mut trailers = HeaderMap::new();
         trailers.insert("grpc-status", HeaderValue::from_static("5"));
@@ -178,7 +305,14 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
                 Ok(chunk) => chunk,
                 Err(err) => return err.reason(),
             };
-            let blocked = !host && relay.lock().unwrap().flow_blocked;
+            let blocked = {
+                let relay = relay.lock().unwrap();
+                if peer >= HOST_PEER {
+                    relay.host_flow_blocked
+                } else {
+                    relay.flow_blocked
+                }
+            };
             if !blocked {
                 body.flow_control().release_capacity(chunk.len()).unwrap();
             }
@@ -206,6 +340,10 @@ async fn serve(io: TcpStream, relay: Arc<Mutex<Relay>>) {
                     let _ = send.send_trailers(trailers);
                     return None;
                 }
+                Output::HalfClose => {
+                    let _ = send.send_data(Bytes::new(), true);
+                    return None;
+                }
             }
         }
         None
@@ -222,11 +360,14 @@ struct Server {
 }
 
 impl Server {
-    fn start() -> Self {
+    fn start(resumable: bool) -> Self {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
-        let state = Arc::new(Mutex::new(Relay::default()));
+        let state = Arc::new(Mutex::new(Relay {
+            resumable,
+            ..Relay::default()
+        }));
         let relay = state.clone();
         let (stop, stopped) = oneshot::channel();
         let thread = thread::spawn(move || {
@@ -274,6 +415,27 @@ impl Server {
                 state.silent = true;
                 state.flow_blocked = true;
             }
+            Fault::HostReset => state.host.as_ref().unwrap().send(Output::Reset).unwrap(),
+            Fault::HostStall | Fault::HostFlow => {
+                state.silent = true;
+                // Model cancellation reaching the old stream too late to
+                // release it. The same owner's Resume must fence it.
+                state.hold_host_cancel = true;
+                state.host_flow_blocked = matches!(fault, Fault::HostFlow);
+            }
+            Fault::HostPaused(status) => state.pause(status),
+            Fault::HostTrailers(status) => state
+                .host
+                .as_ref()
+                .unwrap()
+                .send(Output::Trailers(status))
+                .unwrap(),
+            Fault::HostHalfClose => state
+                .host
+                .as_ref()
+                .unwrap()
+                .send(Output::HalfClose)
+                .unwrap(),
         }
         at
     }
@@ -391,13 +553,15 @@ fn loopback(fault: Fault, soak: bool) {
     until(Instant::now() + RESEAT, || {
         super::super::WORKERS.load(std::sync::atomic::Ordering::Relaxed) == 0
     });
-    let relay = Server::start();
+    let host_fault = matches!(fault, Fault::HostReset | Fault::HostStall | Fault::HostFlow);
+    let relay = Server::start(host_fault);
     let addr = relay.addr;
     let started = Instant::now();
     let mut host = Skier::new(
         Room::start(2, move |_, notify, state, worker| {
-            let socket = connect(addr, Destination::HostGroup, worker).unwrap();
-            group::run_on_socket(notify, state, socket)
+            group::run_connecting(notify, state, |destination| {
+                connect(addr, destination, worker)
+            })
         })
         .unwrap(),
         1337,
@@ -443,7 +607,7 @@ fn loopback(fault: Fault, soak: bool) {
     let limit = match fault {
         Fault::Occupied => Duration::from_secs(6),
         Fault::Dial => Duration::from_secs(2),
-        Fault::Flow => Duration::from_millis(3900),
+        Fault::Flow | Fault::HostFlow => Duration::from_millis(3900),
         _ => RESEAT,
     };
     until(at + limit, || frame(2));
@@ -459,19 +623,44 @@ fn loopback(fault: Fault, soak: bool) {
     assert_eq!(guest.room.invitation(), None);
     let state = relay.state.lock().unwrap();
     assert!(state.host.is_some());
-    assert_eq!(
-        (state.hosts, state.joins, state.rejected),
-        (1, 2, u32::from(matches!(fault, Fault::Occupied)))
-    );
+    if !host_fault {
+        assert_eq!(
+            (state.hosts, state.joins, state.rejected),
+            (1, 2, u32::from(matches!(fault, Fault::Occupied)))
+        );
+    }
     match fault {
         Fault::Reset | Fault::Dial => assert_eq!(state.departed, Some(h2::Reason::INTERNAL_ERROR)),
         Fault::Stall | Fault::Occupied | Fault::Flow => {
             assert_eq!(state.departed, Some(h2::Reason::CANCEL));
             assert!(state.suppressed.iter().all(|count| *count > 0));
         }
-        Fault::Trailers(_) => unreachable!(),
+        Fault::HostReset | Fault::HostStall | Fault::HostFlow => {
+            assert_eq!(
+                (state.hosts, state.resumes, state.resume_requests),
+                (1, 1, 1)
+            );
+            assert!((2..=3).contains(&state.reservation));
+            if !matches!(fault, Fault::HostReset) {
+                assert!(state.suppressed.iter().all(|count| *count > 0));
+            }
+        }
+        Fault::Trailers(_)
+        | Fault::HostPaused(_)
+        | Fault::HostTrailers(_)
+        | Fault::HostHalfClose => unreachable!(),
     }
-    drop(state);
+    if host_fault {
+        drop(state);
+        let mut state = relay.state.lock().unwrap();
+        let stale = state.stale;
+        state.input(HOST_PEER, Packet::Text("END".into()));
+        state.end(HOST_PEER, Some(h2::Reason::CANCEL));
+        assert_eq!(state.stale, stale + 2);
+        assert!(state.host.is_some() && !state.ended);
+    } else {
+        drop(state);
+    }
     if soak {
         // Exercise the same real loopback path through the host's original
         // deadline after a reseat. Keep this out of ordinary focused runs.
@@ -522,5 +711,292 @@ fn a_failed_http2_replacement_dial_can_reseat_on_the_second_attempt() {
 fn clean_deliberate_forbidden_and_invalid_ends_do_not_rejoin() {
     for status in ["0", "14", "7", "3"] {
         loopback(Fault::Trailers(status), false);
+    }
+}
+
+#[test]
+fn a_matched_host_resumes_over_real_http2() {
+    loopback(Fault::HostReset, false);
+}
+
+#[test]
+fn a_matched_host_resumes_after_bidirectional_silence() {
+    loopback(Fault::HostStall, false);
+}
+
+#[test]
+fn a_matched_host_resumes_when_its_http2_upload_window_stalls() {
+    loopback(Fault::HostFlow, false);
+}
+
+fn vacant_host(relay: &Server) -> Skier {
+    vacant_host_with(relay, |_| {})
+}
+
+fn vacant_host_with(
+    relay: &Server,
+    mut configure: impl FnMut(&mut Socket) + Send + 'static,
+) -> Skier {
+    until(Instant::now() + RESEAT, || {
+        super::super::WORKERS.load(std::sync::atomic::Ordering::Relaxed) == 0
+    });
+    let addr = relay.addr;
+    let mut host = Skier::new(
+        Room::start(2, move |_, notify, state, worker| {
+            group::run_connecting(notify, state, |destination| {
+                let mut socket = connect(addr, destination, worker)?;
+                configure(&mut socket);
+                Ok(socket)
+            })
+        })
+        .unwrap(),
+        1337,
+    );
+    until(Instant::now() + RESEAT, || {
+        host.frame(42).unwrap();
+        host.room.invitation() == Some(CODE)
+    });
+    host
+}
+
+fn pair_with_host(host: &mut Skier, relay: &Server) -> Skier {
+    let addr = relay.addr;
+    let invite = Invite::parse(CODE).unwrap();
+    let mut guest = Skier::new(
+        Room::start(1, move |_, _, state, worker| {
+            guest::run_connecting(&invite, state, |code| {
+                connect(addr, Destination::Pair(Some(code.0.clone())), worker)
+            })
+        })
+        .unwrap(),
+        42,
+    );
+    until(Instant::now() + RESEAT, || {
+        host.frame(42).unwrap();
+        guest.frame(1337).unwrap();
+        host.heard && guest.heard
+    });
+    guest
+}
+
+#[test]
+fn a_vacant_host_resumes_when_the_relay_stops_answering_keep() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    let mut host = vacant_host(&relay);
+    until(Instant::now() + RESEAT, || {
+        relay.state.lock().unwrap().alive >= 1
+    });
+    // The previous ALIVE must have reached the client before losing both directions.
+    thread::sleep(Duration::from_millis(20));
+    let at = relay.inject(Fault::HostStall);
+    until(at + RESEAT, || {
+        host.frame(42).unwrap();
+        host.handoffs == 1 && host.room.invitation() == Some(CODE)
+    });
+    eprintln!(
+        "vacant silent host resumed in {} ms",
+        at.elapsed().as_millis()
+    );
+}
+
+#[test]
+fn a_failed_host_dial_leaves_time_for_the_remaining_attempt() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    until(Instant::now() + RESEAT, || {
+        super::super::WORKERS.load(std::sync::atomic::Ordering::Relaxed) == 0
+    });
+    let addr = relay.addr;
+    let dials = Arc::new(Mutex::new(Vec::new()));
+    let mut host = Skier::new(
+        Room::start(2, {
+            let dials = dials.clone();
+            move |_, notify, state, worker| {
+                group::run_connecting(notify, state, |destination| {
+                    if matches!(destination, Destination::ResumeHostGroup { .. }) {
+                        let mut dials = dials.lock().unwrap();
+                        dials.push(Instant::now());
+                        if dials.len() == 1 {
+                            return Socket::start(
+                                HOST.into(),
+                                destination,
+                                worker.clone(),
+                                || async { Err::<TcpStream, _>(OpenError::Interrupted) },
+                            );
+                        }
+                    }
+                    connect(addr, destination, worker)
+                })
+            }
+        })
+        .unwrap(),
+        1337,
+    );
+    until(Instant::now() + RESEAT, || {
+        host.frame(42).unwrap();
+        host.room.invitation() == Some(CODE)
+    });
+    let at = relay.inject(Fault::HostReset);
+    until(at + Duration::from_secs(2), || {
+        host.frame(42).unwrap();
+        host.handoffs == 1 && host.room.invitation() == Some(CODE)
+    });
+    let dials = dials.lock().unwrap();
+    assert_eq!(dials.len(), 2);
+    assert!(dials[1].duration_since(dials[0]) >= Duration::from_millis(600));
+    assert_eq!(relay.state.lock().unwrap().resumes, 1);
+}
+
+#[test]
+fn a_quiet_guest_does_not_spend_host_retries_or_end_an_exhausted_host() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    let mut host = vacant_host(&relay);
+    for n in 1..=2 {
+        let at = relay.inject(Fault::HostReset);
+        until(at + RESEAT, || {
+            host.frame(42).unwrap();
+            host.handoffs == n && host.room.invitation() == Some(CODE)
+        });
+    }
+    let mut guest = pair_with_host(&mut host, &relay);
+    relay.state.lock().unwrap().guest_quiet = true;
+    let at = Instant::now();
+    until(at + RESEAT, || {
+        host.frame(42).unwrap();
+        guest.frame(1337).unwrap();
+        at.elapsed() >= Duration::from_millis(4500)
+    });
+    assert!(host.open);
+    guest.room.hang_up();
+    until(Instant::now() + RESEAT, || {
+        host.frame(42).unwrap();
+        host.room.invitation() == Some(CODE)
+    });
+    let state = relay.state.lock().unwrap();
+    assert_eq!(
+        (state.hosts, state.resumes, state.resume_requests),
+        (1, 2, 2)
+    );
+    assert!(state.alive >= 2 && !state.ended);
+}
+
+#[test]
+fn dropping_a_paired_room_during_an_ack_still_sends_end() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::sync_channel,
+    };
+
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    let armed = Arc::new(AtomicBool::new(false));
+    let (observed, arrived) = sync_channel(1);
+    let (resume, released) = sync_channel(1);
+    let mut released = Some(released);
+    let mut host = vacant_host_with(&relay, {
+        let armed = armed.clone();
+        move |socket| {
+            let armed = armed.clone();
+            let observed = observed.clone();
+            let released = released.take().unwrap();
+            socket.before_send = Some(Box::new(move |packet| {
+                if matches!(packet, Packet::Text(s) if s == "ACK") && armed.swap(false, Relaxed) {
+                    observed.send(()).unwrap();
+                    released.recv_timeout(RESEAT).unwrap();
+                }
+            }));
+        }
+    });
+    let mut guest = pair_with_host(&mut host, &relay);
+    armed.store(true, Relaxed);
+    until(Instant::now() + RESEAT, || {
+        guest.frame(1337).unwrap();
+        arrived.try_recv().is_ok()
+    });
+    drop(host);
+    resume.send(()).unwrap();
+    until(Instant::now() + RESEAT, || {
+        relay.state.lock().unwrap().end_controls == 1
+    });
+    let state = relay.state.lock().unwrap();
+    assert!(state.ended);
+    assert_eq!(state.resume_requests, 0);
+}
+
+#[test]
+fn a_vacant_host_keeps_its_invite_through_two_resumes_then_ends() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    let mut host = vacant_host(&relay);
+    for n in 1..=2 {
+        let at = relay.inject(Fault::HostReset);
+        until(at + RESEAT, || {
+            host.frame(42).unwrap();
+            host.handoffs == n && host.room.invitation() == Some(CODE)
+        });
+        eprintln!("vacant host resumed in {} ms", at.elapsed().as_millis());
+    }
+    let at = relay.inject(Fault::HostReset);
+    until(at + RESEAT, || host.frame(42).is_err());
+    let state = relay.state.lock().unwrap();
+    assert_eq!(
+        (state.hosts, state.resumes, state.resume_requests),
+        (1, 2, 2)
+    );
+    assert_eq!(host.room.invitation(), None);
+}
+
+#[test]
+fn host_departure_half_close_and_terminal_statuses_end_the_invite() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    for fault in [
+        None,
+        Some(Fault::HostHalfClose),
+        Some(Fault::HostTrailers("0")),
+        Some(Fault::HostTrailers("9")),
+        Some(Fault::HostTrailers("7")),
+        Some(Fault::HostTrailers("3")),
+    ] {
+        let relay = Server::start(true);
+        let mut host = vacant_host(&relay);
+        if let Some(fault) = fault {
+            let at = relay.inject(fault);
+            until(at + RESEAT, || host.frame(42).is_err());
+        } else {
+            host.room.hang_up();
+            until(Instant::now() + RESEAT, || {
+                relay.state.lock().unwrap().end_controls == 1
+            });
+        }
+        let state = relay.state.lock().unwrap();
+        assert!(state.ended);
+        assert_eq!(state.resume_requests, 0);
+        assert_eq!(host.room.invitation(), None);
+    }
+}
+
+#[test]
+fn relay_cancellation_body_error_and_watchdog_allow_the_same_host_to_resume() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    for status in ["1", "14", "8"] {
+        let relay = Server::start(true);
+        let mut host = vacant_host(&relay);
+        let at = relay.inject(Fault::HostPaused(status));
+        until(at + RESEAT, || {
+            host.frame(42).unwrap();
+            host.handoffs == 1 && host.room.invitation() == Some(CODE)
+        });
+        host.room.hang_up();
+        until(Instant::now() + RESEAT, || {
+            relay.state.lock().unwrap().end_controls == 1
+        });
+        let state = relay.state.lock().unwrap();
+        assert!(state.ended);
+        assert_eq!(
+            (state.hosts, state.resumes, state.resume_requests),
+            (1, 1, 1)
+        );
     }
 }

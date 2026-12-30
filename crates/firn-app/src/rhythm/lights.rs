@@ -141,6 +141,13 @@ fn pair(s: &Snapshot, t: f32, rail: f32, accent: Vec4) -> Pair {
 }
 
 impl History {
+    pub fn cut(&mut self) {
+        self.samples.clear();
+        self.spray = shards::Spray::default();
+        self.rail = 0.;
+        self.air = 0.;
+    }
+
     fn sample(&mut self, s: &Snapshot, t: f32, pulse: f32, pressure: f32, chain: f32) -> [Pair; N] {
         let dt = t - self.time;
         self.time = t;
@@ -149,10 +156,7 @@ impl History {
             || s.mode == SkierMode::Crashed
             || last.is_some_and(|p| p.left.truncate().distance(s.com.as_vec3()) > 8.)
         {
-            self.samples.clear();
-            self.spray = shards::Spray::default();
-            self.rail = 0.;
-            self.air = 0.;
+            self.cut();
         }
         let dt = dt.clamp(0., 0.08);
         let rate = 1. - (-dt * 9.).exp();
@@ -177,21 +181,9 @@ impl History {
         result
     }
 
-    pub fn fit(&mut self, lights: &mut Lights, skis: [[glam::Vec3; 3]; 2]) {
-        let mut sample = lights.tails[0];
-        let raise = glam::Vec3::Y * (0.062 * (1. - self.air));
-        // Trail the outside end of the ski when riding switch. Blend
-        // through the boot as a pivot or board slide turns it across
-        // the slope. Keep the same physical tail through an air trick.
-        let travel = glam::Vec3::new(lights.along.x, 0., lights.along.y);
-        let trail = |[tail, _, tip]: [glam::Vec3; 3]| {
-            let along = (tip - tail).dot(travel);
-            let flip = smooth(0.5 - along) * (1. - self.air);
-            tail.lerp(tip, flip) + raise
-        };
-        sample.left = trail(skis[0]).extend(sample.left.w);
-        sample.right = trail(skis[1]).extend(sample.right.w);
-        lights.tails[0] = sample;
+    pub fn fit(&mut self, lights: &mut Lights, skis: [[glam::Vec3; 2]; 2]) {
+        lights.attach(skis);
+        let sample = lights.tails[0];
         if let Some(first) = self.samples.front_mut()
             && first.left.w == sample.left.w
         {
@@ -312,30 +304,70 @@ fn nearest_lip(id: &str, origin: DVec2) -> Vec4 {
 }
 
 impl Lights {
-    pub fn course(&mut self, stage: &super::Stage, line: &Line, quiet: bool) {
+    pub fn without_trails(mut self) -> Self {
+        self.counts.x = 0.;
+        self.counts.y = 0.;
+        self.touchdown = Vec4::ZERO;
+        self.snow.w = 0.;
+        self.along.z = 0.;
+        self
+    }
+
+    // Only the live path writes this sample back to the recording history.
+    pub fn attach(&mut self, skis: [[glam::Vec3; 2]; 2]) {
+        let mut sample = self.tails[0];
+        let raise = glam::Vec3::Y * (0.062 * (1. - self.music.w));
+        // Trail the outside end of the ski when riding switch. Blend
+        // through the boot as a pivot or board slide turns it across
+        // the slope. Keep the same physical tail through an air trick.
+        let travel = glam::Vec3::new(self.along.x, 0., self.along.y);
+        let trail = |[tail, tip]: [glam::Vec3; 2]| {
+            let along = (tip - tail).dot(travel);
+            let flip = smooth(0.5 - along) * (1. - self.music.w);
+            tail.lerp(tip, flip) + raise
+        };
+        sample.left = trail(skis[0]).extend(sample.left.w);
+        sample.right = trail(skis[1]).extend(sample.right.w);
+        self.tails[0] = sample;
+    }
+
+    // The replay camera samples the skier and snow between recorded exposures.
+    // Keep the recorded beats, chips and old tracks on their own timeline.
+    pub fn locate(&mut self, hill: &super::Slope, s: &Snapshot) {
         use firn_sim::terrain::Terrain;
-        let hill = &*stage.hill;
-        let z = stage.snap.com.z;
-        self.prism = Vec4::new(
-            1.,
-            f32::from(!quiet),
-            stage.seed,
-            hill.height(stage.snap.com.x, z) as f32,
-        );
+        let z = s.com.z;
+        self.body = s.com.as_vec3().extend(0.);
+        let foot = (s.skis[0].pose.p + s.skis[1].pose.p) * 0.5;
+        self.feet = foot.as_vec3().extend(self.feet.w);
+        self.prism.w = hill.height(s.com.x, z) as f32;
         self.bend = Vec4::new(
             hill.arc.width as f32,
             hill.arc.frequency as f32,
             hill.arc.x(z) as f32,
             hill.arc.tangent(z) as f32,
         );
-        self.counts.z = stage.fade;
         let floor = hill.surface(self.feet.x as f64, self.feet.z as f64);
         self.snow = Vec4::new(
             floor.dhdx as f32,
             floor.dhdz as f32,
             floor.height as f32,
-            0.,
+            self.snow.w,
         );
+        self.swell = if self.prism.y == 0. {
+            Vec4::ZERO
+        } else {
+            hill.wave()
+        };
+    }
+
+    pub fn course(&mut self, stage: &super::Stage, line: &Line, quiet: bool) {
+        use firn_sim::terrain::Terrain;
+        let hill = &*stage.hill;
+        let z = stage.snap.com.z;
+        self.prism = Vec4::new(1., f32::from(!quiet), stage.seed, 0.);
+        self.counts.z = stage.fade;
+        self.snow.w = 0.;
+        self.locate(hill, &stage.snap);
         self.touchdown = Vec4::ZERO;
         if !quiet && let Some(hit) = line.impact {
             let age = (line.time - hit.at) as f32;
@@ -369,7 +401,6 @@ impl Lights {
             self.balance = line.chart.balance(line.time);
             self.strokes = line.chart.strokes(line.time);
         }
-        self.swell = if quiet { Vec4::ZERO } else { hill.wave() };
         // Let a phrase approach at the rider's downhill speed. Behind
         // the bindings, that same row carries the sound just played.
         let ahead = |at| {
@@ -426,6 +457,83 @@ impl Lights {
 mod tests {
     use super::*;
     use crate::rhythm::{Chart, Stage, decode::Song, line::Impact};
+
+    #[test]
+    fn a_nearby_restart_cuts_the_trail_before_the_next_exposure() {
+        use crate::{
+            game::{GameSession, UiCommand},
+            replay::ReplayPlayer,
+            rhythm::{Show, player::LEAD},
+        };
+        use firn_sim::{
+            input::{Buttons, InputFrame},
+            snapshot::SimEvent,
+        };
+
+        let (mut stage, mut line) = Stage::course(
+            Chart::read(&Song {
+                rate: 8000,
+                frames: vec![[0; 2]; 24000],
+            }),
+            3.,
+        );
+        let mut show = Show::default();
+        for i in 1..=90 {
+            let mut input = InputFrame::default();
+            if i == 61 {
+                input.buttons = Buttons::RESTART;
+            }
+            stage.advance(&mut line, f64::from(i) / 30. - LEAD, input, false);
+            if (59..=60).contains(&i) {
+                line.impact = Some(Impact {
+                    point: DVec2::X,
+                    at: line.time - 0.1,
+                    strength: 1.,
+                });
+            }
+            show.stage(&stage, &line, false);
+            show.record(&mut stage.recording);
+            if i == 61 {
+                let first = stage.recording.lights.at(f64::INFINITY).unwrap();
+                assert!(first.tails.iter().all(|s| s.left.w == first.timing.x));
+            }
+        }
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        game.apply_command(UiCommand::DropTestHill);
+        game.apply_command(UiCommand::Pause);
+        game.paused_ridge = Some(Box::new(stage));
+        game.enter_replay();
+        let clip = game.replay_player.as_ref().unwrap().clip();
+        let cut = clip
+            .events
+            .iter()
+            .find(|e| matches!(e.event, SimEvent::Restart))
+            .unwrap()
+            .record_time;
+        let mut trimmed = clip.clone();
+        trimmed.snapshots.retain(|s| s.record_time >= cut);
+        let mut seek = |game: &mut GameSession, dt: f64| {
+            game.apply_command(UiCommand::ReplayScrub(cut + dt));
+            let ridge = game.paused_ridge.as_ref().unwrap();
+            show.review(game, &ridge.recording);
+            show.fit_replay(&ridge.hill, &game.last_snapshot, [[glam::Vec3::X; 2]; 2]);
+            let lights: Lights = bytemuck::pod_read_unaligned(show.exposure().unwrap());
+            assert_eq!(lights.body.truncate(), game.last_snapshot.com.as_vec3());
+            assert_eq!(lights.tails[0].left.x, 1.);
+            (lights.counts.x > 0., lights.touchdown.w > 0.)
+        };
+        assert_eq!(seek(&mut game, -0.002), (true, true));
+        let between = seek(&mut game, 0.01);
+        assert!(seek(&mut game, 0.25).0);
+        assert_eq!(seek(&mut game, 0.01), between);
+        game.replay_player = Some(ReplayPlayer::new(
+            trimmed,
+            &*game.ride.hill,
+            Default::default(),
+        ));
+        let oldest = seek(&mut game, 0.01);
+        assert_eq!([between, oldest], [(false, false); 2]);
+    }
 
     #[test]
     fn afterglow_shader_matches_lights() {

@@ -331,6 +331,19 @@ fn net(s: &Shape) -> Vec<Vec<(f64, f64, f64)>> {
     }
 }
 
+/// The finish fades at both ends of a pipe and also across the outer
+/// deck. The edge overlaps ordinary snow, with no milled finish there.
+fn finish(s: &Shape, a: f64, b: f64, u: f64) -> f64 {
+    let height = s.stands(a, b);
+    if !matches!(s.plan.form, Form::Pipe { .. }) {
+        return height;
+    }
+    let width = s.plan.deck - firn_sim::transition::MARGIN;
+    let outer = (width - LAP).max(LAP);
+    let left = s.curve.top_u + outer - u;
+    height * (left / outer.min(3.)).clamp(0., 1.)
+}
+
 /// Puts the net on the snow, hangs a skirt on its edge and joins it up.
 fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
     let (down, across) = (net.len(), net[0].len());
@@ -340,8 +353,7 @@ fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
         let look = hill.appearance(x, z);
         let n = snow.normal();
         let to_lip = s.curve.lip_s - s.curve.along(u);
-        // How tall the wall is here, whatever part of it this is.
-        let tall = s.stands(a, b);
+        let tall = finish(s, a, b, u);
         let weigh = |k: usize| std::array::from_fn(|i| (look.weights[k + i] * 255. + 0.5) as u8);
         let point = Point {
             at: [x as f32, snow.height as f32, z as f32, to_lip as f32],
@@ -427,5 +439,31 @@ fn weave(hill: &Hill, s: &Shape, net: &[Vec<(f64, f64, f64)>]) -> Woven {
         places,
         hung,
         high: s.plan.wall.height,
+    }
+}
+
+#[test]
+fn pipe_finish_reaches_plain_snow_on_both_decks() {
+    let plan = ron::from_str(
+        r#"(name:"pipe",at:(0,0,0),bearing:180,pitch:16.7,
+        form:Pipe(floor:5.2,length:269),wall:(height:6.7,radius:6.6,steep:82),
+        deck:9,ends:(24,26))"#,
+    )
+    .unwrap();
+    let pipe = Shape::new(plan).unwrap();
+    let rows = net(&pipe);
+    let row = &rows[rows.len() / 2];
+    let mut partial = [false; 2];
+    for &(a, b, u) in row {
+        let value = finish(&pipe, a, b, u);
+        if u <= pipe.curve.top_u {
+            assert_eq!(value, pipe.stands(a, b));
+        } else if value > 0.02 && value < 0.62 {
+            partial[usize::from(b > 0.)] = true;
+        }
+    }
+    assert_eq!(partial, [true, true]);
+    for &(a, b, u) in [&row[0], row.last().unwrap()] {
+        assert_eq!(finish(&pipe, a, b, u), 0.);
     }
 }

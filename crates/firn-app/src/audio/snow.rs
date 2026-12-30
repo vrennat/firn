@@ -238,6 +238,9 @@ pub(super) struct Wind {
     flight: Smoother,
     gusts: [Bed; 2],
     rush: [OnePoleLp; 2],
+    body: [OnePoleLp; 2],
+    race: Smoother,
+    edge: [f32; 2],
     pressure: [OnePoleLp; 2],
     low: [Bed; 2],
     sr: f32,
@@ -248,14 +251,17 @@ pub(super) struct Wind {
 impl Wind {
     pub fn new(sr: f32, c: &AudioConfig) -> Self {
         let smooth = c.param_smooth_ms * 0.001;
+        let control_rate = sr / super::voices::CONTROL_BLOCK as f32;
         Self {
-            // Updated once per control block, independent of the render callback.
-            flight: Smoother::new(0., 0.044, sr / super::voices::CONTROL_BLOCK as f32),
+            flight: Smoother::new(0., 0.044, control_rate),
             gusts: [101, 102].map(|seed| Bed::new(clip!("wind"), seed, sr, c.grain_ms, smooth)),
             // Longer, independent gusts below the brighter wind layer.
             low: [103, 104].map(|seed| Bed::new(clip!("trees"), seed, sr, c.grain_ms * 1.6, 0.064)),
             pressure: [OnePoleLp::new(145., sr); 2],
             rush: [OnePoleLp::default(); 2],
+            body: [OnePoleLp::new(2300., sr); 2],
+            race: Smoother::new(0., smooth, control_rate),
+            edge: [0.; 2],
             sr,
             balance: [(0., 0.); 2],
             pan: [[Smoother::new(0., smooth, sr); 2]; 2],
@@ -264,7 +270,11 @@ impl Wind {
 
     pub fn update(&mut self, s: &SoundState, c: &AudioConfig) {
         let w = &c.wind;
-        let speed = ((s.airspeed - w.onset) / (w.full_speed - w.onset).max(0.1)).clamp(0., 1.25);
+        let air = (s.airspeed - w.onset) / (w.full_speed - w.onset).max(0.1);
+        let speed = air.clamp(0., 1.25);
+        // Above full gust level (40.75 m/s by default), carry acceleration
+        // in the timbre of the rush. Leave the low pressure bed alone.
+        let race = self.race.step((air - 1.25).clamp(0., 1.25));
         let side = s.wind_azimuth.sin();
         // Short hops barely change the sound. Above the ground, pull the
         // bright rush away first. Wind and low pressure still give the
@@ -291,7 +301,9 @@ impl Wind {
             let open = (1. - 0.52 * shelter) * (1. - 0.56 * lee);
             let bright = 860. + 6600. * speed * open;
             self.rush[i].set_cutoff(bright / (1. + 6.0 * gap_mix * gap_mix), self.sr);
-            self.gusts[i].set(level * (1. - 0.53 * gap_mix));
+            // Lift the band above 2.3 kHz, trimming the gust for similar RMS.
+            self.edge[i] = 0.8 * race * open * (1. - gap_mix);
+            self.gusts[i].set(level * (1. - 0.53 * gap_mix) * (1. - 0.20 * self.edge[i]));
             self.low[i].set(level * speed * w.buffet * (0.52 + 1.2 * worn));
             self.balance[i] = pan_gains(side * w.pan + offset);
         }
@@ -300,7 +312,9 @@ impl Wind {
     pub fn next(&mut self) -> (f32, f32) {
         let mut sum = (0., 0.);
         for i in 0..2 {
-            let x = self.rush[i].process(self.gusts[i].next())
+            let rush = self.rush[i].process(self.gusts[i].next());
+            let x = rush
+                + self.edge[i] * (rush - self.body[i].process(rush))
                 + self.pressure[i].process(self.low[i].next());
             sum.0 += x * self.pan[i][0].step(self.balance[i].0);
             sum.1 += x * self.pan[i][1].step(self.balance[i].1);

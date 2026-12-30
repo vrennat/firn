@@ -853,6 +853,34 @@ fn rolling_snow_crosses_the_sound_channel_and_keeps_moving_in_flight() {
     assert!(measure(s).iter().all(|v| *v < 1.0e-6));
 }
 
+// Energy of changes between consecutive samples on each stereo channel.
+fn treble(stereo: &[f32]) -> f32 {
+    stereo.windows(3).map(|w| (w[2] - w[0]).powi(2)).sum()
+}
+
+#[test]
+fn racing_wind_grows_brighter_at_similar_level_even_in_a_tuck() {
+    for tuck in [0., 1.] {
+        let tones = [40.75, 50., 60., 73.76].map(|airspeed| {
+            let mut synth = Synth::new(SR, AudioConfig::default());
+            let mut state = SoundState {
+                airspeed,
+                ..Default::default()
+            };
+            state.listener.tuck = tuck;
+            synth.set_state(state);
+            let mut samples = vec![0.; 96000];
+            synth.render(&mut samples);
+            let rms = rms_range(&samples, 12000, 48000);
+            (rms, treble(&samples[24000..]) / rms.powi(2))
+        });
+        for &[(first, low), (second, high)] in tones.array_windows() {
+            assert!((0.97..1.03).contains(&(second / first)), "{tones:?}");
+            assert!(high > 1.02 * low, "{tones:?}");
+        }
+    }
+}
+
 #[test]
 fn sustained_air_loses_brightness_while_a_skimming_hop_keeps_the_wind() {
     let sound = |gap: f32, block: usize| {
@@ -874,13 +902,7 @@ fn sustained_air_loses_brightness_while_a_skimming_hop_keeps_the_wind() {
     let close = sound(0., 512);
     assert_eq!(close, sound(0.05, 113));
     let high = sound(2., 512);
-    let bright = |x: &[f32]| {
-        x[24000..]
-            .windows(3)
-            .map(|w| (w[2] - w[0]).powi(2))
-            .sum::<f32>()
-    };
-    assert!(bright(&high) < 0.22 * bright(&close));
+    assert!(treble(&high[24000..]) < 0.22 * treble(&close[24000..]));
     let rms = |x: &[f32]| rms_range(x, 12000, 48000);
     assert!(rms(&high) > 0.1 * rms(&close));
     assert_eq!(high, sound(2., 113));

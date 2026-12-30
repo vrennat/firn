@@ -8,7 +8,7 @@ use firn_sim::input::{Buttons, InputFrame};
 use firn_sim::math::{G, PI};
 use firn_sim::sim::{Setup, Sim, Spawn, TICK};
 use firn_sim::skier::SkierTuning;
-use firn_sim::snapshot::Snapshot;
+use firn_sim::snapshot::{SimEvent, Snapshot};
 use firn_sim::snow::SnowPreset;
 use firn_sim::terrain::Terrain;
 use firn_sim::test_hill::{Plane, Shaped};
@@ -115,6 +115,119 @@ fn the_pipe_never_turns_for_the_skier() {
             }
         }
     }
+}
+
+#[test]
+fn crossing_the_pipe_mouth_in_switch_keeps_the_tails_leading() {
+    let hill = superpipe();
+    let spawn = Spawn {
+        x: 0.,
+        z: -40.,
+        ..start(19., 0.)
+    };
+    let mut sim = Sim::new(&hill, spawn, Setup::default());
+    for tick in 0..3400 {
+        let input = InputFrame {
+            buttons: if tick == 125 {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            },
+            ..Default::default()
+        };
+        sim.step(&hill, &input);
+        let s = sim.snapshot();
+        if s.com.z >= 0. {
+            let tips = s.boots[0].forward() + s.boots[1].forward();
+            assert!(sim.skier.tricks.in_switch() && tips.dot(s.velocity) < 0.);
+        }
+    }
+    assert!(sim.skier.ride.on() && sim.snapshot().com.z > 18.);
+    // A small unweighting across the floor, with the tails leading.
+    let normal = hill
+        .surface(sim.snapshot().com.x, sim.snapshot().com.z)
+        .normal();
+    let k = &mut sim.skier;
+    for b in [&mut k.upper, &mut k.pelvis].into_iter().chain(&mut k.feet) {
+        b.velocity += normal * 2.;
+    }
+    let mut landed = false;
+    for _ in 0..850 {
+        sim.step(&hill, &InputFrame::default());
+        landed |= sim
+            .snapshot()
+            .events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Landing { .. }));
+    }
+    assert!(landed && sim.fall().is_none() && sim.skier.tricks.in_switch());
+    let mut ride = sim.skier.ride;
+    ride.step(&sim.skier, 0.5, &hill, TICK);
+    assert!(ride.stick.unwrap() < 0., "steer with the tails leading");
+}
+
+#[test]
+fn dropping_in_from_either_deck_keeps_the_entry_line() {
+    let hill = superpipe();
+    for side in [-1., 1.] {
+        let spawn = Spawn {
+            x: side * 15.,
+            z: 48.,
+            ..start(19., side * -39.)
+        };
+        let mut sim = Sim::new(&hill, spawn, Setup::default());
+        for _ in 0..1800 {
+            sim.step(&hill, &InputFrame::default());
+            let s = sim.snapshot();
+            assert_eq!(sim.skier.ride.drift(), DVec3::ZERO);
+            if s.com.x * side <= 1. {
+                let tips = s.boots[0].forward() + s.boots[1].forward();
+                assert!(tips.normalize().dot(s.velocity.normalize()) > 0.7);
+                break;
+            }
+        }
+        assert!(sim.snapshot().com.x * side <= 1. && sim.fall().is_none());
+    }
+}
+
+#[test]
+fn only_a_supported_deck_entry_skips_the_wall_turn_and_still_counts_impact() {
+    let hill = superpipe();
+    let mut sim = Sim::new(
+        &hill,
+        Spawn {
+            x: 12.,
+            z: 48.,
+            ..start(19., -39.)
+        },
+        Setup::default(),
+    );
+    let k = &mut sim.skier;
+    let mut entry = k.ride;
+    let mut wall = k.ride;
+    k.skis[0].report.load = 400.;
+    entry.step(k, 0., &hill, TICK);
+
+    // The same inward motion just inside the lip, with and without a
+    // loaded approach from the deck. The reversal must keep its wall air.
+    k.skis[0].report.load = 0.;
+    let lip = 2.6 + hill.shapes.list[0].curve.lip_u;
+    let shift = DVec3::new(lip - 0.3 - 12., 0.1, 0.);
+    for b in [&mut k.upper, &mut k.pelvis].into_iter().chain(&mut k.feet) {
+        b.pose.p += shift;
+    }
+    entry.step(k, -1., &hill, TICK);
+    wall.step(k, -1., &hill, TICK);
+    assert!(!entry.on());
+    assert!(wall.flight().is_some() && wall.stick.is_none());
+
+    k.place(&hill, 0., 60., DVec3::Z, 12.);
+    k.skis[0].report.load = 400.;
+    for b in [&mut k.upper, &mut k.pelvis].into_iter().chain(&mut k.feet) {
+        b.velocity -= DVec3::Y * 10.;
+    }
+    entry.step(k, 0., &hill, TICK);
+    assert!(entry.missed > sim.falls.beside);
 }
 
 /// Key held left up one wall, right up the next, pressed a little early or late,

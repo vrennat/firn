@@ -287,19 +287,9 @@ impl GameSession {
         if place != self.ride.recording_place() || tape.mountain != self.recorded_mountain() {
             return Err("Select the recorded mountain and conditions first");
         }
+        // The tape owns its sim, including restarts on the same tracks.
+        // A fresh drop must still use the player's live F1 tunings.
         self.ride.start_playback(tape)?;
-        // Keep both F1 tunings on the playback sim. A recording can use
-        // settings different from the last bake and the next live run.
-        if !self.lobby.shared
-            && let Some(sim) = self.ride.sim()
-        {
-            // Everybody weighs the same now; an old run may have been skied heavier.
-            self.skier_tune = SkierTuning {
-                size: Default::default(),
-                ..sim.skier.tune.clone()
-            };
-            self.snow_tune = sim.snow.clone();
-        }
         self.finish_enter_skiing();
         Ok(())
     }

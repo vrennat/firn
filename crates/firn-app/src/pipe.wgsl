@@ -37,14 +37,15 @@ fn stripe(d: f32, wide: f32) -> f32 {
 
 @fragment fn painted(w: Wall) -> @location(0) vec4f {
     let n = normalize(w.normal);
-    // The groomer's cord is only on the level parts.
-    let cord = smoothstep(.90, .985, n.y);
-    let a = vec4f(w.a.x, w.a.y * cord, w.a.z, w.a.w);
-    // Negative rock marks the mesh. Fade the milled finish as the
-    // machine-cut banks blend back into the surrounding hill.
+    // At the outer deck return the hill's own cord, rock, wear and light.
+    // Negative rock marks built snow, even when the milling fades to zero.
     let milled = smoothstep(.02, .62, w.more.w);
-    let t = Tile(w.pos, w.p, n, a, vec4f(w.b.xyz, -1. - milled), vec3f(w.more.z, -n.xz / max(n.y, .05)));
-    pastWalls = smoothstep(-.015, .015, w.clear);
+    let plain = w.more.x < 0. && milled == 0.;
+    let cord = mix(1., smoothstep(.90, .985, n.y), milled);
+    let a = vec4f(w.a.x, w.a.y * cord, w.a.z, w.a.w);
+    let b = select(vec4f(w.b.xyz, -1. - milled), w.b, plain);
+    let t = Tile(w.pos, w.p, n, a, b, vec3f(w.more.z, -n.xz / max(n.y, .05)));
+    pastWalls = mix(1., smoothstep(-.015, .015, w.clear), milled);
     let snow = surfaceColor(t);
     // Blue dye from a spray can: along the lip, and across from lip to lip.
     let q = w.p + frame.eye.xyz;
