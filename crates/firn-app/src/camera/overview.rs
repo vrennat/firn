@@ -103,10 +103,6 @@ impl Camera {
         self.overview.list_end = f64::from(list_end.clamp(0., 0.6));
     }
 
-    pub fn overview_route(&self, drop: usize) -> &[DVec3] {
-        self.overview.routes.get(drop).map_or(&[], Vec::as_slice)
-    }
-
     pub fn overview_view(
         &mut self,
         world: &World,
@@ -160,7 +156,7 @@ mod tests {
                 let (x, z) = world.mountain().route(i).last().unwrap();
                 for orbit in [DVec2::ZERO, -DVec2::X, DVec2::X, DVec2::Y, -DVec2::Y] {
                     let view = camera.overview_view(&world, i, orbit, 0.);
-                    let line = camera.overview_route(i);
+                    let line = camera.overview.routes[i].as_slice();
                     let end = line.last().unwrap();
                     assert_eq!((end.x, end.z), (x, z));
                     for &p in line {

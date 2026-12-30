@@ -1063,7 +1063,7 @@ impl Renderer {
         let frozen = false;
         let mut frame = Frame {
             sky,
-            landing: match &*whole_hill {
+            landing: match whole_hill {
                 #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
                 crate::ride::Hill::Descent(hill) => hill.wave(),
                 _ => Vec4::ZERO,

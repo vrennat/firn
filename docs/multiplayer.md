@@ -48,16 +48,19 @@ Desktop builds from this branch support private invites on macOS, Windows
 and Linux. The 0.1.0 release predates this feature.
 
 1. In **Ski together**, choose **Create invite**, then **Copy invite**.
-2. Send the 32-character code to your friend privately. Anyone with the
-   code can take the one spot until it is claimed or two minutes pass.
+2. Send the 32-character code privately. Anyone with the code can take
+   the guest spot when it is empty, including after your friend leaves.
 3. Your friend chooses **Use invite**, pastes or types the code and
    selects **Join**. Both players can choose **Meet at Bell House** to
    start together on the same snow.
 
-A room lasts up to one hour after the guest joins. If you lose the
-connection, you can keep skiing on your own. Choose **Disconnect** and
-create a new invite to pair again. Firn does not retry the code or admit
-a replacement. There are no accounts or identity checks.
+With the default transport, the invitation lasts up to an hour from
+creation. The host can wait for a guest for up to 15 minutes at a time.
+If an established guest loses the connection, Firn can try the same code
+again, up to twice during the call. Both skiers can continue locally.
+A lost host connection ends the room. Create a fresh invite to play again
+or to stop sharing a code someone else has. The invitation identifies
+the room. There are no accounts or identity checks.
 
 Both clients make an outgoing gRPC call over HTTP/2 and TLS on port 443.
 The invite contains no address. Cloudflare terminates each connection

@@ -38,7 +38,8 @@ def profile(state: Path, target: Path) -> dict:
     home.mkdir(exist_ok=True)
     return dict(os.environ, CARGO_HOME=str(Path.home() / '.cargo'),
                 RUSTUP_HOME=str(Path.home() / '.rustup'), CARGO_TARGET_DIR=str(target),
-                CARGO_NET_OFFLINE='true', HOME=str(home), CFFIXED_USER_HOME=str(home),
+                CARGO_NET_OFFLINE='true', FIRN_PRIVATE_LOOPBACK_SOAK='0',
+                HOME=str(home), CFFIXED_USER_HOME=str(home),
                 XDG_CONFIG_HOME=str(home), RUST_TEST_THREADS='3', CARGO_BUILD_JOBS='3')
 
 

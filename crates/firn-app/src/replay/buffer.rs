@@ -310,6 +310,7 @@ pub struct ReplayBuffer {
 
 impl ReplayBuffer {
     /// Allocates all ring storage up front within `config.hard_memory_cap_bytes`.
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn new(config: &ReplayConfig) -> Self {
         Self::with_config(config, false)
     }

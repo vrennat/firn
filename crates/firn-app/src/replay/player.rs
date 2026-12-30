@@ -253,6 +253,7 @@ impl ReplayPlayer {
     }
 
     /// Advances playback by `real_dt` seconds and produces the next [`ReplayFrame`].
+    #[cfg(test)]
     pub fn step(&mut self, real_dt: f64, terrain: &dyn Terrain) -> Option<ReplayFrame> {
         self.step_on(real_dt, |_| terrain)
     }

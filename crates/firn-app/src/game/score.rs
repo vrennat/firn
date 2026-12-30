@@ -266,10 +266,10 @@ impl Score {
         }
         self.airborne = airborne;
 
-        if snap.grind.on {
-            if let Some(grind) = &mut self.grind {
-                grind.step(snap.grind.speed.abs());
-            }
+        if snap.grind.on
+            && let Some(grind) = &mut self.grind
+        {
+            grind.step(snap.grind.speed.abs());
         }
         if airborne || snap.grind.on {
             self.carves = Carves::default();

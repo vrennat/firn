@@ -718,7 +718,7 @@ impl Pages {
         let at = filed(key);
         // A clear can dirty a whole run after its pages were already wiped.
         let mut changed = false;
-        for (i, row) in data.chunks_exact(COARSE).enumerate() {
+        for (i, row) in data.as_chunks::<COARSE>().0.iter().enumerate() {
             let start = (at.y as usize + i) * ARCHIVE + at.x as usize;
             let old = &mut self.memory[start..start + COARSE];
             if old != row {
