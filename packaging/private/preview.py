@@ -120,6 +120,12 @@ def freeze(root: Path):
             require(git(tree, 'branch', '--show-current') == branch, 'wrong topic branch')
             git(main, 'merge-base', '--is-ancestor', clean(tree), head)
         batch = root / head
+        if batch.exists():
+            require(not batch.is_symlink() and (batch / 'closed').is_file()
+                    and read(batch / 'closed').startswith('retired: '),
+                    'cannot replace an existing build')
+            # Preserve a retired attempt when the failure was outside the source tree.
+            batch.rename(root / f'{head}.retired-{time.time_ns()}')
         batch.mkdir()
         store(batch / 'topics.json', queue)
         store(root / 'current', head)
@@ -227,6 +233,16 @@ def passed(batch: Path, step: str, checked=None):
         return True
     except ValueError:
         return False
+
+
+def artifact(batch, step, name):
+    """Resolve one output by its checked receipt, never by a stable path or mtime."""
+    require(step in STEPS and Path(name).name == name, 'expected a step and a file name')
+    require_steps(batch, [step])
+    files = read(batch / (step + '.ok'))['artifacts']
+    found = [file for file in files if Path(file).name == name]
+    require(len(found) == 1, f'expected one verified {step} output named {name}')
+    return found[0]
 
 
 def suite(root, batch, env):
@@ -381,7 +397,10 @@ def main(args):
             print(batch.name, 'ready for private installation')
             return
         require(batch, 'no frozen candidate')
-        if cmd == 'run':
+        if cmd == 'artifact':
+            require(batch.name == os.environ.get('FIRN_EXACT', batch.name), 'batch changed')
+            print(artifact(batch, *params))
+        elif cmd == 'run':
             run(root,batch,*params)
         elif cmd == 'finish':
             close(root,batch,'verified')
@@ -389,7 +408,7 @@ def main(args):
             reason, = params
             close(root,batch,'retired: '+reason)
         else:
-            raise ValueError('commands: configure, take, focus, freeze, run, verify, finish, retire, status')
+            raise ValueError('commands: configure, take, focus, freeze, run, artifact, verify, finish, retire, status')
 
 
 if __name__ == '__main__':
