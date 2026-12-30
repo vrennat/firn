@@ -41,8 +41,11 @@ impl Relief {
 
 impl<'a> Projection<'a> {
     pub fn fit(room: Rect, model: &'a Relief, focus: DVec2, zoom: f64, turn: f64) -> Self {
-        // Rise above the shoulder of the hill when zooming in to place a mark.
-        let pitch = (38. + 9. * zoom.log2()).min(77.).to_radians();
+        // Route ink covers both faces, but a click lands on the nearest ridge.
+        // Lift the map one degree per 20 m of relief so deep valleys stay
+        // visible at full extent while smaller parks keep an oblique view.
+        let overview = 38. + (model.high - model.low) / 20.;
+        let pitch = (overview + 9. * zoom.log2()).min(77.).to_radians();
         let front = DVec2::from_angle(turn).rotate(DVec2::Y);
         let mut view = model.camera(front, dvec2(pitch.sin(), pitch.cos()));
         let mut bounds = Rect::NOTHING;
@@ -169,12 +172,20 @@ mod tests {
         let room = Rect::from_min_size(pos2(279., 22.), vec2(456., 448.));
         let mut samples = 0;
         let mut worst = 0_f64;
-        for name in ["alderhorn", "sidetrack", crate::settings::TEST_HILL] {
+        for name in ["alderhorn", "kiln", "sidetrack", crate::settings::TEST_HILL] {
             let place = places().iter().find(|p| p.id == name).unwrap();
             let hill = place.relief.as_ref().unwrap();
             for (_, line) in &place.lines {
                 for &p in line.iter().step_by((line.len() / 8).max(1)) {
-                    for (zoom, turn) in [(1., 0.), (1., 0.52), (5., -0.42), (24., 2.8)] {
+                    for (zoom, turn) in [
+                        (1., 0.),
+                        (1., 0.52),
+                        (1., -std::f64::consts::FRAC_PI_2),
+                        (1., std::f64::consts::FRAC_PI_2),
+                        (1., std::f64::consts::PI),
+                        (5., -0.42),
+                        (24., 2.8),
+                    ] {
                         let view = Projection::fit(room, hill, p, zoom, turn);
                         let at = view.at(p);
                         assert!(room.contains(at), "{name} {zoom}x at {p}: {at:?}");
