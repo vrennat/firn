@@ -232,6 +232,100 @@ fn a_side_grab_can_follow_a_pop_without_a_neutral_frame() {
 }
 
 #[test]
+fn the_left_thumb_trims_a_trigger_carve_before_releasing_the_edge() {
+    let mut c = test_controls(HashSet::new());
+    for side in [-1., 1.] {
+        let pull = PadSnapshot {
+            lt: if side < 0. { 0.70 } else { 0. },
+            rt: if side > 0. { 0.70 } else { 0. },
+            ..Default::default()
+        };
+        for deadzone in [0.02, 0.10, 0.40] {
+            let ride = InputOptions {
+                deadzone,
+                ..skiing(SkiControls::TriggerTurns)
+            };
+            let mut steer = |x: f64| {
+                let lx = side * x.signum() * (deadzone + x.abs() * (1. - deadzone));
+                c.frame_with_pad(PadSnapshot { lx, ..pull }, 1. / 60., ride)
+                    .0
+            };
+            let carve = steer(0.);
+            let inside = steer(0.30);
+            let outside = steer(-0.30);
+            assert!(side * inside.steer() > side * carve.steer());
+            assert!(side * outside.steer() < side * carve.steer());
+            for frame in [inside, outside] {
+                assert!(side * frame.pressure() < 0.);
+                assert!(!frame.buttons.has(Buttons::SLIDE));
+                assert_eq!((frame.go, frame.slow, frame.side), (0, 0, 0));
+            }
+            let check = steer(0.6);
+            let pivot = steer(1.);
+            assert!(side * check.slide() > 0. && side * check.slide() < 0.15);
+            assert!(check.pressure.abs() < carve.pressure.abs());
+            assert_eq!(
+                (pivot.slide(), pivot.pressure, pivot.steer),
+                (side, 0, carve.steer)
+            );
+            assert_eq!(steer(0.), carve);
+        }
+    }
+}
+
+#[test]
+fn a_light_thumb_on_a_trigger_turn_keeps_the_skis_tracking() {
+    let hill = TestHill::with_obstacles(Vec::new());
+    let turn = |lx| {
+        let mut c = test_controls(HashSet::new());
+        let mut sim = Sim::new(
+            &hill,
+            Spawn {
+                x: Lane::Groomed.centre(),
+                z: 60.,
+                speed: 18.,
+                heading: DVec3::Z,
+            },
+            Setup::default(),
+        );
+        // Set the edge for half a second, then add the thumb for one second.
+        let mut slip = 0.;
+        let mut tick = 0;
+        for poll in 1..=90 {
+            let pad = PadSnapshot {
+                lx: if tick < 500 { 0. } else { lx },
+                rt: 0.70,
+                ..Default::default()
+            };
+            let ride = InputOptions {
+                aloft: sim.snapshot().skis.iter().all(|ski| ski.load < 1.),
+                ..skiing(SkiControls::TriggerTurns)
+            };
+            let until = (poll * 1000 + 30) / 60;
+            let frame = c
+                .frame_with_pad(pad, f64::from(until - tick) * 0.001, ride)
+                .0;
+            while tick < until {
+                sim.step(&hill, &frame);
+                if tick >= 500 {
+                    for ski in &sim.snapshot().skis {
+                        slip += ski.slip_speed.abs();
+                    }
+                }
+                tick += 1;
+            }
+        }
+        let v = sim.snapshot().velocity;
+        ((-v.x).atan2(v.z).to_degrees(), slip / 2000.)
+    };
+    let (carve, slip) = turn(0.);
+    let (trim, checked) = turn(0.35);
+    let (_, skid) = turn(1.);
+    assert!(trim > carve && checked < 1.2 * slip, "{trim}, {checked}");
+    assert!(skid > 5. * slip);
+}
+
+#[test]
 fn the_triggers_turn_independently_of_the_boots_and_never_command_speed() {
     let mut c = test_controls(HashSet::new());
     let ride = skiing(SkiControls::TriggerTurns);
@@ -432,6 +526,16 @@ fn a_slide_needs_a_fresh_left_thumb_after_a_grab_or_a_look() {
                 assert!(look.x * side > 0.);
             }
             assert_eq!(c.frame_with_pad(pad, 0.01, ride).0.slide(), 0.);
+            // A thumb returning from a grab must not trim a new carve either.
+            let carve = PadSnapshot { rt: 0.70, ..centre };
+            let held = PadSnapshot {
+                lx: side * 0.35,
+                ..carve
+            };
+            assert_eq!(
+                c.frame_with_pad(held, 0.01, ride).0,
+                c.frame_with_pad(carve, 0.01, ride).0
+            );
             c.frame_with_pad(centre, 0.01, ride);
             let pivot = c.frame_with_pad(pad, 0.01, ride).0;
             assert_eq!((pivot.slide(), pivot.side(), pivot.slow()), (side, 0., 0.));

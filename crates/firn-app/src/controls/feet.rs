@@ -225,14 +225,23 @@ impl Footwork {
             self.grounded = Some([motion, reach]);
             let free = 1. - brake;
             if trigger_turns {
-                if !self.release_slide && reach.x.abs() > 0.10 && reach.x.abs() > reach.y.abs() {
-                    // Point the tips with the left thumb. The turning
-                    // finger sets the edge once the skis swing across.
-                    axes.body.x = reach.x;
-                    axes.slide = true;
+                // Trim the held edge in either direction. A light thumb
+                // alone cannot start a turn or reverse the turning finger.
+                const TRIM: f64 = 0.45;
+                let x = if !self.release_slide && reach.x.abs() > reach.y.abs() {
+                    reach.x
                 } else {
-                    // The outside leg supports an ordinary carve.
-                    axes.pressure = -turn * (0.55 + 0.45 * lt.min(rt)) * free;
+                    0.
+                };
+                let carve = free * (1. - smoothstep(TRIM, 0.80, x.abs()));
+                axes.turn = (turn + 0.5 * x * turn.abs() * carve).clamp(-1., 1.);
+                axes.pressure = -axes.turn * (0.55 + 0.45 * lt.min(rt)) * carve;
+                // Ease the skis across as the outside leg unloads. At full
+                // throw the finger sets the edge of the pivot as before.
+                if x.abs() > TRIM {
+                    let pivot = (x.abs() - TRIM) / (1. - TRIM);
+                    axes.body.x = x.signum() * pivot * pivot;
+                    axes.slide = true;
                 }
             } else if !looking {
                 axes.split = (motion.x - reach.x).clamp(-1., 1.) * free;
