@@ -50,6 +50,17 @@ fn child<'a>(
     found.ok_or(INVALID)
 }
 
+// Version and flags zero, count one. The single entry must fill the table,
+// so the system reader cannot see a different description from the one here.
+fn entry<'a>(table: &'a [u8], kind: &[u8; 4]) -> Result<&'a [u8], &'static str> {
+    let bytes = table.strip_prefix(&1u64.to_be_bytes()).ok_or(INVALID)?;
+    let (header, data) = bytes.split_at_checked(8).ok_or(INVALID)?;
+    if header[..4] != (bytes.len() as u32).to_be_bytes() || &header[4..] != kind {
+        return Err(INVALID);
+    }
+    Ok(data)
+}
+
 fn local_track(bytes: &[u8], cancel: &Cancel) -> Result<(), &'static str> {
     cancel.check()?;
     if bytes.get(4..8) != Some(b"ftyp")
@@ -66,13 +77,12 @@ fn local_track(bytes: &[u8], cancel: &Cancel) -> Result<(), &'static str> {
     let references = child(child(info, b"dinf", cancel)?, b"dref", cancel)?;
     // One 'url ' entry with the self-contained flag and no URL.
     if child(media, b"hdlr", cancel)?.get(8..12) != Some(b"soun")
-        || references != b"\0\0\0\0\0\0\0\x01\0\0\0\x0curl \0\0\0\x01"
+        || entry(references, b"url ")? != [0, 0, 0, 1]
     {
         return Err(INVALID);
     }
     let table = child(child(info, b"stbl", cancel)?, b"stsd", cancel)?;
-    let entries = table.strip_prefix(b"\0\0\0\0\0\0\0\x01").ok_or(INVALID)?;
-    let audio = child(entries, b"mp4a", cancel)?;
+    let audio = entry(table, b"mp4a")?;
     // Reference 1 and version 0. An MPEG-4 ES descriptor can itself supply
     // an external URL. Only accept inline decoder configuration.
     let esds = child(audio.get(28..).ok_or(INVALID)?, b"esds", cancel)?;
@@ -143,11 +153,16 @@ mod tests {
     }
 
     // Just the structure the preflight reads. No audio or system codec needed.
-    fn container() -> Vec<u8> {
+    fn container(extra_entry: &[u8]) -> Vec<u8> {
         let mut audio = vec![0; 28];
         audio[7] = 1;
         audio.extend(atom(b"esds", &[0, 0, 0, 0, 3, 5, 0, 1, 0, 4, 0]));
-        let entries = [1u64.to_be_bytes().to_vec(), atom(b"mp4a", &audio)].concat();
+        let entries = [
+            1u64.to_be_bytes().to_vec(),
+            extra_entry.to_vec(),
+            atom(b"mp4a", &audio),
+        ]
+        .concat();
         let refs = [1u64.to_be_bytes().to_vec(), atom(b"url ", &[0, 0, 0, 1])].concat();
         let info = [
             atom(b"dinf", &atom(b"dref", &refs)),
@@ -166,8 +181,12 @@ mod tests {
     #[test]
     fn only_a_self_contained_audio_track_reaches_the_codec() {
         let cancel = Cancel::default();
-        let file = container();
+        let file = container(&[]);
         local_track(&file, &cancel).unwrap();
+        assert_eq!(
+            local_track(&container(&atom(b"enca", &[])), &cancel),
+            Err(INVALID)
+        );
         for end in 0..file.len() {
             assert_eq!(local_track(&file[..end], &cancel), Err(INVALID));
         }
