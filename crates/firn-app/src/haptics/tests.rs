@@ -76,6 +76,30 @@ fn snap_with_skis(left: SkiSnap, right: SkiSnap, speed: f64) -> Snapshot {
 }
 
 #[test]
+fn rock_contact_rumbles_in_the_loaded_boot_without_slip() {
+    let cfg = HapticsConfig::default();
+    let rock = base_ski(SurfaceKind::Rock, 1.);
+    let ice = base_ski(SurfaceKind::Ice, 1.);
+    let mut snap = snap_with_skis(rock, ice, 25.);
+    let read = |snap: &Snapshot| HapticMix::new().step(snap, 1. / 60., &cfg, Some(1.));
+    let loaded = read(&snap);
+    assert!(loaded.left.low > 0.08 && loaded.left.high > 0.12);
+    assert_eq!(loaded.right, super::mix::SideRumble::ZERO);
+
+    snap.skis[0].load = 80.;
+    let light = read(&snap);
+    assert!(light.left.high > 0. && light.left.high < loaded.left.high);
+    snap.skis[0].load = 0.;
+    assert_eq!(read(&snap).left, super::mix::SideRumble::ZERO);
+    snap.skis[0] = rock;
+    snap.velocity = DVec3::ZERO;
+    assert_eq!(read(&snap).left, super::mix::SideRumble::ZERO);
+    snap.velocity = 25. * DVec3::Z;
+    snap.mode = SkierMode::Airborne;
+    assert!(read(&snap).is_silent());
+}
+
+#[test]
 fn a_rut_pulls_only_the_loaded_finger_then_lets_go() {
     let cfg = HapticsConfig::default();
     let snow = base_ski(SurfaceKind::Powder, 0.2);

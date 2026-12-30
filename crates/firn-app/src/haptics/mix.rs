@@ -498,11 +498,19 @@ impl HapticMix {
             high += eb.high_gain * shaped * (0.25 + 0.45 * hardness + 1.35 * scrub);
         }
 
+        // Stone sends each change in normal load through the boot, even on a flat ski.
+        let rock = ski.surface == SurfaceKind::Rock;
+        if rock {
+            let contact = (load_norm.min(1.) * (speed / 14.).min(1.)).sqrt();
+            low += 0.25 * contact;
+            high += 0.42 * contact;
+        }
+
         // B. Ice chatter: crisp staccato high-frequency rumble on ice / boilerplate.
         let ic = &cfg.ice_chatter;
         let ice_weight = if ski.surface == SurfaceKind::Ice {
             1.0
-        } else if hardness > ic.hardness_threshold {
+        } else if !rock && hardness > ic.hardness_threshold {
             ((hardness - ic.hardness_threshold) / (1.0 - ic.hardness_threshold).max(0.05))
                 .clamp(0.0, 1.0)
         } else {

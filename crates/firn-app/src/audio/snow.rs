@@ -142,8 +142,11 @@ impl Ski {
         let smear = (s.slip_angle / 0.62).min(1.);
         self.carve
             .set(base * clear * e.carve_gain * bite * (1. - wash) * (0.94 + 0.25 * angle));
+        // A loaded ski drags over stone even when it points along the fall line.
+        let rock = s.surface == SurfaceKind::Rock;
+        let rasp = if rock { 0.72 } else { 0. };
         self.skid
-            .set(base * e.scrape_gain * wash * s.hardness.sqrt());
+            .set(base * e.scrape_gain * wash.max(rasp) * s.hardness.sqrt());
         // As the ski flexes under pressure a little of the low, solid
         // part of the contact reaches the skier through the boots.
         self.thrum = load * s.hardness * (0.12 + 0.28 * bite + 0.13 * smear);
@@ -165,7 +168,8 @@ impl Ski {
 
         // Keep the slow chatter of slipping ice without opening up the grit
         // as far as the glide hiss at speed. Buried edges fade into the wash.
-        let scrape = e.scrape_hz + (p.cutoff_hz - e.scrape_hz) * depth;
+        let scrape_hz = e.scrape_hz * if rock { 1.55 } else { 1. };
+        let scrape = scrape_hz + (p.cutoff_hz - scrape_hz) * depth;
         let scrape = scrape * (1. + 0.24 * smear * s.hardness);
         self.scrape_filter.set_cutoff(scrape, self.sr);
         let cutoff = g.low_hz * (1. - 0.38 * depth)

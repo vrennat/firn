@@ -117,6 +117,49 @@ fn make_carve_state(
 }
 
 #[test]
+fn rock_contact_rasps_in_a_straight_glide() {
+    let cfg = AudioConfig::default();
+    let rock = SkiSoundState {
+        attached: true,
+        speed: 25.,
+        load: 280.,
+        hardness: 1.,
+        surface: SurfaceKind::Rock,
+        ..Default::default()
+    };
+    let ice = |state: SkiSoundState| SkiSoundState {
+        surface: SurfaceKind::Ice,
+        ..state
+    };
+    let measure = |state| {
+        let mut ski = super::snow::Ski::new(SR, &cfg, 21);
+        ski.update(&state, &cfg);
+        (0..4800).map(|_| ski.next(&cfg).0).collect::<Vec<_>>()
+    };
+    let grit = measure(rock)
+        .iter()
+        .zip(measure(ice(rock)))
+        .map(|(rock, ice)| (rock - ice).abs())
+        .fold(0., f32::max);
+    assert!(grit > 0.001, "rock scrape peak {grit}");
+
+    for state in [
+        SkiSoundState { load: 0., ..rock },
+        SkiSoundState { speed: 0., ..rock },
+        SkiSoundState {
+            attached: false,
+            ..rock
+        },
+        SkiSoundState {
+            rail: Some(Matter::Steel),
+            ..rock
+        },
+    ] {
+        assert_eq!(measure(state), measure(ice(state)));
+    }
+}
+
+#[test]
 fn config_parses_default_ron_and_partial_overrides() {
     let cfg = AudioConfig::from_ron(DEFAULT_AUDIO_RON).expect("data/audio.ron must parse");
 
