@@ -949,6 +949,66 @@ fn a_high_tuck_keeps_the_grips_below_the_chin_and_the_shafts_outside_the_sleeves
     }
 }
 
+// A full tuck in Helmet extends the arms far enough for the trailing
+// shafts to fold the knuckles back over the cuffs.
+#[test]
+fn helmet_tuck_keeps_the_thumbs_up_and_the_grips_seated_through_release() {
+    let angle = 16.7_f64.to_radians();
+    let slope = DQuat::from_rotation_x(angle);
+    let up = slope * DVec3::Y;
+    for hz in [60, 240] {
+        let view = AnimView {
+            ground: &|_, z| -z * angle.tan(),
+            dt: 1. / f64::from(hz),
+            ..flat()
+        };
+        let mut s = on_snow(0.);
+        bank_pose(&mut s, slope);
+        s.velocity = slope * DVec3::Z * 21.56;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.fit(super::look::Body {
+            height: 11,
+            ..Default::default()
+        });
+        anim.worn = 1.;
+        let mut previous = [None; 2];
+        for frame in 0..=2 * hz {
+            s.time += view.dt;
+            s.tick += 1;
+            let released = f64::from((frame - hz).max(0)) * view.dt;
+            s.control.tuck = (-released / 0.15).exp();
+            let pose = anim.update(&s, &view);
+            if frame < hz {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let q = |b| sk.world_bone_rotation(b, &pose.bones);
+            for (side, [_, _, wrist, fist, pole]) in ARMS.into_iter().enumerate() {
+                let fingers = q(fist);
+                let cap = q(pole) * DVec3::Y;
+                if frame == hz {
+                    let [_, tip] = held_pole(sk, &pose, side);
+                    let clearance = tip.dot(up);
+                    let curl = q(wrist).angle_between(fingers);
+                    assert!(
+                        cap.dot(up) > 0.35 && curl < 0.27 && clearance > 0.15,
+                        "{wrist:?} cap {}, curl {curl}, clearance {clearance}",
+                        cap.dot(up)
+                    );
+                }
+                assert!(
+                    cap.dot(fingers * DVec3::Z) > 0.999,
+                    "{fist:?} at {released}"
+                );
+                if let Some(last) = previous[side].replace(fingers) {
+                    let speed = fingers.angle_between(last) / view.dt;
+                    assert!(speed < 10., "{fist:?} {speed} rad/s at {released}");
+                }
+            }
+        }
+    }
+}
+
 // A slow traverse in soft snow can put the uphill shoulder close to
 // the surface. The basket still needs a place to rest beside the skis.
 #[test]

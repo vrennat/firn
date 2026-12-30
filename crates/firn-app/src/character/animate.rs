@@ -1453,6 +1453,15 @@ impl Animator {
         } else {
             0.
         };
+        // Helmet reaches farther forward, nearly along the shafts.
+        // Ease the roll and lower the baskets together so the fingers
+        // don't fold back over the cuffs. On steep pitches the grips
+        // need more height to stay above the elbows.
+        let helmet_tuck = if skiing && equipped {
+            self.worn * (1. - open) * smoothstep(0.30, 1., tuck) * snow_up.y.powi(2)
+        } else {
+            0.
+        };
         let loose = free * (1. - tuck);
         let tucked = free * tuck;
         // Effort can fall away in one tick as a ski unloads. Let the
@@ -1902,8 +1911,9 @@ impl Animator {
                 // inwards to lay the shaft alongside the sleeve. Bending
                 // the wrist alone leaves the handle across the fingers.
                 let bend = WRIST_REST * (1. - tuck_grip) * (1. - support) * (1. - open);
-                let roll =
-                    sign * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck)) + switch * 0.70;
+                let roll = sign
+                    * (1.30 * uphill - 1.45 * smoothstep(0., 0.60, tuck) + 1.10 * helmet_tuck)
+                    + switch * 0.70;
                 let rest = DQuat::from_rotation_y(roll) * DQuat::from_rotation_x(bend);
                 hold_pole(rest, self.held[side_idx])
             } else {
@@ -1994,8 +2004,9 @@ impl Animator {
                     + trail_back * (0.45 + 0.45 * speed_sweep)
                     + trail_out * 0.22)
                     .normalize();
-                let tucked =
-                    (trail_back * 0.96 + DVec3::NEG_Y * 0.14 + trail_out * 0.34).normalize();
+                let tucked = (trail_back * 0.96 + DVec3::NEG_Y * 0.14 + trail_out * 0.34
+                    - snow_up * (0.72 * helmet_tuck))
+                    .normalize();
                 natural.lerp(tucked, tuck).normalize()
             } else {
                 let inertia = -self.filtered_accel * 0.015;
