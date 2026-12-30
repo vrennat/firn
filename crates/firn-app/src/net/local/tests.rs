@@ -20,6 +20,15 @@ fn frame(locals: &mut Locals, g: &mut GameSession) -> Vec<Shown> {
     locals.frame(g, |_| Fitting::default())
 }
 
+fn alderhorn(drop: usize) -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place(firn_world::HOME);
+    settings.drop_index = drop;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    game
+}
+
 #[test]
 fn offline_ski_bends_are_in_metres_from_the_first_frame() {
     let mut locals = Locals::default();
@@ -59,12 +68,7 @@ fn offline_ski_bends_are_in_metres_from_the_first_frame() {
 
 #[test]
 fn the_hub_picks_up_skiers_arriving_from_the_summit() {
-    let mut settings = UserSettings::default();
-    settings.choose_place(firn_world::HOME);
-    settings.drop_index = 11;
-    settings.local_skiers = LocalSkiers::Mixed;
-    let mut g = GameSession::new_sync(settings, true).unwrap();
-    g.drop_in_sync().unwrap();
+    let mut g = alderhorn(11);
     let mut locals = Locals::default();
     assert!(frame(&mut locals, &mut g).is_empty());
     let hub = g.mapped_place().lines[0].1[0];
@@ -107,12 +111,7 @@ fn traffic_is_on_for_native_skiing_and_an_explicit_opt_out_sticks() {
 
 #[test]
 fn learners_wait_for_the_gentler_part_of_copper_road() {
-    let mut settings = UserSettings::default();
-    settings.choose_place(firn_world::HOME);
-    settings.drop_index = 5;
-    settings.local_skiers = LocalSkiers::Mixed;
-    let mut g = GameSession::new_sync(settings, true).unwrap();
-    g.drop_in_sync().unwrap();
+    let mut g = alderhorn(5);
     let mut locals = Locals::default();
     frame(&mut locals, &mut g);
     g.step_frame(0.03, InputFrame::default(), DVec2::ZERO, Default::default());
@@ -343,7 +342,6 @@ fn fast_descent_has_two_skiers_in_view_on_the_steep_groomer() {
     g.camera.reset_cut();
     let mut locals = Locals::default();
     let mut seen = 0;
-    let mut cost = Vec::new();
     for _ in 0..120 {
         g.step_frame(
             1. / 120.,
@@ -351,9 +349,7 @@ fn fast_descent_has_two_skiers_in_view_on_the_steep_groomer() {
             DVec2::ZERO,
             Default::default(),
         );
-        let start = std::time::Instant::now();
         let shown = frame(&mut locals, &mut g);
-        cost.push(start.elapsed().as_secs_f64() * 1000.);
         let view = g.view();
         for (drawn, (_, s)) in shown.iter().zip(locals.nearby()) {
             if drawn.fade > 0.5
@@ -366,14 +362,6 @@ fn fast_descent_has_two_skiers_in_view_on_the_steep_groomer() {
             }
         }
     }
-    cost.sort_by(f64::total_cmp);
-    let mean = cost.iter().sum::<f64>() / cost.len() as f64;
-    let variance = cost.iter().map(|ms| (ms - mean).powi(2)).sum::<f64>() / cost.len() as f64;
-    println!(
-        "{seen} skier frames in 120 frames, locals wall time mean {mean:.3} ms, sd {:.3}, p95 {:.3}",
-        variance.sqrt(),
-        cost[113]
-    );
     // A learner alone cannot enter this 25 degree section and the racer
     // is still waiting. With only one cruiser the maximum would be 120.
     assert!(seen > 200, "{seen}");
@@ -417,24 +405,20 @@ fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
     assert!(!piste.passed(180, &player, &other));
 }
 
-fn bell_house() -> GameSession {
-    let mut settings = UserSettings::default();
-    settings.choose_place(firn_world::HOME);
-    settings.drop_index = 0;
-    settings.weather_index = 0;
-    let mut game = GameSession::new_sync(settings, true).unwrap();
-    game.drop_in_sync().unwrap();
-    game
-}
-
 #[test]
 fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
-    let mut game = bell_house();
+    let mut game = alderhorn(0);
     let mut locals = Locals::default();
-    let mut real = Partner::default().hidden();
-    real.fade = 0.9;
     let draw = |locals: &mut Locals, g: &mut GameSession, seat, n| {
-        let mut shown = vec![real.clone(); n];
+        let real: Vec<_> = (0..n)
+            .map(|i| {
+                let mut skier = Partner::default().hidden();
+                skier.pose.origin.x = i as f64;
+                skier.fade = 0.9;
+                skier
+            })
+            .collect();
+        let mut shown = real.clone();
         locals.shared(g, seat, &mut shown, |i| {
             assert!(i > n && i < CAPACITY, "fit {i} reserved {n}");
             Fitting::default()
@@ -443,7 +427,8 @@ fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
         assert!(
             shown[..n]
                 .iter()
-                .all(|s| s.fade == real.fade && s.pose == real.pose)
+                .zip(real)
+                .all(|(s, real)| s.fade == real.fade && s.pose == real.pose)
         );
         shown[n..].iter().filter(|s| s.fade > 0.5).count()
     };
@@ -541,7 +526,7 @@ fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
 /// Screen projection doesn't account for occlusion or GPU outfit readiness.
 #[test]
 fn bell_run_population() {
-    let mut g = bell_house();
+    let mut g = alderhorn(0);
     for shared in [false, true] {
         g.lobby.shared = shared;
         g.lobby.seat = shared.then_some(1);
@@ -553,7 +538,6 @@ fn bell_run_population() {
             let mut at = 0;
             let mut before = [0_usize; 4];
             let mut after = [0_usize; 4];
-            let mut cost = Vec::new();
             for i in 0..720 {
                 let input = if parked {
                     InputFrame::from_axes(0., 0., 0., 1., Default::default())
@@ -568,7 +552,6 @@ fn bell_run_population() {
                     pilot.drive(g.ride.sim().unwrap(), &*g.ride.hill)
                 };
                 g.step_frame(1. / 30., input, DVec2::ZERO, Default::default());
-                let start = std::time::Instant::now();
                 let shown = if shared {
                     let mut shown = Vec::new();
                     locals.shared(&mut g, Some(1), &mut shown, |_| Fitting::default());
@@ -576,7 +559,6 @@ fn bell_run_population() {
                 } else {
                     frame(&mut locals, &mut g)
                 };
-                cost.push(start.elapsed().as_secs_f64() * 1000.);
                 let view = g.view();
                 for (j, p) in shown.iter().enumerate() {
                     if p.fade > 0.5
@@ -591,13 +573,8 @@ fn bell_run_population() {
                     }
                 }
             }
-            let mean = cost.iter().sum::<f64>() / cost.len() as f64;
-            let variance = cost.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / cost.len() as f64;
-            cost.sort_by(f64::total_cmp);
             println!(
-                "shared {shared} parked {parked}, projected skier-frames per 180: {before:?} -> {after:?}, n=720 locals mean {mean:.3} ms sd {:.3} p95 {:.3}",
-                variance.sqrt(),
-                cost[683]
+                "shared {shared} parked {parked}, projected skier-frames per 180: {before:?} -> {after:?}"
             );
             assert!(after.iter().sum::<usize>() > before.iter().sum::<usize>() + 720);
             assert!(after.iter().all(|&n| n > 0));

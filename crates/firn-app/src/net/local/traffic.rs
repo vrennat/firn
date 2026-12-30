@@ -2,7 +2,7 @@
 //! original practice partners need a Sim. These poses never enter Ride.
 use super::{Fitting, GameSession, Hill, LocalSkiers, Partner, Piste, Shown, Snapshot, presets};
 use firn_sim::{
-    math::{Pose, look_rotation, smoothstep},
+    math::{Pose, look_rotation, smoothstep, sqrt},
     ski::{SkiPreset, SkiShape},
     skier::ANKLE,
     snapshot::SKI_NODES,
@@ -184,10 +184,12 @@ impl Passer {
                 p.distance(game.ride.snapshot().com.xz()),
             ))
             .min(smoothstep(0., 15., end - self.along));
-        // Yield visually to people and to the practice partners, even
-        // when somebody changes course abruptly or jumps to a pin.
-        for other in occupied {
-            self.fade = self.fade.min(smoothstep(2.5, 6., p.distance(*other)));
+        // Beyond the fade radius a neighbour cannot change the result.
+        for &other in occupied {
+            let gap = p.distance_squared(other);
+            if gap < 6. * 6. {
+                self.fade = self.fade.min(smoothstep(2.5, 6., sqrt(gap)));
+            }
         }
         if self.fade <= 0. {
             return;

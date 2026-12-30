@@ -15,6 +15,7 @@ use glam::{DVec2, DVec3, Vec3Swizzles};
 
 pub(super) struct Piste {
     path: Vec<DVec2>,
+    directions: Vec<DVec2>,
     takeoffs: Vec<Takeoff>,
 }
 
@@ -55,6 +56,15 @@ impl Piste {
                 .map(|z| DVec2::new(Lane::Groomed.centre(), z as f64))
                 .collect(),
         };
+        if path.len() < 60 {
+            return None;
+        }
+        let directions = (0..path.len())
+            .map(|k| {
+                (path[(k + 8).min(path.len() - 1)] - path[k.saturating_sub(8)])
+                    .normalize_or(DVec2::Y)
+            })
+            .collect();
         // Jumps can belong to a different line sharing this strip of
         // groomed snow. Calculate their approach once when joining.
         let mut takeoffs = Vec::new();
@@ -70,7 +80,11 @@ impl Piste {
                 });
             }
         }
-        (path.len() >= 60).then_some(Self { path, takeoffs })
+        Some(Self {
+            path,
+            directions,
+            takeoffs,
+        })
     }
 
     pub fn nearest(&self, at: DVec2, last: Option<usize>) -> usize {
@@ -79,10 +93,10 @@ impl Piste {
         let range = last.map_or(0..self.path.len(), |k| {
             k.saturating_sub(6)..(k + 32).min(self.path.len())
         });
-        let gap = |k: usize| self.path[k].distance_squared(at);
         range
-            .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
-            .unwrap_or(0)
+            .map(|k| (k, self.path[k].distance_squared(at)))
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map_or(0, |(k, _)| k)
     }
 
     pub fn distance(&self, at: DVec2, k: usize) -> f64 {
@@ -94,8 +108,7 @@ impl Piste {
     }
 
     fn direction(&self, k: usize) -> DVec2 {
-        let chord = self.path[(k + 8).min(self.path.len() - 1)] - self.path[k.saturating_sub(8)];
-        chord.normalize_or(DVec2::Y)
+        self.directions[k]
     }
 
     fn offset(&self, k: usize, by: f64) -> DVec2 {
@@ -523,11 +536,12 @@ impl Guide {
                 slow = slow.max(caution.max(urgent));
             }
         }
+        let world = hill.world();
+        let ahead = (speed * 2.7).ceil().clamp(24., 60.) as usize;
         let open = |lane: f64| {
-            let Some(w) = hill.world() else { return true };
+            let Some(w) = world else { return true };
             // The groomer passes under the cables. A groomed shoulder
             // can still have a tower or a station in the way.
-            let ahead = (speed * 2.7).ceil().clamp(24., 60.) as usize;
             (0..=ahead).step_by(6).all(|n| {
                 let j = (k + n).min(course.path.len() - 1);
                 let edge = course.offset(j, lane + lane.signum() * 2.5);
@@ -563,13 +577,15 @@ impl Guide {
                 }
                 cost
             };
-            self.pass = [-12., -9., -6., -3., 0., 3., 6., 9., 12.]
-                .into_iter()
-                .filter(|&x| open(x))
-                .min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+            // Preserve the first lane at equal cost. Only probe the terrain
+            // until a lane is open, then use that result for this decision.
+            let mut lanes = [-12., -9., -6., -3., 0., 3., 6., 9., 12.].map(|x| (x, cost(x)));
+            lanes.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+            self.pass = lanes.into_iter().map(|(x, _)| x).find(|&x| open(x));
             // A ramp can force two skiers onto the same side. When
             // riding abreast, yield before steering across the other
             // skier's arc, even with a slight head start.
+            self.clear_at = s.tick + 900;
             if let Some(lane) = self.pass {
                 for &(side, player, alongside) in &positions[..count] {
                     if player && alongside && (own - lane).abs() > 2. {
@@ -581,8 +597,8 @@ impl Guide {
                         slow = slow.max(((7. - room) / 4.).clamp(0., 1.));
                     }
                 }
+                return (lane, slow);
             }
-            self.clear_at = s.tick + 900;
         }
         let lane = self.pass.unwrap_or(self.style.lane);
         (if open(lane) { lane } else { 0. }, slow)
