@@ -846,13 +846,13 @@ mod tests {
     }
 
     #[test]
-    fn alderhorn_covers_all_routes_with_two_shared_station_finishes() {
+    fn alderhorn_covers_all_routes_with_three_shared_station_finishes() {
         let world = World::build(mountain(HOME).unwrap()).unwrap();
         let finishes = world.finishes();
         assert_eq!(
             finishes.len(),
-            2,
-            "expected Bell House and Village Square, got {finishes:#?}"
+            3,
+            "expected Bell House, North Star and Village Square, got {finishes:#?}"
         );
         let bell = finishes
             .iter()
@@ -871,9 +871,21 @@ mod tests {
         // Top to Town (drop 11) passes through Bell House on its way to Village Square.
         assert!(bell.is_mid_route_for(11));
         assert!(village.finishes_drop(11));
-        // Both portals face roughly south and sit clear of obstacles.
+        let north = finishes
+            .iter()
+            .find(|g| g.label == "North Star")
+            .expect("North Star finish");
+        assert_eq!(north.kind, GoalKind::Station);
+        assert!(north.finishes_drop(17) && north.finishes_drop(25));
+        // Portals face down their respective valleys and leave headroom.
         for g in finishes {
-            assert!(g.forward.y > 0.9, "{} forward {:?}", g.label, g.forward);
+            let downhill = if g.label == north.label { -1. } else { 1. };
+            assert!(
+                g.forward.y * downhill > 0.9,
+                "{} forward {:?}",
+                g.label,
+                g.forward
+            );
             assert!(g.half_width >= 13.5, "{} too narrow", g.label);
             assert!(g.beam_y - g.center.y >= CLEARANCE - 0.01);
         }

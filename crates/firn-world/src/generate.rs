@@ -1,5 +1,8 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
+mod freefall;
+pub(crate) mod kilometre;
+
 use crate::park::{Park, Plan};
 use crate::{
     Mountain, Mountainside,
@@ -379,6 +382,13 @@ impl Mountain {
             self.stamp(stamp, &mut land, seed)
         }
         fracture_rock(&mut land.h, n, seed, r);
+        // Freefall supplies the raw banks. Grade the neighboring pistes over
+        // them so the last bank does not rise across Ptarmigan's approach.
+        if self.id == crate::HOME
+            && let Some(drop) = self.drops.get(17).filter(|d| d.name == "Freefall")
+        {
+            freefall::sculpt(&mut land, drop, self.seed);
+        }
         for drop in &self.drops {
             if let Some(entry) = &drop.entry {
                 entry.sculpt(&mut land, drop.at, drop.line[0], seed);
@@ -411,6 +421,16 @@ impl Mountain {
         // a dam across the way in.
         for shape in &self.curved.list {
             bed(&mut land, shape);
+        }
+        // The surveyed speed chute has its final grade after the general
+        // drainage pass. Its local cut must not regrade the surrounding runs.
+        if self.id == crate::HOME
+            && let Some(drop) = self
+                .drops
+                .get(kilometre::DROP)
+                .filter(|d| kilometre::is_drop(d))
+        {
+            kilometre::sculpt(&mut land, drop);
         }
         Mountainside {
             mountain: self.clone(),

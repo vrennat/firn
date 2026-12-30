@@ -347,12 +347,19 @@ impl Skier {
         on_pelvis.1 -= bend + (at - self.pelvis.com()).cross(pull);
 
         // Air.
-        let area = self.tune.drag_area;
-        let area = area[0] + (area[1] - area[0]) * self.tuck;
         let air = scene.wind - self.upper.velocity;
+        let airspeed = air.length();
+        let [upright, tucked] = self.tune.drag_area;
+        let [onset, full, extra] = self.tune.tuck_drag_rise;
+        let exposed = if extra > 0.0 && airspeed > onset {
+            extra * smoothstep(onset, full, airspeed)
+        } else {
+            0.0
+        };
+        let area = upright + (tucked + exposed - upright) * self.tuck;
         // Density at the skier's altitude, kg/m³.
         let rho = 1.225 * exp(-fmax(self.upper.pose.p.y, 0.0) / 9000.0);
-        let drag = air * (0.5 * rho * area * air.length());
+        let drag = air * (0.5 * rho * area * airspeed);
         let hand = steady(
             &self.tune.steady,
             &self.control.sense,
@@ -635,6 +642,53 @@ impl Skier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::{Setup, Sim, Spawn};
+    use crate::snow::SnowPreset;
+    use crate::test_hill::Plane;
+
+    #[test]
+    fn older_tuning_keeps_the_original_drag() {
+        use serde::de::value::{Error, MapDeserializer};
+
+        let fields = core::iter::empty::<(&str, f64)>();
+        let old = SkierTuning::deserialize(MapDeserializer::<_, Error>::new(fields)).unwrap();
+        assert_eq!(old.drag_area, SkierTuning::default().drag_area);
+        assert_eq!(old.tuck_drag_rise, [0.0; 3]);
+    }
+
+    #[test]
+    fn racing_drag_depends_on_relative_airspeed_and_tuck() {
+        let snow = Plane::preset(0.0, SnowPreset::FirmGroomed);
+        let drag = |speed, tailwind, tucked: bool, legacy| {
+            let spawn = Spawn {
+                heading: DVec3::Z,
+                speed,
+                ..Spawn::default()
+            };
+            let setup = Setup {
+                wind: DVec3::Z * tailwind,
+                ..Setup::default()
+            };
+            let mut tune = SkierTuning::default();
+            if legacy {
+                tune.tuck_drag_rise = [0.0; 3];
+            }
+            let mut sim = Sim::with_tuning(&snow, spawn, setup, tune);
+            let go = f64::from(u8::from(tucked));
+            sim.skier.tuck = go;
+            sim.step(
+                &snow,
+                &InputFrame::from_axes(0.0, 0.0, go, 0.0, Default::default()),
+            );
+            sim.skier.outside.drag
+        };
+
+        assert_eq!(drag(40.0, 0.0, true, false), drag(40.0, 0.0, true, true));
+        assert_eq!(drag(76.0, 5.0, true, false), drag(76.0, 5.0, true, true));
+        assert_eq!(drag(76.0, 0.0, false, false), drag(76.0, 0.0, false, true));
+        let racing = drag(76.0, 0.0, true, false);
+        assert!(racing.dot(DVec3::Z) < drag(76.0, 0.0, true, true).dot(DVec3::Z));
+    }
 
     #[test]
     fn only_a_free_high_boot_braces_in_a_fast_forward_run() {
