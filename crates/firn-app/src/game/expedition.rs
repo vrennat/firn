@@ -11,12 +11,12 @@ pub const LEGS: usize = 6;
 // Each band spans at least 800 m of a southbound line. The forks
 // move down through Bell House and into the two wooded valley runs.
 const SECTIONS: [(f64, f64); LEGS] = [
-    (254., 1190.),
-    (461., 1400.),
-    (701., 1620.),
-    (1280., 2390.),
-    (1590., 2640.),
-    (1830., 2950.),
+    (2302., 3238.),
+    (2509., 3448.),
+    (2749., 3668.),
+    (3328., 4438.),
+    (3638., 4688.),
+    (3878., 4998.),
 ];
 // Indices refer to Alderhorn's drops. Both the forks and the map read
 // their names from the mountain. Keep flags off the race and pipe lines.
@@ -804,7 +804,12 @@ mod tests {
         let mut e = Expedition::new(1, game.settings.ski);
         let m = mountain();
         e.line = BOWL;
-        e.begin(m, DVec3::new(1328., 0., 254.), |_, _| 0., |_, _, _| true);
+        e.begin(
+            m,
+            DVec3::new(2352., 0., SECTIONS[0].0),
+            |_, _| 0.,
+            |_, _, _| true,
+        );
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -823,7 +828,12 @@ mod tests {
         }
         assert_eq!(e.seconds, seconds);
         assert_eq!(e.phase, Phase::Fork);
-        e.begin(m, DVec3::new(1247., 0., 461.), |_, _| 0., |_, _, _| true);
+        e.begin(
+            m,
+            DVec3::new(2271., 0., SECTIONS[1].0),
+            |_, _| 0.,
+            |_, _, _| true,
+        );
         for gate in e.gates {
             snap.com = gate;
             e.observe(&snap);
@@ -1080,7 +1090,7 @@ mod tests {
         let m = mountain();
         let mut e = Expedition::new(3723703601, SkiPreset::AllMountain);
         e.line = BOWL;
-        let start = DVec3::new(1328., 0., 254.);
+        let start = DVec3::new(2352., 0., SECTIONS[0].0);
         e.begin(m, start, |_, _| 0., |_, _, _| true);
         let route: Vec<_> = m.route(e.line).collect();
         let mut sides = Vec::new();

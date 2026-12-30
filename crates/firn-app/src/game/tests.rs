@@ -695,12 +695,11 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
     let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
     g.drop_in_sync().unwrap();
     let ground = g.ride.ground();
-    let stops = g.ride.hill.world().unwrap().mountain().stations[0]
-        .departures
-        .clone();
+    let m = g.ride.hill.world().unwrap().mountain().clone();
+    let stops = &m.stations[0].departures;
     for reduced in [false, true] {
         g.settings.reduced_motion = reduced;
-        for &line in &stops {
+        for &line in stops {
             arrive(&mut g, 0);
             press(&mut g, |a| a.mountain_map = true);
             g.apply_command(UiCommand::MapRun(line));
@@ -710,11 +709,11 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
                 press(&mut g, |a| a.back = true);
                 assert!(g.map.ascent.is_none());
                 assert_eq!(g.map.selected, line);
-                assert!(g.last_snapshot.com.z > 3000.);
+                assert!((g.last_snapshot.com.z - m.stations[1].at.1).abs() < 25.);
                 press(&mut g, |a| a.lift = true);
                 g.finish_lift();
             }
-            assert!(g.last_snapshot.com.z < 1600. && g.last_snapshot.com.z > 1500.);
+            assert!((g.last_snapshot.com.z - m.stations[0].at.1).abs() < 40.);
             assert_eq!(g.screen, Screen::MountainMap);
             assert_eq!(g.settings.drop_index, 0);
             assert_eq!(g.map.selected, line);
@@ -726,7 +725,7 @@ fn a_village_transfer_keeps_the_summit_line_and_stops_for_a_change_at_the_bell()
             assert_eq!(g.screen, Screen::Skiing);
             assert_eq!(g.settings.drop_index, line);
             assert_eq!(g.ride.ground(), ground);
-            assert!(g.last_snapshot.com.z < 800.);
+            assert!((g.last_snapshot.com.z - m.drops[line].at.1).abs() < 1.);
         }
     }
 }
@@ -741,13 +740,13 @@ fn every_home_line_has_a_lift_connection_on_the_same_snow() {
     assert_eq!(g.drop_infos.len(), g.mapped_place().lines.len());
     assert_eq!(g.drop_infos[13].name, "Big Air");
     g.settings.reduced_motion = true;
-    // Arrive from the bowl or the village. Pick each of the routes
+    // Arrive from the bowl, village and north face. Pick every route
     // advertised at that station, including both race starts.
     let ground = g.ride.ground();
     let m = g.ride.hill.world().unwrap().mountain().clone();
-    assert_eq!(m.stations.len(), 2);
+    assert_eq!(m.stations.len(), 3);
     let mut reached = vec![];
-    for (from, station) in [1, 0].into_iter().zip(&m.stations) {
+    for (from, station) in [1, 0, 17].into_iter().zip(&m.stations) {
         let end = DVec2::from(m.route(from).last().unwrap());
         assert!(end.distance(station.at.into()) < 25.);
         for &drop in &station.departures {
