@@ -146,10 +146,7 @@ mod tests {
             files
         }
         let mut found = Vec::new();
-        let files = scan(
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
-            &mut found,
-        );
+        let files = scan(std::path::Path::new("src"), &mut found);
         assert!(files > 8);
         assert_eq!(found.len(), 1, "write onScreen(p) instead: {found:?}");
         assert!(found[0].starts_with("light.wgsl"));
