@@ -7,6 +7,17 @@ use super::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ride::place_of;
 
+#[cfg(not(target_arch = "wasm32"))]
+impl WeatherKey {
+    /// The snow baked into the terrain may differ from the live F1 tuning.
+    pub(crate) fn recorded_world(&self, place: &Arc<Mountain>) -> Result<World, String> {
+        if !self.snow_tune.sound() {
+            return Err("Invalid recorded snowpack".into());
+        }
+        loader::load_or_build(place, &self.preset(), &self.snow_tune)
+    }
+}
+
 impl GameSession {
     /// Keep the two sets of skis distinct when both players arrive at
     /// the bell together. The regular starting gate stays on the centreline.
@@ -270,7 +281,10 @@ impl GameSession {
     ) -> Result<(), &'static str> {
         self.check_tape_start()?;
         let place = place_of(&tape.place, tape.mountain.is_some());
-        if place != self.ride.place() || tape.mountain != self.recorded_mountain() {
+        if place == firn_world::HOME && place != self.ride.recording_place() {
+            return Err("Original Alderhorn recording. Use --review with the saved tape.");
+        }
+        if place != self.ride.recording_place() || tape.mountain != self.recorded_mountain() {
             return Err("Select the recorded mountain and conditions first");
         }
         self.ride.start_playback(tape)?;

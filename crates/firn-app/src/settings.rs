@@ -17,6 +17,18 @@ pub const DEFAULT_SETTINGS_RON: &str = include_str!("../../../data/settings.ron"
 /// Storage key used for user settings across native and browser backends.
 pub const SETTINGS_KEY: &str = "settings.ron";
 
+/// Pins and recordings need to distinguish two terrains with the same
+/// public place ID and seed. Menus and multiplayer still use HOME.
+pub(crate) const EXPANDED_ALDERHORN: &str = "alderhorn-5376";
+
+pub(crate) fn saved_place(place: &str) -> &str {
+    if place == HOME {
+        EXPANDED_ALDERHORN
+    } else {
+        place
+    }
+}
+
 /// Independent render layers for matched captures and live art tuning.
 /// These never change the snow that the skis ride on.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
