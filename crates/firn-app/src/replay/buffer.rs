@@ -1,4 +1,4 @@
-//! Fixed-rate, allocation-free ring buffer for recording a ski run for replay.
+//! Fixed-rate, hard-capped ring buffer for recording a ski run for replay.
 //!
 //! Stores `Snapshot`s (without per-slot event heap allocations), `SimEvent`s,
 //! `Thrown` spray records, and `SkiMark`s within a strict memory cap. Tracks
@@ -128,10 +128,12 @@ pub struct TimedMark {
     pub mark: SkiMark,
 }
 
-/// Fixed-capacity ring buffer with pre-allocated storage and zero steady-state allocation.
+/// Fixed-limit ring buffer with zero allocation once its storage has filled.
 #[derive(Clone, Debug)]
 struct FixedRing<T> {
     slots: Vec<T>,
+    #[cfg(not(target_arch = "wasm32"))]
+    limit: usize,
     /// Index of the oldest element.
     head: usize,
     /// Number of valid elements (`0..=slots.len()`).
@@ -139,9 +141,11 @@ struct FixedRing<T> {
 }
 
 impl<T: Default + Clone> FixedRing<T> {
-    fn with_capacity(cap: usize) -> Self {
+    fn new(limit: usize, lazy: bool) -> Self {
         Self {
-            slots: vec![T::default(); cap],
+            slots: vec![T::default(); if lazy { 0 } else { limit }],
+            #[cfg(not(target_arch = "wasm32"))]
+            limit,
             head: 0,
             len: 0,
         }
@@ -149,7 +153,14 @@ impl<T: Default + Clone> FixedRing<T> {
 
     #[inline]
     fn capacity(&self) -> usize {
-        self.slots.len()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.limit
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.slots.len()
+        }
     }
 
     #[inline]
@@ -163,9 +174,17 @@ impl<T: Default + Clone> FixedRing<T> {
         self.len = 0;
     }
 
-    /// Returns a mutable reference to the next write slot without allocating.
+    /// Returns the next write slot, growing storage only on first use.
     #[inline]
     fn push_slot(&mut self) -> &mut T {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.len == self.slots.len() && self.len < self.limit {
+            self.slots.rotate_left(self.head);
+            self.head = 0;
+            let size = self.len.saturating_mul(2).max(128).min(self.limit);
+            self.slots.reserve_exact(size - self.len);
+            self.slots.resize(size, T::default());
+        }
         let cap = self.slots.len();
         let idx = if self.len < cap {
             let i = (self.head + self.len) % cap;
@@ -249,6 +268,7 @@ pub struct BufferMemory {
     pub spray_bytes: usize,
     pub mark_bytes: usize,
     pub total_bytes: usize,
+    pub allocated_bytes: usize,
     pub snapshot_capacity: usize,
     pub event_capacity: usize,
     pub spray_capacity: usize,
@@ -291,6 +311,33 @@ pub struct ReplayBuffer {
 impl ReplayBuffer {
     /// Allocates all ring storage up front within `config.hard_memory_cap_bytes`.
     pub fn new(config: &ReplayConfig) -> Self {
+        Self::with_config(config, false)
+    }
+
+    /// Live skiing can grow into a minute of native history at the usual pose rate.
+    /// The browser keeps the existing recorder and budget.
+    pub(crate) fn for_skiing(config: &ReplayConfig) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self::with_config(
+                &ReplayConfig {
+                    duration_s: 60.,
+                    // Room for 120 Hz poses, mode transitions and a minute of
+                    // tracks at the ordinary rate of about 1,300 marks per second.
+                    hard_memory_cap_bytes: 36 * 1024 * 1024,
+                    max_marks: 98_304,
+                    ..config.clone()
+                },
+                true,
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::new(config)
+        }
+    }
+
+    fn with_config(config: &ReplayConfig, lazy: bool) -> Self {
         let duration_s = config.duration_s.max(1.0);
         let sample_hz = config.sample_hz.clamp(15, 240);
         let sample_dt = 1.0 / f64::from(sample_hz);
@@ -326,11 +373,11 @@ impl ReplayBuffer {
             sample_dt,
             teleport_margin_m: config.teleport_margin_m.max(0.5),
             max_plausible_speed_ms: config.max_plausible_speed_ms.max(20.0),
-            snapshots: FixedRing::with_capacity(snap_cap),
+            snapshots: FixedRing::new(snap_cap, lazy),
             skipped: SnapshotSlot::default(),
-            events: FixedRing::with_capacity(event_cap),
-            spray: FixedRing::with_capacity(spray_cap),
-            marks: FixedRing::with_capacity(mark_cap),
+            events: FixedRing::new(event_cap, lazy),
+            spray: FixedRing::new(spray_cap, lazy),
+            marks: FixedRing::new(mark_cap, lazy),
             record_time: 0.0,
             last_sim_time: None,
             next_sample_record_time: None,
@@ -352,6 +399,10 @@ impl ReplayBuffer {
             spray_bytes,
             mark_bytes,
             total_bytes: snapshot_bytes + event_bytes + spray_bytes + mark_bytes,
+            allocated_bytes: self.snapshots.slots.capacity() * size_of::<SnapshotSlot>()
+                + self.events.slots.capacity() * size_of::<TimedEvent>()
+                + self.spray.slots.capacity() * size_of::<TimedThrown>()
+                + self.marks.slots.capacity() * size_of::<TimedMark>(),
             snapshot_capacity: self.snapshots.capacity(),
             event_capacity: self.events.capacity(),
             spray_capacity: self.spray.capacity(),
@@ -595,6 +646,19 @@ impl ReplayBuffer {
         let events: Vec<TimedEvent> = self.events.iter().copied().collect();
         let spray: Vec<TimedThrown> = self.spray.iter().copied().collect();
         let marks: Vec<TimedMark> = self.marks.iter().copied().collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (spray, marks) = {
+            let (mut spray, mut marks) = (spray, marks);
+            // Batches can be timestamped after the tick that released them.
+            // Keep same-time items in recording order when arranging the tape.
+            if !spray.is_sorted_by(|a, b| a.record_time <= b.record_time) {
+                spray.sort_by(|a, b| a.record_time.total_cmp(&b.record_time));
+            }
+            if !marks.is_sorted_by(|a, b| a.record_time <= b.record_time) {
+                marks.sort_by(|a, b| a.record_time.total_cmp(&b.record_time));
+            }
+            (spray, marks)
+        };
         ReplayClip {
             snapshots,
             events,
@@ -659,7 +723,11 @@ impl ReplayClip {
 
     /// Returns thrown spray parcels in `(t_start, t_end]` matching `segment_id`.
     pub fn spray_in(&self, t_start: f64, t_end: f64, segment_id: u32) -> Vec<TimedThrown> {
-        self.spray
+        #[cfg(not(target_arch = "wasm32"))]
+        let items = time_slice(&self.spray, t_start, t_end, |s| s.record_time);
+        #[cfg(target_arch = "wasm32")]
+        let items = &self.spray;
+        items
             .iter()
             .copied()
             .filter(|s| {
@@ -679,7 +747,11 @@ impl ReplayClip {
 
     /// Returns ski marks laid down in `(t_start, t_end]` in `segment_id`.
     pub fn marks_in(&self, t_start: f64, t_end: f64, segment_id: u32) -> Vec<SkiMark> {
-        self.marks
+        #[cfg(not(target_arch = "wasm32"))]
+        let items = time_slice(&self.marks, t_start, t_end, |m| m.record_time);
+        #[cfg(target_arch = "wasm32")]
+        let items = &self.marks;
+        items
             .iter()
             .filter(|m| {
                 m.segment_id == segment_id && m.record_time > t_start && m.record_time <= t_end
@@ -687,6 +759,14 @@ impl ReplayClip {
             .map(|m| m.mark)
             .collect()
     }
+}
+
+/// Limit each playback tick to the records it actually crosses, even at slow speed.
+#[cfg(not(target_arch = "wasm32"))]
+fn time_slice<T>(items: &[T], start: f64, end: f64, time: impl Fn(&T) -> f64) -> &[T] {
+    let lo = items.partition_point(|item| time(item) <= start);
+    let hi = items.partition_point(|item| time(item) <= end);
+    items.get(lo..hi).unwrap_or_default()
 }
 
 /// Primary world-space anchor used for teleport detection and camera targeting.

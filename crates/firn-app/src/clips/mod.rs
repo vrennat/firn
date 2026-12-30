@@ -1,4 +1,4 @@
-//! Render a little either side of the chosen instant at a fixed movie clock.
+//! Render a highlight or an entire replay at a fixed movie clock.
 //! The display can wait for the encoder. The file never samples the desktop,
 //! the overlay, microphone, or audio mix.
 mod file;
@@ -18,15 +18,18 @@ mod ffmpeg;
 use ffmpeg::Encoder;
 
 use crate::{
-    game::{GameSession, Screen, movie::Bookmark, playback::ClipState},
+    game::{
+        GameSession, Screen,
+        movie::Bookmark,
+        playback::{ClipState, HIGHLIGHT_SECONDS},
+    },
     render::{Export, Gpu, Renderer, texture},
 };
 use std::path::PathBuf;
 use wgpu::{Texture, TextureFormat, TextureUsages, TextureView, util::TextureBlitter};
 use worker::Worker;
 
-const FPS: u32 = 60;
-const SECONDS: u32 = 12;
+pub(crate) const FPS: u32 = 60;
 
 fn movie_size([width, height]: [u32; 2]) -> [u32; 2] {
     // Fit within a 1080p frame. Keep the camera's aspect, including portraits.
@@ -73,7 +76,13 @@ impl Clips {
         let (start, count) = session
             .replay_player
             .as_ref()
-            .and_then(|player| player.movie_range(FPS, seconds))
+            .and_then(|player| {
+                if session.playback.clip == ClipState::RequestedFull {
+                    player.full_movie_range(FPS)
+                } else {
+                    player.movie_range(FPS, seconds)
+                }
+            })
             .ok_or("Record a little more of this run first")?;
         let worker = Worker::new(gpu, size, count, folder.clone())?;
         let before = Bookmark::start(session, start).ok_or("Replay ended")?;
@@ -125,9 +134,16 @@ impl Clips {
         }
         match session.playback.clip {
             ClipState::Cancel => self.finish(session, ClipState::Idle),
-            ClipState::Requested => {
+            ClipState::Requested | ClipState::RequestedFull => {
                 let started = file::gallery().and_then(|folder| {
-                    self.start(gpu, session, format, movie_size(window), folder, SECONDS)
+                    self.start(
+                        gpu,
+                        session,
+                        format,
+                        movie_size(window),
+                        folder,
+                        HIGHLIGHT_SECONDS,
+                    )
                 });
                 if let Err(message) = started {
                     self.finish(session, ClipState::Failed(message));

@@ -3,6 +3,9 @@
 use crate::replay::buffer::TimedEvent;
 use firn_sim::snapshot::SimEvent;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HIGHLIGHT_SECONDS: u32 = 12;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Moment {
     Jump { takeoff: f64, landing: f64 },
@@ -17,6 +20,7 @@ pub(crate) enum ClipState {
     #[default]
     Idle,
     Requested,
+    RequestedFull,
     /// Progress from 0 to 1.
     Saving(f32),
     Cancel,
@@ -112,7 +116,10 @@ impl Playback {
         {
             matches!(
                 self.clip,
-                ClipState::Requested | ClipState::Saving(_) | ClipState::Cancel
+                ClipState::Requested
+                    | ClipState::RequestedFull
+                    | ClipState::Saving(_)
+                    | ClipState::Cancel
             )
         }
         #[cfg(target_arch = "wasm32")]
@@ -175,6 +182,40 @@ impl super::GameSession {
             None
         } else {
             self.last_replay_frame.as_ref().map(|f| f.playback_speed)
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl super::GameSession {
+    pub(crate) fn full_replay_duration(&self) -> Option<f64> {
+        let (_, frames) = self
+            .replay_player
+            .as_ref()?
+            .full_movie_range(crate::clips::FPS)?;
+        (frames > (crate::clips::FPS * HIGHLIGHT_SECONDS) as usize)
+            .then_some(frames as f64 / f64::from(crate::clips::FPS))
+    }
+
+    pub(super) fn step_clip_shortcuts(&mut self, actions: crate::controls::MenuActions) {
+        if actions.back {
+            return;
+        }
+        if actions.map_start {
+            self.apply_command(super::UiCommand::ReplaySaveClip);
+        } else if actions.map_skier {
+            self.request_full_replay();
+        }
+    }
+
+    pub(super) fn request_full_replay(&mut self) {
+        if self.playback.exporting() || self.full_replay_duration().is_none() {
+            return;
+        }
+        // Use the same screen, dialog and photo guards as Save clip.
+        self.apply_command(super::UiCommand::ReplaySaveClip);
+        if self.playback.clip == ClipState::Requested {
+            self.playback.clip = ClipState::RequestedFull;
         }
     }
 }

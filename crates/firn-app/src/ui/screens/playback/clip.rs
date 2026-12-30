@@ -1,9 +1,75 @@
 //! Saving a clip: the button, the wait and the result. Native only.
 use super::*;
-use crate::{game::playback::ClipState, ui::prompts::paint_badge};
+use crate::{
+    game::playback::{ClipState, HIGHLIGHT_SECONDS},
+    ui::prompts::paint_badge,
+};
 
-/// The key sits outside the filled part, where its own shape stays readable.
-/// Both are one target. Return the left edge of the description and the click.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Save {
+    Highlight,
+    Full,
+}
+
+/// The key and label share a click target. The shorter clip is the primary action.
+fn button(
+    ui: &Ui,
+    theme: &UiTheme,
+    at: &Layout,
+    (device, pad): (InputDevice, PadStyle),
+    right: Pos2,
+    save: Save,
+) -> (Rect, bool) {
+    let s = at.s;
+    let p = ui.painter();
+    let (id, text, glyph, ink) = match save {
+        Save::Highlight => (
+            "save_clip",
+            "Save clip",
+            PromptGlyph::MapStart,
+            theme.text_dark(),
+        ),
+        Save::Full => (
+            "save_full_replay",
+            "Save full replay",
+            PromptGlyph::MapSkier,
+            theme.text_primary(),
+        ),
+    };
+    let label = p.layout_no_wrap(text.to_owned(), FontId::proportional(15. * s), ink);
+    let key = glyph.width(device, pad, s);
+    let Pos2 { x, y } = right;
+    let button = Rect::from_min_max(
+        pos2(x - label.size().x - 24. * s, y - 11.5 * s),
+        pos2(x, y + 11.5 * s),
+    );
+    let target = Rect::from_min_max(
+        pos2(button.left() - key - 14. * s, at.header.top()),
+        pos2(x, at.header.bottom()),
+    );
+    let response = ui
+        .interact(target, ui.scope_id().with(id), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = match (save, response.hovered()) {
+        (Save::Highlight, true) => theme.text_primary(),
+        (Save::Highlight, false) => theme.accent(),
+        (Save::Full, true) => theme.outline(),
+        (Save::Full, false) => theme.panel_solid(),
+    };
+    paint_badge(
+        p,
+        theme,
+        pos2(target.left() + 6. * s, y),
+        glyph,
+        device,
+        pad,
+        s,
+    );
+    p.rect_filled(button, 5., fill);
+    p.galley(button.center() - label.size() * 0.5, label, ink);
+    (target, response.clicked())
+}
+
 pub(super) fn save_button(
     ui: &Ui,
     theme: &UiTheme,
@@ -13,54 +79,19 @@ pub(super) fn save_button(
 ) -> (f32, bool) {
     let s = at.s;
     let p = ui.painter();
-    let label = p.layout_no_wrap(
-        "Save clip".to_owned(),
-        FontId::proportional(15. * s),
-        theme.text_dark(),
-    );
-    let key = PromptGlyph::MapStart.width(device, pad, s);
-    let y = at.header.center().y + s;
-    let right = at.header.right();
-    let button = Rect::from_min_max(
-        pos2(right - label.size().x - 24. * s, y - 11.5 * s),
-        pos2(right, y + 11.5 * s),
-    );
-    let target = Rect::from_min_max(
-        pos2(button.left() - key - 14. * s, at.header.top()),
-        at.header.right_bottom(),
-    );
-    let response = ui
-        .interact(
-            target,
-            ui.scope_id().with("save_clip"),
-            egui::Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let fill = if response.hovered() {
-        theme.text_primary()
-    } else {
-        theme.accent()
-    };
-    paint_badge(
-        p,
+    let (target, clicked) = button(
+        ui,
         theme,
-        pos2(target.left() + 6. * s, y),
-        PromptGlyph::MapStart,
-        device,
-        pad,
-        s,
-    );
-    p.rect_filled(button, 5., fill);
-    p.galley(
-        button.center() - label.size() * 0.5,
-        label,
-        theme.text_dark(),
+        at,
+        (device, pad),
+        pos2(at.header.right(), at.header.center().y + s),
+        Save::Highlight,
     );
     let right = target.left() - 10. * s;
     let description = p.text(
         pos2(right, at.header_y()),
         Align2::RIGHT_CENTER,
-        "Up to 12 s centered on this frame",
+        format!("Up to {HIGHLIGHT_SECONDS} s centered on this frame"),
         FontId::proportional(14. * s),
         theme.text_primary(),
     );
@@ -71,10 +102,58 @@ pub(super) fn save_button(
         FontId::proportional(13. * s),
         theme.text_muted(),
     );
-    (
-        description.left().min(destination.left()),
-        response.clicked(),
-    )
+    (description.left().min(destination.left()), clicked)
+}
+
+/// The replay gets a second save action only when it exceeds a highlight.
+pub(super) fn save_buttons(
+    ui: &Ui,
+    theme: &UiTheme,
+    at: &Layout,
+    device: InputDevice,
+    pad: PadStyle,
+    full_duration: Option<f64>,
+) -> (f32, bool, bool) {
+    let Some(duration) = full_duration else {
+        let (left, clicked) = save_button(ui, theme, at, device, pad);
+        return (left, clicked, false);
+    };
+    let s = at.s;
+    let y = at.header_y();
+    let input = (device, pad);
+    let (highlight, save_clip) = button(
+        ui,
+        theme,
+        at,
+        input,
+        pos2(at.header.right(), y),
+        Save::Highlight,
+    );
+    let (full, save_full) = button(
+        ui,
+        theme,
+        at,
+        input,
+        pos2(highlight.left() - 10. * s, y),
+        Save::Full,
+    );
+    let p = ui.painter();
+    let below = y + 18. * s;
+    let end = full.left() - 10. * s;
+    for (right, label) in [
+        (highlight.right(), format!("Up to {HIGHLIGHT_SECONDS} s")),
+        (full.right(), format!("{duration:.1} s at 1×")),
+        (end, "Silent MP4   ·   Pictures/Firn".into()),
+    ] {
+        p.text(
+            pos2(right, below),
+            Align2::RIGHT_CENTER,
+            label,
+            FontId::proportional(13. * s),
+            theme.text_muted(),
+        );
+    }
+    (end, save_clip, save_full)
 }
 
 /// Takes the place of the whole transport. Cancel sits where Exit was, away

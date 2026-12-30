@@ -71,6 +71,50 @@ fn buffer_respects_hard_memory_cap_and_rolling_window() {
     assert!(def_buf.mark_count() > 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_skiing_rewinds_a_minute_at_the_recorded_pose_rate() {
+    let cfg = ReplayConfig::from_ron(super::DEFAULT_REPLAY_RON).unwrap();
+    let mut tape = ReplayBuffer::for_skiing(&cfg);
+    let limit = tape.memory_usage();
+    assert_eq!(limit.allocated_bytes, 0);
+    assert!(limit.total_bytes <= 36 * 1024 * 1024);
+
+    let hill = TestHill::default();
+    let mut sim = DemoSim::new(Lane::Powder.centre(), 25.0, 13.0);
+    for _ in 0..67_000 {
+        sim.step(&hill);
+        let thrown = sim.spray.drain_new();
+        let marks = sim.marks.drain();
+        tape.record(sim.snapshot(), &thrown, &marks);
+    }
+    let clip = tape.freeze_through(sim.snapshot());
+    let start = clip.start_time();
+    let end = clip.end_time();
+    assert!((59.98..=60.0 + 1e-9).contains(&(end - start)));
+    assert!(start > 6.9);
+    assert!(clip.snapshots.len() >= 7_199);
+    assert_eq!(
+        clip.sample_snapshot(end).unwrap().snapshot.time,
+        sim.snapshot().time
+    );
+    let early_mark = clip.marks.first().expect("recorded a powder track");
+    let late_mark = clip.marks.last().unwrap();
+    assert!((early_mark.record_time - start).abs() < 0.02);
+    assert!((late_mark.record_time - end).abs() < 0.02);
+    assert!(!clip.spray.is_empty());
+    assert!(tape.memory_usage().allocated_bytes <= limit.total_bytes);
+
+    let mut player = ReplayPlayer::new(clip, &hill, cfg);
+    super::scrub(&mut player, end);
+    let late = player.step(0., &hill).unwrap();
+    super::scrub(&mut player, start);
+    let early = player.step(0., &hill).unwrap();
+    assert!(early.cut);
+    assert!((late.snapshot.time - early.snapshot.time - 60.).abs() < 0.02);
+    assert_eq!(early.replay_time, start);
+}
+
 #[test]
 fn a_replay_keeps_the_slide_and_the_grab() {
     let mut buf = ReplayBuffer::new(&ReplayConfig {

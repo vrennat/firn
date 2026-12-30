@@ -78,6 +78,9 @@ impl Default for CameraKinematics {
 pub struct ReplayPlayer {
     config: ReplayConfig,
     director: Director,
+    #[cfg(not(target_arch = "wasm32"))]
+    clip: std::sync::Arc<ReplayClip>,
+    #[cfg(target_arch = "wasm32")]
     clip: ReplayClip,
     plan: ShotPlan,
     replay_time: f64,
@@ -85,6 +88,8 @@ pub struct ReplayPlayer {
     paused: bool,
     /// Optional user slow-motion override (`None` = use director's automatic slow-mo ramp).
     manual_speed: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    full_movie: bool,
     reduced_motion: bool,
     pending_cut: bool,
     last_shot_index: usize,
@@ -111,12 +116,17 @@ impl ReplayPlayer {
         Self {
             config,
             director,
+            #[cfg(not(target_arch = "wasm32"))]
+            clip: std::sync::Arc::new(clip),
+            #[cfg(target_arch = "wasm32")]
             clip,
             plan,
             replay_time: start,
             real_clock: 0.0,
             paused: false,
             manual_speed: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            full_movie: false,
             reduced_motion: false,
             pending_cut: true,
             last_shot_index: 0,
@@ -169,6 +179,25 @@ impl ReplayPlayer {
             return None;
         }
         Some((*times.front()?, times.len()))
+    }
+
+    /// The full recording, including cuts, on an ordinary 1× movie clock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn full_movie_range(&self, fps: u32) -> Option<(f64, usize)> {
+        let start = self.clip.start_time();
+        let duration = self.clip.end_time() - start;
+        if !duration.is_finite() {
+            return None;
+        }
+        // Each exposure covers one output tick. Round away only floating
+        // point noise at exact frame boundaries, so a minute is 3,600 frames.
+        let frames = (duration * f64::from(fps) - 1e-8).ceil() as usize;
+        (frames >= 2).then_some((start, frames))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn use_full_movie_clock(&mut self) {
+        self.full_movie = true;
     }
 
     pub fn clip(&self) -> &ReplayClip {
@@ -236,19 +265,23 @@ impl ReplayPlayer {
         // Hold handheld motion on the same frame as the skier.
         self.real_clock += dt;
 
-        let auto_speed = self.plan.speed_at(self.replay_time);
-        let playback_speed = if self.paused {
-            0.0
-        } else {
-            self.manual_speed.unwrap_or(auto_speed)
-        };
+        let speed = self
+            .manual_speed
+            .unwrap_or_else(|| self.plan.speed_at(self.replay_time));
+        #[cfg(not(target_arch = "wasm32"))]
+        let speed = if self.full_movie { 1. } else { speed };
+        let playback_speed = if self.paused { 0. } else { speed };
 
         let start = self.clip.start_time();
         let end = self.clip.end_time();
         let before = self.replay_time;
         let elapsed = dt * playback_speed;
         let duration = end - start;
-        let wrapped = duration > 0.0 && before + elapsed > end;
+        #[cfg(not(target_arch = "wasm32"))]
+        let looping = !self.full_movie;
+        #[cfg(target_arch = "wasm32")]
+        let looping = true;
+        let wrapped = looping && duration > 0.0 && before + elapsed > end;
         self.replay_time = if wrapped {
             self.pending_cut = true;
             start + (before - start + elapsed) % duration

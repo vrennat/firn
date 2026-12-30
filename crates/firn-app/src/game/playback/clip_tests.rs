@@ -104,6 +104,63 @@ fn save_holds_the_replay_until_the_export_ends_and_back_only_cancels_it() {
 }
 
 #[test]
+fn the_full_replay_shortcut_offers_a_longer_movie_and_back_cancels_it() {
+    let mut g = replay();
+    let full = MenuActions {
+        map_skier: true,
+        ..Default::default()
+    };
+    assert_eq!(g.full_replay_duration(), None);
+    g.step_clip_shortcuts(full);
+    assert_eq!(g.playback.clip, ClipState::Idle);
+
+    let mut sample = g.last_snapshot.clone();
+    sample.events.clear();
+    g.replay_buffer.clear();
+    for i in 0..=1_680 {
+        sample.time = f64::from(i) / 120.;
+        g.replay_buffer.record(&sample, &[], &[]);
+    }
+    g.enter_replay();
+    assert_eq!(g.full_replay_duration(), Some(14.));
+    g.apply_command(UiCommand::ReplayScrub(8.25));
+    g.apply_command(UiCommand::ReplayToggleSlowMo);
+    let held = pose(&g);
+
+    g.note_open = true;
+    g.step_clip_shortcuts(full);
+    assert_eq!(g.playback.clip, ClipState::Idle);
+    g.note_open = false;
+    g.step_clip_shortcuts(MenuActions { back: true, ..full });
+    assert_eq!(g.playback.clip, ClipState::Idle);
+    g.step_clip_shortcuts(full);
+    assert_eq!(g.playback.clip, ClipState::RequestedFull);
+    assert_eq!(pose(&g), held);
+    step(&mut g, back());
+    assert_eq!(g.playback.clip, ClipState::Cancel);
+    assert_eq!(pose(&g), held);
+    assert_eq!(g.screen, Screen::Replay);
+
+    g.playback.clip = ClipState::Idle;
+    g.step_clip_shortcuts(full);
+    let (start, _) = g
+        .replay_player
+        .as_ref()
+        .unwrap()
+        .full_movie_range(crate::clips::FPS)
+        .unwrap();
+    let bookmark = crate::game::movie::Bookmark::start(&mut g, start).unwrap();
+    g.replay_player.as_mut().unwrap().use_full_movie_clock();
+    g.playback.clip = ClipState::Saving(0.4);
+    g.step_movie(1. / 60.);
+    assert_ne!(pose(&g), held);
+    step(&mut g, back());
+    assert_eq!(g.playback.clip, ClipState::Cancel);
+    bookmark.restore(&mut g);
+    assert_eq!(pose(&g), held);
+}
+
+#[test]
 fn save_needs_an_open_replay_with_nothing_over_it() {
     let mut g = replay();
     let refused = |g: &mut GameSession| {

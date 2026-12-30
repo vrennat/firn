@@ -36,19 +36,71 @@ fn movie_window_is_centered_and_cannot_wrap_across_a_restart() {
     toggle_slow_motion(&mut p);
     toggle_pause(&mut p);
     scrub(&mut p, 7.);
-    let (start, count) = p.movie_range(FPS, SECONDS).unwrap();
+    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
     assert_eq!(count, 720);
     assert!((start - 5.2).abs() < 0.02, "{start}");
     scrub(&mut p, 11.95);
-    let (start, count) = p.movie_range(FPS, SECONDS).unwrap();
+    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
     assert_eq!(count, 720);
     assert!((start - 8.4).abs() < 0.03, "{start}");
     scrub(&mut p, 12.25);
-    let (start, count) = p.movie_range(FPS, SECONDS).unwrap();
+    let (start, count) = p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap();
     assert!((start - 12.).abs() < 0.03, "{start}");
     assert!((194..=202).contains(&count), "{count}");
     assert!(p.is_paused());
     assert_eq!(p.replay_time(), 12.25);
+}
+
+#[test]
+fn full_movie_uses_the_entire_tape_at_one_times_speed_and_stops_at_the_end() {
+    use firn_sim::{snapshot::Snapshot, test_hill::TestHill};
+    let cfg = ReplayConfig::default();
+    let mut tape = ReplayBuffer::for_skiing(&cfg);
+    let mut sample = Snapshot::default();
+    for i in 0..=6_000 {
+        sample.time = f64::from(i) / 120.;
+        tape.record(&sample, &[], &[]);
+    }
+    // The timer resets on the other side of a cut. The movie clock must not.
+    for i in 0..=2_400 {
+        sample.time = f64::from(i) / 120.;
+        tape.record(&sample, &[], &[]);
+    }
+    let hill = TestHill::default();
+    let mut p = ReplayPlayer::new(tape.freeze_through(&sample), &hill, cfg);
+    scrub(&mut p, 40.);
+    toggle_slow_motion(&mut p);
+    let saved = p.clone();
+    assert!(std::ptr::eq(saved.clip(), p.clip()));
+    let end = p.clip().end_time();
+    let (start, count) = p.full_movie_range(FPS).unwrap();
+    assert_eq!(start, p.clip().start_time());
+    assert_eq!(count, 3_600);
+    assert!((end - start - 60.).abs() < 0.009);
+    assert_eq!(p.movie_range(FPS, HIGHLIGHT_SECONDS).unwrap().1, 720);
+
+    p.use_full_movie_clock();
+    scrub(&mut p, start);
+    let frame_dt = 1. / f64::from(FPS);
+    let first = p.step(0., &hill).unwrap();
+    assert_eq!((first.replay_time, first.playback_speed), (start, 1.));
+    let mut crossed_restart = false;
+    let mut last = first;
+    for index in 1..count {
+        let frame = p.step(frame_dt, &hill).unwrap();
+        assert!((frame.replay_time - start - index as f64 * frame_dt).abs() < 1e-8);
+        assert_eq!(frame.playback_speed, 1.);
+        if frame.snapshot.time < last.snapshot.time {
+            assert!(frame.cut);
+            crossed_restart = true;
+        }
+        last = frame;
+    }
+    assert!(crossed_restart);
+    assert!((0. ..=frame_dt + 1e-8).contains(&(end - last.replay_time)));
+    assert_eq!(p.step(0.1, &hill).unwrap().replay_time, end);
+    assert_eq!(saved.replay_time(), 40.);
+    assert!(saved.manual_slow_motion());
 }
 
 fn jump() -> GameSession {
@@ -163,7 +215,14 @@ fn export_jump() {
         game.apply_command(UiCommand::ReplaySaveClip);
         assert_eq!(game.playback.clip, ClipState::Requested);
         clips
-            .start(&gpu, &mut game, format, size, out.clone(), SECONDS)
+            .start(
+                &gpu,
+                &mut game,
+                format,
+                size,
+                out.clone(),
+                HIGHLIGHT_SECONDS,
+            )
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut last: Option<f64> = None;
