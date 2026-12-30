@@ -39,6 +39,10 @@ const MISSED: &str = "Couldn’t join. Check the code or ask for a new one.";
 const UNAVAILABLE: &str = "Can’t reach Firn online. Disconnect to try again.";
 const EXPIRED: &str = "Invite expired. Disconnect to get a new code.";
 const POLL: Duration = Duration::from_millis(3);
+/// The relay sends at most this many unacknowledged game packets.
+const RELAY_WINDOW: usize = 256;
+/// Frames the game can hand off while the network thread is busy.
+const OUTBOX: usize = 64;
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
@@ -82,8 +86,8 @@ impl Room {
             return Err("Finishing your last connection. Try again shortly.".into());
         }
         let worker = Arc::new(Worker);
-        let (notify, receive) = sync_channel(256);
-        let (post, outgoing) = sync_channel(64);
+        let (notify, receive) = sync_channel(RELAY_WINDOW);
+        let (post, outgoing) = sync_channel(OUTBOX);
         let state = Arc::new(State::default());
         let shared = state.clone();
         thread::Builder::new()
@@ -477,7 +481,7 @@ mod tests {
     #[test]
     fn covered_window_stays_paired_and_resumes_at_a_fresh_greeting() {
         let now = Instant::now();
-        let (notify, receive) = sync_channel(256);
+        let (notify, receive) = sync_channel(RELAY_WINDOW);
         let mut s = Session::new(true, now);
         assert_eq!(
             s.accept(Packet::Text("PAIRED".into()), now, &notify),

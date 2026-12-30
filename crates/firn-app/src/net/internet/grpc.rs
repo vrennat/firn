@@ -14,11 +14,13 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use super::Packet;
+use super::{OUTBOX, Packet, RELAY_WINDOW};
 use bytes::Bytes;
 use h2::{RecvStream, SendStream, client};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Version, header};
-use std::{future::poll_fn, pin::pin, sync::Arc, task::Poll, thread, time::Duration};
+use std::{
+    future::poll_fn, net::SocketAddr, pin::pin, sync::Arc, task::Poll, thread, time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpStream, lookup_host},
@@ -42,9 +44,11 @@ const MESSAGE: usize = 1 + 2 + LIMIT;
 const GAME: u8 = (1 << 3) | 2;
 const CONTROL: u8 = (2 << 3) | 2;
 
-const SEND_QUEUE: usize = 64;
-// One relay delivery window plus the two host control messages.
-const READ_QUEUE: usize = 256 + 2;
+// If the writer is briefly descheduled, the room can acknowledge a whole
+// delivery window, empty the game outbox and send a greeting and Away.
+const SEND_QUEUE: usize = RELAY_WINDOW + OUTBOX + 2;
+// The host can also receive INVITE and PAIRED before the room next runs.
+const READ_QUEUE: usize = RELAY_WINDOW + 2;
 /// Bytes the relay may send before we hand its earlier ones to the worker.
 const READ_WINDOW: u32 = 16 * 1024;
 /// Bytes h2 may hold for a slow connection.
@@ -86,7 +90,7 @@ impl Socket {
                 // as soon as the call ends, so neither the room nor the UI waits.
                 let _guard = worker;
                 let Ok(runtime) = runtime() else { return };
-                runtime.block_on(run(&host, code.as_deref(), to_send, received));
+                runtime.block_on(run(&host, code, to_send, received));
             })
             .map_err(drop)?;
         Ok(Self { outgoing, incoming })
@@ -132,7 +136,7 @@ fn runtime() -> Result<Runtime, ()> {
         .map_err(drop)
 }
 
-async fn run(host: &str, code: Option<&str>, to_send: Receiver<Bytes>, received: Sender<Packet>) {
+async fn run(host: &str, code: Option<String>, to_send: Receiver<Bytes>, received: Sender<Packet>) {
     let mut driver = None;
     let call = async {
         let opening = async {
@@ -166,9 +170,23 @@ async fn race<T>(a: impl Future<Output = T>, b: impl Future<Output = T>) -> T {
     .await
 }
 
+/// Keep the resolver's first choice, but try the other address family
+/// second. Several unreachable IPv6 addresses must not exhaust OPEN.
+fn fallback(addresses: &mut [SocketAddr]) {
+    if let [first, rest @ ..] = addresses
+        && let Some(i) = rest
+            .iter()
+            .position(|next| next.is_ipv4() != first.is_ipv4())
+    {
+        rest[..=i].rotate_right(1);
+    }
+}
+
 async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
+    let mut addresses: Vec<_> = lookup_host((host, 443)).await.map_err(drop)?.collect();
+    fallback(&mut addresses);
     let mut tcp = None;
-    for address in lookup_host((host, 443)).await.map_err(drop)? {
+    for address in addresses {
         if let Ok(Ok(stream)) = timeout(DIAL, TcpStream::connect(address)).await {
             tcp = Some(stream);
             break;
@@ -202,7 +220,7 @@ async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
 async fn open<T>(
     io: T,
     host: &str,
-    code: Option<&str>,
+    code: Option<String>,
     driver: &mut Option<JoinHandle<()>>,
 ) -> Result<(SendStream<Bytes>, RecvStream), ()>
 where
@@ -221,9 +239,9 @@ where
         let _ = connection.await;
     }));
     let mut client = client.ready().await.map_err(drop)?;
-    let (response, mut send) = client
-        .send_request(request(host, code)?, false)
-        .map_err(drop)?;
+    let headers = request(host, code.as_deref())?;
+    drop(code);
+    let (response, mut send) = client.send_request(headers, false).map_err(drop)?;
     // The relay may hold its headers until it has a first message.
     write(&mut send, encode(Packet::Text("READY".into()))?).await?;
     let response = response.await.map_err(drop)?;
@@ -255,13 +273,20 @@ fn request(host: &str, code: Option<&str>) -> Result<Request<()>, ()> {
 /// A redirect is just another status that is not 200. A `grpc-status` among
 /// the headers means the call ended before it began.
 fn accepted(status: StatusCode, headers: &HeaderMap) -> bool {
-    let grpc = headers
-        .get(header::CONTENT_TYPE)
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let grpc = types
+        .next()
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
         .is_some_and(|v| matches!(v.trim(), "application/grpc" | "application/grpc+proto"));
-    let plain = headers.get("grpc-encoding").is_none_or(|v| v == "identity");
-    status == StatusCode::OK && grpc && plain && !headers.contains_key("grpc-status")
+    let mut encodings = headers.get_all("grpc-encoding").iter();
+    let plain = encodings.next().is_none_or(|v| v == "identity");
+    status == StatusCode::OK
+        && grpc
+        && types.next().is_none()
+        && plain
+        && encodings.next().is_none()
+        && !headers.contains_key("grpc-status")
 }
 
 /// Runs both directions until either ends. Neither waits for the other, so
@@ -349,7 +374,9 @@ fn decode(frame: &[u8]) -> Result<Packet, ()> {
     let (tag, rest) = frame.split_first().ok_or(())?;
     let (len, data) = match rest {
         [a, data @ ..] if *a < 0x80 => (usize::from(*a), data),
-        [a, b, data @ ..] if *b < 0x80 => (usize::from(*a & 0x7f) | (usize::from(*b) << 7), data),
+        [a, b, data @ ..] if (1..0x80).contains(b) => {
+            (usize::from(*a & 0x7f) | (usize::from(*b) << 7), data)
+        }
         _ => return Err(()),
     };
     if len != data.len() || !(1..=LIMIT).contains(&len) {
@@ -582,6 +609,81 @@ mod tests {
         assert!(!check(200, &[("content-type", "application/grpc-web")]));
         assert!(!check(200, &[grpc, ("grpc-encoding", "gzip")]));
         assert!(!check(200, &[grpc, ("grpc-status", "7")]));
+    }
+
+    #[test]
+    fn dial_tries_both_families_before_repeating_one() {
+        let v6 = |last| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, last], 443));
+        let v4 = |last| SocketAddr::from(([192, 0, 2, last], 443));
+        let mut both = [v6(1), v6(2), v6(3), v4(1), v4(2)];
+        fallback(&mut both);
+        assert_eq!(both, [v6(1), v4(1), v6(2), v6(3), v4(2)]);
+        let mut only = [v4(1), v4(2)];
+        fallback(&mut only);
+        assert_eq!(only, [v4(1), v4(2)]);
+        fallback(&mut []);
+    }
+
+    #[test]
+    fn a_delayed_writer_holds_one_ack_window_and_a_full_game_outbox() {
+        let (received, incoming) = mpsc::channel(READ_QUEUE);
+        let (outgoing, mut writer) = mpsc::channel(SEND_QUEUE);
+        let mut room = Socket { outgoing, incoming };
+        // The relay can deliver all 256 outstanding messages while this
+        // thread is paused. The connection may then take its own turn off.
+        for i in 0..256 {
+            received.try_send(Packet::Binary(vec![i as u8])).unwrap();
+        }
+        for i in 0..256 {
+            assert_eq!(room.read(), Ok(Some(Packet::Binary(vec![i as u8]))));
+            assert!(
+                room.send(Packet::Text("ACK".into())).is_ok(),
+                "ACK {}",
+                i + 1
+            );
+        }
+        for i in 0..64 {
+            room.send(Packet::Binary(vec![i])).unwrap();
+        }
+        // A covered window can also send its last greeting and Away.
+        for _ in 0..2 {
+            room.send(Packet::Binary(vec![1])).unwrap();
+        }
+        assert!(room.send(Packet::Binary(vec![2])).is_err());
+        for _ in 0..256 {
+            assert_eq!(
+                writer.try_recv().unwrap(),
+                encode(Packet::Text("ACK".into())).unwrap()
+            );
+        }
+        for i in 0..64 {
+            assert_eq!(
+                writer.try_recv().unwrap(),
+                encode(Packet::Binary(vec![i])).unwrap()
+            );
+        }
+        assert_eq!(writer.len(), 2);
+    }
+
+    #[test]
+    fn reject_noncanonical_lengths_and_ambiguous_headers() {
+        assert!(decode(&[GAME, 0x81, 0, 1]).is_err());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/grpc"),
+        );
+        assert!(accepted(StatusCode::OK, &headers));
+        headers.append(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+        assert!(!accepted(StatusCode::OK, &headers));
+        headers.remove(header::CONTENT_TYPE);
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/grpc"),
+        );
+        headers.insert("grpc-encoding", HeaderValue::from_static("identity"));
+        headers.append("grpc-encoding", HeaderValue::from_static("gzip"));
+        assert!(!accepted(StatusCode::OK, &headers));
     }
 
     // An in-memory relay with a window far smaller than one packet, talking
