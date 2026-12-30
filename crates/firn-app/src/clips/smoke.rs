@@ -42,7 +42,10 @@ pub(crate) fn save(
     if game.playback.clip != ClipState::Requested {
         return Err("No replay for clip".into());
     }
-    clips.start(gpu, game, format, size, folder.to_owned(), 1)?;
+    // The CLI accepts a relative --out, while the native movie encoders
+    // require a local absolute path. Keep the ordinary Windows drive prefix.
+    let folder = std::path::absolute(folder).map_err(|err| err.to_string())?;
+    clips.start(gpu, game, format, size, folder, 1)?;
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut frames = 0;
     while let Some(job) = &clips.job {

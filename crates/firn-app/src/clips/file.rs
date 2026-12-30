@@ -97,7 +97,7 @@ impl Movie {
 
     fn stage(folder: &Path, stamp: u128) -> io::Result<Self> {
         directory(folder)?;
-        let mut dir = fs::DirBuilder::new();
+        let dir = &mut fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
