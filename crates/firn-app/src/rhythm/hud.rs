@@ -123,6 +123,7 @@ fn award(link: Link) -> String {
         Move::Carve => "Carve",
         Move::Launch => "Takeoff",
         Move::Grind => "Grind",
+        Move::Slide if let Some(degrees) = link.rail_spin => &format!("Rail {degrees}°"),
         Move::Slide => "Slide",
         Move::Pop => "Pop off",
         Move::Spin => "Rotation",
@@ -207,7 +208,9 @@ pub(super) fn score(ctx: &Context, theme: &UiTheme, game: &GameSession, line: &L
             p.circle_filled(at(x(t), 48.), (3.4 + 1.9 * a.strength) * scale, ink);
         }
     }
-    let last = line.last.filter(|link| line.time - link.at < 1.15);
+    let last = line
+        .latest_award()
+        .filter(|link| line.time - link.at < 1.15);
     let (caption, ink) = match last {
         Some(link) => (award(link), theme.accent_warm()),
         None if line.time < 5. => ("Turn, jump or grind on beat".into(), theme.text_primary()),
@@ -323,7 +326,7 @@ pub(super) fn arcade(
             super::slalom::Side::Right => "Missed right",
         };
         (text.into(), dim)
-    } else if let Some(link) = line.last.filter(|l| line.time - l.at < 1.16) {
+    } else if let Some(link) = line.latest_award().filter(|l| line.time - l.at < 1.16) {
         (award(link), frost)
     } else if line.time < 4. {
         ("Carve between matching poles".into(), bright)

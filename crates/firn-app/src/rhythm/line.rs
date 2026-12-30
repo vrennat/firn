@@ -11,10 +11,13 @@ use firn_sim::{
 };
 use glam::{DVec2, Vec3Swizzles};
 
+mod rotations;
+
 pub(super) const WINDOW: f64 = 0.18;
 pub(super) const PREVIEW: f64 = 2.4;
 // Sim only confirms departure after 120 ms clear of the snow. Judge the lip.
 const TAKEOFF_DELAY: f64 = 0.12;
+const RAIL_BONUS: usize = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Move {
@@ -51,6 +54,8 @@ pub(super) struct Link {
     pub at: f64,
     pub offset: f64,
     pub action: Move,
+    // A slide with a measured turn keeps the ordinary rail effects.
+    pub rail_spin: Option<u16>,
     pub points: usize,
     pub point: DVec2,
 }
@@ -68,6 +73,8 @@ pub(super) struct Line {
     pub gates_total: usize,
     pub score: usize,
     pub last: Option<Link>,
+    rail_bonus: Option<Link>,
+    turns: rotations::Turns,
     next: usize,
     last_gate_hit: Option<usize>,
     right: Option<bool>,
@@ -91,6 +98,8 @@ impl Line {
             hits: 0,
             score: 0,
             last: None,
+            rail_bonus: None,
+            turns: Default::default(),
             next: 0,
             last_gate_hit: None,
             right: None,
@@ -98,6 +107,14 @@ impl Line {
             in_flight: false,
             grabbed_at: None,
         }
+    }
+
+    // A between-beat spin is visible without replacing a pending landing
+    // verdict or a link that can still be upgraded by the dismount.
+    pub fn latest_award(&self) -> Option<Link> {
+        self.rail_bonus
+            .filter(|bonus| self.last.is_none_or(|last| bonus.at > last.at))
+            .or(self.last)
     }
 
     pub fn upcoming(&self) -> impl Iterator<Item = Accent> + '_ {
@@ -216,6 +233,8 @@ impl Line {
             self.right = None;
             self.trace = Trace::default();
             self.last = None;
+            self.rail_bonus = None;
+            self.turns = Default::default();
             self.chain = 0;
             // The ridge is still drawn on a bail or a restart. A zero
             // projection axis paints a single contour over the entire slope.
@@ -227,6 +246,7 @@ impl Line {
         }
         self.follow(dt, s);
         if s.velocity.length_squared() < 9. {
+            self.turns = Default::default();
             self.trace = Trace::default();
             self.in_flight = false;
             self.grabbed_at = None;
@@ -285,6 +305,19 @@ impl Line {
             .events
             .iter()
             .any(|e| matches!(e, SimEvent::RailOn { .. }));
+        // A display frame can contain both a dismount and a new contact.
+        // Never bridge that gap, even when both snapshots show a grind.
+        if rail
+            || landing
+            || lift
+            || s.events
+                .iter()
+                .any(|e| matches!(e, SimEvent::RailOff { .. }))
+        {
+            self.turns = Default::default();
+        }
+        let rail_spin = self.turns.read(self.time, &s.grind);
+        let spin_bonus = if rail_spin.is_some() { RAIL_BONUS } else { 0 };
         // Firn normally judges the trick a few tenths after contact. Upgrade
         // that landing in place. The verdict never consumes another accent.
         if !landing
@@ -314,6 +347,9 @@ impl Line {
         if let Some(old) = self.last {
             let upgrade = match old.action {
                 Move::Slide | Move::Grind if pop => Some((Move::Pop, 0.)),
+                Move::Slide | Move::Grind if rail_spin.is_some() && old.rail_spin.is_none() => {
+                    Some((Move::Slide, 0.))
+                }
                 Move::Carve if rail => Some((Move::Grind, 0.)),
                 Move::Launch if rail && short_hop => Some((Move::Grind, -TAKEOFF_DELAY)),
                 Move::Carve if lift => Some((Move::Launch, TAKEOFF_DELAY)),
@@ -322,16 +358,22 @@ impl Line {
             if let Some((action, delay)) = upgrade {
                 let offset = old.offset + (self.time - old.at) - delay;
                 if offset.abs() <= WINDOW {
-                    let points = action.base() * self.multiplier();
+                    // A pop after a linked spin can bank a landing, but
+                    // cannot downgrade the spin or spend the beat twice.
+                    self.in_flight = matches!(action, Move::Launch | Move::Pop);
+                    if old.rail_spin.is_some() {
+                        return;
+                    }
+                    let points = (action.base() + spin_bonus) * self.multiplier();
                     self.score += points - old.points;
                     self.last = Some(Link {
                         at: self.time,
                         action,
+                        rail_spin,
                         point,
                         points,
                         offset,
                     });
-                    self.in_flight = action != Move::Grind;
                     return;
                 }
             }
@@ -342,7 +384,21 @@ impl Line {
         // Posts need an intentional turn on loaded skis. Neither
         // automatic steering, carrying an edge nor a previous jump
         // can claim one. A linked landing can still pay its bonus.
-        let action = if let Some(side) = gate
+        let action = if rail_spin.is_some() {
+            if gate.is_some() || offset.abs() > WINDOW {
+                self.score += RAIL_BONUS;
+                self.rail_bonus = Some(Link {
+                    at: self.time,
+                    offset: f64::INFINITY,
+                    action: Move::Slide,
+                    rail_spin,
+                    points: RAIL_BONUS,
+                    point,
+                });
+                return;
+            }
+            Move::Slide
+        } else if let Some(side) = gate
             && !bank
         {
             if pass != Some(side) || off_snow {
@@ -400,13 +456,14 @@ impl Line {
         let points = if matches!(action, Move::Trick(_)) {
             Move::Land.base() * multiplier + (action.base() - Move::Land.base())
         } else {
-            action.base() * multiplier
+            (action.base() + spin_bonus) * multiplier
         } + if bank && timed { 200 * multiplier } else { 0 };
         self.score += points;
         self.last = Some(Link {
             at: self.time,
             offset,
             action,
+            rail_spin,
             points,
             point,
         });
@@ -755,6 +812,147 @@ mod tests {
             assert!((link.offset - 0.06).abs() < 1e-6);
             assert!(!run.in_flight);
         }
+    }
+
+    #[test]
+    fn box_grades_the_actual_turn_not_the_stick_press() {
+        use crate::rhythm::Stage;
+        use firn_sim::input::{Buttons, InputFrame};
+
+        // A short push settles across the box. Release and push again
+        // while steering is live to finish switch, between the accents.
+        for (sign, again) in [(1., false), (-1., true), (1., true)] {
+            let (mut stage, mut run) = Stage::course(line().chart, 4.);
+            let mut contact_frames = 0;
+            for frame in 1..=210 {
+                let mut steer = 0.;
+                if stage.snap.grind.on {
+                    contact_frames += 1;
+                    if contact_frames <= 6 || again && (11..=13).contains(&contact_frames) {
+                        steer = sign;
+                    }
+                }
+                let input = InputFrame::from_axes(steer, 0., 0., 0., Buttons::default());
+                stage.advance(&mut run, frame as f64 / 60. - LEAD, input, false);
+                if contact_frames == 47 {
+                    let angle = stage.snap.grind.yaw.to_degrees().abs();
+                    let target = if again { 180. } else { 90. };
+                    assert!((angle - target).abs() < 2., "yaw={angle}");
+                    let award = run.latest_award().unwrap();
+                    assert_eq!(award.rail_spin, again.then_some(180));
+                    assert_eq!(run.score, if again { 350 } else { 200 });
+                    assert_eq!((run.hits, run.chain), (1, 1));
+                }
+            }
+            assert!(contact_frames > 47);
+            assert_eq!(run.latest_award().unwrap().rail_spin, None);
+            assert_eq!(run.score, if again { 550 } else { 500 });
+            assert_eq!((run.hits, run.chain), (2, 2));
+        }
+    }
+
+    fn half_turn(run: &mut Line, start: f64) {
+        let mut s = turn(true);
+        s.grind.on = true;
+        s.grind.speed = 24.;
+        for tick in 0..=30 {
+            s.grind.yaw = -std::f64::consts::PI * f64::from(tick) / 30.;
+            run.step(f64::from(tick) / 60. + start, &s);
+        }
+    }
+
+    #[test]
+    fn a_rail_rotation_links_once_or_earns_a_trick_between_beats() {
+        for (start, timed) in [(0.02, false), (0.39, true), (0.53, true), (0.62, true)] {
+            let mut run = line();
+            run.chain = 3;
+            half_turn(&mut run, start);
+            let award = run.latest_award().unwrap();
+            assert_eq!(award.rail_spin, Some(180));
+            assert_eq!(award.offset.abs() <= WINDOW, timed);
+            assert_eq!(run.score, if timed { 900 } else { 150 });
+            assert_eq!(run.hits, usize::from(timed));
+            assert_eq!(run.chain, 3 + run.hits);
+            assert!(!run.in_flight);
+        }
+    }
+
+    #[test]
+    fn snapshots_on_either_side_of_a_reentry_cannot_share_rotation() {
+        use firn_sim::grind::Matter;
+        for interruption in [
+            vec![SimEvent::Restart],
+            vec![SimEvent::Crash { energy: 15. }],
+            vec![
+                SimEvent::RailOff {
+                    matter: Matter::Steel,
+                    exit: Exit::End,
+                },
+                SimEvent::RailOn {
+                    matter: Matter::Plastic,
+                    speed: 1.,
+                },
+            ],
+        ] {
+            let mut run = line();
+            let mut s = turn(true);
+            s.grind.on = true;
+            s.grind.speed = 10.;
+            for tick in 0..=30 {
+                if tick == 15 {
+                    s.events.clone_from(&interruption);
+                }
+                s.grind.yaw = f64::from(tick * 6).to_radians();
+                run.step(f64::from(tick) / 60., &s);
+                s.events.clear();
+            }
+            assert_eq!(run.score, 0);
+            assert!(run.latest_award().is_none());
+        }
+    }
+
+    #[test]
+    fn a_rail_rotation_does_not_claim_a_gate_or_replace_a_pending_landing() {
+        let mut run = line();
+        run.chart.accents[0].gate = Some(Side::Left);
+        run.in_flight = true;
+        let mut s = turn(false);
+        s.events = vec![SimEvent::Landing { speed: 4. }];
+        run.step(0.48, &s);
+        half_turn(&mut run, 0.5);
+        assert_eq!(run.latest_award().unwrap().rail_spin, Some(180));
+        assert!(run.latest_award().unwrap().offset.abs() > WINDOW);
+        assert_eq!(run.score, 300 + 150);
+        s.events = vec![SimEvent::Trick {
+            trick: Trick {
+                spins: 1,
+                ..Default::default()
+            },
+            landed: Landed::Clean,
+        }];
+        run.step(1.03, &s);
+        assert_eq!(run.score, 600 + 150);
+        assert_eq!((run.gates_hit, run.hits, run.chain), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_pop_after_a_linked_rotation_can_still_bank_one_landing() {
+        let mut run = line();
+        half_turn(&mut run, 0.59);
+        let mut s = turn(true);
+        s.mode = SkierMode::Airborne;
+        s.events.push(SimEvent::RailOff {
+            matter: firn_sim::grind::Matter::Plastic,
+            exit: Exit::Pop,
+        });
+        run.step(1.12, &s);
+        assert_eq!(run.score, 450);
+        assert!(run.in_flight);
+        s.mode = SkierMode::Skiing;
+        s.events = vec![SimEvent::Landing { speed: 3. }];
+        run.step(1.57, &s);
+        run.step(1.58, &s);
+        assert_eq!((run.score, run.hits, run.chain), (750, 1, 1));
     }
 
     #[test]
