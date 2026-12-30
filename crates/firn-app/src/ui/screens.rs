@@ -743,7 +743,7 @@ fn paint_run_card(
     screen: Rect,
     scale: f32,
 ) {
-    let size = vec2(368.0, 164.0) * scale;
+    let size = vec2(368.0, 256.0) * scale;
     let card = Rect::from_min_size(
         pos2(
             screen.right() - size.x - 28.0 * scale,
@@ -784,6 +784,10 @@ fn paint_run_card(
         ("Top speed", units.speed_text(stats.top_speed)),
         ("Vertical", units.height_text(stats.vertical)),
         ("Distance", units.distance_text(stats.distance)),
+        ("Banked score", session.score.banked.to_string()),
+        ("Best combo", session.score.best.to_string()),
+        ("Technique", session.score.technique.to_string()),
+        ("Tricks & rails", session.score.freestyle.to_string()),
     ]
     .into_iter()
     .enumerate()

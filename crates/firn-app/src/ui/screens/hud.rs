@@ -110,7 +110,16 @@ pub(super) fn draw_skiing(
     }
 
     if session.settings.hud == HudMode::Minimal && session.camera.mode != CamMode::Scout {
-        corner::on_snow(&fg, scale, || corner::speed(&fg, theme, session, scale));
+        corner::on_snow(&fg, scale, || {
+            corner::speed(&fg, theme, session, scale);
+            if session.race.on().is_none()
+                && session.expedition.is_none()
+                && !session.ride.is_playing_back()
+                && session.finishes.arrival().is_none()
+            {
+                corner::combo(&fg, theme, &session.score, scale);
+            }
+        });
     }
 
     // The clock of a race course.

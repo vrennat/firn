@@ -46,6 +46,58 @@ pub(super) fn on_snow<T>(p: &egui::Painter, scale: f32, draw: impl FnOnce() -> T
     result
 }
 
+/// The left edge stays clear of the landing and rail alignment cues.
+pub(super) fn combo(p: &egui::Painter, theme: &UiTheme, score: &crate::game::score::Score, s: f32) {
+    let Some((action, gain)) = &score.last else {
+        return;
+    };
+    let at = p.clip_rect().left_top() + vec2(28., 79.) * s;
+    let color = if *gain == 0 {
+        theme.accent_warm()
+    } else {
+        theme.accent()
+    };
+    let label = if *gain == 0 {
+        action.clone()
+    } else {
+        format!("{action}  +{gain}")
+    };
+    p.text(
+        at,
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(17. * s),
+        color,
+    );
+    if score.pending == 0 {
+        return;
+    }
+    let total = p.text(
+        at + vec2(0., 27.) * s,
+        Align2::LEFT_CENTER,
+        score.pending.to_string(),
+        FontId::monospace(29. * s),
+        theme.text_primary(),
+    );
+    if score.links > 1 {
+        p.text(
+            total.right_center() + vec2(9., 2.) * s,
+            Align2::LEFT_CENTER,
+            format!("×{}", score.multiplier),
+            FontId::proportional(22. * s),
+            theme.accent_warm(),
+        );
+    }
+    let start = at + vec2(0., 49.) * s;
+    let length = vec2(138., 0.) * s;
+    for (width, ink) in [
+        (1., Color32::from_black_alpha(112)),
+        (score.remaining, color),
+    ] {
+        p.line_segment([start, start + length * width], Stroke::new(2.5 * s, ink));
+    }
+}
+
 pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scale: f32) {
     let snap = &game.last_snapshot;
     let on_rail = game.slide.is_some_and(|s| s.exit.is_none());

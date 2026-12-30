@@ -196,6 +196,10 @@ impl GameSession {
                 self.replay_buffer.clear();
             }
             Slide::tick(&mut self.slide, tick);
+            let was_complete = completed;
+            if !playback && !ending {
+                self.score.tick(tick);
+            }
             self.replay_buffer.record(tick, &[], &[]);
             if !playback && let Some(e) = &mut self.expedition {
                 let before = e.outcome;
@@ -221,6 +225,9 @@ impl GameSession {
                     completed |= self.finishes.arrival().is_some_and(|a| a.is_target);
                     self.finish_chime = true;
                 }
+            }
+            if completed && !was_complete {
+                self.score.bank();
             }
         });
         if let Some(slide) = &mut self.slide

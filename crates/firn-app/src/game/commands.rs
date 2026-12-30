@@ -37,6 +37,7 @@ impl GameSession {
         self.reset_replay_snow_state();
         self.trail.record(&self.last_snapshot);
         self.stats.record(&self.last_snapshot);
+        self.score = score::Score::default();
         self.sync_settings_to_subsystems();
         self.crash_timer = 0.0;
         self.hints.restart();

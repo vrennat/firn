@@ -68,6 +68,11 @@ fn basics(session: &GameSession, device: InputDevice) -> Vec<Answer> {
     } else {
         rows.extend([
             (
+                "How do I score?",
+                "Link carves, slides and tricks up to ×5. Ride out 5 s to bank. Falls break the combo.",
+                None,
+            ),
+            (
                 "Where do I restart?",
                 "Hold for the top of this run, or your pin if it has one. You can remove the pin in Pause.",
                 Some(HoldRestart),
@@ -190,7 +195,7 @@ pub(super) fn draw_controls(
                 (Flip, "Pull back or push forward in the air to flip"),
                 (Grab, "Reach left for mute or right for tail"),
                 (Grab, "Reach up for truck driver or down for safety"),
-                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Turn, "On a box, tap to angle or hold to spin"),
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
             "Carve   •   Release the left trigger to wind up. After a carve, center the left stick and push sideways early in the air.",
@@ -205,7 +210,7 @@ pub(super) fn draw_controls(
                 ),
                 (Flip, "Pull back or push forward in the air to flip"),
                 (Grab, "Grab in the air and release before landing"),
-                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Turn, "On a box, tap to angle or hold to spin"),
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
             "Trigger Turns   •   Release both triggers before a new squeeze. Spin or flip with the right stick and grab with the left.",
@@ -216,7 +221,7 @@ pub(super) fn draw_controls(
                 (Spin, "Hold at takeoff to spin"),
                 (Flip, "Pull back or push forward in the air to flip"),
                 (Grab, "Grab in the air and release before landing"),
-                (Turn, "On a rail, tap to turn or hold to spin off"),
+                (Turn, "On a box, tap to angle or hold to spin"),
                 (Switch, "Land a 180 backwards, then turn forward"),
             ],
             if layout == SkiControls::Classic {
@@ -442,7 +447,7 @@ fn basics_fit_every_layout_and_device_on_small_and_large_screens() {
                     frame(&mut game);
                     let labels = frame(&mut game);
                     let rows = basics(&game, device);
-                    assert_eq!(rows.len(), 7 + usize::from(expedition), "{case}");
+                    assert_eq!(rows.len(), 8, "{case}");
                     for text in rows.iter().flat_map(|row| [row.0, row.1]) {
                         assert!(labels.iter().any(|(t, _)| t == text), "{text}: {case}");
                     }

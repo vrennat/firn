@@ -178,7 +178,7 @@ fn panel(
         )
     } else {
         (
-            screen.right_bottom() - vec2(28., 238.) * scale,
+            screen.right_bottom() - vec2(28., 330.) * scale,
             368. * scale,
         )
     };

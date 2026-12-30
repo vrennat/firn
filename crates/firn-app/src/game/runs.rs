@@ -355,6 +355,7 @@ impl GameSession {
         );
         self.trail.record(&self.last_snapshot);
         self.stats = RunStats::default();
+        self.score = score::Score::default();
         self.stats.record(&self.last_snapshot);
         self.replay_buffer.record(&self.last_snapshot, &[], &[]);
         self.set_screen(Screen::Skiing);

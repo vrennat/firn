@@ -407,6 +407,7 @@ pub struct GameSession {
     /// Back from a run returns to the menu that opened the mountain.
     pub(crate) overview_return: OverviewOrigin,
     pub stats: RunStats,
+    pub score: score::Score,
     /// Clock and poles of the race courses here, if there are any.
     pub race: race::RaceDay,
     /// Ski-through finish portal crossings and non-blocking arrival feedback.
@@ -540,6 +541,7 @@ impl GameSession {
             finishes: finishes::FinishTracker::default(),
             finish_chime: false,
             stats: RunStats::default(),
+            score: score::Score::default(),
             wardrobe: None,
             fps: 0.0,
             note_open: false,
