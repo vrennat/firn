@@ -1,9 +1,24 @@
 # Multiplayer
 
-State: stage 1 is built. Two games on one network see each other ski, and each
-other's tracks and spray, and feel the tracks. Not yet tried between two Macs, see
-"What stage 1 has so far". Nothing is online, and putting anything online needs
-The player's go first.
+Two native games can ski together on a trusted home network. Players can
+also pair over an existing Tailscale network on macOS and Windows. Each
+skier sees the other’s turns and spray, and both can ski over shared tracks.
+
+## Playing online with one friend
+
+In **Ski together**, choose **Host with Tailscale** and **Join with Tailscale**.
+Each player enters the other player’s Tailscale IPv4 address. The command-line
+equivalents are `--tailscale-host <joiner-ip>` and `--tailscale-join <host-ip>`.
+Both computers need the same build and a trusted route between them.
+Pick **Meet at Bell House** to match the starting point and conditions.
+
+This is a separate connection mode. The game checks which local address
+would reach the given peer, verifies the active tunnel interface and binds
+to both that address and interface. Only the named peer can play. The
+host listens on TCP 47811. A changed route ends the session. Tailscale
+handles transport and peer access, which can include a relay. Firn has no
+public room directory, pairing code or independent identity check. Do not
+forward ports or give a stranger access to your private network.
 
 Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
 the combined plan.
@@ -173,9 +188,9 @@ connects only when a player hosts or joins. Local Skiers run offline.
 - **Another mountain or other snow.** The two do not meet, and the corner says
   where the other one is. The connection stays, and they meet once both are in
   the same place. The host does not decide for the guest.
-- **Which network.** The one this Mac uses for everything that has no way of its own,
-  and only if its address there is a private IPv4 one. Tailscale's 100.64.0.0/10 is
-  refused, because it may go through relays on the internet. The host listens on
+- **Which network for local play.** The one this Mac uses for everything that has no way of its own,
+  and only if its address there is a private IPv4 one. Local play refuses 100.64.0.0/10.
+  Use the separate Tailscale option for a tunnel. The host listens on
   that one address and on no other. Both sides talk only to an address that shares
   the first 22 bits with their own. Before each call the guest also asks the system
   which of its addresses that call would leave from, which sends nothing, and does not

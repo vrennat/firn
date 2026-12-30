@@ -2,7 +2,7 @@
 
 Ski from the summit to the village, catch the gondola and follow your tracks
 back down. Firn is a freeride skiing game in Rust with 13 connected runs on
-Alderhorn, three terrain parks, offline skiers and two-player LAN skiing.
+Alderhorn, three terrain parks, offline skiers and two-player skiing over LAN or Tailscale.
 
 https://github.com/user-attachments/assets/79ad134e-5807-4bd7-8346-f835b7413a5d
 
@@ -169,13 +169,21 @@ snow run past the skier, use `--capture spray-sluff` with
 
 ### Two computers, one mountain
 
-Use the same build on two native clients on a trusted home network. Open
-**Ski together** on the title screen. Pick **Host a run** on one computer.
-On the other, pick **Join a friend** and enter the address the host shows.
+Use the same build and open **Ski together** on the title screen.
+
+- **Online with a friend on Mac or Windows** — Both computers need to be
+  on the same trusted Tailscale network and able to reach each other on
+  TCP port 47811. Pick **Host with Tailscale** on one computer and **Join
+  with Tailscale** on the other. Each player enters the other computer’s
+  Tailscale IPv4 address and confirms. Use the address beginning with
+  `100.` shown in Tailscale. Keep it private. Leave router settings alone.
+- **On a trusted home network** — Pick **Host a run** on one computer.
+  On the other, pick **Join a friend** and enter the address the host shows.
+
 Both players can then pick **Meet at Bell House** to start on Bell Run in
 Bluebird powder. Each can take a different lift.
 
-To start together at Freight Yard from the command line, run this on the first computer.
+For a local game at Freight Yard, run this on the first computer.
 
 ```bash
 cargo run --release -p firn-app -- --host --drop 8
@@ -194,13 +202,11 @@ pins alone. Both skiers leave tracks you can ski across. You share the same
 mountain and weather. If one of you leaves, the other skis on. You can
 join again at any time.
 
-The game talks to the other computer directly, without a server, and tries to stay on the
-network yours uses for everything else, if that is a home network. It cannot be sure
-of that. Turn VPNs off first: one that all traffic goes through, or one with the same
-private addresses as your home, can look like it, and then the game would use it, or at
-least knock there once. There is no password: anyone on your network can take the place
-of your friend and keep it just by repeating one greeting. What exactly is checked is in
-[docs/multiplayer.md](docs/multiplayer.md).
+Firn has no account or password check. In Tailscale mode it accepts only
+the specified peer address over the tunnel. In local mode, anyone on the
+same network can take the open spot. A VPN may resemble your home network.
+For a local game, check which network you are using before hosting. See
+[network checks](docs/multiplayer.md) for details.
 
 ### Browser (WebGPU)
 
@@ -364,6 +370,15 @@ On rails, ski up to one and the skier gets on by themselves; tap to the side to 
 skis, hold to spin, crouch and flick up to pop off, to the side you hold. A loaded ski
 takes longer to start rotating. In a pipe, steer left up one wall and right up the next.
 Centre the stick to coast or steer down the pipe to leave the line.
+
+### Local soundtrack
+
+In a native build with the `rhythm` feature, put a stereo 48 kHz PCM16 WAV
+named `01.wav` and a UTF-8 text file named `01.txt` in the `Music/Firn`
+folder in your home directory. Put the track title on the first line and
+artist on the second. A second pair can use `02.wav` and `02.txt`.
+Launch the game and choose **Play** on the title or pause screen. The
+soundtrack starts off and stays out of exported clips.
 
 ### Replay and photo mode
 
