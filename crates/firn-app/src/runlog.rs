@@ -851,11 +851,13 @@ mod tests {
         assert_eq!(old.rail_guide, 0.);
         assert!(!old.rail_seats);
         assert!(!old.rail_tips);
+        assert!(!old.rail_release);
         assert!(!old.link_pivots);
         assert!(!old.switch_slash);
         assert!(defaults.rail_guide > 0.);
         assert!(defaults.rail_seats);
         assert!(defaults.rail_tips);
+        assert!(defaults.rail_release);
         assert!(defaults.link_pivots);
         assert!(defaults.switch_slash);
         assert_eq!(old.descent_tuck, 0.);
