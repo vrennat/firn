@@ -1487,6 +1487,48 @@ fn switch_skating_carries_both_poles_through_the_stride() {
     }
 }
 
+// Starting tails first after a stop, a lingering glance into the last turn
+// used to pick the far shoulder and then whip across as the skis came round.
+#[test]
+fn a_slow_switch_start_looks_toward_the_traverse_on_either_side() {
+    for sign in [-1., 1.] {
+        for (hz, speed) in [(60, 1.8), (240, 1.8), (60, 1.4)] {
+            let view = AnimView {
+                dt: 1. / f64::from(hz),
+                ..flat()
+            };
+            let mut s = on_snow(0.);
+            let mut anim = Animator::new(&CharacterTuning::default());
+            let mut peak = 0_f64;
+            let mut last = None;
+            let mut worst = 1_f64;
+            for frame in 0..=3 * hz {
+                s.time = f64::from(frame) * view.dt;
+                s.tick = frame as u64;
+                let t = s.time - 1.5;
+                let away = (t / 0.5).clamp(0., 1.);
+                let turn = ((t - 0.9) / 0.6).clamp(0., 1.);
+                let angle = sign * 2.7 * (1. - turn);
+                s.velocity =
+                    DQuat::from_rotation_y(angle) * DVec3::Z * (0.2 + (speed - 0.2) * away);
+                s.control.edge_target = if t < 0.35 { sign } else { 0. };
+                let pose = anim.update(&s, &view);
+                let head = anim.skeleton().world_bone_rotation(Bone::Head, &pose.bones);
+                if let Some(previous) = last.replace(head) {
+                    peak = peak.max(head.angle_between(previous) / view.dt);
+                }
+                if (0.9..=1.4).contains(&t) {
+                    worst = worst.min((head * DVec3::Z).dot(s.velocity.normalize()));
+                }
+            }
+            assert!(
+                worst > 0.5 && peak < 9.5,
+                "side {sign}, {hz} Hz, {speed} m/s, gaze dot travel {worst}, peak {peak} rad/s"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_small_drift_each_way_in_switch_keeps_the_same_shoulder() {
     let mut s = on_snow(0.);

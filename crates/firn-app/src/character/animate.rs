@@ -1220,8 +1220,9 @@ impl Animator {
         let ready = (0.025 + 0.12 * snapshot.control.stance - 0.92 * chest_pitch) * (1. - tuck);
         // Look back over one shoulder while travelling tails first. Ease
         // the chest into the look and keep the eyes free for the landing.
+        const LOOK_SPEED: f64 = 1.2;
         let path = snapshot.pelvis.q.conjugate() * snapshot.velocity.normalize_or_zero();
-        if speed < 1.2 || path.z > -0.18 || snapshot.trick.on {
+        if speed < LOOK_SPEED || path.z > -0.18 || snapshot.trick.on {
             self.shoulder = 0.;
         } else if self.shoulder == 0. && path.z < -0.52 {
             let looking = self.head_local_q.map_or(0., |q| (q * DVec3::Z).x);
@@ -1364,7 +1365,7 @@ impl Animator {
             target
         } else if let Some(target) = flight.gaze(approx_head_p, snapshot.velocity) {
             target
-        } else if speed > 1.2 {
+        } else if speed > LOOK_SPEED {
             let vel_dir = snapshot.velocity / speed;
             approx_head_p + vel_dir * (speed * self.tuning.look_ahead_secs).max(6.0)
         } else {
@@ -1400,9 +1401,23 @@ impl Animator {
         hy += shakeoff_yaw;
         hr += shakeoff_roll;
 
+        // A glance left over from braking can pick the wrong shoulder
+        // when starting backwards. At walking pace centre the gaze first,
+        // then let the head follow the shoulders into the traverse.
+        let yaw_limit = if view.look_ahead.is_none()
+            && snapshot.mode == SkierMode::Skiing
+            && snapshot.grind.stance == 0.
+        {
+            let backing = smoothstep(0.18, 0.52, -path.z);
+            // Let a slow skier look back once the shoulders open.
+            let ready = smoothstep(LOOK_SPEED, 1.8, speed).max(smoothstep(0.60, 0.90, open));
+            lim.head_yaw * (1. - backing * (1. - ready))
+        } else {
+            lim.head_yaw
+        };
         let clamped_head_local = yxz_to_quat(
             hp.clamp(lim.head_pitch.0, lim.head_pitch.1),
-            hy.clamp(-lim.head_yaw, lim.head_yaw),
+            hy.clamp(-yaw_limit, yaw_limit),
             hr.clamp(-lim.head_roll, lim.head_roll),
         );
 
