@@ -1503,9 +1503,20 @@ mod tests {
         game: &mut crate::game::GameSession,
         press: &mut impl FnMut(&mut crate::game::GameSession, KeyCode),
     ) {
-        use crate::game::{Screen, UiCommand, lobby::JOIN};
+        use crate::game::{
+            Screen, UiCommand,
+            lobby::{Action, HAS_MOUNTAIN, JOIN},
+        };
         game.apply_command(UiCommand::OpenTogether);
+        let chosen =
+            |game: &crate::game::GameSession| game.friends_menu()[game.lobby.focus].command.clone();
+        if HAS_MOUNTAIN {
+            assert_eq!(chosen(game), UiCommand::Together(Action::Mountain));
+            press(game, ArrowDown);
+        }
+        assert_eq!(chosen(game), UiCommand::Together(Action::Host));
         press(game, ArrowDown);
+        assert_eq!(chosen(game), UiCommand::Together(Action::Address));
         press(game, Enter);
         assert!(game.lobby.entering && game.lobby.address.is_empty());
         press(game, ArrowRight);
@@ -1519,7 +1530,7 @@ mod tests {
         assert!(game.lobby.error.is_some());
         assert!(!game.lobby.update(&mut None, |_| unreachable!()));
         press(game, Escape);
-        assert_eq!(game.lobby.focus, 1);
+        assert_eq!(chosen(game), UiCommand::Together(Action::Address));
         assert!(!game.lobby.entering);
         press(game, Escape);
         assert_eq!(game.screen, Screen::Title);
