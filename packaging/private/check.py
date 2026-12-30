@@ -1,0 +1,150 @@
+"""Run a focused native check with no write access to a player's profile."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import tempfile
+
+CORE = 'firn-afterglow'
+VERIFY = Path('/usr/local/bin/verify-required-volumes.py')
+CARGO = Path.home() / '.cargo/bin/cargo'
+
+
+def profile(state: Path, target: Path) -> dict:
+    home = state / 'test-home'
+    home.mkdir(exist_ok=True)
+    return dict(os.environ, CARGO_HOME=str(Path.home() / '.cargo'),
+                RUSTUP_HOME=str(Path.home() / '.rustup'), CARGO_TARGET_DIR=str(target),
+                CARGO_NET_OFFLINE='true', HOME=str(home), CFFIXED_USER_HOME=str(home),
+                XDG_CONFIG_HOME=str(home), RUST_TEST_THREADS='3', CARGO_BUILD_JOBS='3')
+
+
+def guard(target: Path, gib: int) -> list:
+    return [str(VERIFY), '--volume', 'External', '--min-free-gib', '100',
+            '--required-bytes', str(gib * 2**30), '--path', str(target)]
+
+
+def preflight(target: Path, gib: int, *, focused=False) -> bool:
+    """Only the read-only disk identity query can select the small-test fallback."""
+    probe = sp.run(guard(target, gib), stdout=sp.PIPE, text=True)
+    report = json.loads(probe.stdout)['volumes']
+    if len(report) != 1 or report[0]['volume'] != 'External':
+        raise ValueError('unexpected disk report')
+    volume = report[0]
+    if not probe.returncode and volume['healthy']:
+        return True
+    if focused and not volume['healthy'] and '/usr/sbin/diskutil' in volume['reason']:
+        return False
+    raise ValueError(f"preflight failed: {volume['reason']}")
+
+
+def fingerprint(root: Path, package: str, *, dependencies=False) -> str:
+    # Include untracked source, manifests and configuration in a dirty working slot.
+    paths = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml',
+             'crates/firn-afterglow/Cargo.toml', 'crates/firn-sim']
+    if not dependencies:
+        paths += ['crates', 'data', 'assets'] if package != CORE else ['crates/' + CORE]
+    names = sp.check_output(['git', 'ls-files', '-z', '--cached', '--others',
+                             '--exclude-standard', '--', *paths], cwd=root)
+    digest = hashlib.sha256()
+    for name in sorted(set(names.rstrip(b'\0').split(b'\0'))):
+        file = root / os.fsdecode(name)
+        digest.update(name + b'\0')
+        if file.is_file():
+            digest.update(hashlib.sha256(file.read_bytes()).digest())
+        else:
+            digest.update(b'missing')
+    return digest.hexdigest()
+
+
+def compile_tests(root: Path, target: Path, package: str, env: dict, out) -> dict:
+    cmd = [*guard(target, 10), '--exec', str(CARGO)]
+    if package == 'firn-app':
+        for key, value in [('opt-level',0), ('debug',0), ('codegen-units',256)]:
+            cmd += ['--config', f'profile.test.package.firn-app.{key}={value}']
+    cmd += ['test', '--locked', '--offline', '--no-run', '--lib', '--timings',
+            '--message-format=json', '-p', package]
+    if package == 'firn-app':
+        cmd += ['--features', 'rhythm']
+    result = {"search": []}
+    with sp.Popen(cmd, cwd=root, env=env, stdout=sp.PIPE, stderr=out, text=True) as job:
+        for line in job.stdout:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                out.write(line)
+                continue
+            if item.get('reason') == 'compiler-message':
+                out.write(item['message']['rendered'])
+            if item.get('reason') != 'compiler-artifact':
+                continue
+            name = item['target']['name']
+            if name == package.replace('-', '_') and item['executable']:
+                result['test'] = item['executable']
+            for file in item['filenames']:
+                if file.endswith(('.rlib', '.dylib')):
+                    result['search'].append(str(Path(file).parent))
+            if name in ('firn_sim', 'glam'):
+                for file in item['filenames']:
+                    if file.endswith('.rlib'):
+                        result[name] = file
+        if job.wait() or 'test' not in result:
+            raise ValueError('could not build focused tests')
+    return result
+
+
+def small_test(root: Path, package: str, warm: dict, tmp: Path, env: dict, out) -> Path:
+    """Never invoke Cargo, download tools or write to External on a skipped check."""
+    if package != CORE:
+        if warm.get('source') != fingerprint(root, package):
+            raise ValueError('no matching warm test executable')
+        return Path(warm['test'])
+    if warm.get('dependencies') != fingerprint(root, CORE, dependencies=True):
+        raise ValueError('ask the integration slot to refresh the simulation libraries')
+    sim = Path(warm['firn_sim'])
+    search = [f'-Ldependency={folder}' for folder in sorted(set(warm['search']))]
+    test = tmp / 'afterglow'
+    rustc = CARGO.with_name('rustc')
+    sp.run([rustc, '--edition=2024', '--test', 'crates/firn-afterglow/src/lib.rs',
+            '--crate-name', 'firn_afterglow', '-Copt-level=1', *search,
+            '--extern', 'firn_sim=' + str(sim), '--extern', 'glam=' + warm['glam'],
+            '-o', test], cwd=root, env=dict(env, TMPDIR=str(tmp)), check=True,
+           stdout=out, stderr=sp.STDOUT)
+    return test
+
+
+def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
+    if package not in (CORE, 'firn-app', 'firn-sim', 'firn-world'):
+        raise ValueError('choose a Firn library')
+    if any(s.startswith('-') for s in filters):
+        raise ValueError('supply test name filters only')
+    target = (root / 'target').resolve(strict=True)
+    env = profile(state, target)
+    cache = state / (package + '.json')
+    log = state / (package + '.log')
+    with log.open('w') as out, tempfile.TemporaryDirectory(dir=state) as tmp:
+        ok = preflight(target, 10, focused=True)
+        print('preflight: verified' if ok else 'preflight: skipped (sandbox)', file=out, flush=True)
+        if ok:
+            source = fingerprint(root, package)
+            build = compile_tests(root, target, package, env, out)
+            if source != fingerprint(root, package):
+                raise ValueError('source changed while compiling')
+            build.update(source=source, dependencies=fingerprint(root, package, dependencies=True))
+            cache.write_text(json.dumps(build))
+            exe = Path(build['test'])
+        else:
+            print('preflight: skipped (sandbox)')
+            build = json.loads(cache.read_text())
+            exe = small_test(root, package, build, Path(tmp), env, out)
+        # A typo in a test filter must not turn zero tests into a green result.
+        run = sp.run([exe, *filters], cwd=root, env=env, text=True,
+                     stdout=sp.PIPE, stderr=sp.STDOUT)
+        print(run.stdout, file=out)
+        if run.returncode or 'test result: ok.' not in run.stdout or 'ok. 0 passed;' in run.stdout:
+            raise ValueError(f'focused check failed, see {log}')
+        print(run.stdout.strip().splitlines()[-1])
+        print(log)
