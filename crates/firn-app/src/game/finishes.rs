@@ -460,7 +460,11 @@ mod tests {
             })
             .clone();
         if let Some(expected) = expect_destination {
-            assert_eq!(goal.label, expected);
+            assert_eq!(
+                goal.label, expected,
+                "{}/{}",
+                mountain.id, mountain.drops[drop].name
+            );
         }
         let route: Vec<(f64, f64)> = std::iter::once(mountain.drops[drop].at)
             .chain(mountain.route(drop))
@@ -580,6 +584,9 @@ mod tests {
                 }
             }
         }
+        if crossed.is_some() {
+            assert_eq!(post_ticks, 900, "incomplete runout for {}", goal.label);
+        }
         crossed.unwrap_or_else(|| {
             let p = sim.snapshot().com;
             panic!(
@@ -601,8 +608,10 @@ mod tests {
         world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
         for drop in 0..world.drop_points().len() {
             let expected = match drop {
-                1 | 2 | 4 | 14 | 15 => "Bell House",
-                _ => "Village Square",
+                1 | 2 | 4 | 14 | 15 | 23 => "Bell House",
+                17..=20 | 24 | 25 => "North Star",
+                0 | 3 | 5..=13 | 16 | 21 | 22 => "Village Square",
+                _ => panic!("missing finish expectation for drop {drop}"),
             };
             let arrival = ski_approach_and_verify(&world, drop, Some(expected));
             assert!(arrival.is_target);
