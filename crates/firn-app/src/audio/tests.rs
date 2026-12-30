@@ -433,6 +433,138 @@ fn each_heel_clicks_on_its_own_side() {
     );
 }
 
+// Time the blows in milliseconds. Keep the skier at rest to isolate the
+// one-shots from the continuous sound of dragging across the snow.
+const FRAMES_PER_MS: usize = SR as usize / 1000;
+
+fn collision_rms(audio: &[f32], from_ms: usize, to_ms: usize) -> f32 {
+    rms_range(audio, from_ms * FRAMES_PER_MS, to_ms * FRAMES_PER_MS)
+}
+
+fn collision(worn: f32, hits: &[(usize, SoundEvent)]) -> Vec<f32> {
+    let mut synth = Synth::new(SR, AudioConfig::default());
+    let mut state = SoundState {
+        crashed: true,
+        ..Default::default()
+    };
+    state.listener.worn = worn;
+    for ski in &mut state.skis {
+        ski.hardness = 0.82;
+    }
+    synth.set_state(state);
+    let mut audio = vec![0.; 2 * SR as usize];
+    synth.render(&mut audio[..2 * 250 * FRAMES_PER_MS]); // let the listener blend settle
+    let mut start = 0;
+    for &(ms, event) in hits {
+        let at = ms * 2 * FRAMES_PER_MS;
+        if at > start {
+            synth.render(&mut audio[start..at]);
+            start = at;
+        }
+        assert!(synth.push_event(event));
+    }
+    synth.render(&mut audio[start..]);
+    assert!(audio.iter().all(|x| x.is_finite() && x.abs() < 0.9));
+    assert!(collision_rms(&audio, 900, 1000) < 1e-6);
+    audio
+}
+
+#[test]
+fn collision_glance_ticks_but_only_a_square_hit_excites_the_trunk() {
+    let hit = |speed, rock, worn| {
+        let event = SoundEvent::ObstacleHit {
+            speed,
+            rock,
+            pan: 0.3,
+        };
+        collision(worn, &[(0, event)])
+    };
+    let tick = hit(2., false, 1.);
+    let trunk = hit(16., false, 1.);
+    let rock = hit(16., true, 1.);
+    let chase = hit(16., false, 0.);
+    let attack = |s: &[f32]| collision_rms(s, 0, 12);
+    let ring = |s: &[f32]| collision_rms(s, 80, 180);
+    assert!(attack(&tick) > 0.003 && ring(&tick) < 0.0001);
+    assert!(attack(&trunk) > 3. * attack(&tick));
+    assert!(attack(&rock) > 0.02 && ring(&trunk) > 1.6 * ring(&rock));
+    assert!(ring(&trunk) > 1.15 * ring(&chase));
+}
+
+#[test]
+fn collision_packed_snow_has_a_thump_then_more_grit_than_powder() {
+    let body = |speed, softness| {
+        let event = SoundEvent::BodyImpact {
+            speed,
+            softness,
+            pan: 0.3,
+        };
+        collision(1., &[(0, event)])
+    };
+    let packed = body(12., 0.18);
+    let powder = body(12., 0.98);
+    let tumble = body(3., 0.18);
+    let attack = |s: &[f32]| collision_rms(s, 0, 12);
+    assert!(attack(&packed) > 0.04 && attack(&packed) > 1.2 * attack(&powder));
+    assert!(attack(&tumble) < 0.005 && collision_rms(&tumble, 50, 100) > 0.003);
+    // Difference neighbouring frames in each ear to emphasise the scrape.
+    let grit = |s: &[f32]| {
+        s[2 * 40 * FRAMES_PER_MS..2 * 150 * FRAMES_PER_MS]
+            .windows(3)
+            .map(|w| (w[2] - w[0]).powi(2))
+            .sum::<f32>()
+    };
+    assert!(grit(&packed) > 1.5 * grit(&powder));
+}
+
+#[test]
+fn collision_releases_and_a_series_of_blows_leave_headroom() {
+    use SoundEvent::*;
+    let gentle = collision(1., &[(0, Crash { energy: 350. })]);
+    assert!(collision_rms(&gentle, 0, 12) < 0.001);
+    assert!(collision_rms(&gentle, 80, 180) > 0.005);
+    let release = BindingRelease { ski: 0 };
+    let boot = collision(1., &[(0, release)]);
+    assert!(collision_rms(&boot, 0, 12) > 0.015);
+    assert!(collision_rms(&boot, 20, 40) > 0.015);
+    let tree = |speed| ObstacleHit {
+        speed,
+        rock: false,
+        pan: 0.3,
+    };
+    let body = |speed| BodyImpact {
+        speed,
+        softness: 0.18,
+        pan: 0.3,
+    };
+    let series = collision(
+        1.,
+        &[
+            (0, Crash { energy: 18_000. }),
+            (0, tree(16.)),
+            (0, release),
+            (0, BindingRelease { ski: 1 }),
+            (0, body(12.)),
+            (78, tree(9.)),
+            (78, body(10.)),
+            (173, tree(5.)),
+            (173, body(6.)),
+        ],
+    );
+    let peak = series[..2 * 250 * FRAMES_PER_MS]
+        .iter()
+        .map(|s| s.abs())
+        .fold(0., f32::max);
+    let rms = collision_rms(&series, 0, 250);
+    let tail = collision_rms(&series, 400, 600);
+    println!(
+        "250 ms peak {peak}, RMS {rms}, crest {}, 400–600 ms RMS {tail}",
+        peak / rms
+    );
+    assert!(peak > 0.3 && peak > 3. * rms);
+    assert!(rms < 0.16 && tail < 0.4 * rms);
+}
+
 #[test]
 fn lock_free_channels_roundtrip_and_multithread() {
     let tb = Arc::new(StateTripleBuffer::default());

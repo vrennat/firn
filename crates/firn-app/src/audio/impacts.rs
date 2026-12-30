@@ -79,7 +79,22 @@ struct Shot {
     filter: Option<OnePoleLp>,
     bass: Option<OnePoleLp>,
     step: f64,
+    start: f32,
     attack: f32,
+    fade: f32,
+}
+
+impl Shot {
+    /// Cue just ahead of the transient. The three offsets for each sound
+    /// are measured in its source WAVs, in take order. Both ramps follow
+    /// the recording, so a slower knock also takes longer to die away.
+    fn cut(&mut self, start_ms: f32, fade_ms: f32, rate: f32) {
+        let frames = DEFAULT_SAMPLE_RATE * 0.001;
+        self.start = start_ms * frames;
+        self.cursor.pos = f64::from(self.start);
+        self.fade = 1. / (fade_ms * frames);
+        self.step *= f64::from(rate);
+    }
 }
 
 const KINDS: usize = Kind::Flag as usize + 1;
@@ -112,7 +127,7 @@ impl Bank {
         }
     }
 
-    fn choose(&mut self, kind: Kind) -> Clip {
+    fn choose(&mut self, kind: Kind) -> (Clip, usize) {
         let last = &mut self.last[kind as usize];
         let draw = self.rng.next_u32() as usize;
         *last = if *last == 3 {
@@ -120,11 +135,30 @@ impl Bank {
         } else {
             (*last + 1 + draw % 2) % 3
         };
-        kind.clips()[*last]
+        (kind.clips()[*last], *last)
     }
 
     /// Plays a knock and says whether it did: see `REPEAT_S`.
     pub fn play(&mut self, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) -> bool {
+        self.strike(kind, gain, pan, cutoff).is_some()
+    }
+
+    fn strike(
+        &mut self,
+        kind: Kind,
+        gain: f32,
+        pan: f32,
+        cutoff: Option<f32>,
+    ) -> Option<(&mut Shot, usize)> {
+        if !self.admit(kind, gain, pan) {
+            return None;
+        }
+        self.after(0., kind, gain, pan, cutoff)
+    }
+
+    /// Apply the repeat limit once to the entire hit, before splitting
+    /// its energy between the different recordings.
+    fn admit(&mut self, kind: Kind, gain: f32, pan: f32) -> bool {
         if gain <= 0. || !gain.is_finite() {
             return false;
         }
@@ -136,7 +170,6 @@ impl Bank {
             return false;
         }
         self.heard[kind as usize][side] = Some((self.clock, gain));
-        self.echo(kind, gain, pan, cutoff);
         true
     }
 
@@ -146,14 +179,19 @@ impl Bank {
         self.after(0., kind, gain, pan, cutoff);
     }
 
-    fn after(&mut self, seconds: f32, kind: Kind, gain: f32, pan: f32, cutoff: Option<f32>) {
+    fn after(
+        &mut self,
+        seconds: f32,
+        kind: Kind,
+        gain: f32,
+        pan: f32,
+        cutoff: Option<f32>,
+    ) -> Option<(&mut Shot, usize)> {
         // Under overload prefer dropping a hit to cutting an audible transient.
         if gain <= 0. || !gain.is_finite() {
-            return;
+            return None;
         }
-        let Some(i) = self.slots.iter().position(Option::is_none) else {
-            return;
-        };
+        let i = self.slots.iter().position(Option::is_none)?;
         let (l, r) = pan_gains(clamp_finite(pan, -1., 1.));
         // The close recordings contain boot and mic thumps. Keep the weight
         // of the torso, leave a little body in the baskets and keep UI takes dry.
@@ -173,18 +211,19 @@ impl Bank {
         } else {
             rate
         };
-        self.slots[i] = Some(Shot {
+        let (clip, take) = self.choose(kind);
+        let shot = self.slots[i].insert(Shot {
             bass: (cut > 0.).then(|| OnePoleLp::new(cut, self.sr)),
             step: f64::from(rate * DEFAULT_SAMPLE_RATE / self.sr),
+            start: 0.,
             attack: 1. / (ms * 0.001 * DEFAULT_SAMPLE_RATE).max(1.),
+            fade: 0.,
             wait: (self.sr * seconds) as usize,
-            cursor: Cursor {
-                clip: self.choose(kind),
-                pos: 0.,
-            },
+            cursor: Cursor { clip, pos: 0. },
             gains: (l * gain, r * gain),
             filter: cutoff.map(|hz| OnePoleLp::new(hz, self.sr)),
         });
+        Some((shot, take))
     }
 
     pub fn menu(&mut self, sound: UiSound, c: &UiConfig) {
@@ -228,12 +267,84 @@ impl Bank {
         }
     }
 
+    fn obstacle(&mut self, rock: bool, force: f32, pan: f32, close: f32, c: &ImpactsConfig) {
+        // A tip glancing off a trunk gets the dry tick alone. A square
+        // hit excites the wood below it. Stone stops much more abruptly.
+        let (kind, gain, lead) = if rock {
+            (Kind::Rock, c.rock, [21., 4., 9.])
+        } else {
+            (Kind::Tree, c.tree, [14., 24., 22.])
+        };
+        let hit = gain * force;
+        if !self.admit(kind, hit, pan) {
+            return;
+        }
+        let weight = ((force - 0.25) / 0.75).max(0.);
+        let bright = 5300. + 6400. * close;
+        let body = hit * weight * (0.62 + 0.14 * close);
+        if let Some((shot, take)) = self.after(0., kind, body, pan, Some(bright)) {
+            let (decay, rate) = if rock { (145., 0.96) } else { (330., 0.82) };
+            shot.cut(lead[take], 55. + decay * weight, rate);
+        }
+        // The short fracture takes contain both twig and ice attacks.
+        let tick = hit * (0.74 - 0.30 * weight);
+        let hz = if rock { bright } else { bright * 0.65 };
+        if let Some((shot, take)) = self.after(0., Kind::Crust, tick, pan, Some(hz)) {
+            shot.cut([8., 5., 10.][take], 42., if rock { 1.18 } else { 0.92 });
+        }
+        if !rock && let Some((knock, _)) = self.after(0., Kind::Rut, body * 0.56, pan, Some(740.)) {
+            // The rut recording is a short wood knock. Keep its low end.
+            knock.bass = None;
+            knock.cut(0., 76., 0.76);
+        }
+    }
+
+    fn tumble(&mut self, force: f32, soft: f32, pan: f32, close: f32, c: &ImpactsConfig) {
+        let hit = c.body * force;
+        let hard = 1. - soft;
+        let hz = c.body_low_hz + (c.body_high_hz - c.body_low_hz) * hard;
+        let Some((snow, take)) = self.strike(Kind::Body, hit, pan, Some(hz)) else {
+            return;
+        };
+        // Preserve the original soft tumbles. On a hard stop the pressure
+        // reaches the helmet first, more centred than the spray at the limb.
+        let blow = ((force - 0.3) / 0.7).max(0.);
+        if blow == 0. {
+            return;
+        }
+        snow.cut([20., 23., 11.][take] * blow, 580. / blow, 1.);
+        let punch = hit * blow * (0.62 + 0.48 * close) * (0.56 + 0.44 * hard);
+        if let Some((thud, _)) = self.after(
+            0.,
+            Kind::Clack,
+            punch,
+            pan * (1. - 0.52 * close),
+            Some(230. + 320. * hard),
+        ) {
+            thud.cut(0., 62., 0.66 + 0.12 * hard);
+        }
+        // Packed snow tears across the jacket. Powder throws a broader puff.
+        let grain = if soft >= c.soft_threshold {
+            Kind::Scatter
+        } else {
+            Kind::Edge
+        };
+        self.after(
+            0.018,
+            grain,
+            hit * blow * 0.52,
+            pan,
+            Some(2400. + 5200. * hard),
+        );
+    }
+
     pub fn event(&mut self, event: SoundEvent, state: &SoundState, c: &ImpactsConfig) {
         let hardness = (state.skis[0].hardness + state.skis[1].hardness) * 0.5;
+        let close = state.listener.worn;
         let strength =
             |x: f32, full: f32| clamp_finite(x / full, clamp_finite(c.minimum, 0., 1.), 1.);
         let side = |right: bool| if right { c.side_pan } else { -c.side_pan };
-        let (kind, level, pan) = match event {
+        match event {
             SoundEvent::Landing { speed, softness } => {
                 let hard = 1. - clamp_finite(softness, 0., 1.);
                 let soft = 1. - hard;
@@ -258,7 +369,6 @@ impl Bank {
                     self.after(0.044, Kind::Body, hit * 0.25 * weight, 0.12, Some(530.));
                     self.after(0.009, Kind::Scatter, hit * 0.98 * soft, 0.24, Some(4900.));
                 }
-                return;
             }
             SoundEvent::RaceGate { speed, pan, panel } => {
                 // The wand clicks against the arm first. As the gate folds
@@ -270,7 +380,6 @@ impl Bank {
                     let delay = 0.028 - 0.017 * force;
                     self.after(delay, Kind::Flag, hit * 0.82, pan, Some(0.62 * bright));
                 }
-                return;
             }
             SoundEvent::PolePush => {
                 // Both baskets bear down together. The second one trails by
@@ -286,11 +395,10 @@ impl Bank {
                     let lag = 0.010 + self.rng.unit() * 0.018;
                     self.after(lag, Kind::Plant, force * 0.56, -side, Some(bite * 0.74));
                 }
-                return;
             }
             // The ski loop already falls quiet and bites again with edge
             // pressure. A change of direction alone makes no impact.
-            SoundEvent::EdgeChange { .. } => return,
+            SoundEvent::EdgeChange { .. } => {}
             SoundEvent::Takeoff => {
                 let speed = (state.speed / 22.).min(1.);
                 self.play(
@@ -299,18 +407,34 @@ impl Bank {
                     0.,
                     Some(2050. + 1800. * hardness),
                 );
-                return;
             }
-            SoundEvent::BindingRelease { ski } => (Kind::Release, c.release, side(ski != 0)),
+            SoundEvent::BindingRelease { ski } => {
+                let pan = side(ski != 0);
+                // The spring lets go, then the heel piece hits its stop.
+                let hz = 5200. + 6800. * close;
+                if let Some((spring, take)) =
+                    self.strike(Kind::Release, c.release * 0.78, pan, Some(hz))
+                {
+                    spring.cut([91., 8., 4.][take], 230., 1.);
+                    self.after(0.018, Kind::Clack, c.release * 0.33, pan, Some(3800.));
+                }
+            }
             // The boot closes under the skier, closer and quieter than a ski flying off.
             SoundEvent::BindingLatch { ski } => {
-                (Kind::Latch, 0.82 * c.release, 0.6 * side(ski != 0))
+                self.play(Kind::Latch, 0.82 * c.release, 0.6 * side(ski != 0), None);
             }
             SoundEvent::Crash { energy } => {
-                // The obstacle and binding have their own attacks. Let the
-                // snow absorb the body instead of stacking three more hits.
-                let hit = c.crash * strength(energy, c.energy).sqrt();
-                if self.play(Kind::Fall, hit, 0., Some(1350. + 4900. * hardness)) {
+                // The fall can start before actual contact. Shorten the
+                // longer rolls at speed to leave space for individual blows.
+                let force = strength(energy, c.energy);
+                let hit = c.crash * force.sqrt();
+                if let Some((fall, take)) =
+                    self.strike(Kind::Fall, hit, 0., Some(1350. + 4900. * hardness))
+                {
+                    let roll = ((force - 0.2) / 0.8).max(0.);
+                    if roll > 0. {
+                        fall.cut([33., 34., 17.][take] * roll, 480. / roll, 1.);
+                    }
                     self.after(
                         0.068,
                         Kind::Scatter,
@@ -319,33 +443,22 @@ impl Bank {
                         Some(5200.),
                     );
                 }
-                return;
             }
             SoundEvent::BodyImpact {
                 speed,
                 softness,
                 pan,
             } => {
-                let gain = c.body * strength(speed, c.impact_speed);
-                self.play(
-                    Kind::Body,
-                    gain,
+                self.tumble(
+                    strength(speed, c.impact_speed),
+                    clamp_finite(softness, 0., 1.),
                     pan,
-                    Some(
-                        c.body_low_hz
-                            + (c.body_high_hz - c.body_low_hz)
-                                * (1. - clamp_finite(softness, 0., 1.)),
-                    ),
+                    close,
+                    c,
                 );
-                return;
             }
             SoundEvent::ObstacleHit { speed, rock, pan } => {
-                let (kind, gain) = if rock {
-                    (Kind::Rock, c.rock)
-                } else {
-                    (Kind::Tree, c.tree)
-                };
-                (kind, gain * strength(speed, c.impact_speed), pan)
+                self.obstacle(rock, strength(speed, c.impact_speed), pan, close, c);
             }
             SoundEvent::BranchBrush { intensity, pan } => {
                 let level = clamp_finite(intensity, 0.05, 1.0);
@@ -362,15 +475,13 @@ impl Bank {
                     pan,
                     Some(900. + 700. * level),
                 );
-                return;
             }
             SoundEvent::CrustBreak { .. }
             | SoundEvent::TrackCatch { .. }
             | SoundEvent::Rail { .. }
             | SoundEvent::Finish
-            | SoundEvent::Ui(_) => return,
-        };
-        self.play(kind, level, pan, None);
+            | SoundEvent::Ui(_) => {}
+        }
     }
 
     pub fn next(&mut self) -> (f32, f32) {
@@ -392,7 +503,13 @@ impl Bank {
             if let Some(bass) = &mut shot.bass {
                 x -= bass.process(x);
             }
-            x *= (shot.cursor.pos as f32 * shot.attack).min(1.);
+            let age = shot.cursor.pos as f32 - shot.start;
+            let tail = 1. - age * shot.fade;
+            if tail <= 0. {
+                *slot = None;
+                continue;
+            }
+            x *= (age * shot.attack).min(1.) * tail;
             sum.0 += x * shot.gains.0;
             sum.1 += x * shot.gains.1;
         }
