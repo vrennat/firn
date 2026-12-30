@@ -101,6 +101,23 @@ impl GameSession {
         }
         match cmd {
             UiCommand::None => {}
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            UiCommand::OpenAfterglow => {
+                if self.screen == Screen::Title
+                    && self.company.is_none()
+                    && self.expedition.is_none()
+                    && !self.note_open
+                    && self.confirm.is_none()
+                {
+                    self.afterglow_open = true;
+                    self.play_ui(UiSound::Select);
+                }
+            }
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            UiCommand::Back if self.afterglow_open => {
+                self.afterglow_open = false;
+                self.play_ui(UiSound::Back);
+            }
             UiCommand::NewExpedition => self.new_expedition(),
             UiCommand::OpenTogether => self.open_together(),
             UiCommand::Together(action) => self.together(action),

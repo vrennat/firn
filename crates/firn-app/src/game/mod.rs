@@ -254,6 +254,8 @@ pub struct RunProfile {
 /// Actions requested by clicking UI widgets (merged with gamepad/keyboard navigation).
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    OpenAfterglow,
     None,
     NewExpedition,
     ExpeditionChoice(expedition::Choice),
@@ -350,6 +352,8 @@ pub struct GameSession {
     pub render_cfg: RenderSettings,
     pub skier_tune: SkierTuning,
     pub snow_tune: SnowTuning,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) afterglow_open: bool,
     #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
     pub(crate) paused_ridge: Option<Box<crate::rhythm::Stage>>,
     pub replay_buffer: ReplayBuffer,
@@ -496,6 +500,8 @@ impl GameSession {
             render_cfg: RenderSettings::default(),
             skier_tune,
             snow_tune,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            afterglow_open: false,
             #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             paused_ridge: None,
             replay_buffer: ReplayBuffer::new(&replay_cfg),
@@ -848,6 +854,10 @@ impl GameSession {
 
     fn set_screen(&mut self, next: Screen) {
         if self.screen != next {
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            {
+                self.afterglow_open = false;
+            }
             self.end_glance();
             if self.screen == Screen::Pause {
                 self.removed_pin = None;

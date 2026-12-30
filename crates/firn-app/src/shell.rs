@@ -647,6 +647,27 @@ impl Game {
             self.unlock_audio();
         }
 
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let was_picker = self.session.afterglow_open;
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if was_picker && !self.session.note_open {
+            // Route the whole frame, including Back and simultaneous button
+            // edges, before Notes, travel, tuning and title can consume it.
+            let picker_actions = std::mem::take(&mut actions);
+            look = DVec2::ZERO;
+            sim_input = InputFrame::default();
+            if self.focused
+                && !self.cursor.occluded
+                && !self.cursor.suspended
+                && !self.tuning_open
+                && self.net.is_none()
+                && (!self.ui.wants_keyboard_input()
+                    || self.input.last_device() == InputDevice::Gamepad)
+            {
+                self.rhythm.picker_input(&mut self.session, picker_actions);
+            }
+        }
+
         // Prevent held keys from driving the sim when an egui text field has keyboard focus.
         if !self.focused || (self.ui.wants_keyboard_input() && !self.session.note_open) {
             look = DVec2::ZERO;
@@ -673,13 +694,22 @@ impl Game {
             sim_input = InputFrame::default();
             MenuActions::default()
         } else {
-            self.logbook.input(
-                &mut self.session,
-                &self.input,
-                &mut actions,
-                [self.cfg.width, self.cfg.height],
-                ridge,
-            )
+            // Defer failed note saves while a private link is being edited.
+            #[cfg(feature = "rhythm")]
+            let defer_notes = was_picker && !self.session.note_open;
+            #[cfg(not(feature = "rhythm"))]
+            let defer_notes = false;
+            if defer_notes {
+                MenuActions::default()
+            } else {
+                self.logbook.input(
+                    &mut self.session,
+                    &self.input,
+                    &mut actions,
+                    [self.cfg.width, self.cfg.height],
+                    ridge,
+                )
+            }
         };
         let note_frozen = self.session.note_open;
         #[cfg(not(target_arch = "wasm32"))]
@@ -701,9 +731,6 @@ impl Game {
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         if music_visible && !self.tuning_open {
             self.rhythm.soundtrack_input(&self.session, actions);
-            if self.net.is_none() {
-                self.rhythm.picker_input(&mut self.session, actions);
-            }
         }
 
         let sim_t0 = now();
@@ -1110,8 +1137,19 @@ impl Game {
             self.session.ride.clear_pending_buttons();
         }
         self.session.render_cfg = self.renderer.cfg;
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let ui_cmd = if was_picker || self.session.afterglow_open {
+            crate::game::UiCommand::None
+        } else {
+            ui_cmd
+        };
         if !note_frozen {
             self.session.apply_command(ui_cmd);
+        }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if was_picker && !self.session.afterglow_open {
+            self.input.disarm_after_modal();
+            self.session.ride.clear_pending_buttons();
         }
         // Pointer commands can toggle music or open Photo mode on this frame.
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
@@ -1339,6 +1377,10 @@ impl App {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn accepts_paste(session: &GameSession) -> bool {
+    #[cfg(feature = "rhythm")]
+    if session.afterglow_open {
+        return true;
+    }
     // The address keypad draws its own field. It accepts a paste shortcut
     // without taking navigation keys away from the game.
     session.note_open || (session.screen == Screen::Together && session.lobby.entering)
@@ -1495,7 +1537,7 @@ impl ApplicationHandler for App {
             // Keep local paths out of UI state and the feedback recorder.
             WindowEvent::DroppedFile(file) => {
                 if g.net.is_none() && !g.tuning_open {
-                    g.rhythm.file(&mut g.session, file.clone());
+                    g.rhythm.drop_file(&mut g.session, file.clone());
                 }
                 return;
             }

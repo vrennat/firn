@@ -74,6 +74,7 @@ impl Cancel {
 
 #[derive(Default)]
 pub(crate) struct Rhythm {
+    picker: picker::Picker,
     soundtrack: Option<Soundtrack>,
     listening: bool,
     loading: Option<Import>,
@@ -166,7 +167,9 @@ impl Rhythm {
                 self.suspend_soundtrack();
                 self.in_run = matches!(game.screen, Screen::Skiing | Screen::Pause);
                 self.loading = Some(Import { task: job, slot });
+                self.launch = game.afterglow_open;
             }
+            Err(_) if game.afterglow_open => self.picker.failed("Couldn’t open music."),
             Err(_) => message(game, "Couldn’t open music."),
         }
     }
@@ -289,7 +292,8 @@ impl Rhythm {
     }
 
     pub fn key(&mut self, game: &mut GameSession, key: KeyCode) {
-        if game.confirm.is_some()
+        if game.afterglow_open
+            || game.confirm.is_some()
             || game.photo.is_some()
             || game.note_open
             || game.playback.exporting()
@@ -314,6 +318,7 @@ impl Rhythm {
     }
 
     pub fn frame(&mut self, game: &mut GameSession, visible: bool, offline: bool) {
+        self.sync_picker(game, offline);
         self.park(game);
         // Leaving a run also cancels an import still decoding, even if
         // not a single audio callback has been delivered yet.
@@ -326,6 +331,8 @@ impl Rhythm {
         }
         // A replacement may finish while a camera still owns the old ridge.
         if game.photo.is_none()
+            && !game.note_open
+            && (!game.afterglow_open || visible)
             && game.screen != Screen::Replay
             && self
                 .loading
@@ -344,9 +351,12 @@ impl Rhythm {
                     self.park(game);
                     self.input = InputFrame::default();
                     if launch && game.screen == Screen::Title {
+                        self.picker = Default::default();
+                        game.afterglow_open = false;
                         game.begin_drop_in();
                     }
                 }
+                Err(reason) if game.afterglow_open => self.picker.failed(reason),
                 Err(reason) => message(game, reason),
             }
         }

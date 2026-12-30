@@ -223,7 +223,7 @@ struct Source {
     text: File,
 }
 
-fn plain(meta: &Metadata) -> bool {
+pub(super) fn plain(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -235,17 +235,17 @@ fn plain(meta: &Metadata) -> bool {
     !meta.is_symlink()
 }
 
-fn discover(dir: &Path) -> Vec<Source> {
+pub(super) fn local_directory(dir: &Path) -> bool {
     if !dir.is_absolute()
         || dir.as_os_str().as_encoded_bytes().starts_with(b"//")
         || dir.components().any(|c| matches!(c, Component::ParentDir))
     {
-        return vec![];
+        return false;
     }
     #[cfg(windows)]
     if !matches!(dir.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
     {
-        return vec![];
+        return false;
     }
     let mut path = PathBuf::new();
     for component in dir.components() {
@@ -255,8 +255,15 @@ fn discover(dir: &Path) -> Vec<Source> {
                 .symlink_metadata()
                 .is_ok_and(|m| plain(&m) && m.is_dir())
         {
-            return vec![];
+            return false;
         }
+    }
+    true
+}
+
+fn discover(dir: &Path) -> Vec<Source> {
+    if !local_directory(dir) {
+        return vec![];
     }
     (1..=2)
         .filter_map(|number| {

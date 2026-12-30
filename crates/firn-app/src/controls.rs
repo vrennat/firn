@@ -993,6 +993,44 @@ mod tests {
 
     #[cfg(feature = "rhythm")]
     #[test]
+    fn back_from_afterglow_swallows_held_buttons_and_does_not_open_quit() {
+        use crate::game::{GameSession, Screen, UiCommand};
+        let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+        let mut rhythm = crate::rhythm::Rhythm::default();
+        let focus = game.title_focus;
+        for keyboard in [false, true] {
+            let mut controls = test_controls(HashSet::new());
+            game.apply_command(UiCommand::OpenAfterglow);
+            let dt = 1. / 60.;
+            if keyboard {
+                controls.key_event(KeyCode::Escape, true);
+                controls.key_event(KeyCode::Enter, true);
+            }
+            let held = PadSnapshot {
+                east: !keyboard,
+                south: !keyboard,
+                select: !keyboard,
+                ..Default::default()
+            };
+            for frame in 0..4 {
+                let pad = controls.select_pad(&[(0, held)]);
+                let (input, look, mut actions) =
+                    controls.frame_with_pad(pad, dt, InputOptions::default());
+                if frame == 0 {
+                    assert!(actions.confirm && actions.back);
+                    rhythm.picker_input(&mut game, std::mem::take(&mut actions));
+                    controls.disarm_after_modal();
+                }
+                assert!(!actions.confirm && !actions.back && !actions.feedback);
+                game.step_frame(dt, input, look, actions);
+                assert!(!game.afterglow_open && game.confirm.is_none());
+                assert_eq!((game.screen, game.title_focus), (Screen::Title, focus));
+            }
+        }
+    }
+
+    #[cfg(feature = "rhythm")]
+    #[test]
     fn title_track_shortcuts_are_single_edges_without_menu_navigation() {
         use crate::game::{GameSession, Screen};
         let mut game = GameSession::new_sync(Default::default(), false).unwrap();

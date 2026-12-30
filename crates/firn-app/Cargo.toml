@@ -14,7 +14,16 @@ crate-type = ["rlib", "cdylib"]
 # transports on Mac and Windows for testing older installations.
 default = ["grpc"]
 # Native preview. With grpc, also fetch the two soundtrack recordings.
-rhythm = ["dep:nanomp3", "dep:rustix"]
+rhythm = [
+    "dep:nanomp3", "dep:rustix",
+    "objc2-app-kit/NSApplication",
+    "objc2-app-kit/NSOpenPanel",
+    "objc2-app-kit/NSPanel",
+    "objc2-app-kit/NSSavePanel",
+    "objc2-app-kit/NSWindow",
+    "objc2-foundation/std",
+    "windows-sys/Win32_UI_Controls_Dialogs",
+]
 # Only native targets link the transport.
 grpc = ["dep:bytes", "dep:h2", "dep:http", "dep:tokio", "dep:tokio-rustls", "dep:webpki-roots"]
 

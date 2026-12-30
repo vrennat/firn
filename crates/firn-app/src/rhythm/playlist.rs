@@ -70,6 +70,7 @@ impl Rhythm {
 
     fn menu_available(&self, game: &GameSession) -> bool {
         matches!(game.screen, Screen::Title | Screen::Pause)
+            && !game.afterglow_open
             && !game.note_open
             && game.confirm.is_none()
             && game.photo.is_none()

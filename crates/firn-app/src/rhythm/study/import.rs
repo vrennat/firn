@@ -44,7 +44,7 @@ fn wait_loading(r: &mut Rhythm, g: &mut GameSession) {
 
 #[test]
 #[ignore = "requires a default audio output and an empty test folder"]
-fn installed_ridge_waits_for_drop_in() {
+fn installed_ridge_enters_play_directly() {
     use crate::{controls::MenuActions, game::Screen, rhythm::Soundtrack};
     let out = PathBuf::from(std::env::var_os("FIRN_RHYTHM_OUT").expect("set FIRN_RHYTHM_OUT"));
     std::fs::create_dir_all(&out).unwrap();
@@ -73,24 +73,19 @@ fn installed_ridge_waits_for_drop_in() {
         soundtrack: Some(music),
         ..Default::default()
     };
-    for slot in 1..=2 {
-        let pick = MenuActions {
-            outfit_prev: slot == 1,
-            outfit_next: slot == 2,
+    g.settings.choose_place(TEST_HILL);
+    g.apply_command(crate::game::UiCommand::OpenAfterglow);
+    r.picker_input(
+        &mut g,
+        MenuActions {
+            confirm: true,
             ..Default::default()
-        };
-        r.picker_input(&mut g, pick);
-        wait_loading(&mut r, &mut g);
-        assert_eq!(g.screen, Screen::Title);
-        assert!(r.stage.is_some() && !r.listening && !r.starting());
-        assert_eq!(r.installed, Some(slot));
-        assert_eq!(r.song.as_ref().unwrap().1.time().unwrap(), -LEAD);
-        if slot == 1 {
-            r.picker_input(&mut g, pick);
-            assert!(r.song.is_none() && r.installed.is_none());
-        }
-    }
-    g.drop_in_sync().unwrap();
+        },
+    );
+    wait_loading(&mut r, &mut g);
+    assert_eq!(g.screen, Screen::Skiing);
+    assert!(!g.afterglow_open && !r.listening && !r.starting());
+    assert_eq!(r.installed, Some(1));
     assert!(r.stage(&g).is_some());
     r.key(&mut g, KeyCode::KeyJ);
     assert!(r.stage(&g).is_none() && r.installed.is_none());
