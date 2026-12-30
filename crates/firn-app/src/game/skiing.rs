@@ -34,6 +34,19 @@ impl GameSession {
         }
     }
 
+    /// Plan new shots for this viewport. A resize only adjusts the current
+    /// composition, leaving the edit, playback clock and camera spring intact.
+    pub(crate) fn set_replay_viewport(&mut self, [width, height]: [u32; 2]) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let aspect = f64::from(width) / f64::from(height);
+        self.replay_cfg.director.default_aspect = aspect;
+        if let Some(player) = &mut self.replay_player {
+            player.set_aspect(aspect);
+        }
+    }
+
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
     pub fn enter_replay(&mut self) {

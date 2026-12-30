@@ -424,7 +424,8 @@ fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
             let s = &f.snapshot;
             let chest = skier_chest_world(s);
             let eye = f.camera_position;
-            assert!((f64::from(f.focus_distance) - eye.distance(chest)).abs() < 1e-4);
+            let depth = (chest - eye).dot(f.camera_orientation * DVec3::Z);
+            assert!((f64::from(f.focus_distance) - depth).abs() < 1e-4);
             // A centred dot on the far side of the course is hard to follow.
             // Check the field of view used by the renderer, including its limits.
             let lens = crate::camera::View::from_replay(&f).fov.to_radians();
@@ -449,6 +450,87 @@ fn director_keeps_a_fast_skier_in_shot_through_takeoff_and_landing() {
             }
         }
     }
+}
+
+#[test]
+fn director_framing_survives_portrait_and_ultrawide_resizes() {
+    use crate::camera::View;
+    use firn_sim::snapshot::SKI_NODES;
+
+    let hill = TestHill::default();
+    let mut clip = fast_line(&hill, Lane::Groomed);
+    for slot in &mut clip.snapshots {
+        for ski in &mut slot.snapshot.skis {
+            ski.attached = true;
+            ski.nodes[0].s = -0.82;
+            ski.nodes[SKI_NODES - 1].s = 1.;
+        }
+    }
+    let mut player = ReplayPlayer::new(clip, &hill, ReplayConfig::default());
+    let mut corrected = false;
+    for _ in 0..900 {
+        let f = player.step(1. / 60., &hill).unwrap();
+        if f.shot_kind == super::ShotKind::Helmet {
+            continue;
+        }
+        let s = &f.snapshot;
+        for aspect in [9. / 16., 32. / 9., 16. / 9.] {
+            player.set_aspect(aspect);
+            let still = player.step(0., &hill).unwrap();
+            assert!(!still.cut);
+            assert_eq!(still.shot_kind, f.shot_kind);
+            assert_eq!(still.replay_time, f.replay_time);
+            let view = View::from_replay(&still);
+            let check = |point| {
+                let (u, v) = view.project_uv(point, aspect as f32).unwrap();
+                assert!(
+                    (0.08..=0.92).contains(&u) && (0.08..=0.92).contains(&v),
+                    "{aspect} {:?} at {} projects to {u}, {v}",
+                    f.shot_kind,
+                    f.replay_time
+                );
+            };
+            check(s.upper.p);
+            check(s.upper.p + DVec3::Y * 0.46);
+            for (boot, ski) in s.boots.iter().zip(&s.skis) {
+                check(boot.p);
+                check(ski.pose.point(-DVec3::Z * 0.82));
+                check(ski.pose.point(DVec3::Z));
+            }
+            if aspect == 9. / 16. {
+                corrected |= still.camera_orientation != f.camera_orientation
+                    || still.fov_y_rad != f.fov_y_rad;
+            } else if aspect == 16. / 9. {
+                assert_eq!(still.camera_position, f.camera_position);
+                assert_eq!(still.camera_orientation, f.camera_orientation);
+                assert_eq!(still.fov_y_rad, f.fov_y_rad);
+            }
+        }
+    }
+    assert!(corrected, "exercise at least one portrait correction");
+}
+
+#[test]
+fn panned_orbit_framing_keeps_focus_on_the_skier() {
+    let hill = TestHill::default();
+    let clip = fast_line(&hill, Lane::Groomed);
+    let mut player = ReplayPlayer::new(clip, &hill, ReplayConfig::default());
+    enter_free_orbit(&mut player);
+    orbit_camera(&mut player, DVec2::ZERO, DVec2::X, 0., 0.6);
+    orbit_camera(&mut player, DVec2::X, DVec2::ZERO, 0., 0.6);
+    let f = player.step(0., &hill).unwrap();
+    let view = crate::camera::View::from_replay(&f);
+    let chest = super::director::skier_chest_world(&f.snapshot);
+    let pivot = chest + player.orbit_pan().unwrap();
+    assert!(view.direction.dot((pivot - view.eye).normalize()) > 0.99999);
+    let depth = (chest - view.eye).dot(view.direction);
+    assert!((depth - pivot.distance(view.eye)).abs() > 1.);
+    assert!((depth - f64::from(f.focus_distance)).abs() < 1e-5);
+    player.set_aspect(9. / 16.);
+    let portrait = player.step(0., &hill).unwrap();
+    assert_eq!(portrait.camera_position, f.camera_position);
+    assert_eq!(portrait.camera_orientation, f.camera_orientation);
+    assert_eq!(portrait.fov_y_rad, f.fov_y_rad);
 }
 
 #[test]

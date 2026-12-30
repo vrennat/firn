@@ -713,6 +713,9 @@ impl Game {
                 .rhythm
                 .drive(&mut self.session, sim_input, actions.pause, dt);
         if advance_session {
+            // Movie playback keeps the aspect it started with across window resizes.
+            self.session
+                .set_replay_viewport([self.cfg.width, self.cfg.height]);
             self.session.step_frame(dt, sim_input, look, actions);
         }
         #[cfg(not(target_arch = "wasm32"))]

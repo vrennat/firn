@@ -3,10 +3,10 @@
 //! clearance, obstacle clearance, line of sight, framing, and the 180-degree rule.
 
 use firn_sim::math::{PI, TAU, clamp, cos, lerp, look_rotation, sin, smoothstep};
-use firn_sim::snapshot::{SimEvent, SkierMode, Snapshot};
+use firn_sim::snapshot::{RagdollBone, SKI_NODES, SimEvent, SkierMode, Snapshot};
 use firn_sim::snow::SurfaceKind;
 use firn_sim::terrain::{Obstacle, ObstacleKind, Terrain};
-use glam::{DQuat, DVec3};
+use glam::{DQuat, DVec2, DVec3};
 
 use super::buffer::{ReplayClip, snapshot_anchor};
 use super::config::DirectorConfig;
@@ -893,6 +893,7 @@ impl Director {
         let mut obstacle_clear = true;
         let mut los_clear = true;
         let mut framing_score = 0.0;
+        let mut peak_widening = 0_f64;
 
         for k in 0..=samples {
             let u = k as f64 / samples as f64;
@@ -942,6 +943,17 @@ impl Director {
 
             // Verify skier sits inside the safe frame with comfortable scale and lead room.
             if shot.kind != ShotKind::Helmet {
+                // Prefer a rig that can hold the planned lens through the
+                // closest pass. Averaging hides a brief, abrupt zoom out.
+                let (_, _, fitted) = self.frame_skier(
+                    snap,
+                    cam.position,
+                    cam.orientation,
+                    cam.fov_y_rad,
+                    min_clear_req,
+                    terrain,
+                );
+                peak_widening = peak_widening.max(fitted / cam.fov_y_rad - 1.);
                 let body = snapshot_anchor(snap);
                 if let Some((nx, ny, dist)) = project_point(
                     body,
@@ -995,8 +1007,70 @@ impl Director {
             terrain_clear,
             obstacle_clear,
             los_clear,
-            score: framing_score / (samples + 1) as f64,
+            score: framing_score / (samples + 1) as f64 - 4. * peak_widening,
         }
+    }
+
+    /// Preserve lead room until the skier reaches a safe edge. Work in
+    /// camera space so a resize can also reframe a paused shot without a cut.
+    pub(super) fn frame_skier(
+        &self,
+        snap: &Snapshot,
+        eye: DVec3,
+        rotation: DQuat,
+        fov: f64,
+        min_clear: f64,
+        terrain: &dyn Terrain,
+    ) -> (DVec3, DQuat, f64) {
+        let cfg = &self.config;
+        let safe = DVec2::new(
+            cfg.safe_frame_x * cfg.default_aspect.max(0.1),
+            cfg.safe_frame_y,
+        );
+        let half = (fov * 0.5).tan();
+        let mut lo = DVec2::splat(f64::INFINITY);
+        let mut hi = -lo;
+        let mut nearest = f64::INFINITY;
+        for point in skier_landmarks(snap) {
+            let local = rotation.conjugate() * (point - eye);
+            nearest = nearest.min(local.z);
+            let projected = local.truncate() / local.z.max(0.08);
+            lo = lo.min(projected);
+            hi = hi.max(projected);
+        }
+        let limit = safe * half;
+        if nearest > 0.08 && lo.cmpge(-limit).all() && hi.cmple(limit).all() {
+            return (eye, rotation, fov);
+        }
+
+        // Pan only the overflow. If both edges cannot fit, centre that
+        // axis first, then open the lens just enough at the new depths.
+        let middle = (lo + hi) * 0.5;
+        let room = (limit - (hi - lo) * 0.5).max(DVec2::ZERO);
+        let shift = middle - middle.clamp(-room, room);
+        // Keep the existing roll instead of banking into a horizontal pan.
+        let roll = safe_look_rotation(rotation * DVec3::Z, DVec3::Y).conjugate() * rotation;
+        let rotation = safe_look_rotation(rotation * shift.extend(1.), DVec3::Y) * roll;
+        let widest = 55_f64.to_radians().tan(); // View::from_replay caps vertical FOV at 110°.
+        let mut needed = half;
+        let mut back = 0_f64;
+        for point in skier_landmarks(snap) {
+            let local = rotation.conjugate() * (point - eye);
+            let span = (local.truncate().abs() / safe).max_element();
+            needed = needed.max(span / local.z.max(0.08));
+            back = back.max((span / widest).max(0.1) - local.z);
+        }
+        // An exceptionally close pass can exceed even the widest lens.
+        let mut eye = eye;
+        if back > 0. {
+            let candidate = eye - (rotation * DVec3::Z) * back;
+            if candidate.y >= terrain.height(candidate.x, candidate.z) + min_clear
+                && point_clear_of_obstacles(candidate, cfg.obstacle_clearance_m, terrain)
+            {
+                eye = candidate;
+            }
+        }
+        (eye, rotation, 2. * needed.min(widest).atan())
     }
 
     pub fn clearance_for(&self, shot: &PlannedShot) -> f64 {
@@ -1181,6 +1255,33 @@ pub fn skier_chest_world(snap: &Snapshot) -> DVec3 {
     }
 }
 
+/// Include the helmet, shoulders, boots and flexed ski ends. A released
+/// ski can slide well away from a fallen skier and must not pull the shot.
+fn skier_landmarks(snap: &Snapshot) -> impl Iterator<Item = DVec3> + '_ {
+    let chest = skier_chest_world(snap);
+    let body = snapshot_anchor(snap);
+    let head = snap.ragdoll[RagdollBone::Head as usize];
+    let top = if snap.mode == SkierMode::Crashed && head.p.distance_squared(chest) < 1. {
+        head.p + head.up() * 0.18
+    } else {
+        chest + snap.upper.up() * 0.52
+    };
+    let shoulder = snap.upper.left() * 0.3;
+    let boots = snap
+        .boots
+        .iter()
+        .map(|b| b.p)
+        .filter(move |p| p.distance_squared(body) < 4.);
+    let ends = snap.skis.iter().filter(|ski| ski.attached).flat_map(|ski| {
+        [ski.nodes[0], ski.nodes[SKI_NODES - 1]]
+            .map(|node| ski.pose.point(DVec3::new(0., node.height, node.s)))
+    });
+    [body, chest, top, chest + shoulder, chest - shoulder]
+        .into_iter()
+        .chain(boots)
+        .chain(ends)
+}
+
 /// Safe `look_rotation` that guards against near-parallel forward and up vectors.
 pub fn safe_look_rotation(forward: DVec3, up: DVec3) -> DQuat {
     let z = forward.normalize_or(DVec3::Z);
@@ -1317,7 +1418,7 @@ pub fn project_point(
         return None;
     }
     let tan_half_y = (fov_y_rad * 0.5).tan().max(1e-4);
-    let tan_half_x = tan_half_y * aspect.max(0.2);
+    let tan_half_x = tan_half_y * aspect.max(0.1);
     // +X is left in camera frame, so screen-right NDC X is `-local.x`.
     let nx = -local.x / (depth * tan_half_x);
     let ny = local.y / (depth * tan_half_y);

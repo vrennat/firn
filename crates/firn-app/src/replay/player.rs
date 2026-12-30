@@ -201,6 +201,10 @@ impl ReplayPlayer {
         self.reduced_motion = enabled;
     }
 
+    pub(crate) fn set_aspect(&mut self, aspect: f64) {
+        self.director.config.default_aspect = aspect;
+    }
+
     /// Stop on a recorded sample, including the irregular last sample of a run.
     /// From an interpolated pose the first tap goes to the nearest sample in
     /// the requested direction. Neither end wraps.
@@ -291,9 +295,9 @@ impl ReplayPlayer {
         self.pending_cut = false;
         self.last_shot_index = shot_index;
 
-        let mut target = skier_chest_world(&sampled.snapshot);
+        let chest = skier_chest_world(&sampled.snapshot);
+        let target = chest + self.orbit_pan().unwrap_or_default();
         let (cam_pos, cam_rot, fov_y_rad, aperture) = if self.is_free_orbit() {
-            target += self.orbit.pan;
             self.evaluate_free_orbit(target, terrain)
         } else {
             let ideal = self.director.evaluate_ideal_camera(
@@ -379,13 +383,35 @@ impl ReplayPlayer {
             cut = true;
         }
 
+        // Check the actual lens after tracking lag, sway and obstacle avoidance.
+        // Manual framing and the forward-facing helmet are intentional.
+        let (eye, rotation, fov_y_rad) = if self.is_free_orbit() || shot_kind == ShotKind::Helmet {
+            (eye, rotation, fov_y_rad)
+        } else {
+            self.director.frame_skier(
+                &sampled.snapshot,
+                eye,
+                rotation,
+                fov_y_rad,
+                min_clear,
+                terrain,
+            )
+        };
+        // post.wgsl compares linear forward depth. The orbit pivot controls
+        // composition only, and can be metres in front of or behind the skier.
+        let depth = (chest - eye).dot(rotation * DVec3::Z);
+        let focus = if depth > 0. {
+            depth
+        } else {
+            eye.distance(target)
+        };
         Some(ReplayFrame {
             replay_time: self.replay_time,
             playback_speed,
             camera_position: eye,
             camera_orientation: rotation,
             fov_y_rad: fov_y_rad as f32,
-            focus_distance: eye.distance(target).clamp(0.4, 250.) as f32,
+            focus_distance: focus.clamp(0.4, 250.) as f32,
             aperture,
             cut,
             shot_kind,
