@@ -560,7 +560,7 @@ mod tests {
                 skier.feet[0].pose.p = seat - f.up * depth;
                 skier.feet[0].velocity = -out * speed;
                 let mut grind = crate::grind::Grind::default();
-                grind.bump(&skier, core::slice::from_ref(&rail));
+                grind.bump(&mut skier, core::slice::from_ref(&rail), crate::sim::TICK);
                 (grind.blow > grind.tune.trip, grind.pull.dot(out))
             };
             assert_eq!(hit(-0.01, 7.), (false, 0.));

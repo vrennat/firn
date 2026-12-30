@@ -141,6 +141,10 @@ pub struct SkierTuning {
     /// Include picnic benches in leg contact. Earlier runs only hit the deck.
     #[serde(default)]
     pub rail_seats: bool,
+    /// Deflect the tip or tail that brushes a missed tube. Earlier runs
+    /// checked only the boots beside it.
+    #[serde(default)]
+    pub rail_tips: bool,
     /// Measure turn lag in the direction of travel when riding backwards.
     /// Earlier recordings compared a boot-space turn with a travel-space skid.
     #[serde(default)]
@@ -465,6 +469,7 @@ impl Default for SkierTuning {
             rail_yield: 1.,
             rail_guide: 0.55,
             rail_seats: true,
+            rail_tips: true,
             switch_braking: true,
             switch_slash: true,
             upright: 1.0,

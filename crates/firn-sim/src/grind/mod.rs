@@ -11,6 +11,7 @@
 
 mod contact;
 mod rail;
+mod sides;
 mod stance;
 mod structure;
 mod tuning;
@@ -261,7 +262,7 @@ impl Grind {
     /// ski with, which steer a little toward a rail ahead.
     pub(crate) fn prepare(
         &mut self,
-        s: &Skier,
+        s: &mut Skier,
         input: &InputFrame,
         terrain: &dyn Terrain,
         dt: f64,
@@ -322,7 +323,7 @@ impl Grind {
             }
         }
         if matches!(self.mode, Mode::Free | Mode::Aim) || self.time > 0.4 && !self.touching() {
-            self.bump(s, rails);
+            self.bump(s, rails, dt);
         }
         let prepare = if s.tune.rail_guide > 0. {
             fmin(0.7, s.tune.rail_guide)
@@ -474,12 +475,20 @@ impl Grind {
 
     /// Legs against the side or the end of a rail. A soft knock pushes the skier
     /// off it.
-    fn bump(&mut self, s: &Skier, rails: &[Rail]) {
+    fn bump(&mut self, s: &mut Skier, rails: &[Rail], dt: f64) {
         let rises = self.mode == Mode::Aim && self.rises(s);
         for (i, rail) in rails.iter().enumerate() {
             let (middle, reach) = rail.ball();
             if s.pelvis.pose.p.distance(middle) > reach + 1.5 {
                 continue;
+            }
+            let missed = match self.mode {
+                Mode::Free => self.weight == 0. || !self.touching(),
+                Mode::Aim => self.rail != i,
+                _ => false,
+            };
+            if s.tune.rail_tips && missed && rail.plan.style == Style::Tube {
+                self.deflect(s, rail, dt);
             }
             for foot in &s.feet {
                 let at = rail.nearest(foot.pose.p, None);
