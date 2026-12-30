@@ -48,8 +48,30 @@ struct Cable {
     start: DVec3,
 }
 
+/// Distance over which a grip turns from one cable segment to the next.
+const GRIP_TURN: f64 = 0.9;
+
+/// The evenly spaced cable samples can skip the sharp crest of a tower.
+/// Keep every support on the line used by both meshes and the moving grips.
+fn gondola_line(posts: &[DVec3], samples: impl Iterator<Item = DVec3>) -> Vec<DVec3> {
+    let along = (posts[posts.len() - 1] - posts[0]).with_y(0.);
+    let mut line = Vec::with_capacity(posts.len() + samples.size_hint().0);
+    let mut samples = samples.peekable();
+    line.push(posts[0]);
+    for &[a, b] in posts.array_windows() {
+        while let Some(p) = samples.next_if(|p| (*p - b).dot(along) < 0.) {
+            // A sample almost on a support would make two turns overlap.
+            if p.distance_squared(a).min(p.distance_squared(b)) >= GRIP_TURN * GRIP_TURN {
+                line.push(p);
+            }
+        }
+        line.push(b);
+    }
+    line
+}
+
 /// Under a wide lens a long triangle can pass in front of a grip even when it
-/// runs through its centre. Split each chord in place, on the contact line.
+/// runs through its centre. Split each chord in place.
 fn fine_line(line: &[DVec3]) -> Vec<DVec3> {
     let mut points = Vec::with_capacity(4 * line.len());
     points.push(line[0]);
@@ -75,16 +97,14 @@ fn grip_pose(line: &[DVec3], up: DVec2, car: &Thing) -> (DVec3, f64) {
     let mut axis = (b - a).normalize_or(along);
     let from = (seat - a).dot(axis);
     let to = (b - seat).dot(axis);
-    if from < 0.45 && i > 1 {
-        axis = axis.lerp((a - line[i - 2]).normalize_or(axis), 0.5 - from / 0.9);
-    } else if to < 0.45 && i + 1 < line.len() {
-        axis = axis.lerp((line[i + 1] - b).normalize_or(axis), 0.5 - to / 0.9);
+    if from < GRIP_TURN * 0.5 && i > 1 {
+        axis = axis.lerp((a - line[i - 2]).normalize_or(axis), 0.5 - from / GRIP_TURN);
+    } else if to < GRIP_TURN * 0.5 && i + 1 < line.len() {
+        axis = axis.lerp((line[i + 1] - b).normalize_or(axis), 0.5 - to / GRIP_TURN);
     }
     // The top of the hanger must face the same way as its foot on the return trip.
     let direction = axis.normalize_or(along) * up.dot(car.front).signum();
-    // A chord cutting below the roof at a tower can bury the grip. Keep
-    // it inside the car there so it cannot come out through the floor.
-    (direction, (2. + seat.y - car.position.y).max(-1.))
+    (direction, 2. + seat.y - car.position.y)
 }
 
 struct Bird {
@@ -278,7 +298,11 @@ impl Scenery {
         self.show(&all);
         for rope in world.ropes() {
             let start = rope.posts[0];
-            let line: Vec<_> = rope.cable(0.).collect();
+            let samples = rope.cable(0.);
+            let line = match rope.kind {
+                LiftKind::Gondola => gondola_line(&rope.posts, samples),
+                LiftKind::Disused => samples.collect(),
+            };
             let mesh = |points: &[DVec3]| {
                 let m = models::cable(rope, points);
                 Mesh::new(d, &m.vertices, &m.indices)
@@ -638,7 +662,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finer_lift_segments_stay_on_the_contact_line() {
+    fn both_gondola_meshes_carry_grips_over_the_station_towers() {
+        // Short, steep station ramps with a much flatter span between them.
+        let p = |z, y| DVec3::new(0., y, z);
+        let posts = [p(0., 0.), p(2., 20.), p(38., 24.), p(40., 4.)];
+        let samples = [
+            posts[0],
+            p(1., 10.),
+            p(11., 21.),
+            p(29., 23.),
+            p(39., 14.),
+            posts[3],
+        ];
+        let line = gondola_line(&posts, samples.into_iter());
+        let fine = fine_line(&line);
+        for sign in [-1., 1.] {
+            for post in &posts[1..3] {
+                let car = Thing::new(
+                    Model::Cabin,
+                    *post - DVec3::X * (3.4 * sign),
+                    DVec2::Y * sign,
+                    1.,
+                    0,
+                );
+                assert!(grip_pose(&samples, DVec2::Y, &car).1 < 0.);
+                for wire in [&line, &fine] {
+                    assert!(wire.contains(post));
+                    assert_eq!(grip_pose(wire, DVec2::Y, &car).1, 2.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tower_replaces_a_nearby_sample_without_a_short_segment() {
+        let posts = [DVec3::ZERO, DVec3::Z * 10., DVec3::Z * 20.];
+        for dz in [-0.001, 0., 0.001] {
+            let samples = [posts[0], posts[1] + DVec3::Z * dz, posts[2]];
+            assert_eq!(gondola_line(&posts, samples.into_iter()), posts);
+        }
+    }
+
+    #[test]
+    fn finer_lift_segments_stay_on_the_chord() {
         let chord = [DVec3::ZERO, DVec3::new(6., 4., 8.)];
         let fine = fine_line(&chord);
         assert_eq!(fine.len(), 5);
