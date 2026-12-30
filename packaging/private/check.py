@@ -177,6 +177,9 @@ def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
         raise ValueError('supply test name filters only')
     target = (root / 'target').resolve(strict=True)
     env = profile(state, target)
+    if package == 'firn-app':
+        # Unoptimized loopback tests keep two games on the same thread stack.
+        env.setdefault('RUST_MIN_STACK', str(16 * 1024**2))
     cache = state / (package + '.json')
     log = state / (package + '.log')
     with log.open('w+') as out, tempfile.TemporaryDirectory(dir=state) as tmp:
