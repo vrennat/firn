@@ -1485,3 +1485,59 @@ fn mouse_can_compare_lenses_and_scale_without_leaving_the_paused_run() {
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.last_snapshot.tick, tick);
 }
+
+#[test]
+fn snow_label_comes_from_the_weighted_skis() {
+    use firn_sim::snow::SurfaceKind;
+    let mut game = session();
+    game.begin_drop_in();
+    let ctx = egui::Context::default();
+    let frame = |game: &mut GameSession| {
+        game.step_hints(0.02);
+        painted(&ctx, game, vec2(1280., 720.), vec![]).0
+    };
+    let snap = &mut game.last_snapshot;
+    snap.velocity = DVec3::Z * 18.;
+    for ski in &mut snap.skis {
+        ski.attached = true;
+        ski.load = 370.;
+        ski.surface = SurfaceKind::Ice;
+        ski.edge_angle = 0.52;
+        ski.slip_speed = 0.03;
+        ski.grip_used = 0.63;
+    }
+    let names =
+        |texts: &[(String, egui::Rect)], name: &str| texts.iter().any(|(label, _)| label == name);
+    let ice = frame(&mut game);
+    assert!(names(&ice, "Ice") && names(&ice, "Grip"), "{ice:?}");
+    assert!(!names(&ice, &game.active_weather().name));
+    let weak = &mut game.last_snapshot.skis[0];
+    weak.surface = SurfaceKind::Powder;
+    weak.load = 25.;
+    weak.slip_speed = 9.;
+    assert!(names(&frame(&mut game), "Ice"));
+    for ski in &mut game.last_snapshot.skis {
+        ski.surface = SurfaceKind::Powder;
+        ski.slip_speed = -3.;
+        ski.grip_used = 0.99;
+    }
+    for _ in 0..10 {
+        game.step_hints(0.02);
+    }
+    let loose = frame(&mut game);
+    assert!(
+        names(&loose, "Powder") && names(&loose, "Skid"),
+        "{loose:?}"
+    );
+    game.last_snapshot.mode = SkierMode::Airborne;
+    let air = frame(&mut game);
+    assert!(!names(&air, "Powder") && !names(&air, "Skid"));
+    game.last_snapshot.mode = SkierMode::Skiing;
+    assert!(names(&frame(&mut game), "Powder"));
+    game.slide = Some(Default::default());
+    assert!(!names(&frame(&mut game), "Powder"));
+    game.slide = None;
+    assert!(names(&frame(&mut game), "Powder"));
+    game.last_snapshot.mode = SkierMode::Crashed;
+    assert!(!names(&frame(&mut game), "Powder"));
+}

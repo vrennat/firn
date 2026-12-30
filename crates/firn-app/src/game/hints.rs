@@ -3,6 +3,7 @@
 use super::*;
 use firn_sim::{grind::Mode as RailMode, skier::TrickSnap};
 
+pub(crate) mod contact;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod timing;
 
@@ -25,6 +26,7 @@ pub(crate) struct Hints {
     pub cue: Option<Cue>,
     pub opacity: f32,
     pub switch: f32,
+    pub underfoot: contact::Underfoot,
     pub release: f32,
     pub feature: f32,
     pub flight: TrickSnap,
@@ -153,6 +155,9 @@ impl GameSession {
             hints.restart();
             return;
         }
+        hints
+            .underfoot
+            .step(snap, self.slide.is_some_and(|s| s.exit.is_none()), dt);
         hints.pin_left = if self.ride.pin().is_some() && self.restart_hold_progress == 0. {
             (hints.pin_left - dt).max(0.)
         } else {

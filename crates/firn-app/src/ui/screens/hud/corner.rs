@@ -1,6 +1,6 @@
 //! Keep the snow visible right up to the lettering, even on bright runs.
 use super::*;
-use crate::game::hints::ease;
+use crate::game::hints::{contact::Edge, ease};
 
 /// Put the shadow behind just this group of labels and button glyphs.
 /// Reuse the laid-out text, including each cue's current opacity. A single
@@ -57,13 +57,14 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
     };
     let wind = game.ride.air().at(snap.com, snap.time);
     let wind_speed = wind.x.hypot(wind.z);
-    let weather = wind_speed >= 0.5 || game.ride.weather(snap.time).snow > 0.05;
+    let contact = game.hints.underfoot.shown;
     let switch = ease(game.hints.switch);
     let origin = p.clip_rect().left_bottom();
     let at = |x: f32, y: f32| origin + vec2(x, -y) * scale;
     let font = |size| FontId::proportional(size * scale);
     let (speed, unit) = game.settings.units.speed(snap.velocity.length());
-    let row = if weather { 59. } else { 40. };
+    // Keep the speed fixed through jumps and changes in wind.
+    let row = 59.;
     let stacked = uphill.is_some() && switch > 0.;
     let value = p.text(
         at(27., row),
@@ -118,39 +119,46 @@ pub(super) fn speed(p: &egui::Painter, theme: &UiTheme, game: &GameSession, scal
             theme.accent_warm(),
         );
     }
-    if weather {
+    if let Some(snow) = contact {
         p.text(
             at(29., 26.),
             Align2::LEFT_CENTER,
-            game.active_weather().name,
+            snow.label(),
             font(14.),
             theme.text_primary(),
         );
-        if wind_speed >= 0.5 {
-            let speed_text = game.settings.units.speed_text(wind_speed);
-            let wind_rect = p.text(
-                at(222., 26.),
-                Align2::RIGHT_CENTER,
-                speed_text,
-                font(14.),
-                theme.text_primary(),
-            );
-            // Wind relative to camera heading, up for a tailwind.
-            let fwd = game.last_view.direction.with_y(0.).normalize_or(DVec3::Z);
-            let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
-            let d =
-                vec2(wind.dot(right) as f32, -wind.dot(fwd) as f32).normalized() * (5.8 * scale);
-            let c = wind_rect.left_center() - vec2(12. * scale, 0.);
-            let ink = Stroke::new(1.5 * scale, theme.accent());
-            p.line_segment([c - d, c + d], ink);
-            p.add(Shape::line(
-                vec![
-                    c + d * 0.22 + d.rot90() * 0.62,
-                    c + d,
-                    c + d * 0.22 - d.rot90() * 0.62,
-                ],
-                ink,
-            ));
+        let state = match snow.edge {
+            Edge::Grip => Some(("Grip", theme.accent())),
+            Edge::Skid => Some(("Skid", theme.accent_warm())),
+            Edge::Glide => None,
+        };
+        if let Some((label, color)) = state {
+            p.text(at(105., 26.), Align2::LEFT_CENTER, label, font(14.), color);
         }
+    }
+    if wind_speed >= 0.5 {
+        let speed_text = game.settings.units.speed_text(wind_speed);
+        let wind_rect = p.text(
+            at(243., 26.),
+            Align2::RIGHT_CENTER,
+            speed_text,
+            font(14.),
+            theme.text_primary(),
+        );
+        // Wind relative to camera heading, up for a tailwind.
+        let fwd = game.last_view.direction.with_y(0.).normalize_or(DVec3::Z);
+        let right = fwd.cross(DVec3::Y).normalize_or(DVec3::X);
+        let d = vec2(wind.dot(right) as f32, -wind.dot(fwd) as f32).normalized() * (5.8 * scale);
+        let c = wind_rect.left_center() - vec2(12. * scale, 0.);
+        let ink = Stroke::new(1.5 * scale, theme.accent());
+        p.line_segment([c - d, c + d], ink);
+        p.add(Shape::line(
+            vec![
+                c + d * 0.22 + d.rot90() * 0.62,
+                c + d,
+                c + d * 0.22 - d.rot90() * 0.62,
+            ],
+            ink,
+        ));
     }
 }
