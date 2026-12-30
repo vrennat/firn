@@ -67,7 +67,8 @@ impl GameSession {
     /// Small park lifts have a smaller apron. Leave enough room on a
     /// mountain to brake beside the station without hitting its supports.
     pub(crate) fn nearby_lift(&self) -> Option<Lift> {
-        if !matches!(self.screen, Screen::Skiing | Screen::MountainMap)
+        if (self.screen == Screen::MountainMap && self.map.from_title)
+            || !matches!(self.screen, Screen::Skiing | Screen::MountainMap)
             || self.expedition.is_some()
             || self.camera.mode == CamMode::Scout
             || self.scout_from_overview

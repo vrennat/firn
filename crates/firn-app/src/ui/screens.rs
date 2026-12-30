@@ -326,7 +326,7 @@ fn menu_list(
     let mut cmd = UiCommand::None;
     let gap = (row_h * 0.07).round_ui();
     let divider = items.iter().any(|i| i.command == UiCommand::OpenWardrobe);
-    let break_h = if divider { 24. * scale } else { 0. };
+    let break_h = if divider { 12. * scale } else { 0. };
     let row_h = row_h
         .min((size.y - break_h) / items.len() as f32 - gap)
         .max(22.0);
@@ -477,7 +477,12 @@ fn draw_title(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    if session.afterglow_open {
+        return UiCommand::None;
+    }
     let screen = ctx.content_rect();
+    let scale = scale.min(screen.height() / 614.).min(screen.width() / 940.);
     let (panel, bg) = paint_left_scrim(
         ctx,
         "title_scrim",
@@ -488,7 +493,7 @@ fn draw_title(
     let x = left + 15. * scale;
     let s = scale.min(screen.height() / 720.);
     let logo_h = 52. * s;
-    let top = screen.top() + 65. * s;
+    let top = screen.top() + 48. * s;
     paint_italic_wordmark(
         &bg,
         pos2(x, top),
@@ -499,7 +504,7 @@ fn draw_title(
     );
 
     let mut cmd = UiCommand::None;
-    let mut menu_top = top + logo_h + 40. * s;
+    let mut menu_top = top + logo_h + 27. * s;
     if let Some(err) = session.load_error() {
         let note = bg.layout(
             err.to_owned(),
@@ -557,8 +562,12 @@ fn draw_title(
         bg.galley(pos2(x, menu_top), text, theme.text_muted());
         menu_top += height + 23. * s;
     }
-    let room = screen.bottom() - 60. * scale - menu_top;
     let items = session.title_items();
+    let shortcuts = items
+        .iter()
+        .position(|item| item.command == UiCommand::OpenControls)
+        .unwrap();
+    let room = screen.bottom() - 114. * scale - menu_top;
     let mut focus = session.title_focus;
     egui::Area::new(egui::Id::unique("title_menu_area"))
         .fade_in(false)
@@ -570,12 +579,45 @@ fn draw_title(
             let picked = menu_list(
                 ui,
                 theme,
-                &items,
+                &items[..shortcuts],
                 &mut focus,
                 vec2(width, room),
                 46. * scale,
                 scale,
             );
+            ui.add_space(12. * scale);
+            let moved = pointer_moved(ui);
+            ui.spacing_mut().item_spacing.x = 0.;
+            ui.horizontal(|ui| {
+                for (index, item) in items.iter().enumerate().skip(shortcuts) {
+                    let small = scale * 0.82;
+                    let width = if item.command == UiCommand::OpenSettings {
+                        117.
+                    } else {
+                        88.
+                    };
+                    let response = menu_button(
+                        ui,
+                        theme,
+                        vec2(width, 40.) * scale,
+                        item.label,
+                        None,
+                        focus == index,
+                        if item.tone == Tone::Danger {
+                            theme.accent_alert()
+                        } else {
+                            theme.accent()
+                        },
+                        small,
+                    );
+                    if response.clicked() || (moved && response.hovered()) {
+                        focus = index;
+                    }
+                    if response.clicked() {
+                        cmd = item.command.clone();
+                    }
+                }
+            });
             if picked != UiCommand::None {
                 cmd = picked;
             }
@@ -627,7 +669,11 @@ fn draw_pause(
     bg.text(
         pos2(left_x + 15. * scale, top_y),
         Align2::LEFT_TOP,
-        "Paused",
+        if session.on_ridge() {
+            "Afterglow"
+        } else {
+            "Paused"
+        },
         FontId::proportional(38. * scale),
         theme.text_primary(),
     );
@@ -657,7 +703,9 @@ fn draw_pause(
         session.pause_focus = focus;
     }
 
-    paint_run_card(&bg, theme, session, screen, scale);
+    if !session.on_ridge() {
+        paint_run_card(&bg, theme, session, screen, scale);
+    }
 
     if session.confirm.is_some() {
         return cmd;

@@ -201,7 +201,7 @@ pub(super) fn draw(
     } else {
         "Mark"
     };
-    let centre = if game.map.zoom <= 1. {
+    let centre = if game.map.zoom <= 1. && !game.map.from_title {
         "Find me"
     } else {
         "Fit map"
@@ -211,10 +211,28 @@ pub(super) fn draw(
         (PromptGlyph::MapTurn, "Rotate", UiCommand::None),
         (PromptGlyph::Zoom, "Zoom", UiCommand::None),
         (PromptGlyph::PrevShot, centre, UiCommand::MapCentre),
-        (PromptGlyph::Confirm, mark, UiCommand::MapMark),
-        (PromptGlyph::ActionX, "Replay", UiCommand::EnterReplay),
     ];
-    if game.expedition.is_none() {
+    if game.choosing_run() {
+        let label = match game.map.target {
+            Target::Rider(_) => "Drop nearby",
+            Target::Lost => "Select run",
+            _ => "Drop in",
+        };
+        let start = match game.map.target {
+            Target::Rider(seat) => UiCommand::RideNearby(seat),
+            Target::Lost => UiCommand::None,
+            _ => UiCommand::MapStart,
+        };
+        actions.push((PromptGlyph::Confirm, label, start));
+    } else {
+        actions.push((PromptGlyph::Confirm, mark, UiCommand::MapMark));
+    }
+    if game.can_set_up_run() {
+        actions.push((PromptGlyph::ActionX, "Run setup", UiCommand::GoOverview));
+    } else {
+        actions.push((PromptGlyph::ActionX, "Replay", UiCommand::EnterReplay));
+    }
+    if game.expedition.is_none() && !game.map.from_title {
         actions.push((
             PromptGlyph::Camera,
             "Clear tracks",

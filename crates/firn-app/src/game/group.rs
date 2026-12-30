@@ -209,7 +209,6 @@ impl GameSession {
         }
         if self.settings.place != host.place {
             self.settings.choose_place(&host.place);
-            self.parks_only = false;
         }
         self.settings.weather_index = usize::from(host.weather);
         self.snow_tune = SnowTuning::default();

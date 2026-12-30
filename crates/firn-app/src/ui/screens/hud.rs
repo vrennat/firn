@@ -201,7 +201,7 @@ pub(super) fn draw_skiing(
                     UiCommand::None,
                 ),
                 (PromptGlyph::Confirm, "Drop in", UiCommand::DropIn),
-                (PromptGlyph::Back, "Back to runs", UiCommand::Back),
+                (PromptGlyph::Back, "Back to setup", UiCommand::Back),
             ],
             scale,
         );

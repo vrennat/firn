@@ -1,4 +1,4 @@
-//! All the runs stay visible, including on small displays with Large UI.
+//! Centre the selection on short screens. The wheel and D-pad use the same rows.
 //! The numbered row doubles as the heading for the profile below it.
 use super::*;
 
@@ -23,7 +23,7 @@ impl Legend<'_> {
             let scale = s * 0.88;
             let pad = g.pad_style();
             let mut right = r.right();
-            if g.can_start_map_run() {
+            if g.can_start_map_run() && !g.choosing_run() {
                 let button =
                     Rect::from_min_size(pos2(r.right() - 130. * s, at(40.).y), vec2(130., 34.) * s);
                 if self.control(button, PromptGlyph::MapStart, "Go to start") {
@@ -44,10 +44,44 @@ impl Legend<'_> {
         }
         let start = at(76.);
         let foot = r.left_bottom() - vec2(0., 122.) * s;
-        let row_h = ((foot.y - start.y) / place.lines.len() as f32).min(44. * s);
-        for (i, (name, _)) in place.lines.iter().enumerate() {
-            let row =
-                Rect::from_min_size(start + vec2(0., i as f32 * row_h), vec2(r.width(), row_h));
+        let room = foot.y - start.y;
+        let rows = ((room / (23. * s).max(20.)).floor() as usize).clamp(1, place.lines.len());
+        let row_h = (room / rows as f32).min(44. * s);
+        let first = index.saturating_sub(rows / 2).min(place.lines.len() - rows);
+        if rows < place.lines.len() {
+            let scroll = p.ctx().input(|i| {
+                if i.pointer.hover_pos().is_some_and(|at| r.contains(at)) {
+                    i.raw
+                        .events
+                        .iter()
+                        .filter_map(|e| {
+                            if let egui::Event::MouseWheel { delta, .. } = e {
+                                Some(delta.y)
+                            } else {
+                                None
+                            }
+                        })
+                        .sum::<f32>()
+                } else {
+                    0.
+                }
+            });
+            if scroll != 0. && g.map.ascent.is_none() {
+                let next = if scroll < 0. {
+                    (index + 1).min(place.lines.len() - 1)
+                } else {
+                    index.saturating_sub(1)
+                };
+                if next != index {
+                    action = UiCommand::MapRun(next);
+                }
+            }
+        }
+        for (i, (name, _)) in place.lines.iter().enumerate().skip(first).take(rows) {
+            let row = Rect::from_min_size(
+                start + vec2(0., (i - first) as f32 * row_h),
+                vec2(r.width(), row_h),
+            );
             let (over, click) = self.pointer(row);
             let focus = i == index
                 && (g.map.ascent.is_some()
@@ -107,6 +141,15 @@ impl Legend<'_> {
         };
         let units = g.settings.units;
         if let Some(info) = g.drop_infos.get(index).filter(|i| !i.is_test_hill) {
+            use firn_world::park::parts::Level;
+            let kind = match info.profile.as_ref().and_then(|p| p.level) {
+                Some(Level::Black) => "Black",
+                Some(Level::Red) => "Red",
+                Some(Level::Green) => "Green",
+                Some(Level::Blue) => "Blue",
+                None if info.tagline.starts_with("Double black") => "Double black",
+                None => kind,
+            };
             if let Some(seat) = next {
                 let label = if seat == 0 {
                     "Find partner".to_owned()
@@ -127,7 +170,11 @@ impl Legend<'_> {
             } else {
                 self.text(
                     foot + vec2(0., 30.) * s,
-                    format!("{kind}   /   {}° at the start", info.pitch_deg),
+                    format!(
+                        "{kind}   /   {}°   /   {}",
+                        info.pitch_deg,
+                        units.height_text(info.elevation_m.into())
+                    ),
                     15.,
                     t.text_muted(),
                 );
@@ -219,7 +266,7 @@ impl Legend<'_> {
         } else if g.map.target == Target::Closest {
             self.text(at(0., 31.), "No clear snow nearby", 18., t.text_primary());
             let name = &g.mapped_place().lines[g.map.selected].0;
-            let offer = if g.can_start_map_run() {
+            let offer = if g.can_start_map_run() && !g.choosing_run() {
                 format!("Closest start  ·  {name}")
             } else {
                 "Start busy  ·  Choose another run".to_owned()

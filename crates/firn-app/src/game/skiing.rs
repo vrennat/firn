@@ -81,10 +81,14 @@ impl GameSession {
     }
 
     pub(super) fn enter_map(&mut self) {
-        if !matches!(self.screen, Screen::Skiing | Screen::Pause) || self.scout_from_overview {
+        if self.on_ridge()
+            || !matches!(self.screen, Screen::Title | Screen::Skiing | Screen::Pause)
+            || self.scout_from_overview
+        {
             return;
         }
         self.remember_live_view();
+        self.map.from_title = self.screen == Screen::Title;
         self.open_map();
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::MountainMap);

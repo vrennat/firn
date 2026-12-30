@@ -1968,7 +1968,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             (
                 "moving",
                 4,
-                OverviewTab::DropPoint,
+                OverviewTab::Conditions,
                 TimeOfDay::LowSun,
                 InputDevice::KeyboardMouse,
                 6,
@@ -1976,7 +1976,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             (
                 "flute",
                 4,
-                OverviewTab::DropPoint,
+                OverviewTab::Conditions,
                 TimeOfDay::LowSun,
                 InputDevice::KeyboardMouse,
                 90,
@@ -1992,7 +1992,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             (
                 "freight-yard",
                 7,
-                OverviewTab::DropPoint,
+                OverviewTab::Conditions,
                 TimeOfDay::Midday,
                 InputDevice::KeyboardMouse,
                 90,
@@ -2000,7 +2000,7 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
             (
                 "top-to-town",
                 11,
-                OverviewTab::DropPoint,
+                OverviewTab::Conditions,
                 TimeOfDay::Midday,
                 InputDevice::Gamepad,
                 90,
@@ -2063,10 +2063,9 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
 
     // 2. Start from the player-facing park shortcut and check that both
     // the list and the general run picker stay on the same mountain.
-    session.apply_command(UiCommand::GoParks);
-    crate::capture::menus::wait_for_place(&mut session)?;
-    assert_eq!(session.screen, Screen::Overview);
-    assert!(session.parks_only && session.lists_drop(session.settings.drop_index));
+    session.apply_command(UiCommand::EnterMountainMap);
+    session.apply_command(UiCommand::MapRun(7));
+    assert_eq!(session.screen, Screen::MountainMap);
     assert_eq!(session.ride.place(), firn_world::HOME);
     for _ in 0..24 {
         session.step_frame(
@@ -2087,7 +2086,6 @@ pub async fn run_scenario_shell(args: &[String]) -> Result<(), String> {
     assert_eq!(session.screen, Screen::Title);
     session.apply_command(UiCommand::GoOverview);
     crate::capture::menus::wait_for_place(&mut session)?;
-    assert!(!session.parks_only);
     assert_eq!(session.screen, Screen::Overview);
     for _ in 0..24 {
         session.step_frame(

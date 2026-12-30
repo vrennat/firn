@@ -167,52 +167,22 @@ fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
 }
 
 #[test]
-fn park_shortcut_cycles_real_alderhorn_drops_and_exits_to_the_full_list() {
-    let fresh = UserSettings::load(&MemoryStorage::default());
-    let mut g = GameSession::new_sync(fresh, true).unwrap();
-    assert!(
-        g.title_items()
-            .iter()
-            .any(|item| item.command == UiCommand::GoParks)
-    );
-    assert!(
-        !g.title_items()
-            .iter()
-            .any(|item| item.command == UiCommand::GoPlaces)
-    );
-    g.apply_command(UiCommand::GoParks);
-    assert_eq!(g.screen, Screen::Overview);
-    let park_ids: Vec<_> = (0..g.drop_infos.len())
-        .filter(|&i| g.lists_drop(i))
-        .collect();
-    let names: Vec<_> = park_ids
-        .iter()
-        .map(|&i| g.drop_infos[i].name.clone())
-        .collect();
-    assert!(names.contains(&"Freight Yard".to_owned()));
-    assert!(names.contains(&"Spillway".to_owned()));
-    assert!(names.contains(&"Juniper Park".to_owned()));
-    let first = park_ids[0];
-    assert_eq!(g.settings.drop_index, first);
-    g.apply_command(UiCommand::SelectDrop(0));
-    assert_eq!(g.settings.drop_index, first);
-    for &i in park_ids.iter().rev() {
-        g.step_overview(
-            0.016,
-            DVec2::ZERO,
-            MenuActions {
-                up: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(g.settings.drop_index, i);
+fn parks_and_pistes_share_the_map_and_big_air_launches_directly() {
+    let mut game = GameSession::new_sync(Default::default(), true).unwrap();
+    game.apply_command(UiCommand::EnterMountainMap);
+    assert!(game.choosing_run());
+    for name in ["Freight Yard", "Spillway", "Juniper Park", "Big Air"] {
+        let index = game.drop_infos.iter().position(|d| d.name == name).unwrap();
+        game.apply_command(UiCommand::MapRun(index));
+        assert_eq!(game.map.selected, index);
+        assert!(game.can_start_map_run());
     }
-    g.apply_command(UiCommand::Back);
-    assert_eq!(g.screen, Screen::Title);
-    g.apply_command(UiCommand::GoOverview);
-    assert_eq!(g.settings.place, firn_world::HOME);
-    assert!((0..g.drop_infos.len()).all(|i| g.lists_drop(i)));
-    assert_eq!(g.settings.drop_index, first);
+    game.apply_command(UiCommand::Back);
+    assert_eq!(game.screen, Screen::Title);
+    assert_eq!(game.settings.drop_index, 0);
+    game.apply_command(UiCommand::BigAir);
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.drop_infos[game.settings.drop_index].name, "Big Air");
 }
 
 #[test]
@@ -1449,14 +1419,14 @@ fn every_drop_has_its_own_squalls_and_keeps_them() {
 fn skiing_through_the_selected_park_finish_awards_one_saved_unlock() {
     let storage = MemoryStorage::default();
     let mut g = GameSession::new_sync(UserSettings::load(&storage), true).unwrap();
-    g.apply_command(UiCommand::GoParks);
+    g.apply_command(UiCommand::EnterMountainMap);
     let chosen = g
         .drop_infos
         .iter()
         .position(|d| d.name == "Juniper Park")
         .unwrap();
-    g.apply_command(UiCommand::SelectDrop(chosen));
-    g.apply_command(UiCommand::DropIn);
+    g.apply_command(UiCommand::MapRun(chosen));
+    g.apply_command(UiCommand::MapStart);
     assert_eq!(g.screen, Screen::Skiing);
     assert_eq!(g.settings.drop_index, chosen);
     assert_eq!(g.settings.progress.next(), Some((1, "Puffer jacket")));

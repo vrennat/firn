@@ -115,10 +115,7 @@ impl GameSession {
         if matches!(self.screen, Screen::Loading { .. }) {
             return;
         }
-        if matches!(
-            std::mem::take(&mut self.overview_return),
-            OverviewOrigin::Pause(_)
-        ) {
+        if std::mem::take(&mut self.overview_return).run.is_some() {
             #[cfg(not(target_arch = "wasm32"))]
             self.end_input_session();
             self.settings_dirty = true;

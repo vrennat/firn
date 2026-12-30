@@ -329,19 +329,23 @@ pub(crate) fn run(
     game.apply_command(Ask(Confirm::Quit));
     capture("14a-cancel", game, KeyboardMouse)?;
     game.apply_command(ChooseConfirm(0));
-    game.apply_command(GoParks);
-    wait_for_place(game)?;
-    assert!(game.parks_only);
-    for (drop, name) in [(7, "freight-yard"), (8, "spillway"), (12, "juniper-park")] {
-        game.apply_command(SelectDrop(drop));
-        assert_eq!(game.settings.drop_index, drop);
+    game.apply_command(EnterMountainMap);
+    for (drop, name) in [
+        (7, "freight-yard"),
+        (8, "spillway"),
+        (12, "juniper-park"),
+        (13, "big-air"),
+    ] {
+        game.apply_command(MapRun(drop));
+        assert_eq!(game.map.selected, drop);
         settle(game);
         capture(&format!("02d-{name}"), game, Gamepad)?;
     }
+    game.apply_command(GoOverview);
     game.apply_command(SelectOverviewTab(OverviewTab::GearAndLight));
     settle(game);
     capture("02g-starter-kit", game, KeyboardMouse)?;
-    game.apply_command(SelectOverviewTab(OverviewTab::DropPoint));
+    game.apply_command(SelectOverviewTab(OverviewTab::Conditions));
     game.apply_command(SelectDrop(7));
     settle(game);
     capture("02e-approach", game, KeyboardMouse)?;
@@ -368,7 +372,7 @@ pub(crate) fn run(
     );
     capture("03e-weather-editor", game, KeyboardMouse)?;
     game.apply_command(SelectWeather(0));
-    game.apply_command(SelectOverviewTab(OverviewTab::DropPoint));
+    game.apply_command(SelectOverviewTab(OverviewTab::Conditions));
     game.apply_command(OpenSettings);
     settle(game);
     game.apply_command(Ask(Confirm::ResetOptions(game.options_tab)));
@@ -512,22 +516,21 @@ pub(crate) fn run(
     }
     game.apply_command(QuitToTitle);
 
-    // The last two rows exercise scrolling before a switch to a race start.
-    game.apply_command(GoOverview);
+    // Exercise the map before a switch to a race start.
+    game.apply_command(EnterMountainMap);
     wait_for_place(game)?;
-    assert!(!game.parks_only);
     for (drop, name) in [
         (11, "02h-top-to-town"),
         (12, "02i-park"),
         (10, "02f-race-course"),
     ] {
-        game.apply_command(SelectDrop(drop));
-        assert_eq!(game.settings.drop_index, drop);
+        game.apply_command(MapRun(drop));
+        assert_eq!(game.map.selected, drop);
         settle(game);
         capture(name, game, Gamepad)?;
     }
-    assert_eq!(game.screen, Screen::Overview);
-    game.apply_command(DropIn);
+    assert_eq!(game.screen, Screen::MountainMap);
+    game.apply_command(MapStart);
     wait_for_place(game)?;
     for _ in 0..30 {
         step(game, MenuActions::default());

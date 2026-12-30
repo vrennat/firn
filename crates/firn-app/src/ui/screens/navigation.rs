@@ -77,7 +77,8 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     let ctx = egui::Context::default();
     game.settings.ui_size = UiSize::Large;
     let click = |game: &mut GameSession, text| click_label(&ctx, game, vec2(960., 540.), text);
-    click(&mut game, "Choose a run");
+    click(&mut game, "Mountain map");
+    click(&mut game, "Run setup");
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Powder.name());
     assert_eq!(game.gear_row, crate::game::GearRow::Skis);
@@ -121,7 +122,8 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     ski(&mut game, 10);
     game.focus_lost();
     let at = game.ride.snapshot().tick;
-    click(&mut game, "Choose a run");
+    click(&mut game, "Mountain map");
+    click(&mut game, "Run setup");
     click(&mut game, "Skis & light");
     click(&mut game, SkiPreset::Carver.name());
     move_across(&mut game, false);
@@ -132,7 +134,8 @@ fn mouse_chooses_gear_drops_in_and_cancels_a_different_setup() {
     assert!(!game.settings.look.has_poles());
     game.flush_settings(&storage);
     assert_eq!(UserSettings::load(&storage).look.part(Part::Poles), poles);
-    click(&mut game, "Pause");
+    click(&mut game, "Map");
+    click(&mut game, "Back");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.ride.snapshot().tick, at);
     assert_eq!(game.settings.ski, SkiPreset::Powder);
@@ -152,7 +155,8 @@ fn the_selected_skis_follow_the_player_from_the_picker_into_replay() {
         game.settings.ui_size = UiSize::Large;
         let ctx = egui::Context::default();
         let click = |g: &mut GameSession, label| click_label(&ctx, g, vec2(960., 540.), label);
-        click(&mut game, "Choose a run");
+        click(&mut game, "Mountain map");
+        click(&mut game, "Run setup");
         click(&mut game, "Skis & light");
         click(&mut game, preset.name());
         assert_eq!(game.settings.ski, preset);
@@ -779,8 +783,7 @@ fn replay_controls_and_map_cancel_are_clickable() {
         game.pause_items()[game.pause_focus].command,
         UiCommand::EnterMountainMap
     );
-    click(&mut game, "Mountain map");
-    click(&mut game, "Replay");
+    click(&mut game, "Watch replay");
     click(&mut game, "Exit");
     assert_eq!(game.screen, Screen::Pause);
     assert_eq!(game.last_snapshot.time, paused_at);

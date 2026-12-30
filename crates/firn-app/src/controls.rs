@@ -1414,15 +1414,22 @@ mod tests {
                 game.title_items()[game.title_focus].command,
                 UiCommand::DropIn
             );
-            press(&mut game, ArrowDown);
+            let map_pos = game
+                .title_items()
+                .iter()
+                .position(|i| i.command == UiCommand::EnterMountainMap)
+                .unwrap();
+            for _ in 0..map_pos {
+                press(&mut game, ArrowDown);
+            }
             press(&mut game, Enter);
-            crate::capture::menus::wait_for_place(&mut game).unwrap();
-            assert_eq!(game.screen, Screen::Overview);
-            let initial_run = game.settings.drop_index;
+            assert_eq!(game.screen, Screen::MountainMap);
+            let initial_run = game.map.selected;
             press(&mut game, ArrowDown);
+            assert_ne!(initial_run, game.map.selected);
+            press(&mut game, KeyX);
+            assert_eq!(game.screen, Screen::Overview);
             let choice = game.settings.drop_index;
-            assert_eq!(initial_run != choice, place != crate::settings::TEST_HILL);
-            press(&mut game, KeyE);
             assert_eq!(game.overview_tab, OverviewTab::Conditions);
             while game.settings.weather_index < game.custom_weather_index() {
                 let previous = game.settings.weather_index;
@@ -1492,11 +1499,10 @@ mod tests {
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Overview);
             press(&mut game, Escape);
+            assert_eq!(game.screen, Screen::MountainMap);
+            press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
-            assert_eq!(
-                game.title_items()[game.title_focus].command,
-                UiCommand::GoOverview
-            );
+            assert_eq!(game.title_focus, map_pos);
             game.apply_command(UiCommand::OpenControls);
             assert_eq!(game.guide, Guide::Basics);
             press(&mut game, ArrowRight);
@@ -1523,7 +1529,9 @@ mod tests {
             assert_eq!(game.settings.look, original);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Title);
-            press(&mut game, ArrowUp);
+            for _ in 0..map_pos {
+                press(&mut game, ArrowUp);
+            }
             press(&mut game, Enter);
             crate::capture::menus::wait_for_place(&mut game).unwrap();
             assert_eq!(game.screen, Screen::Skiing);
@@ -1535,15 +1543,15 @@ mod tests {
             press(&mut game, ArrowDown);
             press(&mut game, ArrowDown);
             press(&mut game, Enter);
-            assert_eq!(game.screen, Screen::Overview);
+            assert_eq!(game.screen, Screen::MountainMap);
             press(&mut game, Escape);
             assert_eq!(game.screen, Screen::Pause);
             assert_eq!(
                 game.pause_items()[game.pause_focus].command,
-                UiCommand::GoOverview
+                UiCommand::EnterMountainMap
             );
             let tick = game.last_snapshot.tick;
-            for _ in 0..5 {
+            for _ in 0..4 {
                 press(&mut game, ArrowDown);
             }
             assert_eq!(

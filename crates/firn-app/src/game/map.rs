@@ -28,6 +28,7 @@ impl Target {
 
 #[derive(Default)]
 pub(crate) struct MountainMap {
+    pub from_title: bool,
     origin: DVec2,
     pub size: DVec2,
     pub cursor: DVec2,
@@ -116,7 +117,11 @@ impl GameSession {
         map.size = place.size;
         let p = self.last_snapshot.com;
         let here = map.on_sheet(p.x, p.z);
-        map.point(map.waypoint.unwrap_or(here));
+        map.point(if map.from_title {
+            map.size * 0.5
+        } else {
+            map.waypoint.unwrap_or(here)
+        });
         map.zoom = 1.;
         map.turn = 0.;
         map.release_first(InputFrame::default(), DVec2::ZERO);
@@ -156,23 +161,35 @@ impl GameSession {
         }
     }
 
+    pub(crate) fn can_set_up_run(&self) -> bool {
+        self.screen == Screen::MountainMap
+            && self.map.ascent.is_none()
+            && self.expedition.is_none()
+            && !self.ride.is_playing_back()
+            && !self.note_open
+            && self.confirm.is_none()
+    }
+
+    pub(crate) fn choosing_run(&self) -> bool {
+        (self.map.from_title || self.playback_from_pause) && self.can_set_up_run()
+    }
+
     fn can_travel(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.ride.is_recording() {
             return false;
         }
-        self.screen == Screen::MountainMap
-            && self.confirm.is_none()
-            && self.map.ascent.is_none()
-            && self.expedition.is_none()
-            && !self.note_open
-            && !self.ride.is_playing_back()
-            && self.ride.hill.world().is_some()
+        !self.map.from_title && self.can_set_up_run() && self.ride.hill.world().is_some()
     }
 
     /// Only a named drop supplies a run start. A suggested alternative
     /// also needs a free gate when accepted, even if it was clear before.
     pub(crate) fn can_start_map_run(&self) -> bool {
+        if self.map.from_title {
+            return self.can_set_up_run()
+                && (self.settings.mountain().is_none()
+                    || self.map.selected < self.drop_infos.len());
+        }
         self.can_travel()
             && matches!(self.map.target, Target::Run | Target::Closest)
             && self.mapped_place().lines.get(self.map.selected).is_some()
@@ -186,7 +203,11 @@ impl GameSession {
 
     pub(super) fn start_map_run(&mut self) {
         let index = self.map.selected;
-        if self.can_start_map_run()
+        if self.map.from_title && self.can_start_map_run() {
+            self.settings.drop_index = index.min(self.drop_infos.len().saturating_sub(1));
+            self.settings_dirty = true;
+            self.begin_drop_in();
+        } else if self.can_start_map_run()
             && let Some((name, _)) = self.mapped_place().lines.get(index)
             && self.start_at_drop(index)
         {
@@ -328,11 +349,13 @@ impl GameSession {
             self.ride_up(dt, a, confirm);
         } else if a.back || a.mountain_map || a.pause {
             self.apply_command(UiCommand::Back);
-        } else if a.lift {
+        } else if a.lift && !self.map.from_title {
             self.board();
-        } else if a.camera_cycle && self.expedition.is_none() {
+        } else if a.camera_cycle && !self.map.from_title && self.expedition.is_none() {
             self.apply_command(UiCommand::Ask(Confirm::ClearTracks));
-        } else if a.action_x {
+        } else if a.action_x && self.can_set_up_run() {
+            self.apply_command(UiCommand::GoOverview);
+        } else if a.action_x && !self.map.from_title {
             self.enter_replay();
         } else if a.action_y {
             self.apply_command(UiCommand::CycleOverlay);
@@ -348,7 +371,7 @@ impl GameSession {
             if let Some(seat) = self.next_skier() {
                 self.select_skier(seat);
             }
-        } else if a.map_start {
+        } else if a.map_start || (self.choosing_run() && (a.confirm || confirm)) {
             if let Target::Rider(seat) = self.map.target {
                 self.ride_nearby(seat);
             } else {

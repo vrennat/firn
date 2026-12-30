@@ -2,38 +2,11 @@
 use super::*;
 use crate::game::RunProfile;
 
-/// Reserve space for the tallest note on this mountain, so moving between
-/// lines never shifts the run buttons under the pointer.
-pub(super) fn height(
-    p: &egui::Painter,
-    theme: &UiTheme,
-    game: &GameSession,
-    width: f32,
-    s: f32,
-) -> f32 {
-    if game.overview_tab != OverviewTab::DropPoint {
-        return 62. * s;
-    }
-    let notes = game.drop_infos.iter().map(|info| {
-        p.layout(
-            info.tagline.clone(),
-            FontId::proportional(16. * s),
-            theme.text_primary(),
-            width,
-        )
-        .size()
-        .y
-    });
-    notes.fold(38. * s, f32::max) + 107. * s
-}
-
 pub(super) fn draw(p: &egui::Painter, theme: &UiTheme, session: &GameSession, area: Rect, s: f32) {
     let Some(info) = session.drop_infos.get(session.settings.drop_index) else {
         return;
     };
-    let units = session.settings.units;
-    let show_line = session.overview_tab == OverviewTab::DropPoint;
-    let summary = if show_line { &info.tagline } else { &info.name };
+    let summary = &info.name;
     let layout = |width| {
         p.layout(
             summary.to_owned(),
@@ -53,36 +26,6 @@ pub(super) fn draw(p: &egui::Painter, theme: &UiTheme, session: &GameSession, ar
     }
     p.hline(area.x_range(), area.top(), Stroke::new(1., theme.outline()));
     p.galley(area.min + vec2(0., 10.) * s, title, theme.text_primary());
-    if show_line {
-        let vertical = units.height_text(info.vertical_m.into());
-        let stats = match &info.profile {
-            Some(profile) if profile.level.is_some() => format!(
-                "{} long   /   {vertical} vertical   /   {}° start",
-                units.distance_text(profile.length_m),
-                info.pitch_deg,
-            ),
-            _ => format!("{vertical} vertical   /   {}° at the start", info.pitch_deg),
-        };
-        p.text(
-            area.left_bottom() - vec2(0., 83.) * s,
-            Align2::LEFT_CENTER,
-            stats,
-            FontId::proportional(14. * s),
-            theme.text_muted(),
-        );
-        if let Some(profile) = &info.profile {
-            chart(
-                p,
-                theme,
-                Rect::from_min_max(
-                    area.left_bottom() + vec2(2., -62.) * s,
-                    area.right_bottom() - vec2(2., 36.) * s,
-                ),
-                profile,
-                s,
-            );
-        }
-    }
     p.text(
         area.left_bottom() - vec2(0., 12.) * s,
         Align2::LEFT_CENTER,

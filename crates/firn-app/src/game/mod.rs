@@ -184,39 +184,27 @@ pub(crate) enum GearRow {
     Light,
 }
 
-/// Active tab inside the Mountain Overview screen.
+/// The run is selected on the mountain map. Both setup tabs preview it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OverviewTab {
     #[default]
-    DropPoint,
     Conditions,
     GearAndLight,
 }
 
 impl OverviewTab {
-    pub const ALL: [Self; 3] = [Self::DropPoint, Self::Conditions, Self::GearAndLight];
-
+    pub const ALL: [Self; 2] = [Self::Conditions, Self::GearAndLight];
     pub fn label(self) -> &'static str {
         match self {
-            Self::DropPoint => "Runs",
             Self::Conditions => "Conditions",
             Self::GearAndLight => "Skis & light",
         }
     }
 
-    pub fn prev(self) -> Self {
+    fn other(self) -> Self {
         match self {
-            Self::DropPoint => Self::GearAndLight,
-            Self::Conditions => Self::DropPoint,
-            Self::GearAndLight => Self::Conditions,
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::DropPoint => Self::Conditions,
             Self::Conditions => Self::GearAndLight,
-            Self::GearAndLight => Self::DropPoint,
+            Self::GearAndLight => Self::Conditions,
         }
     }
 }
@@ -270,7 +258,8 @@ pub enum UiCommand {
     /// Goes to the place in focus and picks a specific drop on it.
     ChoosePlaceDrop(usize),
     GoOverview,
-    GoParks,
+    RideOnline,
+    BigAir,
     /// Straight onto the Test Hill, for captures and tests.
     #[cfg(not(target_arch = "wasm32"))]
     DropTestHill,
@@ -395,7 +384,6 @@ pub struct GameSession {
     pub places_focus: usize,
     pub places_tab: PlacesTab,
     pub overview_tab: OverviewTab,
-    pub parks_only: bool,
     pub(crate) gear_row: GearRow,
     /// 0 selects the custom preset, 1 the seed, 2..=7 its sliders.
     pub(crate) custom_focus: usize,
@@ -535,8 +523,7 @@ impl GameSession {
             title_focus: 0,
             places_focus: 0,
             places_tab: PlacesTab::All,
-            overview_tab: OverviewTab::DropPoint,
-            parks_only: false,
+            overview_tab: OverviewTab::Conditions,
             gear_row: GearRow::Skis,
             pause_focus: 0,
             removed_pin: None,
@@ -547,7 +534,7 @@ impl GameSession {
             confirm_choice: 0,
             controls_from_settings: false,
             guide: Guide::default(),
-            overview_return: OverviewOrigin::Places,
+            overview_return: OverviewOrigin::default(),
             race: race::RaceDay::default(),
             finishes: finishes::FinishTracker::default(),
             finish_chime: false,
@@ -783,7 +770,7 @@ impl GameSession {
             // Previewing a different line must not replace the active setup
             // on disk. Changes made in Settings still save immediately.
             let mut original;
-            let saved = if let OverviewOrigin::Pause(run) = &self.overview_return {
+            let saved = if let Some(run) = &self.overview_return.run {
                 original = self.settings.clone();
                 run.keep_run(&mut original);
                 &original
@@ -830,7 +817,7 @@ impl GameSession {
         if let Some(player) = &mut self.replay_player {
             player.set_reduced_motion(self.settings.reduced_motion);
         }
-        if self.ride.is_playing_back() || matches!(self.overview_return, OverviewOrigin::Pause(_)) {
+        if self.ride.is_playing_back() || self.overview_return.run.is_some() {
             return;
         }
         let preset = self.active_weather();

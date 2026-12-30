@@ -43,7 +43,7 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
     assert_eq!(game.settings.drop_index, 0);
     // Move off the route start. Travel must use its marked drop, never the cursor.
     game.apply_command(UiCommand::MapCentre);
-    click(&mut game, "Go to start");
+    click(&mut game, "Drop in");
     assert_eq!(game.screen, Screen::Skiing);
     assert_eq!(game.settings.drop_index, 1);
     assert_eq!(game.ride.start().1, next);

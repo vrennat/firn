@@ -262,7 +262,7 @@ pub(super) fn draw(
             );
         } else if connected && g.lobby.shared {
             let status = if g.lobby.seat.is_some() {
-                "Everyone shares Bluebird powder. Choose a run or use the map to move around Alderhorn."
+                "Everyone shares Bluebird powder. Choose a run or meet another skier on the map."
             } else {
                 "You’ll start at Bell House when connected. Back cancels."
             };
@@ -361,7 +361,7 @@ fn the_address_pad_takes_clicks_and_text_on_a_small_screen() {
     game.settings.reduced_motion = true;
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
-    click_label(&ctx, &mut game, size, "Ski together");
+    click_label(&ctx, &mut game, size, "Private group");
     click_label(&ctx, &mut game, size, "Join a friend");
     click_label(&ctx, &mut game, size, "1");
     click_label(&ctx, &mut game, size, "9");
@@ -387,7 +387,7 @@ fn pasting_a_hosts_address_replaces_partial_typing_and_waits_for_join() {
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
     let click = |g: &mut GameSession, text| click_label(&ctx, g, size, text);
-    click(&mut game, "Ski together");
+    click(&mut game, "Private group");
     click(&mut game, "Join a friend");
     click(&mut game, "1");
     click(&mut game, "9");
@@ -705,7 +705,17 @@ fn public_join_is_first_explicit_and_disclosed_on_a_small_screen() {
         assert!(bounds.contains_rect(notice));
         assert!(notice.bottom() < find("Back").top());
     }
-    click_label(&ctx, &mut game, size, "Go online");
+    game.apply_command(UiCommand::Back);
+    painted(&ctx, &mut game, size, vec![]);
+    let words = painted(&ctx, &mut game, size, vec![]).0;
+    assert!(
+        words
+            .iter()
+            .any(|(s, r)| s.contains("Cloudflare relays") && bounds.contains_rect(*r))
+    );
+    assert!(!game.lobby.mountain_requested());
+    click_label(&ctx, &mut game, size, "Ride with others");
+    assert!(game.lobby.mountain_requested());
     let mut attempted = false;
     game.lobby.update(&mut None, |way| {
         attempted = true;

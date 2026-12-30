@@ -119,6 +119,21 @@ impl GameSession {
                 self.play_ui(UiSound::Back);
             }
             UiCommand::NewExpedition => self.new_expedition(),
+            UiCommand::RideOnline => {
+                if self.screen == Screen::Title && self.company.is_none() && lobby::HAS_MOUNTAIN {
+                    self.open_together();
+                    self.together(lobby::Action::Mountain);
+                }
+            }
+            UiCommand::BigAir => {
+                if self.screen == Screen::Title
+                    && let Some(index) = self.big_air()
+                {
+                    self.settings.drop_index = index;
+                    self.settings_dirty = true;
+                    self.begin_drop_in();
+                }
+            }
             UiCommand::OpenTogether => self.open_together(),
             UiCommand::Together(action) => self.together(action),
             UiCommand::ExpeditionChoice(choice) => self.choose_expedition(choice),
@@ -137,7 +152,7 @@ impl GameSession {
             UiCommand::GoPlaces | UiCommand::ChoosePlace | UiCommand::ChoosePlaceDrop(_)
                 if self.lobby.shared =>
             {
-                self.show_banner("Disconnect in Ski together to change mountains", 3.);
+                self.show_banner("Disconnect in Session to change mountains", 3.);
             }
             UiCommand::GoPlaces => {
                 self.play_ui(UiSound::Select);
@@ -189,30 +204,23 @@ impl GameSession {
                 self.settings_dirty = true;
                 self.apply_command(UiCommand::GoOverview);
             }
-            UiCommand::GoOverview | UiCommand::GoParks => {
-                self.parks_only = cmd == UiCommand::GoParks
-                    && self
-                        .settings
-                        .mountain()
-                        .is_some_and(|m| m.drops.iter().any(|d| d.freestyle));
-                if !self.lists_drop(self.settings.drop_index)
-                    && let Some(first) = (0..self.drop_infos.len()).find(|&i| self.lists_drop(i))
-                {
-                    self.settings.drop_index = first;
+            UiCommand::GoOverview => {
+                let from_map = self.screen == Screen::MountainMap;
+                if from_map && !self.can_set_up_run() {
+                    return;
                 }
-                self.overview_return = if self.screen == Screen::Pause {
+                let live = self.screen == Screen::Pause || (from_map && !self.map.from_title);
+                if self.screen == Screen::Pause {
                     self.live_view = self.last_view;
-                    OverviewOrigin::Pause(menus::PausedRun::capture(self))
-                } else {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    self.end_input_session();
-                    if self.screen == Screen::Places {
-                        OverviewOrigin::Places
-                    } else {
-                        OverviewOrigin::Title
-                    }
+                }
+                self.overview_return = OverviewOrigin {
+                    back: self.screen,
+                    run: live.then(|| menus::PausedRun::capture(self)),
                 };
-                self.overview_tab = OverviewTab::DropPoint;
+                if from_map && self.map.selected < self.drop_infos.len() {
+                    self.settings.drop_index = self.map.selected;
+                }
+                self.overview_tab = OverviewTab::Conditions;
                 self.gear_row = GearRow::Skis;
                 self.scroll_to_focus = true;
                 self.play_ui(UiSound::Select);
@@ -225,7 +233,7 @@ impl GameSession {
                     return;
                 }
                 if self.lobby.shared {
-                    self.show_banner("Disconnect in Ski together to change mountains", 3.);
+                    self.show_banner("Disconnect in Session to change mountains", 3.);
                     return;
                 }
                 self.settings.choose_place(TEST_HILL);
@@ -305,18 +313,14 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Overview);
                 }
-                Screen::Overview => match std::mem::take(&mut self.overview_return) {
-                    OverviewOrigin::Places => self.apply_command(UiCommand::GoPlaces),
-                    OverviewOrigin::Title => {
-                        self.play_ui(UiSound::Back);
-                        self.set_screen(Screen::Title);
-                    }
-                    OverviewOrigin::Pause(run) => {
+                Screen::Overview => {
+                    let origin = std::mem::take(&mut self.overview_return);
+                    if let Some(run) = origin.run {
                         run.resume(self);
-                        self.play_ui(UiSound::Back);
-                        self.set_screen(Screen::Pause);
                     }
-                },
+                    self.play_ui(UiSound::Back);
+                    self.set_screen(origin.back);
+                }
                 Screen::Places => {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Title);
@@ -364,6 +368,10 @@ impl GameSession {
                     self.play_ui(UiSound::Back);
                     self.set_screen(Screen::Skiing);
                 }
+                Screen::MountainMap if self.map.from_title => {
+                    self.play_ui(UiSound::Back);
+                    self.set_screen(Screen::Title);
+                }
                 from @ (Screen::MountainMap | Screen::Replay) => {
                     self.play_ui(UiSound::Back);
                     if from == Screen::Replay {
@@ -408,7 +416,7 @@ impl GameSession {
             }
             UiCommand::ScoutDrop => self.enter_scout_from_overview(),
             UiCommand::SelectDrop(i) => {
-                if !self.lists_drop(i) {
+                if i >= self.drop_infos.len() {
                     return;
                 }
                 self.scroll_to_focus = true;
