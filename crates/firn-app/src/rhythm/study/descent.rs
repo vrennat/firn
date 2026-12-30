@@ -145,7 +145,7 @@ fn course() {
         }
     });
     println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
-    assert!(peak > 26.);
+    assert!((23. ..25.).contains(&peak), "peak {peak:.2} m");
     assert_eq!((tricks, rails, gates.len()), (2, 3, 6));
     assert!(gates.windows(2).all(|pair| pair[0] != pair[1]));
 }

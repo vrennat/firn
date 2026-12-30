@@ -13,10 +13,47 @@ pub(super) struct Assist {
     takeoff: Option<f64>,
     held: f64,
     gesture: Gesture,
-    rotate: Option<[f64; 2]>,
+    rotate: Throw,
     open: Opening,
     support: f64,
     rail: f64,
+}
+
+/// A short push still gets its wind-up. Neutral after that or an
+/// immediate brake hands both axes back, even before the release cue.
+#[derive(Default)]
+enum Throw {
+    #[default]
+    Waiting,
+    Started {
+        at: f64,
+        axes: [f64; 2],
+    },
+    Free,
+}
+
+impl Throw {
+    fn guide(&mut self, now: f64, hand: [f64; 2]) -> [f64; 2] {
+        match *self {
+            Self::Waiting => [0.; 2],
+            Self::Free => hand,
+            Self::Started { at, axes } => {
+                let along = hand[0] * axes[0] + hand[1] * axes[1];
+                // A spin commits sooner and can open for a half turn.
+                let windup = if axes[0] != 0. {
+                    0.26
+                } else {
+                    super::slope::THROW
+                };
+                if along < -0.18 || (now - at >= windup && along < 0.18) {
+                    *self = Self::Free;
+                    hand
+                } else {
+                    axes
+                }
+            }
+        }
+    }
 }
 
 /// Open a held trick once, without locking the skier out of the rest of
@@ -99,7 +136,9 @@ impl Gesture {
         if approach && now - takeoff < 0.05 {
             return None;
         }
-        let room = if turn[0] != 0. { 1.32 } else { 1.92 };
+        // The solver projects the boots onto the slope, so even a
+        // 2.25 s jump can read under two seconds as the knees lift.
+        let room = if turn[0] != 0. { 1.32 } else { 1.58 };
         if takeoff - at <= 0.41 && left >= room {
             self.buffered = None;
             Some(turn)
@@ -136,12 +175,14 @@ impl Assist {
             self.edge = 0.;
             // A flick just before the lip still throws the trick. A
             // long-held tuck, an ordinary turn and a box hop do not.
-            if big && self.rotate.is_none() {
-                self.rotate = self.gesture.take(t, takeoff, left);
+            if big
+                && matches!(self.rotate, Throw::Waiting)
+                && let Some(axes) = self.gesture.take(t, takeoff, left)
+            {
+                self.rotate = Throw::Started { at: t, axes };
             }
-            let [spin, flip, body, side] =
-                self.open
-                    .guide(t, s.trick.due, request, self.rotate.unwrap_or_default());
+            let turn = self.rotate.guide(t, [x, y]);
+            let [spin, flip, body, side] = self.open.guide(t, s.trick.due, request, turn);
             if left < 0.44 {
                 return InputFrame::default();
             }
@@ -171,7 +212,7 @@ impl Assist {
         if self.takeoff.take().is_some() {
             self.support = t + 0.48;
         }
-        self.rotate = None;
+        self.rotate = Throw::Waiting;
         self.open = Opening::default();
         if s.grind.on {
             self.edge = 0.;
@@ -227,6 +268,22 @@ impl Assist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flick_opens_before_the_cue_and_a_brake_cancels_the_wind_up() {
+        let start = || Throw::Started {
+            at: 1.,
+            axes: [1., 0.],
+        };
+        let mut flick = start();
+        assert_eq!(flick.guide(1.15, [0.; 2]), [1., 0.]);
+        assert_eq!(flick.guide(1.32, [0.; 2]), [0.; 2]);
+        assert_eq!(flick.guide(1.33, [0., 0.8]), [0., 0.8]);
+
+        let mut brake = start();
+        assert_eq!(brake.guide(1.03, [-0.4, 0.]), [-0.4, 0.]);
+        assert_eq!(brake.guide(1.04, [0.; 2]), [0.; 2]);
+    }
 
     #[test]
     fn release_is_per_axis_and_uses_the_hold_that_led_to_the_cue() {
