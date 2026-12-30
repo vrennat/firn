@@ -1233,11 +1233,9 @@ impl Animator {
         self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
         // Open the shoulders further on snow to see past the leading
         // hip. Leave the airborne look and rail balance to their poses.
-        let switch = self.shoulder_turn
-            * (1. - flight.aloft)
-            * (1. - fall)
-            * (1. - snapshot.grind.stance)
-            * (1. - tuck);
+        let over_shoulder =
+            self.shoulder_turn * (1. - fall) * (1. - snapshot.grind.stance) * (1. - tuck);
+        let switch = over_shoulder * (1. - flight.aloft);
         let open = switch.abs();
         // Load both poles with the chest, then open as the gloves
         // pass the hips. The shoulders lead the wrists into the push.
@@ -1658,6 +1656,13 @@ impl Animator {
                 );
                 let switched = DVec3::new(-sign * 0.03, -0.065, -0.09);
                 local_target += beside * free + switched * open;
+                if skiing {
+                    // Start opening the trailing arm as soon as the skis touch.
+                    // Waiting for the chest to turn traps the glove between the knees.
+                    let trail = (-sign * over_shoulder).max(0.) * smoothstep(12., 24., speed);
+                    let width = 0.28 + 0.24 * flight.aloft;
+                    local_target += DVec3::new(sign * width, 0.18, -0.12) * trail;
+                }
             }
             local_target = slide::hand(&snapshot.grind, &self.tuning, sign, local_target, t);
             // Carry the grips low in the helmet view. Lifting them to

@@ -833,6 +833,54 @@ fn empty_hands_clear_the_legs_while_braking_or_compressing_in_a_tuck() {
 }
 
 #[test]
+fn empty_hands_clear_both_thighs_when_running_switch_at_speed() {
+    let grade: f64 = -0.50;
+    let slope = DQuat::from_rotation_x(grade);
+    let view = AnimView {
+        ground: &|_, z| -z * grade.tan(),
+        ..flat()
+    };
+    for side in [-1., 1.] {
+        let mut s = on_snow(0.);
+        bank_pose(&mut s, slope);
+        // The boots are uphill of the hips on a steep, tails-first run.
+        s.pelvis = Pose::new(DVec3::new(0., 0.61, -0.84), DQuat::from_rotation_x(0.12));
+        s.upper = Pose::new(
+            s.pelvis.p + DVec3::new(0., 0.35, 0.18),
+            DQuat::from_rotation_x(0.58),
+        );
+        s.velocity = slope * DVec3::new(side * 0.5, 0., -31.);
+        s.control.leg_extension = [1., 1.];
+        s.control.effort = 0.55;
+        let mut anim = Animator::new(&CharacterTuning::default());
+        anim.requested.part_mut(super::look::Part::Poles).style = super::people::NO_POLES;
+        for frame in 0..72 {
+            s.time += view.dt;
+            s.tick += 1;
+            let pose = anim.update(&s, &view);
+            if frame < 48 {
+                continue;
+            }
+            let sk = anim.skeleton();
+            let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+            let q = |b| sk.world_bone_rotation(b, &pose.bones);
+            assert!((q(Bone::Head) * DVec3::Z).x * side > 0.6);
+            for [_, elbow, wrist, fist, _] in ARMS {
+                let fingers = at(fist) - q(wrist) * DVec3::Y * 0.08;
+                for [hip, knee] in [[Bone::ThighL, Bone::ShankL], [Bone::ThighR, Bone::ShankR]] {
+                    let leg = [at(hip), at(knee)];
+                    for arm in [[at(elbow), at(wrist)], [at(wrist), fingers]] {
+                        let (u, v) = firn_sim::math::closest(arm, leg);
+                        let gap = arm[0].lerp(arm[1], u).distance(leg[0].lerp(leg[1], v));
+                        assert!(gap > 0.18, "side {side}, {wrist:?} to {hip:?}: {gap} m");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_tuck_without_poles_turns_both_palms_to_the_snow() {
     let grade: f64 = 0.35;
     let slope = DQuat::from_rotation_x(grade);
