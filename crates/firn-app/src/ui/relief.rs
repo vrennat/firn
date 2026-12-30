@@ -140,11 +140,12 @@ impl Relief {
     fn turned(&self, turn: f64) -> View {
         self.camera(DVec2::from_angle(turn).rotate(self.front), DOWN)
     }
+    fn camera_span(&self) -> f64 {
+        self.size().max_element().max(200.)
+    }
     fn camera(&self, front: DVec2, down: DVec2) -> View {
-        let size = self.size();
-        let middle = size * 0.5;
-        let span = size.x.max(size.y).max(200.0);
-        let focal = span * CAM_DIST;
+        let middle = self.size() * 0.5;
+        let focal = self.camera_span() * CAM_DIST;
         let centre = dvec3(middle.x, self.low + (self.high - self.low) * 0.22, middle.y);
         let eye = centre
             + dvec3(

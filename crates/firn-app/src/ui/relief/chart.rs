@@ -41,12 +41,21 @@ impl Relief {
 
 impl<'a> Projection<'a> {
     pub fn fit(room: Rect, model: &'a Relief, focus: DVec2, zoom: f64, turn: f64) -> Self {
-        // Route ink covers both faces, but a click lands on the nearest ridge.
-        // Lift the map one degree per 20 m of relief so deep valleys stay
-        // visible at full extent while smaller parks keep an oblique view.
-        let overview = 38. + (model.high - model.low) / 20.;
-        let pitch = (overview + 9. * zoom.log2()).min(77.).to_radians();
+        // Ink covers both faces, but a tap lands on the nearest ridge. Estimate
+        // the climb over the divide from the north rim to an interior peak.
+        let g = &model.ground;
+        let rim = g.heights[..g.across]
+            .iter()
+            .copied()
+            .fold(f32::MIN, f32::max);
+        let climb = (model.high - f64::from(rim)).atan2(model.camera_span() / 3.);
+        let overview = (48. + climb.to_degrees()).min(71.);
+        // Turn halfway toward the overhead marking view when looking across
+        // or up the back side. Zoom closes the remaining gap continuously.
         let front = DVec2::from_angle(turn).rotate(DVec2::Y);
+        let facing = 0.5 + 0.5 * front.y.max(0.).powi(2);
+        let wide = 1. - zoom.log2() / 24_f64.log2();
+        let pitch = (84. - (84. - overview) * facing * wide).to_radians();
         let mut view = model.camera(front, dvec2(pitch.sin(), pitch.cos()));
         let mut bounds = Rect::NOTHING;
         let size = model.size();
@@ -56,7 +65,6 @@ impl<'a> Projection<'a> {
                 bounds.extend_with(view.at(dvec3(x, foot, z)));
             }
         }
-        let g = &model.ground;
         // Include interior summits as well as all four edges.
         let stride = (g.across.min(g.rows()) / 48).max(1);
         for j in (0..g.rows()).step_by(stride).chain([g.rows() - 1]) {
