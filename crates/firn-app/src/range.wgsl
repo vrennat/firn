@@ -20,13 +20,57 @@ fn rangeVertex(world:vec3f,n:vec3f,slope:f32)->Summit{
 @fragment fn alpine(s:Summit)->@location(0) vec4f{
     return rangeColor(s,normalize(cross(dpdy(s.p),dpdx(s.p))));
 }
+
+// Integral of a cloud whose last 320 m thin out toward the top.
+fn bankColumn(h:f32)->f32{
+    let brim=clamp(h,0.,320.);
+    return min(h,0.)+brim*(1.-brim/640.);
+}
+
+// Use the sky's broad colour and cloud cover at this elevation. Leave the
+// silver linings in the sky so a ridge in fog fades into the deck below them.
+fn bankLight(dir:vec3f)->vec3f{
+    let up=saturate(dir.y);
+    if frame.head.w>0. {
+        let haze=exp(-6.*up);
+        let clear=mix(vec3f(.0009,.0028,.011),vec3f(.031,.061,.123),haze);
+        let cloud=vec3f(.010,.018,.036)*(.60+.40*haze);
+        return mix(clear,cloud,frame.sun.w);
+    }
+    let mu=saturate(dot(dir,frame.sun.xyz));
+    let horizon=mix(vec3f(.58,.81,1.06),vec3f(1.18,.66,.17),rakingLight()*(.27+.73*mu*mu));
+    let clear=mix(vec3f(.022,.087,.219),horizon,exp(-8.4*up));
+    let cloud=overcastDeck(dir)*(1.-.13*smoothstep(.02,.26,up));
+    return mix(.84*clear,cloud,frame.sun.w);
+}
+
+fn stormBank(p:vec3f,c:vec3f,d:f32)->vec3f{
+    let wind=frame.look.yz;
+    let axis=normalize(select(vec2f(.8,-.6),wind,dot(wind,wind)>.01));
+    // Sample the broad bank halfway along the light path. The smaller field
+    // only ruffles its top. Both move in metres with the wind.
+    let at=frame.eye.xz+.5*p.xz-.65*cloudDrift();
+    let q=vec2f(dot(at,axis),dot(at,vec2f(-axis.y,axis.x)));
+    let roll=field(q*vec2f(.00053,.00104));
+    let wisps=field(q*vec2f(.00132,.00311)+roll.yz*1.6).x;
+    let squall=smoothstep(.0004,.0055,frame.weather.y);
+    let base=2050.+350.*squall+470.*(roll.x-.5)+85.*(wisps-.5);
+    let low=frame.eye.y+min(0.,p.y)-frame.baked.x-base;
+    let rise=max(abs(p.y),1.);
+    let bank=saturate((bankColumn(low+rise)-bankColumn(low))/rise);
+    let extinction=.00010+.00020*squall+bank*(.00024+.00036*squall)*(.55+.72*roll.x);
+    let mist=bankLight(p/d)*(.90+.09*roll.x);
+    return mix(mist,c,exp(-d*extinction));
+}
+
 fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     let w=s.p+frame.eye.xyz;
     let half=.5*frame.baked.y;
     let edge=abs(w.xz-half)-half;
+    let outside=max(edge.x,edge.y);
     // Follow the same skylight and shadows as the snow on the clipmap.
     // Ease into the higher light of the surrounding ranges at the boundary.
-    let inside=select(0.,smoothstep(0.,150.,-max(edge.x,edge.y)),frame.baked.z>0.);
+    let inside=select(0.,smoothstep(0.,150.,-outside),frame.baked.z>0.);
     // The otherwise constant up component holds the grade change. A
     // narrow gully sees less of the sky and keeps snow on steeper rock.
     let sheltered=s.n.y;
@@ -55,7 +99,21 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
         snow=mix(snow,(sky+light)*vec3f(.89,.972,1.),inside);
     }
     let c=alpineFace(w,n,sun,snow,1.,.045-.18*sheltered,dpdx(s.p),dpdy(s.p));
-    return vec4f(rangeAir(s.p,c,n,land.xyz),1.);
+    // Fog and snow form banks over the outer divide. Blend out the
+    // skier's local visibility as the ray enters that part of the range.
+    var bank=0.;
+    var veiledRange=c;
+    if outside>1400. && frame.sun.w>.32 && frame.baked.z>0. && frame.sea.y==0. {
+        let d=length(s.p);
+        let murk=max(smoothstep(.00025,.0013,frame.weather.y),smoothstep(.55,.88,frame.sun.w));
+        bank=smoothstep(1400.,3000.,outside)*smoothstep(2300.,4200.,d)
+            *murk*smoothstep(.32,.62,frame.sun.w);
+        if bank>0. {
+            veiledRange=stormBank(s.p,c,d);
+            if bank>=1. {return vec4f(veiledRange,1.);}
+        }
+    }
+    return vec4f(mix(rangeAir(s.p,c,n,land.xyz),veiledRange,bank),1.);
 }
 
 // The last model fades from 750 to 850 m. Keep its position and height

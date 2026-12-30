@@ -106,6 +106,7 @@ struct Peak {
     outward: Vec2,
     rise: f32,
     pitch: f32,
+    crest: f32,
 }
 
 impl Peak {
@@ -114,8 +115,8 @@ impl Peak {
         let across = self.outward.perp_dot(delta);
         let away = self.outward.dot(delta);
         let wall = (-1.24 * away).max(0.62 * away) + 0.32 * across.abs();
-        let shoulder = self.pitch * across.abs() + 0.14 * across + 0.47 * away.abs();
-        self.rise - wall.max(shoulder)
+        let shoulder = self.pitch * (across.abs() - self.crest).max(0.) + 0.47 * away.abs();
+        self.rise - wall.max(shoulder) - 0.14 * across
     }
 }
 
@@ -132,12 +133,18 @@ impl Divide {
         let mut rng = firn_sim::math::Pcg32::new(seed, 87);
         let peaks = std::array::from_fn(|i| {
             let angle =
-                (i as f32 + rng.range(-0.41, 0.41) as f32) * std::f32::consts::TAU / PEAKS as f32;
+                (i as f32 + rng.range(-0.74, 0.74) as f32) * std::f32::consts::TAU / PEAKS as f32;
+            // Nearby shoulders sit in front of larger, more distant summits.
+            let radius = rng.range(5650., 10300.) as f32;
+            let lean = rng.range(-0.85, 0.85) as f32;
+            let rise = (520. + 0.072 * radius) * rng.range(0.67, 1.54) as f32;
+            let shape = rng.unit() as f32;
             Peak {
-                top: Vec2::from_angle(angle) * rng.range(6500., 10100.) as f32,
-                outward: Vec2::from_angle(angle + rng.range(-0.85, 0.85) as f32),
-                rise: rng.range(920., 1860.) as f32,
-                pitch: rng.range(0.37, 0.73) as f32,
+                top: Vec2::from_angle(angle) * radius,
+                outward: Vec2::from_angle(angle + lean),
+                rise: rise + 340. * shape.powi(3),
+                pitch: 0.39 + 0.39 * shape,
+                crest: 510. * (1. - shape).powi(2),
             }
         });
         Self {
@@ -171,20 +178,9 @@ impl Divide {
         let flank = q * (0.28 + 5100. / d.max(1000.));
         let rib = 1. - landscape(flank / 620. + 81.).abs();
         let peak = peak + ease(peak / 660.) * (rib * rib - 0.42) * 465.;
-        let mut coord = q / 2300.;
-        let mut ridge = 0.;
-        let mut amp = 1.;
-        let mut weight = 1.;
-        for _ in 0..5 {
-            let n = 1. - landscape(coord).abs();
-            ridge += amp * (n * n - 0.41) * weight;
-            weight = (n * 1.55).min(1.);
-            coord = Vec2::new(
-                1.73 * coord.x + 1.14 * coord.y,
-                1.73 * coord.y - 1.14 * coord.x,
-            ) + 13.;
-            amp *= 0.49;
-        }
+        let ridge_at = |at| (1. - landscape(at).abs()).powi(2) - 0.41;
+        let ridge =
+            ridge_at(q / 2300.) + 0.46 * ridge_at(Vec2::new(0.83, -0.55).rotate(q) / 1090. + 13.);
         1530.
             + mass * (0.64 + landscape(q / 2550. + 13.) * 0.36)
             + peak
