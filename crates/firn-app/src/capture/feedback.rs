@@ -150,6 +150,7 @@ impl Scenario {
         });
         game.fps = frame.recip() as f32;
         self.runs.frame(game, |bone| renderer.part(bone));
+        self.book.watch_run(game, &self.runs);
         self.book.after_frame(game, false, renderer, sim);
     }
     pub fn feedback(
@@ -165,7 +166,14 @@ impl Scenario {
         ui: &mut crate::ui::UiOverlay,
     ) -> Result<(), String> {
         self.runs.flush();
+        let stamp = self
+            .runs
+            .recording(game.ride.start().0)
+            .ok_or("No recording for the feedback run")?;
+        let tick = game.last_snapshot.tick;
+        let layout = game.settings.ski_controls;
         self.book.begin_note(game, size, None);
+        let picture = self.book.note.as_ref().unwrap().path();
         let theme = ui.theme;
         for (i, event) in [
             egui::Event::Text("f".into()),
@@ -241,6 +249,43 @@ impl Scenario {
         if game.note_open {
             return Err("Enter did not close feedback".into());
         }
-        Ok(())
+        verify_feedback(&out.join("logbook"), &picture, stamp, tick, layout)
     }
+}
+
+// Use the recorder's stamp, never a filename supplied by the log or a nearby timestamp.
+fn verify_feedback(
+    root: &Path,
+    picture: &str,
+    stamp: u128,
+    tick: u64,
+    layout: crate::settings::SkiControls,
+) -> Result<(), String> {
+    let notes = fs::read_to_string(root.join("notes.log")).map_err(|e| e.to_string())?;
+    let (facts, _) = notes
+        .lines()
+        .next_back()
+        .and_then(|l| l.split_once(" text="))
+        .ok_or("Missing feedback note")?;
+    let run = format!("run-{stamp}.csv");
+    let commit = option_env!("FIRN_COMMIT").unwrap_or("unbundled");
+    for expected in [
+        format!("picture={picture}"),
+        format!("run={run}"),
+        format!("tick={tick}"),
+        format!("version={}", crate::version::release()),
+        format!("commit={commit}"),
+        format!("ski_controls={layout:?}"),
+    ] {
+        if !facts.split_ascii_whitespace().any(|s| s == expected) {
+            return Err(format!("Feedback note missing {expected}"));
+        }
+    }
+    let live = fs::read_to_string(root.join("runs").join(&run)).map_err(|e| e.to_string())?;
+    let retained = fs::read(root.join("marks/runs").join(run)).map_err(|e| e.to_string())?;
+    let prefix = format!("{tick},");
+    if live.as_bytes() != retained || !live.lines().any(|line| line.starts_with(&prefix)) {
+        return Err(format!("Feedback recording did not retain tick {tick}"));
+    }
+    Ok(())
 }
