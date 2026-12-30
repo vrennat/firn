@@ -95,8 +95,9 @@ pub fn mountain(id: &str) -> Option<&'static Arc<Mountain>> {
 /// builder: nobody has to remember to raise a version.
 const fn key(text: &str, heights: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325;
-    let parts: [&[u8]; 16] = [
+    let parts: &[&[u8]] = &[
         include_bytes!("generate.rs"),
+        include_bytes!("generate/freefall.rs"),
         include_bytes!("mountain.rs"),
         include_bytes!("maps.rs"),
         include_bytes!("sample.rs"),
@@ -420,8 +421,8 @@ impl Mountain {
         let inside = |&(x, z): &(f64, f64)| (0. ..=side).contains(&x) && (0. ..=side).contains(&z);
         let fail = |what: String| Err(what);
         // The land drawn around a place leaves room for no more than this.
-        if !(320..=4800).contains(&self.size) || !self.size.is_multiple_of(32) {
-            return fail("size must be a multiple of 32 between 320 and 4800".into());
+        if !(320..=5376).contains(&self.size) || !self.size.is_multiple_of(32) {
+            return fail("size must be a multiple of 32 between 320 and 5376".into());
         }
         let (low, high) = self.heights;
         if !(-400.0..high).contains(&low) || high > 8900. {

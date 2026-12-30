@@ -1,5 +1,7 @@
 //! Construction is offline. Keep masks alongside the sculpt so placement,
 //! grooming and the trail overlay agree even after loading a cache.
+mod freefall;
+
 use crate::park::{Park, Plan};
 use crate::{
     Mountain, Mountainside,
@@ -396,6 +398,11 @@ impl Mountain {
         for way in &self.ways {
             let path: Vec<_> = metres(way.path[0], &way.path).collect();
             way.run.sculpt(&mut land, &path, 0.);
+        }
+        if self.id == crate::HOME
+            && let Some(drop) = self.drops.get(17).filter(|d| d.name == "Freefall")
+        {
+            freefall::sculpt(&mut land, drop, self.seed);
         }
         let scape = &mut crate::shapes::Snowscape {
             h: &mut land.h,
