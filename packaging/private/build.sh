@@ -64,7 +64,8 @@ PY
         bash packaging/macos/build.sh --compile-only
         raw="$CARGO_TARGET_DIR/release/firn-app"
         out=$(mktemp -d "$work/mac.XXXXXXXX")
-        dsymutil "$raw" -o "$out/Firn.dSYM"
+        [[ -d "$raw.dSYM" && ! -L "$raw.dSYM" ]]
+        ditto --norsrc --noextattr "$raw.dSYM" "$out/Firn.dSYM"
         dwarfdump --uuid "$raw" > "$out/uuids"
         [[ -s "$out/uuids" ]]
         dwarfdump --uuid "$out/Firn.dSYM" | cut -d' ' -f2 > "$out/symbols"
