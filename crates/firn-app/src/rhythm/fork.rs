@@ -1,7 +1,9 @@
 //! A box shares its musical phrase with a side hit and an open snow line.
 //! All three are parts of the same surface. Edge choice is continuous.
-use super::slope::Bends;
+use super::slope::{Bends, PACE};
 use firn_sim::{grind::Rail, terrain::SurfacePoint};
+
+pub(super) const LIP_HALF: f64 = 1.8;
 
 #[derive(Clone, Copy)]
 pub(super) struct Fork {
@@ -55,7 +57,12 @@ impl Fork {
         let ease =
             ((z - self.lip + 21.) / 6.).clamp(0., 1.) * ((self.end + 7. - z) / 5.).clamp(0., 1.);
         let ahead = x + 0.14 * vx;
-        let safe = if ahead.abs() < 2.25 {
+        // An edge already carrying us out can still clear the lip.
+        // Count only outward travel, reserving the last
+        // quarter second to round the nose or square up on the box.
+        let room = ((self.lip - z) / PACE - 0.25).clamp(0., 0.3);
+        let clearance = ahead.abs() + room * (speed * ahead.signum()).clamp(0., 3.);
+        let safe = if clearance < LIP_HALF {
             (-x * 6.4).clamp(-8., 8.)
         } else {
             let sign = ahead.signum();

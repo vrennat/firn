@@ -7,16 +7,18 @@ use firn_sim::{
     snapshot::SkierMode,
 };
 
+pub(super) const FULL_EDGE: f64 = 0.48;
+
 #[derive(Default)]
 pub(super) struct Assist {
     edge: f64,
     takeoff: Option<f64>,
-    held: f64,
     gesture: Gesture,
     rotate: Throw,
     open: Opening,
     support: f64,
     rail: f64,
+    entry_edge: f64,
 }
 
 /// A short push still gets its wind-up. Neutral after that or an
@@ -149,6 +151,29 @@ impl Gesture {
 }
 
 impl Assist {
+    fn box_turn(&mut self, t: f64, tail: f64, x: f64) -> f64 {
+        // Keep a held approach to one stance change. After that the
+        // rider can tap again, reverse or sustain a fresh spin until
+        // the exit needs the skis back in line.
+        let elapsed = t - self.rail;
+        // Match the slalom's light taps to the sim's press/release travel.
+        let turn = (1.5 * x).clamp(-0.84, 0.84);
+        if turn.abs() < 0.20 || turn * self.entry_edge < 0. {
+            self.entry_edge = 0.;
+        }
+        if elapsed < 0.052 {
+            return 0.;
+        }
+        if elapsed < 0.215 {
+            if turn.abs() > 0.35 {
+                self.entry_edge = turn;
+            }
+        } else if self.entry_edge != 0. || tail < 0.72 {
+            return 0.;
+        }
+        turn
+    }
+
     pub fn guide(&mut self, hill: &Slope, ride: &Ride, request: InputFrame) -> InputFrame {
         let s = ride.snapshot();
         let t = s.time;
@@ -157,6 +182,7 @@ impl Assist {
         let mut buttons = request.buttons;
         if !s.grind.on {
             self.rail = t;
+            self.entry_edge = 0.;
         }
         let lifted = s.mode == SkierMode::Airborne;
         let z = s.com.z;
@@ -217,26 +243,20 @@ impl Assist {
         if s.grind.on {
             self.edge = 0.;
             let tail = (s.grind.end.z - s.grind.at.z) / s.grind.speed.max(1.);
-            let entering = (0.052..0.215).contains(&(t - self.rail));
-            let sweep = if entering && y.abs() < 0.55 && request.slow() < 0.5 {
-                x * 0.84
+            let turn = if y.abs() < 0.55 && request.slow() < 0.5 {
+                x
             } else {
                 0.
             };
+            let sweep = self.box_turn(t, tail, turn);
             self.support = t + 0.34;
             return InputFrame::from_axes(sweep, 0., 0., 0., buttons)
                 .with_body(if tail < 0.72 { request.body() } else { 0. }, 0.);
         }
-        // Build the lean over several ticks so a left/right reversal
-        // cannot fold a knee. Keep full travel between slalom posts.
+        // Same edge everywhere. Take about 32 ms to roll into a tap,
+        // retaining the knee-safe slew limit on hard reversals.
         let settle = ((t - self.support) / 0.31 + 1.).clamp(0., 1.);
-        if x.abs() < 0.22 || x.signum() != self.edge.signum() {
-            self.held = t;
-        }
-        let (sweep, _) = hill.slalom(t);
-        let power = 0.48 - 0.055 * (1. - sweep) * ((t - self.held - 0.38) / 0.48).clamp(0., 1.);
-        let response = 0.015 + 0.007 * sweep;
-        self.edge += ((x * power - self.edge) * response).clamp(-0.012, 0.012);
+        self.edge += ((x * FULL_EDGE - self.edge) * 0.031).clamp(-0.012, 0.012);
         let planted = s.skis.iter().any(|ski| ski.load > 20.);
         let ahead = hill
             .flights
@@ -268,6 +288,20 @@ impl Assist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_edge_can_turn_on_the_box_after_the_entry() {
+        for side in [-1., 1.] {
+            let mut assist = Assist::default();
+            let tap = 0.30 * side;
+            assert!(assist.box_turn(0.10, 2., tap) * side > 0.35);
+            assert_eq!(assist.box_turn(0.30, 1.8, tap), 0.);
+            assert!(assist.box_turn(0.32, 1.78, -tap) * side < -0.35);
+            assert_eq!(assist.box_turn(0.45, 1.65, 0.), 0.);
+            assert!(assist.box_turn(0.55, 1.55, tap) * side > 0.35);
+            assert_eq!(assist.box_turn(1.5, 0.60, tap), 0.);
+        }
+    }
 
     #[test]
     fn a_flick_opens_before_the_cue_and_a_brake_cancels_the_wind_up() {

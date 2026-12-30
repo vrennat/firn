@@ -1,6 +1,6 @@
 //! A run cut to the track. The same continuous snow underlies the contact
 //! solver, the view and the light projected onto the course.
-use super::{chart::Chart, fork::Fork, player::LEAD};
+use super::{assist::FULL_EDGE, chart::Chart, fork::Fork, player::LEAD};
 use firn_sim::{
     grind::{Leg, LipPlan, Plan, Rail, Style},
     input::InputFrame,
@@ -317,7 +317,7 @@ impl Slope {
                     run: 18.,
                     gap: 0.25,
                     kick: 0.6,
-                    half: 1.8,
+                    half: super::fork::LIP_HALF,
                     over: 0.04,
                 },
             };
@@ -374,7 +374,7 @@ impl Slope {
 
     /// Turn response ramps up over the approach and eases out past the
     /// last post. Only times are available here. The skier chooses a side.
-    pub(super) fn slalom(&self, time: f64) -> (f64, f64) {
+    fn slalom(&self, time: f64) -> (f64, f64) {
         let i = self.turns.partition_point(|&at| at < time);
         let lead = self
             .turns
@@ -438,10 +438,10 @@ impl Slope {
         let bank = bend * 0.095;
         let tether = if loaded {
             let (sweep, support) = self.slalom(s.time);
-            // Beyond the gates the stick asks for an edge and a rate of
-            // traverse, so the rider can choose either side of a box.
-            // Ease off near the shoulders. Neither branch attracts them.
-            let push = (input.steer() / 0.42).clamp(-1., 1.);
+            // A little more purchase at light pressure, with room to
+            // tighten the turn all the way to the end of stick travel.
+            let edge = (input.steer() / FULL_EDGE).clamp(-1., 1.);
+            let push = edge * (1.5 - 0.5 * edge.abs());
             let leaving = (push.abs() * 3.).min(1.);
             // Holding the outside line bypasses the gates. Pulling
             // across a held edge here can fold both legs on the run-in.
@@ -453,9 +453,12 @@ impl Slope {
                 .map_or(0., |f| ((37. - (f.lip - s.com.z)) / 14.).clamp(0., 1.));
             let support = (support - (support - sweep) * leaving * (1. - run_in)) * (1. - staying);
             let sweep = sweep * (1. - staying);
-            let target = -2.65 * sweep * push;
-            let gate_speed = ((target - dx) * 6.4).clamp(-9.8, 9.8);
-            let open_speed = (-8.7 * push - dx * 0.38).clamp((-8.2 - dx) * 3.6, (8.2 - dx) * 3.6);
+            // Steer a traverse through the opening. Ease the outward
+            // speed past the inner pole, leaving the full return edge
+            // available. Releasing a tap should only gently drift back.
+            let outward = ((-dx * push.signum() - super::slalom::INNER) / 1.55).clamp(0., 1.);
+            let gate_speed = (-push * sweep * (10.5 - 7.5 * outward) - dx * 0.9).clamp(-9.8, 9.8);
+            let open_speed = (-9.6 * push - dx * 0.38).clamp((-8.2 - dx) * 3.6, (8.2 - dx) * 3.6);
             let free = 1. - support.max(sweep);
             let banked = (push.abs() * 4.).max((dx.abs() - 0.8) * 1.3).clamp(0., 1.);
             // Set both skis for a square takeoff. Carry a wide line
@@ -476,11 +479,9 @@ impl Slope {
                     0.18 + 0.82 * ((f.lip - s.com.z - 102.) / 36.).clamp(0., 1.)
                 });
             let guide = (dx * 0.077 + side * 0.142 - bank).clamp(-0.94, 0.94);
-            // Give both skis time to settle on impact. Just before a rail
-            // taper the last metre of input if the nose is in reach.
-            let near_box = self
-                .nose(s.com.z)
-                .is_some_and(|rail| rail.lip().top.z - s.com.z < 39.75 && dx.abs() < 3.);
+            // Give both skis time to settle on impact. Only soften the
+            // approach once the fork starts guiding the skis past the nose.
+            let near_box = fork.is_some_and(|f| f.lip - s.com.z > -4.25 && dx.abs() < 3.);
             let catch = self
                 .flights
                 .iter()
@@ -501,7 +502,15 @@ impl Slope {
                 } else {
                     1.
                 };
-            let aim = steer + guide * (1. - 0.8 * mix);
+            // The traverse already follows the bend. Feeding its lateral
+            // velocity back through the stick can put the skis onto the
+            // opposite edge even while the player is holding the turn.
+            let hand = if near_box || catch {
+                0.
+            } else {
+                leaving * (1. - shoulder) * (1. - run_in)
+            };
+            let aim = steer + guide * (1. - 0.8 * mix) * (1. - hand);
             input.steer = (32767.
                 * (weight * aim + sweep * steer * (1. - weight)).clamp(-0.66, 0.66))
             .round() as i16;
@@ -716,6 +725,87 @@ mod tests {
             frames[start..start + 12].fill([24_000; 2]);
         }
         Chart::read(&Song { rate: 8000, frames })
+    }
+
+    #[test]
+    fn leading_a_gate_keeps_taps_holds_and_reversals_distinct() {
+        use crate::rhythm::assist::Assist;
+        use firn_sim::input::Buttons;
+
+        let mut hill = Slope::new(&mut accents(4, &[]), 4.);
+        hill.turns = vec![2., 2.8];
+        let hill = Arc::new(hill);
+        // Start from the same glide 750 ms before the post. Measure
+        // across the actual bend, positive to the player's right.
+        let trace = |edge: f64, frames: usize| {
+            let mut ride = hill.ride();
+            let mut assist = Assist::default();
+            let mut offsets = [0.; 3];
+            for frame in 0..672 {
+                let x = match frame {
+                    0..300 => 0.,
+                    300..480 if frame < 300 + frames => edge,
+                    480.. if frames == 180 => -edge,
+                    _ => 0.,
+                };
+                let input = InputFrame::from_axes(x, 0., 0., 0., Buttons::default());
+                ride.advance_driven(1. / 240., |r| assist.guide(&hill, r, input), |_| {});
+                let s = ride.snapshot();
+                assert_ne!(s.mode, SkierMode::Crashed);
+                if let Some(i) = [420, 480, 672].iter().position(|&f| f == frame + 1) {
+                    offsets[i] = hill.arc.x(s.com.z) - s.com.x;
+                }
+            }
+            offsets
+        };
+        let neutral = trace(0., 0);
+        for side in [-1., 1.] {
+            let tap = trace(0.75 * side, 24);
+            let light = trace(0.305 * side, 180);
+            let hard = trace(0.94 * side, 180);
+            println!("{side}: neutral {neutral:?}, tap {tap:?}, light {light:?}, hard {hard:?}");
+            assert!((tap[0] - neutral[0]) * side > 0.3);
+            assert!((light[1] - neutral[1]) * side > 1.25);
+            assert!((hard[1] - light[1]) * side > 0.35);
+            assert!(hard[2] * side < -1.25);
+        }
+    }
+
+    #[test]
+    fn a_light_edge_can_pass_either_side_of_a_box() {
+        use crate::rhythm::assist::Assist;
+        use firn_sim::input::Buttons;
+
+        let hill = Arc::new(Slope::cut(&[], 6., &accents(6, &[1., 2., 3.])));
+        let lip = hill.forks[0].lip;
+        for edge in [-0.305, 0., 0.305] {
+            let mut ride = hill.ride();
+            let mut assist = Assist::default();
+            let mut offset = None;
+            let mut grind = false;
+            for _ in 0..960 {
+                let remaining = lip - ride.snapshot().com.z;
+                let turn = if (0. ..1.2 * PACE).contains(&remaining) {
+                    edge
+                } else {
+                    0.
+                };
+                let input = InputFrame::from_axes(turn, 0., 0., 0., Buttons::default());
+                ride.advance_driven(1. / 240., |r| assist.guide(&hill, r, input), |_| {});
+                let s = ride.snapshot();
+                assert_ne!(s.mode, SkierMode::Crashed);
+                grind |= s.grind.on;
+                if s.com.z >= lip {
+                    offset.get_or_insert(hill.arc.x(s.com.z) - s.com.x);
+                }
+            }
+            let x = offset.unwrap();
+            println!("edge {edge}: offset {x:.2} m at lip, grind {grind}");
+            assert_eq!(grind, edge == 0.);
+            if edge != 0. {
+                assert!(x * edge.signum() > 2.6);
+            }
+        }
     }
 
     #[test]
