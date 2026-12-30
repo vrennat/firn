@@ -13,6 +13,11 @@ const ENDED: &str = "Offline. Disconnect to join the mountain again.";
 // per announced seat plus the final error and initial Seat can follow.
 const GAME_LIMIT: usize = PUBLIC_WINDOW - (CAPACITY - 1) - 2;
 
+// Each sender can release 256 queued messages at once. The relay also
+// permits a window already in transit. Budget their combined arrival
+// without increasing the number of packets retained for rendering.
+const RECEIVE_BURST: usize = (CAPACITY - 1) * 256 + PUBLIC_WINDOW;
+
 struct Mountain<'a> {
     pending: &'a AtomicUsize,
     announced: [bool; CAPACITY],
@@ -33,7 +38,7 @@ impl<'a> Mountain<'a> {
             seat: None,
             deadline: now + Duration::from_secs(15),
             last: now,
-            credit: PUBLIC_WINDOW as f64,
+            credit: RECEIVE_BURST as f64,
             waiting: [true; CAPACITY],
         }
     }
@@ -68,10 +73,10 @@ impl<'a> Mountain<'a> {
             self.deadline = now + Duration::from_secs(13);
             return Ok(false);
         };
-        // A full mountain sends ~600 messages/second. A bounded burst
-        // covers a complete gRPC delivery window and a delayed frame.
+        // About 600/s normally, at most 15 × 64/s plus lifecycle traffic
+        // after the initial burst. Bound decoding separately from storage.
         self.credit = (self.credit + now.duration_since(self.last).as_secs_f64() * 1600.)
-            .min(2. * PUBLIC_WINDOW as f64)
+            .min(RECEIVE_BURST as f64)
             - 1.;
         self.last = now;
         if self.credit < 0. {
@@ -247,6 +252,41 @@ mod tests {
             ),
             Err(ENDED)
         );
+    }
+
+    #[test]
+    fn independent_relay_bursts_do_not_end_a_healthy_connection() {
+        let (tx, rx) = sync_channel(PUBLIC_WINDOW);
+        let state = State::default();
+        let now = Instant::now();
+        let mut session = Mountain::new(now, &state);
+        session
+            .accept(Packet::Text("MOUNTAIN 1".into()), now, &tx)
+            .unwrap();
+        assert!(matches!(rx.try_recv(), Ok(Notice::Seat(1))));
+        let greeting = Message::Greeting(Box::new(crate::net::wire::tests::greeting())).bytes();
+        // Fifteen independent buckets, drained in chunks small enough for
+        // receipts to return. The renderer is stopped for this burst.
+        for round in 0..256 {
+            for seat in 2..=16 {
+                let data = if round == 0 {
+                    [vec![seat], greeting.clone()].concat()
+                } else {
+                    vec![seat, 3]
+                };
+                let t = now + Duration::from_millis(round / 16 * 20);
+                assert_eq!(session.accept(Packet::Binary(data), t, &tx), Ok(true));
+            }
+        }
+        assert_eq!(state.public_pending.load(Relaxed), GAME_LIMIT);
+        assert_eq!(rx.try_iter().count(), GAME_LIMIT);
+        assert!((0..2_048).any(|_| {
+            session.accept(
+                Packet::Text("PING".into()),
+                now + Duration::from_millis(300),
+                &tx,
+            ) == Err(ENDED)
+        }));
     }
 
     #[test]

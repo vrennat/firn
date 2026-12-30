@@ -30,6 +30,13 @@ gameplay over gRPC on port 443. If you play a recorded input run,
 sharing pauses until you use **Choose a run → Drop in**.
 For a run with just one friend, use an invitation instead.
 
+On a shared run the map can stay open while other skiers keep moving.
+Firn holds the latest 1,024 strips of snow per visitor, about 25 seconds
+with both skis down. After you close the map, short strips can catch up
+in groups of up to three per tick. A long slide still gets its own turn.
+Strips directly under your skis wait until you move clear. Each strip
+that changes the snow is logged at the tick you actually felt it.
+
 ## Playing online with one friend
 
 Desktop builds from this branch support private invites on macOS, Windows

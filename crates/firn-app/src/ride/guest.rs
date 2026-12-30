@@ -131,9 +131,30 @@ impl Ride {
             self.guest.rest -= 1;
             return;
         }
-        let Some((strip, felt, seat)) = self.guest.waiting.pop_front() else {
-            return;
-        };
+        // A map pause can leave many visitors' tracks waiting. Catch up
+        // on short strips using spare work in this tick. An ordinary run,
+        // a private pair and long slides keep their one-at-a-time timing.
+        let mut spare = STEPS;
+        for i in 0..3 {
+            let Some(&(strip, felt, seat)) = self.guest.waiting.front() else {
+                return;
+            };
+            // A press includes both endpoints. A long strip always gets
+            // its own tick and the usual rest before the next one.
+            let cost = strip.steps() + 1;
+            if i > 0 && (seat == 0 || self.guest.waiting.len() <= ROOM / 2 || cost > spare) {
+                return;
+            }
+            self.guest.waiting.pop_front();
+            self.apply_guest_strip(strip, felt, seat, tick);
+            if seat == 0 || cost >= spare || self.guest.rest > 0 {
+                return;
+            }
+            spare -= cost;
+        }
+    }
+
+    fn apply_guest_strip(&mut self, strip: Strip, felt: bool, seat: u8, tick: u32) {
         if !felt {
             self.guest.draw(&strip);
             return;

@@ -45,6 +45,9 @@ const FASTEST: f64 = 80.;
 const LATE: f64 = 0.25;
 /// Strips that may wait while the player is in a menu: ten minutes of skiing.
 const WAITING: usize = 24_000;
+/// Per visitor, about 25 seconds of continuous turns with both skis down.
+/// On a longer pause keep recent tracks, never replay an unbounded history.
+const LIVE_WAITING: usize = 1_024;
 
 /// What this side sends.
 #[derive(Default)]
@@ -266,9 +269,16 @@ impl Tracks {
         self.receive(message, hill, now, WAITING);
     }
 
-    /// Don't accumulate a ten-minute backlog per person while the map is open.
     pub(super) fn live(&mut self, message: Cuts, hill: &dyn Terrain, now: f64) {
-        self.receive(message, hill, now, 256);
+        // Only actual, validated new strips can displace older snow. One
+        // message can contribute at most two strips for each of its cuts.
+        self.receive(message, hill, now, LIVE_WAITING + 2 * Cuts::MOST);
+        for strip in self.strips.drain(..) {
+            if self.waiting.len() == LIVE_WAITING {
+                self.waiting.pop_front();
+            }
+            self.waiting.push_back((strip, true));
+        }
     }
 
     fn receive(&mut self, message: Cuts, hill: &dyn Terrain, now: f64, limit: usize) {
@@ -324,8 +334,6 @@ impl Tracks {
         if std::mem::take(&mut self.parted) {
             ride.part_seat(seat);
         }
-        self.waiting
-            .extend(self.strips.drain(..).map(|s| (s, true)));
         let count = ride.room().min(self.waiting.len()).min(budget);
         ride.follow_seat(seat, self.waiting.drain(..count));
     }
@@ -504,6 +512,56 @@ mod tests {
         }
 
         Cut::take(&mut &bytes[..]).unwrap()
+    }
+
+    #[test]
+    fn public_tracks_keep_both_skis_through_a_map_pause_and_age_out_the_oldest() {
+        let hill = TestHill::default();
+        let mut tracks = Tracks::default();
+        let mut last = None;
+        let mut expected = VecDeque::new();
+        for i in 0..700 {
+            let now = f64::from(i) * 0.05;
+            let x = -19 + i as i32 % 3;
+            let mut cut = cut_at(&[(x, 45), (x, 46)]);
+            tracks.seen(Trace::new(&pose(DVec2::new(-18., 45.), 1, i * 50), now));
+            tracks.live(message(i, vec![cut]), &hill, now);
+            cut.hold(&hill);
+            expected.extend(cut.since(last, SkiPreset::Powder).map(|s| (s, true)));
+            last = Some(cut);
+            while expected.len() > 1_024 {
+                expected.pop_front();
+            }
+            if i == 299 || i == 699 {
+                let mut actual = tracks.waiting.clone();
+                actual.extend(tracks.strips.iter().map(|s| (*s, true)));
+                assert_eq!(actual.len(), expected.len(), "after {} messages", i + 1);
+                assert!(actual == expected);
+            }
+        }
+        tracks.part();
+        assert!(tracks.waiting.is_empty() && tracks.strips.is_empty());
+    }
+
+    #[test]
+    fn only_an_accumulated_public_queue_can_use_spare_steps_in_a_tick() {
+        use firn_sim::{input::InputFrame, test_hill::Lane};
+        let strip = cut_at(&[(-19, 45)])
+            .since(None, SkiPreset::Powder)
+            .next()
+            .unwrap();
+        for (seat, count, want) in [(1, 512, 3), (1, 80, 1), (0, 512, 1)] {
+            let mut ride = Ride::real_test_hill(
+                Lane::Groomed,
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            );
+            ride.follow_seat(seat, std::iter::repeat_n((strip, true), count));
+            ride.advance(0.001, InputFrame::default());
+            assert_eq!(ride.pressed().len(), want, "seat {seat}, waiting {count}");
+            assert_eq!(ride.room(), 512 - count + want);
+        }
     }
 
     #[test]
