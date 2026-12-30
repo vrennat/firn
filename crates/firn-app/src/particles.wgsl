@@ -556,12 +556,73 @@ fn driftScaleWeight(dist: f32, tier: f32) -> f32 {
     return smoothstep(t12.x, t12.y, dist) * (1. - smoothstep(farEnd.x, farEnd.y, dist));
 }
 
-// Each gust carries twelve overlapping volumes. The camera sees their
-// elliptical projections, including when looking along or across the wind.
-// No triangle bridges two places where the terrain tilts different ways.
-const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
+struct Spindrift {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) along: vec3f,
+    @location(1) @interpolate(flat) across: vec3f,
+    @location(2) @interpolate(flat) up: vec3f,
+    @location(3) @interpolate(flat) origin: vec3f,
+    @location(4) @interpolate(flat) flow: vec4f,
+    @location(5) @interpolate(flat) core: vec3f,
+    @location(6) @interpolate(flat) rim: vec3f,
+    @location(7) @interpolate(flat) sun: vec3f,
+    @location(8) @interpolate(flat) sampling: vec3f, // crosswind radius, texture LOD, distance tier
+}
 
-@vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Drift {
+fn noSpindrift() -> Spindrift {
+    var out: Spindrift;
+    out.pos = hidden();
+    return out;
+}
+
+// Extremes of (centre + dot(axis, q)) / (w + dot(depth, q)) over the unit ball q.
+fn driftExtent(centre: f32, w: f32, axis: vec3f, depth: vec3f, reach: f32) -> vec2f {
+    let sides = vec2f(-1., 1.);
+    if w <= reach + .06 {
+        let edge = centre + sides * length(axis);
+        return edge / select(vec2f(.06), vec2f(w + reach), edge * sides < vec2f(0.));
+    }
+    let ndc = centre / w;
+    let offset = axis - ndc * depth;
+    let a = (w - reach) * (w + reach);
+    let b = -dot(offset, depth);
+    let spread = sqrt(b * b + a * dot(offset, offset));
+    return vec2f(ndc) + (b + sides * spread) / a;
+}
+
+// Bound the complete volume in screen space. The quad itself carries no density.
+fn driftQuad(i: u32, p: vec3f, shape: mat3x3f) -> vec4f {
+    let clip = straight(p);
+    let projection = transpose(frame.vp);
+    let depth = projection[3].xyz * shape;
+    let reach = length(depth);
+    if clip.w + reach <= .06 {
+        return hidden();
+    }
+    let x = driftExtent(clip.x, clip.w, projection[0].xyz * shape, depth, reach);
+    let y = driftExtent(clip.y, clip.w, projection[1].xyz * shape, depth, reach);
+    var lo = vec2f(x.x, y.x);
+    var hi = vec2f(x.y, y.y);
+    if frame.lens.x > 0. {
+        let near = clamp(vec2f(0.), lo, hi) * frame.lens.yz;
+        let far = max(abs(lo), abs(hi)) * frame.lens.yz;
+        let rays = sqrt(1. + vec2f(dot(near, near), dot(far, far)));
+        let scale = max(vec2f(frame.lens.w), (1. + frame.lens.x) / (1. + frame.lens.x * rays));
+        lo = min(lo * scale.x, lo * scale.y);
+        hi = max(hi * scale.x, hi * scale.y);
+    }
+    if any(lo >= vec2f(1.)) || any(hi <= vec2f(-1.)) {
+        return hidden();
+    }
+    let ndc = mix(max(lo, vec2f(-1.)), min(hi, vec2f(1.)), .5 + .5 * QUAD[i]);
+    return vec4f(ndc, 0., 1.);
+}
+
+const DRIFT_SAMPLES = 8u; // DRIFT_QUADS in particles.rs
+const DRIFT_MIN_MASS = .002;
+const DRIFT_MAX_PATH = 1.42;
+
+@vertex fn drift(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> Spindrift {
     let slot = 1u + 3u * (id / DRIFT_SAMPLES);
     let source = sources[slot];
     let site = sources[slot + 1u];
@@ -596,7 +657,7 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let maxHoriz = select(select(46., 124., tier > .5), 275., tier > 1.5);
     let clip = straight(vec3f(middle.x, site.z, middle.y));
     if site.w >= .75 || clip.w < -36. || midHoriz > maxHoriz {
-        return noDrift();
+        return noSpindrift();
     }
 
     // Whole-strand checks sample middle and both ends so a long sheet never pops
@@ -613,7 +674,7 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     if max(scaleMid, max(scaleNear, scaleFar)) <= .001
         || speed * midGust * midBoost < onset - .8
     {
-        return noDrift();
+        return noSpindrift();
     }
 
     let u = (f32(id % DRIFT_SAMPLES) + .5) / f32(DRIFT_SAMPLES);
@@ -622,8 +683,9 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let distance = age * reach + (u - .5) * span;
     let meanderScale = select(select(1., 2.1, tier > .5), 3.8, tier > 1.5);
     // Snow starts in a narrow tongue and spreads as it travels.
-    let width = select(select(.87 + .76 * seed, 2.8 + 1.7 * seed, tier > .5), 9.5 + 5.0 * seed, tier > 1.5);
-    let halfW = width * (.58 + .65 * u);
+    let width = select(select(.87 + .76 * seed, 2.8 + 1.7 * seed, tier > .5), 7.5 + 4.0 * seed, tier > 1.5);
+    let roll = sin(15.7 * u - 10. * age + 19. * seed);
+    let halfW = width * (.72 + .44 * (1. - u) + .11 * roll);
 
     // Use the prevailing direction for the phase of the whole field. A
     // small change in local grade must not shift it by hundreds of metres.
@@ -640,8 +702,7 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let dBendDu = cos(phaseBroad) * (.052 * 3.1) + cos(phaseMid) * (.145 * .95 * midShare);
     let flowAlong = normalize(localAlong + localAcross * dBendDu);
     let flowAcross = vec2f(-flowAlong.y, flowAlong.x);
-    let rawBed = driftBed(rawXZ);
-    let contourBend = -clamp(dot(rawBed.yz, localAcross), -.75, .75) * (.85 * meanderScale);
+    let contourBend = -crossGrade * (.85 * meanderScale);
     let bend = wBroad + wMid + contourBend;
     let sideJitter = .22 * sin(site.y * 31.) * halfW;
     var xz = rawXZ + localAcross * (bend + sideJitter);
@@ -689,22 +750,18 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     density *= (1. + .46 * crest + .56 * lip + .72 * rockWake);
     density *= smoothstep(0., .22, age) * (1. - smoothstep(.68, 1., age));
     let envelope = 4. * u * (1. - u);
-    density *= envelope * envelope;
+    density *= envelope * envelope * mix(.72, 1.2, u);
     if density < .006 {
-        return noDrift();
+        return noSpindrift();
     }
 
-    var hereBed = bed;
-    // Part around the skier's legs so near drift doesn't cut straight through boots.
+    // Thin the snow around the skier. Scene depth in drift_paint clips the
+    // remaining volume at the boots and other foreground geometry.
     if tier < .5 {
         let off = xz - hip.xz;
-        let part = dot(off, flowAcross);
-        let gap = (1. - smoothstep(.24, 1.5, abs(part))) * (1. - smoothstep(.2, 3.2, abs(dot(off, flowAlong) - .32)));
-        if gap > 0. {
-            xz += flowAcross * gap * clamp(part * 5., -1., 1.) * .75;
-            density *= 1. - .86 * gap;
-            hereBed = driftBed(xz);
-        }
+        let gap = (1. - smoothstep(.24, 1.5, abs(dot(off, flowAcross))))
+            * (1. - smoothstep(.2, 3.2, abs(dot(off, flowAlong) - .32)));
+        density *= 1. - .86 * gap;
     }
 
     let dPos = max(0., distance);
@@ -716,7 +773,7 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let grav = select(.016, .028, tier < .5);
     var airY = srcBed.x + g0 * dPos - grav * dPos * dPos;
     var nLaunch = n0;
-    if gradeHere < -.40 || (srcBed.x + g0 * dPos - hereBed.x) > 1.1 {
+    if gradeHere < -.40 || (srcBed.x + g0 * dPos - bed.x) > 1.1 {
         let s1 = reach * .38;
         let midLaunchBed = driftBed(source.xy + localAlong * s1);
         let n1 = normalize(vec3f(-midLaunchBed.y, 1., -midLaunchBed.z));
@@ -730,17 +787,17 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
         nLaunch = normalize(mix(n0, n1, w1));
     }
 
-    let airDrop = max(0., airY - hereBed.x);
+    let airDrop = max(0., airY - bed.x);
     let leeBreak = max(smoothstep(.48, .78, -gradeHere), smoothstep(1.6, 3.4, airDrop));
     let freeAir = smoothstep(.32, 1.7, airDrop) * leeBreak;
-    var y = mix(hereBed.x, max(hereBed.x, airY), leeBreak);
+    var y = mix(bed.x, max(bed.x, airY), leeBreak);
 
     // Fade at the foot of a wall and limit the climb even for invisible
     // corners. Otherwise a sheet stretches up the cliff as it fades.
-    let rawNormal = normalize(vec3f(-hereBed.y, 1., -hereBed.z));
+    let rawNormal = normalize(vec3f(-bed.y, 1., -bed.z));
     let onWall = 1. - freeAir;
     let rockFace = 1. - smoothstep(.55, .76, rawNormal.y);
-    let steepClimb = smoothstep(.82, 1.35, dot(hereBed.yz, flowAlong));
+    let steepClimb = smoothstep(.82, 1.35, dot(bed.yz, flowAlong));
     let maxClimbY = srcBed.x + .68 * dPos + 1.8;
     let overClimb = max(0., y - maxClimbY);
     y = min(y, maxClimbY);
@@ -753,47 +810,39 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
         * (1. - smoothstep(select(5.5, 2.2, tier < .5), select(14.5, 5.8, tier < .5), airDrop));
     density *= mix(1., airFade, freeAir);
 
-    // Clip the quad to the visible part of the squared radial falloff.
-    // Most distant wisps vanish well before the rim.
-    let opacity = min(.59, .86 * density);
-    if opacity <= .0025 {
-        return noDrift();
+    let thickness = min(.86, 1.45 * density);
+    if thickness <= .006 {
+        return noSpindrift();
     }
-    let q = QUAD[i] * sqrt(1. - sqrt(.0025 / opacity));
 
     let lee = (.18 * lip * meanderScale + .24 * freeAir * select(1.4, .35, tier < .5))
         * (1. - smoothstep(.62, 1., age));
 
     let airNormal = normalize(mix(nLaunch, vec3f(0., 1., 0.), .42));
     let nSlope = normalize(mix(mix(rawNormal, nLaunch, onWall * rockFace), airNormal, freeAir));
-    let slopeAcross = normalize(vec3f(flowAcross.x, dot(hereBed.yz, flowAcross) * (1. - freeAir), flowAcross.y));
+    let slopeAcross = normalize(vec3f(flowAcross.x, dot(bed.yz, flowAcross) * (1. - freeAir), flowAcross.y));
 
-    // Keep most grains just above the bed. A lip, a rock wake or
-    // separation from the slope can throw the sheet higher.
+    // The downwind shoulder rolls upward and sheds a lower, wider tail.
+    // Lips and rock wakes can lift both off the bed.
     let eddy = field(baseWorld * .085 + 63.1).z;
-    let billow = (.56 + .62 * u) * (.68 + .66 * eddy) * (1. + .30 * freeAir);
-    let baseH = select(select(.23 + .24 * seed, .72 + .51 * seed, tier > .5), 1.62 + .89 * seed, tier > 1.5);
+    let billow = (.57 + .56 * u + .16 * roll) * (.77 + .46 * eddy) * (1. + .30 * freeAir);
+    let baseH = select(select(.44 + .22 * seed, .86 + .52 * seed, tier > .5), 1.62 + .89 * seed, tier > 1.5);
     let lift = saturate(lip + .52 * rockWake + .24 * crest + freeAir);
-    let halfH = baseH * (1. + 1.45 * lift) * billow + .42 * lee;
+    let halfH = baseH * (1. + 1.15 * lift) * billow + .42 * lee;
     let clearance = select(select(.03, .072, tier > .5), .16, tier > 1.5);
 
-    let p = vec3f(xz.x, y, xz.y) + nSlope * (clearance + .13 * halfH + lee);
-    let view = normalize(-p);
-    // In the ellipsoid's own units it is a sphere. Its silhouette is the
-    // great circle normal to the viewing ray. Project that disk back onto
-    // the slope to keep the core low and let its upper edge catch the sun.
+    let p = vec3f(xz.x, y, xz.y) + nSlope * (clearance + (.30 + .25 * u) * halfH + lee);
     let tangent = normalize(cross(nSlope, slopeAcross));
     let lateral = cross(tangent, nSlope);
     let basis = mat3x3f(tangent, lateral, nSlope);
     let pitch = span / f32(DRIFT_SAMPLES);
-    // Adjacent squared falloffs add up almost uniformly at this spacing.
-    let radii = vec3f(1.45 * pitch, halfW, halfH);
-    let ray = normalize((view * basis) / radii);
-    let anchor = select(vec3f(0., 0., 1.), vec3f(1., 0., 0.), abs(ray.z) > .9);
-    let side = normalize(cross(ray, anchor));
-    let disk = q.x * side + q.y * cross(ray, side);
-    let corner = p + basis * (radii * disk);
-    let sideView = 1. - smoothstep(.28, .86, abs(ray.z));
+    let radii = vec3f(1.53 * pitch, halfW, halfH);
+    // Even the longest ray through the outer shell is below the mass cutoff.
+    let shell = sqrt(1. - sqrt(DRIFT_MIN_MASS / (DRIFT_MAX_PATH * thickness)));
+    let quad = driftQuad(i, p, mat3x3f(tangent * radii.x * shell, lateral * halfW * shell, nSlope * halfH * shell));
+    if quad.x < -1. {
+        return noSpindrift();
+    }
 
     let land = terrainMap4(p);
     let svf = skyPast(land);
@@ -801,59 +850,84 @@ const DRIFT_SAMPLES = 12u; // DRIFT_QUADS in particles.rs
     let rawLit = sunPast(p, land);
     let lit = mix(rawLit, sqrt(rawLit), .65 * lowSun);
     let sunFactor = clamp(sunshine(), 0., 1.);
-    let upShare = .48 + .50 * disk.z;
-    // Airborne grains catch full-hemisphere skylight plus snow-bed bounce below, and
-    // 3D tumbling facets catch raking sun (`behind(p)`) even over grazing slopes.
-    let skyBounce = 1.32 + .12 * lit + .10 * sunFactor * upShare;
-    let skyDome = max(skyOn(nSlope), mix(skyOn(nSlope), skyOn(vec3f(0., 1., 0.)), .45 + .30 * sideView));
+    let skyBounce = 1.32 + .12 * lit;
+    let skyDome = mix(skyOn(nSlope), skyOn(vec3f(0., 1., 0.)), .65);
     let sky = frame.ambient.rgb * svf * skyDome * skyBounce
         + vec3f(.072, .071, .063) * (1. - lit) * (.68 + .32 * nSlope.y) * sunFactor;
     let slopeSun = sunOn(dot(nSlope, frame.sun.xyz));
     let grainSun = max(slopeSun * 1.24, .42 + .52 * behind(p));
-    let sunCatch = mix(grainSun, max(grainSun, .86 + .22 * lowSun), sideView * upShare);
     let warmWhite = mix(frame.direct.rgb, vec3f(dot(frame.direct.rgb, vec3f(.3, .5, .2))), .20);
-    let key = warmWhite * lit * sunCatch;
-    // Backlight catches the lifted rim first. Keep the foot of the
-    // sheet dimmer so a line of sunlit gusts retains its shape.
-    let light = smoothstep(.23, .79, upShare + .14 * lift);
-    let color = (sky + key) * vec3f(.90, .976, 1.) * mix(.81, 1.12, light)
-        + through(p, lit) * (.27 + .66 * light) + warmLamps(p, nSlope, .08) * .75;
+    let key = warmWhite * lit;
+    let scatter = through(p, lit);
+    let lamp = warmLamps(p, nSlope, .08);
+    let core = air(p, sky * vec3f(.88, .94, 1.) + .66 * grainSun * key + .33 * scatter + .62 * lamp);
+    let rim = air(p, 1.24 * sky + max(grainSun, .91 + .24 * lowSun) * key + 1.1 * scatter + .86 * lamp);
 
-    // The texture moves with the snow. Neighbours sample the same filaments
-    // in gust coordinates even as their projected disks change shape.
-    let phase = u + disk.x * radii.x / span;
-    // Sample the filaments and their bends across different axes of
-    // the same section. Looking along one still reveals the other.
-    let tile = vec3f(phase * 2.8, .56 * disk.y + .41 * disk.z, .62 * disk.z - .34 * disk.y)
-        + seed * vec3f(37., 19., 7.);
-    let fade = mix(.22, 1.1, sideView) * halfH;
-    return Drift(onScreen(corner), q, tile, vec4f(air(p, color), opacity), fade);
+    let flow = vec4f(u * 2.8 - .40 * age + 37. * seed, 2.8 * radii.x / span, 19. * seed, thickness);
+    let sun = frame.sun.xyz * basis * lit * sunFactor;
+    let pixel = 2. * length(p) * length(frame.inverse[1].xyz) * frame.viewport.w;
+    let tilePerMetre = max(.65 / halfW, .54 / halfH);
+    let lod = log2(max(1., f32(textureDimensions(crumbs, 0).y) * pixel * tilePerMetre));
+    return Spindrift(quad, tangent / radii.x, lateral / halfW, nSlope / halfH, (-p * basis) / radii,
+        flow, core, rim, sun, vec3f(halfW, lod, tier));
 }
 
-// Diffuse blowing and falling powder spans far more pixels than a ski
-// plume. One depth sample suffices for its broad fade into the hillside.
+// Falling powder and its lingering wisps use a broad depth fade.
 fn clearance(t: Drift) -> f32 {
     let d = .06 / max(t.pos.z, 1e-5);
     let scene = .06 / max(textureLoad(zbuf, vec2i(t.pos.xy), 0), 1e-5);
     return smoothstep(0., t.fade, scene - d);
 }
 
-@fragment fn drift_paint(t: Drift) -> @location(0) vec4f {
-    let envelope = saturate(1. - dot(t.uv, t.uv));
-    if t.tint.a * envelope * envelope < .0025 {
+// Sample the same stream coordinates in neighbouring volumes, curling the
+// cross-section so the thin threads peel away over the denser body.
+fn driftGrains(t: Spindrift, q: vec3f, mass: f32) -> vec4f {
+    let phase = t.flow.x + t.flow.y * q.x;
+    let crosswind = q.y * (.57 + .20 * q.z) + .42 * q.z;
+    let thread = textureSampleLevel(crumbs, wrap, vec2f(phase + .11 * q.z, t.flow.z + crosswind), t.sampling.y);
+    let body = .24 + .99 * smoothstep(.19, .75, thread.x);
+    let lace = 1.45 * smoothstep(.50, .87, thread.x + .12 * (thread.y - .5));
+    let fringe = smoothstep(.28, .95, abs(q.y) + .68 * q.z);
+    let alpha = 1. - exp(-mass * mix(body, lace, .90 * fringe));
+    let glow = smoothstep(-.41, .70, .76 * q.z + .68 * dot(q, t.sun) + .09 * thread.x);
+    return vec4f(mix(t.core, t.rim, glow) * alpha, alpha);
+}
+
+@fragment fn drift_paint(t: Spindrift) -> @location(0) vec4f {
+    let ndc = t.pos.xy * frame.viewport.zw * vec2f(2., -2.) + vec2f(-1., 1.);
+    let view = lookAlong(ndc); // world displacement per metre of view depth
+    let ray = view * mat3x3f(t.along, t.across, t.up);
+    let unit = length(ray);
+    let dir = ray / unit;
+    let closest = -dot(t.origin, dir);
+    let offset = fma(dir, vec3f(closest), t.origin);
+    let rim = 1. - dot(offset, offset);
+    if rim <= .0 {
         discard;
     }
-    // Bend the threads in gust space so the gaps move with the grains.
-    let eddy = field(t.tile.xz * vec2f(5.25, 5.5));
-    let tex = textureSample(crumbs, wrap, t.tile.xy + vec2f(.076 * eddy.z, .10 * eddy.x));
-    let wisp = .66 * tex.x + .28 * eddy.y + .06 * tex.y;
-    let veil = .035 + 1.49 * smoothstep(.42, .84, wisp);
-    let raw = t.tint.a * envelope * envelope * veil;
-    if raw < .0015 {
+    let chord = sqrt(rim);
+    let start = max(-chord, .06 * unit - closest);
+    let scene = .06 / max(textureLoad(zbuf, vec2i(t.pos.xy), 0), 1e-5);
+    let end = min(chord, scene * unit - closest);
+    let halfChord = .5 * (end - start);
+    let path = clamp(length(view) / (unit * t.sampling.x), .53, DRIFT_MAX_PATH);
+    let mass = halfChord * rim * t.flow.w * path;
+    if mass * rim < DRIFT_MIN_MASS {
         discard;
     }
-    let alpha = min(.51, raw * clearance(t));
-    return vec4f(t.tint.rgb, 1.) * alpha;
+    // Shortening the visible chord fades the volume into the snow and keeps
+    // occluded snow behind the skier. At distance evaluate detail once, using
+    // the same integrated mass as the two samples in the closer tiers.
+    let mid = .5 * (start + end);
+    if t.sampling.z > 1.5 {
+        let weight = 2. * mass * max(0., rim - mid * mid - halfChord * halfChord / 3.);
+        return driftGrains(t, offset + mid * dir, weight);
+    }
+    let at = mid + vec2f(-.57735, .57735) * halfChord;
+    let weights = mass * max(vec2f(0.), rim - at * at);
+    let front = driftGrains(t, offset + at.x * dir, weights.x);
+    let back = driftGrains(t, offset + at.y * dir, weights.y);
+    return front + (1. - front.a) * back;
 }
 
 // Clip rings are centred ahead of the eye. A front passing behind it

@@ -41,7 +41,7 @@ const DEPTH_SLICES: usize = 256;
 const VEIL: f64 = 7.;
 
 const SOURCES: usize = 440;
-const DRIFT_QUADS: u32 = 12;
+const DRIFT_QUADS: u32 = 8;
 const LOADS: usize = 96;
 /// Shared vertices keep the surface sampling cost below one query per
 /// triangle. The shader reads this grid with a stride of FRONT_SIDE + 1.
