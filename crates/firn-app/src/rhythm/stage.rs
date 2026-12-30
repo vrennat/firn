@@ -246,14 +246,7 @@ impl Stage {
         renderer.wind(self.ride.air());
         renderer.worn(false);
         renderer.animate(&self.snap, &*self.hill);
-        let ends = [0, 1].map(|i| {
-            [0, 3, 6].map(|seg| {
-                renderer
-                    .part(crate::character::Bone::ski_bone(i, seg))
-                    .as_vec3()
-            })
-        });
-        renderer.afterglow.fit(ends);
+        renderer.afterglow.fit(renderer.ski_ends());
         renderer.afterglow.record(&mut self.recording);
         let (hill, _, spray) = self.ride.snow();
         let thrown = spray.drain_timed(self.snap.time).collect::<Vec<_>>();

@@ -21,6 +21,7 @@ pub(super) struct Recording {
     marks_from: f64,
     pub restore_spray: Option<Vec<(f64, Thrown)>>,
     pub lights: Exposures,
+    pub pending_cut: bool,
     parked: Option<Box<Parked>>,
 }
 
@@ -31,6 +32,7 @@ impl Recording {
         buffer.record(start, &[], &[]);
         Self {
             lights: Exposures::new(buffer.history_seconds()),
+            pending_cut: true,
             buffer,
             marks_from: 0.,
             restore_spray: None,
@@ -45,6 +47,7 @@ impl Recording {
         cut.events.clear();
         cut.events.push(firn_sim::snapshot::SimEvent::Restart);
         self.buffer.record(&cut, &[], &[]);
+        self.pending_cut = true;
         self.marks_from = self.buffer.record_time();
     }
 
@@ -94,9 +97,13 @@ impl Exposures {
         self.frames.push_back((time, frame));
     }
 
-    pub fn at(&self, time: f64) -> Option<Lights> {
+    pub fn sample(&self, time: f64) -> Option<(f64, Lights)> {
         let end = self.frames.partition_point(|(t, _)| *t <= time + 1e-9);
-        self.frames.get(end.checked_sub(1)?).map(|(_, f)| **f)
+        self.frames.get(end.checked_sub(1)?).map(|(t, f)| (*t, **f))
+    }
+
+    pub fn at(&self, time: f64) -> Option<Lights> {
+        self.sample(time).map(|(_, f)| f)
     }
 
     pub fn earliest(&self) -> Option<Lights> {

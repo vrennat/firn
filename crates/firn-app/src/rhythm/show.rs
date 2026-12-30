@@ -42,6 +42,9 @@ impl Show {
     }
 
     pub(super) fn stage(&mut self, stage: &super::Stage, line: &Line, quiet: bool) {
+        if stage.recording.pending_cut {
+            self.history.cut();
+        }
         let mut lights = self.history.next(&stage.ride, &stage.snap, line);
         lights.course(stage, line, quiet);
         self.lights = Some(lights);
@@ -52,6 +55,7 @@ impl Show {
             recording
                 .lights
                 .expose(recording.buffer.record_time(), lights);
+            recording.pending_cut = false;
         }
     }
 
@@ -60,11 +64,26 @@ impl Show {
             .last_replay_frame
             .as_ref()
             .map_or(f64::INFINITY, |f| f.replay_time);
-        // The first solver tick may precede the first redraw of the ridge.
-        self.lights = recording
-            .lights
-            .at(time)
-            .or_else(|| recording.lights.earliest());
+        let Some((stamp, mut lights)) = recording.lights.sample(time) else {
+            // The first solver tick may precede the first redraw of the ridge.
+            self.lights = recording.lights.earliest().map(Lights::without_trails);
+            return;
+        };
+        // A rejoin can precede the first new exposure by a full redraw.
+        // Never attach a previous segment's trail to the current skis.
+        if let Some(player) = &game.replay_player {
+            let clip = player.clip();
+            let segment = |at| {
+                let end = clip.snapshots.partition_point(|s| s.record_time <= at);
+                clip.snapshots
+                    .get(end.checked_sub(1)?)
+                    .map(|s| s.segment_id)
+            };
+            if stamp < clip.start_time() || segment(stamp) != segment(time) {
+                lights = lights.without_trails();
+            }
+        }
+        self.lights = Some(lights);
     }
 
     // Dropping a track during a normal run uses the mountain's recorder.
@@ -93,9 +112,21 @@ impl Show {
         self.lights.as_ref().map(bytemuck::bytes_of)
     }
 
-    pub(super) fn fit(&mut self, skis: [[glam::Vec3; 3]; 2]) {
+    pub(super) fn fit(&mut self, skis: [[glam::Vec3; 2]; 2]) {
         if let Some(lights) = &mut self.lights {
             self.history.fit(lights, skis);
+        }
+    }
+
+    pub(crate) fn fit_replay(
+        &mut self,
+        hill: &super::Slope,
+        snap: &firn_sim::snapshot::Snapshot,
+        skis: [[glam::Vec3; 2]; 2],
+    ) {
+        if let Some(lights) = &mut self.lights {
+            lights.locate(hill, snap);
+            lights.attach(skis);
         }
     }
 

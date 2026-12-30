@@ -740,6 +740,11 @@ impl Renderer {
         self.animator.worn = f64::from(worn);
     }
 
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) fn ski_ends(&self) -> [[glam::Vec3; 2]; 2] {
+        [0, 1].map(|i| [0, 6].map(|seg| self.part(Bone::ski_bone(i, seg)).as_vec3()))
+    }
+
     /// Where a part of the drawn skier is in the world.
     pub fn part(&self, bone: crate::character::skeleton::Bone) -> glam::DVec3 {
         let bones = self.animator.skeleton();
@@ -822,6 +827,10 @@ impl Renderer {
         self.animator.worn = view.shot.worn;
         if self.model.is_none() || self.pose.bones.is_empty() {
             self.animate(s, &*ride.hill);
+        }
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        if !live && let crate::ride::Hill::Descent(hill) = &ride.hill {
+            self.afterglow.fit_replay(hill, s, self.ski_ends());
         }
         let (mut dragged, sprayed) = if self.animator.has_poles() {
             self.poles.follow(self.pole_tips(), s.time, &*ride.hill)
