@@ -100,7 +100,9 @@ pub fn host() -> String {
         .objectForInfoDictionaryKey(&NSString::from_str("FirnCommit"))
         .and_then(|s| s.downcast::<NSString>().ok())
         .map(|s| s.to_string())
-        .filter(|s| s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        // The private platform checks exercise the exact binary before bundling.
+        .or_else(|| option_env!("FIRN_COMMIT").map(str::to_owned))
+        .filter(|s| (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .unwrap_or_else(|| "unbundled".into());
     format!(
         " commit={commit} os=macOS-{}.{}.{} ram_mb={} model={} chip={}",

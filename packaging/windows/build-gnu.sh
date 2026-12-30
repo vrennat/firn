@@ -11,26 +11,17 @@ version=$(sed -n '/CFBundleShortVersionString/{n;s/[^0-9.]//g;p;}' packaging/mac
 build="$version ($(date +%Y.%m.%d), $FIRN_COMMIT)"
 echo "$build"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target}
-mkdir -p dist "$CARGO_TARGET_DIR"
-target=$(cd "$CARGO_TARGET_DIR" && pwd -P)
-triple=x86_64-pc-windows-gnu
-export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
-export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
-export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
-export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$CC_x86_64_pc_windows_gnu"
-flags=(-C target-feature=+crt-static -C link-arg=-Wl,--stack,8388608
-       -C link-arg=-static-libgcc -C link-arg=-static
-       "--remap-path-prefix=$PWD=firn" "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
-       "--remap-path-prefix=$target=build")
-if [[ -n "${FIRN_WINDOWS_SYSROOT:-}" ]]; then
-    [[ -d "$FIRN_WINDOWS_SYSROOT/lib/rustlib/$triple/lib" ]]
-    flags+=("--sysroot=$FIRN_WINDOWS_SYSROOT" "--remap-path-prefix=$FIRN_WINDOWS_SYSROOT=rust")
+out=dist
+if [[ ${1:-} == --compile-only ]]; then
+    out=${2:?Supply an empty output directory}
+    [[ "$out" = /* && ! -e "$out" && ! -L "$out" ]]
 fi
-printf -v encoded '%s\x1f' "${flags[@]}"
-export CARGO_ENCODED_RUSTFLAGS=${encoded%$'\x1f'}
+mkdir -p "$out" "$CARGO_TARGET_DIR"
+out=$(cd "$out" && pwd -P)
+source packaging/windows/gnu-env.sh
 
 # Use the same resource template as the Windows SDK build.
-python3 -IB - "$version" "$build" <<'PY'
+python3 -IB - "$version" "$build" "$out" <<'PY'
 from pathlib import Path
 import sys
 
@@ -38,17 +29,21 @@ template = Path("packaging/windows/Firn.rc.in").read_text(encoding="ascii")
 text = template.replace("@ICON@", "packaging/windows/Firn.ico")
 text = text.replace("@NUMBERS@", sys.argv[1].replace(".", ",") + ",0")
 text = text.replace("@VERSION@", sys.argv[1]).replace("@BUILD@", sys.argv[2])
-Path("dist/Firn.rc").write_text(text, encoding="ascii")
+(Path(sys.argv[3]) / "Firn.rc").write_text(text, encoding="ascii")
 PY
-x86_64-w64-mingw32-windres -I . -i dist/Firn.rc -O coff -o dist/Firn.res
+x86_64-w64-mingw32-windres -I . -i "$out/Firn.rc" -O coff -o "$out/Firn.res"
 features=""
 if [[ ${FIRN_PREVIEW:-} == 1 ]]; then features=rhythm; fi
 cargo rustc --locked --release -p firn-app --bin firn-app --features="$features" --target "$triple" -- \
-    -C link-arg=-mwindows -C "link-arg=$PWD/dist/Firn.res"
+    -C link-arg=-mwindows -C "link-arg=$out/Firn.res"
 exe="$target/$triple/release/firn-app.exe"
-x86_64-w64-mingw32-objcopy --only-keep-debug "$exe" dist/Firn.debug
-x86_64-w64-mingw32-strip --strip-all "$exe" -o dist/Firn.exe
-x86_64-w64-mingw32-objdump -p dist/Firn.exe > dist/headers.txt
-grep -E '(^Subsystem|StackReserve|DLL Name:)' dist/headers.txt
+x86_64-w64-mingw32-objcopy --only-keep-debug "$exe" "$out/Firn.debug"
+x86_64-w64-mingw32-strip --strip-all "$exe" -o "$out/Firn.exe"
+x86_64-w64-mingw32-objdump -p "$out/Firn.exe" > "$out/headers.txt"
+grep -E '(^Subsystem|StackReserve|DLL Name:)' "$out/headers.txt"
+if [[ ${1:-} == --compile-only ]]; then
+    printf '%s\n' "$build" > "$out/build.txt"
+    exit 0
+fi
 python3 -IB packaging/notices.py "$triple" dist/THIRD-PARTY-LICENSES.txt --mingw-copying "$MINGW_COPYING"
 python3 -IB packaging/windows/package.py "$build"
