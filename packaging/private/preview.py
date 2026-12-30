@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -25,11 +27,12 @@ STEPS = {
     'windows': (),
     'mac-local': ('mac',),
     'mac-remote': ('mac',),
-    'win-remote': ('windows',),
+    'win-remote': ('windows', 'cross'),
 }
 GREEN = tuple(STEPS)
 STEPS.update({'pack-mac': GREEN, 'pack-win': GREEN, 'sign': ('pack-mac', 'pack-win')})
 ADAPTERS = set(STEPS) - {'suite'}
+PRODUCERS = {'mac', 'windows', 'cross', 'pack-mac', 'pack-win', 'sign'}
 
 
 def require(ok, why):
@@ -84,7 +87,8 @@ def slot(root: Path, key: str):
     require(key in SLOTS, f'unknown slot {key}')
     directory, cache = read(root / 'slots.json')[key]
     tree, target = Path(directory), Path(cache)
-    require((tree / 'target').resolve(strict=True) == target, f'wrong target in {key}')
+    require(target.is_dir() and (tree / 'target').resolve(strict=True) == target,
+            f'wrong target in {key}')
     return tree, target
 
 
@@ -123,20 +127,106 @@ def freeze(root: Path):
         print(batch)
 
 
-def passed(batch: Path, step: str):
-    note = batch / (step + '.ok')
-    if not note.is_file():
+def desktop_tests(output: bytes):
+    summaries = re.findall(rb'^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; '
+                           rb'0 measured; 0 filtered out(?:;[^\n]*)?\r?$', output, re.M)
+    require(len(summaries) == 1 and output.count(b'test result:') == 1,
+            'expected one full, unfiltered firn-app result')
+    passed, ignored = map(int, summaries[0])
+    require(passed >= 900, 'incomplete firn-app suite')
+    return dict(passed=passed, ignored=ignored)
+
+
+def suite_tests(before: bytes, output: bytes):
+    inventory = re.findall(rb'^Ignored tests: \d+/\d+ workspace source, firn-app with rhythm: '
+                           rb'macOS (\d+)/\d+, Windows (\d+)/\d+, Linux \d+/\d+\r?$', before, re.M)
+    require(len(inventory) == 1, 'missing xtask ignored inventory')
+    mac, windows = map(int, inventory[0])
+    # The workspace also has a separate ignored firn-sim benchmark.
+    blocks = re.split(rb'^ *(?:Running |Doc-tests )', output, flags=re.M)
+    app = [block for block in blocks
+           if re.match(rb'unittests .*lib\.rs \(.*/firn_app-[\da-f]+\)', block)]
+    require(len(app) == 1, 'missing firn-app library test run')
+    counts = desktop_tests(app[0])
+    require(counts['ignored'] == mac, 'macOS ignored count differs from xtask')
+    return dict(counts, windows_expected=windows)
+
+
+def evidence(batch: Path, step: str, data: bytes, span: list[int]):
+    require(b'preflight: skipped' not in data, 'skipped preflight is never a pass')
+    start, end = span
+    require(0 <= start < end <= len(data), 'missing command output')
+    output = data[start:end]
+    if step == 'suite':
+        return {}, suite_tests(data[:start], output)
+
+    # Device and review adapters attest to a result. Builds also name their files.
+    lines = output.splitlines()
+    marker = f'PASS {step} {batch.name}'.encode()
+    require(lines[-1] == marker and sum(line.startswith(b'PASS ') for line in lines) == 1,
+            'missing exact build receipt')
+    artifacts = {}
+    target = slot(batch.parent, 'package')[1]
+    for line in lines:
+        if not line.startswith(b'ARTIFACT '):
+            continue
+        path = Path(os.fsdecode(line[len(b'ARTIFACT '):]))
+        require(path.is_absolute() and (path.is_relative_to(batch) or path.is_relative_to(target))
+                and path.is_file() and path.resolve() == path and path.stat().st_size,
+                f'invalid artifact: {path}')
+        require(str(path) not in artifacts, f'duplicate artifact: {path}')
+        artifacts[str(path)] = check.digest(path)
+    require(artifacts or step not in PRODUCERS, 'missing build artifact')
+    counts = {}
+    if step == 'cross':
+        require(any(Path(path).name == 'Checks.exe' for path in artifacts), 'missing Checks.exe')
+    if step == 'win-remote':
+        counts = desktop_tests(output)
+        # The suite can finish later. Recheck on every use, including both pack gates.
+        suite_note = batch / 'suite.ok'
+        if suite_note.is_file():
+            require(counts['ignored'] == read(suite_note)['tests']['windows_expected'],
+                    'Windows ignored count differs from xtask')
+    if step == 'sign':
+        for package in STEPS[step]:
+            originals = read(batch / (package + '.ok'))['artifacts']
+            require(not any(Path(path).samefile(file) for path in artifacts for file in originals),
+                    'signed copies must be separate')
+    return artifacts, counts
+
+
+def require_steps(batch: Path, steps, checked=None):
+    """Bind each pass to the exact receipts used, even for byte-identical rebuilds."""
+    if checked is None:
+        checked = {}
+    for step in steps:
+        if step in checked:
+            continue
+        inputs = require_steps(batch, STEPS[step], checked)
+        try:
+            receipt = (batch / (step + '.ok')).read_bytes()
+            note = json.loads(receipt)
+            log = batch / note['log']
+            require(log.parent == batch and log.is_file() and not log.is_symlink(),
+                    'invalid log path')
+            data = log.read_bytes()
+            require(note['commit'] == batch.name and note['step'] == step
+                    and note['preflight'] == 'verified' and note['inputs'] == inputs
+                    and note['digest'] == hashlib.sha256(data).hexdigest(), 'invalid receipt')
+            require((note['artifacts'], note['tests']) == evidence(batch, step, data, note['output']),
+                    'changed artifacts or results')
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f'missing or stale evidence: {step}') from error
+        checked[step] = hashlib.sha256(receipt).hexdigest()
+    return {step: checked[step] for step in steps}
+
+
+def passed(batch: Path, step: str, checked=None):
+    try:
+        require_steps(batch, [step], checked)
+        return True
+    except ValueError:
         return False
-    data = read(note)
-    log = batch / data['log']
-    return (data['commit'] == batch.name and data['step'] == step
-            and data['preflight'] == 'verified' and log.is_file()
-            and data['digest'] == hashlib.sha256(log.read_bytes()).hexdigest())
-
-
-def require_steps(batch, steps):
-    missing = [step for step in steps if not passed(batch, step)]
-    require(not missing, 'missing or stale evidence: ' + ', '.join(missing))
 
 
 def suite(root, batch, env):
@@ -154,15 +244,27 @@ def suite(root, batch, env):
     ]
 
 
+def source(root: Path, batch: Path, key: str):
+    tree, target = slot(root, key)
+    require(clean(tree) == batch.name, f'wrong source at {tree}')
+    return tree, target
+
+
 def run(root: Path, batch: Path, step: str):
     require(step in STEPS, f'unknown phase {step}')
-    require_steps(batch, STEPS[step])
-    tree, target = slot(root, 'package' if step != 'suite' else 'main')
-    require(clean(tree) == batch.name, f'wrong source at {tree}')
+    key = 'main' if step == 'suite' else 'package'
     with lock(batch / (step + '.lock')):
-        require(not passed(batch, step), f'{step} already green for this commit')
-        require(not (batch / 'closed').exists(), 'batch closed')
-        check.preflight(target, 16)
+        require(read(root / 'current') == batch.name and not (batch / 'closed').exists(),
+                'batch changed or closed')
+        tree, target = source(root, batch, key)
+        checked = {}
+        inputs = require_steps(batch, STEPS[step], checked)
+        if 'suite' in checked:
+            source(root, batch, 'main')
+        require(not passed(batch, step, checked), f'{step} already green for this commit')
+        require(check.preflight(target, 16), 'preflight required')
+        note = batch / (step + '.ok')
+        note.unlink(missing_ok=True)
         env = dict(os.environ, CARGO_TARGET_DIR=str(target), FIRN_PREVIEW='1',
                    FIRN_BATCH=str(batch), FIRN_EXACT=batch.name, FIRN_COMMIT=batch.name[:8])
         if step == 'suite':
@@ -175,36 +277,56 @@ def run(root: Path, batch: Path, step: str):
         started = time.monotonic()
         log = batch / f'{step}-{time.time_ns()}.log'
         print(log, flush=True)
-        with log.open('xb') as out:
-            for cmd in commands:
-                sp.run([*check.guard(target,16), '--exec', *cmd], env=env, cwd=tree,
+        # Cargo names each test binary on stderr. Adapter markers must come from stdout.
+        with log.open('xb') as out, tempfile.TemporaryFile(dir=batch) as err:
+            for cmd in commands[:-1]:
+                sp.run([*check.guard(target, 16), '--exec', *cmd], env=env, cwd=tree,
                        check=True, stdout=out, stderr=sp.STDOUT)
+            start = out.tell()
+            try:
+                sp.run([*check.guard(target, 16), '--exec', *commands[-1]], env=env, cwd=tree,
+                       check=True, stdout=out, stderr=sp.STDOUT if step == 'suite' else err)
+            finally:
+                span = [start, out.tell()]
+                err.seek(0)
+                shutil.copyfileobj(err, out)
         data = log.read_bytes()
-        require(b'preflight: skipped' not in data, 'skipped preflight is never a pass')
-        if step in ADAPTERS:
-            marker = f'PASS {step} {batch.name}'.encode()
-            require(data.splitlines().count(marker) == 1, 'missing exact build receipt')
-        else:
-            require(b'test result: ok.' in data, 'no suite results')
-        require(clean(tree) == batch.name, 'source changed during verification')
+        artifacts, counts = evidence(batch, step, data, span)
+        require(source(root, batch, key) == (tree, target), 'slot changed during verification')
+        if 'suite' in checked:
+            source(root, batch, 'main')
         require(read(root / 'current') == batch.name, 'batch changed during verification')
-        require_steps(batch, STEPS[step])
-        store(batch / (step + '.ok'), dict(commit=batch.name, step=step, log=log.name,
+        require(inputs == require_steps(batch, STEPS[step]), 'prerequisites changed during build')
+        store(note, dict(commit=batch.name, step=step, log=log.name, output=span, tests=counts,
               digest=hashlib.sha256(data).hexdigest(), preflight='verified',
-              elapsed=round(time.monotonic()-started,3)))
+              artifacts=artifacts, inputs=inputs, elapsed=round(time.monotonic()-started, 3)))
 
 
-def close(root: Path, batch: Path, why: str):
+def verify(root: Path, batch: Path):
+    proof = require_steps(batch, STEPS)
+    for key in ('main', 'package'):
+        source(root, batch, key)
+    return proof
+
+
+@contextlib.contextmanager
+def locked_batch(root: Path, batch: Path):
     with lock(root / 'work.lock'), contextlib.ExitStack() as locks:
         for step in STEPS:
             locks.enter_context(lock(batch / (step + '.lock')))
+        yield
+
+
+def close(root: Path, batch: Path, why: str):
+    with locked_batch(root, batch):
         require(read(root / 'current') == batch.name, 'batch changed')
         if why == 'verified':
-            require_steps(batch, STEPS)
-            store(root / 'last-green', batch.name)
+            store(batch / 'proof.json', verify(root, batch))
         else:
             require(why.strip(), 'record the reason for retiring this batch')
         store(batch / 'closed', why)
+        if why == 'verified':
+            store(root / 'last-green', batch.name)
         (root / 'current').unlink()
 
 
@@ -240,14 +362,27 @@ def main(args):
                 print('waiting', read(root / 'pending.json'))
             if not batch:
                 return
-            print(batch, 'passed', [s for s in STEPS if passed(batch,s)])
+            checked = {}
+            print(batch, 'passed', [s for s in STEPS if passed(batch, s, checked)])
+            return
+        if cmd == 'verify':
+            if not batch:
+                require((root / 'last-green').exists(), 'no verified batch')
+                batch = root / read(root / 'last-green')
+            with locked_batch(root, batch):
+                proof = verify(root, batch)
+                if (root / 'current').exists():
+                    require(read(root / 'current') == batch.name
+                            and not (batch / 'closed').exists(), 'batch changed')
+                else:
+                    require(read(root / 'last-green') == batch.name
+                            and read(batch / 'closed') == 'verified'
+                            and read(batch / 'proof.json') == proof, 'stale closed proof')
+            print(batch.name, 'ready for private installation')
             return
         require(batch, 'no frozen candidate')
         if cmd == 'run':
             run(root,batch,*params)
-        elif cmd == 'verify':
-            require_steps(batch,STEPS)
-            print(batch.name, 'ready for private installation')
         elif cmd == 'finish':
             close(root,batch,'verified')
         elif cmd == 'retire':

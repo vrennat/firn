@@ -5,12 +5,30 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import tempfile
 
 CORE = 'firn-afterglow'
 VERIFY = Path('/usr/local/bin/verify-required-volumes.py')
 CARGO = Path.home() / '.cargo/bin/cargo'
+DISK_DENIED = re.compile(
+    r"Command '\['/usr/sbin/diskutil', 'info', '-plist', '[^']+'\]' returned non-zero exit status 1\."
+    r"|\[Errno (?:1|13)\] (?:Operation not permitted|Permission denied): '/usr/sbin/diskutil'"
+)
+
+
+def digest(file: Path) -> str:
+    result = hashlib.sha256()
+    with file.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def tests_passed(output: str) -> bool:
+    return (re.search(r'^test result: ok\. [1-9]\d* passed; 0 failed;', output, re.M) is not None
+            and output.count('test result:') == 1)
 
 
 def profile(state: Path, target: Path) -> dict:
@@ -34,9 +52,13 @@ def preflight(target: Path, gib: int, *, focused=False) -> bool:
     if len(report) != 1 or report[0]['volume'] != 'External':
         raise ValueError('unexpected disk report')
     volume = report[0]
-    if not probe.returncode and volume['healthy']:
+    free = volume['free_bytes']
+    if free is not None and free < (100 + gib) * 2**30:
+        raise ValueError('preflight failed: insufficient space for the write and reserve')
+    if not probe.returncode and volume['healthy'] is True and free is not None:
         return True
-    if focused and not volume['healthy'] and '/usr/sbin/diskutil' in volume['reason']:
+    if (focused and probe.returncode == 75 and volume['healthy'] is False
+            and free is None and DISK_DENIED.fullmatch(volume['reason'])):
         return False
     raise ValueError(f"preflight failed: {volume['reason']}")
 
@@ -96,6 +118,18 @@ def compile_tests(root: Path, target: Path, package: str, env: dict, out) -> dic
     return result
 
 
+def build_digests(build: dict, target: Path, package: str) -> dict:
+    # The small Afterglow build links these two previously built libraries.
+    keys = ('test', 'firn_sim', 'glam') if package == CORE else ('test',)
+    result = {}
+    for key in keys:
+        path = Path(build[key])
+        if not (path.is_file() and path.resolve() == path and path.is_relative_to(target)):
+            raise ValueError(f'unexpected focused output: {path}')
+        result[key] = [str(path), digest(path)]
+    return result
+
+
 def small_test(root: Path, package: str, warm: dict, tmp: Path, env: dict, out) -> Path:
     """Never invoke Cargo, download tools or write to External on a skipped check."""
     if package != CORE:
@@ -125,26 +159,40 @@ def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
     env = profile(state, target)
     cache = state / (package + '.json')
     log = state / (package + '.log')
-    with log.open('w') as out, tempfile.TemporaryDirectory(dir=state) as tmp:
+    with log.open('w+') as out, tempfile.TemporaryDirectory(dir=state) as tmp:
         ok = preflight(target, 10, focused=True)
+        source = fingerprint(root, package)
         print('preflight: verified' if ok else 'preflight: skipped (sandbox)', file=out, flush=True)
         if ok:
-            source = fingerprint(root, package)
             build = compile_tests(root, target, package, env, out)
-            if source != fingerprint(root, package):
-                raise ValueError('source changed while compiling')
-            build.update(source=source, dependencies=fingerprint(root, package, dependencies=True))
-            cache.write_text(json.dumps(build))
+            build.update(package=package, source=source,
+                         dependencies=fingerprint(root, package, dependencies=True),
+                         digests=build_digests(build, target, package))
             exe = Path(build['test'])
         else:
             print('preflight: skipped (sandbox)')
             build = json.loads(cache.read_text())
+            if (build.get('package') != package
+                    or build.get('digests') != build_digests(build, target, package)):
+                raise ValueError('no matching warm build, refresh after preflight')
             exe = small_test(root, package, build, Path(tmp), env, out)
+        if source != fingerprint(root, package):
+            raise ValueError('source changed while compiling')
+        out.seek(0)
+        if ok and 'preflight: skipped' in out.read():
+            raise ValueError('build skipped preflight')
+        out.seek(0, os.SEEK_END)
         # A typo in a test filter must not turn zero tests into a green result.
         run = sp.run([exe, *filters], cwd=root, env=env, text=True,
                      stdout=sp.PIPE, stderr=sp.STDOUT)
         print(run.stdout, file=out)
-        if run.returncode or 'test result: ok.' not in run.stdout or 'ok. 0 passed;' in run.stdout:
+        if (run.returncode or not tests_passed(run.stdout)
+                or 'preflight: skipped' in run.stdout):
             raise ValueError(f'focused check failed, see {log}')
+        if (source != fingerprint(root, package)
+                or build['digests'] != build_digests(build, target, package)):
+            raise ValueError('source or executable changed during focused check')
+        if ok:
+            cache.write_text(json.dumps(build))
         print(run.stdout.strip().splitlines()[-1])
         print(log)

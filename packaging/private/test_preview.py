@@ -1,0 +1,359 @@
+"""Offline checks for the private build ledger, using only disposable slots."""
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import check
+import preview
+
+HEAD = 'a' * 40
+OK = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+INVENTORY = ('Ignored tests: 63/63 workspace source, firn-app with rhythm: '
+             'macOS 61/61, Windows 62/62, Linux 59/59\n')
+APP = '     Running unittests src/lib.rs (/target dir/debug/deps/firn_app-abcd123)\n'
+WIN = OK.replace('1 passed', '1040 passed').replace('0 ignored', '62 ignored')
+MAC = APP + WIN.replace('62 ignored', '61 ignored')
+UNREADABLE = ("Command '['/usr/sbin/diskutil', 'info', '-plist', 'test-volume']' "
+              "returned non-zero exit status 1.")
+
+
+class Temporary(unittest.TestCase):
+    def setUp(self):
+        scratch = Path(__file__).resolve().parents[2] / '.scratch'
+        scratch.mkdir(exist_ok=True)
+        tmp = tempfile.TemporaryDirectory(dir=scratch)
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.addCleanup(os.umask, os.umask(0o077))
+        quiet = redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def replace(self, module, name, **options):
+        swap = patch.object(module, name, **options)
+        self.addCleanup(swap.stop)
+        return swap.start()
+
+
+class Build(Temporary):
+    def setUp(self):
+        super().setUp()
+        self.root = self.base / '.scratch/private-build'
+        self.head = {}
+        self.dirty = set()
+        self.calls = []
+        self.output = {}
+        self.errors = {}
+        self.mutate = None
+        self.replace(preview, 'git', side_effect=self.git)
+        self.preflight = self.replace(check, 'preflight', return_value=True)
+        self.replace(sp, 'run', side_effect=self.command)
+        self.trees = {}
+        for key in preview.SLOTS:
+            tree = self.trees[key] = self.base / key
+            tree.mkdir()
+            (tree / '.git').touch()
+            target = self.base / ('target ' + key)
+            target.mkdir()
+            (tree / 'target').symlink_to(target)
+            self.head[tree] = HEAD
+        preview.main(['configure', *map(str, self.trees.values())])
+        for step in preview.ADAPTERS:
+            hook = self.root / 'adapters' / step
+            hook.touch(mode=0o700)
+        self.batch = self.root / HEAD
+
+    def git(self, tree, *args):
+        if args[0] == 'status':
+            return ' M changed' if tree in self.dirty else ''
+        if args[0] == 'rev-parse':
+            if args[-1] == '--git-common-dir':
+                return str(self.base / '.git')
+            return str(tree) if args[-1] == '--show-toplevel' else self.head[tree]
+        if args[0] in ('check-ref-format', 'switch'):
+            return ''
+        self.fail(args)
+
+    def artifact(self, step):
+        if step == 'cross':
+            return self.batch / 'Checks.exe'
+        folder = self.base / 'target package' if step in ('mac', 'windows') else self.batch
+        return folder / (step + ' build')
+
+    def command(self, args, *, stdout, stderr, env, **kwargs):
+        self.assertEqual(env['FIRN_BATCH'], str(self.batch))
+        self.assertEqual(env['FIRN_EXACT'], HEAD)
+        cmd = args[args.index('--exec') + 1:]
+        if cmd[0] == str(check.CARGO):
+            if cmd[1] == 'run':
+                stdout.write(self.output.get('inventory', INVENTORY).encode())
+            if cmd[1] == 'test':
+                stdout.write(self.output.get('suite', MAC).encode())
+                self.calls.append('suite')
+            return
+        step = Path(cmd[0]).name
+        self.calls.append(step)
+        text = WIN if step == 'win-remote' else ''
+        if step in ('cross', 'mac', 'windows', 'pack-mac', 'pack-win', 'sign'):
+            file = self.artifact(step)
+            file.write_bytes(b'stable')
+            text = f'ARTIFACT {file}\n'
+        stdout.write(self.output.get(step, text + f'PASS {step} {HEAD}\n').encode())
+        if step in self.errors:
+            stderr.write(self.errors[step].encode())
+        if self.mutate:
+            self.mutate()
+
+    def reject(self, *args):
+        with self.assertRaises(ValueError):
+            preview.main(args)
+
+    def green(self, until=None):
+        preview.main(['freeze'])
+        for step in preview.STEPS:
+            if step == until:
+                break
+            preview.main(['run', step])
+
+    def test_once_and_closed_proof(self):
+        self.green()
+        preview.main(['verify'])
+        for step in preview.STEPS:
+            self.reject('run', step)
+        self.assertEqual(self.calls, list(preview.STEPS))
+        preview.main(['finish'])
+        preview.main(['verify'])
+        proof = self.batch / 'proof.json'
+        saved = preview.read(proof)
+        preview.store(proof, {})
+        self.reject('verify')
+        preview.store(proof, saved)
+        self.artifact('sign').write_bytes(b'changed')
+        self.reject('verify')
+
+    def test_missing_file_or_bad_receipt(self):
+        preview.main(['freeze'])
+        marker = f'PASS mac {HEAD}\n'
+        file = f"ARTIFACT {self.artifact('mac')}\n"
+        (self.batch / 'escape').symlink_to(self.root / 'slots.json')
+        for message in (marker, file + marker * 2, 'ARTIFACT relative\n' + marker,
+                        f'ARTIFACT {self.batch}/missing\n' + marker,
+                        f'ARTIFACT {self.batch}/escape\n' + marker,
+                        f'ARTIFACT {self.root}/slots.json\n' + marker,
+                        file + marker.replace(HEAD, HEAD[:8]), marker + file,
+                        'preflight: skipped (sandbox)\n' + file + marker):
+            with self.subTest(message=message), self.assertRaises(ValueError):
+                self.output['mac'] = message
+                preview.main(['run', 'mac'])
+
+    def test_stderr_is_not_a_receipt(self):
+        preview.main(['freeze'])
+        self.errors['review'] = f'PASS review {HEAD}\n'
+        self.output['review'] = 'review started\n'
+        self.reject('run', 'review')
+        self.output.clear()
+        self.errors['review'] = 'preflight: skipped (sandbox)\n'
+        self.reject('run', 'review')
+
+    def test_all_outputs_and_source_must_remain_valid(self):
+        preview.main(['freeze'])
+        extra = self.batch / 'second output'
+        extra.write_bytes(b'other')
+        self.output['mac'] = f"ARTIFACT {self.artifact('mac')}\nARTIFACT {extra}\nPASS mac {HEAD}\n"
+        preview.main(['run', 'mac'])
+        extra.unlink()
+        self.reject('run', 'mac-local')
+        self.assertEqual(self.calls, ['mac'])
+        self.mutate = lambda: self.dirty.add(self.trees['package'])
+        self.reject('run', 'windows')
+        self.assertFalse(preview.passed(self.batch, 'windows'))
+
+    def test_sign_after_source_or_input_changes(self):
+        self.green(until='sign')
+        self.dirty.add(self.trees['main'])
+        self.reject('run', 'sign')
+        self.assertNotIn('sign', self.calls)
+        self.dirty.clear()
+        self.output['sign'] = f"ARTIFACT {self.artifact('pack-mac')}\nPASS sign {HEAD}\n"
+        self.reject('run', 'sign')
+        self.output.clear()
+        self.mutate = lambda: self.artifact('pack-win').write_bytes(b'changed')
+        self.reject('run', 'sign')
+        self.assertFalse((self.batch / 'sign.ok').exists())
+
+    def test_invalidate_dependents_after_replacing_parent(self):
+        self.green()
+        self.artifact('mac').unlink()
+        self.assertFalse(preview.passed(self.batch, 'sign'))
+        preview.main(['run', 'mac'])
+        self.assertFalse(preview.passed(self.batch, 'mac-remote'))
+        self.assertTrue(preview.passed(self.batch, 'windows'))
+        self.reject('run', 'sign')
+        self.reject('finish')
+        for step in ('mac-local', 'mac-remote', 'pack-mac', 'pack-win', 'sign'):
+            preview.main(['run', step])
+        preview.main(['verify'])
+
+    def test_stale_upstream_log_and_source(self):
+        self.green()
+        for key in ('main', 'package'):
+            tree = self.trees[key]
+            self.dirty.add(tree)
+            self.reject('verify')
+            self.dirty.clear()
+            self.head[tree] = 'b' * 40
+            self.reject('finish')
+            self.head[tree] = HEAD
+        receipt = preview.read(self.batch / 'suite.ok')
+        preview.store(self.batch / 'suite.ok', dict(receipt, preflight='skipped'))
+        self.reject('verify')
+        preview.store(self.batch / 'suite.ok', receipt)
+        (self.batch / receipt['log']).write_bytes(b'replaced')
+        self.assertFalse(preview.passed(self.batch, 'sign'))
+        preview.main(['run', 'suite'])
+        self.assertFalse(preview.passed(self.batch, 'pack-mac'))
+
+    def test_blocked_before_build(self):
+        preview.main(['freeze'])
+        self.reject('freeze')
+        for step in ('mac-local', 'pack-win', 'sign'):
+            self.reject('run', step)
+        self.preflight.return_value = False
+        self.reject('run', 'suite')
+        self.assertEqual(self.calls, [])
+
+    def test_desktop_summaries_and_inventory(self):
+        preview.main(['freeze'])
+        self.output['inventory'] = ''
+        self.reject('run', 'suite')
+        self.output.clear()
+        for bad in (OK, MAC.replace('1040 passed', '0 passed'), MAC.replace('61 ignored', '62 ignored'),
+                    MAC.replace('0 filtered', '4 filtered'), MAC.replace(APP, '')):
+            self.output['suite'] = bad
+            self.reject('run', 'suite')
+        # Workspace summaries for other crates have their own counts.
+        self.output['suite'] = MAC + '    Running unittests src/lib.rs (deps/firn_sim-dead)\n' + OK
+        preview.main(['run', 'suite'])
+        preview.main(['run', 'windows'])
+        self.reject('run', 'win-remote')
+        self.output['cross'] = f"ARTIFACT {self.artifact('windows')}\nPASS cross {HEAD}\n"
+        self.reject('run', 'cross')
+        self.output.clear()
+        preview.main(['run', 'cross'])
+        for bad in ('', WIN * 2, WIN.replace('1040 passed', '1 passed'),
+                    WIN.replace('62 ignored', '61 ignored'), WIN.replace('0 filtered', '2 filtered')):
+            self.output['win-remote'] = bad + f'PASS win-remote {HEAD}\n'
+            self.reject('run', 'win-remote')
+
+    def test_parallel_windows_count_checked_before_packaging(self):
+        preview.main(['freeze'])
+        self.output['win-remote'] = WIN.replace('62 ignored', '61 ignored') + f'PASS win-remote {HEAD}\n'
+        for step in (*preview.GREEN[1:], 'suite'):
+            preview.main(['run', step])
+        self.reject('run', 'pack-win')
+        self.output.clear()
+        preview.main(['run', 'win-remote'])
+        preview.main(['run', 'pack-win'])
+        self.artifact('cross').unlink()
+        self.assertFalse(preview.passed(self.batch, 'win-remote'))
+
+    def test_slots_and_wip(self):
+        preview.main(['take', 'client', 'work/client'])
+        for key, branch in [('main', 'work/other'), ('client', 'work/other'),
+                            ('checks', 'work/client'), ('terrain', 'bad')]:
+            self.reject('take', key, branch)
+        tree = self.trees['checks']
+        (tree / 'target').unlink()
+        (tree / 'target').symlink_to(self.base / 'target main')
+        with self.assertRaises(ValueError):
+            preview.slot(self.root, 'checks')
+        with self.assertRaises(ValueError):
+            preview.layout(self.base / '.git', list(self.trees.values()))
+
+
+class Focus(Temporary):
+    def setUp(self):
+        super().setUp()
+        self.target = self.base / 'target'
+        self.target.mkdir()
+        self.exe = self.target / 'warm'
+        self.exe.write_bytes(b'executable')
+        self.run_cmd = self.replace(sp, 'run')
+
+    def test_preflight(self):
+        def report(reason, free=None):
+            data = dict(volume='External', healthy=False, free_bytes=free, reason=reason)
+            self.run_cmd.return_value = sp.CompletedProcess([], 75, json.dumps({'volumes': [data]}))
+
+        good = dict(volume='External', healthy=True, free_bytes=116 * 2**30, reason='ok')
+        self.run_cmd.return_value = sp.CompletedProcess([], 0, json.dumps({'volumes': [good]}))
+        self.assertTrue(check.preflight(self.target, 16))
+        for reason in ("[Errno 13] Permission denied: '/usr/sbin/diskutil'", UNREADABLE):
+            report(reason)
+            self.assertFalse(check.preflight(self.target, 10, focused=True))
+        with self.assertRaises(ValueError):
+            check.preflight(self.target, 16)
+        for message in ('unmounted', 'insufficient space', '/usr/sbin/diskutil: low space'):
+            report(message)
+            with self.assertRaises(ValueError):
+                check.preflight(self.target, 10, focused=True)
+        report(UNREADABLE, 10)
+        with self.assertRaises(ValueError):
+            check.preflight(self.target, 10, focused=True)
+
+    def test_warm_dependencies_and_changed_source(self):
+        build = dict(test=str(self.exe), search=[])
+        for key in ('glam', 'firn_sim'):
+            file = self.target / key
+            file.write_bytes(b'library')
+            build[key] = str(file)
+        probe = self.replace(check, 'preflight', return_value=True)
+        source = self.replace(check, 'fingerprint', return_value='before')
+        self.replace(check, 'compile_tests', return_value=build)
+        self.run_cmd.return_value = sp.CompletedProcess([], 0, OK)
+        check.focus(self.base, self.base, check.CORE, [])
+        probe.return_value = False
+        Path(build['glam']).write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            check.focus(self.base, self.base, check.CORE, [])
+        self.run_cmd.assert_called_once()
+        probe.return_value = True
+        source.side_effect = ['before', 'deps', 'before', 'after']
+        with self.assertRaises(ValueError):
+            check.focus(self.base, self.base, check.CORE, [])
+
+    def test_filter_and_warm_binary(self):
+        probe = self.replace(check, 'preflight', return_value=True)
+        source = self.replace(check, 'fingerprint', return_value='source')
+        build = self.replace(check, 'compile_tests', return_value={'test': str(self.exe)})
+
+        def focus():
+            check.focus(self.base, self.base, 'firn-app', ['a_test'])
+
+        for output in (OK.replace('1 passed', '0 passed'), 'test result: ok.', OK * 2):
+            self.run_cmd.return_value = sp.CompletedProcess([], 0, output)
+            with self.assertRaises(ValueError):
+                focus()
+        self.run_cmd.return_value = sp.CompletedProcess([], 0, OK)
+        focus()
+        probe.return_value = False
+        build.reset_mock()
+        focus()
+        source.return_value = 'different'
+        with self.assertRaises(ValueError):
+            focus()
+        source.return_value = 'source'
+        self.exe.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            focus()
+        build.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
