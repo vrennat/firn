@@ -8,6 +8,7 @@
 //! package firn.v1;
 //! service Pair {
 //!   rpc Host(stream Frame) returns (stream Frame);
+//!   rpc HostGroup(stream Frame) returns (stream Frame);
 //!   rpc Join(stream Frame) returns (stream Frame);
 //! }
 //! service Mountain { rpc Ski(stream Frame) returns (stream Frame); }
@@ -70,6 +71,7 @@ const FLUSH: Duration = Duration::from_millis(250);
 /// The endpoint is chosen locally. Only the private Join method accepts an invite.
 pub(super) enum Destination {
     Pair(Option<String>),
+    HostGroup,
     Mountain,
 }
 
@@ -97,16 +99,22 @@ impl Socket {
     ) -> Result<Self, ()> {
         let code = match &destination {
             Destination::Pair(code) => code.as_deref(),
-            Destination::Mountain => None,
+            Destination::Mountain | Destination::HostGroup => None,
         };
         if !valid(hostname, code) {
             return Err(());
         }
         let host = hostname.to_owned();
-        let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
+        // KEEP and BEGIN can follow a full window of the departing guest's ACKs.
+        let extra = if matches!(destination, Destination::HostGroup) {
+            2
+        } else {
+            0
+        };
+        let (outgoing, to_send) = mpsc::channel(SEND_QUEUE + extra);
         let room = match &destination {
             Destination::Mountain => PUBLIC_WINDOW + 1,
-            Destination::Pair(_) => READ_QUEUE,
+            Destination::Pair(_) | Destination::HostGroup => READ_QUEUE,
         };
         let (received, incoming) = mpsc::channel(room);
         thread::Builder::new()
@@ -316,6 +324,7 @@ fn request(host: &str, destination: Destination) -> Result<Request<()>, ()> {
     let (method, code) = match destination {
         Destination::Mountain => ("Mountain/Ski", None),
         Destination::Pair(None) => ("Pair/Host", None),
+        Destination::HostGroup => ("Pair/HostGroup", None),
         Destination::Pair(Some(code)) => ("Pair/Join", Some(code)),
     };
     let mut request = Request::builder()
@@ -646,6 +655,9 @@ mod tests {
         assert_eq!(host.uri(), "https://ski.example.test/firn.v1.Pair/Host");
         assert_eq!(host.headers()[header::TE], "trailers");
         assert_eq!(host.headers().len(), 2);
+        let group = request(HOST, Destination::HostGroup).unwrap();
+        assert_eq!(group.uri().path(), "/firn.v1.Pair/HostGroup");
+        assert_eq!(group.headers(), host.headers());
 
         let code = "0123456789abcdef".repeat(2);
         let join = request(HOST, Destination::Pair(Some(code.to_string()))).unwrap();

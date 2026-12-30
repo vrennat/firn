@@ -11,6 +11,8 @@ use macos::Socket;
 use windows::Socket;
 
 #[cfg(feature = "grpc")]
+mod group;
+#[cfg(feature = "grpc")]
 mod grpc;
 #[cfg(feature = "grpc")]
 mod mountain;
@@ -75,6 +77,8 @@ struct State {
     stop: AtomicBool,
     sent: AtomicU64,
     #[cfg(feature = "grpc")]
+    group: std::sync::OnceLock<std::sync::Mutex<group::Inbox>>,
+    #[cfg(feature = "grpc")]
     public_pending: AtomicUsize,
     #[cfg(feature = "grpc")]
     discard_until_rejoin: AtomicBool,
@@ -101,6 +105,12 @@ impl Room {
         Self::start(RELAY_WINDOW, move |outgoing, notify, state, worker| {
             run(code, outgoing, notify, state, worker)
         })
+    }
+
+    #[cfg(feature = "grpc")]
+    pub(super) fn group() -> Result<Self, String> {
+        // Only the invitation and terminal failure outlive a guest.
+        Self::start(2, group::run)
     }
 
     #[cfg(feature = "grpc")]
@@ -169,6 +179,12 @@ impl Link for Room {
     }
 
     fn invitation(&self) -> Option<&str> {
+        #[cfg(feature = "grpc")]
+        if let Some(inbox) = self.state.group.get()
+            && (self.open || !matches!(inbox.try_lock().as_deref(), Ok(group::Inbox::Vacant)))
+        {
+            return None;
+        }
         self.code.as_ref().map(|c| c.0.as_str())
     }
 
@@ -210,7 +226,13 @@ impl Link for Room {
                     }
                     return Some(event);
                 }
-                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Empty) => {
+                    #[cfg(feature = "grpc")]
+                    if let Some(inbox) = self.state.group.get() {
+                        return inbox.try_lock().ok()?.next(&mut self.open, &mut self.post);
+                    }
+                    return None;
+                }
                 Err(TryRecvError::Disconnected) => {
                     self.end();
                     return Some(Event::Failed(LOST));
@@ -240,6 +262,12 @@ enum Phase {
     Waiting,
     Joining,
     Paired,
+}
+
+// Join accepts pasted codes. A relay must issue the exact canonical form.
+fn issued(raw: &str) -> Result<Invite, &'static str> {
+    let code = Invite::parse(raw).map_err(|_| UNAVAILABLE)?;
+    (code.0 == raw).then_some(code).ok_or(UNAVAILABLE)
 }
 
 struct Session {
@@ -295,10 +323,7 @@ impl Session {
         let notice = match (self.phase, packet) {
             (Phase::Host, Packet::Text(s)) => {
                 let raw = s.strip_prefix("INVITE ").ok_or(UNAVAILABLE)?;
-                let code = Invite::parse(raw).map_err(|_| UNAVAILABLE)?;
-                if code.0 != raw {
-                    return Err(UNAVAILABLE);
-                }
+                let code = issued(raw)?;
                 self.phase = Phase::Waiting;
                 self.until = now + Duration::from_secs(120);
                 Notice::Invitation(code)
@@ -306,10 +331,10 @@ impl Session {
             (Phase::Joining | Phase::Waiting, Packet::Text(s)) if s == "PAIRED" => {
                 self.phase = Phase::Paired;
                 self.until = now + Duration::from_secs(65);
-                self.heard = now;
                 Notice::Game(Event::Opened)
             }
             (Phase::Paired, Packet::Binary(data)) if data.len() <= LONGEST => {
+                // Count time spent waiting, but never grant a fresh burst on a switch.
                 self.allowance = (self.allowance
                     + 200. * now.duration_since(self.heard).as_secs_f64())
                 .min(600.)
@@ -354,6 +379,56 @@ impl Session {
     }
 }
 
+/// Belongs to one pairing, including the greeting used while the window is covered.
+#[derive(Default)]
+struct Outbox {
+    greeting: Option<(Vec<u8>, Instant)>,
+}
+
+impl Outbox {
+    fn forward(
+        &mut self,
+        outgoing: &Receiver<Vec<u8>>,
+        now: Instant,
+        state: &State,
+        mut send: impl FnMut(Packet) -> Result<(), ()>,
+    ) -> Result<bool, &'static str> {
+        let mut write = |data: Vec<u8>| {
+            let size = data.len() as u64;
+            send(Packet::Binary(data)).map_err(|_| LOST)?;
+            state.sent.fetch_add(size, Relaxed);
+            Ok::<_, &'static str>(())
+        };
+        match outgoing.try_recv() {
+            Ok(bytes) => {
+                match Word::of(&bytes) {
+                    Word::Greeting => self.greeting = Some((bytes.clone(), now)),
+                    Word::Other => {
+                        let Some((_, last)) = &mut self.greeting else {
+                            return Ok(true);
+                        };
+                        *last = now;
+                    }
+                    _ => return Ok(true),
+                }
+                write(bytes)?;
+                return Ok(true);
+            }
+            Err(TryRecvError::Disconnected) => return Err(LOST),
+            Err(TryRecvError::Empty) => {}
+        }
+        // Stop drawing us on the other side, but preserve this pairing.
+        if let Some((hello, last)) = &mut self.greeting
+            && now.duration_since(*last) >= Duration::from_secs(3)
+        {
+            write(hello.clone())?;
+            write(Message::Away.bytes())?;
+            *last = now;
+        }
+        Ok(false)
+    }
+}
+
 fn run(
     code: Option<Invite>,
     outgoing: &Receiver<Vec<u8>>,
@@ -374,8 +449,7 @@ fn run(
         return session.failure();
     };
     drop(code);
-    let mut last = Instant::now();
-    let mut greeting: Option<Vec<u8>> = None;
+    let mut outbox = Outbox::default();
     while !state.stop.load(Relaxed) && session.accepts(Instant::now()) {
         let pending = match socket.read() {
             Ok(Some(packet)) => {
@@ -394,37 +468,10 @@ fn run(
             Err(()) => return session.failure(),
         };
         if session.phase == Phase::Paired {
-            let mut write = |data: Vec<u8>| {
-                let size = data.len() as u64;
-                socket.send(Packet::Binary(data))?;
-                state.sent.fetch_add(size, Relaxed);
-                Ok::<_, ()>(())
-            };
-            match outgoing.try_recv() {
-                Ok(bytes) => {
-                    match Word::of(&bytes) {
-                        Word::Greeting => greeting = Some(bytes.clone()),
-                        Word::Other if greeting.is_some() => {}
-                        _ => continue,
-                    }
-                    if write(bytes).is_err() {
-                        return LOST;
-                    }
-                    last = Instant::now();
-                    continue;
-                }
-                Err(TryRecvError::Disconnected) => break,
-                Err(TryRecvError::Empty) => {}
-            }
-            // The window may be completely covered while sharing the invite.
-            // Stop drawing us on the other side, but preserve this pairing.
-            if last.elapsed() >= Duration::from_secs(3)
-                && let Some(hello) = &greeting
-            {
-                if write(hello.clone()).is_err() || write(Message::Away.bytes()).is_err() {
-                    return LOST;
-                }
-                last = Instant::now();
+            match outbox.forward(outgoing, Instant::now(), state, |p| socket.send(p)) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(reason) => return reason,
             }
         }
         if !pending {
