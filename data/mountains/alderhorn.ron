@@ -14,7 +14,7 @@
     relief: Some((detail:0.94,ridge:0.0,rock:1.32)),
     stations: [
         (name:"Bell House",at:(1664,1546),departures:[1,2,3,4,5,11]),
-        (name:"Village Square",at:(1664,3060),departures:[0,6,7,8,9,10,12]),
+        (name:"Village Square",at:(1664,3060),departures:[0,6,7,8,9,10,12,13]),
     ],
     drops: [
         // Bell House. The two ways out share their first sixty metres.
@@ -107,6 +107,34 @@
             line: [(2047,1840),(2058,1900),(2058,2040),(2058,2200),(2058,2340),(2054,2444),(2021,2544),(1968,2620),(1898,2694),(1790,2770),(1724,2890),(1684,2990),(1664,3060)],
             run: Some((width:22,bank:1.6,mouth:Some((28,2.2,954)),even:38,clear:Some(34),groomed:true,pitch:Some((5,28)))),
         ),
+        (
+            name: "Big Air",
+            note: "Three giant step-downs. Glide straight between the flags or tuck to go long. Follow the lanterns right to the village",
+            at: (2168,1692), freestyle: true, facing: Some(180),
+            line: [(2168,2572),(2156,2626),(2108,2662),(2016,2680),(1898,2694),(1790,2770),(1724,2890),(1684,2990),(1664,3060)],
+            // The floor under the jumps, in metres from the start. The ramps
+            // below add the kick. Each landing steepens under the longer arc
+            // of a tuck, then rolls out into the next approach.
+            entry: Some((width:38,bank:0.9,groomed:true,profile:[
+                (-116,2015),(-38,2016),(-16,2010),(0,2002),
+                (40,1977),(60,1965.6),(76,1959.5),(88,1957.1),
+                // First lip, 100 m. A short table with a broad knuckle.
+                (100,1956.6),(106,1957.1),(114,1957.8),(122,1957.25),
+                (134,1954.6),(150,1948.9),(170,1938.2),(186,1929.7),
+                (202,1923.8),(218,1918.6),(234,1914.1),(250,1910.4),(264,1908.55),
+                // Second lip, 280 m. Carry speed out across the shelf.
+                (280,1908.2),(286,1908.7),(292,1909.45),(302,1908.6),
+                (316,1905.35),(340,1896.9),(360,1887.5),(380,1875.3),
+                (400,1860.6),(416,1850.8),(436,1842.2),(456,1837.1),(476,1835.1),
+                (496,1834),(516,1832),(536,1828.4),(556,1823.1),
+                (576,1817.1),(596,1811.2),(616,1807.55),(628,1806.42),
+                // Last lip, 640 m. Leave a full 180 m for the landing.
+                (640,1806),(646,1806.2),(652,1806.7),(660,1805.85),
+                (676,1802.95),(700,1796.7),(720,1789.4),(740,1779.7),
+                (760,1767.1),(780,1751.9),(800,1735.25),(820,1722.05),(844,1713),
+                (870,1708.7),(890,1706.5),(960,1695),
+            ])),
+        ),
     ],
     // Each connector can be picked up from a moving descent. None needs
     // its own spawn, and all the lower ways end on the village snow.
@@ -120,6 +148,8 @@
         (path:[(1998,1594),(1990,1674),(1982,1780)],run:(width:18,bank:1.4,even:30,clear:Some(27),groomed:true,pitch:Some((6,26)))),
         (path:[(1700,2300),(1775,2385),(1820,2450),(1872,2510)],run:(width:14,bank:1.2,even:24,clear:Some(23),pitch:Some((6,25)))),
         (path:[(984,2157),(1086,2248),(1185,2373),(1231,2471),(1282,2554),(1364,2634)],run:(width:15,bank:1.2,even:34,clear:Some(20),groomed:true,pitch:Some((7,32)))),
+        // Join the park exit without regrading the shared streets.
+        (path:[(2168,2536),(2168,2572),(2156,2626),(2108,2662),(2016,2680),(1898,2694),(1790,2770)],run:(width:25,bank:1.8,even:36,clear:Some(36),groomed:true,pitch:Some((3,23)))),
     ],
     stamps: [
         Spines(624,530,241,346,19), Spines(2612,770,172,410,15),
@@ -154,6 +184,11 @@
         (line:12,at:380,side:13,width:5.5,height:1.25,ramp:15,lip:Kicker),
         (line:12,at:657,side:15,width:5,height:1.05,ramp:16,lip:Kicker),
         (line:12,at:785,side:-13,width:5.5,height:1.55,ramp:16,lip:Hip),
+        // Route sample zero is one metre below the start. Centre all
+        // three crests on posts of the two-metre ground grid.
+        (line:13,at:99,side:0,width:9,height:3.25,ramp:24,lip:Kicker),
+        (line:13,at:279,side:0,width:10,height:3.22,ramp:32,lip:Kicker),
+        (line:13,at:639,side:0,width:11,height:3.03,ramp:36,lip:Kicker),
     ],
     rails: [
         (at:(1858,1838),rail:(name:"Loading Dock",style:Box,width:1.15,height:0.22,legs:[(long:11)],lip:(run:7.5,gap:0.5,kick:2.0,over:0.05))),
@@ -201,7 +236,7 @@
     scenery: (
         drifts:0.45,
         lifts: [
-            // Three village platforms serve the lodge, race hill and park.
+            // Village platforms for the lodge, race hill and park.
             (kind:Gondola,setback:21,from:(1657,3109),to:(1712,1532),towers:18,height:25),
             (kind:Gondola,setback:28,from:(1595,3094),to:(1388,1689),towers:17,height:31),
             (kind:Gondola,setback:21,from:(1731,3100),to:(1948,1804),towers:15,height:31),
@@ -209,6 +244,9 @@
             (kind:Gondola,setback:31,from:(1608,1491),to:(1315,201),towers:22,height:25),
             (kind:Gondola,setback:26,from:(1737,1511),to:(2227,260),towers:21,height:25),
             (kind:Gondola,setback:28,from:(1591,1504),to:(694,765),towers:17,height:30),
+            // The easternmost village platform spans the parks and unloads
+            // behind the Big Air start. Keep the ropes west of all three hits.
+            (kind:Gondola,setback:32,from:(1754,3098),to:(2136,1640),towers:17,height:38),
         ],
         places: [
             // Bell House is visible from both bowl exits. Ski past the bell
@@ -314,6 +352,16 @@
             (what:Floodlight,line:12,from:110,to:710,every:100,sides:[34],size:1.08),
             (what:Floodlight,line:9,from:50,to:627,every:91,sides:[-28],size:1.08),
             (what:Floodlight,line:10,from:50,to:735,every:91,sides:[31],size:1.08),
+            // Paired poles open out past each set of flags. The lanterns
+            // trace the outside of the right turn at the bottom.
+            (what:Floodlight,line:13,from:34,to:836,every:74,sides:[-35,35],size:1.28),
+            (what:Pole,line:13,from:129,to:190,every:20,sides:[-16],size:1.6),
+            (what:Pole,line:13,from:129,to:190,every:20,sides:[16],size:1.6),
+            (what:Pole,line:13,from:311,to:434,every:24,sides:[-18],size:1.6),
+            (what:Pole,line:13,from:311,to:434,every:24,sides:[18],size:1.6),
+            (what:Pole,line:13,from:673,to:824,every:25,sides:[-20],size:1.6),
+            (what:Pole,line:13,from:673,to:824,every:25,sides:[20],size:1.6),
+            (what:PaperLantern,line:13,from:851,to:1130,every:21,sides:[29],size:1.65),
         ],
         shapes: [
             // Grade both approaches to the crossing in the trees. The final

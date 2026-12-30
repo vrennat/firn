@@ -319,6 +319,7 @@ fn every_place_file_is_in_the_game() {
     }
 }
 
+mod big_air;
 mod scenery;
 
 #[test]
@@ -419,7 +420,7 @@ fn alderhorn_park_jumps_and_rails_are_clear_and_rideable() {
     w.apply_with_workers(&presets()[3], &SnowTuning::default(), 1);
     let jumps = leaps(&w);
     assert!(
-        jumps.len() >= 24,
+        jumps.len() >= 27,
         "expected Alderhorn jumps, got {}",
         jumps.len()
     );

@@ -255,9 +255,11 @@ pub struct Descent {
 }
 
 impl Descent {
-    /// Grooming can follow a ridge's piste or the floor of a cut run.
+    /// Grooming can follow a ridge's piste, a shaped entry or a cut run.
     pub fn is_groomed(&self) -> bool {
-        self.on_piste || groomed(self.run.as_ref())
+        self.on_piste
+            || self.entry.as_ref().is_some_and(|e| e.groomed)
+            || groomed(self.run.as_ref())
     }
 
     fn simple(name: &str, note: String, at: (f64, f64), end: (f64, f64)) -> Self {
@@ -552,7 +554,7 @@ impl Mountain {
             return (dx / length, dz / length);
         }
         let mut best = (f64::MAX, (0., 1.));
-        let drops = self.drops.iter().filter(|d| groomed(d.run.as_ref()));
+        let drops = self.drops.iter().filter(|d| d.is_groomed());
         let ways = self.ways.iter().filter(|w| groomed(Some(&w.run)));
         let first = drops.clone().map(|d| (d.at, d.line[0]));
         let lines = drops.map(|d| &d.line).chain(ways.map(|w| &w.path));

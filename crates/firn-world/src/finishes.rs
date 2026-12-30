@@ -846,7 +846,7 @@ mod tests {
     }
 
     #[test]
-    fn alderhorn_covers_all_thirteen_routes_with_two_shared_station_finishes() {
+    fn alderhorn_covers_all_routes_with_two_shared_station_finishes() {
         let world = World::build(mountain(HOME).unwrap()).unwrap();
         let finishes = world.finishes();
         assert_eq!(
@@ -864,8 +864,7 @@ mod tests {
             .expect("Village Square finish");
         assert_eq!(bell.kind, GoalKind::Station);
         assert_eq!(village.kind, GoalKind::Station);
-        // Every one of the 13 routes belongs to exactly one finish.
-        for drop in 0..13 {
+        for drop in 0..world.drop_points().len() {
             let owners: Vec<_> = finishes.iter().filter(|g| g.finishes_drop(drop)).collect();
             assert_eq!(owners.len(), 1, "drop {drop} owners: {owners:?}");
         }

@@ -15,6 +15,9 @@ use std::{collections::BinaryHeap, sync::Arc};
 pub(crate) struct Entry {
     pub width: f64,
     pub bank: f64,
+    /// Keep a shaped park approach and its landings smooth in every snowpack.
+    #[serde(default)]
+    pub groomed: bool,
     pub profile: Vec<(f64, f64)>,
 }
 
@@ -693,6 +696,11 @@ impl Entry {
         let end = p[p.len() - 1].0;
         let blend = p[p.len() - 2].0;
         let w = self.width;
+        let flags = if self.groomed {
+            CLEAR | GROOM | TRAIL | BUILT
+        } else {
+            CLEAR
+        };
         let range = |centre: f64, direction: f64| {
             let a = centre + start * direction;
             let b = centre + end * direction;
@@ -708,15 +716,20 @@ impl Entry {
                     * ease(end, blend, run)
                     * ease(2., 1., side.abs());
                 if weight > 0. {
-                    let drift = 0.35 * noise(seed, (x + a) / 39., (z + b) / 46.);
                     // Round off the bank beyond the edge of the floor.
                     let bank = side * side - 2. * (side.abs() - 1.).max(0.).powi(2);
-                    let rise = self.bank * (1. + 0.18 * noise(seed, (x + a) / 70., (z + b) / 96.));
+                    let (rise, drift) = if self.groomed {
+                        (self.bank, 0.)
+                    } else {
+                        let uneven = noise(seed, (x + a) / 70., (z + b) / 96.);
+                        let swell = noise(seed, (x + a) / 39., (z + b) / 46.);
+                        (self.bank * (1. + 0.18 * uneven), 0.35 * swell)
+                    };
                     let bed = curve(p, run, false) + rise * bank + drift;
                     let k = j * n + i;
                     h[k] = lerp(h[k] as f64, bed, weight) as f32;
                     if i % 2 == 0 && j % 2 == 0 && side.abs() <= 1. && run >= 0. {
-                        mask[j / 2 * m + i / 2] |= CLEAR;
+                        mask[j / 2 * m + i / 2] |= flags;
                     }
                 }
             }

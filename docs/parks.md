@@ -1,5 +1,22 @@
 # Terrain parks
 
+## Big Air on Alderhorn
+
+Choose **Big Air** at Village Square. Glide straight between the flags for
+three jumps, or tuck for longer flights. For a first safety grab, let the
+skis leave the first lip, pull the right stick down for about half a second
+and release it. Restart from the top to lap the line, or follow the lanterns
+right to the village.
+
+The line shares Alderhorn's ground. Its groomed `entry` profile sets the
+floor under the kickers and the pitch of the landings. The lips sit 100,
+280 and 640 m from the start. Route sample zero is one metre out, so their
+`at` values are 99, 279 and 639. After changing the profile, check
+`alderhorn_big_air` for speed carried between jumps and regenerate the
+mountain miniature.
+
+## Standalone parks
+
 A park is a place whose `ground` is `Lanes`. `data/mountains/park.ron` is one. The
 other fields of the file are those of any place, see [mountains.md](mountains.md).
 
