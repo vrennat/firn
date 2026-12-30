@@ -16,7 +16,7 @@ use super::hats::HEAD;
 use super::material::Slot;
 use super::sew::{Corner, Piece};
 use super::traits::Traits;
-use super::{Detail, Wearer, cover, eyewear, face, hats};
+use super::{Detail, Wearer, cover, eyewear, face, hair, hats};
 use crate::character::look::Part;
 use glam::{Vec2, Vec3};
 
@@ -301,9 +301,11 @@ pub fn skin(w: &Wearer) -> Piece {
     // Up close, keep the even grid of the first subdivision. Thinning a
     // second pass back to size leaves long facets over the cheeks and jaw.
     // A full beard needs the finer grid to grow its edge from.
+    let bare = hair::bare_scalp(w);
     let bearded = w.style(Part::Face) == face::BEARD;
     let (rounds, target) = match w.detail {
         Detail::Close if !bearded => (1, 4300),
+        Detail::Close if bare => (2, 4300),
         Detail::Close => (2, 3700),
         Detail::Near => (2, 2300),
         Detail::Middle => (1, 1300),
@@ -332,6 +334,17 @@ pub fn skin(w: &Wearer) -> Piece {
         let cheek = near(38., 30., 16., 24.);
         0.6 * front * chin.max(corner).max(cheek)
     });
+    if bare {
+        // Continue the forehead onto the same rounded surface that fits a
+        // haircut. The cage's square dome is normally hidden under it.
+        let scalp = super::scalp::Scalp::new(form);
+        for c in &mut cage.points {
+            let p = (c.p - at(Vec3::ZERO)) * 1000.;
+            if p.y > 120. {
+                c.p = c.p.lerp(at(scalp.on(p).0), step(120., 155., p.y));
+            }
+        }
+    }
     let mut out = cage.piece();
     for c in &mut out.corners {
         c.open = mix(c.open, 1., 0.35);
@@ -342,7 +355,9 @@ pub fn skin(w: &Wearer) -> Piece {
         // It gives way under the hair.
         let mut behind = step(-28., -46., p.z) * step(78., 98., p.y);
         // Coarse hair cuts deeper.
-        let deep = if w.detail == Detail::Far {
+        let deep = if bare {
+            0.
+        } else if w.detail == Detail::Far {
             behind = behind.max(step(24., 0., p.z) * step(92., 112., p.y));
             0.016
         } else {
@@ -358,13 +373,15 @@ pub fn skin(w: &Wearer) -> Piece {
         Piece::default()
     };
     let whole = out.tris.len();
-    // Every hair covers the back and the top of the head.
-    let bald = |p: Vec3| {
-        let q = (p - at(Vec3::ZERO)) * 1000.;
-        q.y > 172. || (q.y > 40. && q.z < -60.)
-    };
-    let corners = &out.corners;
-    (out.tris).retain(|t| !t.iter().all(|&i| bald(corners[i as usize].p)));
+    if !bare {
+        let covered = |p: Vec3| {
+            let q = (p - at(Vec3::ZERO)) * 1000.;
+            q.y > 172. || (q.y > 40. && q.z < -60.)
+        };
+        let corners = &out.corners;
+        out.tris
+            .retain(|t| !t.iter().all(|&i| covered(corners[i as usize].p)));
+    }
     if hats::worn(w) {
         // One looks into a hood from the front, down to the shirt.
         let seen = |p: Vec3| {
@@ -383,6 +400,11 @@ pub fn skin(w: &Wearer) -> Piece {
     // What is left stays as fine.
     out.thin(target * out.tris.len() / whole, |p| {
         let q = (p - at(Vec3::ZERO)) * 1000.;
+        // With a beard the second subdivision is thinned. Spend some of
+        // the missing cap's triangles on the exposed silhouette.
+        if bare && w.detail == Detail::Close && q.y > 120. {
+            return 8.;
+        }
         let x = q.x.abs();
         let eye = bump((Vec2::new(x, q.y) - Vec2::new(33., 74.)).length() / 34.);
         let mouth = bump((Vec2::new(x * 0.7, q.y) - Vec2::new(0., 9.)).length() / 24.);

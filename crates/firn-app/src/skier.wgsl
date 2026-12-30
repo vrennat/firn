@@ -182,14 +182,20 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
         // On dark skin they are lighter and warmer than the skin, or the mouth is a hole.
     let deep = 1. - smoothstep(.03, .22, m.main.r);
     c = mix(c, lip + vec3f(.044, .014, .014) * deep, .62 * inside(edge.x, line.x + .0018));
-    // Freckles over nose and cheeks.
+    let front = smoothstep(.030, .066, ahead);
+    // Freckles over nose and cheeks. The back of the head shares their UVs.
     let freckles = -min(m.pattern, m.folds);
     if freckles > 0. {
-        let where_ = smoothstep(.052, .018, x) * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
-        // One dot in each square of 3 mm, somewhere in it and of any size.
-        let square = floor(uv * 330.);
+        // Higher settings carry the spray over the cheekbones.
+        let full = smoothstep(.5, 1., freckles);
+        let cheek = smoothstep(.052 + .015 * full, .018 + .024 * full, x);
+        let where_ = front * cheek * smoothstep(.022, .034, uv.y) * smoothstep(.064, .050, uv.y);
+        // Break up the rows with the same uneven colour as the skin.
+        let cell = uv * 330. + vec2f(1.3, -.9) * blotch;
+        let square = floor(cell);
         let own = vec2f(hash(square), hash(square + 37.));
-        let spots = smoothstep(.30, .12, length(uv * 330. - square - .3 - .4 * own) * (1. + 1.6 * own.x)) * own.y;
+        let radius = length(fract(cell) - .3 - .4 * own);
+        let spots = smoothstep(.30, .12, radius * (1. + (1.6 - .8 * full) * own.x)) * mix(own.y, 1., .12 * full);
         c *= mix(vec3f(1.), vec3f(.62, .47, .38), spots * where_ * freckles * fine);
     }
     // The nostrils: two small soft hollows, drawn where they are and not by the mesh.
@@ -198,7 +204,6 @@ fn visage(m: Material, uv: vec2f, edge: vec4f, ahead: f32, w: f32, line: vec2f) 
     c *= mix(vec3f(1.), vec3f(.40, .25, .21), .80 * smoothstep(1.15, .40, hole) * below);
     // The ridge above the eyes shelters the socket, even under open sky.
     let socket = (vec2f(x, uv.y) - vec2f(.031, .077)) / vec2f(.028, .014);
-    let front = smoothstep(.030, .066, ahead);
     let shade = exp(-dot(socket, socket)) * front;
     c *= 1. - vec3f(.24, .32, .36) * shade;
     // Smile lines fade into the cheeks. Keep the finer creases soft

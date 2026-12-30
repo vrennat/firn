@@ -49,3 +49,42 @@ fn crowns_are_closed() {
     }
     assert!(open.is_empty(), "{open:#?}");
 }
+
+#[test]
+fn a_bare_scalp_has_no_ledge_above_the_temples() {
+    let mut closet = Closet::default();
+    for (face, style) in
+        (0..crate::character::look::FACES.len()).flat_map(|face| [(face, 0), (face, face::BEARD)])
+    {
+        let mut look = bare(with(Part::Hair, 0));
+        look.part_mut(Part::Face).style = style;
+        look.set_features(face);
+        // Switch from short hair in the same closet, as in the wardrobe.
+        closet.parts(&look, Detail::Close, &[Part::Face]);
+        look.part_mut(Part::Hair).style = 8;
+        let form = Form::of(look.body, face, look.sculpt);
+        let middle = form.sized_head(head::at(scalp::MIDDLE));
+        let mesh = closet.parts(&look, Detail::Close, &[Part::Face, Part::Hair]);
+        let skin = Cloth::new(&mesh, &[Slot::Skin]);
+        for side in body::SIDES {
+            // Trace the cross-section a degree at a time. The old hairline
+            // put a step of about a millimetre in the slope at 46 degrees.
+            let radii: Vec<_> = (25..=65)
+                .map(|degrees| {
+                    let (s, c) = (degrees as f32).to_radians().sin_cos();
+                    let way = Vec3::new(side * c, s, 0.);
+                    skin.farthest(middle, way) * 1000.
+                })
+                .collect();
+            assert!(radii.iter().all(|&r| r > 70.), "open scalp on face {face}");
+            let kink = radii
+                .windows(3)
+                .map(|r| (r[0] + r[2] - 2. * r[1]).abs())
+                .fold(0., f32::max);
+            assert!(
+                kink < 0.5,
+                "face {face} style {style} side {side}: {kink} mm"
+            );
+        }
+    }
+}

@@ -371,8 +371,14 @@ fn free(corners: &mut [Corner], top: f32) {
     }
 }
 
+/// Without hair or headwear, the face mesh continues over the crown.
+/// Keep the fitted cap under a hat, where it follows the lining.
+pub fn bare_scalp(w: &Wearer) -> bool {
+    w.style(Part::Hair) == BALD && !hats::worn(w) && !cover::whole(w)
+}
+
 fn make(w: &Wearer) -> Piece {
-    if cover::whole(w) {
+    if cover::whole(w) || bare_scalp(w) {
         return Piece::default();
     }
     let scalp = Scalp::new(w.form);
