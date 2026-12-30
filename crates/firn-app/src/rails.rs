@@ -23,6 +23,8 @@ const STEP: f64 = 0.2;
 pub(crate) type Colour = [f32; 4];
 // The thin crown needs contrast even when the snow and the glint are sunlit.
 const STEEL: Colour = [0.14, 0.17, 0.215, 2.6];
+#[cfg(any(test, all(feature = "rhythm", not(target_arch = "wasm32"))))]
+const ICE: Colour = [0.018, 0.084, 0.13, 2.16];
 const MARK: Colour = [0.74, 0.78, 0.82, 2.16];
 const DARK: Colour = [0.035, 0.045, 0.07, 2.12];
 const FOOT: Colour = [0.09, 0.10, 0.13, 2.2];
@@ -210,7 +212,7 @@ fn sheets(long: f64) -> Vec<(f64, f64, Sheet)> {
 }
 
 /// Everything of one rail around its start.
-fn build(rail: &Rail) -> (DVec3, PropMesh) {
+fn build(rail: &Rail, box_finish: Option<Colour>) -> (DVec3, PropMesh) {
     let home = rail.at(0.).p;
     let mut kit = Kit::new(home);
     let seed = (rail.plan.name.bytes()).fold(7u64, |h, b| h.wrapping_mul(31) + u64::from(b));
@@ -265,6 +267,7 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
             }
         }
         Style::Box => {
+            let deck = box_finish.unwrap_or(paint);
             let x = width * 0.5;
             let deep = 0.17;
             let edge = 0.028;
@@ -283,8 +286,8 @@ fn build(rail: &Rail) -> (DVec3, PropMesh) {
                     from,
                     to,
                     match sheet {
-                        Sheet::Even => paint,
-                        Sheet::Odd => shade(paint, 0.72),
+                        Sheet::Even => deck,
+                        Sheet::Odd => shade(deck, 0.72),
                         Sheet::Mark => MARK,
                     },
                 );
@@ -443,9 +446,16 @@ impl Rails {
         if self.ground.replace(ride.ground()) == Some(ride.ground()) {
             return;
         }
+        // The Afterglow mask preserves the original material near a ski.
+        // Give the underlying box the same blue finish as its icy surface.
+        let box_finish = match &ride.hill {
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            crate::ride::Hill::Descent(_) => Some(ICE),
+            _ => None,
+        };
         self.all = (ride.hill.rails().iter())
             .map(|rail| {
-                let (home, m) = build(rail);
+                let (home, m) = build(rail, box_finish);
                 let (middle, reach) = rail.ball();
                 Drawn {
                     mesh: Mesh::new(d, &m.vertices, &m.indices),
@@ -515,11 +525,54 @@ mod tests {
     }
 
     #[test]
+    fn icy_finish_keeps_the_deck_and_its_contrast_marks_intact() {
+        use firn_sim::grind::{Leg, Plan};
+        let plan = Plan {
+            name: "Prism".into(),
+            style: Style::Box,
+            width: 2.6,
+            height: 0.38,
+            legs: vec![Leg {
+                long: 38.,
+                up: 0.,
+                to: None,
+                turn: 0.,
+            }],
+            round: 0.9,
+            lip: Default::default(),
+        };
+        let rail = Rail::build(&plan, &|_, z| -0.28 * z, 0., 0., DVec3::Z);
+        let (home, standard) = build(&rail, None);
+        let (origin, ice) = build(&rail, Some(ICE));
+        assert_eq!(home, origin);
+        assert_eq!(standard.indices, ice.indices);
+        assert_eq!(standard.vertices.len(), ice.vertices.len());
+        let mut sheets = 0;
+        for (a, b) in standard.vertices.iter().zip(&ice.vertices) {
+            assert_eq!(a.position, b.position);
+            assert_eq!(a.normal, b.normal);
+            let expected = if a.color == PAINT[0] {
+                sheets += 1;
+                ICE
+            } else if a.color == shade(PAINT[0], 0.72) {
+                shade(ICE, 0.72)
+            } else {
+                a.color
+            };
+            assert_eq!(b.color, expected);
+        }
+        assert!(sheets > 0);
+        for color in [MARK, STEEL, shade(ICE, 0.72), shade(PAINT[0], 0.8)] {
+            assert!(ice.vertices.iter().any(|v| v.color == color));
+        }
+    }
+
+    #[test]
     fn what_is_drawn_is_what_skis_slide_on() {
         let world = firn_world::World::build(firn_world::mountain("park").unwrap()).unwrap();
         for rail in world.rails() {
             let name = &rail.plan.name;
-            let (home, mesh) = build(rail);
+            let (home, mesh) = build(rail, None);
             assert!(
                 mesh.indices.len() % 3 == 0 && mesh.indices.len() < 60_000,
                 "{name}"
