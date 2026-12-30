@@ -10,6 +10,7 @@ import subprocess as sp
 import tempfile
 
 CORE = 'firn-afterglow'
+WARM_LIMIT = 64
 VERIFY = Path('/usr/local/bin/verify-required-volumes.py')
 CARGO = Path.home() / '.cargo/bin/cargo'
 DISK_DENIED = re.compile(
@@ -26,9 +27,10 @@ def digest(file: Path) -> str:
     return result.hexdigest()
 
 
-def tests_passed(output: str) -> bool:
-    return (re.search(r'^test result: ok\. [1-9]\d* passed; 0 failed;', output, re.M) is not None
-            and output.count('test result:') == 1)
+def tests_passed(output: str, expected=None) -> bool:
+    summary = re.search(r'^test result: ok\. ([1-9]\d*) passed; 0 failed; (\d+) ignored;', output, re.M)
+    return (summary is not None and output.count('test result:') == 1
+            and (expected is None or sum(map(int, summary.groups())) == expected))
 
 
 def profile(state: Path, target: Path) -> dict:
@@ -66,9 +68,10 @@ def preflight(target: Path, gib: int, *, focused=False) -> bool:
 def fingerprint(root: Path, package: str, *, dependencies=False) -> str:
     # Include untracked source, manifests and configuration in a dirty working slot.
     paths = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml',
-             'crates/firn-afterglow/Cargo.toml', 'crates/firn-sim']
+             'crates/firn-afterglow/Cargo.toml', 'crates/firn-sim', 'packaging/macos/Info.plist',
+             'data', 'assets']
     if not dependencies:
-        paths += ['crates', 'data', 'assets'] if package != CORE else ['crates/' + CORE]
+        paths.append('crates/' + CORE if package == CORE else 'crates')
     names = sp.check_output(['git', 'ls-files', '-z', '--cached', '--others',
                              '--exclude-standard', '--', *paths], cwd=root)
     digest = hashlib.sha256()
@@ -150,6 +153,22 @@ def small_test(root: Path, package: str, warm: dict, tmp: Path, env: dict, out) 
     return test
 
 
+def warm_selection(exe: Path, filters: list[str], root: Path, env: dict, out) -> list[str]:
+    """Bound the actual test set before a denied disk query can trigger any tests."""
+    listing = sp.run([exe, '--list', *filters], cwd=root, env=env, text=True,
+                     stdout=sp.PIPE, stderr=sp.STDOUT)
+    print(listing.stdout, file=out)
+    rows = [line for line in listing.stdout.splitlines() if line]
+    count = re.fullmatch(r'(\d+) tests?, 0 benchmarks?', rows[-1]) if rows else None
+    names = [line.removesuffix(': test') for line in rows[:-1] if line.endswith(': test')]
+    if (listing.returncode or not count or not 1 <= len(names) <= WARM_LIMIT
+            or int(count[1]) != len(names) or len(set(names)) != len(rows) - 1
+            or any(not name or name.startswith('-') for name in names)
+            or any(not any(f in name for name in names) for f in filters)):
+        raise ValueError(f'skipped preflight needs 1–{WARM_LIMIT} matching tests')
+    return names
+
+
 def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
     if package not in (CORE, 'firn-app', 'firn-sim', 'firn-world'):
         raise ValueError('choose a Firn library')
@@ -161,8 +180,11 @@ def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
     log = state / (package + '.log')
     with log.open('w+') as out, tempfile.TemporaryDirectory(dir=state) as tmp:
         ok = preflight(target, 10, focused=True)
-        source = fingerprint(root, package)
         print('preflight: verified' if ok else 'preflight: skipped (sandbox)', file=out, flush=True)
+        if not ok and ((not filters and package != CORE) or any(not f.strip() for f in filters)):
+            raise ValueError('supply a nonempty test name filter after skipped preflight')
+        expected = None
+        source = fingerprint(root, package)
         if ok:
             build = compile_tests(root, target, package, env, out)
             build.update(package=package, source=source,
@@ -176,6 +198,9 @@ def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
                     or build.get('digests') != build_digests(build, target, package)):
                 raise ValueError('no matching warm build, refresh after preflight')
             exe = small_test(root, package, build, Path(tmp), env, out)
+            names = warm_selection(exe, filters, root, env, out)
+            expected = len(names)
+            filters = ['--exact', *names]
         if source != fingerprint(root, package):
             raise ValueError('source changed while compiling')
         out.seek(0)
@@ -186,7 +211,7 @@ def focus(root: Path, state: Path, package: str, filters: list[str]) -> None:
         run = sp.run([exe, *filters], cwd=root, env=env, text=True,
                      stdout=sp.PIPE, stderr=sp.STDOUT)
         print(run.stdout, file=out)
-        if (run.returncode or not tests_passed(run.stdout)
+        if (run.returncode or not tests_passed(run.stdout, expected)
                 or 'preflight: skipped' in run.stdout):
             raise ValueError(f'focused check failed, see {log}')
         if (source != fingerprint(root, package)

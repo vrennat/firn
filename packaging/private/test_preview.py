@@ -277,6 +277,11 @@ class Build(Temporary):
             preview.layout(self.base / '.git', list(self.trees.values()))
 
 
+def listing(size):
+    names = ''.join(f'tests::a_test_{i}: test\n' for i in range(size))
+    return sp.CompletedProcess([], 0, names + f'\n{size} test{"s" if size != 1 else ""}, 0 benchmarks\n')
+
+
 class Focus(Temporary):
     def setUp(self):
         super().setUp()
@@ -285,6 +290,68 @@ class Focus(Temporary):
         self.exe = self.target / 'warm'
         self.exe.write_bytes(b'executable')
         self.run_cmd = self.replace(sp, 'run')
+
+    def test_shared_fingerprints(self):
+        files = ['Cargo.lock', 'crates/firn-sim/src/lib.rs', 'packaging/macos/Info.plist',
+                 'data/settings.ron', 'assets/sound.wav']
+
+        def tracked(args, cwd):
+            paths = args[args.index('--') + 1:]
+            return b''.join(os.fsencode(f) + b'\0' for f in files
+                            if any(Path(f).is_relative_to(path) for path in paths))
+
+        self.replace(sp, 'check_output', side_effect=tracked)
+        for file in files:
+            path = self.base / file
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text('first')
+        for package, dependencies in [('firn-app', False), (check.CORE, True)]:
+            before = check.fingerprint(self.base, package, dependencies=dependencies)
+            for file in files:
+                path = self.base / file
+                path.write_text('changed')
+                with self.subTest(package=package, file=file):
+                    self.assertNotEqual(before, check.fingerprint(
+                        self.base, package, dependencies=dependencies))
+                path.write_text('first')
+
+    def test_warm_selection_is_bounded_before_execution(self):
+        probe = self.replace(check, 'preflight', return_value=True)
+        self.replace(check, 'fingerprint', return_value='source')
+        self.replace(check, 'compile_tests', return_value={'test': str(self.exe)})
+        self.run_cmd.return_value = sp.CompletedProcess([], 0, OK)
+
+        def focus(filters):
+            check.focus(self.base, self.base, 'firn-app', filters)
+
+        focus([])
+        probe.return_value = False
+        self.run_cmd.reset_mock()
+        for filters in ([], [''], ['a_test', '  ']):
+            with self.subTest(filters=filters), self.assertRaises(ValueError):
+                focus(filters)
+        self.run_cmd.assert_not_called()
+        for result in (listing(0), listing(65), sp.CompletedProcess([], 1, listing(1).stdout),
+                       sp.CompletedProcess([], 0, '1 test, 0 benchmarks\n'),
+                       sp.CompletedProcess([], 0, 'tests::a_test: test\n')):
+            self.run_cmd.reset_mock()
+            self.run_cmd.return_value = result
+            with self.subTest(result=result.stdout[:20]), self.assertRaises(ValueError):
+                focus(['a_test'])
+            self.run_cmd.assert_called_once()
+            self.assertIn('--list', self.run_cmd.call_args.args[0])
+        self.run_cmd.side_effect = [listing(1)]
+        with self.assertRaises(ValueError):
+            focus(['a_test', 'absent'])
+        self.run_cmd.side_effect = [listing(2), sp.CompletedProcess([], 0, OK)]
+        with self.assertRaises(ValueError):
+            focus(['a_test'])
+        result = sp.CompletedProcess([], 0, OK.replace('1 passed', '64 passed'))
+        self.run_cmd.side_effect = [listing(64), result]
+        focus(['a_test'])
+        command = self.run_cmd.call_args.args[0]
+        self.assertIn('--exact', command)
+        self.assertIn('tests::a_test_63', command)
 
     def test_preflight(self):
         def report(reason, free=None):
@@ -323,6 +390,12 @@ class Focus(Temporary):
         with self.assertRaises(ValueError):
             check.focus(self.base, self.base, check.CORE, [])
         self.run_cmd.assert_called_once()
+        Path(build['glam']).write_bytes(b'library')
+        # The small Afterglow suite can run in full, still with a bounded list.
+        self.run_cmd.side_effect = [sp.CompletedProcess([], 0), listing(39),
+                                    sp.CompletedProcess([], 0, OK.replace('1 passed', '39 passed'))]
+        check.focus(self.base, self.base, check.CORE, [])
+        self.run_cmd.side_effect = None
         probe.return_value = True
         source.side_effect = ['before', 'deps', 'before', 'after']
         with self.assertRaises(ValueError):
@@ -344,6 +417,7 @@ class Focus(Temporary):
         focus()
         probe.return_value = False
         build.reset_mock()
+        self.run_cmd.side_effect = [listing(1), sp.CompletedProcess([], 0, OK)]
         focus()
         source.return_value = 'different'
         with self.assertRaises(ValueError):
