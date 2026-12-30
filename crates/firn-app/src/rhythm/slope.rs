@@ -512,6 +512,9 @@ impl Slope {
             sim.skier.control.flight.left,
             input.stance().abs() < 0.18,
         );
+        if loaded && s.mode == firn_sim::snapshot::SkierMode::Skiing {
+            damp_switch_pitch(&mut sim.skier);
+        }
         let skier = &mut sim.skier;
         catch_edge(skier, if loaded { grade } else { 0. });
         skier.tune.tricks.thumb = warning;
@@ -522,6 +525,31 @@ impl Slope {
             boot.velocity += dv;
         }
         input
+    }
+}
+
+// At course speed the tails bounce on the snow in switch. Resist pitch
+// about each ski's own lateral axis, like a damped snow contact. The
+// moment fades with that ski's load and never changes the ankle tuning.
+fn damp_switch_pitch(skier: &mut firn_sim::skier::Skier) {
+    if !skier.tricks.in_switch()
+        || skier.grind.mode != firn_sim::grind::Mode::Free
+        || skier.ride.on()
+    {
+        return;
+    }
+    for (boot, ski) in skier.feet.iter_mut().zip(&skier.skis) {
+        let load = ((ski.report.load - 20.) / 180.).clamp(0., 1.);
+        if load > 0. {
+            let axis = boot.pose.q * DVec3::X;
+            let rate = boot.spin.dot(axis);
+            let limit = skier.tune.boot_flex;
+            // 115 N m s/rad. Do not reverse the pitch rate even on a
+            // light boot, or exceed the torque the cuff can transmit.
+            let moment = (115. * rate).clamp(-limit, limit);
+            let change = TICK * load * moment / boot.inertia.x;
+            boot.spin -= axis * change.clamp(-rate.abs(), rate.abs());
+        }
     }
 }
 
@@ -649,6 +677,92 @@ mod tests {
         assert_eq!(release(-TAU * 0.70, -TAU * 0.42, 1., false), ready);
         assert_eq!(opening(-0.70, -0.42), ready);
         assert_eq!(opening(1.50, 0.48), 1.20);
+    }
+
+    #[test]
+    fn switch_pitch_stays_quiet_on_a_glide_and_held_carves() {
+        use crate::rhythm::Stage;
+        use firn_sim::input::Buttons;
+        for edge in [0., -0.9, 0.9] {
+            let (mut stage, mut line) = Stage::course(accents(8, &[]), 8.);
+            let mut previous = None::<[f64; 2]>;
+            let mut peak = 0_f64;
+            let mut start = 0.;
+            for frame in 1..=300 {
+                let buttons = if frame == 60 {
+                    Buttons::SWITCH
+                } else {
+                    Buttons::default()
+                };
+                let steer = if frame > 180 { edge } else { 0. };
+                let input = InputFrame::from_axes(steer, 0., 0., 0., buttons);
+                stage.advance(&mut line, frame as f64 / 60. - LEAD, input, false);
+                assert_ne!(stage.snap.mode, SkierMode::Crashed);
+                if frame < 180 {
+                    continue;
+                }
+                assert!(stage.ride.sim().unwrap().skier.tricks.in_switch());
+                let s = &stage.snap;
+                let offset = s.com.x - stage.hill.arc.x(s.com.z);
+                if frame == 180 {
+                    start = offset;
+                }
+                if frame == 300 && edge != 0. {
+                    assert!((start - offset) * edge.signum() > 7.);
+                }
+                let pitch = s.skis.map(|ski| ski.pose.forward().y.asin().to_degrees());
+                if let Some(last) = previous.replace(pitch) {
+                    for (a, b) in pitch.into_iter().zip(last) {
+                        peak = peak.max((a - b).abs());
+                    }
+                }
+            }
+            assert!(peak < 1., "edge {edge}, pitch jumped {peak} degrees");
+        }
+    }
+
+    #[test]
+    fn switch_pitch_damping_only_touches_a_loaded_ski_on_snow() {
+        use firn_sim::input::Buttons;
+        let hill = Arc::new(Slope::new(&mut accents(6, &[]), 6.));
+        let mut ride = hill.ride();
+        for frame in 1..=180 {
+            let buttons = if frame == 60 {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            ride.advance(
+                1. / 60.,
+                InputFrame {
+                    buttons,
+                    ..InputFrame::default()
+                },
+            );
+        }
+        let skier = &mut ride.sim_mut().unwrap().skier;
+        assert!(skier.tricks.in_switch());
+        skier.tune.boot_damp = [37., 0.32];
+        skier.skis[0].report.load = 200.;
+        skier.skis[1].report.load = 0.;
+        let axis = skier.feet[0].pose.q * DVec3::X;
+        for boot in &mut skier.feet {
+            boot.spin = boot.pose.q * DVec3::X;
+        }
+        let free = skier.feet[1].spin;
+        skier.grind.mode = firn_sim::grind::Mode::On;
+        damp_switch_pitch(skier);
+        assert_eq!(skier.feet[0].spin, axis);
+        skier.grind.mode = firn_sim::grind::Mode::Free;
+        damp_switch_pitch(skier);
+        assert!(skier.feet[0].spin.dot(axis) < 1.);
+        assert_eq!(skier.feet[1].spin, free);
+        assert_eq!(skier.tune.boot_damp, [37., 0.32]);
+        skier.tricks = Default::default();
+        let before = skier.feet[0].spin;
+        damp_switch_pitch(skier);
+        assert_eq!(skier.feet[0].spin, before);
+        assert_eq!(skier.tune.boot_damp, [37., 0.32]);
     }
 
     #[test]
