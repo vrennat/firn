@@ -768,11 +768,21 @@ mod tests {
     // to a worker that does not read until all of its sends have arrived.
     #[test]
     fn both_directions_respect_flow_control() {
+        let packets = 3 * (READ_QUEUE + READ_WINDOW as usize / LIMIT);
+        check_backpressure(Destination::Pair(None), READ_QUEUE, packets);
+    }
+
+    #[test]
+    fn public_bursts_wait_for_room_in_the_grpc_reader() {
+        check_backpressure(Destination::Mountain, PUBLIC_WINDOW + 1, 15 * 256);
+    }
+
+    fn check_backpressure(destination: Destination, room: usize, packets: usize) {
         const SENT: usize = 40;
         // The reader stays paused until the relay has received all uploads.
         // Exceed the queue and h2 window so the relay cannot finish early
         // and close a still-uploading stream.
-        const RECEIVED: usize = 3 * (READ_QUEUE + READ_WINDOW as usize / LIMIT);
+        assert!(packets > room + READ_WINDOW as usize / LIMIT);
         let game = |i: usize| Packet::Binary(vec![i as u8; LIMIT]);
 
         runtime().unwrap().block_on(async move {
@@ -789,15 +799,15 @@ mod tests {
                 let reader = tokio::spawn(async move {
                     let mut body = request.into_body();
                     let mut decoder = Decoder::default();
-                    let mut packets = Vec::new();
-                    while packets.len() < 1 + SENT {
+                    let mut uploads = Vec::new();
+                    while uploads.len() < 1 + SENT {
                         let mut chunk = body.data().await.unwrap().unwrap();
                         body.flow_control().release_capacity(chunk.len()).unwrap();
                         while let Some(packet) = decoder.take(&mut chunk).unwrap() {
-                            packets.push(packet);
+                            uploads.push(packet);
                         }
                     }
-                    packets
+                    uploads
                 });
                 let writer = tokio::spawn(async move {
                     let response = http::Response::builder()
@@ -805,7 +815,7 @@ mod tests {
                         .body(())
                         .unwrap();
                     let mut send = respond.send_response(response, false).unwrap();
-                    for i in 0..RECEIVED {
+                    for i in 0..packets {
                         write(&mut send, encode(game(i)).unwrap()).await.unwrap();
                     }
                     let mut trailers = HeaderMap::new();
@@ -816,11 +826,9 @@ mod tests {
             });
 
             let mut driver = None;
-            let (send, body) = open(near, HOST, Destination::Pair(None), &mut driver)
-                .await
-                .unwrap();
+            let (send, body) = open(near, HOST, destination, &mut driver).await.unwrap();
             let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
-            let (received, mut incoming) = mpsc::channel(READ_QUEUE);
+            let (received, mut incoming) = mpsc::channel(room);
             let call = tokio::spawn(async move { exchange(send, body, to_send, &received).await });
             for i in 0..SENT {
                 outgoing.send(encode(game(i)).unwrap()).await.unwrap();
@@ -833,7 +841,7 @@ mod tests {
             // The queue and window hold less than half of what it has to say.
             assert!(!writer.is_finished());
 
-            for i in 0..RECEIVED {
+            for i in 0..packets {
                 assert_eq!(incoming.recv().await, Some(game(i)));
             }
             // An OK status is still the end of the room.

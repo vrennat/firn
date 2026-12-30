@@ -522,3 +522,42 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
     assert_eq!(game.ride.place(), firn_world::HOME);
     assert_eq!(game.settings.weather_index, 0);
 }
+
+#[test]
+fn public_wardrobe_changes_coalesce_and_send_the_last_choice() {
+    let (mut game, wire, mut net) = gate();
+    let greetings = || {
+        wire.outgoing
+            .borrow()
+            .iter()
+            .filter_map(|data| {
+                if let Message::Greeting(g) = Message::read(data).unwrap() {
+                    Some(g.look)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(greetings(), [game.settings.look]);
+    for i in 1..=480 {
+        game.settings.look = Look::random(i);
+        net.frame(&game, i as f64 / 240.);
+    }
+    let sequence = greetings();
+    assert!(
+        sequence.len() <= 9,
+        "sent {} greetings in two seconds",
+        sequence.len()
+    );
+    assert_eq!(sequence.last(), Some(&game.settings.look));
+    game.settings.look = Look::random(900);
+    net.frame(&game, 2.01);
+    assert_eq!(greetings(), sequence);
+    net.frame(&game, 2.25);
+    assert_eq!(greetings().last(), Some(&game.settings.look));
+    net.frame(&game, 4.24);
+    assert_eq!(greetings().len(), sequence.len() + 1);
+    net.frame(&game, 4.25);
+    assert_eq!(greetings().len(), sequence.len() + 2);
+}

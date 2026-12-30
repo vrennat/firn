@@ -293,11 +293,11 @@ impl Net {
                 skis: game.settings.ski,
                 look: game.settings.look,
             };
-            if !self
-                .greeted
-                .as_ref()
-                .is_some_and(|(at, last)| now - at < AGAIN && *last == greeting)
-            {
+            // Outfit previews can change every frame. Send the latest
+            // choice up to four times a second, independent of display rate.
+            if self.greeted.as_ref().is_none_or(|(at, last)| {
+                now - at >= AGAIN || (now - at >= 0.25 && *last != greeting)
+            }) {
                 self.link
                     .send(Message::Greeting(Box::new(greeting.clone())).bytes());
                 self.greeted = Some((now, greeting));
