@@ -1,6 +1,42 @@
-//! Long hair and a hood that is down share the place behind the neck.
+//! A hood on the head or sharing the back of the neck with long hair.
 
 use super::*;
+
+#[test]
+fn hoods_and_freckled_faces_build_the_same_after_gear_changes() {
+    let mut closet = Closet::default();
+    let parts = [Part::Headwear, Part::Eyewear, Part::Face, Part::Jacket];
+    for detail in Detail::ALL {
+        for (jacket, hat, glasses) in [
+            (0, hats::NONE, eyewear::NONE),
+            (0, hats::HOOD, 0),
+            (3, hats::HOOD, 0),
+            (3, 0, eyewear::NONE),
+        ] {
+            let mut look = bare(with(Part::Jacket, jacket));
+            look.body = Body::default();
+            look.part_mut(Part::Headwear).style = hat;
+            look.part_mut(Part::Eyewear).style = glasses;
+            look.part_mut(Part::Pack).style = 0;
+            let mesh = closet.parts(&look, detail, &parts);
+            let mut hood = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.slot[0] == Slot::Hood as u8);
+            let raised = hood.clone().any(|v| v.position[1] > 1.70);
+            let folded = hood.any(|v| v.position[1] < 1.50);
+            assert_eq!(raised, hat == hats::HOOD);
+            assert_eq!(folded, jacket == 0 && !raised);
+            // Freckles change only paint. A fresh build must agree with a
+            // closet that has switched between raised and folded hoods.
+            look.sculpt.0[11] = 7;
+            assert!(
+                mesh == Closet::default().parts(&look, detail, &parts),
+                "{detail:?} jacket {jacket} hat {hat}"
+            );
+        }
+    }
+}
 
 /// In a tuck the head tips so far back that the root of the hair comes down into the rim
 /// of the hood.

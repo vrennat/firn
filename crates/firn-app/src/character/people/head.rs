@@ -131,20 +131,50 @@ const LIPS: [([[f32; 3]; 5], [[f32; 3]; 4]); 4] = [
      [[18.1, 8.1, 84.0], [12.3, 7.3, 88.0], [5.7, 7.1, 91.0], [0., 6.8, 91.0]]),
 ];
 
-/// Colour of the skin: how cold it is goes into `loose`, and dark hairs into `trim`.
+/// Shade the planes of the face even in the flat light from the snow. The flush
+/// follows the cheekbone up towards the temple.
 fn colour(c: &mut Corner) {
     // Before the face got its own shape.
-    let p = Vec3::new(c.cloth.x, c.cloth.y, c.p.z) * 1000.;
+    let p = Vec3::new(c.cloth.x, c.cloth.y, c.seam) * 1000.;
+    if p.z <= 20. || !(-42. ..=81.).contains(&p.y) {
+        return;
+    }
     let x = p.x.abs();
-    let near = |c: Vec2, r: Vec2| {
-        let q = (Vec2::new(x, p.y) - c) / r;
+    let near = |left: f32, up: f32, wide: f32, high: f32| {
+        let q = Vec2::new((x - left) / wide, (p.y - up) / high);
         step(1., 0.1, q.length())
     };
     let front = step(20., 70., p.z);
-    let cheek = near(Vec2::new(47., 42.), Vec2::new(27., 24.));
-    let nose = near(Vec2::new(0., 38.), Vec2::new(20., 17.));
-    let chin = near(Vec2::new(0., -26.), Vec2::new(22., 16.));
-    c.loose = front * (0.85 * cheek + 0.75 * nose + 0.35 * chin);
+    let cheek = near(44., 43. + 0.28 * (x - 44.), 32., 22.);
+    let nose = near(0., 40., 20., 20.);
+    let chin = near(0., -26., 22., 16.);
+    c.loose = front * (0.76 * cheek + 0.68 * nose + 0.30 * chin);
+
+    // The sides of the bridge narrow towards the brow. Leave the ridge
+    // and the tops of the cheeks in the light.
+    let bridge = near(12. - 0.13 * (p.y - 48.), 57., 9., 24.);
+    let hollow = near(48., 18. + 0.55 * (x - 48.), 25., 24.);
+    let philtrum = near(0., 23., 6., 9.);
+    let under_lip = near(0., -6., 19., 8.);
+    c.open *= 1. - front * (0.14 * bridge + 0.10 * hollow + 0.12 * philtrum + 0.18 * under_lip);
+}
+
+/// Break up the rows of freckle cells in the skin shader. Work in millimetres
+/// on the unsculpted face, independent of vertex order, gear and subdivision.
+/// The same map stays in place as the freckle control brings out fainter spots.
+pub(super) fn skin_uv(uv: Vec2, depth: f32) -> Vec2 {
+    let [x, y] = (uv * 1000.).to_array();
+    // Keep the nostrils, smile lines, lower lids and the back of the head fixed.
+    let cheek = step(16., 34., x.abs()) * step(23., 35., y);
+    let band = cheek.max(step(39., 47., y)) * step(60., 52., y) * step(0.04, 0.065, depth);
+    if band == 0. {
+        return uv;
+    }
+    // Two independent offsets on a slant across the grain. Signed x gives
+    // each cheek its own clusters without a discontinuity at the nose.
+    let q = Vec2::new(0.08 * x + 0.05 * y, 0.08 * y - 0.05 * x);
+    let jitter = Vec2::new(noise(q), noise(Vec2::new(q.y + 17., q.x - 7.)));
+    uv + (jitter - 0.5) * (0.005 * band)
 }
 
 /// Points of a loop around the mouth, from the left corner over the upper lip.
@@ -281,9 +311,12 @@ pub fn skin(w: &Wearer) -> Piece {
     let mut rings = vec![ring];
     for (n, own) in LIPS.iter().enumerate() {
         let lip = [0., 3., 3.4, 3.][n];
-        let shade = [0.95, 1., 0.55, 0.25][n];
-        let ids = mouth(own).into_iter();
-        rings.push(ids.map(|p| add(&mut cage, p, lip, shade, -5.)).collect());
+        // The upper lip turns away from the sky. The lower one catches it.
+        let ids = mouth(own).into_iter().map(|p| {
+            let shade = [0.95, mix(1., 0.82, step(8., 12., p.y)), 0.43, 0.25][n];
+            add(&mut cage, p, lip, shade, -5.)
+        });
+        rings.push(ids.collect());
     }
     cage.crease(&rings[3]);
     cage.close(&rings[4]);
@@ -348,7 +381,6 @@ pub fn skin(w: &Wearer) -> Piece {
     let mut out = cage.piece();
     for c in &mut out.corners {
         c.open = mix(c.open, 1., 0.35);
-        colour(c);
         let p = (c.p - at(Vec3::ZERO)) * 1000.;
         // The neck goes with the collars round it.
         c.hold = HEAD.mix(form.trunk_hold(c.p), step(-42., -76., p.y));
@@ -410,6 +442,11 @@ pub fn skin(w: &Wearer) -> Piece {
         let mouth = bump((Vec2::new(x * 0.7, q.y) - Vec2::new(0., 9.)).length() / 24.);
         0.6 + step(55., 85., q.z) * (2. + 9. * eye.max(mouth))
     });
+    // Leave the original coordinates available to the beard and skin fitting.
+    for c in &mut out.corners {
+        colour(c);
+        c.cloth = skin_uv(c.cloth, c.seam);
+    }
     if !eyewear::over_eyes(w) && w.detail.small() {
         lashes(form, &mut out);
     }

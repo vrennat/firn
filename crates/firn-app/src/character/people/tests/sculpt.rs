@@ -179,6 +179,35 @@ fn paint_changes_without_ordering_a_new_head() {
 }
 
 #[test]
+fn freckle_rows_break_up_on_both_cheeks_and_across_the_bridge() {
+    // Sample at the skin shader's cell pitch. In a regular row all samples
+    // have the same phase, so the unit vectors add up to the sample count.
+    let pitch = 1. / 330.;
+    for centre in [-0.039, 0., 0.039] {
+        let mut phase = [Vec2::ZERO; 2];
+        let mut count = 0.;
+        for i in -4..=4 {
+            for j in 0..=5 {
+                let p = Vec2::new(centre, 0.040) + Vec2::new(i as f32, j as f32) * pitch;
+                let uv = head::skin_uv(p, 0.09);
+                assert_eq!(head::skin_uv(p, -0.09), p);
+                for axis in 0..2 {
+                    phase[axis] += Vec2::from_angle(std::f32::consts::TAU * uv[axis] / pitch);
+                }
+                count += 1.;
+            }
+        }
+        for sum in phase {
+            assert!(sum.length() < 0.6 * count, "centre {centre}: {sum}");
+        }
+    }
+    // Some other landmarks use the same coordinates for their paint.
+    for p in [[0.0076, 0.035], [0.032, 0.071], [0.024, 0.010]] {
+        assert_eq!(head::skin_uv(p.into(), 0.11), Vec2::from(p));
+    }
+}
+
+#[test]
 fn freckles_can_be_edited_with_a_beard_or_stubble() {
     for style in [1, 4] {
         let mut look = bare(Look::default());

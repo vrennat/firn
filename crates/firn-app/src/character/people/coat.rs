@@ -222,8 +222,12 @@ const VEST: Cut = Cut {
     vest: true,
     weave: Weave::Shell,
     gloss: 0.14,
-    piping: 0.,
-    panels: |s| (s.p.y - yoke(s.p), 0.2),
+    piping: 0.0022,
+    panels: |s| {
+        // A narrow stretch panel under each arm runs into the shoulder yoke.
+        let edge = blend(vest_yoke(s.p) - s.p.y, vest_side(s.p), 0.035);
+        (-edge, edge - 0.006)
+    },
 };
 
 const RACER: Cut = Cut {
@@ -336,10 +340,16 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
             .cloth()
             .folds(0.)
     };
+    // The raised hood has a separate cord and a bound inner edge. When
+    // folded, the binding shows as a narrow line along the top of the roll.
+    let binding = if look.part(Part::Headwear).style == hats::HOOD {
+        -1.
+    } else {
+        0.0045
+    };
     vec![
         (Slot::Jacket, cloth),
-        // The whole rim of a hood is of the third colour, not only a line on it.
-        (Slot::Hood, cloth.piping(-1.)),
+        (Slot::Hood, cloth.piping(binding)),
         (Slot::Lining, lining),
         (Slot::Zip, Material::plain(zip, Weave::Smooth).gloss(0.2)),
     ]
@@ -857,7 +867,7 @@ impl Coat {
                 girth: tube.girth,
             })
         };
-        let (second, trim) = if chart == 3 {
+        let (second, trim) = if chart == 3 || cut.vest {
             panels(tube, false)
         } else if armhole.abs() > 0.07 {
             panels(tube, chart != 0)
@@ -888,7 +898,14 @@ impl Coat {
                     None if cut.yoke => yoke(p) - p.y,
                     None => second,
                 };
-                c.seam = seams(&[hem, neck, own, armhole]);
+                // On a vest the stitching follows the bound edge, not the
+                // hidden joint of the knitted sleeve underneath.
+                let arm = if cut.vest {
+                    armhole - VEST_ARM + 0.010
+                } else {
+                    armhole
+                };
+                c.seam = seams(&[hem, neck, own, arm]);
                 c.loose = 0.35 + 0.65 * step(1.02, 0.90, p.y);
                 if cut.quilt.is_some() {
                     c.loose *= 0.4;
@@ -972,13 +989,16 @@ impl Coat {
             out.band(
                 &away,
                 &stops,
-                |_| 0.0165,
+                |_| 0.0145,
                 0.0060 + more,
                 false,
                 |p, n, at| {
                     let mut c = on(p, n, Slot::Jacket);
                     c.cloth = Vec2::new(at.x + 0.9, at.y);
-                    c.seam = at.x + 0.010;
+                    if cut.yoke {
+                        c.second = p.y - yoke(p);
+                    }
+                    c.seam = at.x + 0.009;
                     // A line in the third colour along its free edge.
                     c.trim = at.x - 0.0105;
                     c
@@ -1002,7 +1022,7 @@ impl Coat {
         let on = |p: Vec3, n: Vec3, slot: Slot| self.fitted(form, p, n, slot);
         let front = |x: f32, y: f32| self.front(x, y);
         let cut = self.cut;
-        if cut.pulled_on() {
+        if cut.pulled_on() && !self.tucked {
             self.pouch(&on, out);
         }
         for (side, s) in SIDES.into_iter().enumerate() {
@@ -1020,13 +1040,13 @@ impl Coat {
                 out.band(
                     &away,
                     &pocket,
-                    |_| 0.0125,
+                    |t| 0.0115 - 0.004 * step(0.32, 0., t.min(1. - t)),
                     0.0045,
                     false,
                     |p, n, at| {
                         let mut c = on(p, n, Slot::Jacket);
                         c.cloth = Vec2::new(at.x + 0.7, at.y);
-                        c.seam = at.x + 0.008;
+                        c.seam = at.x + 0.006;
                         c
                     },
                 );
@@ -1154,10 +1174,17 @@ impl Coat {
                 c.open = mix(0.35, 1., own);
                 let around = p.x.atan2(-p.z - 0.02);
                 c.cloth = Vec2::new(around * 0.12, p.y * 1.2 + p.z);
-                c.seam = match self.cut.quilt {
+                // The inside turns over the crest of the roll. Keep the
+                // binding and its row of stitching together as it dips.
+                let (roll, _) = hood_roll(p);
+                let edge = 0.92 * roll.x - 0.39 * roll.y;
+                c.second = -edge;
+                c.trim = edge;
+                let panel = match self.cut.quilt {
                     Some(_) => quilted(p.y - HOOD.y, HOOD_TUBE),
-                    None => p.x.abs() - 0.045,
+                    None => p.x.abs() - mix(0.031, 0.049, step(1.42, 1.56, p.y)),
                 };
+                c.seam = seams(&[panel, edge - 0.011]);
                 c.loose = 0.5;
                 c.snow = 0.95;
                 c
@@ -1207,14 +1234,10 @@ impl Coat {
         // Folds that run together at the middle of the neck.
         let fan = (a * 6.5 + 1.3 * (p.y * 21.).sin()).sin();
         d -= 0.006 * fan * bump(q.x / 0.13) * step(-0.05, 0.02, q.y);
-        // The rolled rim, round the collar to the front.
-        let ring = Vec2::new(p.x, p.z + 0.030);
-        let turn = ring.x.abs().atan2(-ring.y);
-        let r = mix(0.112, 0.103, step(0.6, 2.2, turn));
-        let high = 1.548 + 0.014 * turn.cos() - 0.018 * step(1.2, 2.5, turn);
-        let fat = mix(0.029, 0.012, step(0.7, 2.35, turn)) + 0.003 * (turn * 5. + p.x * 9.).sin();
+        let (roll, turn) = hood_roll(p);
+        let fat = mix(0.029, 0.010, step(0.7, 2.20, turn)) + 0.003 * (turn * 5. + p.x * 9.).sin();
         let fat = if down { fat * 1.2 } else { fat };
-        let rim = Vec2::new((ring.length() - r) * 0.9, (p.y - high) * 0.8).length() - fat;
+        let rim = (roll * Vec2::new(0.9, 0.8)).length() - fat;
         let rim = if turn > 2.45 {
             rim.max((turn - 2.45) * 0.1)
         } else {
@@ -1222,6 +1245,16 @@ impl Coat {
         };
         blend(d, rim, 0.02) * 0.85
     }
+}
+
+/// Out and up from the centre of the rolled edge. Keep the support for
+/// long hair at the nape, then tuck the ends into the sloping shoulders.
+fn hood_roll(p: Vec3) -> (Vec2, f32) {
+    let ring = Vec2::new(p.x, p.z + 0.030);
+    let turn = ring.x.abs().atan2(-ring.y);
+    let r = mix(0.112, 0.100, step(0.6, 2.2, turn));
+    let high = 1.548 + 0.014 * turn.cos() - 0.024 * step(0.8, 2.3, turn);
+    (Vec2::new(ring.length() - r, p.y - high), turn)
 }
 
 /// What moves the hood when it is down: the shoulders, and it swings behind them.
@@ -1344,6 +1377,15 @@ const COLLAR: f32 = 1.562;
 /// Height of the seam under the panel over the shoulders.
 fn yoke(p: Vec3) -> f32 {
     1.405 + 0.018 * (p.z / 0.12).clamp(-1., 1.)
+}
+
+fn vest_yoke(p: Vec3) -> f32 {
+    yoke(p) - 0.028 * step(0., 0.18, p.x.abs())
+}
+
+/// Distance out of the stretch panel, widest at the waist.
+fn vest_side(p: Vec3) -> f32 {
+    (p.z + 0.022).abs() - 0.052 - 0.022 * bump((p.y - 1.16) / 0.21)
 }
 
 fn trunk(form: &Form, [worn_pack, tucked]: [bool; 2], cut: &Cut) -> Tube {

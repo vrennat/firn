@@ -82,12 +82,12 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     let cold = [skin[0] * 0.95, skin[1] * 0.52, skin[2] * 0.50];
     let light = skin[1];
     // Dark skin shines more, and dark eyes go with it.
-    let shine = mix(0.16, 0.30, step(0.16, 0.03, light));
+    let shine = mix(0.21, 0.32, step(0.16, 0.03, light));
     const EYES: [[f32; 3]; FACES.len()] = [
-        [0.105, 0.060, 0.026],
-        [0.060, 0.030, 0.014],
-        [0.085, 0.125, 0.165],
-        [0.075, 0.090, 0.045],
+        [0.135, 0.070, 0.028],
+        [0.076, 0.036, 0.016],
+        [0.085, 0.138, 0.190],
+        [0.095, 0.119, 0.052],
     ];
     // Explicit iris colours are independent of the complexion.
     let iris = match look.sculpt.0[12] {
@@ -107,9 +107,9 @@ fn paint(look: &Look, form: &Form) -> Vec<(Slot, Material)> {
     // Skin shows between the hairs at the edge of a full beard.
     let choice = look.part(Part::Face);
     // White of the eye, iris, pupil. The white glows out of dark skin otherwise.
-    let white = shade([0.42, 0.40, 0.37], mix(0.46, 1., step(0.02, 0.30, light)));
+    let white = shade([0.49, 0.47, 0.44], mix(0.43, 1., step(0.02, 0.30, light)));
     let eye = [white, iris, [0.006, 0.005, 0.005]];
-    let bare = Material::new([skin, cold, shade(hair, 0.6)], Weave::Skin)
+    let bare = Material::new([skin, cold, shade(hair, 0.48)], Weave::Skin)
         .gloss(shine)
         .face(&form.face);
     // Inherited faces with a beard have always hidden preset freckles.
