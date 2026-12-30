@@ -297,3 +297,24 @@ fn export_jump() {
         fs::remove_dir(out).unwrap();
     }
 }
+
+/// Exercise the native writer itself past the highlight boundary, without
+/// needing a graphics device or a saved replay.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+#[ignore = "requires a native encoder and FIRN_TEST_MP4_DIR pointing at a new folder"]
+fn encode_full_minute() {
+    let folder = PathBuf::from(std::env::var_os("FIRN_TEST_MP4_DIR").unwrap());
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("minute.mp4");
+    let mut encoder = Encoder::new(&path, 160, 96, FPS).unwrap();
+    let rgba = vec![0; 160 * 96 * 4];
+    for frame in 1..=60 * FPS {
+        encoder
+            .push(&rgba)
+            .unwrap_or_else(|e| panic!("frame {frame}: {e}"));
+    }
+    assert!(encoder.push(&rgba).is_err());
+    encoder.finish().unwrap();
+    assert!(std::fs::metadata(path).unwrap().len() > 1000);
+}

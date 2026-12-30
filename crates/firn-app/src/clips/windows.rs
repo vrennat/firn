@@ -70,7 +70,7 @@ impl Encoder {
         if rgba.len() != self.nv12.len() / 3 * 8 {
             return Err("Wrong RGBA frame size for Windows clip".into());
         }
-        if self.frames >= self.fps * 12 {
+        if self.frames >= self.fps * 60 {
             return Err("Clip too long".into());
         }
         let next = self.frames + 1;

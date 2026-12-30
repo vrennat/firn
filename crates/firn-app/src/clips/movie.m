@@ -62,7 +62,7 @@ static bool writeFrame(void *handle, const uint8_t *rgba, size_t length) {
     @autoreleasepool {
         FirnMovie *movie = (__bridge FirnMovie *)handle;
         size_t w = movie.width, h = movie.height;
-        if (length != 4 * w * h || movie.count >= 12 * movie.rate) return false;
+        if (length != 4 * w * h || movie.count >= 60 * movie.rate) return false;
         double deadline = NSProcessInfo.processInfo.systemUptime + 4;
         while (!movie.track.readyForMoreMediaData) {
             if (movie.writer.status != AVAssetWriterStatusWriting ||
