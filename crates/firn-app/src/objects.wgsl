@@ -167,10 +167,13 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     let atlas = copy.atlas;
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
     if atlas.y < 0. {
-        // A cable is never thinner than a pixel.
         if atlas.y == -1. {
             let p = origin.xyz + pos;
-            return Placed(p + n * max(0., length(p) * .00045 - .03), n, pos.y, 0.);
+            // Keep a pixel on screen. In a shadow map the width depends
+            // only on the light's grid, never on how far the camera is.
+            // The four-sided rope seen diagonally loses a factor of sqrt(2).
+            let radius = select(length(p) * .00045, .75 / pixelsPerMetre(p), forSun());
+            return Placed(p + n * max(0., radius - .03), n, pos.y, 0.);
         }
         // Moving gondola. The grip and top of the hanger follow the haul rope.
         // The rest stays upright and turns with the car (Scenery::hang).

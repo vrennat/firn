@@ -1,5 +1,6 @@
 use crate::render::*;
-use glam::{Mat4, Vec3, Vec4};
+use firn_sim::transition::{Form, Shape};
+use glam::{DVec3, Mat4, Vec3, Vec4};
 use wgpu::*;
 
 pub fn layout(d: &Device, types: &[BindingType]) -> BindGroupLayout {
@@ -88,6 +89,45 @@ pub fn first_map(sun: Vec3, p: Vec3, r: f32) -> usize {
     let y = x.cross(sun);
     let off = x.dot(p).abs().max(y.dot(p).abs()) - r - 0.5;
     MAPS.iter().position(|m| off < *m).unwrap_or(MAPS.len())
+}
+
+/// The full-height, moonward lip and the plane its shadow sweeps out.
+/// Only a straight, steep pipe has a single sharp edge across its floor.
+pub fn moon_rim(shape: &Shape, eye: DVec3, moon: Vec3) -> Option<[Vec4; 3]> {
+    let Form::Pipe {
+        floor,
+        length,
+        wander: None,
+        twin: None,
+    } = shape.plan.form
+    else {
+        return None;
+    };
+    if shape.plan.wall.steep < 80. {
+        return None;
+    }
+    let down = shape.heading();
+    let left = DVec3::Y.cross(down);
+    let ray = moon.as_dvec3();
+    let across = ray.dot(left);
+    if across.abs() < 0.1 {
+        return None;
+    }
+    let (start, end) = shape.plan.ends;
+    let half = (length - start - end) * 0.5;
+    let a = start + half;
+    // The silhouette is on the rounded crown, between the wall and deck.
+    let b = 0.5 * (floor + shape.curve.lip_u + shape.curve.top_u) * across.signum();
+    let (x, z) = shape.world(a, b);
+    let y = shape.floor(a) + shape.stands(a, b) * shape.curve.height;
+    let centre = DVec3::new(x, y, z) - eye;
+    let tangent = down.with_y(shape.floor(1.) - shape.floor(0.));
+    let normal = tangent.cross(ray).normalize() * across.signum();
+    Some([
+        centre.as_vec3().extend(half as f32),
+        down.as_vec3().extend((ray.dot(down) / across) as f32),
+        normal.as_vec3().extend((2. * b) as f32),
+    ])
 }
 
 impl Light {
@@ -477,6 +517,34 @@ pub fn skylight(elevation: f32) -> [Vec4; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moon_shadow_follows_the_lip_from_either_side_of_the_pipe() {
+        let plan = r#"(
+            name: "Pipe", at: (120, 90, 1850), bearing: 180, pitch: 16.7,
+            form: Pipe(floor: 5.2, length: 269),
+            wall: (height: 6.7, radius: 6.6, steep: 82),
+            deck: 9, ends: (24, 26),
+        )"#;
+        let pipe = Shape::new(ron::from_str(plan).unwrap()).unwrap();
+        let eye = DVec3::new(120., 1820., 190.);
+        for side in [-1., 1.] {
+            let moon = Vec3::new(0.646 * side, 0.37, 0.664).normalize();
+            let [lip, axis, plane] = moon_rim(&pipe, eye, moon).unwrap();
+            assert_eq!(lip.w, 109.5);
+            assert!((plane.w * side - 19.8).abs() < 0.1);
+            assert!(plane.truncate().dot(moon).abs() < 1e-5);
+            // The ray over the lip just skims the floor about 2 m off centre.
+            let floor = DVec3::new(120., pipe.floor(100.), 190.);
+            let clearance = |x: f32| {
+                let p = (floor - eye).as_vec3() + Vec3::X * side * x;
+                (p - lip.truncate()).dot(plane.truncate())
+            };
+            assert!(clearance(1.8) > 0. && clearance(2.1) < 0.);
+            assert!((axis.w * moon.x - moon.z).abs() < 1e-5);
+        }
+        assert!(moon_rim(&pipe, eye, Vec3::Z).is_none());
+    }
 
     #[test]
     fn low_sun_gives_the_near_slope_more_rows_without_moving_the_grid() {

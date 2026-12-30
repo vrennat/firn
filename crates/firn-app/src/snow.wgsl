@@ -587,6 +587,32 @@ fn untouched(w: vec3f, n: vec3f, a: vec4f, b: vec4f, thin: f32, dx: vec3f, dy: v
     return out;
 }
 
+// Diffuse moonlight scattered across the shadow of the lip. Compute the
+// same penumbra on both sides of the switch from the near map to pastWalls.
+// Return a multiplier for direct light and the spill into shade.
+fn rimLight(p: vec3f, milled: f32, open: f32) -> vec2f {
+    let lip = frame.moonRim[0];
+    if lip.w <= 0. || milled <= 0. {return vec2f(1., 0.);}
+    let axis = frame.moonRim[1];
+    let plane = frame.moonRim[2];
+    let delta = lip.xyz - p;
+    let across = dot(delta.xz, vec2f(axis.z, -axis.x));
+    let inside = across * sign(plane.w);
+    // Where the ray passes the lip. Let the real shadow take over again
+    // where the ends slope away, on the deck and close to the casting edge.
+    let along = dot(delta.xz, axis.xz) - across * axis.w;
+    let inset = min(lip.w - abs(along), min(inside, abs(plane.w) - inside));
+    let span = max(.01, .08 * inside);
+    let clear = -dot(delta, plane.xyz);
+    let broad = smoothstep(-span, span, clear);
+    let share = .72 * milled * smoothstep(0., 2., inset)
+        * (1. - smoothstep(.2 * span, span, abs(clear))) * (1. - veiled());
+    // On the open side, modulate the light that got past the skier
+    // and other casters, so their shadows stay attached to the snow.
+    let direct = smoothstep(.5, .75, broad);
+    return vec2f(mix(1., broad * direct, share), share * broad * (1. - direct) * open);
+}
+
 @fragment fn snow(t: Tile) -> @location(0) vec4f {return surfaceColor(t);}
 fn surfaceColor(t:Tile)->vec4f{
     let w = t.p + frame.eye.xyz;
@@ -617,6 +643,7 @@ fn surfaceColor(t:Tile)->vec4f{
     let land=terrainMap4(t.p);
     let svf=skyPast(land);
     let open=sunPast(t.p,land);
+    let rim=rimLight(t.p,milled,open);
     let far=smoothstep(70.,175.,dist);
     let dx=dpdx(t.p);
     let dy=dpdy(t.p);
@@ -630,7 +657,7 @@ fn surfaceColor(t:Tile)->vec4f{
         rangeNormal = n;
         let lit=open*pastWalls;
         let bounce=frame.ambient.rgb*svf*(.10+1.05*skyOn(n));
-        let key=frame.direct.rgb*lit*sunOn(dot(n,sun));
+        let key=frame.direct.rgb*(lit*rim.x+rim.y)*sunOn(dot(n,sun));
         let snowTint=vec3f(.89,.972,1.)-t.a.w*vec3f(.24,.16,.08);
         var snow=(bounce+key)*snowTint*(1.+.10*fresh.high);
         if dist<480. && lit>.01 {
@@ -795,7 +822,7 @@ fn surfaceColor(t:Tile)->vec4f{
         // Use the snow surface for shadow placement. The ribs and grains
         // still catch the light, but cannot move a shadow across the slope.
         let lit = sunThrough(t.p, ground, deep, open) * shade;
-        let glow = lit * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
+        let glow = (lit * rim.x + rim.y) * sunOn(dot(n, sun)) * (1. - mix(.88, .16, deep) * cavity);
         let sky = frame.ambient.rgb * svf * (skyOn(n) + .05*fresh.high) + vec3f(.072,.071,.063)*(1.-lit)*(.58+.42*n.y)*sunshine();
         let light = frame.direct.rgb * glow;
         // Scraping soft snow exposes cooler, higher-gloss firm/icy subsurface base inside heavily carved lanes.

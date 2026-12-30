@@ -310,6 +310,7 @@ struct Frame {
     air: Vec4,
     weather: Vec4,
     sea: Vec4,
+    moon_rim: [Vec4; 3],
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1075,6 +1076,11 @@ impl Renderer {
             ),
             head,
             beam,
+            moon_rim: hill
+                .shapes()
+                .filter(|_| night)
+                .and_then(|s| s.list.iter().find_map(|w| moon_rim(w, view.eye, sun)))
+                .unwrap_or_default(),
             shot: Vec4::new(
                 0.,
                 f32::from(view.shot.helmet),
@@ -1380,6 +1386,40 @@ mod wgsl_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_and_prop_shaders_share_the_render_frame() {
+        use wgpu::naga::{
+            TypeInner,
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let light = include_str!("light.wgsl");
+        for body in [
+            include_str!("objects.wgsl"),
+            concat!(
+                include_str!("snow.wgsl"),
+                include_str!("dye.wgsl"),
+                include_str!("pipe.wgsl")
+            ),
+        ] {
+            let source = whole(&[light, body].concat());
+            let module =
+                parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            Validator::new(ValidationFlags::all(), Capabilities::all())
+                .validate(&module)
+                .unwrap();
+            let (_, frame) = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("Frame"))
+                .unwrap();
+            let TypeInner::Struct { span, .. } = &frame.inner else {
+                panic!("expected a frame uniform");
+            };
+            assert_eq!(*span as usize, size_of::<Frame>());
+        }
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

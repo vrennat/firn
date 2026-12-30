@@ -36,6 +36,9 @@ struct Frame {
     // air (1/m), zw: how far the clouds have sailed (m). See `Outlook` in firn-sim.
     weather: vec4f,
     sea: vec4f, // x: top of the cloud in the valley (m), y: light lost in it (1/m), or 0
+    // Straight pipe at night. Lip centre and half length, downhill and
+    // along/across ray slope, shadow plane normal and signed pipe width.
+    moonRim: array<vec4f, 3>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

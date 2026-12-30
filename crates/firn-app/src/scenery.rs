@@ -48,6 +48,23 @@ struct Cable {
     start: DVec3,
 }
 
+/// A rope can run for kilometres. Test each chord, including both sides of
+/// the lift, in light space even when its towers are behind the camera.
+fn cable_map(line: &[DVec3], gauge: f64, eye: DVec3, sun: Vec3) -> usize {
+    let mut map = MAPS.len();
+    for &[a, b] in line.array_windows() {
+        let p = (a.midpoint(b) - eye).as_vec3();
+        let radius = (0.5 * a.distance(b) + gauge) as f32;
+        if p.length_squared() < (SHADOW + radius).powi(2) {
+            map = map.min(first_map(sun, p, radius));
+            if map == 0 {
+                break;
+            }
+        }
+    }
+    map
+}
+
 /// Distance over which a grip turns from one cable segment to the next.
 const GRIP_TURN: f64 = 0.9;
 
@@ -534,7 +551,7 @@ impl Scenery {
             }
         }
         self.hang(eye, &hidden, time);
-        self.fly(eye, time);
+        self.fly(eye, sun, time);
         self.data.clear();
         self.draws.clear();
         for (mesh, copies) in self.lists.iter().enumerate() {
@@ -553,7 +570,8 @@ impl Scenery {
                     .iter()
                     .any(|p| p.distance_squared(eye) < range * range);
             let mut copies = Copies::default();
-            copies.of(true, MAPS.len()).push([
+            let map = cable_map(&cable.line, cable.rope.gauge(), eye, sun);
+            copies.of(true, map).push([
                 (cable.start - eye).as_vec3().extend(1.),
                 Vec4::new(1., 0., 0., 1.),
                 // A thin line keeps its width on the screen.
@@ -604,7 +622,7 @@ impl Scenery {
             }
         }
     }
-    fn fly(&mut self, eye: DVec3, time: f64) {
+    fn fly(&mut self, eye: DVec3, sun: Vec3, time: f64) {
         for (k, b) in self.flock.iter().enumerate() {
             let (p, a) = b.at(time);
             let p = (p - eye).as_vec3();
@@ -621,7 +639,12 @@ impl Scenery {
                 [0, 1, 2, 1][(beat * 4. / 1.4) as usize % 4]
             };
             let size = 1.25 + 0.3 * (k % 3) as f32;
-            self.lists[self.birds + pose].of(true, MAPS.len()).push([
+            let map = if dist < SHADOW {
+                first_map(sun, p, size)
+            } else {
+                MAPS.len()
+            };
+            self.lists[self.birds + pose].of(true, map).push([
                 p.extend(size),
                 Vec4::new(front.y as f32, -front.x as f32, 0., 1.),
                 Vec4::new(-1., 0., 0., 0.),
@@ -633,6 +656,11 @@ impl Scenery {
     pub fn draw(&self, p: &mut RenderPass, stage: usize, map: Option<usize>) {
         p.set_vertex_buffer(1, self.instances.slice(..));
         for (mesh, batch) in &self.draws {
+            // Birds and ropes come last. Their thin silhouettes would break
+            // up in the 31 cm texels of the shared far map.
+            if map == Some(2) && *mesh >= self.birds {
+                continue;
+            }
             let range = batch.part(map);
             let far = self.far.get(*mesh) == Some(&true);
             if range.is_empty() || stage > 0 && far != (stage == 3) {
@@ -644,7 +672,8 @@ impl Scenery {
                     cable
                         .detail
                         .as_ref()
-                        .filter(|_| cable.close)
+                        // Orthographic shadows need no lens subdivisions.
+                        .filter(|_| cable.close && map.is_none())
                         .unwrap_or(&cable.mesh)
                 }
                 None => &self.meshes[*mesh],
@@ -660,6 +689,25 @@ impl Scenery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_ropes_cast_even_with_the_towers_out_of_view() {
+        let sun = Vec3::new(0., 0.6, 0.8);
+        let eye = DVec3::new(1800., 1900., 2300.);
+        // The endpoints project beyond the near map. One of the two
+        // ropes still crosses it between them, beside the centre line.
+        let above = eye + sun.as_dvec3() * 35.;
+        let line = |x| [-30., 30.].map(|z| above + DVec3::new(x, 0., z));
+        for side in [-1., 1.] {
+            assert_eq!(cable_map(&line(side * 13.), 3.4, eye, sun), 0);
+            let a = above + DVec3::X * side * 14.;
+            let short = [a, a + DVec3::Z];
+            assert_eq!(cable_map(&short, 0., eye, sun), 1);
+            assert_eq!(cable_map(&short, 3.4, eye, sun), 0);
+            assert_eq!(cable_map(&line(side * 55.), 3.4, eye, sun), 1);
+            assert_eq!(cable_map(&line(side * 500.), 3.4, eye, sun), MAPS.len());
+        }
+    }
 
     #[test]
     fn both_gondola_meshes_carry_grips_over_the_station_towers() {
