@@ -363,11 +363,12 @@ output when it cannot distinguish two pads of the same model.
 | Restart / return to pin | Hold `X` | Hold Square | Hold `R` or `X` |
 | Set pin | `Y` | Triangle | `P` or `Y` |
 | Look around | Hold `LB` + Right Stick | Hold `L1` + Right Stick | Arrow keys / Right-drag |
+| Look behind while skiing | Hold the right stick button | Hold R3 | Hold `B` |
 | Change camera, also in a replay | `RB` (replay: D-pad up) | `R1` (replay: D-pad up) | `C` |
 | Pause / Back | `Start` / `B` | `Options` / Circle | `Esc` (`Backspace` for Back) |
 | Menu tabs | `LB` / `RB` | `L1` / `R1` | `Q` / `E` |
 | Replay slow-mo / free orbit | `X` / `Y` | Square / Triangle | `T` / `O` |
-| Save replay clip (native) | Click right stick | R3 | `G` |
+| Save a clip during replay (native) | Click right stick | R3 | `G` |
 | Mountain map | D-pad left | Press touchpad or D-pad left | `M` |
 | Board a nearby gondola | D-pad right | D-pad right | `L` |
 | Clear tracks dialog on the map | `RB` | `R1` | `C` |
