@@ -113,27 +113,28 @@
             note: "Three giant step-downs. Glide straight between the flags or tuck to go long. Follow the lanterns right to the village",
             at: (3192,3740), freestyle: true, facing: Some(180),
             line: [(3192,4620),(3180,4674),(3132,4710),(3040,4728),(2922,4742),(2814,4818),(2748,4938),(2708,5038),(2688,5108)],
-            // The floor under the jumps, in metres from the start. The ramps
-            // below add the kick. Each landing steepens under the longer arc
-            // of a tuck, then rolls out into the next approach.
+            // Floor in metres from the start. The kickers below add the lips.
+            // Drop straight into the first transition so a glide has speed too.
             entry: Some((width:38,bank:0.9,groomed:true,profile:[
-                (-116,2015),(-38,2016),(-16,2010),(0,2002),
-                (40,1977),(60,1965.6),(76,1959.5),(88,1957.1),
-                // First lip, 100 m. A short table with a broad knuckle.
-                (100,1956.6),(106,1957.1),(114,1957.8),(122,1957.25),
-                (134,1954.6),(150,1948.9),(170,1938.2),(186,1929.7),
-                (202,1923.8),(218,1918.6),(234,1914.1),(250,1910.4),(264,1908.55),
-                // Second lip, 280 m. Carry speed out across the shelf.
-                (280,1908.2),(286,1908.7),(292,1909.45),(302,1908.6),
-                (316,1905.35),(340,1896.9),(360,1887.5),(380,1875.3),
-                (400,1860.6),(416,1850.8),(436,1842.2),(456,1837.1),(476,1835.1),
-                (496,1834),(516,1832),(536,1828.4),(556,1823.1),
-                (576,1817.1),(596,1811.2),(616,1807.55),(628,1806.42),
-                // Last lip, 640 m. Leave a full 180 m for the landing.
-                (640,1806),(646,1806.2),(652,1806.7),(660,1805.85),
-                (676,1802.95),(700,1796.7),(720,1789.4),(740,1779.7),
-                (760,1767.1),(780,1751.9),(800,1735.25),(820,1722.05),(844,1713),
-                (870,1708.7),(890,1706.5),(960,1695),
+                (-120,2040.5),(-40,2057.5),(-18,2052.5),(0,2039.5),(40,1999.5),
+                (60,1981.5),(76,1971.5),(92,1964.9),(102,1963.0),
+                // First lip, 114 m. Roll from the short catch into the steep
+                // landing for riders who tuck and clear over 140 m.
+                (114,1962.9),(120,1963.45),(128,1964.25),(136,1963.7),(148,1961.5),
+                (164,1957.5),(180,1951.8),(188,1948.0),(196,1943.25),(204,1937.35),
+                (212,1931.5),(220,1925.2),(228,1918.05),(236,1910.9),(244,1903.8),
+                (252,1896.25),(260,1888.4),(268,1879.9),(276,1870.9),(284,1862.1),
+                (292,1856.3),(302,1853.2),(314,1851.9),(338,1852.2),
+                // Second lip, 360 m. A shallower kick for the faster approach.
+                (360,1851.52),(366,1851.98),(374,1852.38),(382,1851.99),(398,1850.72),
+                (414,1848.25),(430,1844.87),(446,1840.65),(462,1835.35),(478,1828.88),
+                (494,1821),(510,1811.7),(524,1802),(536,1795.7),(558,1790.1),
+                (574,1786.9),(594,1782.6),(614,1778.85),(628,1777.5),
+                // Last lip, 640 m. Roll out before the turn to the village.
+                (640,1776.98),(646,1777.42),(654,1778.02),(662,1777.64),(678,1775.79),
+                (694,1772.7),(710,1769.18),(726,1764.25),(742,1757.9),(758,1750.4),
+                (774,1741.5),(790,1731.3),(806,1720.2),(818,1713.75),(830,1711.05),
+                (848,1709.65),(870,1708.7),(890,1706.5),(960,1695),
             ])),
         ),
         // The summit cross divides the two faces. Cut a short shelf into
@@ -353,9 +354,9 @@
         (line:12,at:785,side:-13,width:5.5,height:1.55,ramp:16,lip:Hip),
         // Route sample zero is one metre below the start. Centre all
         // three crests on posts of the two-metre ground grid.
-        (line:13,at:99,side:0,width:9,height:3.25,ramp:24,lip:Kicker),
-        (line:13,at:279,side:0,width:10,height:3.22,ramp:32,lip:Kicker),
-        (line:13,at:639,side:0,width:11,height:3.03,ramp:36,lip:Kicker),
+        (line:13,at:113,side:0,width:11,height:3.6,ramp:32,lip:Kicker),
+        (line:13,at:359,side:0,width:14,height:2.48,ramp:36,lip:Kicker),
+        (line:13,at:639,side:0,width:17,height:3.02,ramp:40,lip:Kicker),
     ],
     rails: [
         (at:(2882,3886),rail:(name:"Loading Dock",style:Box,width:1.15,height:0.22,legs:[(long:11)],lip:(run:7.5,gap:0.5,kick:2.0,over:0.05))),
@@ -566,13 +567,15 @@
             // Paired poles open out past each set of flags. The lanterns
             // trace the outside of the right turn at the bottom.
             (what:Floodlight,line:13,from:34,to:836,every:74,sides:[-35,35],size:1.28),
-            (what:Pole,line:13,from:129,to:190,every:20,sides:[-16],size:1.6),
-            (what:Pole,line:13,from:129,to:190,every:20,sides:[16],size:1.6),
-            (what:Pole,line:13,from:311,to:434,every:24,sides:[-18],size:1.6),
-            (what:Pole,line:13,from:311,to:434,every:24,sides:[18],size:1.6),
+            (what:Pole,line:13,from:143,to:235,every:23,sides:[-16],size:1.6),
+            (what:Pole,line:13,from:143,to:235,every:23,sides:[16],size:1.6),
+            (what:Pole,line:13,from:391,to:526,every:27,sides:[-18],size:1.6),
+            (what:Pole,line:13,from:391,to:526,every:27,sides:[18],size:1.6),
             (what:Pole,line:13,from:673,to:824,every:25,sides:[-20],size:1.6),
             (what:Pole,line:13,from:673,to:824,every:25,sides:[20],size:1.6),
-            (what:PaperLantern,line:13,from:851,to:1130,every:21,sides:[29],size:1.65),
+            (what:PaperLantern,line:13,from:851,to:913,every:21,sides:[29],size:1.65),
+            // Leave room for Daybreak to join below the last landing.
+            (what:PaperLantern,line:13,from:1019,to:1130,every:21,sides:[29],size:1.65),
             // The steepest snow sheds the scattered forest. Carry both
             // edges of the cut over the roll, with a second rank behind.
             (what:Fir,line:16,from:6,to:142,every:7,sides:[-23,-20,-18,-21,-19,-17,-18,-19,-21],size:16),
