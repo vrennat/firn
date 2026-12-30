@@ -5,6 +5,7 @@ use crate::settings::UserSettings;
 use firn_sim::{
     input::{Buttons, InputFrame},
     sim::Spawn,
+    skier::Grab,
     snapshot::SkierMode,
 };
 use glam::{DVec2, DVec3};
@@ -28,16 +29,16 @@ enum Run {
 impl Run {
     fn start(self, drop: Spawn) -> Spawn {
         let (x, z, speed) = match self {
-            Self::Carve => (1872., 1782., 9.),
+            Self::Carve => (0., 2., 9.),
             // The run-in falls across the hill. Start uphill of the
             // centreline so a neutral skier reaches the box.
-            Self::Rail => (1858.8, 1800., 9.),
-            Self::Air => (1885., 2175., 20.),
+            Self::Rail => (-13.2, 20., 9.),
+            Self::Air => (13., 395., 20.),
             Self::Flow => return drop,
         };
         Spawn {
-            x,
-            z,
+            x: drop.x + x,
+            z: drop.z + z,
             speed,
             heading: DVec3::Z,
         }
@@ -115,7 +116,11 @@ fn ski(
     phase: f64,
     mut observe: impl FnMut(usize, &mut GameSession, &Line),
 ) -> Line {
-    g.restart_with_tuning((g.ride.place().to_owned(), run.start(g.ride.spawn())));
+    // Restarting a fixture changes ride.spawn(). Always measure marks from
+    // the mountain's Freight Yard drop, even after another run.
+    let drop =
+        crate::ride::drop_spawn(g.ride.hill.world().unwrap(), g.settings.drop_index).unwrap();
+    g.restart_with_tuning((g.ride.place().to_owned(), run.start(drop)));
     let chart = Chart::read(&run.clicks());
     assert_eq!(chart.accents.len(), run.ticks().len());
     let mut line = Line::new(chart, run.length() as f64 - LEAD);
@@ -144,7 +149,7 @@ fn ski(
                 input(0., -1.).with_body(0., -1.)
             }
             Run::Air => input(0., 0.),
-            Run::Flow => route.input(s, t),
+            Run::Flow => route.input(s, t, drop),
         };
         g.step_frame(1. / HZ as f64, controls, DVec2::ZERO, Default::default());
         assert_ne!(
@@ -205,24 +210,37 @@ fn freight_yard() {
             "{run:?} {phase:.2} {} hits · best {} · {} pts · {linked:?}",
             line.hits, line.best, line.score
         );
+        assert!(line.score > 0);
         for other in shifted {
-            assert_eq!((other.hits, other.score), (line.hits, line.score));
+            assert_eq!(
+                (other.hits, other.best, other.score),
+                (line.hits, line.best, line.score)
+            );
         }
+        let dock = [Move::Grind, Move::Slide, Move::Pop, Move::Land];
         match run {
             Run::Carve => {
                 for right in [false, true] {
                     assert!(linked.contains(&Move::Carve { right }));
                 }
             }
-            Run::Rail => assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop)),
+            Run::Rail => assert_eq!(linked, dock),
             Run::Flow => {
-                assert!(linked.contains(&Move::Grind) && linked.contains(&Move::Pop));
+                assert!(linked.windows(dock.len()).any(|moves| moves == dock));
+                let tricks: Vec<_> = linked
+                    .iter()
+                    .filter_map(|action| match action {
+                        Move::Trick(t) => Some((t.spins, t.flips, t.grab)),
+                        _ => None,
+                    })
+                    .collect();
                 assert_eq!(
-                    linked
-                        .iter()
-                        .filter(|a| matches!(a, Move::Trick(_)))
-                        .count(),
-                    3
+                    tricks,
+                    [
+                        (1, 0, Some(Grab::Tail)),
+                        (-1, 0, Some(Grab::Mute)),
+                        (0, -1, Some(Grab::Mute)),
+                    ]
                 );
             }
             Run::Air => {

@@ -10,10 +10,10 @@ pub(super) struct Route {
 }
 
 impl Route {
-    pub fn input(&mut self, s: &Snapshot, t: f64) -> InputFrame {
-        let z = s.com.z;
+    pub fn input(&mut self, s: &Snapshot, t: f64, drop: Spawn) -> InputFrame {
+        let z = s.com.z - drop.z;
         let input = |turn, forward, buttons| {
-            let brake = if (2150. ..2190.).contains(&z) { 1. } else { 0. };
+            let brake = if (370. ..410.).contains(&z) { 1. } else { 0. };
             InputFrame::from_axes(turn, forward, 0.15, brake, buttons)
         };
         let free = Buttons::default();
@@ -25,13 +25,16 @@ impl Route {
             return input(turn, 0., free).with_body(flick, 0.);
         }
         if s.mode == SkierMode::Airborne {
-            self.release |= s.trick.due;
-            if self.release || z <= 1960. {
+            // Open the left 180 over the hip just before halfway. The skier
+            // carries the rest of the turn onto the angled landing.
+            let hip = (245. ..395.).contains(&z);
+            self.release |= s.trick.due || (hip && s.trick.turned[0].abs() >= 75_f64.to_radians());
+            if self.release || z <= 180. {
                 return input(0., 0., free);
             }
-            return if z < 2025. {
+            return if z < 245. {
                 input(1., 0., Buttons::AIR_SPIN).with_body(0., 1.)
-            } else if z < 2175. {
+            } else if z < 395. {
                 input(-1., 0., Buttons::AIR_SPIN).with_body(0., -1.)
             } else {
                 input(0., -1., free).with_body(0., -1.)
@@ -41,13 +44,13 @@ impl Route {
         let mut turn = 0.;
         // Approach the Loading Dock, cross to the kickers after popping
         // off, then trim the line between jumps. Leave the lips alone.
-        if t > 0.4 && (z < 1970. || (2006. ..2086.).contains(&z) || (2148. ..2224.).contains(&z)) {
-            let (x, end, look) = if z < 1840. {
-                (1858., 1838., 1.4)
+        if t > 0.4 && (z < 190. || (226. ..306.).contains(&z) || (368. ..444.).contains(&z)) {
+            let (x, end, look) = if z < 60. {
+                (-14., 58., 1.4)
             } else {
-                (1885., 1950., 1.5)
+                (13., 170., 1.5)
             };
-            let heading = (x - s.com.x) / (end - z).max(s.velocity.z * look).max(4.);
+            let heading = (drop.x + x - s.com.x) / (end - z).max(s.velocity.z * look).max(4.);
             turn = ((s.velocity.x / s.velocity.z.max(2.) - heading) * 1.5).clamp(-0.76, 0.76);
         }
         if (0.8..4.7).contains(&t) || (8.75..12.).contains(&t) {
