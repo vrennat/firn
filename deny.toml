@@ -16,6 +16,11 @@ allow = [
   "OFL-1.1", "Ubuntu-font-1.0", "NCSA",
 ]
 private = { ignore = true }
+# The Mozilla root certificate data is distributed with its complete agreement
+# by packaging/notices.py. Review the data and the license on each update.
+exceptions = [
+  { crate = "webpki-roots@1.0.12", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

@@ -8,7 +8,11 @@
 //!
 //! See `docs/multiplayer.md`.
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(
+    all(feature = "grpc", not(target_arch = "wasm32")),
+    target_os = "macos",
+    target_os = "windows"
+))]
 mod internet;
 pub mod local;
 mod partner;
@@ -79,7 +83,11 @@ pub trait Link {
     }
 }
 
-pub const HAS_INTERNET: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+pub const HAS_INTERNET: bool = cfg!(any(
+    all(feature = "grpc", not(target_arch = "wasm32")),
+    target_os = "macos",
+    target_os = "windows"
+));
 pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// How to find the other game from the title screen or command line.
@@ -264,7 +272,11 @@ impl Net {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(way: &Way) -> Result<Self, String> {
         Ok(match way {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            #[cfg(any(
+                all(feature = "grpc", not(target_arch = "wasm32")),
+                target_os = "macos",
+                target_os = "windows"
+            ))]
             Way::InternetHost | Way::InternetJoin(_) => {
                 let (code, line) = match way {
                     Way::InternetJoin(code) => (Some(code.clone()), "Joining your friend online…"),
@@ -273,9 +285,13 @@ impl Net {
                 let link = internet::Room::open(code)?;
                 Self::new(Box::new(link), line.into())
             }
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            #[cfg(not(any(
+                all(feature = "grpc", not(target_arch = "wasm32")),
+                target_os = "macos",
+                target_os = "windows"
+            )))]
             Way::InternetHost | Way::InternetJoin(_) => {
-                return Err("Internet play needs macOS or Windows.".into());
+                return Err("Internet play is unavailable in this build.".into());
             }
             Way::Host => {
                 let (link, at) = tcp::Tcp::host(tcp::PORT)?;

@@ -3,8 +3,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    const BRIDGES: [(&str, &str); 2] = [
+    const BRIDGES: &[(&str, &str)] = &[
         ("src/clips/movie.m", "movie.o"),
+        #[cfg(not(feature = "grpc"))]
         ("src/net/internet/room.m", "room.o"),
     ];
     for (source, _) in BRIDGES {
@@ -21,7 +22,7 @@ fn main() {
     };
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "11.0".to_owned());
-    let objects = BRIDGES.map(|(source, name)| {
+    let objects = BRIDGES.iter().map(|&(source, name)| {
         let object = out.join(name);
         let clang = Command::new("xcrun")
             .env("MACOSX_DEPLOYMENT_TARGET", &minimum)

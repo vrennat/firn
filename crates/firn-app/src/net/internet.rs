@@ -1,14 +1,19 @@
 //! One invitation, one peer, no retry or replacement. The game never waits
 //! for a handshake or socket shutdown. The network thread keeps talking to
 //! the room while a player switches windows to send the code.
-#[cfg(target_os = "macos")]
+#[cfg(all(not(feature = "grpc"), target_os = "macos"))]
 mod macos;
-#[cfg(target_os = "windows")]
+#[cfg(all(not(feature = "grpc"), target_os = "windows"))]
 mod windows;
-#[cfg(target_os = "macos")]
+#[cfg(all(not(feature = "grpc"), target_os = "macos"))]
 use macos::Socket;
-#[cfg(target_os = "windows")]
+#[cfg(all(not(feature = "grpc"), target_os = "windows"))]
 use windows::Socket;
+
+#[cfg(feature = "grpc")]
+mod grpc;
+#[cfg(feature = "grpc")]
+use grpc::Socket;
 
 use super::{
     Event, Invite, Link, OTHER_VERSION,
@@ -76,7 +81,7 @@ impl Room {
             WORKERS.fetch_sub(1, Relaxed);
             return Err("Finishing your last connection. Try again shortly.".into());
         }
-        let worker = Worker;
+        let worker = Arc::new(Worker);
         let (notify, receive) = sync_channel(256);
         let (post, outgoing) = sync_channel(64);
         let state = Arc::new(State::default());
@@ -84,8 +89,7 @@ impl Room {
         thread::Builder::new()
             .name("firn-room".into())
             .spawn(move || {
-                let _guard = worker;
-                let reason = run(code, &outgoing, &notify, &shared);
+                let reason = run(code, &outgoing, &notify, &shared, &worker);
                 if !shared.stop.load(Relaxed) {
                     let _ = notify.try_send(Notice::Game(Event::Failed(reason)));
                 }
@@ -280,9 +284,15 @@ fn run(
     outgoing: &Receiver<Vec<u8>>,
     notify: &SyncSender<Notice>,
     state: &State,
+    _worker: &Arc<Worker>,
 ) -> &'static str {
     let mut session = Session::new(code.is_some(), Instant::now());
-    let Ok(mut socket) = Socket::connect(HOST, code.as_ref().map(|s| s.0.as_str())) else {
+    let Ok(mut socket) = Socket::connect(
+        HOST,
+        code.as_ref().map(|s| s.0.as_str()),
+        #[cfg(feature = "grpc")]
+        Arc::clone(_worker),
+    ) else {
         return session.failure();
     };
     drop(code);

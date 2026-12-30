@@ -417,7 +417,7 @@ mod tests {
     use crate::net::{Company, Net, pretend};
     use std::{cell::Cell, rc::Rc};
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(feature = "grpc", target_os = "macos", target_os = "windows"))]
     #[test]
     fn online_join_is_explicit_and_the_pad_can_enter_and_clear_an_invite() {
         let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
@@ -484,7 +484,7 @@ mod tests {
         assert!(!game.lobby.entering && game.lobby.address.is_empty());
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(feature = "grpc", target_os = "macos", target_os = "windows"))]
     #[test]
     fn online_host_shows_only_the_active_invite() {
         let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();

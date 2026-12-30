@@ -32,8 +32,15 @@ def crates(target):
                    "--target", target, "--edges", "normal,build",
                    "--prefix", "none", "--format", "{p}", *features)
     wanted = {tuple(row.split()[:2]) for row in tree.splitlines()}
+    # Build scripts run on the host. For example, cross-building AWS-LC for
+    # Windows on macOS pulls in host libc and pkg-config. Include both when
+    # resolving metadata, then select only the packages in the tree above.
+    platforms = ["--filter-platform", target]
+    host = command("rustc", "--print", "host-tuple")
+    if host != target:
+        platforms.extend(["--filter-platform", host])
     graph = json.loads(command("cargo", "metadata", "--offline", "--locked",
-                               "--format-version", "1", "--filter-platform", target, *features))
+                               "--format-version", "1", *platforms, *features))
     for pkg in sorted(graph["packages"], key=lambda p: p["id"]):
         pair = pkg["name"], "v" + pkg["version"]
         if pair not in wanted:

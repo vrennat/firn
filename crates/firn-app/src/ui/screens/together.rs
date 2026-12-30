@@ -462,7 +462,14 @@ fn compact_tailscale_choices_and_keypad_work_for_both_input_families() {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(
+    test,
+    any(
+        all(feature = "grpc", not(target_arch = "wasm32")),
+        target_os = "macos",
+        target_os = "windows"
+    )
+))]
 #[test]
 fn online_invites_fit_the_small_screen_and_paste_never_starts_a_connection() {
     let mut game = GameSession::new_sync(Default::default(), false).unwrap();

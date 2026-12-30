@@ -2,7 +2,7 @@
 
 Ski from the summit to the village, catch the gondola and follow your tracks
 back down. Firn is a freeride skiing game in Rust with 13 connected runs on
-Alderhorn, three terrain parks, offline skiers and two-player skiing over LAN or Tailscale.
+Alderhorn, three terrain parks, offline skiers and two-player skiing.
 
 https://github.com/user-attachments/assets/79ad134e-5807-4bd7-8346-f835b7413a5d
 
@@ -171,7 +171,13 @@ snow run past the skier, use `--capture spray-sluff` with
 
 Use the same build and open **Ski together** on the title screen.
 
-- **Online with a friend on Mac or Windows** — Both computers need to be
+- **Online by invitation** (desktop builds from this branch) — Choose
+  **Host online** and **Copy invite**. Send the code privately to one friend.
+  They choose **Join online**, **Paste**, then **Join**. The first person
+  to use the code gets the spot. The code expires after two minutes.
+  Cloudflare relays the game for up to an hour. Neither player needs a VPN
+  or an open router port. The 0.1.0 download predates online invites.
+- **With Tailscale on Mac or Windows** — Both computers need to be
   on the same trusted Tailscale network and able to reach each other on
   TCP port 47811. Pick **Host with Tailscale** on one computer and **Join
   with Tailscale** on the other. Each player enters the other computer’s
@@ -199,8 +205,8 @@ If the system asks whether the game may use the local network or accept connecti
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
 pins alone. Both skiers leave tracks you can ski across. You share the same
-mountain and weather. If one of you leaves, the other skis on. You can
-join again at any time.
+mountain and weather. If one of you leaves, the other skis on. For another
+online run, disconnect and share a new invite.
 
 Firn has no account or password check. In Tailscale mode it accepts only
 the specified peer address over the tunnel. In local mode, anyone on the

@@ -1,10 +1,42 @@
 # Multiplayer
 
-Two native games can ski together on a trusted home network. Players can
-also pair over an existing Tailscale network on macOS and Windows. Each
-skier sees the other’s turns and spray, and both can ski over shared tracks.
+Use the same build on both computers. Each skier sees the other’s turns
+and spray, and both can ski over shared tracks. The game connects only
+when you ask to host or join.
 
 ## Playing online with one friend
+
+Desktop builds from this branch support private invites on macOS, Windows
+and Linux. The 0.1.0 release predates this feature.
+
+1. In **Ski together**, choose **Host online**, then **Copy invite**.
+2. Send the 32-character code to your friend privately. Anyone with the
+   code can take the one spot until it is claimed or two minutes pass.
+3. Your friend chooses **Join online**, pastes or types the code and
+   selects **Join**. Both players can choose **Meet at Bell House** to
+   start together on the same snow.
+
+A room lasts up to one hour after the guest joins. If you lose the
+connection, you can keep skiing on your own. Choose **Disconnect** and
+create a new invite to pair again. Firn does not retry the code or admit
+a replacement. There are no accounts or identity checks.
+
+Both clients make an outgoing gRPC call over HTTP/2 and TLS on port 443.
+The invite contains no address. Cloudflare terminates each connection
+and relays gameplay between the two clients. The relay can see the data,
+including the skiers’ gear, conditions, poses and tracks. It does not
+receive your local music, replay files or video clips. The room is held
+in memory. It cannot restore a session after a restart.
+
+The default desktop transport is in `net/internet/grpc.rs`. Mac and
+Windows developers can build with `--no-default-features` to test the
+older WebSocket transport. Both transports can share a room. The game
+never switches transports automatically.
+
+## Direct connections
+
+Local play uses a trusted home network. For an existing Tailscale network
+on macOS or Windows, use the two Tailscale choices instead.
 
 In **Ski together**, choose **Host with Tailscale** and **Join with Tailscale**.
 Each player enters the other player’s Tailscale IPv4 address. The command-line
@@ -16,12 +48,15 @@ This is a separate connection mode. The game checks which local address
 would reach the given peer, verifies the active tunnel interface and binds
 to both that address and interface. Only the named peer can play. The
 host listens on TCP 47811. A changed route ends the session. Tailscale
-handles transport and peer access, which can include a relay. Firn has no
-public room directory, pairing code or independent identity check. Do not
-forward ports or give a stranger access to your private network.
+handles transport and peer access, which can include a relay. Direct
+connections do not use invitation codes. Do not forward ports or give
+a stranger access to your private network.
 
-Two independent designs (Astra and Carbon, 2026-12-24) were compared. This is
-the combined plan.
+## Design notes from 2026-12-24
+
+The following plan combines two proposals from Astra and Carbon. Public
+mountains, matchmaking and larger groups are still proposals. The current
+online room holds two invited players.
 
 ## Decided by Playtest, 2026-12-24
 
@@ -123,7 +158,8 @@ connects only when a player hosts or joins. Local Skiers run offline.
 | Host, join, meet on Alderhorn and disconnect | `game/lobby.rs`, `ui/screens/together.rs` |
 | The conversation: who speaks, when, and what the corner says | `net/mod.rs` |
 | Bytes of a message, and every check on them | `net/wire.rs` |
-| The connection, behind the small trait `Link`. A WebSocket would be a second one | `net/tcp.rs` |
+| Local and Tailscale connections | `net/tcp.rs` |
+| Invite handling and relay transports | `net/internet.rs`, `net/internet/` |
 | When and where the other skier is drawn | `net/partner.rs` |
 | Tracks: cut them out of the poses of the skis, press them into the snow | `cuts.rs`, `ride/guest.rs` |
 | Send tracks, count them, ask again for lost ones, and the limits | `net/tracks.rs` |
