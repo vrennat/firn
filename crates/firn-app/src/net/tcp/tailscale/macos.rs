@@ -32,6 +32,36 @@ fn select(local: Ipv4Addr, entries: &[Address]) -> Option<u32> {
     paired.then_some(own.index)
 }
 
+/// # Safety
+/// `addr` must point to a readable Darwin sockaddr header and its advertised
+/// payload, as returned by getifaddrs. No additional alignment is required.
+unsafe fn interface_ip(addr: *const libc::sockaddr) -> Option<IpAddr> {
+    use std::ptr::addr_of;
+
+    // SAFETY: only the two header bytes and the matching family's address
+    // bytes are read. The OS can pack these records on byte boundaries.
+    // Never form an aligned reference or copy unspecified padding.
+    unsafe {
+        let len = usize::from(addr_of!((*addr).sa_len).read_unaligned());
+        if len < 2 {
+            return None;
+        }
+        match i32::from(addr_of!((*addr).sa_family).read_unaligned()) {
+            libc::AF_INET if len >= size_of::<libc::sockaddr_in>() => {
+                let v4 = addr.cast::<libc::sockaddr_in>();
+                let raw = addr_of!((*v4).sin_addr.s_addr).read_unaligned();
+                Some(IpAddr::V4(Ipv4Addr::from(raw.to_ne_bytes())))
+            }
+            libc::AF_INET6 if len >= size_of::<libc::sockaddr_in6>() => {
+                let v6 = addr.cast::<libc::sockaddr_in6>();
+                let raw = addr_of!((*v6).sin6_addr.s6_addr).read_unaligned();
+                Some(IpAddr::V6(Ipv6Addr::from(raw)))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(super) fn interface(local: Ipv4Addr) -> Option<u32> {
     let mut list = std::ptr::null_mut();
     let mut entries = Vec::new();
@@ -49,17 +79,8 @@ pub(super) fn interface(local: Ipv4Addr) -> Option<u32> {
             if item.ifa_addr.is_null() || item.ifa_name.is_null() {
                 continue;
             }
-            let len = (*item.ifa_addr).sa_len as usize;
-            let ip = match i32::from((*item.ifa_addr).sa_family) {
-                libc::AF_INET if len >= size_of::<libc::sockaddr_in>() => {
-                    let addr = &*item.ifa_addr.cast::<libc::sockaddr_in>();
-                    IpAddr::V4(Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes()))
-                }
-                libc::AF_INET6 if len >= size_of::<libc::sockaddr_in6>() => {
-                    let addr = &*item.ifa_addr.cast::<libc::sockaddr_in6>();
-                    IpAddr::V6(Ipv6Addr::from(addr.sin6_addr.s6_addr))
-                }
-                _ => continue,
+            let Some(ip) = interface_ip(item.ifa_addr) else {
+                continue;
             };
             let name = CStr::from_ptr(item.ifa_name).to_bytes();
             let flags = (libc::IFF_UP | libc::IFF_RUNNING | libc::IFF_POINTOPOINT) as u32;
@@ -176,6 +197,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packed_interface_addresses_need_no_alignment_and_reject_short_records() {
+        use std::mem::offset_of;
+        #[repr(align(4))]
+        struct Bytes([u8; 1 + size_of::<libc::sockaddr_in6>()]);
+        let mut storage = Bytes([0; 1 + size_of::<libc::sockaddr_in6>()]);
+        let bytes = &mut storage.0[1..];
+        assert!(!bytes.as_ptr().cast::<libc::sockaddr_in>().is_aligned());
+        assert!(!bytes.as_ptr().cast::<libc::sockaddr_in6>().is_aligned());
+        let v4 = Ipv4Addr::new(100, 73, 1, 2);
+        let v6: Ipv6Addr = "fd7a:115c:a1e0::123".parse().unwrap();
+        let mut check = |family: i32, size: usize, offset: usize, raw: &[u8], ip| {
+            bytes[1] = family as u8;
+            bytes[offset..offset + raw.len()].copy_from_slice(raw);
+            for len in [0, 1, size - 1, size] {
+                bytes[0] = len as u8;
+                // SAFETY: initialized storage covers both families and the full header.
+                let parsed = unsafe { interface_ip(bytes.as_ptr().cast()) };
+                assert_eq!(parsed, (len == size).then_some(ip));
+            }
+        };
+        check(
+            libc::AF_INET,
+            size_of::<libc::sockaddr_in>(),
+            offset_of!(libc::sockaddr_in, sin_addr),
+            &v4.octets(),
+            IpAddr::V4(v4),
+        );
+        check(
+            libc::AF_INET6,
+            size_of::<libc::sockaddr_in6>(),
+            offset_of!(libc::sockaddr_in6, sin6_addr),
+            &v6.octets(),
+            IpAddr::V6(v6),
+        );
+    }
+
+    #[test]
     fn a_shared_range_address_needs_a_unique_live_tailscale_tunnel() {
         let local = Ipv4Addr::new(100, 73, 1, 2);
         let own = || Address {
@@ -237,7 +295,20 @@ mod tests {
         assert_eq!(at.ip(), route.local);
         let client = connect(route, at.port(), Duration::from_secs(1)).unwrap();
         host.set_nonblocking(true).unwrap();
-        let (server, _) = host.accept().unwrap();
+        // Darwin can complete the dial just before queuing the server end.
+        let until = std::time::Instant::now() + Duration::from_secs(1);
+        let server = loop {
+            match host.accept() {
+                Ok((server, _)) => break server,
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < until =>
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => panic!("loopback accept failed: {e}"),
+            }
+        };
         assert!(route.matches(&client) && route.matches(&server));
         let wrong = Route {
             peer: Ipv4Addr::new(100, 74, 1, 2),

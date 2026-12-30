@@ -239,7 +239,9 @@ impl Tcp {
 
     fn join_from(own: fn() -> Option<Ipv4Addr>, address: &str) -> Result<Self, String> {
         let at = Self::local_peer(own, address)?;
-        Self::start(None, move |shared| call(|| reach(own, at), shared))
+        Self::start(None, move |shared| {
+            call(|| reach(own, at).map_err(Failure::Retry), shared)
+        })
     }
 
     fn local_peer(own: fn() -> Option<Ipv4Addr>, address: &str) -> Result<SocketAddrV4, String> {
@@ -406,6 +408,20 @@ impl Caller {
     }
 }
 
+// Only an explicit new pairing may resume after the selected route changes.
+// Keep that outcome distinct from a dropped peer or a transient socket error.
+enum Failure {
+    RouteLost,
+    Retry(&'static str),
+    Setup,
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(_: std::io::Error) -> Self {
+        Self::Setup
+    }
+}
+
 const CLOSED: &str = "Nobody can connect to this computer";
 
 /// All who call now. It ends even if they never stop.
@@ -450,11 +466,16 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
             // Check the exact tunnel pair before reading even a greeting.
             let allowed = match shared.tunnel {
                 None => near(own, from),
-                Some(route) => {
-                    route.permits(own, from) && route.matches(&stream) && route.current()
-                }
+                Some(route) => route.permits(own, from) && route.matches(&stream),
             };
-            if !allowed || stream.set_nonblocking(true).is_err() {
+            if !allowed {
+                continue;
+            }
+            if !shared.current() {
+                shared.tell(number, Event::Failed(tailscale::LOST));
+                return;
+            }
+            if stream.set_nonblocking(true).is_err() {
                 continue;
             }
             let mut caller = Caller {
@@ -521,6 +542,10 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                 &mut turn_away,
                 shared,
             );
+            if matches!(done, Err(Failure::RouteLost)) {
+                shared.tell(number, Event::Failed(tailscale::LOST));
+                return;
+            }
             told = done.is_err().then_some(CLOSED);
             if let Some(why) = told {
                 shared.tell(number, Event::Failed(why));
@@ -530,15 +555,14 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
     }
 }
 
-fn call(connect: impl Fn() -> Result<TcpStream, &'static str>, shared: &Shared) {
+fn call(connect: impl Fn() -> Result<TcpStream, Failure>, shared: &Shared) {
     let mut patience = Patience::new();
     let mut told = None;
     let mut number = 0;
     while !shared.over() {
         number += 1;
-        // A machine that is asleep now may be there later, so nothing here is final.
-        let trouble = match connect() {
-            Ok(stream) => match talk(
+        let result = connect().and_then(|stream| {
+            talk(
                 &stream,
                 number,
                 vec![],
@@ -546,11 +570,16 @@ fn call(connect: impl Fn() -> Result<TcpStream, &'static str>, shared: &Shared) 
                 &mut patience,
                 &mut || (),
                 shared,
-            ) {
-                Ok(()) => None,
-                Err(_) => Some("The connection to your friend could not be set up"),
-            },
-            Err(why) => Some(why),
+            )
+        });
+        let trouble = match result {
+            Ok(()) => None,
+            Err(Failure::RouteLost) => {
+                shared.tell(number, Event::Failed(tailscale::LOST));
+                return;
+            }
+            Err(Failure::Setup) => Some("The connection to your friend could not be set up"),
+            Err(Failure::Retry(why)) => Some(why),
         };
         if trouble != told
             && let Some(why) = trouble
@@ -592,9 +621,9 @@ fn talk(
     patience: &mut Patience,
     meanwhile: &mut dyn FnMut(),
     shared: &Shared,
-) -> std::io::Result<()> {
+) -> Result<(), Failure> {
     if !shared.current() {
-        return Err(ErrorKind::NotConnected.into());
+        return Err(Failure::RouteLost);
     }
     stream.set_nonblocking(false)?;
     stream.set_nodelay(true)?;
@@ -613,15 +642,17 @@ fn talk(
             stream: closing,
         });
         // The game may have ended in between, with nobody left to hang up.
-        if !shared.over() {
+        let result = if !shared.over() {
             shared.tell(number, Event::Opened);
-            let end = read(stream, number, held, first, patience, meanwhile, shared);
-            shared.tell(number, end);
-        }
+            read(stream, number, held, first, patience, meanwhile, shared)
+                .map(|end| shared.tell(number, end))
+        } else {
+            Ok(())
+        };
         // The writer notices either of these, and nothing goes on before it has.
         let _ = stream.shutdown(Shutdown::Both);
         hold(&shared.line).take();
-        Ok(())
+        result
     })
 }
 
@@ -652,7 +683,7 @@ fn read(
     patience: &mut Patience,
     meanwhile: &mut dyn FnMut(),
     shared: &Shared,
-) -> Event {
+) -> Result<Event, Failure> {
     let mut glanced = Instant::now();
     let mut checked = glanced;
     let mut cutter = Cutter::default();
@@ -687,11 +718,11 @@ fn read(
         held.clear();
         let now = Instant::now();
         if whole.is_err() || shared.over() || now > until || now - heard > SILENCE {
-            return end;
+            return Ok(end);
         }
         if now - checked >= BEAT {
             if !shared.current() {
-                return Event::Failed(tailscale::LOST);
+                return Err(Failure::RouteLost);
             }
             checked = now;
         }
@@ -700,14 +731,14 @@ fn read(
             meanwhile();
         }
         match stream.read(&mut some) {
-            Ok(0) => return end,
+            Ok(0) => return Ok(end),
             Ok(count) => {
                 held.extend_from_slice(&some[..count]);
                 heard = Instant::now();
             }
             Err(e) => match e.kind() {
                 ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {}
-                _ => return end,
+                _ => return Ok(end),
             },
         }
     }
@@ -804,6 +835,69 @@ mod tests {
         wait(host, "guest", |e| *e == Event::Opened);
         host.send(hello());
         guest
+    }
+
+    fn assert_lost(mut tcp: Tcp) {
+        let worker = tcp.worker.as_ref().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !worker.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let finished = worker.is_finished();
+        assert_eq!(tcp.next(), Some(Event::Failed(tailscale::LOST)));
+        assert!(finished, "a recovered route must not restart this pairing");
+        assert!(tcp.next().is_none() && hold(&tcp.shared.line).is_none());
+    }
+
+    #[test]
+    fn route_loss_while_dialing_ends_the_joiner() {
+        // Before a dial, after it, after an ordinary retry, and when only
+        // the platform's own bind-time interface check observed the loss.
+        for (after, error) in [
+            (0, ErrorKind::ConnectionRefused),
+            (1, ErrorKind::ConnectionRefused),
+            (2, ErrorKind::ConnectionRefused),
+            (usize::MAX, ErrorKind::AddrNotAvailable),
+        ] {
+            let route = Route::loopback();
+            let tcp = Tcp::start(Some(route), move |shared| {
+                Route::fail_once(after);
+                call(|| route.dial(|| Err(error.into())), shared);
+            })
+            .unwrap();
+            assert_lost(tcp);
+        }
+    }
+
+    #[test]
+    fn route_loss_at_talk_entry_and_while_reading_ends_the_joiner() {
+        for after in [0, 1] {
+            let listener = TcpListener::bind((HERE, 0)).unwrap();
+            let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (_other, _) = listener.accept().unwrap();
+            let tcp = Tcp::start(Some(Route::loopback()), move |shared| {
+                Route::fail_once(after);
+                call(|| Ok(stream.try_clone().unwrap()), shared);
+            })
+            .unwrap();
+            assert_lost(tcp);
+        }
+    }
+
+    #[test]
+    fn route_loss_at_accept_talk_entry_and_reading_ends_the_host() {
+        for after in [0, 1, 2] {
+            let listener = TcpListener::bind((HERE, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let mut other = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            other.write_all(&framed(&hello())).unwrap();
+            let tcp = Tcp::start(Some(Route::loopback()), move |shared| {
+                Route::fail_once(after);
+                listen(&listener, HERE, shared);
+            })
+            .unwrap();
+            assert_lost(tcp);
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! lookup sends no packets. The platform pins both sockets to that interface.
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 
-use super::{ANSWER, PORT, Tcp, call, from_here_to};
+use super::{ANSWER, Failure, PORT, Tcp, call, from_here_to};
 use crate::net::{Role, tailscale_address};
 
 #[cfg(target_os = "macos")]
@@ -37,7 +37,27 @@ pub(super) struct Route {
     interface: u32,
 }
 
+#[cfg(test)]
+thread_local! {
+    // A single failed probe on this worker. The next one would succeed.
+    static FLAP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 impl Route {
+    #[cfg(test)]
+    pub(super) fn loopback() -> Self {
+        Self {
+            local: Ipv4Addr::LOCALHOST,
+            peer: Ipv4Addr::LOCALHOST,
+            interface: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn fail_once(after: usize) {
+        FLAP.set(Some(after));
+    }
+
     fn find(peer: Ipv4Addr) -> Option<Self> {
         Self::resolve(peer, from_here_to, platform::interface)
     }
@@ -63,6 +83,13 @@ impl Route {
     }
 
     pub(super) fn current(self) -> bool {
+        #[cfg(test)]
+        if self == Self::loopback()
+            && let Some(left) = FLAP.get()
+        {
+            FLAP.set(Some(left.wrapping_sub(1)));
+            return left != 0;
+        }
         Self::find(self.peer) == Some(self)
     }
 
@@ -75,16 +102,28 @@ impl Route {
             && stream.peer_addr().is_ok_and(|at| at.ip() == self.peer)
     }
 
-    fn connect(self) -> Result<TcpStream, &'static str> {
+    pub(super) fn dial(
+        self,
+        connect: impl FnOnce() -> std::io::Result<TcpStream>,
+    ) -> Result<TcpStream, Failure> {
         if !self.current() {
-            return Err(LOST);
+            return Err(Failure::RouteLost);
         }
-        let stream = platform::connect(self, PORT, ANSWER)
-            .map_err(|_| "Waiting for the Tailscale host. Check the address and permissions.")?;
-        if !self.matches(&stream) || !self.current() {
-            return Err(LOST);
+        // A failed dial can itself be the first sign of a route change.
+        match connect() {
+            Ok(stream) if self.matches(&stream) && self.current() => Ok(stream),
+            Ok(_) => Err(Failure::RouteLost),
+            Err(e) if self.binding_lost(&e) => Err(Failure::RouteLost),
+            Err(_) => Err(Failure::Retry(
+                "Waiting for the Tailscale host. Check the address and permissions.",
+            )),
         }
-        Ok(stream)
+    }
+
+    fn binding_lost(self, error: &std::io::Error) -> bool {
+        // Windows also checks the interface inside bind. Honor that failure
+        // even if a fresh route lookup would already succeed again.
+        error.kind() == std::io::ErrorKind::AddrNotAvailable || !self.current()
     }
 }
 
@@ -94,8 +133,13 @@ impl Tcp {
             .ok_or("Check Tailscale is on and use your friend’s Tailscale IPv4.")?;
         match role {
             Role::Host => {
-                let listener = platform::listen(route, PORT)
-                    .map_err(|_| "Can’t host on Tailscale. Check for another game.")?;
+                let listener = platform::listen(route, PORT).map_err(|e| {
+                    if route.binding_lost(&e) {
+                        LOST
+                    } else {
+                        "Can’t host on Tailscale. Check for another game."
+                    }
+                })?;
                 if listener.local_addr().ok() != Some(SocketAddrV4::new(route.local, PORT).into())
                     || !route.current()
                 {
@@ -103,7 +147,12 @@ impl Tcp {
                 }
                 Self::serve(listener, route.local, Some(route)).map(|(tcp, _)| tcp)
             }
-            Role::Join => Self::start(Some(route), move |shared| call(|| route.connect(), shared)),
+            Role::Join => Self::start(Some(route), move |shared| {
+                call(
+                    || route.dial(|| platform::connect(route, PORT, ANSWER)),
+                    shared,
+                )
+            }),
         }
     }
 }
