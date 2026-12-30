@@ -1,62 +1,40 @@
-// Read one of the twelve live bands. The lower four flex the
-// snow and the higher bands lift the rim of the bowl.
+// Read one of the twelve live bands around each airborne cue.
 fn bandLevel(k:u32) -> f32 {
     return song.spectrum[k/4u][k%4u];
 }
 
-fn spectrumEnergy() -> vec3f {
-    let weight=vec4f(.25);
-    return vec3f(dot(song.spectrum[0],weight),dot(song.spectrum[1],weight),dot(song.spectrum[2],weight));
-}
-
-// A fold of light travels out across each bank on a beat. Neighbouring
-// vertices share position and height, like a continuous contour in the
-// snow. Keep the open face and both sides of each fork free of geometry.
-fn swell(index:u32) -> Glider {
-    let slot=index/144u;
-    let root=song.fans[slot];
+// Three leaning sheets share each beat plane. Light them far to near
+// and let the snow hide the bases as they pass behind a rise.
+fn beamCurtain(index:u32) -> Glider {
+    let slot=8u-index/36u;
     let beat=song.waves[slot];
-    if beat.z<.01 {
-        return Glider(vec4f(0.,0.,0.,1.),vec4f(0.),9u,1.);
-    }
-    let side=select(-1.,1.,index%144u>=72u);
+    let show=smoothstep(.08,.53,beat.x)*(1.-smoothstep(1.64,2.36,beat.x));
+    if show<=0. {return Glider(vec4f(0.,0.,0.,1.),vec4f(0.),9u,1.);}
+    let root=song.fans[slot];
+    let side=select(-1.,1.,index%36u>=18u);
     let j=index%6u;
-    let k=(index/6u)%12u+select(0u,1u,j==2u || j>=4u);
-    let u=f32(k)/12.;
-    let h=select(-1.,1.,j==1u || j==3u || j==5u);
-    // The inner shoulder plays the live bass. The outer tips carry
-    // the earlier high frequencies away from the passing beat.
-    let trace=radianceAt(u,.39*u);
-    let level=.5*bandLevel(min(11u,k))+.5*trace.x;
-    let bass=bandLevel(1u);
-    let phase=song.sky[0].w;
-    let bow=sin(u*3.141593);
-    let offset=root.x*.051+song.prism.z*3.+side*.74;
-    let rise=brush(beat.x-.084+.25*u,.26);
-    let crest=.55+.45*cos(4.9*u+offset-phase*.84);
-    let across=10.6+23.*u+bow*(2.6*sin(offset-phase*.91)+2.1*rise);
-    let v=saturate((across-6.8)/21.);
-    let y=mix(mix(root.y,root.z,saturate(2.*v)),root.w,saturate(2.*v-1.));
-    let z=root.x-2.9*bow+3.4*u;
-    let lift=bow*(.47+4.1*crest+2.4*level+2.*bass+3.7*rise+3.*trace.y);
-    let thickness=.76+.95*crest+1.36*rise+1.1*level;
-    let p=vec3f(axisX(z)+side*across, y+.27+lift+h*thickness,z);
-    let show=smoothstep(-.27,.08,beat.x)*(1.-smoothstep(1.73,2.38,beat.x));
-    let heat=.5+.49*sin(5.6*u+offset+phase*1.4+1.4*trace.y);
-    let strength=bow*(.43+.43*level+.24*song.music.x+.38*rise+.39*trace.y)*show*song.timing.y;
-    return Glider(onScreen(p-frame.eye.xyz),vec4f(h,u,heat,strength),9u,1.);
+    let edge=select(-1.,1.,j==1u || j==3u || j==5u);
+    let h=select(0.,1.,j==2u || j>=4u);
+    let u=.5*f32((index/6u)%3u);
+    let note=radianceAt(.09+.8*u,.36*u);
+    let rise=brush(beat.x-.53-.31*u,.36);
+    let spread=4.+9.*song.balance.y+6.*u+2.*sin(root.x*.05+song.sky[0].w);
+    let x=13.8+12.*u+h*spread+edge*(1.9+1.7*h);
+    let z=root.x+5.*h;
+    let floorY=mix(root.z,root.w,u);
+    let y=floorY-2.+h*(15.+11.*u+12.*song.music.x+5.*rise);
+    let p=vec3f(axisX(z)+side*x,y,z);
+    let hue=.48+side*(.08+.39*u);
+    let power=show*beat.z*song.timing.y*song.cue.w*(.36+.36*rise+.37*note.x+.22*note.y);
+    return Glider(onScreen(p-frame.eye.xyz),vec4f(edge,h,hue,power),9u,1.);
 }
 
-fn crestLight(uv:vec4f)->vec4f {
-    let edge=uv.x;
-    let strand=sin(8.*uv.y+song.sky[0].w*1.36);
-    let sheen=brush(edge-.17*strand,.124)+.38*brush(edge,.52);
-    let echo=brush(edge+.46+.19*strand,.066)+.58*brush(edge-.51,.074);
-    let ink=polarDye(uv.z);
-    let frost=ink+.24*vec3f(.41,.81,1.)*sheen;
-    let light=mix(frost,polarDye(1.-uv.z),saturate(echo));
-    let fade=1.-smoothstep(.68,1.,abs(edge));
-    return vec4f(light,min(.81,(.65*sheen+.47*echo)*uv.w)*fade);
+fn curtainLight(uv:vec4f) -> vec4f {
+    let h=uv.y;
+    let veil=(1.-smoothstep(.1,1.,abs(uv.x)))*(1.-smoothstep(.06,1.,h));
+    let slit=brush(uv.x+.46,.084)*brush(h,.37);
+    let ink=mix(dispersion(uv.z),prismMint(),.32*h);
+    return vec4f(ink+.36*slit,min(.72,(.46*veil+.64*slit)*uv.w));
 }
 
 // The front row is the current instant. Each step up a ray takes
@@ -97,122 +75,92 @@ fn polarDye(heat:f32) -> vec3f {
     return mix(mix(cold,seam,smoothstep(.21,.49,heat)),hem,smoothstep(.49,.71,heat));
 }
 
-// The beat leaves the course and opens a bow on each side of the
-// skier. Its two rims travel together for half a second. Crossfade the
-// overlapping wakes before the oldest one leaves the beat list.
-fn wakeFront(distance:f32, foot:f32) -> vec2f {
-    var light=vec2f(0.);
-    for(var i=0u;i<3u;i++) {
-        let beat=song.waves[i];
-        if beat.z<.001 || beat.x>.09 { break; }
-        let t= -beat.x;
-        let gap=distance-1.8-(33.+8.*song.music.x)*t;
-        let rise=smoothstep(-.09,.072,t)*(1.-smoothstep(.31,.545,t));
-        let span=.49+.93*foot+.73*max(0.,t);
-        let curl=brush(gap,span)+.47*brush(gap,2.9*span);
-        let echo=brush(gap+1.93,span*.62)+.48*brush(gap+3.4,span*.52);
-        light+=vec2f(curl,echo)*beat.z*rise;
+// Split a blue-green inner edge through the cool half of the spectrum
+// on one bank and the warm half on the other. Work in linear light.
+fn dispersion(hue:f32) -> vec3f {
+    let wheel=abs(fract(hue+vec3f(0.,.666667,.333333))*6.-3.);
+    let rgb=saturate(wheel-1.);
+    return rgb*rgb+.012;
+}
+
+// A single broad ribbon separates into three lanes around the outside
+// of each turn. Keep their paths fixed to the ridge as the colour flows.
+fn tide(w:vec3f, offset:f32, foot:f32, d:f32, ray:vec3f) -> vec3f {
+    let x=abs(offset);
+    let near=(1.-smoothstep(82.,158.,d))*song.timing.y;
+    if near<.001 || x<1.8 {return vec3f(0.);}
+    let side=sign(offset);
+    let outside=.5-.5*side*cos(w.z*song.bend.y);
+    let bow=sin(.032*w.z+side*1.6+song.prism.z*7.);
+    // Widen around the fork and open both sides through the big gaps.
+    let lip=w.z-song.fork.x;
+    let fork=max(0.,-side*song.fork.z)*smoothstep(-57.,-12.,lip)*(1.-smoothstep(5.,35.,lip));
+    let jump=song.flight;
+    let lift=step(1.,jump.z)*smoothstep(-62.,0.,w.z-jump.x)*(1.-smoothstep(0.,61.,w.z-jump.z));
+    let padding=3.45*fork+3.*lift;
+    let inner=6.4+.62*bow+.45*outside+padding;
+    let width=5.8+4.3*outside+1.4*bow;
+    let u=(x-inner)/width;
+    let margin=smoothstep(1.8,4.65,x-padding);
+    let room=smoothstep(.96,3.7,length((w-song.feet.xyz).xz*vec2f(1.,.46)));
+    let fade=near*margin*room*(1.-smoothstep(31.,44.,x));
+    if fade<.001 {return vec3f(0.);}
+
+    let phase=song.sky[0].w;
+    let flow=.052*sin(w.z*.021-phase*.57+side);
+    // Reflect the spectrum back into the near corners of the chase view.
+    let hue=.49+flow+side*(.045+.48*saturate(max(u,-1.43*u)));
+    let dye=dispersion(hue);
+    let cold=vec3f(.044,.34,1.);
+    let tint=mix(dye,cold,.52*song.cue.y);
+    let aa=.026+.38*foot/width;
+    let strip=smoothstep(-aa,aa,u)*(1.-smoothstep(.93-aa,1.+aa,u));
+    let split=min(abs(u-.29-.062*bow),abs(u-.63+.07*bow));
+    let shade=smoothstep(.01,.034+aa,split);
+    let lanes=strip*(.19+.81*shade)*(.84-.38*saturate(u));
+    var power=.29+.31*song.music.x;
+    if strip>0. {
+        let band=radianceAt(u,.012*max(0.,w.z-song.feet.z));
+        power+=.23*band.x+.15*band.y;
     }
-    return light;
+    let body=tint*lanes*power;
+    // Subdivisions run along the inlay, leaving the broad bands steady.
+    let edge=x-inner;
+    var pulse=0.;
+    if abs(edge)<2. {
+        let hit=percussion((w.z-song.feet.z+4.)/54.,.078);
+        pulse=select(hit.x,hit.y,side>0.)*(1.-smoothstep(.8,2.,abs(edge)));
+    }
+    let seam=brush(edge,.096+.31*foot)+.21*brush(edge,.49);
+    let line=mix(dye,vec3f(.63,.89,1.),.34+.56*song.cue.y);
+    let thread=line*seam*(.43+.33*outside+.57*pulse);
+    let outer=brush(u-1.09-.07*bow,.043+aa);
+    let lipColor=dispersion(.49+flow+side*.54)*outer*(.22+.32*song.music.x);
+
+    // Broken, grazing reflections on the snow between the seams. Blur
+    // them along the grade so the grooves in the original snow survive.
+    let mirror=reflect(ray,driftNormal(w));
+    let ripple=sin(w.z*.21+w.x*1.75+bow);
+    let gleam=brush(mirror.y+.065+.051*ripple,.34);
+    let pool=brush(u+.11,.52)+.54*brush(u-1.32,.52);
+    let wash=mix(tint,vec3f(1.,.082,.19),.56*song.cue.z);
+    let glass=wash*pool*(.035+(.11+.08*song.cue.x)*gleam)*(.8+.2*ripple);
+    return (body+thread+lipColor+glass)*fade;
 }
 
-// Reflect the curtain, then let each frequency flow across the bowl
-// in source time. Most of the colour lives outside the guide lines.
-fn tide(w:vec3f, x:f32, foot:f32, d:f32, ray:vec3f) -> vec3f {
-    let open=smoothstep(1.28,4.55,x)*smoothstep(.97,3.7,abs(w.x-song.body.x));
-    let near=(1.-smoothstep(69.,142.,d))*(1.-smoothstep(.21,.73,foot));
-    if near*song.timing.y<.001 { return vec3f(0.); }
-    let phase=song.sky[0].w;
-    let section=song.music.x;
-    let energy=spectrumEnergy();
-    let a=sin(.117*w.z+.31*w.x+.82*phase);
-    let b=cos(.084*w.z-.39*w.x-.58*phase+.82*a);
-    let wave=.63*a+.37*b;
-    let swell=sin(.17*w.z+.48*w.x+1.58*wave-.68*phase);
-    let normal=driftNormal(w);
-    let mirror=reflect(ray,normal);
-    let u=atan2(mirror.x,mirror.z)+.128*wave;
-    let v=mirror.y+.19+.093*swell+.072*wave;
-    let image=polarLight(u,v,0.,1.);
-    let grazing=1.-saturate(abs(dot(ray,normal)));
-    let sheen=.28+.53*grazing*grazing;
-    let glass=image*sheen*(.73+.25*wave+.29*energy.y);
-
-    let ahead=w.z-song.body.z;
-    let fold=x+.062*ahead+1.74*wave+.74*swell;
-    let pitch=.5+.49*sin(.079*ahead+.23*x+.74*b-.96*phase);
-    let age=saturate(fold/39.);
-    let band=radianceAt(pitch,age)*(1.-smoothstep(.83,1.,age));
-    let front=wakeFront(fold,foot);
-    let hit=percussion((x+.13*ahead+.96*wave)/28.,.043+.025*foot);
-    let heat=.5+.49*sin(.32*x+.094*w.z-1.7*phase+1.33*swell+2.7*section);
-    let dye=polarDye(heat);
-    let rim=polarDye(1.-heat);
-    let roll=.132*w.z+.52*x+(1.46+.87*section)*wave+.89*swell
-        -1.74*phase+energy.x*.91+.93*band.y;
-    let width=.113+foot*.72;
-    let edge=brush(sin(roll),width);
-    let split=brush(sin(roll+.42+.17*b),width*.72);
-    let fine=brush(sin(2.*roll-.57*swell),width*.69)*(1.-smoothstep(.076,.31,foot));
-    let veins=dye*(.59*edge+.23*fine*energy.z)+rim*.39*split;
-    let current=veins*(.33+.42*section+.67*band.x+.63*band.y);
-    let surge=(dye*front.x+rim*front.y)*(.61+.39*energy.x+.45*band.y);
-    let pool=dye*(.07+.08*b+.052*swell+.32*band.y)*(.51+.73*section+.47*band.x);
-    let frost=frostField(w,x,foot,band,front);
-    let attack=polarDye(.04)*hit.x+polarDye(.95)*hit.y;
-    let snow=(.08+.31*open)*glass+(.36*current+.76*surge+.22*max(pool,vec3f(0.)))*open
-        +frost*(.44+.19*section)+attack*open*(.44+.37*section);
-    // Compress the overlaps without bleaching the individual strands.
-    return snow*(near*song.timing.y/(1.+.59*linearLight(snow)));
-}
-
-// A higher ribbon crosses the main curtains. The bands travel from
-// the hem along the folds, leaving the last 1.88 s of attacks visible.
-fn upperCurrent(ray:vec3f) -> vec3f {
-    let x=atan2(ray.x,ray.z);
-    let y=ray.y;
-    let phase=song.sky[0].w;
-    let section=song.music.x;
-    let p=phase*1.17+song.prism.z*4.;
-    let roll=sin(3.6*x+p*.94+.73*sin(5.2*x-.7*p));
-    let k=x+.11*roll-.18*y*sin(3.*x+1.3*p);
-    let wave=sin(7.4*k-1.46*p+.85*roll);
-    let hem=.163+.072*roll+.055*wave+.071*section+.074*song.sky[1].w;
-    let h=y-hem;
-    let pitch=.5+.494*sin(2.72*k-.62*p+.46*wave);
-    let age=saturate(.094+.34*abs(k)+1.7*h);
-    let band=radianceAt(pitch,age);
-    let edge=h-.041*band.x-.057*band.y;
-    let split=.039+.073*section+.022*wave+.059*band.y;
-    let stream=brush(edge,.009)+.34*brush(edge,.038);
-    let glint=brush(edge-split,.0062)+.46*brush(edge+split*.58,.0054);
-    let veil=brush(edge-.43*split,.57*split);
-    let rays=.5+.5*sin(104.*k+5.3*wave-3.7*p);
-    let heat=.5+.495*cos(6.*k+1.5*p+.92*wave+2.98*section);
-    let body=polarDye(heat)*(stream+veil*(.39+.51*rays));
-    let crown=polarDye(1.-heat)*(glint+.31*veil*rays);
-    let power=(.21+.39*section+.65*band.x+.84*band.y)*(.69+.31*roll);
-    return (body+.81*crown)*power;
-}
-
-fn halo(ray:vec3f, pole:vec3f, radius:f32)->vec3f {
-    if song.timing.y<.001 { return vec3f(0.); }
-    let trails=upperCurrent(ray)*smoothstep(.044,.143,radius);
-    if radius<.038 || radius>.28 { return trails*song.timing.y; }
-    let east=normalize(cross(vec3f(0.,1.,0.),pole));
-    let north=cross(pole,east);
-    let a=atan2(dot(north,ray),dot(east,ray));
-    let q=a+.14*song.sky[0].w;
-    let level=radianceAt(.5-.5*cos(2.*q),.037);
-    let reach=.088+.047*level.x+.091*level.y;
-    let radiusInIce=radius/(.9+.26*song.music.x+.09*song.sky[1].w);
-    let spoke=brush(sin(36.*q),.36)*smoothstep(.052,.081,radiusInIce)
-        *(1.-smoothstep(reach-.032,reach+.027,radiusInIce));
-    let r=radiusInIce-.122-.009*sin(q*3.);
-    let rim=brush(r,.0041)+.47*brush(r+.024,.0029);
-    let ice=polarDye(.52+.41*cos(q*3.));
-    let corona=ice*(.39*rim+.81*spoke)*(.39+.64*level.x+.49*level.y);
-    return (trails+corona*(1.-smoothstep(.22,.28,radius)))*song.timing.y;
+// A reward parts the snow along the direction of travel. The two
+// tapered edges follow the skis briefly and leave the contact dark.
+fn cutLight(w:vec2f, foot:f32, hit:vec4f, force:f32, dye:vec3f) -> vec3f {
+    let delta=w-hit.xy;
+    let along=song.along.xy;
+    let ahead=dot(delta,along)-hit.z*song.feet.w*.86;
+    let x=abs(dot(delta,vec2f(along.y,-along.x)));
+    let span=3.+hit.z*(7.+force*9.);
+    let t=ahead/span;
+    let gap=x-(1.1+hit.z*(5.+force*8.)+.41*ahead+.96*t*t);
+    let sliver=brush(gap,.12+foot*.38+.14*hit.z)+.22*brush(gap,.72);
+    let fade=smoothstep(.67,1.5,x)*(1.-smoothstep(.23,1.,abs(t)));
+    return dye*sliver*fade*hit.w*(.36+.48*force);
 }
 
 // A pair of rings runs towards the skis on the current trajectory.

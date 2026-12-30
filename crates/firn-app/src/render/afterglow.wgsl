@@ -20,7 +20,7 @@ struct Lights {
     bend: vec4f,
     flight: vec4f,
     ridges: array<vec4f,28>,
-    arches: array<vec4f,6>,
+    cue: vec4f, // glass, rims, panels, curtains
     gates: array<vec4f,8>,
     fork: vec4f,
     ice: array<vec4f,4>,
@@ -70,30 +70,27 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let xy = vec2f(f32(i & 1u)*4.-1., f32(i >> 1u)*4.-1.);
         return Glider(vec4f(xy,0.,1.), vec4f(xy,0.,0.),0u,1.);
     }
-    let icicles=28u*4u*18u;
-    let arches=select(0u,6u*32u*6u,song.prism.y>.5);
-    let curtains=select(0u,2u*100u*6u,song.prism.y>.5);
-    let wind=select(0u,12u*18u*6u,song.prism.y>.5);
-    let fans=select(0u,9u*144u,song.prism.y>.5);
-    let shards=select(0u,9u*288u*5u,song.prism.y>.5);
-    let rings=select(0u,9u*12u,song.prism.y>.5);
-    let currents=select(0u,4u*200u*6u,song.prism.y>.5);
-    let scenery=select(0u,icicles+arches+curtains+wind+currents+fans+rings+shards+8u*6u+4u*24u,song.prism.x>.5);
-    if i-3u<scenery {
-        if i-3u<icicles {return iceBlade(i-3u);}
-        if i-3u<icicles+arches {return flareWing(i-3u-icicles);}
-        if i-3u<icicles+arches+curtains {return boreal(i-3u-icicles-arches);}
-        if i-3u<icicles+arches+curtains+wind {return spindrift(i-3u-icicles-arches-curtains);}
-        let rest=i-3u-icicles-arches-curtains-wind;
-        if rest<shards {return iceFan(rest);}
-        if rest<shards+currents {return current(rest-shards);}
-        let k=rest-shards-currents;
-        if k<fans {return swell(k);}
-        if k<fans+rings {return airCue(k-fans);}
-        if k<fans+rings+8u*6u {return post(k-fans-rings);}
-        return crystal(k-fans-rings-8u*6u);
+    // Match Lights::vertices. Only the generated course uses scenery.
+    let animated=song.prism.y>.5;
+    let wind=select(0u,12u*18u*6u,animated);
+    let curtains=select(0u,9u*2u*3u*6u,animated && song.cue.w>0.);
+    let rings=select(0u,9u*2u*6u,animated);
+    var index=i-3u;
+    if song.prism.x>.5 {
+        let icicles=28u*4u*18u;
+        if index<icicles {return iceBlade(index);}
+        index-=icicles;
+        if index<wind {return spindrift(index);}
+        index-=wind;
+        if index<curtains {return beamCurtain(index);}
+        index-=curtains;
+        if index<rings {return airCue(index);}
+        index-=rings;
+        if index<8u*6u {return post(index);}
+        index-=8u*6u;
+        if index<4u*24u {return crystal(index);}
+        index-=4u*24u;
     }
-    let index = i-3u-scenery;
     let j = index % 6u;
     let along = select(0u, 1u, j == 2u || j >= 4u);
     let u = select(-1., 1., j == 1u || j == 3u || j == 5u);
@@ -262,47 +259,23 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             let wake=length(vec2f(x,z*.83))-(.38+age*25.);
             let sweep=brush(wake,.12+age*.49+foot*.23)+.16*brush(wake+.79,.15+foot*.26);
             let fade=smoothstep(0.,.073,age)*(1.-smoothstep(.16,.43,age));
-            // Keep the leading and trailing rims out of the skier's
-            // silhouette. A successful turn fills in just one flank.
+            // Keep both rims out of the skier's silhouette.
             let sides=.11+.89*smoothstep(.76,2.68,x);
             color+=paint*sweep*fade*(.366+.224*a.z)*(1.-song.music.w)*sides;
         }
     }
     // On regular mountains, keep the landing ring at the contact point.
     let land = song.touchdown;
-    if land.w > 0. && song.prism.x < .5 {
+    if land.w > 0. {
         color += .56*vec3f(.61,1.,.45)*land.w*ring(w.xz-land.xy,land.z,8.84,foot);
-    }
-    // A scored gate launches two feathered wakes. The first few metres
-    // move with the boots so the chase camera can see the contact.
-    if song.along.z>0. && abs(song.body.w)>.5 {
-        let age=song.reward.z;
-        let travelled=1.-exp(-3.6*age);
-        let side=-dot(delta,across);
-        let hand=smoothstep(-1.6,1.6,side);
-        let tint=mix(cold,mint,hand);
-        let arc=3.6+travelled*10.-x*.79+1.6*sin(.76*x-5.9*age);
-        let sweep=brush(z-arc,.31+.54*foot);
-        let aura=brush(z-arc,1.62);
-        let rake=abs(fract((z-arc+x)*.51)-.5);
-        let feathers=brush(rake,.085+.21*foot)*brush(z-arc+2.3,1.83);
-        let lead=1.-smoothstep(1.3,4.7,z-arc);
-        let clear=smoothstep(.68,2.28,x)*(1.-smoothstep(10.,18.,x))*lead;
-        let flourish=.48+.53*smoothstep(-.5,.5,sign(side)*song.body.w);
-        let line=tint*(.72*sweep+.31*aura+.73*feathers)+vec3f(.15,.34,.40)*sweep;
-        color+=line*(song.along.z*flourish*clear*(1.-song.music.w));
     }
     // Only edges and rail contacts draw a second arc on the snow.
     // Mid-air scores travel on the ski ribbons.
     if song.along.z > 0. && song.along.w < 2. {
         let delta = w.xz-song.reward.xy;
         let radius = ring(delta,song.reward.z,5.+song.along.w*1.28,foot);
-        let turn=song.body.w;
-        let side=-dot(delta,across)*turn;
-        let flare=mix(cold,mint,.5+.5*turn);
         let fill=mix(mint,vec3f(.61,1.,.45),song.along.w/3.);
-        let arc=select(.56*fill,flare*smoothstep(.39,1.47,side),abs(turn)>.5);
-        color += song.along.z*radius*arc;
+        color += song.along.z*radius*(.56*fill);
     }
     return color;
 }
@@ -343,18 +316,6 @@ fn illuminate(v:Glider) -> vec4f {
         let gap=length(relative-ray*dot(ray,relative));
         let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
-        if v.ski==14u {
-            shade=spireFacet(v.uv,v.halfWidth,panelPixel);
-            shade.w*=clear*smoothstep(6.,18.,1./v.pos.w);
-        }
-        if v.ski==13u {
-            shade=fanFacet(v.uv,v.halfWidth);
-            shade.w*=clear*smoothstep(5.,18.,1./v.pos.w);
-        }
-        if v.ski==12u {
-            shade=filaments(v.uv,panelPixel);
-            shade.w*=clear*smoothstep(8.,22.,1./v.pos.w);
-        }
         if v.ski==11u {
             shade.w*=smoothstep(.29,.61,gap)*smoothstep(.65,1.65,1./v.pos.w);
         }
@@ -363,7 +324,7 @@ fn illuminate(v:Glider) -> vec4f {
             shade.w*=smoothstep(.64,1.15,gap)*smoothstep(1.1,2.6,1./v.pos.w);
         }
         if v.ski==9u {
-            shade=crestLight(v.uv);
+            shade=curtainLight(v.uv);
             shade.w*=clear*smoothstep(5.,13.,1./v.pos.w);
         }
         if v.ski==8u {
@@ -379,7 +340,8 @@ fn illuminate(v:Glider) -> vec4f {
             let sweep=brush(sin(.19*(q.y-song.prism.w)+.065*span-.76*song.timing.x),.183);
             let color=shade.rgb+heat*(rim*(.056+.17*sweep)+.008*sweep)*
                 (.235+song.timing.w*.21+song.music.x*.25);
-            shade=vec4f(clearIce(color,song.timing.y*.71),visible);
+            let backdrop=1.-.47*(song.cue.y+song.cue.z)*song.timing.y;
+            shade=vec4f(clearIce(color,song.timing.y*.71),visible*backdrop);
         }
         if v.ski==7u {
             let edge=abs(v.uv.x);
@@ -389,18 +351,6 @@ fn illuminate(v:Glider) -> vec4f {
             let color=mix(ice,vec3f(.54,1.,.27),song.music.z);
             let alpha=spark*min(1.,v.uv.w)*smoothstep(.38,.86,length(xy))*song.timing.y;
             shade=vec4f(color*(.67+.69*spark),alpha);
-        }
-        if v.ski==6u {
-            shade=shimmer(v.uv);
-            shade.w*=.16+.84*clear;
-        }
-        if v.ski==5u {
-            let arc=abs(v.uv.x);
-            let fire=mix(prismIce(),prismMint(),v.uv.y);
-            let strands=brush(arc,.087)+brush(arc-.49,.035)*.55;
-            let halo=brush(arc,.45)*.4;
-            shade=vec4f(fire*(.71+strands*.78+.48*song.timing.w)+.45*strands,
-                min(1.,strands+halo)*v.uv.w*(.31+.69*clear));
         }
         return vec4f(shade.rgb*daylight(),(1.-blocked)*shade.w*(1.-song.counts.z));
     }

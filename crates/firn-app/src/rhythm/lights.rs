@@ -58,7 +58,8 @@ pub(super) struct Lights {
     flight: Vec4,
     // The valley's ice formations.
     ridges: [Vec4; 28],
-    arches: [Vec4; 6],
+    // Glass, low rims, warm panels and beat curtains in song time.
+    cue: Vec4,
     // Base of each slalom post in world space, then requested direction.
     gates: [Vec4; GATES],
     // Side hit alongside the next box. Lip, end and signed side.
@@ -98,6 +99,37 @@ pub(super) struct History {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
     x * x * (3. - 2. * x)
+}
+
+// Give each detected change a full dissolve, in step with the palette.
+// In a long section take a new look every sixteen measured beats, leaving
+// room for the next cut. A rest without beats holds the current scene.
+fn cue(changes: impl Iterator<Item = f64>, beats: &[f64], duration: f64, now: f64) -> Vec4 {
+    let looks = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W];
+    let mut index = 0;
+    let mut start = 0;
+    for end in changes.chain([duration]) {
+        let stop = beats.partition_point(|&at| at < end);
+        let phrases = beats[start..stop]
+            .iter()
+            .copied()
+            .skip(16)
+            .step_by(16)
+            .take_while(|&at| at + 4. < end);
+        for at in phrases.chain([end]) {
+            if at >= duration || now <= at - 1.32 {
+                return looks[index];
+            }
+            let next = (index + 1) % looks.len();
+            if now < at + 1.32 {
+                let t = smooth(0.5 + ((now - at) / 2.64) as f32);
+                return looks[index].lerp(looks[next], t);
+            }
+            index = next;
+        }
+        start = stop;
+    }
+    looks[index]
 }
 
 fn pair(s: &Snapshot, t: f32, rail: f32, accent: Vec4) -> Pair {
@@ -284,7 +316,7 @@ impl History {
             bend: Vec4::ZERO,
             flight: Vec4::ZERO,
             ridges: [Vec4::ZERO; 28],
-            arches: [Vec4::ZERO; 6],
+            cue: Vec4::ZERO,
             gates: [Vec4::ZERO; GATES],
             fork: Vec4::ZERO,
             ice: [Vec4::ZERO; 4],
@@ -362,10 +394,17 @@ impl Lights {
         self.sky = [ice.extend(motion.phase), hem.extend(motion.gust)];
         self.spectrum = motion.spectrum;
         if quiet || self.timing.y == 0. {
+            self.cue = Vec4::ZERO;
             self.spectrogram = bytemuck::Zeroable::zeroed();
             self.balance = Vec4::ZERO;
             self.strokes.fill(Vec4::ZERO);
         } else {
+            self.cue = cue(
+                line.chart.changes(),
+                &line.chart.beats,
+                line.duration,
+                line.time,
+            );
             line.chart.spectrogram(line.time, &mut self.spectrogram);
             self.balance = line.chart.balance(line.time);
             self.strokes = line.chart.strokes(line.time);
@@ -415,13 +454,12 @@ impl Lights {
                 && matches!(link.action, Move::Gate(_))
             {
                 let age = (line.time - link.at) as f32;
-                // Chips mark the beat. Let the pool of light open over a few frames.
+                // Chips mark the beat. Let the two edges open over a few frames.
                 let glow = smooth(age / 0.055) * (1. - smooth((age - 0.115) / 0.46));
                 self.ripple = link.point.as_vec2().extend(age).extend(glow);
             }
         }
-        // Carry every measured pulse through the valley, including
-        // beats spent holding a grab. A slalom ribbon matches its flag.
+        // The curtain and playable air cues share the same beat planes.
         let beats = &line.chart.beats;
         let first_beat = beats.partition_point(|at| *at < line.time - 0.55);
         self.waves.fill(Vec4::ZERO);
@@ -490,15 +528,6 @@ impl Lights {
                 8.5,
                 -8.5 * hill.arc.tangent(f.lip) as f32,
             );
-            for (i, arch) in self.arches.iter_mut().enumerate() {
-                let at = f.lip - 23. * i as f64;
-                *arch = Vec4::new(
-                    at as f32,
-                    hill.height(hill.arc.x(at) + 27., at) as f32,
-                    f.size as f32,
-                    1.,
-                );
-            }
         }
         if quiet {
             self.counts = Vec4::new(0., 0., stage.fade, self.counts.w);
@@ -511,25 +540,14 @@ impl Lights {
 
     pub fn vertices(&self) -> u32 {
         let geometry = if self.prism.x > 0. {
-            // Four crystals per row. The wings and two curtains of
-            // aurora have no geometry at all in reduced motion.
+            // Keep the same ranges and order as emit in afterglow.wgsl.
             let crystals = self.ridges.len() as u32 * 4 * 18;
-            let arches = self.arches.len() as u32 * 32 * 6;
-            let curtains = 2 * 100 * 6;
             let wind = 12 * 18 * 6;
-            // Each bank uses 16 five-segment strands and eight five-face ice spires.
-            let fans = WAVES as u32 * 2 * (12 + 24 * 5) * 6;
+            let curtains = u32::from(self.cue.w > 0.) * WAVES as u32 * 2 * 3 * 6;
             let rings = WAVES as u32 * 2 * 6;
-            let currents = 4 * 200 * 6;
             let flags = GATES as u32 * 6;
-            crystals
-                + flags
-                + self.ice.len() as u32 * 24
-                + if self.prism.y > 0. {
-                    arches + curtains + wind + currents + fans + rings
-                } else {
-                    0
-                }
+            let animated = u32::from(self.prism.y > 0.) * (wind + curtains + rings);
+            crystals + animated + flags + self.ice.len() as u32 * 24
         } else {
             0
         };
@@ -544,6 +562,93 @@ impl Lights {
 mod tests {
     use super::*;
     use crate::rhythm::{Chart, Stage, decode::Song, line::Impact, slalom};
+
+    #[test]
+    fn afterglow_shader_matches_lights() {
+        use std::mem::offset_of;
+        use wgpu::naga::{
+            TypeInner,
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+
+        // Pass::new plus the lens prepended by render::shader. Validate
+        // the entire module, including helpers unused by the current show.
+        let source = concat!(
+            include_str!("../lens.wgsl"),
+            include_str!("../light.wgsl"),
+            include_str!("../render/afterglow.wgsl"),
+            include_str!("../render/prism.wgsl"),
+            include_str!("../render/spectrum.wgsl"),
+            include_str!("../render/frost.wgsl")
+        );
+        let module = parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap();
+        let global = |name: &str| {
+            module
+                .global_variables
+                .iter()
+                .find(|(_, g)| g.name.as_deref() == Some(name))
+                .unwrap()
+                .1
+        };
+        for (slot, name) in ["frame", "original", "mountainDepth", "song"]
+            .iter()
+            .enumerate()
+        {
+            let binding = global(name).binding.unwrap();
+            assert_eq!((binding.group, binding.binding), (0, slot as u32));
+        }
+        let TypeInner::Struct { members, span } = &module.types[global("song").ty].inner else {
+            panic!("expected a Lights uniform");
+        };
+        assert_eq!(*span as usize, size_of::<Lights>());
+        for (name, offset) in [
+            ("cue", offset_of!(Lights, cue)),
+            ("gates", offset_of!(Lights, gates)),
+            ("spectrogram", offset_of!(Lights, spectrogram)),
+            ("strokes", offset_of!(Lights, strokes)),
+        ] {
+            let field = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap();
+            assert_eq!(field.offset as usize, offset, "{name}");
+        }
+    }
+
+    #[test]
+    fn lighting_holds_through_rests_and_anticipates_section_changes() {
+        let beats = (0..40).map(|i| i as f64 * 0.5).collect::<Vec<_>>();
+        let at = |now| cue([18., 26., 33.].into_iter(), &beats, 41., now);
+        assert_eq!(at(1.), Vec4::X);
+        assert_eq!(at(8.), (Vec4::X + Vec4::Y) * 0.5);
+        assert_eq!(at(16.), Vec4::Y); // Too close to the cut for a new phrase.
+        assert_eq!(at(18.), (Vec4::Y + Vec4::Z) * 0.5);
+        assert_eq!(at(22.), Vec4::Z);
+        assert_eq!(at(30.), Vec4::W);
+        assert_eq!(at(39.), Vec4::X);
+        assert!(at(17.).z > 0.);
+    }
+
+    #[test]
+    fn scenery_ends_at_the_first_ski_vertex() {
+        let mut lights: Lights = bytemuck::Zeroable::zeroed();
+        let still = 3 + 28 * 4 * 18 + 8 * 6 + 4 * 24;
+        let live = still + 12 * 18 * 6 + 9 * 12;
+        assert_eq!(lights.vertices(), 3);
+        lights.prism.x = 1.;
+        assert_eq!(lights.vertices(), still);
+        lights.prism.y = 1.;
+        assert_eq!(lights.vertices(), live);
+        lights.cue.w = 0.01;
+        assert_eq!(lights.vertices(), live + 9 * 36);
+        lights.feet.w = 36.;
+        lights.counts = Vec4::new(71., 128., 0., 0.);
+        assert_eq!(lights.vertices(), live + 9 * 36 + 71 * 12 + 128 * 6);
+    }
 
     #[test]
     fn a_gate_crystal_bursts_once_only_on_a_scored_crossing() {
@@ -655,7 +760,9 @@ mod tests {
         assert!(lights.spectrogram.iter().flatten().any(|&v| v > 0));
         assert!(lights.balance.max_element() > 0.);
         assert!(lights.strokes[0].y > 0.);
+        assert_eq!(lights.cue, Vec4::X);
         lights.course(&stage, &line, true);
+        assert_eq!(lights.cue, Vec4::ZERO);
         assert_eq!(lights.balance, Vec4::ZERO);
         assert_eq!(lights.strokes, [Vec4::ZERO; 4]);
         assert!(lights.spectrogram.iter().flatten().all(|&v| v == 0));
@@ -696,7 +803,7 @@ mod tests {
         assert_eq!(lights.gates, fixed);
         assert_eq!(lights.spectrum, [Vec4::ZERO; 3]);
         assert_eq!(lights.fans, [Vec4::ZERO; WAVES]);
-        assert!(lights.vertices() + WAVES as u32 * 144 <= active);
+        assert_eq!(lights.vertices() + 12 * 18 * 6 + 9 * 12, active);
         assert_eq!(lights.counts.w, (slalom::OUTER - slalom::INNER) as f32);
     }
 }
