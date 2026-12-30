@@ -410,6 +410,17 @@ async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(),
 
 struct Unavailable;
 
+// A gateway can reset just the active stream. Keep GOAWAY, local h2
+// errors, cancellation and policy resets terminal.
+fn transient_reset(error: &h2::Error) -> bool {
+    error
+        .get_io()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionReset)
+        || (error.is_remote()
+            && error.is_reset()
+            && error.reason() == Some(h2::Reason::INTERNAL_ERROR))
+}
+
 /// Reopens the relay's window only once the worker's queue has every packet
 /// from a chunk, so a slow worker slows the relay instead of using memory.
 async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Unavailable, ()> {
@@ -417,15 +428,7 @@ async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Una
     while let Some(chunk) = body.data().await {
         let mut chunk = match chunk {
             Ok(data) => data,
-            // A peer TCP reset between complete messages is recoverable,
-            // unlike an h2 stream reset, a truncated frame or a clean EOF.
-            Err(e)
-                if decoder.0.is_empty()
-                    && e.get_io()
-                        .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionReset) =>
-            {
-                return Ok(Unavailable);
-            }
+            Err(e) if decoder.0.is_empty() && transient_reset(&e) => return Ok(Unavailable),
             Err(_) => return Err(()),
         };
         let size = chunk.len();
@@ -893,10 +896,48 @@ mod tests {
             (Destination::Pair(None), ConnectionReset, None),
         ] {
             assert_eq!(
-                ending_with_fault(destination, &[], &[], Some(error)),
+                ending_with_fault(destination, &[], &[], Some(Failure::Io(error))),
                 expected
             );
         }
+    }
+
+    #[test]
+    fn only_a_remote_internal_reset_between_public_messages_allows_recovery() {
+        use h2::Reason;
+        let reset = |destination, tail, reason| {
+            ending_with_fault(destination, &[], tail, Some(Failure::Reset(reason)))
+        };
+        assert_eq!(
+            reset(Destination::Mountain, &[], Reason::INTERNAL_ERROR),
+            Some(Packet::Unavailable)
+        );
+        for reason in [
+            Reason::NO_ERROR,
+            Reason::CANCEL,
+            Reason::PROTOCOL_ERROR,
+            Reason::REFUSED_STREAM,
+            Reason::ENHANCE_YOUR_CALM,
+            Reason::INADEQUATE_SECURITY,
+        ] {
+            assert_eq!(reset(Destination::Mountain, &[], reason), None);
+        }
+        for destination in [
+            Destination::Pair(None),
+            Destination::Pair(Some("a1".repeat(16))),
+            Destination::HostGroup,
+        ] {
+            assert_eq!(reset(destination, &[], Reason::INTERNAL_ERROR), None);
+        }
+        assert_eq!(
+            reset(Destination::Mountain, &[0, 0], Reason::INTERNAL_ERROR),
+            None
+        );
+    }
+
+    enum Failure {
+        Io(std::io::ErrorKind),
+        Reset(h2::Reason),
     }
 
     /// Trigger one transport error after the worker has drained the last
@@ -928,7 +969,7 @@ mod tests {
         destination: Destination,
         statuses: &[&'static str],
         tail: &'static [u8],
-        failure: Option<std::io::ErrorKind>,
+        failure: Option<Failure>,
     ) -> Option<Packet> {
         let public = matches!(destination, Destination::Mountain);
         let mut trailers = HeaderMap::new();
@@ -946,6 +987,7 @@ mod tests {
                 },
                 writer,
             );
+            let inject = failure.is_some();
             let relay = tokio::spawn(async move {
                 let mut connection = h2::server::handshake(far).await.unwrap();
                 let (request, mut respond) = connection.accept().await.unwrap().unwrap();
@@ -966,7 +1008,7 @@ mod tests {
                         .unwrap();
                 }
                 write(&mut send, Bytes::from_static(tail)).await.unwrap();
-                if failure.is_some() {
+                if inject {
                     return Some(send);
                 }
                 if trailers.is_empty() {
@@ -982,12 +1024,14 @@ mod tests {
             let (received, mut incoming) = mpsc::channel(1);
             let call =
                 tokio::spawn(async move { exchange(send, body, to_send, &received, public).await });
-            let _live = relay.await.unwrap();
+            let mut live = relay.await.unwrap();
             for line in ["MOUNTAIN 3", "PING"] {
                 assert_eq!(incoming.recv().await, Some(Packet::Text(line.into())));
             }
-            if let Some(error) = failure {
-                fail.send(error).unwrap();
+            match failure {
+                Some(Failure::Io(error)) => fail.send(error).unwrap(),
+                Some(Failure::Reset(reason)) => live.as_mut().unwrap().send_reset(reason),
+                None => {}
             }
             let end = timeout(Duration::from_secs(3), incoming.recv())
                 .await

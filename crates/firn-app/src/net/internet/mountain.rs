@@ -160,7 +160,7 @@ fn run_with(
     }
 }
 
-/// Only UNAVAILABLE or a TCP reset on an admitted, still-live call permits a retry.
+/// Only a transient failure on an admitted, still-live call permits a retry.
 fn ski(
     outgoing: &Receiver<Vec<u8>>,
     notify: &SyncSender<Notice>,
