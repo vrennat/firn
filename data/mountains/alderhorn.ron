@@ -436,8 +436,8 @@
             // The Wall and Big Air within reach at the finish arch.
             (kind:Gondola,setback:28,from:(2604,5132),to:(1598,4268),towers:20,height:35),
             (kind:Gondola,setback:26,from:(2770,5126),to:(3140,3704),towers:20,height:32),
-            // The speed chute has its own rope, clear of the straight fall line.
-            (kind:Gondola,setback:45,from:(3336,451),to:(1786,2263),towers:37,height:45),
+            // The speed lift stays on the Freefall side of the chute.
+            (kind:Gondola,setback:31,from:(3336,451),to:(1756,2123),towers:42,height:48),
         ],
         places: [
             // Bell House is visible from both bowl exits. Ski past the bell
@@ -595,7 +595,7 @@
             (what:Pole,line:25,from:920,to:979,every:59,sides:[-26,26],size:2.1),
             (what:Pole,line:25,from:1040,to:1350,every:100,sides:[-31,31],size:1.38),
             (what:Pole,line:25,from:1380,to:1950,every:56,sides:[-28,28],size:1.72),
-            (what:Lantern,line:25,from:2140,to:2370,every:46,sides:[-11],size:1.44),
+            (what:Pole,line:25,from:2140,to:2370,every:46,sides:[-11],size:1.44),
         ],
         shapes: [
             // Grade both approaches to the crossing in the trees. The final
