@@ -39,7 +39,7 @@ pub(super) fn choose() -> Selection {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::UI::Controls::Dialogs::{
         CommDlgExtendedError, GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_FILEMUSTEXIST,
-        OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        OFN_NOCHANGEDIR, OFN_NONETWORKBUTTON, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
 
     let filter: Vec<_> = "Afterglow tracks\0*.mp3;*.m4a;*.wav\0\0"
@@ -51,7 +51,11 @@ pub(super) fn choose() -> Selection {
         lpstrFilter: filter.as_ptr(),
         lpstrFile: file.as_mut_ptr(),
         nMaxFile: file.len() as u32,
-        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
+        Flags: OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_NOCHANGEDIR
+            | OFN_DONTADDTORECENT
+            | OFN_NONETWORKBUTTON,
         ..Default::default()
     };
     // SAFETY: The double-NUL filter and writable UTF-16 buffer of nMaxFile

@@ -41,10 +41,11 @@ pub(super) fn decode(bytes: &[u8], cancel: &Cancel) -> Loaded {
                 size_of_val(&block) as u32,
             )
         };
+        let n = usize::try_from(n).map_err(|_| INVALID)?;
         if n == 0 {
             return pcm.finish();
         }
         let bytes: &[u8] = bytemuck::cast_slice(&block);
-        pcm.push(bytes.get(..n as usize).ok_or(INVALID)?)?;
+        pcm.push(bytes.get(..n).ok_or(INVALID)?)?;
     }
 }

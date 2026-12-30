@@ -43,7 +43,10 @@ fn child<'a>(
         if matches!(kind, b"rmra" | b"rdrf" | b"cmov" | b"pssh" | b"sinf") {
             return Err(INVALID);
         }
-        if kind == name && found.replace(body).is_some() && name != b"mdat" {
+        if kind != name || (kind == b"mdat" && body.is_empty()) {
+            continue;
+        }
+        if found.replace(body).is_some() && name != b"mdat" {
             return Err(INVALID);
         }
     }
@@ -61,14 +64,28 @@ fn entry<'a>(table: &'a [u8], kind: &[u8; 4]) -> Result<&'a [u8], &'static str> 
     Ok(data)
 }
 
+// MPEG-4 descriptors carry up to four 7-bit groups of length. Keep the next
+// parse inside that length, including when an encoder uses leading zero groups.
+fn descriptor(bytes: &[u8], tag: u8) -> Result<&[u8], &'static str> {
+    let mut bytes = bytes.strip_prefix(&[tag]).ok_or(INVALID)?;
+    let mut size = 0;
+    for _ in 0..4 {
+        let (&group, tail) = bytes.split_first().ok_or(INVALID)?;
+        size = (size << 7) | usize::from(group & 127);
+        if group < 128 {
+            return tail.get(..size).ok_or(INVALID);
+        }
+        bytes = tail;
+    }
+    Err(INVALID)
+}
+
 fn local_track(bytes: &[u8], cancel: &Cancel) -> Result<(), &'static str> {
     cancel.check()?;
-    if bytes.get(4..8) != Some(b"ftyp")
-        || child(bytes, b"ftyp", cancel)?.len() < 8
-        || child(bytes, b"mdat", cancel)?.is_empty()
-    {
+    if bytes.get(4..8) != Some(b"ftyp") || child(bytes, b"ftyp", cancel)?.len() < 8 {
         return Err(INVALID);
     }
+    child(bytes, b"mdat", cancel)?;
     let mut media = bytes;
     for kind in [b"moov", b"trak", b"mdia"] {
         media = child(media, kind, cancel)?;
@@ -86,9 +103,13 @@ fn local_track(bytes: &[u8], cancel: &Cancel) -> Result<(), &'static str> {
     // Reference 1 and version 0. An MPEG-4 ES descriptor can itself supply
     // an external URL. Only accept inline decoder configuration.
     let esds = child(audio.get(28..).ok_or(INVALID)?, b"esds", cancel)?;
-    let es = esds.strip_prefix(b"\0\0\0\0\x03").ok_or(INVALID)?;
-    let end = es.iter().take(4).position(|b| *b < 128).ok_or(INVALID)?;
-    if audio[6..10] != [0, 1, 0, 0] || !matches!(es.get(end + 3..end + 5), Some([0..=31, 4])) {
+    let es = descriptor(esds.strip_prefix(&[0; 4]).ok_or(INVALID)?, 3)?;
+    let [_, _, 0..=31, inline @ ..] = es else {
+        return Err(INVALID);
+    };
+    // MPEG-4 Audio object type and audio stream type. Both OS readers must
+    // also identify the actual codec as AAC before conversion.
+    if audio[6..10] != [0, 1, 0, 0] || !matches!(descriptor(inline, 4)?, [0x40, 0x14 | 0x15, ..]) {
         return Err(INVALID);
     }
     Ok(())
@@ -100,6 +121,7 @@ struct Pcm {
     song: Song,
     channels: usize,
     max: usize,
+    empty_packets: u8,
 }
 
 impl Pcm {
@@ -112,12 +134,23 @@ impl Pcm {
             },
             channels,
             max: limit(rate, channels)?,
+            empty_packets: 0,
         })
     }
 
     fn push(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        // AAC priming and padding may remove whole packets. Allow a short
+        // run of those, but never keep reading indefinitely without output.
+        if bytes.is_empty() {
+            if self.empty_packets >= 8 {
+                return Err(INVALID);
+            }
+            self.empty_packets += 1;
+            return Ok(());
+        }
+        self.empty_packets = 0;
         let stride = self.channels * 2;
-        if bytes.is_empty() || !bytes.len().is_multiple_of(stride) {
+        if !bytes.len().is_multiple_of(stride) {
             return Err(INVALID);
         }
         if bytes.len() / stride > self.max - self.song.frames.len() {
@@ -156,7 +189,10 @@ mod tests {
     fn container(extra_entry: &[u8]) -> Vec<u8> {
         let mut audio = vec![0; 28];
         audio[7] = 1;
-        audio.extend(atom(b"esds", &[0, 0, 0, 0, 3, 5, 0, 1, 0, 4, 0]));
+        audio.extend(atom(
+            b"esds",
+            &[0, 0, 0, 0, 3, 7, 0, 1, 0, 4, 2, 0x40, 0x15],
+        ));
         let entries = [
             1u64.to_be_bytes().to_vec(),
             extra_entry.to_vec(),
@@ -209,6 +245,38 @@ mod tests {
         }
         cancel.stop();
         assert_eq!(local_track(&file, &cancel), Err("Music off"));
+    }
+
+    #[test]
+    fn require_inline_mpeg4_audio_before_opening_the_system_reader() {
+        let file = container(&[]);
+        let pos = file.windows(4).position(|w| w == b"esds").unwrap();
+        for (offset, value) in [(15, 0x6b), (16, 0x11), (14, 32), (9, 2)] {
+            let mut bad = file.clone();
+            bad[pos + offset] = value;
+            assert_eq!(local_track(&bad, &Cancel::default()), Err(INVALID));
+        }
+    }
+
+    #[test]
+    fn empty_trailing_media_data_does_not_hide_a_real_payload() {
+        let mut file = container(&[]);
+        file.extend(atom(b"mdat", &[]));
+        local_track(&file, &Cancel::default()).unwrap();
+    }
+
+    #[test]
+    fn skip_trimmed_packets_without_permitting_empty_or_stalled_tracks() {
+        let mut pcm = Pcm::new(48_000, 2).unwrap();
+        for _ in 0..3 {
+            pcm.push(&[]).unwrap();
+        }
+        pcm.push(&[1, 0, 2, 0]).unwrap();
+        pcm.push(&[]).unwrap();
+        assert_eq!(pcm.finish().unwrap().frames, [[1, 2]]);
+        let mut stalled = Pcm::new(48_000, 2).unwrap();
+        assert!((0..32).any(|_| stalled.push(&[]).is_err()));
+        assert!(stalled.finish().is_err());
     }
 
     #[test]

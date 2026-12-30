@@ -96,7 +96,7 @@ fn read(bytes: &[u8], cancel: &Cancel) -> WinResult<Loaded> {
         }
         let rate = input.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?;
         let channels = input.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?;
-        let mut pcm = match Pcm::new(rate, channels) {
+        let pcm = match Pcm::new(rate, channels) {
             Ok(pcm) => pcm,
             Err(e) => return Ok(Err(e)),
         };
@@ -116,38 +116,61 @@ fn read(bytes: &[u8], cancel: &Cancel) -> WinResult<Loaded> {
         {
             return Ok(Err(INVALID));
         }
-        loop {
-            if let Err(e) = cancel.check() {
+        samples(&reader, pcm, cancel)
+    }
+}
+
+fn samples(reader: &IMFSourceReader, mut pcm: Pcm, cancel: &Cancel) -> WinResult<Loaded> {
+    let eof = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
+    loop {
+        if let Err(e) = cancel.check() {
+            return Ok(Err(e));
+        }
+        let mut sample = None;
+        let mut flags = 0;
+        // SAFETY: the synchronous reader writes to two live stack outputs.
+        unsafe { reader.ReadSample(AUDIO, 0, None, Some(&mut flags), None, Some(&mut sample))? };
+        if flags & !eof != 0 {
+            return Ok(Err(INVALID)); // Includes mid-stream format changes.
+        }
+        if let Some(sample) = sample {
+            // SAFETY: the owned sample stays live and unchanged for these
+            // queries. Do not coalesce an empty or oversized sample.
+            let length = unsafe {
+                if sample.GetBufferCount()? == 0 {
+                    0
+                } else {
+                    sample.GetTotalLength()?
+                }
+            };
+            let result = if length == 0 {
+                pcm.push(&[])
+            } else if length > 1024 * 1024 {
+                Err(INVALID)
+            } else {
+                // SAFETY: the sample owns its buffer. Check the initialized
+                // byte count, borrow only while locked, and always unlock.
+                unsafe {
+                    let buffer = sample.ConvertToContiguousBuffer()?;
+                    let (mut data, mut capacity, mut len) = (null_mut(), 0, 0);
+                    buffer.Lock(&mut data, Some(&mut capacity), Some(&mut len))?;
+                    let result = if data.is_null() || len > capacity || len != length {
+                        Err(INVALID)
+                    } else {
+                        pcm.push(std::slice::from_raw_parts(data, len as usize))
+                    };
+                    buffer.Unlock()?;
+                    result
+                }
+            };
+            if let Err(e) = result {
                 return Ok(Err(e));
             }
-            let mut sample = None;
-            let mut flags = 0;
-            reader.ReadSample(AUDIO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
-            let eof = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
-            if flags & !eof != 0 {
-                return Ok(Err(INVALID)); // Includes mid-stream format changes.
-            }
-            if let Some(sample) = sample {
-                let buffer = sample.ConvertToContiguousBuffer()?;
-                let (mut data, mut capacity, mut len) = (null_mut(), 0, 0);
-                buffer.Lock(&mut data, Some(&mut capacity), Some(&mut len))?;
-                // SAFETY: borrow only the initialized bytes while locked.
-                // Check the byte count before slicing, then always unlock.
-                let result = if data.is_null() || len > capacity || len > 1024 * 1024 {
-                    Err(INVALID)
-                } else {
-                    pcm.push(std::slice::from_raw_parts(data, len as usize))
-                };
-                buffer.Unlock()?;
-                if let Err(e) = result {
-                    return Ok(Err(e));
-                }
-            } else if flags == 0 {
-                return Ok(Err(INVALID));
-            }
-            if flags & eof != 0 {
-                return Ok(pcm.finish());
-            }
+        } else if flags == 0 {
+            return Ok(Err(INVALID));
+        }
+        if flags & eof != 0 {
+            return Ok(pcm.finish());
         }
     }
 }

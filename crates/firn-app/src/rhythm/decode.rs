@@ -26,8 +26,24 @@ pub(super) fn open(path: &Path) -> Loaded {
     load(path, &Cancel::default())
 }
 
+// Keep this check lexical. Even asking for metadata on a UNC path can make a
+// network connection. Of the double-separator namespaces, keep only ordinary
+// extended-length drive paths. Do not convert the rest of the path to text.
+#[cfg(any(windows, test))]
+fn windows_file_path(path: &Path) -> bool {
+    match path.as_os_str().as_encoded_bytes() {
+        [b'\\', b'\\', b'?', b'\\', drive, b':', b'\\', ..] => drive.is_ascii_alphabetic(),
+        [b'/' | b'\\', b'/' | b'\\', ..] => false,
+        _ => true,
+    }
+}
+
 pub(super) fn load(path: &Path, cancel: &Cancel) -> Loaded {
     cancel.check()?;
+    #[cfg(windows)]
+    if !windows_file_path(path) {
+        return Err(UNREADABLE);
+    }
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -245,6 +261,29 @@ mod tests {
             assert_eq!(song.rate, rate);
             assert!(song.frames.len().abs_diff(rate as usize) <= 2048);
             assert!(song.frames.iter().all(|frame| *frame == [0, 0]));
+        }
+    }
+
+    #[test]
+    fn reject_windows_network_and_device_names_without_any_file_access() {
+        for path in [
+            r"\\server\share\song.m4a",
+            r"//server/share/song.wav",
+            r"\/server\share\song.mp3",
+            r"\\?\UNC\server\share\song.m4a",
+            r"\\.\pipe\song.wav",
+            r"\\?\GLOBALROOT\Device\song.mp3",
+            r"\\?\C:song.wav",
+        ] {
+            assert!(!windows_file_path(Path::new(path)), "{path}");
+        }
+        for path in [
+            r"song.m4a",
+            r"music\song.wav",
+            r"D:\song.mp3",
+            r"\\?\C:\song.m4a",
+        ] {
+            assert!(windows_file_path(Path::new(path)), "{path}");
         }
     }
 
