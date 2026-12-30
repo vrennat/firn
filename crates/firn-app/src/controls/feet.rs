@@ -3,7 +3,7 @@
 //! needs the resulting steering and the requests to each leg.
 
 use crate::settings::SkiControls;
-use firn_sim::math::smoothstep;
+use firn_sim::{math::smoothstep, skier::PopTuning};
 use glam::DVec2;
 
 #[derive(Clone, Copy, Default)]
@@ -13,12 +13,60 @@ pub(super) struct Footwork {
     recently_turning: f64,
     inward: f64,
     release_brake: bool,
+    release_grab: bool,
+    windup: Windup,
     release_slide: bool,
     release_pop: bool,
     crouch: f64,
     air: Option<Flight>,
     // A gesture can start on the very frame on which the boots let go.
     grounded: Option<[DVec2; 2]>,
+}
+
+// The left thumb steers on snow. To start a trick before the boots
+// leave, flick a loaded pop and throw that thumb from centre at the lip.
+// A turn already in progress or a turn off a drop stays a turn.
+#[derive(Clone, Copy, Default)]
+struct Windup {
+    loaded: f64,
+    flick: f64,
+    armed: f64,
+}
+
+impl Windup {
+    fn track(&mut self, left: DVec2, right: DVec2, lift: f64, looking: bool, aloft: bool, dt: f64) {
+        if looking {
+            *self = Self::default();
+            return;
+        }
+        // The solver still decides whether there is snow to push against.
+        let pop = PopTuning::default();
+        self.flick = (self.flick - dt).max(0.);
+        if self.loaded > 0. && lift > pop.flick[0] {
+            self.flick = pop.push;
+            self.loaded = 0.;
+        }
+        self.loaded = if lift < -pop.stick[0] {
+            pop.flick[1]
+        } else {
+            (self.loaded - dt).max(0.)
+        };
+        self.armed = if right.x.abs() > 0.17 {
+            0.
+        } else if left.abs().max_element() < 0.17 {
+            0.12
+        } else if aloft && self.ready() {
+            // A ski can brush snow again during the push. Keep a
+            // committed throw through that contact until the push ends.
+            self.flick
+        } else {
+            (self.armed - dt).max(0.)
+        };
+    }
+
+    fn ready(self) -> bool {
+        self.flick > 0. && self.armed > 0.
+    }
 }
 
 // A held carve is still a carve over a lip. Only a new, one-finger
@@ -65,7 +113,7 @@ struct Flight {
     spin: bool,
     pitch: bool,
     grab_ready: bool,
-    paired_flick: bool,
+    can_roll: bool,
     reaching: bool,
 }
 
@@ -136,14 +184,17 @@ impl Footwork {
         let (motion, reach) = if trigger_turns {
             (right, if looking { DVec2::ZERO } else { left })
         } else {
-            (left, right)
-        };
-        let turn = if trigger_turns {
-            self.fingers.read(triggers, aloft, looking)
-        } else if looking {
-            left.x
-        } else {
-            (left.x + right.x) * 0.5
+            // A grab held through touchdown, or looking around, should
+            // not steer, wedge or preload a jump when the camera returns.
+            self.release_grab = looking
+                || right.length_squared() > 0.20 * 0.20
+                    && (self.release_grab || !aloft && self.air.is_some_and(|a| a.reaching));
+            let reach = if self.release_grab {
+                DVec2::ZERO
+            } else {
+                right
+            };
+            (left, reach)
         };
         let shared = |a: f64, b: f64| {
             if a * b > 0. {
@@ -152,6 +203,19 @@ impl Footwork {
                 0.
             }
         };
+        // A solo thumb steers almost as much as two. Agreeing with
+        // it rolls the second ski and brings the torso into the turn.
+        // Opposing it progressively unwinds the turn through zero.
+        let together = shared(motion.x, reach.x);
+        let solo = motion.x + reach.x - 2. * together;
+        let turn = if trigger_turns {
+            self.fingers.read(triggers, aloft, looking)
+        } else {
+            0.78 * solo + 0.90 * together
+        };
+        // Leave the pop thumb alone until the other foot clearly
+        // moves fore or aft. A slight diagonal should still pop.
+        let lead = smoothstep(0.20, 0.33, motion.y.abs());
         let (go, brake, lift) = if trigger_turns {
             // The right thumb owns the pop from crouch to takeoff. A pitch
             // held through touchdown must return to centre before loading it.
@@ -179,13 +243,23 @@ impl Footwork {
             }
             self.release_brake &= inward > 0.10;
             let wedge = self.wedge(
-                motion.x * reach.x > 0. && turn.abs() > 0.28,
+                motion.x * reach.x >= 0. && turn.abs() > 0.28,
                 inward,
                 stop,
                 aloft,
                 dt.clamp(0., 0.05),
             );
-            (rt, lt.max(wedge), shared(motion.y, reach.y))
+            // The right stick alone can load and pop, just as in Classic.
+            // Opposite vertical throws move the skis past one another.
+            let lift = if aloft {
+                0.
+            } else if motion.y * reach.y < 0. {
+                reach.y * (1. - lead)
+            } else {
+                reach.y
+            };
+            self.windup.track(motion, reach, lift, looking, aloft, dt);
+            (rt, lt.max(wedge), lift)
         };
         let mut axes = Axes {
             turn,
@@ -197,21 +271,24 @@ impl Footwork {
         if aloft {
             let air = self.air.get_or_insert_with(|| {
                 let [l, r] = self.grounded.take().unwrap_or([motion, reach]);
+                let fresh = !looking && (trigger_turns || self.windup.ready());
                 Flight {
                     launch: l,
                     // The trick thumb can take over immediately. Keep a
                     // paired carve out of the trick input until the motion
                     // thumb releases or reverses, even if the other lets go first.
-                    spin: l.x.abs() < 0.17 || r.x.abs() < 0.17 && !looking,
+                    spin: l.x.abs() < 0.17 || fresh && r.x.abs() < 0.17,
                     // Finishing a pop straight up is not a front flip.
                     pitch: l.y.abs() < 0.17
-                        || self.crouch == 0. && r.length_squared() < 0.20 * 0.20 && !looking,
+                        || fresh && self.crouch == 0. && r.length_squared() < 0.20 * 0.20,
                     grab_ready: r.length_squared() < 0.20 * 0.20,
-                    paired_flick: shared(l.y, r.y).abs() > 0.52 && r.x.abs() < 0.32,
+                    can_roll: (shared(l.y, r.y).abs() > 0.52
+                        || self.windup.flick > 0. && r.y > 0.52)
+                        && r.x.abs() < 0.32,
                     reaching: false,
                 }
             });
-            air.update(&mut axes, motion, reach, looking);
+            air.update(&mut axes, motion, reach, looking, !trigger_turns);
             if trigger_turns && turn.abs() > axes.turn.abs() {
                 axes.turn = turn;
                 axes.spin_request = turn.abs() > 0.6;
@@ -244,8 +321,9 @@ impl Footwork {
                     axes.slide = true;
                 }
             } else if !looking {
-                axes.split = (motion.x - reach.x).clamp(-1., 1.) * free;
-                axes.lead = (motion.y - reach.y).clamp(-1., 1.) * free;
+                axes.body.x = 0.15 * (motion.x + reach.x) * free;
+                axes.split = 0.5 * (motion.x - reach.x) * free;
+                axes.lead = (motion.y - reach.y).clamp(-1., 1.) * lead * free;
             }
         }
         axes
@@ -275,9 +353,14 @@ impl Footwork {
 }
 
 impl Flight {
-    fn update(&mut self, axes: &mut Axes, motion: DVec2, reach: DVec2, looking: bool) {
-        // A spin held over a lip with a centred grab stick is already
-        // independent. Averaging the pair would cap a full spin request at 50%.
+    fn update(
+        &mut self,
+        axes: &mut Axes,
+        motion: DVec2,
+        reach: DVec2,
+        looking: bool,
+        two_feet: bool,
+    ) {
         // A fast reversal can cross centre between two controller samples.
         let released = |a: f64, b: f64| b.abs() < 0.17 || a * b < 0. && b.abs() > 0.25;
         self.spin |= released(self.launch.x, motion.x);
@@ -295,12 +378,24 @@ impl Flight {
         if reach.length_squared() < 0.20 * 0.20 {
             self.grab_ready = true;
             self.reaching = false;
+            if two_feet {
+                self.can_roll = false;
+            }
         }
         let independent = (motion - reach).abs().max_element() >= 0.32;
-        // Rolling sideways out of a paired pop is a fresh grab. No trip
-        // through the centre of the stick is needed for that gesture.
-        self.grab_ready |= self.paired_flick && reach.x.abs() > 0.6 && independent;
-        self.reaching |= self.grab_ready && reach.length_squared() > 0.52 * 0.52 && independent;
+        let extended = reach.length_squared() > 0.52 * 0.52;
+        if two_feet && !independent && extended {
+            // Letting go of the left thumb first during a matched
+            // gesture is not a fresh reach with the right.
+            self.grab_ready = false;
+        }
+        // A roll straight out of a pop must reach the side first,
+        // without asking for a Truck Driver on the way there.
+        self.grab_ready |= self.can_roll
+            && reach.x.abs() > 0.6
+            && independent
+            && (!two_feet || reach.y.abs() < 0.35);
+        self.reaching |= self.grab_ready && extended && independent;
         // A crouch flick or a pair of thumbs held for a spin cannot also grab.
         if self.reaching {
             axes.body = reach;
