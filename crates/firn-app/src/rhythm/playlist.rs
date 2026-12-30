@@ -107,6 +107,7 @@ impl Rhythm {
             && !game.note_open
             && game.photo.is_none()
             && !self.afterglow_active()
+            && !game.playback.exporting()
             && master.is_finite()
             && master > 0.)
             .then_some(master.min(1.) * GAIN)

@@ -14,6 +14,10 @@ fn opt_in_and_interruptions_preserve_the_players_choice() {
     r.listening = true;
     assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
     assert_eq!(r.soundtrack_gain(&game, false), None);
+    game.playback.clip = crate::game::playback::ClipState::Saving(0.5);
+    assert_eq!(r.soundtrack_gain(&game, true), None);
+    game.playback.clip = crate::game::playback::ClipState::Idle;
+    assert_eq!(r.soundtrack_gain(&game, true), Some(0.16));
     game.note_open = true;
     assert_eq!(r.soundtrack_gain(&game, true), None);
     game.note_open = false;
