@@ -43,7 +43,7 @@ struct Choice {
 }
 
 impl Choice {
-    /// Reads location and LAN options and returns what follows.
+    /// Reads location and multiplayer options and returns what follows.
     /// A native rhythm build also accepts one `--rhythm FILE` for solo play.
     #[cfg(not(target_arch = "wasm32"))]
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
@@ -69,6 +69,27 @@ impl Choice {
                     find_mountain(id)?;
                     choice.place = Some(id.clone());
                     rest = tail;
+                }
+                [flag, ..]
+                    if choice.way.is_some()
+                        && matches!(
+                            flag.as_str(),
+                            "--host" | "--join" | "--tailscale-host" | "--tailscale-join"
+                        ) =>
+                {
+                    return Err("Choose just one host or join option.".into());
+                }
+                [flag, tail @ ..] if flag == "--tailscale-host" || flag == "--tailscale-join" => {
+                    let (address, args) = tail
+                        .split_first()
+                        .ok_or("Supply your friend’s Tailscale IPv4 address.")?;
+                    let role = if flag == "--tailscale-host" {
+                        net::Role::Host
+                    } else {
+                        net::Role::Join
+                    };
+                    choice.way = Some(net::Way::tailscale(role, address)?);
+                    rest = args;
                 }
                 [flag, tail @ ..] if flag == "--host" => {
                     choice.way = Some(net::Way::Host);
@@ -165,7 +186,7 @@ pub fn run() -> Result<(), String> {
             other => Err(format!("unknown scenario: {other}")),
         },
         _ => Err(
-            "expected --mountain alderhorn, --drop number, --host, --join address, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--clip] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
+            "expected --mountain alderhorn, --drop number, --host, --join address, --tailscale-host peer, --tailscale-join peer, --robot seconds, --smoke seconds, --review run.csv, --capture scene --out dir, or --scenario shell [--out dir] [--clip] [--size WxH] [--scale S] [--large] [--settings | --hints | --menus | --overview | --feedback-large]"
                 .into(),
         ),
     }
@@ -670,6 +691,34 @@ mod tests {
         assert_eq!(returning.place, firn_world::HOME);
         assert_eq!(returning.drop_index, 12);
         assert_eq!(returning.drops.get("sidetrack"), Some(&3));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tailscale_and_local_roles_cannot_override_each_other() {
+        for (flag, role) in [
+            ("--tailscale-host", net::Role::Host),
+            ("--tailscale-join", net::Role::Join),
+        ] {
+            let args = [flag, "100.79.12.33", "--robot", "12"].map(String::from);
+            let (choice, rest) = Choice::parse(&args).unwrap();
+            assert_eq!(
+                choice.way,
+                Some(net::Way::tailscale(role, &args[1]).unwrap())
+            );
+            assert_eq!(rest, &args[2..]);
+            for rejected in [
+                vec![flag],
+                vec![flag, "192.168.2.1"],
+                vec![flag, "100.79.12.33", "--host"],
+                vec!["--join", "192.168.1.2", flag, "100.79.12.33"],
+            ] {
+                assert!(
+                    Choice::parse(&rejected.into_iter().map(String::from).collect::<Vec<_>>())
+                        .is_err()
+                );
+            }
+        }
     }
 
     #[test]

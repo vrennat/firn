@@ -267,7 +267,7 @@ impl Game {
         let ui = UiOverlay::new_windowed(&gpu, &window, cfg.format);
 
         let mut session = GameSession::new_async(user_settings);
-        session.lobby.guest = matches!(choice.way, Some(crate::net::Way::Join(_)));
+        session.lobby.guest = choice.way.as_ref().is_some_and(crate::net::Way::guest);
 
         let haptics_cfg =
             HapticsConfig::from_ron(crate::haptics::DEFAULT_HAPTICS_RON).unwrap_or_default();

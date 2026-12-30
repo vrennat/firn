@@ -94,19 +94,22 @@ fn duration(seconds: &str) -> Result<f64, String> {
 
 pub fn run(choice: &crate::Choice, seconds: &str) -> Result<(), String> {
     let seconds = duration(seconds)?;
-    let way = choice.way.as_ref();
-    let mut net = Net::open(way.ok_or("--robot needs --host or --join")?)?;
+    let way = choice
+        .way
+        .as_ref()
+        .ok_or("--robot needs a host or join option")?;
+    let mut net = Net::open(way)?;
     let mut settings = UserSettings::default();
     choice.apply(&mut settings);
     let mountain = settings.mountain().is_some();
     let mut game = GameSession::new_sync(settings, mountain)?;
-    game.lobby.guest = matches!(way, Some(super::Way::Join(_)));
+    game.lobby.guest = way.guest();
     game.drop_in_sync()?;
     let plan = Plan::Links {
         stick: 0.5,
         across: 0.7,
     };
-    let mut robot = Robot::new(plan, u64::from(way == Some(&super::Way::Host)));
+    let mut robot = Robot::new(plan, u64::from(!way.guest()));
     let start = Instant::now();
     let mut seen = Seen::default();
     let (mut said, mut told) = (String::new(), f64::NEG_INFINITY);

@@ -1,12 +1,15 @@
 //! Joining a friend is a deliberate action on the title screen. The
 //! native shell owns the socket. No addresses go into saved settings.
 use super::*;
-use crate::net::Way;
+use crate::net::{Role, Way};
+
+pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Host,
     Address,
+    Tailscale(Role),
     Key(char),
     Erase,
     Join,
@@ -21,6 +24,7 @@ pub const JOIN: usize = ERASE + 1;
 #[derive(Default)]
 pub struct Lobby {
     pub entering: bool,
+    pub tailscale: Option<Role>,
     pub address: String,
     pub error: Option<String>,
     pub focus: usize,
@@ -84,7 +88,7 @@ impl Lobby {
             Ok(link) => {
                 *net = Some(link);
                 *self = Self {
-                    guest: matches!(way, Way::Join(_)),
+                    guest: way.guest(),
                     ..Self::default()
                 };
                 true
@@ -104,6 +108,8 @@ impl GameSession {
         }
         self.lobby.focus = 0;
         self.lobby.entering = false;
+        self.lobby.tailscale = None;
+        self.lobby.address.clear();
         self.lobby.error = None;
         self.play_ui(UiSound::Select);
         self.set_screen(Screen::Together);
@@ -115,27 +121,49 @@ impl GameSession {
         self.lobby.pending = None;
         if self.lobby.entering {
             self.lobby.entering = false;
-            self.lobby.focus = 1;
+            self.lobby.address.clear();
+            self.lobby.focus = match self.lobby.tailscale.take() {
+                Some(Role::Host) => 2,
+                Some(Role::Join) => 3,
+                None => 1,
+            };
         } else {
             self.set_screen(Screen::Title);
         }
     }
 
-    pub fn friends_menu(&self) -> [MenuItem; 2] {
+    pub fn friends_menu(&self) -> Vec<MenuItem> {
         let item = |name, action, tone| MenuItem::new(name, UiCommand::Together(action), tone);
         if self.company.is_some() {
-            [
+            vec![
                 item("Meet at Bell House", Action::Meet, Tone::Normal)
                     .detail("Alderhorn   /   Bluebird powder"),
                 item("Disconnect", Action::Disconnect, Tone::Danger),
             ]
         } else {
-            [
+            let mut items = vec![
                 item("Host a run", Action::Host, Tone::Normal)
                     .detail("Show your local address to share with a friend"),
                 item("Join a friend", Action::Address, Tone::Normal)
                     .detail("Enter the address from their screen"),
-            ]
+            ];
+            if HAS_TAILSCALE {
+                items.extend([
+                    item(
+                        "Host with Tailscale",
+                        Action::Tailscale(Role::Host),
+                        Tone::Normal,
+                    )
+                    .detail("Allow only your friend’s Tailscale address"),
+                    item(
+                        "Join with Tailscale",
+                        Action::Tailscale(Role::Join),
+                        Tone::Normal,
+                    )
+                    .detail("Enter the host’s Tailscale address"),
+                ]);
+            }
+            items
         }
     }
 
@@ -187,7 +215,12 @@ impl GameSession {
         self.lobby.error = None;
         match action {
             Action::Host if !entering && !connected => self.lobby.pending = Some(Way::Host),
-            Action::Address if !entering && !connected => {
+            Action::Address | Action::Tailscale(_) if !entering && !connected => {
+                self.lobby.tailscale = match action {
+                    Action::Tailscale(role) if HAS_TAILSCALE => Some(role),
+                    Action::Tailscale(_) => return,
+                    _ => None,
+                };
                 self.lobby.entering = true;
                 self.lobby.focus = 0;
                 self.lobby.address.clear();
@@ -209,7 +242,16 @@ impl GameSession {
                     self.lobby.error = Some(help.into());
                     return;
                 }
-                self.lobby.pending = Some(Way::Join(self.lobby.address.clone()));
+                self.lobby.pending = Some(match self.lobby.tailscale {
+                    Some(role) => match Way::tailscale(role, &self.lobby.address) {
+                        Ok(way) => way,
+                        Err(text) => {
+                            self.lobby.error = Some(text.into());
+                            return;
+                        }
+                    },
+                    None => Way::Join(self.lobby.address.clone()),
+                });
             }
             Action::Meet if connected => {
                 // The two machines may have last visited different worlds.
@@ -307,5 +349,55 @@ mod tests {
         nav(&mut g, |a| a.confirm = true);
         assert!(g.lobby.update(&mut link, |_| unreachable!()));
         assert!(!g.lobby.guest && link.is_none());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn tailscale_pad_needs_a_role_the_peers_address_and_explicit_confirmation() {
+        let mut g = GameSession::new_sync(UserSettings::default(), false).unwrap();
+        g.apply_command(UiCommand::OpenTogether);
+        let nav = |g: &mut GameSession, set: fn(&mut MenuActions)| {
+            let mut a = MenuActions::default();
+            set(&mut a);
+            g.step_frame(0.016, InputFrame::default(), DVec2::ZERO, a);
+        };
+        for role in [Role::Host, Role::Join] {
+            for _ in 0..if role == Role::Host { 2 } else { 1 } {
+                nav(&mut g, |a| a.down = true);
+            }
+            nav(&mut g, |a| a.confirm = true);
+            assert_eq!(g.lobby.tailscale, Some(role));
+            assert!(g.lobby.entering && g.lobby.pending.is_none());
+            g.lobby.paste_address("192.168.0.5");
+            nav(&mut g, |a| a.action_y = true);
+            assert!(g.lobby.error.is_some() && g.lobby.pending.is_none());
+            g.lobby.paste_address("100.81.3.4");
+            assert!(g.lobby.pending.is_none());
+            nav(&mut g, |a| a.action_y = true);
+            assert_eq!(
+                g.lobby.pending,
+                Some(Way::tailscale(role, "100.81.3.4").unwrap())
+            );
+            nav(&mut g, |a| a.back = true);
+            assert!(!g.lobby.update(&mut None, |_| unreachable!()));
+            assert!(!g.lobby.entering && g.lobby.tailscale.is_none());
+
+            let focus = g.lobby.focus;
+            nav(&mut g, |a| a.confirm = true);
+            g.lobby.paste_address("100.81.3.4");
+            nav(&mut g, |a| a.confirm = true);
+            let clock = Rc::new(Cell::new(0.));
+            let delay: pretend::Delay = Rc::new(|_| 0.004);
+            let [mine, _other] = pretend::pair(&clock, &delay);
+            let mut link = None;
+            assert!(g.lobby.update(&mut link, |way| {
+                assert_eq!(*way, Way::tailscale(role, "100.81.3.4").unwrap());
+                Ok(Net::new(Box::new(mine), "waiting".into()))
+            }));
+            assert!(link.is_some());
+            assert_eq!(g.lobby.guest, role == Role::Join);
+            assert!(g.lobby.address.is_empty() && g.lobby.tailscale.is_none());
+            g.lobby.focus = focus;
+        }
     }
 }

@@ -1,6 +1,7 @@
-//! One local guest. The skier stays in view while the two games connect.
+//! One invited guest. The skier stays in view while the two games connect.
 use super::*;
-use crate::game::lobby::{Action, JOIN, Lobby};
+use crate::game::lobby::{Action, HAS_TAILSCALE, JOIN, Lobby};
+use crate::net::Role;
 
 pub(super) fn draw(
     ctx: &egui::Context,
@@ -20,8 +21,18 @@ pub(super) fn draw(
     };
     let entry = g.lobby.entering;
     let connected = g.company.is_some();
+    let role = g.lobby.tailscale;
+    let submit = if role == Some(Role::Host) {
+        "Host"
+    } else {
+        "Join"
+    };
     let title = if entry {
-        "Join a friend"
+        match role {
+            Some(Role::Host) => "Host with Tailscale",
+            Some(Role::Join) => "Join with Tailscale",
+            None => "Join a friend",
+        }
     } else {
         "Ski together"
     };
@@ -46,7 +57,9 @@ pub(super) fn draw(
                 }
             }
         });
-        let help = if device == InputDevice::KeyboardMouse {
+        let help = if role.is_some() {
+            "Enter your friend’s Tailscale IPv4 address."
+        } else if device == InputDevice::KeyboardMouse {
             "Type or paste your friend’s address."
         } else {
             "Enter the address on your friend’s screen."
@@ -56,7 +69,11 @@ pub(super) fn draw(
         bg.rect_filled(display, 4., t.well());
         let (address, font, ink) = if g.lobby.address.is_empty() {
             (
-                "Host address",
+                if role.is_some() {
+                    "Friend’s Tailscale IP"
+                } else {
+                    "Host address"
+                },
                 FontId::proportional(18. * s),
                 t.text_muted(),
             )
@@ -115,7 +132,7 @@ pub(super) fn draw(
                     });
                 }
                 ui.add_space(5. * s);
-                let join = action_button(ui, t, vec2(width, 47. * s), "Join", focus == JOIN, s);
+                let join = action_button(ui, t, vec2(width, 47. * s), submit, focus == JOIN, s);
                 if moved && join.hovered() || join.clicked() {
                     focus = JOIN;
                 }
@@ -131,14 +148,16 @@ pub(super) fn draw(
         ));
         actions.push((
             PromptGlyph::ActionY,
-            "Join",
+            submit,
             UiCommand::Together(Action::Join),
         ));
     } else {
-        let status = g
-            .company
-            .as_ref()
-            .map_or("One friend on the same local network.", |c| c.line.as_str());
+        let intro = if HAS_TAILSCALE {
+            "Two players on a local network or Tailscale."
+        } else {
+            "One friend on the same local network."
+        };
+        let status = g.company.as_ref().map_or(intro, |c| c.line.as_str());
         text(
             49.,
             status,
@@ -150,18 +169,21 @@ pub(super) fn draw(
             },
         );
         let menu = g.friends_menu();
+        let menu_height = menu.len() as f32 * 68.;
+        let height = menu_height * s;
+        let hint_y = 126. + menu_height;
         let mut focus = g.lobby.focus;
         egui::Area::new(egui::Id::unique("together_choices"))
             .fade_in(false)
             .fixed_pos(origin + vec2(-14., 112.) * s)
-            .default_size(vec2(width + 24. * s, 138. * s))
+            .default_size(vec2(width + 24. * s, height))
             .show(ctx, |ui| {
                 command = menu_list(
                     ui,
                     t,
                     &menu,
                     &mut focus,
-                    vec2(width + 24. * s, 138. * s),
+                    vec2(width + 24. * s, height),
                     62. * s,
                     s,
                 );
@@ -179,14 +201,21 @@ pub(super) fn draw(
             .is_some_and(|item| item.command == UiCommand::Together(Action::Host))
         {
             text(
-                281.,
+                hint_y,
                 "Anyone on this network can join. Use a network you trust.",
                 18.,
                 t.accent(),
             );
+        } else if HAS_TAILSCALE && focus >= 2 {
+            text(
+                hint_y,
+                "Join the same Tailscale network. Each player enters the other’s Tailscale IPv4 address.",
+                17.,
+                t.accent(),
+            );
         }
         if let Some(error) = &g.lobby.error {
-            text(394., error, 16., t.accent_alert());
+            text(453., error, 16., t.accent_alert());
         }
     }
     actions.push((PromptGlyph::Back, "Back", UiCommand::Back));
@@ -282,4 +311,84 @@ fn pasting_a_hosts_address_replaces_partial_typing_and_waits_for_join() {
     click(&mut game, "Back");
     assert_eq!(game.lobby.focus, 1);
     assert!(!game.lobby.entering);
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn compact_tailscale_choices_and_keypad_work_for_both_input_families() {
+    use crate::net::Way;
+    let mut g = GameSession::new_sync(Default::default(), false).unwrap();
+    g.settings.reduced_motion = true;
+    g.apply_command(UiCommand::OpenTogether);
+    let size = vec2(800., 450.);
+    let bounds = Rect::from_min_size(Pos2::ZERO, size);
+    let ctx = egui::Context::default();
+    for (i, title, submit, role) in [
+        (2, "Host with Tailscale", "Host", Role::Host),
+        (3, "Join with Tailscale", "Join", Role::Join),
+    ] {
+        g.lobby.focus = i;
+        for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+            let paint = |g: &mut GameSession| {
+                painted_by(&ctx, g, size, vec![], |ctx, theme, g, s| {
+                    draw(ctx, theme, g, device, s)
+                })
+                .0
+            };
+            paint(&mut g);
+            let words = paint(&mut g);
+            let find = |t: &str| {
+                words
+                    .iter()
+                    .find(|(s, _)| s.starts_with(t))
+                    .unwrap_or_else(|| panic!("missing {t}"))
+                    .1
+            };
+            let warning = find("Join the same Tailscale");
+            assert!(bounds.contains_rect(warning));
+            assert!(find("Enter the host’s Tailscale").bottom() < warning.top());
+            assert!(bounds.contains_rect(find(title)));
+        }
+        click_label(&ctx, &mut g, size, title);
+        assert_eq!(g.lobby.tailscale, Some(role));
+        assert!(!g.lobby.update(&mut None, |_| unreachable!()));
+        painted(
+            &ctx,
+            &mut g,
+            size,
+            vec![egui::Event::Text("100.82.11.23".into())],
+        );
+        assert_eq!(g.lobby.focus, JOIN);
+        assert!(!g.lobby.update(&mut None, |_| unreachable!()));
+        click_label(&ctx, &mut g, size, submit);
+        let mut requested = false;
+        g.lobby.update(&mut None, |way| {
+            requested = true;
+            assert_eq!(*way, Way::tailscale(role, "100.82.11.23").unwrap());
+            Err("Check Tailscale is on and use your friend’s Tailscale IPv4.".into())
+        });
+        assert!(requested);
+        for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+            let words = painted_by(&ctx, &mut g, size, vec![], |ctx, theme, g, s| {
+                draw(ctx, theme, g, device, s)
+            })
+            .0;
+            let find = |t: &str| {
+                words
+                    .iter()
+                    .find(|(s, _)| s.starts_with(t))
+                    .unwrap_or_else(|| panic!("missing {t}"))
+                    .1
+            };
+            assert!(
+                words
+                    .iter()
+                    .any(|(t, r)| t == "1" && find("Check Tailscale").bottom() < r.top())
+            );
+            assert!(bounds.contains_rect(find(submit)));
+        }
+        click_label(&ctx, &mut g, size, "Back");
+        assert!(g.lobby.address.is_empty());
+        assert_eq!(g.lobby.focus, i);
+    }
 }

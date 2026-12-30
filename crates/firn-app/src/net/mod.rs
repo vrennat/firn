@@ -2,7 +2,7 @@
 //! The other skier arrives as poses and a separate stream of snow cuts.
 //!
 //! - [`wire`]: what is said, as bytes. Nothing in it knows how they travel.
-//! - [`Link`]: what carries them. [`tcp`] is the one for a local network, and
+//! - [`Link`]: what carries them. [`tcp`] carries local and private Tailscale sessions, and
 //!   another for browsers and a server is to come.
 //! - [`partner`]: the other skier as drawn here.
 //! - [`Net`]: puts them together once a frame. The other skier's tracks change the snow.
@@ -79,6 +79,40 @@ pub trait Link {
 pub enum Way {
     Host,
     Join(String),
+    Tailscale(Role, std::net::Ipv4Addr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Host,
+    Join,
+}
+
+impl Way {
+    pub fn guest(&self) -> bool {
+        matches!(self, Self::Join(_) | Self::Tailscale(Role::Join, _))
+    }
+
+    pub fn tailscale(role: Role, address: &str) -> Result<Self, &'static str> {
+        let peer = address
+            .parse::<std::net::Ipv4Addr>()
+            .ok()
+            .filter(|ip| tailscale_address(*ip))
+            .ok_or("Use the 100.x.x.x address shown in Tailscale.")?;
+        Ok(Self::Tailscale(role, peer))
+    }
+}
+
+// A syntax/range check only. Routing and tunnel verification are required
+// separately before the network worker can open a link.
+fn tailscale_address(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 100
+        && (64..=127).contains(&b)
+        && !matches!(
+            ip.octets(),
+            [100, 64, 0, 0] | [100, 127, 255, 255] | [100, 100, 100, 100]
+        )
 }
 
 const OTHER_VERSION: &str = "Your friend has another version of Firn";
@@ -206,6 +240,14 @@ impl Net {
             Way::Join(address) => {
                 let link = tcp::Tcp::join(address)?;
                 Self::new(Box::new(link), format!("Looking for a friend at {address}"))
+            }
+            Way::Tailscale(role, peer) => {
+                let link = tcp::Tcp::tailscale(*role, *peer)?;
+                let status = match role {
+                    Role::Host => "Waiting for your friend on Tailscale",
+                    Role::Join => "Joining your friend on Tailscale",
+                };
+                Self::new(Box::new(link), status.into())
             }
         })
     }

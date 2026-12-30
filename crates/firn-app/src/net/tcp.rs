@@ -1,14 +1,16 @@
-//! A plain ordered connection between two machines on the same network, with
-//! nothing but the standard library. Two threads do all the waiting, so the
-//! game never does.
+//! A plain ordered connection between two machines.
+//! Two threads do all the waiting, so the game never does.
 //!
 //! On the wire each message has its length before it, two bytes. A length of
 //! nothing means "still here".
 //!
-//! Only the network counts that this machine uses for everything else, and only if
-//! it has private addresses. A game listens on its own address there and nowhere
-//! else, and lets in or calls only its neighbours, see [`near`]. Anything farther
-//! away is for the version with a server, which does not exist yet.
+//! Local games use only the default network, and only if it has private
+//! addresses. A game listens on its own address there and nowhere else,
+//! and lets in or calls only its neighbours, see [`near`]. An explicit
+//! [`tailscale`] session allows just one address on a pinned tunnel.
+
+mod tailscale;
+use tailscale::Route;
 
 use std::{
     collections::VecDeque,
@@ -93,6 +95,7 @@ fn from_here_to(at: SocketAddrV4) -> Option<Ipv4Addr> {
 
 #[derive(Default)]
 struct Shared {
+    tunnel: Option<Route>,
     /// The game is gone.
     over: AtomicBool,
     /// What happened, and in which conversation.
@@ -160,6 +163,10 @@ impl Shared {
         inbox.push_back(event);
     }
 
+    fn current(&self) -> bool {
+        self.tunnel.is_none_or(Route::current)
+    }
+
     fn over(&self) -> bool {
         self.over.load(Relaxed)
     }
@@ -206,11 +213,20 @@ impl Tcp {
             _ => format!("cannot host a game: {e}"),
         };
         let listener = TcpListener::bind((own, port)).map_err(cannot)?;
+        Self::serve(listener, own, None)
+    }
+
+    fn serve(
+        listener: TcpListener,
+        own: Ipv4Addr,
+        tunnel: Option<Route>,
+    ) -> Result<(Self, SocketAddr), String> {
+        let cannot = |e| format!("cannot configure the game listener: {e}");
         listener.set_nonblocking(true).map_err(cannot)?;
         // Callers behind a router get no answer, not even to their call.
         listener.set_ttl(HOPS).map_err(cannot)?;
         let at = listener.local_addr().map_err(cannot)?;
-        let host = Self::start(move |shared| listen(&listener, own, shared))?;
+        let host = Self::start(tunnel, move |shared| listen(&listener, own, shared))?;
         Ok((host, at))
     }
 
@@ -222,6 +238,11 @@ impl Tcp {
     }
 
     fn join_from(own: fn() -> Option<Ipv4Addr>, address: &str) -> Result<Self, String> {
+        let at = Self::local_peer(own, address)?;
+        Self::start(None, move |shared| call(|| reach(own, at), shared))
+    }
+
+    fn local_peer(own: fn() -> Option<Ipv4Addr>, address: &str) -> Result<SocketAddrV4, String> {
         let address = address.trim();
         let at = (address.parse::<SocketAddrV4>())
             .or_else(|_| address.parse().map(|ip| SocketAddrV4::new(ip, PORT)))
@@ -232,11 +253,17 @@ impl Tcp {
         if at.port() == 0 {
             return Err(format!("{at} has no port"));
         }
-        Self::start(move |shared| call(own, at, shared))
+        Ok(at)
     }
 
-    fn start(work: impl FnOnce(&Shared) + Send + 'static) -> Result<Self, String> {
-        let shared = Arc::new(Shared::default());
+    fn start(
+        tunnel: Option<Route>,
+        work: impl FnOnce(&Shared) + Send + 'static,
+    ) -> Result<Self, String> {
+        let shared = Arc::new(Shared {
+            tunnel,
+            ..Shared::default()
+        });
         let own = shared.clone();
         let worker = thread::Builder::new()
             .name("network".into())
@@ -398,7 +425,15 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
     let mut waiting: Vec<Caller> = Vec::with_capacity(ROOM);
     let mut told = None;
     let mut number = 0;
+    let mut checked = Instant::now();
     while !shared.over() {
+        if checked.elapsed() >= BEAT {
+            if !shared.current() {
+                shared.tell(number, Event::Failed(tailscale::LOST));
+                return;
+            }
+            checked = Instant::now();
+        }
         let mut trouble = None;
         for knock in knocks(listener) {
             let (stream, from) = match knock {
@@ -412,7 +447,14 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                     }
                 },
             };
-            if !near(own, from) || stream.set_nonblocking(true).is_err() {
+            // Check the exact tunnel pair before reading even a greeting.
+            let allowed = match shared.tunnel {
+                None => near(own, from),
+                Some(route) => {
+                    route.permits(own, from) && route.matches(&stream) && route.current()
+                }
+            };
+            if !allowed || stream.set_nonblocking(true).is_err() {
                 continue;
             }
             let mut caller = Caller {
@@ -488,14 +530,14 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
     }
 }
 
-fn call(own: fn() -> Option<Ipv4Addr>, at: SocketAddrV4, shared: &Shared) {
+fn call(connect: impl Fn() -> Result<TcpStream, &'static str>, shared: &Shared) {
     let mut patience = Patience::new();
     let mut told = None;
     let mut number = 0;
     while !shared.over() {
         number += 1;
         // A machine that is asleep now may be there later, so nothing here is final.
-        let trouble = match reach(own, at) {
+        let trouble = match connect() {
             Ok(stream) => match talk(
                 &stream,
                 number,
@@ -551,6 +593,9 @@ fn talk(
     meanwhile: &mut dyn FnMut(),
     shared: &Shared,
 ) -> std::io::Result<()> {
+    if !shared.current() {
+        return Err(ErrorKind::NotConnected.into());
+    }
     stream.set_nonblocking(false)?;
     stream.set_nodelay(true)?;
     stream.set_ttl(HOPS)?;
@@ -609,6 +654,7 @@ fn read(
     shared: &Shared,
 ) -> Event {
     let mut glanced = Instant::now();
+    let mut checked = glanced;
     let mut cutter = Cutter::default();
     let mut heard = Instant::now();
     // Anything can be said to stay, so only a greeting counts, and by this clock:
@@ -642,6 +688,12 @@ fn read(
         let now = Instant::now();
         if whole.is_err() || shared.over() || now > until || now - heard > SILENCE {
             return end;
+        }
+        if now - checked >= BEAT {
+            if !shared.current() {
+                return Event::Failed(tailscale::LOST);
+            }
+            checked = now;
         }
         if now - glanced > GLANCE {
             glanced = now;
@@ -896,7 +948,8 @@ mod tests {
             ("8.8.8.8", false),
         ] {
             assert_eq!(near(ip("192.168.4.7"), ip(other)), same, "{other}");
-            let join = Tcp::join_from(|| Some(Ipv4Addr::new(192, 168, 4, 7)), other);
+            // Exercise the real LAN gate without calling a neighbour in this test.
+            let join = Tcp::local_peer(|| Some(Ipv4Addr::new(192, 168, 4, 7)), other);
             assert_eq!(join.is_ok(), same, "{other}");
         }
         // No network at all, or one that is not private.
