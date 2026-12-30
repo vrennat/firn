@@ -116,8 +116,9 @@ fn a_browser_finds_brackets_where_it_wants_them() {
     ] {
         assert_eq!(unclear(bad), [bad]);
     }
-    let here = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let files = ["", "/render"].map(|dir| std::fs::read_dir(format!("{here}{dir}")).unwrap());
+    // Cargo runs tests in the crate root. Packaged test builds must not
+    // embed or depend on an absolute build-machine source directory.
+    let files = ["src", "src/render"].map(|dir| std::fs::read_dir(dir).unwrap());
     let mut shaders = 0;
     for file in files.into_iter().flatten().map(|f| f.unwrap().path()) {
         if file.extension().is_some_and(|e| e == "wgsl") {
