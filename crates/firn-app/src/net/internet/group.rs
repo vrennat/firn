@@ -5,6 +5,36 @@ use super::*;
 use std::sync::Mutex;
 
 const HOST_ENDED: &str = "Your invite ended. Disconnect to get a new code.";
+const PROBE_AFTER: Duration = Duration::from_secs(2);
+const PROBE_INTERVAL: Duration = Duration::from_millis(1500);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const RESUME_GRACE: Duration = Duration::from_secs(8);
+const RESUME_DIAL: Duration = Duration::from_secs(3);
+const RETRY_DELAY: Duration = Duration::from_millis(250);
+const FAILED_DIAL_DELAY: Duration = Duration::from_millis(600);
+const MAX_RETRIES: u8 = 2;
+
+#[derive(Clone)]
+pub(super) struct HostTicket([u8; 32]);
+
+impl HostTicket {
+    pub(super) fn parse(raw: &str) -> Option<Self> {
+        let bytes: [u8; 32] = raw.as_bytes().try_into().ok()?;
+        bytes
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            .then_some(Self(bytes))
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("validated host ticket")
+    }
+}
+
+struct Resume {
+    code: Invite,
+    ticket: HostTicket,
+}
 
 #[derive(Default)]
 pub(super) struct Inbox {
@@ -78,9 +108,14 @@ struct Host<'a> {
     // After BEGIN we expect the same PAIRED and gameplay as a joining pair.
     session: Session,
     expires: Instant,
+    vacant_until: Instant,
     keep: Instant,
+    relay_heard: Instant,
+    probe_at: Instant,
+    probe_sent: Option<Instant>,
     number: u16,
     guest: Option<Guest>,
+    resume: Option<Resume>,
 }
 
 impl<'a> Host<'a> {
@@ -91,9 +126,14 @@ impl<'a> Host<'a> {
             inbox: state.pair.get_or_init(|| Mutex::new(Inbox::default())),
             session: Session::new(false, now),
             expires: now + Duration::from_secs(3600),
+            vacant_until: now + Duration::from_secs(900),
             keep: now,
+            relay_heard: now,
+            probe_at: now + PROBE_AFTER,
+            probe_sent: None,
             number: 0,
             guest: None,
+            resume: None,
         }
     }
 
@@ -113,21 +153,68 @@ impl<'a> Host<'a> {
     }
 
     fn wait(&mut self, now: Instant) -> Result<(), &'static str> {
+        if self.resume.is_none() || matches!(self.session.phase, Phase::Host | Phase::Paired) {
+            self.vacant_until = now + Duration::from_secs(900);
+        }
         self.guest = None;
         self.session.phase = Phase::Waiting;
         self.session.greeting = None;
         self.session.resync = false;
-        self.session.until = now + Duration::from_secs(900);
+        self.session.until = self.vacant_until;
         self.keep = now + Duration::from_secs(3);
         self.inbox.lock().map_err(|_| LOST)?.pairing = Pairing::Vacant;
         Ok(())
+    }
+
+    fn interrupted(&mut self, now: Instant) -> Result<Instant, &'static str> {
+        if self.session.phase == Phase::Paired {
+            self.vacant_until = now + Duration::from_secs(900);
+        }
+        self.guest = None;
+        // A pending MATCH also becomes a recovery, even if the game never
+        // saw a peer open. The repeated dials leave this notification alone.
+        let mut inbox = self.inbox.lock().map_err(|_| LOST)?;
+        inbox.pairing = Pairing::Matching;
+        inbox.rejoining = true;
+        Ok(self.expires.min(self.vacant_until).min(now + RESUME_GRACE))
+    }
+
+    fn resumed(&mut self, packet: Packet, now: Instant) -> Result<(), &'static str> {
+        let Packet::Text(text) = packet else {
+            return Err(HOST_ENDED);
+        };
+        let Some(number) = text
+            .strip_prefix("RESUMED ")
+            .and_then(|text| text.parse::<u16>().ok())
+        else {
+            return Err(HOST_ENDED);
+        };
+        if number < self.number || text != format!("RESUMED {number}") {
+            return Err(HOST_ENDED);
+        }
+        self.number = number;
+        self.heard_relay(now);
+        self.probe_at = now + PROBE_AFTER;
+        // Resume starts vacant. A queued MATCH may follow immediately.
+        self.session.phase = Phase::Waiting;
+        self.wait(now)
+    }
+
+    fn heard_relay(&mut self, now: Instant) {
+        self.relay_heard = now;
+        self.probe_sent = None;
+    }
+
+    fn probe_expired(&self, now: Instant) -> bool {
+        self.probe_sent
+            .is_some_and(|sent| now.duration_since(sent) >= PROBE_TIMEOUT)
     }
 
     fn step(
         &mut self,
         packet: Option<Packet>,
         now: Instant,
-        mut send: impl FnMut(Packet) -> Result<(), ()>,
+        mut send: impl FnMut(Packet) -> Result<bool, ()>,
     ) -> Result<bool, &'static str> {
         if now >= self.expires {
             return Err(EXPIRED);
@@ -137,6 +224,7 @@ impl<'a> Host<'a> {
         if matches!(self.session.phase, Phase::Joining | Phase::Paired)
             && matches!(&packet, Some(Packet::Text(s)) if s == "VACANT")
         {
+            self.heard_relay(now);
             self.wait(now)?;
             return Ok(true);
         }
@@ -146,9 +234,21 @@ impl<'a> Host<'a> {
         let pending = packet.is_some();
         match (self.session.phase, packet) {
             (_, None) => {}
+            (Phase::Waiting | Phase::Joining | Phase::Paired, Some(Packet::Text(s)))
+                if self.resume.is_some() && s == "ALIVE" => {}
             (Phase::Host, Some(Packet::Text(s))) => {
                 let raw = s.strip_prefix("GROUP ").ok_or(UNAVAILABLE)?;
-                let code = issued(raw)?;
+                let code = if let Some((code, ticket)) = raw.split_once(' ') {
+                    let code = issued(code)?;
+                    let ticket = HostTicket::parse(ticket).ok_or(UNAVAILABLE)?;
+                    self.resume = Some(Resume {
+                        code: code.clone(),
+                        ticket,
+                    });
+                    code
+                } else {
+                    issued(raw)?
+                };
                 self.notify
                     .try_send(Notice::Invitation(code))
                     .map_err(|_| LOST)?;
@@ -188,16 +288,30 @@ impl<'a> Host<'a> {
             }
             _ => return Err(self.failure()),
         }
+        if pending {
+            self.heard_relay(now);
+        }
+        if self.resume.is_some()
+            && now >= self.probe_at
+            && now.duration_since(self.relay_heard) >= PROBE_AFTER
+        {
+            // Start the response deadline only after a probe enters the
+            // transport queue. Already queued writes still own flow control.
+            if send(Packet::Text("KEEP".into())).is_ok_and(|queued| queued) {
+                self.probe_sent.get_or_insert(now);
+            }
+            self.probe_at = now + PROBE_INTERVAL;
+        }
         if let Some(guest) = &mut self.guest {
             if guest
                 .outbox
-                .forward(&guest.outgoing, now, self.state, |packet| {
-                    send(packet).map(|()| true)
-                })?
+                .forward(&guest.outgoing, now, self.state, &mut send)?
             {
                 return Ok(true);
             }
-        } else if matches!(self.session.phase, Phase::Waiting | Phase::Joining) && now >= self.keep
+        } else if self.resume.is_none()
+            && matches!(self.session.phase, Phase::Waiting | Phase::Joining)
+            && now >= self.keep
         {
             send(Packet::Text("KEEP".into())).map_err(|_| LOST)?;
             self.keep = now + Duration::from_secs(3);
@@ -212,33 +326,158 @@ pub(super) fn run(
     state: &State,
     worker: &Arc<Worker>,
 ) -> &'static str {
-    let Ok(socket) = Socket::connect(HOST, grpc::Destination::HostGroup, Arc::clone(worker)) else {
-        return UNAVAILABLE;
-    };
-    run_on_socket(notify, state, socket)
+    run_connecting(notify, state, |destination| {
+        Socket::connect(HOST, destination, Arc::clone(worker))
+    })
 }
 
-pub(super) fn run_on_socket(
+pub(super) fn run_connecting(
     notify: &SyncSender<Notice>,
     state: &State,
-    socket: Socket,
+    mut connect: impl FnMut(grpc::Destination) -> Result<Socket, ()>,
 ) -> &'static str {
-    drive(Host::new(Instant::now(), state, notify), socket)
+    let host = Host::new(Instant::now(), state, notify);
+    let Ok(socket) = connect(grpc::Destination::HostGroup) else {
+        return UNAVAILABLE;
+    };
+    drive(host, socket, connect)
 }
 
-fn drive(mut host: Host<'_>, mut socket: Socket) -> &'static str {
+fn drive(
+    mut host: Host<'_>,
+    mut socket: Socket,
+    mut connect: impl FnMut(grpc::Destination) -> Result<Socket, ()>,
+) -> &'static str {
+    let mut retries = 0;
+    let mut recovering = None;
+    let mut writable = true;
     while !host.state.stop.load(Relaxed) {
-        let Ok(packet) = socket.read() else {
-            return host.ended();
+        let now = Instant::now();
+        if now >= host.expires {
+            return EXPIRED;
+        }
+        let packet = match socket.read() {
+            Ok(packet) => packet,
+            Err(()) => return host.ended(),
         };
-        match host.step(packet, Instant::now(), |p| socket.send(p)) {
+        let interrupted = match recovering {
+            Some((until, dial_by)) => {
+                if now >= until {
+                    return HOST_ENDED;
+                }
+                if now >= dial_by || matches!(packet, Some(Packet::Unavailable)) {
+                    true
+                } else if let Some(packet) = packet {
+                    if let Err(reason) = host.resumed(packet, now) {
+                        return reason;
+                    }
+                    recovering = None;
+                    continue;
+                } else {
+                    thread::sleep(POLL);
+                    continue;
+                }
+            }
+            None => {
+                matches!(packet, Some(Packet::Unavailable))
+                    || (host.resume.is_some()
+                        && writable
+                        && packet.is_none()
+                        && host.probe_expired(now))
+            }
+        };
+        if interrupted {
+            if host.resume.is_none() || retries == MAX_RETRIES {
+                return host.ended();
+            }
+            let until = if let Some((until, _)) = recovering {
+                until
+            } else {
+                match host.interrupted(now) {
+                    Ok(until) => until,
+                    Err(reason) => return reason,
+                }
+            };
+            drop(socket);
+            let delay = if recovering.is_some() {
+                FAILED_DIAL_DELAY
+            } else {
+                RETRY_DELAY
+            };
+            let Some(replacement) = reopen(&host, &mut retries, until, delay, &mut connect) else {
+                return HOST_ENDED;
+            };
+            socket = replacement;
+            recovering = Some((until, (Instant::now() + RESUME_DIAL).min(until)));
+            writable = true;
+            continue;
+        }
+        match host.step(packet, now, |p| {
+            if writable {
+                writable = socket.join_send(p)?;
+            }
+            Ok(writable)
+        }) {
             Ok(true) => {}
             Ok(false) => thread::sleep(POLL),
+            Err(_) if host.state.stop.load(Relaxed) => break,
             Err(LOST) => return host.ended(),
             Err(reason) => return reason,
         }
     }
+    if host.resume.is_some() {
+        if let Some((until, dial_by)) = recovering {
+            // The new call may have taken the seat just as Disconnect was
+            // pressed. Wait briefly for its ordered admission before END.
+            let until = until.min(dial_by).min(Instant::now() + RETRY_DELAY);
+            while Instant::now() < until {
+                match socket.read() {
+                    Ok(Some(packet)) => {
+                        if host.resumed(packet, Instant::now()).is_ok() {
+                            socket.finish();
+                        }
+                        break;
+                    }
+                    Ok(None) => thread::sleep(POLL),
+                    _ => break,
+                }
+            }
+        } else {
+            socket.finish();
+        }
+    }
     host.failure()
+}
+
+fn reopen(
+    host: &Host<'_>,
+    retries: &mut u8,
+    until: Instant,
+    mut delay: Duration,
+    connect: &mut impl FnMut(grpc::Destination) -> Result<Socket, ()>,
+) -> Option<Socket> {
+    let resume = host.resume.as_ref()?;
+    while *retries < MAX_RETRIES {
+        let at = Instant::now() + delay;
+        if at >= until {
+            break;
+        }
+        while Instant::now() < at && !host.state.stop.load(Relaxed) {
+            thread::sleep(POLL);
+        }
+        if host.state.stop.load(Relaxed) || Instant::now() >= until {
+            break;
+        }
+        *retries += 1;
+        if let Ok(socket) = connect(grpc::Destination::ResumeHostGroup {
+            code: resume.code.0.clone(),
+            ticket: resume.ticket.clone(),
+        }) {
+            return Some(socket);
+        }
+        delay = FAILED_DIAL_DELAY;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -279,7 +518,7 @@ mod tests {
         let mut sent = vec![];
         host.step(packet, now, |p| {
             sent.push(p);
-            Ok(())
+            Ok(true)
         })?;
         Ok(sent)
     }
@@ -428,14 +667,115 @@ mod tests {
             Packet::Binary(hello(1)),
             text("VACANT"),
         ]);
-        // The gRPC layer emits no retry marker for a host reset or status 8.
-        // A socket closing just after VACANT must still end the invitation.
-        let reason = drive(Host::new(Instant::now(), &state, &notify), socket);
+        let reason = drive(Host::new(Instant::now(), &state, &notify), socket, |_| {
+            panic!("a legacy host cannot resume")
+        });
         assert_eq!(reason, HOST_ENDED);
         assert!(notify.try_send(Notice::Game(Event::Failed(reason))).is_ok());
         assert_eq!(room.next(), Some(Event::Failed(HOST_ENDED)));
         assert_eq!(room.invitation(), None);
         assert_eq!(room.next(), None);
+    }
+
+    #[test]
+    fn resume_keeps_the_vacancy_budget_and_skips_cancelled_reservations() {
+        let (state, notify, mut room) = fixture();
+        let start = Instant::now();
+        let mut host = Host::new(start, &state, &notify);
+        let code = "ab".repeat(16);
+        let token = "cd".repeat(16);
+        for bad in [token.to_uppercase(), format!("{token} "), "c".repeat(31)] {
+            assert_eq!(
+                tick(&mut host, start, Some(text(&format!("GROUP {code} {bad}")))),
+                Err(UNAVAILABLE)
+            );
+        }
+        assert_eq!(
+            tick(
+                &mut host,
+                start,
+                Some(text(&format!("GROUP {code} {token}")))
+            ),
+            Ok(vec![])
+        );
+        assert_eq!(room.next(), None);
+        assert_eq!(room.invitation(), Some(code.as_str()));
+        assert_eq!(
+            tick(&mut host, start + Duration::from_secs(895), None),
+            Ok(vec![text("KEEP")])
+        );
+        assert_eq!(
+            tick(
+                &mut host,
+                start + Duration::from_secs(896),
+                Some(text("MATCH 1"))
+            ),
+            Ok(vec![text("BEGIN 1")])
+        );
+        let interrupted = start + Duration::from_secs(897);
+        let vacancy = start + Duration::from_secs(900);
+        assert_eq!(host.interrupted(interrupted), Ok(vacancy));
+        assert_eq!(room.next(), Some(Event::Rejoining));
+        assert_eq!(room.invitation(), None);
+        for bad in ["RESUMED 0", "RESUMED +2", "RESUMED 03", "MATCH 2"] {
+            assert!(host.resumed(text(bad), interrupted).is_err());
+        }
+        assert_eq!(host.resumed(text("RESUMED 3"), interrupted), Ok(()));
+        assert_eq!(host.expires, start + Duration::from_secs(3600));
+        assert_eq!(host.session.until, vacancy);
+        assert_eq!(room.invitation(), Some(code.as_str()));
+        assert_eq!(
+            tick(&mut host, interrupted, Some(text("MATCH 4"))),
+            Ok(vec![text("BEGIN 4")])
+        );
+    }
+
+    #[test]
+    fn alive_counts_only_as_relay_activity_for_an_opted_in_host() {
+        let (state, notify, mut room) = fixture();
+        let now = Instant::now();
+        let mut host = Host::new(now, &state, &notify);
+        let code = "ab".repeat(16);
+        let ticket = "cd".repeat(16);
+        assert_eq!(
+            tick(
+                &mut host,
+                now,
+                Some(text(&format!("GROUP {code} {ticket}")))
+            ),
+            Ok(vec![])
+        );
+        pair(&mut host, now, 1);
+        assert_eq!(room.next(), Some(Event::Opened));
+        let expires = host.session.until;
+        let probe = now + Duration::from_millis(3950);
+        let reply = probe + Duration::from_millis(100);
+        assert!(!host.probe_expired(probe));
+        assert_eq!(tick(&mut host, probe, None), Ok(vec![text("KEEP")]));
+        assert!(!host.probe_expired(reply));
+        assert_eq!(tick(&mut host, reply, Some(text("ALIVE"))), Ok(vec![]));
+        assert_eq!(
+            tick(&mut host, probe + Duration::from_secs(1), None),
+            Ok(vec![])
+        );
+        assert_eq!(room.next(), None);
+        assert_eq!(host.relay_heard, reply);
+        assert_eq!(host.session.heard, now);
+        assert_eq!(host.session.greeting, None);
+        assert_eq!(host.session.until, expires);
+        assert!(!host.probe_expired(reply + PROBE_TIMEOUT));
+
+        let rejected_at = reply + PROBE_AFTER;
+        assert_eq!(host.step(None, rejected_at, |_| Ok(false)), Ok(false));
+        let sent_at = rejected_at + PROBE_INTERVAL;
+        assert!(!host.probe_expired(sent_at));
+        assert_eq!(tick(&mut host, sent_at, None), Ok(vec![text("KEEP")]));
+        assert!(host.probe_expired(sent_at + PROBE_TIMEOUT));
+
+        let (state, notify, _room) = fixture();
+        let mut legacy = Host::new(now, &state, &notify);
+        group(&mut legacy, now);
+        assert!(tick(&mut legacy, probe, Some(text("ALIVE"))).is_err());
     }
 
     #[test]

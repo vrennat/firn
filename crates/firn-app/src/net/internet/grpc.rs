@@ -9,6 +9,7 @@
 //! service Pair {
 //!   rpc Host(stream Frame) returns (stream Frame);
 //!   rpc HostGroup(stream Frame) returns (stream Frame);
+//!   rpc ResumeHostGroup(stream Frame) returns (stream Frame);
 //!   rpc Join(stream Frame) returns (stream Frame);
 //! }
 //! service Mountain { rpc Ski(stream Frame) returns (stream Frame); }
@@ -16,13 +17,19 @@
 //! ```
 #![forbid(unsafe_code)]
 
-use super::{OUTBOX, PUBLIC_WINDOW, Packet, RELAY_WINDOW};
+use super::{OUTBOX, POLL, PUBLIC_WINDOW, Packet, RELAY_WINDOW, group::HostTicket};
 use bytes::Bytes;
 use h2::{RecvStream, SendStream, client};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Version, header};
 use std::{
-    future::poll_fn, io::ErrorKind, net::SocketAddr, pin::pin, sync::Arc, task::Poll, thread,
-    time::Duration,
+    future::{pending, poll_fn},
+    io::ErrorKind,
+    net::SocketAddr,
+    pin::pin,
+    sync::Arc,
+    task::Poll,
+    thread,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -32,6 +39,7 @@ use tokio::{
         self, Receiver, Sender,
         error::{TryRecvError, TrySendError},
     },
+    sync::oneshot,
     task::JoinHandle,
     time::timeout,
 };
@@ -71,18 +79,26 @@ const FINAL_STATUS: Duration = Duration::from_millis(250);
 /// Time to flush the cancellation after the call ends.
 const FLUSH: Duration = Duration::from_millis(250);
 
-/// The endpoint is chosen locally. Only the private Join method accepts an invite.
+/// The endpoint is chosen locally. Host resume requires a separate private ticket.
 pub(super) enum Destination {
     Pair(Option<String>),
     HostGroup,
+    ResumeHostGroup { code: String, ticket: HostTicket },
     Mountain,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     Host,
+    HostGroup,
     Join,
     Mountain,
+}
+
+impl Call {
+    fn can_recover(self) -> bool {
+        matches!(self, Self::Join | Self::HostGroup)
+    }
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -99,7 +115,7 @@ impl From<()> for OpenError {
 
 impl From<h2::Error> for OpenError {
     fn from(error: h2::Error) -> Self {
-        if join_reset(&error) {
+        if private_reset(&error) {
             Self::Interrupted
         } else {
             Self::Rejected
@@ -111,7 +127,8 @@ impl Destination {
     fn call(&self) -> Call {
         match self {
             Self::Pair(Some(_)) => Call::Join,
-            Self::Pair(None) | Self::HostGroup => Call::Host,
+            Self::Pair(None) => Call::Host,
+            Self::HostGroup | Self::ResumeHostGroup { .. } => Call::HostGroup,
             Self::Mountain => Call::Mountain,
         }
     }
@@ -120,6 +137,9 @@ impl Destination {
 pub(super) struct Socket {
     outgoing: Sender<Bytes>,
     incoming: Receiver<Delivery>,
+    end: Option<oneshot::Sender<()>>,
+    #[cfg(test)]
+    before_send: Option<Box<dyn FnMut(&Packet) + Send>>,
 }
 
 type Delivery = Result<Packet, JoinReadError>;
@@ -144,7 +164,16 @@ impl Socket {
             received.try_send(Ok(packet)).unwrap();
         }
         let (outgoing, writer) = mpsc::channel(SEND_QUEUE);
-        (Self { outgoing, incoming }, received, writer)
+        (
+            Self {
+                outgoing,
+                incoming,
+                end: None,
+                before_send: None,
+            },
+            received,
+            writer,
+        )
     }
 
     // Handshake completion and failure are observed through read().
@@ -155,6 +184,7 @@ impl Socket {
     ) -> Result<Self, ()> {
         let code = match &destination {
             Destination::Pair(code) => code.as_deref(),
+            Destination::ResumeHostGroup { code, .. } => Some(code.as_str()),
             Destination::Mountain | Destination::HostGroup => None,
         };
         if !valid(hostname, code) {
@@ -177,17 +207,15 @@ impl Socket {
         F: Future<Output = Result<T, OpenError>>,
     {
         // KEEP and BEGIN can follow a full window of the departing guest's ACKs.
-        let extra = if matches!(destination, Destination::HostGroup) {
-            2
-        } else {
-            0
-        };
+        let group = destination.call() == Call::HostGroup;
+        let extra = if group { 2 } else { 0 };
         let (outgoing, to_send) = mpsc::channel(SEND_QUEUE + extra);
         let room = match &destination {
             Destination::Mountain => PUBLIC_WINDOW + 1,
-            Destination::Pair(_) | Destination::HostGroup => READ_QUEUE,
+            _ => READ_QUEUE,
         };
         let (received, incoming) = mpsc::channel(room);
+        let (end, ending) = oneshot::channel();
         thread::Builder::new()
             .name("firn-room-grpc".into())
             .spawn(move || {
@@ -196,10 +224,33 @@ impl Socket {
                 // as soon as the call ends, so neither the room nor the UI waits.
                 let _guard = worker;
                 let Ok(runtime) = runtime() else { return };
-                runtime.block_on(run(&host, destination, to_send, received, dial()));
+                runtime.block_on(run(&host, destination, to_send, received, ending, dial()));
             })
             .map_err(drop)?;
-        Ok(Self { outgoing, incoming })
+        Ok(Self {
+            outgoing,
+            incoming,
+            end: group.then_some(end),
+            #[cfg(test)]
+            before_send: None,
+        })
+    }
+
+    /// The room worker can give END and its final status time to travel.
+    /// The game thread has already stopped waiting for this room.
+    pub(super) fn finish(mut self) {
+        if let Some(end) = self.end.take()
+            && end.send(()).is_ok()
+        {
+            let until = Instant::now() + WRITE + FINAL_STATUS;
+            while Instant::now() < until {
+                match self.incoming.try_recv() {
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => thread::sleep(POLL),
+                    Err(TryRecvError::Disconnected) => break,
+                }
+            }
+        }
     }
 
     /// Packets that arrived before a failure are still delivered first.
@@ -250,8 +301,12 @@ impl Socket {
         self.join_send(packet)?.then_some(()).ok_or(())
     }
 
-    /// A closed writer can race the ordered status of a private Join.
+    /// A closed writer can race the ordered status of a private call.
     pub(super) fn join_send(&mut self, packet: Packet) -> Result<bool, ()> {
+        #[cfg(test)]
+        if let Some(before_send) = &mut self.before_send {
+            before_send(&packet);
+        }
         match self.outgoing.try_send(encode(packet)?) {
             Ok(()) => Ok(true),
             Err(TrySendError::Closed(_)) => Ok(false),
@@ -290,6 +345,7 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     destination: Destination,
     to_send: Receiver<Bytes>,
     received: Sender<Delivery>,
+    ending: oneshot::Receiver<()>,
     dial: impl Future<Output = Result<T, OpenError>>,
 ) {
     let mut driver = None;
@@ -300,8 +356,10 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             open(io, host, destination, &mut driver).await
         };
         match timeout(OPEN, opening).await {
-            Ok(Ok((send, body))) => exchange(send, body, to_send, &received, kind).await,
-            Ok(Err(OpenError::Interrupted)) | Err(_) if kind == Call::Join => {
+            Ok(Ok((send, body))) => {
+                exchange(send, body, to_send, &received, kind, Some(ending)).await
+            }
+            Ok(Err(OpenError::Interrupted)) | Err(_) if kind.can_recover() => {
                 let _ = received.send(Ok(Packet::Unavailable)).await;
                 Err(())
             }
@@ -420,10 +478,15 @@ where
 }
 
 fn request(host: &str, destination: Destination) -> Result<Request<()>, ()> {
+    let offer_resume = matches!(destination, Destination::HostGroup);
     let (method, code) = match destination {
         Destination::Mountain => ("Mountain/Ski", None),
         Destination::Pair(None) => ("Pair/Host", None),
         Destination::HostGroup => ("Pair/HostGroup", None),
+        Destination::ResumeHostGroup { code, ticket } => (
+            "Pair/ResumeHostGroup",
+            Some(format!("{code}.{}", ticket.as_str())),
+        ),
         Destination::Pair(Some(code)) => ("Pair/Join", Some(code)),
     };
     let mut request = Request::builder()
@@ -434,6 +497,11 @@ fn request(host: &str, destination: Destination) -> Result<Request<()>, ()> {
         .header(header::TE, "trailers")
         .body(())
         .map_err(drop)?;
+    if offer_resume {
+        request
+            .headers_mut()
+            .insert("x-firn-resume", HeaderValue::from_static("1"));
+    }
     if let Some(code) = code {
         let mut bearer = HeaderValue::from_str(&format!("Bearer {code}")).map_err(drop)?;
         // Keeps it out of the HPACK tables and any debug output.
@@ -470,16 +538,48 @@ async fn exchange(
     mut to_send: Receiver<Bytes>,
     received: &Sender<Delivery>,
     kind: Call,
+    ending: Option<oneshot::Receiver<()>>,
 ) -> Result<(), ()> {
+    let mut ending = pin!(async {
+        if let Some(ending) = ending
+            && ending.await.is_ok()
+        {
+            return;
+        }
+        pending::<()>().await;
+    });
     let sending = async {
-        while let Some(message) = to_send.recv().await {
+        loop {
+            let message = race(
+                async {
+                    ending.as_mut().await;
+                    None
+                },
+                async { Some(to_send.recv().await) },
+            )
+            .await;
+            let message = match message {
+                Some(Some(message)) => message,
+                Some(None) => return false,
+                None => {
+                    // Finish any frame in progress before END. A deliberate
+                    // leave takes precedence over queued gameplay.
+                    if let Ok(end) = encode(Packet::Text("END".into())) {
+                        let _ = timeout(WRITE, async {
+                            write(&mut send, end).await?;
+                            send.send_data(Bytes::new(), true)
+                        })
+                        .await;
+                    }
+                    return false;
+                }
+            };
             match timeout(WRITE, write(&mut send, message)).await {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => return join_reset(&error),
+                Ok(Err(error)) => return private_reset(&error),
                 Err(_) => return true,
             }
         }
-        false
     };
     let mut reading = pin!(receive(&mut body, received, kind));
     let end = match race(async { Ok(reading.as_mut().await) }, async {
@@ -488,7 +588,7 @@ async fn exchange(
     .await
     {
         Ok(end) => end,
-        Err(interrupted) if kind == Call::Join => {
+        Err(interrupted) if kind.can_recover() => {
             // A write failure can be the first sign of the same reset or
             // trailer. Give the reader a bounded chance to classify it.
             to_send.close();
@@ -500,14 +600,19 @@ async fn exchange(
         }
         Err(_) => Err(()),
     };
-    if kind == Call::Join {
+    if kind.can_recover() {
         to_send.close();
     }
     // For a private guest, status 14 can mean the host deliberately left.
     // Status 8 after admission can instead mean the relay cleared just its seat.
     let notice = match (kind, end) {
         (Call::Mountain, Ok(ReadEnd::Unavailable | ReadEnd::Reset))
-        | (Call::Join, Ok(ReadEnd::Exhausted | ReadEnd::Reset)) => Ok(Packet::Unavailable),
+        | (Call::Join | Call::HostGroup, Ok(ReadEnd::Exhausted | ReadEnd::Reset)) => {
+            Ok(Packet::Unavailable)
+        }
+        // The relay detaches a resumable host on request cancellation or
+        // an interrupted body read. A clean host departure uses status 0.
+        (Call::HostGroup, Ok(ReadEnd::Cancelled | ReadEnd::Unavailable)) => Ok(Packet::Unavailable),
         (Call::Join, Ok(ReadEnd::NotFound)) => Err(JoinReadError::SeatRejected),
         _ => return Err(()),
     };
@@ -534,6 +639,7 @@ async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(),
 
 enum ReadEnd {
     Reset,
+    Cancelled,
     NotFound,
     Exhausted,
     Unavailable,
@@ -557,7 +663,7 @@ fn interrupted_io(kind: ErrorKind) -> bool {
     )
 }
 
-fn join_reset(error: &h2::Error) -> bool {
+fn private_reset(error: &h2::Error) -> bool {
     transient_reset(error) || error.get_io().is_some_and(|io| interrupted_io(io.kind()))
 }
 
@@ -575,7 +681,7 @@ async fn receive(
             Ok(data) => data,
             Err(e)
                 if decoder.0.is_empty()
-                    && (transient_reset(&e) || kind == Call::Join && join_reset(&e)) =>
+                    && (transient_reset(&e) || kind.can_recover() && private_reset(&e)) =>
             {
                 return Ok(ReadEnd::Reset);
             }
@@ -594,6 +700,7 @@ async fn receive(
     let trailers = body.trailers().await.map_err(drop)?.ok_or(())?;
     let mut statuses = trailers.get_all("grpc-status").iter();
     match (statuses.next(), statuses.next()) {
+        (Some(status), None) if status == "1" => Ok(ReadEnd::Cancelled),
         // Join uses the same rejection for a missing invitation and an
         // occupied seat. Only a guest reusing its own invite can retry it.
         (Some(status), None) if status == "5" && !delivered => Ok(ReadEnd::NotFound),
@@ -805,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_join_can_have_a_bearer_header() {
+    fn only_join_and_host_resume_can_have_a_bearer_header() {
         let shared = request(HOST, Destination::Mountain).unwrap();
         assert_eq!(shared.uri().path(), "/firn.v1.Mountain/Ski");
         assert!(!shared.headers().contains_key(header::AUTHORIZATION));
@@ -815,12 +922,27 @@ mod tests {
         assert_eq!(host.headers().len(), 2);
         let group = request(HOST, Destination::HostGroup).unwrap();
         assert_eq!(group.uri().path(), "/firn.v1.Pair/HostGroup");
-        assert_eq!(group.headers(), host.headers());
+        assert_eq!(group.headers()["x-firn-resume"], "1");
+        assert!(!group.headers().contains_key(header::AUTHORIZATION));
 
         let code = "0123456789abcdef".repeat(2);
         let join = request(HOST, Destination::Pair(Some(code.to_string()))).unwrap();
         assert_eq!(join.uri(), "https://ski.example.test/firn.v1.Pair/Join");
         let bearer = &join.headers()[header::AUTHORIZATION];
+        let ticket = "fedcba9876543210".repeat(2);
+        let resume = request(
+            HOST,
+            Destination::ResumeHostGroup {
+                code: code.clone(),
+                ticket: HostTicket::parse(&ticket).unwrap(),
+            },
+        )
+        .unwrap();
+        assert_eq!(resume.uri().path(), "/firn.v1.Pair/ResumeHostGroup");
+        assert!(!resume.headers().contains_key("x-firn-resume"));
+        let proof = &resume.headers()[header::AUTHORIZATION];
+        assert!(proof.is_sensitive());
+        assert!(*proof == format!("Bearer {code}.{ticket}"));
         assert_eq!(bearer, &format!("Bearer {code}"));
         assert!(bearer.is_sensitive());
         assert_eq!(join.headers().len(), 3);
@@ -896,7 +1018,12 @@ mod tests {
     fn shared_writes_keep_individual_deliveries_and_game_order() {
         let (_received, incoming) = mpsc::channel(1);
         let (outgoing, mut writer) = mpsc::channel(1);
-        let mut room = Socket { outgoing, incoming };
+        let mut room = Socket {
+            outgoing,
+            incoming,
+            end: None,
+            before_send: None,
+        };
         assert!(room.mountain_write(257, vec![]).is_err());
         assert!(room.mountain_write(0, vec![]).is_err());
         room.mountain_write(256, vec![vec![2; 278], vec![4; 510]])
@@ -925,7 +1052,12 @@ mod tests {
     fn a_delayed_writer_holds_one_ack_window_and_a_full_game_outbox() {
         let (received, incoming) = mpsc::channel(READ_QUEUE);
         let (outgoing, mut writer) = mpsc::channel(SEND_QUEUE);
-        let mut room = Socket { outgoing, incoming };
+        let mut room = Socket {
+            outgoing,
+            incoming,
+            end: None,
+            before_send: None,
+        };
         // The relay can deliver all 256 outstanding messages while this
         // thread is paused. The connection may then take its own turn off.
         for i in 0..256 {
@@ -1016,11 +1148,7 @@ mod tests {
         for status in ["0", "1", "3", "4", "5", "7", "9", "12", "14"] {
             assert_eq!(ending(guest(), &[status], &[]), None);
         }
-        for destination in [
-            Destination::Mountain,
-            Destination::HostGroup,
-            Destination::Pair(None),
-        ] {
+        for destination in [Destination::Mountain, Destination::Pair(None)] {
             assert_eq!(ending(destination, &["8"], &[]), None);
         }
     }
@@ -1127,9 +1255,14 @@ mod tests {
         ] {
             assert_eq!(reset(Destination::Mountain, &[], reason), None);
         }
-        for destination in [Destination::Pair(None), Destination::HostGroup] {
-            assert_eq!(reset(destination, &[], Reason::INTERNAL_ERROR), None);
-        }
+        assert_eq!(
+            reset(Destination::Pair(None), &[], Reason::INTERNAL_ERROR),
+            None
+        );
+        assert_eq!(
+            reset(Destination::HostGroup, &[], Reason::INTERNAL_ERROR),
+            Some(Packet::Unavailable)
+        );
         assert_eq!(
             reset(Destination::Mountain, &[0, 0], Reason::INTERNAL_ERROR),
             None
@@ -1180,7 +1313,7 @@ mod tests {
                 Packet::Text("PING".into()),
             ],
             Call::Join => [Packet::Text("PAIRED".into()), Packet::Binary(vec![1; 32])],
-            Call::Host => [
+            Call::Host | Call::HostGroup => [
                 Packet::Text(format!("GROUP {}", "a1".repeat(16))),
                 Packet::Text("MATCH 1".into()),
             ],
@@ -1238,7 +1371,9 @@ mod tests {
             let (outgoing, to_send) = mpsc::channel(1);
             let (received, mut incoming) = mpsc::channel(1);
             let call =
-                tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
+                tokio::spawn(
+                    async move { exchange(send, body, to_send, &received, kind, None).await },
+                );
             let mut live = relay.await.unwrap();
             for packet in game() {
                 assert_eq!(incoming.recv().await, Some(Ok(packet)));
@@ -1322,7 +1457,9 @@ mod tests {
             let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
             let (received, mut incoming) = mpsc::channel(room);
             let call =
-                tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
+                tokio::spawn(
+                    async move { exchange(send, body, to_send, &received, kind, None).await },
+                );
             for i in 0..SENT {
                 outgoing.send(encode(game(i)).unwrap()).await.unwrap();
             }

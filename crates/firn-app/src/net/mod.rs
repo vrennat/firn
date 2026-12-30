@@ -734,6 +734,15 @@ impl Net {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
                 #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                None if self.rejoining_invite
+                    && self.repeat_host
+                    && self.link.invitation().is_none() =>
+                {
+                    "Reconnecting your invitation…".into()
+                }
+                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                None if self.rejoining_invite && self.repeat_host => self.alone.clone(),
+                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
                 None if self.rejoining_invite => "Rejoining your friend…".into(),
                 None if game.note_open => "Waiting for a friend".into(),
                 None => self.alone.clone(),
