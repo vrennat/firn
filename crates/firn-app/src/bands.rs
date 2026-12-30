@@ -123,6 +123,8 @@ struct Pen {
     tail: Option<DVec2>,
     /// Where the tail was when the last band of a skid was kept.
     wiped: Option<DVec2>,
+    /// Unfinished sweep since `wiped`, for a redraw before the next band.
+    sweep: Option<Band>,
     /// From the tail to both ends of the part in the snow, along the ski, m.
     /// Follows slowly, or the edges of the patch would be stairs.
     reach: Option<[f64; 2]>,
@@ -192,6 +194,18 @@ impl Bands {
         std::mem::take(&mut self.fresh)
     }
 
+    /// A map refresh also needs the strokes still too short to archive.
+    /// Leave the pens open so the next frame can continue them.
+    pub fn unfinished(&self) -> impl Iterator<Item = Band> {
+        self.pens.iter().flat_map(|pen| {
+            let tail = pen.line.map(|(start, _, last)| {
+                let end = last.position.xz() + last.along.xz() * f64::from(last.length) * 0.5;
+                line(start, end, &last)
+            });
+            tail.into_iter().chain(pen.sweep)
+        })
+    }
+
     /// Bands that reach into the rectangle.
     pub fn within(&self, lo: DVec2, hi: DVec2) -> impl Iterator<Item = &Band> {
         // The middle of a band is listed, and its end may lie elsewhere.
@@ -235,6 +249,7 @@ impl Bands {
         if moved.length() >= WIPE {
             // A landing or a change of direction starts a new contact.
             self.pens[pen].wiped = None;
+            self.pens[pen].sweep = None;
         } else if m.ski < POLES && aside(moved, m.along.xz()) > 0.5 {
             // The whole ski wipes over this, tail and all.
             if let Some((start, _, last)) = self.pens[pen].line.take() {
@@ -297,17 +312,17 @@ impl Bands {
         let before = pen.wiped.replace(tail).filter(|b| tail.distance(*b) < 1.);
         let Some(before) = before else {
             pen.reach = Some(now);
+            pen.sweep = Some(single(m, DVec2::ZERO));
             return;
         };
         let moved = tail - before;
-        let aside = aside(moved, edge);
-        if moved.length() < WIPE + DRIFT * (1. - smoothstep(0.02, 0.4, aside)) {
-            pen.wiped = Some(before);
+        if moved == DVec2::ZERO {
+            pen.sweep = Some(single(m, DVec2::ZERO));
             return;
         }
+        let aside = aside(moved, edge);
         let was = pen.reach.unwrap_or(now);
-        let reach = std::array::from_fn(|i| (was[i] + now[i]) * 0.5);
-        pen.reach = Some(reach);
+        let reach: [f64; 2] = std::array::from_fn(|i| (was[i] + now[i]) * 0.5);
         // Only the loaded edge of a tilted ski wipes, and all of a flat one.
         let wide = f64::from(m.half_width);
         let tilted = smoothstep(0., FLAT.into(), tilt(m.depth, m.half_width).abs().into());
@@ -315,7 +330,15 @@ impl Bands {
         let half = 0.5 * (reach[1] - reach[0]) * aside
             + wide * (1. - tilted) * edge.dot(moved.normalize_or_zero()).abs();
         let at = tail + edge * (reach[0] + reach[1]) * 0.5 + left * tilted;
-        self.keep(Band::new([at - moved, at], half, 1., m));
+        let band = Band::new([at - moved, at], half, 1., m);
+        if moved.length() < WIPE + DRIFT * (1. - smoothstep(0.02, 0.4, aside)) {
+            pen.wiped = Some(before);
+            pen.sweep = Some(band);
+            return;
+        }
+        pen.sweep = None;
+        pen.reach = Some(reach);
+        self.keep(band);
     }
 
     /// Keeps a band of another player, which has been printed already.

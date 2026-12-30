@@ -397,6 +397,11 @@ impl Grooves {
                 self.profile.lay(band, &mut data);
             }
         }
+        if wipe {
+            for band in bands.unfinished() {
+                self.profile.lay(&band, &mut data);
+            }
+        }
         // Restore only older bands above. A seek sends the whole track
         // at once. Drawing its compressed bands over the exact slices
         // would spread each band's deepest point across its full length.
@@ -588,6 +593,69 @@ mod tests {
                         "{speed} m/s, {when}, {z}: {step} of {most}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a WebGPU adapter"]
+    fn a_weather_refresh_keeps_the_unfinished_end_of_a_track() {
+        let g = pollster::block_on(Gpu::new(&Instance::default(), None));
+        let mut map = Grooves::new(&g.device);
+        for sideways in [false, true] {
+            for close in [false, true] {
+                let mut bands = Bands::default();
+                map.reset();
+                let mut print = |weather, range: std::ops::Range<i32>| {
+                    let mut marks = Vec::new();
+                    for i in range {
+                        let mark = SkiMark {
+                            position: DVec3::new(1.6, 0., 0.5 + f64::from(i) * 0.025),
+                            along: if sideways { DVec3::X } else { DVec3::Z },
+                            across: if sideways { DVec3::NEG_Z } else { DVec3::X },
+                            half_width: 0.06,
+                            length: 0.025,
+                            depth: [0.035; 2],
+                            pressure: 3000.,
+                            hardness: 0.05,
+                            weather,
+                            ..Default::default()
+                        };
+                        if sideways {
+                            // The tail lies behind a short contact at the boot.
+                            marks.push(SkiMark {
+                                position: mark.position - mark.along * 0.5,
+                                ..mark
+                            });
+                            marks.push(SkiMark {
+                                length: 0.16,
+                                ..mark
+                            });
+                        } else {
+                            marks.push(mark);
+                        }
+                    }
+                    map.weather(weather);
+                    let mut e = g.device.create_command_encoder(&Default::default());
+                    map.stamp(&g, &mut e, DVec2::ZERO, marks, &mut bands, None);
+                    g.queue.submit([e.finish()]);
+                    square(&g, &map)
+                };
+                let end = if sideways { 5 } else { 19 };
+                let before = print(0., 0..end);
+                let after = print(0.06, end..end + i32::from(close));
+                // The slide already archived its first tail. Only the
+                // last sample, when present, finishes the pending stroke.
+                assert_eq!(bands.len(), usize::from(sideways) + usize::from(close));
+                // Sample the old cut, upstream of the new mark. Depth
+                // is square-root encoded, so 0.06 weather leaves 97%.
+                let at = (40 + end as usize - 2) * 256 + 128;
+                let (old, new) = (before[at][0], after[at][0]);
+                assert!(old > 50);
+                assert!(
+                    f32::from(new) >= 0.94 * f32::from(old),
+                    "sideways={sideways}, close={close}, {old} -> {new}"
+                );
             }
         }
     }
