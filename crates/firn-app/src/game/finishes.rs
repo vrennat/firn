@@ -596,10 +596,10 @@ mod tests {
     }
 
     #[test]
-    fn all_thirteen_alderhorn_routes_reach_and_cross_their_finish_portals() {
+    fn all_alderhorn_routes_reach_and_cross_their_finish_portals() {
         let mut world = World::build(mountain(HOME).unwrap()).unwrap();
         world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
-        for drop in 0..13 {
+        for drop in 0..world.drop_points().len() {
             let expected = match drop {
                 1 | 2 | 4 => "Bell House",
                 _ => "Village Square",

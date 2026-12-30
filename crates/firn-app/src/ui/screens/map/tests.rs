@@ -149,7 +149,7 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
                 .1
         })
         .collect();
-    assert_eq!(routes.len(), 13);
+    assert_eq!(routes.len(), 14);
     assert!(
         routes
             .windows(2)

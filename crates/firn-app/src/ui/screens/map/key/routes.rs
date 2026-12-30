@@ -42,7 +42,7 @@ impl Legend<'_> {
                 scale,
             );
         }
-        let start = at(79.);
+        let start = at(76.);
         let foot = r.left_bottom() - vec2(0., 122.) * s;
         let row_h = ((foot.y - start.y) / place.lines.len() as f32).min(44. * s);
         for (i, (name, _)) in place.lines.iter().enumerate() {
