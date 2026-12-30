@@ -11,6 +11,7 @@ use crate::{
 };
 use firn_sim::{
     math::{Pcg32, cos, hypot, lerp, sin, smoothstep},
+    snow::SnowPreset,
     terrain::{Contact, Obstacle, ObstacleKind, Terrain},
 };
 use glam::{DVec2, DVec3};
@@ -544,6 +545,9 @@ pub struct Scenery {
     pub places: Vec<Place>,
     pub rows: Vec<Row>,
     pub shapes: Vec<Shape>,
+    /// Ellipses of worked snow, in laying order. Centre, radii along
+    /// and across the line in metres, and the pack under the skis.
+    pub patches: Vec<(Spot, f64, f64, SnowPreset)>,
     pub lifts: Vec<Lift>,
     pub flocks: Vec<Flock>,
     pub plumes: Vec<Plume>,
@@ -608,6 +612,12 @@ impl Scenery {
             };
             if !fits {
                 return bad(s);
+            }
+        }
+        let radius = |r: f64| r > 0. && r <= span;
+        for patch @ (at, along, across, _) in &self.patches {
+            if !found(at) || !radius(*along) || !radius(*across) {
+                return bad(patch);
             }
         }
         for l in &self.lifts {

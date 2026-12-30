@@ -1,5 +1,5 @@
 use crate::{
-    Mountainside, World,
+    Mountain, Mountainside, World,
     generate::{BUILT, CARVED, GROOM},
     sample::Sample,
     weights,
@@ -10,6 +10,8 @@ use firn_sim::{
     terrain::SiteParams,
     weather::{self, WeatherPreset},
 };
+use glam::DVec2;
+
 const COUNT: usize = 8 * 8 * 4 * 3 * 2;
 const SCALES: usize = 21;
 const ROCK: u8 = 8;
@@ -52,6 +54,39 @@ impl Snow {
     pub fn parts(&self, x: f64, z: f64) -> [(&ContactProfile, f64); 4] {
         weights(x, z, 4., self.side)
             .map(|(k, w)| (&self.profiles[self.lookup[self.nodes[k].key()]], w))
+    }
+
+    /// Worked snow occupies sites after the weather bins. Laying it on
+    /// the same grid blends both appearance and edge hold at the margins.
+    /// Equal depths avoid a step where two patches meet.
+    fn lay_patches(&mut self, mountain: &Mountain, tuning: &SnowTuning) {
+        for &(spot, along, across, pack) in &mountain.scenery.patches {
+            let node = Node {
+                id: (COUNT + pack as usize) as u16,
+                scale: 16,
+                flags: GROOM,
+            };
+            let key = node.key();
+            if self.lookup[key] == 0 {
+                self.lookup[key] = self.profiles.len();
+                self.profiles
+                    .push(ContactProfile::from_column(&pack.column(1.2), tuning));
+            }
+            let (at, down) = spot.find(mountain);
+            let reach = along.max(across);
+            let posts = |c: f64| {
+                ((c - reach) / 4.).ceil() as usize
+                    ..=(((c + reach) / 4.) as usize).min(self.side - 1)
+            };
+            for j in posts(at.y) {
+                for i in posts(at.x) {
+                    let p = DVec2::new(i as f64 * 4., j as f64 * 4.) - at;
+                    if (p.dot(down) / along).powi(2) + (p.perp_dot(down) / across).powi(2) <= 1. {
+                        self.nodes[j * self.side + i] = node;
+                    }
+                }
+            }
+        }
     }
 }
 // Discover all occupied scales before running weather. Each job has exclusive
@@ -204,7 +239,7 @@ impl World {
         let sun = self.mountain().sun.to_radians();
         let lift = self.mountain().lift();
         let mut snow = Snow::bare(m, tuning);
-        snow.lookup = vec![0; COUNT * 2 * SCALES];
+        snow.lookup = vec![0; (COUNT + SnowPreset::ALL.len()) * 2 * SCALES];
         let (mut east, mut north) = (0., 0.);
         for h in &preset.hours {
             east += sin(h.wind_from) * h.wind;
@@ -255,6 +290,7 @@ impl World {
                 });
             }
         }
+        snow.lay_patches(self.mountain(), tuning);
         Sites { snow, jobs, dir }
     }
 

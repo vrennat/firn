@@ -322,6 +322,7 @@ fn every_place_file_is_in_the_game() {
 mod big_air;
 mod scenery;
 mod summit;
+mod wall;
 
 #[test]
 fn adding_the_two_nightjar_itineraries_keeps_the_old_snow_and_obstacles() {
