@@ -10,7 +10,7 @@ use crate::{
     wisps::Wisps,
 };
 use firn_sim::{air::Air, math::Pcg32, terrain::Terrain};
-use firn_world::scenery::{Model, Rope, Thing};
+use firn_world::scenery::{LiftKind, Model, Rope, Thing};
 use glam::{DVec2, DVec3, Vec3, Vec4};
 use std::f64::consts::TAU;
 use wgpu::*;
@@ -41,9 +41,52 @@ struct Cell {
 }
 struct Cable {
     rope: Rope,
+    line: Vec<DVec3>,
     mesh: Mesh,
+    detail: Option<Mesh>,
+    close: bool,
     start: DVec3,
 }
+
+/// Under a wide lens a long triangle can pass in front of a grip even when it
+/// runs through its centre. Split each chord in place, on the contact line.
+fn fine_line(line: &[DVec3]) -> Vec<DVec3> {
+    let mut points = Vec::with_capacity(4 * line.len());
+    points.push(line[0]);
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        points.extend([a.lerp(b, 0.25), a.midpoint(b), a.lerp(b, 0.75), b]);
+    }
+    points
+}
+
+/// Direction of the jaws and height above the roof. Cars ride the continuous
+/// sag curve, while the visible cable runs in chords between samples.
+fn grip_pose(line: &[DVec3], up: DVec2, car: &Thing) -> (DVec3, f64) {
+    let along = DVec3::new(up.x, 0., up.y);
+    let distance = |p: DVec3| (p - car.position).dot(along);
+    let i = line
+        .partition_point(|&p| distance(p) < 0.)
+        .clamp(1, line.len() - 1);
+    let (a, b) = (line[i - 1], line[i]);
+    let t = (-distance(a) / (b - a).dot(along).max(1e-9)).clamp(0., 1.);
+    let seat = a.lerp(b, t);
+    // Turn over the length of the jaws instead of snapping at a join.
+    let mut axis = (b - a).normalize_or(along);
+    let from = (seat - a).dot(axis);
+    let to = (b - seat).dot(axis);
+    if from < 0.45 && i > 1 {
+        axis = axis.lerp((a - line[i - 2]).normalize_or(axis), 0.5 - from / 0.9);
+    } else if to < 0.45 && i + 1 < line.len() {
+        axis = axis.lerp((line[i + 1] - b).normalize_or(axis), 0.5 - to / 0.9);
+    }
+    // The top of the hanger must face the same way as its foot on the return trip.
+    let direction = axis.normalize_or(along) * up.dot(car.front).signum();
+    // A chord cutting below the roof at a tower can bury the grip. Keep
+    // it inside the car there so it cannot come out through the floor.
+    (direction, (2. + seat.y - car.position.y).max(-1.))
+}
+
 struct Bird {
     middle: DVec3,
     radius: f64,
@@ -235,10 +278,17 @@ impl Scenery {
         self.show(&all);
         for rope in world.ropes() {
             let start = rope.posts[0];
-            let m = models::cable(rope, start);
+            let line: Vec<_> = rope.cable(0.).collect();
+            let mesh = |points: &[DVec3]| {
+                let m = models::cable(rope, points);
+                Mesh::new(d, &m.vertices, &m.indices)
+            };
             self.cables.push(Cable {
                 rope: rope.clone(),
-                mesh: Mesh::new(d, &m.vertices, &m.indices),
+                mesh: mesh(&line),
+                detail: (rope.kind == LiftKind::Gondola).then(|| mesh(&fine_line(&line))),
+                close: false,
+                line,
                 start,
             });
         }
@@ -469,7 +519,15 @@ impl Scenery {
                 self.draws.push((mesh, batch));
             }
         }
-        for (k, cable) in self.cables.iter().enumerate() {
+        for (k, cable) in self.cables.iter_mut().enumerate() {
+            // Only pay for short chords on nearby lifts. Use the stationary
+            // line, so a passing car cannot change the detail on the whole rope.
+            let range = if cable.close { 240. } else { 200. };
+            cable.close = cable.detail.is_some()
+                && cable
+                    .line
+                    .iter()
+                    .any(|p| p.distance_squared(eye) < range * range);
             let mut copies = Copies::default();
             copies.of(true, MAPS.len()).push([
                 (cable.start - eye).as_vec3().extend(1.),
@@ -491,7 +549,8 @@ impl Scenery {
     }
     /// Chairs and cabins on their ropes.
     fn hang(&mut self, eye: DVec3, hidden: &dyn Fn(Vec3, f32) -> bool, time: f64) {
-        for Cable { rope, .. } in &self.cables {
+        for Cable { rope, line, .. } in &self.cables {
+            let up = rope.along();
             for t in rope.carriers(time) {
                 let kind = &self.kinds[t.model as usize];
                 let far = reach(t.model, 4.);
@@ -503,10 +562,20 @@ impl Scenery {
                 let fade = ((far - dist) / (0.12 * far)).clamp(0., 1.);
                 let turn = t.front;
                 let map = if dist > SHADOW { MAPS.len() } else { 0 };
+                let (placement, height) = if t.model == Model::Cabin {
+                    // Only the grip follows the rope. The cabin can still swing.
+                    let (d, height) = grip_pose(line, up, &t);
+                    (
+                        Vec4::new(d.x as f32, -2., d.y as f32, d.z as f32),
+                        height as f32,
+                    )
+                } else {
+                    (Vec4::new(-1., 0., 0., 0.), 1.)
+                };
                 self.lists[kind.shapes[0][0]].of(true, map).push([
-                    p.extend(1.),
+                    p.extend(height),
                     Vec4::new(turn.y as f32, -turn.x as f32, 0., fade),
-                    Vec4::new(-1., 0., 0., 0.),
+                    placement,
                 ]);
             }
         }
@@ -546,7 +615,14 @@ impl Scenery {
                 continue;
             }
             let mesh = match mesh.checked_sub(self.meshes.len()) {
-                Some(k) => &self.cables[k].mesh,
+                Some(k) => {
+                    let cable = &self.cables[k];
+                    cable
+                        .detail
+                        .as_ref()
+                        .filter(|_| cable.close)
+                        .unwrap_or(&cable.mesh)
+                }
                 None => &self.meshes[*mesh],
             };
             mesh.draw(p, range);
@@ -560,6 +636,48 @@ impl Scenery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finer_lift_segments_stay_on_the_contact_line() {
+        let chord = [DVec3::ZERO, DVec3::new(6., 4., 8.)];
+        let fine = fine_line(&chord);
+        assert_eq!(fine.len(), 5);
+        for (i, p) in fine.into_iter().enumerate() {
+            assert_eq!(p, chord[1] * (i as f64 / 4.));
+        }
+        let car = Thing::new(
+            Model::Cabin,
+            DVec3::new(3., 1.98, 4.),
+            DVec2::new(0.6, 0.8),
+            1.,
+            0,
+        );
+        let (axis, height) = grip_pose(&chord, car.front, &car);
+        assert!((height - 2.02).abs() < 1e-8);
+        assert!(axis.distance(chord[1].normalize()) < 1e-8);
+    }
+
+    #[test]
+    fn gondola_grip_tracks_the_span_in_both_directions() {
+        let line = [DVec3::new(0., 1., -2.), DVec3::ZERO, DVec3::new(0., 1., 2.)];
+        for sign in [-1., 1.] {
+            let axis = |z: f64| {
+                let at = DVec3::new(-3.4 * sign, z.abs() * 0.5, z);
+                let front = DVec2::new(0.04, sign).normalize();
+                let car = Thing::new(Model::Cabin, at, front, 1., 0);
+                let (d, height) = grip_pose(&line, DVec2::Y, &car);
+                assert!((height - 2.).abs() < 1e-8);
+                d * sign
+            };
+            for z in [-2., -1., 1., 2.] {
+                let expected = DVec3::new(0., 0.5 * f64::signum(z), 1.).normalize();
+                assert!(axis(z).distance(expected) < 1e-8);
+            }
+            // No snap from one inclination to the other at the low point.
+            assert!(axis(0.).distance(DVec3::Z) < 1e-8);
+            assert!(axis(-0.001).distance(axis(0.001)) < 0.003);
+        }
+    }
 
     #[test]
     fn raised_towers_reach_the_snow_without_moving_the_cable() {

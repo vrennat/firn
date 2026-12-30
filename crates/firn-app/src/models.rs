@@ -503,15 +503,17 @@ pub fn scenery(model: Model, shape: usize, lod: usize) -> PropMesh {
     kit.mesh
 }
 /// The ropes of a lift, from its lowest post.
-pub fn cable(rope: &firn_world::scenery::Rope, start: glam::DVec3) -> PropMesh {
+pub fn cable(rope: &firn_world::scenery::Rope, line: &[glam::DVec3]) -> PropMesh {
     let mut m = PropMesh::default();
+    let start = rope.posts[0];
     let along = rope.along();
     let side = glam::DVec3::new(-along.y, 0., along.x);
     const N: u32 = 4;
     for s in [-1., 1.] {
         let first = m.vertices.len() as u32;
-        for point in rope.cable(s) {
-            let p = point - start;
+        let offset = side * (s * rope.gauge());
+        for &point in line {
+            let p = point + offset - start;
             for i in 0..N {
                 let a = f64::from(i) * std::f64::consts::TAU / f64::from(N);
                 let normal = side * a.cos() + glam::DVec3::Y * a.sin();

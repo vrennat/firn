@@ -1293,6 +1293,20 @@ pub fn gondola_tower(k: &mut Kit) {
     k.block(v(0., 9., 0.), v(1.1, 0.8, 1.1), 0.4, YELLOW);
 }
 
+/// The jaws of a gondola grip wrap around the rope along z. A narrow crown
+/// leaves a ledge on either side of the cast keeper in the middle.
+fn grip_jaws(k: &mut Kit) {
+    const JAW: Colour = [0.048, 0.059, 0.077, 2.16];
+    let rim = |z| [v(-0.145, -0.10, z), v(0.145, -0.10, z), v(0., 0.145, z)];
+    let (a, b) = (rim(-0.51), rim(0.51));
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        k.quad(Vec3::ZERO, [a[i], a[j], b[j], b[i]], JAW);
+    }
+    k.face(Vec3::ZERO, a, JAW);
+    k.face(Vec3::ZERO, b, JAW);
+}
+
 /// Hangs from the grip at the origin, looking along z.
 pub fn cabin(k: &mut Kit) {
     use crate::mesh::PropMat;
@@ -1302,8 +1316,26 @@ pub fn cabin(k: &mut Kit) {
     const TRIM: Colour = [0.66, 0.72, 0.76, 2.25];
     const PANE: Colour = [0.082, 0.203, 0.322, 2.68];
 
-    k.block(v(0., -0.02, 0.), v(0.3, 0.3, 0.9), 0., STEEL);
-    k.bar(v(0., -0.1, 0.), v(0., -1.9, 0.), 0.092, 0.12, 4, RUBBER);
+    grip_jaws(k);
+    k.taper(
+        v(0., -0.04, 0.),
+        v(0.4, 0.43, 0.38),
+        0.30,
+        0.26,
+        0.,
+        [0.31, 0.38, 0.45, 2.25],
+    );
+    // Both ends are buried in the fittings, so the hanger needs no end caps.
+    k.smooth_bar(
+        v(0., -0.1, 0.),
+        v(0., -1.9, 0.),
+        0.092,
+        0.12,
+        4,
+        RUBBER,
+        PropMat::Plain,
+        [0.; 2],
+    );
     k.taper(v(0., -1.9, 0.), v(0.72, 0.32, 0.84), 0.24, 0.32, 0., STEEL);
 
     // One skin all the way around. The short edges at +/-x split the doors
@@ -1378,6 +1410,18 @@ pub fn cabin(k: &mut Kit) {
         for i in 1..rim.len() - 1 {
             k.face(inside, [rim[0], rim[i], rim[i + 1]], colour);
         }
+    }
+}
+
+#[test]
+fn gondola_grip_surrounds_the_cable() {
+    let mut k = Kit::new(0);
+    grip_jaws(&mut k);
+    // Both jaws must cover the 3 cm radius rope well beyond the keeper.
+    for face in k.mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = face.map(|v| Vec3::from(k.mesh.vertices[v as usize].position));
+        let n = (b - a).cross(c - a).normalize();
+        assert!(n.dot(a) > 0.34 * n.z.abs() + 0.04);
     }
 }
 

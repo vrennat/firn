@@ -166,6 +166,27 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     let axis = copy.axis;
     let atlas = copy.atlas;
     let rot = mat2x2f(axis.xy, vec2f(-axis.y, axis.x));
+    if atlas.y < 0. {
+        // A cable is never thinner than a pixel.
+        if atlas.y == -1. {
+            let p = origin.xyz + pos;
+            return Placed(p + n * max(0., length(p) * .00045 - .03), n, pos.y, 0.);
+        }
+        // Moving gondola. The grip and top of the hanger follow the haul rope.
+        // The rest stays upright and turns with the car (Scenery::hang).
+        let up = vec3f(0., 1., 0.);
+        var anchor = origin.xyz;
+        var basis = mat3x3f(vec3f(axis.x, 0., axis.y), up, vec3f(-axis.y, 0., axis.x));
+        if pos.y > -.5 {
+            let along = atlas.xzw;
+            let side = normalize(cross(up, along));
+            basis = mat3x3f(side, cross(along, side), along);
+            // origin.w is the grip height above the roof at y = -2 m.
+            anchor.y += origin.w - 2.;
+        }
+        // No part of a suspended car gets the snow collar of a post at ground level.
+        return Placed(anchor + basis * pos, basis * n, 1., 0.);
+    }
     var localPos = pos;
     let windVec = frame.look.yz;
     let windSpeed = length(windVec);
@@ -278,8 +299,6 @@ fn placed(corner: Corner, copy: Copy) -> Placed {
     if atlas.z < 0. && pos.y < 0. { p.y += atlas.z; }
     // What lies there follows it. Only it has a slope and does not sway.
     if atlas.y == 0. { p.y += dot(p.xz - origin.xz, slopeOf(atlas.w)); }
-    // A cable is never thinner than a pixel.
-    if atlas.y < 0. { p = origin.xyz + pos + n * max(0., length(origin.xyz + pos) * .00045 - .03); }
     return Placed(p, normalOut, localPos.y * origin.w, bareAmount);
 }
 
