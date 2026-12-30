@@ -165,8 +165,11 @@ fn draw_transport(
             let right = at.header.right();
             #[cfg(not(target_arch = "wasm32"))]
             let right = {
-                let (left, clicked) = clip::save_button(ui, theme, at, device, pad);
-                if clicked {
+                let (left, highlight, full) =
+                    clip::save_buttons(ui, theme, at, device, pad, session.full_replay_duration());
+                if full {
+                    command = UiCommand::ReplaySaveFullReplay;
+                } else if highlight {
                     command = UiCommand::ReplaySaveClip;
                 }
                 left

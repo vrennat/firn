@@ -391,9 +391,7 @@ impl GameSession {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.playback.age_notice(dt_clamped as f32);
-            if actions.map_start && !actions.back {
-                self.apply_command(UiCommand::ReplaySaveClip);
-            }
+            self.step_clip_shortcuts(actions);
         }
         // Hold the exact frame that was on screen for the exporter.
         if self.playback.exporting() {

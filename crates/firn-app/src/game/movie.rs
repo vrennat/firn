@@ -20,6 +20,9 @@ impl Bookmark {
             snapshot: session.last_snapshot.clone(),
             view: session.last_view,
         };
+        if session.playback.clip == super::playback::ClipState::RequestedFull {
+            player.use_full_movie_clock();
+        }
         scrub(player, start);
         if player.is_paused() {
             super::replay_toggle_pause(player);

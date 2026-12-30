@@ -316,6 +316,8 @@ pub enum UiCommand {
     #[cfg(not(target_arch = "wasm32"))]
     ReplaySaveClip,
     #[cfg(not(target_arch = "wasm32"))]
+    ReplaySaveFullReplay,
+    #[cfg(not(target_arch = "wasm32"))]
     ReplayShowClip,
     #[cfg(not(target_arch = "wasm32"))]
     ReplayCancelClip,
@@ -494,7 +496,7 @@ impl GameSession {
             afterglow_open: false,
             #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
             paused_ridge: None,
-            replay_buffer: ReplayBuffer::new(&replay_cfg),
+            replay_buffer: ReplayBuffer::for_skiing(&replay_cfg),
             replay_player: None,
             playback: Default::default(),
             photo: None,

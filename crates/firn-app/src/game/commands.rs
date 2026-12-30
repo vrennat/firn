@@ -648,6 +648,8 @@ impl GameSession {
                     self.play_ui(UiSound::Select);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            UiCommand::ReplaySaveFullReplay => self.request_full_replay(),
             // A running export was cancelled above. There is none here.
             #[cfg(not(target_arch = "wasm32"))]
             UiCommand::ReplayCancelClip => {}
