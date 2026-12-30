@@ -388,7 +388,9 @@ Centre the stick to coast or steer down the pipe to leave the line.
 
 The desktop preview starts playing music by [Seafarer](https://soundcloud.com/seafarer1)
 when the game has focus. On the title or pause screen, use **Soundtrack** to
-pause, resume or skip a track. The master volume also controls music.
+pause, resume or skip a track. Use **Settings → Audio → Music** to adjust
+the soundtrack and Afterglow independently of the mountain sounds.
+Firn remembers the level, including mute. Master volume affects all audio.
 
 Firn downloads *Firn Soundtrack 1a* and *Mesabi* from
 `firn-music.vrennat.com` in the background, about 17 MB in total. It

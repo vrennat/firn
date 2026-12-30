@@ -1594,3 +1594,41 @@ fn picture_limits_restore_after_low_quality_reduced_motion_and_reload() {
     assert_eq!(restored.sharpen, original.sharpen);
     assert_eq!(game.camera.mode, CamMode::Chest);
 }
+
+#[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+#[test]
+fn music_fader_is_the_second_audio_row_and_survives_relaunch() {
+    use crate::options::Control;
+    let mut game = paused_run();
+    game.apply_command(UiCommand::OpenSettings);
+    game.apply_command(UiCommand::SelectOptionsTab(OptionsTab::Audio));
+    let old = game.settings.volumes.to_mix(false);
+    press(&mut game, |a| a.down = true);
+    let music = game.options_tab.options()[game.options_focus];
+    assert_eq!(music.label(), "Music");
+    let value = |s: &UserSettings| {
+        let Control::Slider(slider) = music.control(s, None) else {
+            panic!("Expected the Music slider")
+        };
+        slider.text()
+    };
+    assert_eq!(value(&game.settings), "100%");
+    game.settings_dirty = false;
+    press(&mut game, |a| a.left = true);
+    assert!(game.settings_dirty);
+    assert_eq!(game.settings.volumes.to_mix(false), old);
+    let storage = MemoryStorage::default();
+    game.flush_settings(&storage);
+    assert_eq!(value(&UserSettings::load(&storage)), "95%");
+    press(&mut game, |a| a.right = true);
+    assert_eq!(value(&game.settings), "100%");
+    for _ in 0..21 {
+        press(&mut game, |a| a.left = true);
+    }
+    game.flush_settings(&storage);
+    let muted = UserSettings::load(&storage);
+    assert_eq!(muted.volumes.music, 0.);
+    assert_eq!(muted.volumes.to_mix(false), old);
+    game.apply_command(UiCommand::ResetOptions(OptionsTab::Audio));
+    assert_eq!(value(&game.settings), "100%");
+}

@@ -574,6 +574,7 @@ impl TimeOfDay {
 #[serde(default)]
 pub struct Volumes {
     pub master: f32,
+    pub music: f32,
     pub snow: f32,
     pub wind: f32,
     pub ambience: f32,
@@ -584,6 +585,7 @@ impl Default for Volumes {
     fn default() -> Self {
         Self {
             master: 0.90,
+            music: 1.00,
             snow: 1.00,
             wind: 0.90,
             ambience: 0.85,
@@ -598,10 +600,21 @@ impl Volumes {
         let def = Self::default();
         Self {
             master: clamp(self.master, def.master),
+            music: clamp(self.music, def.music),
             snow: clamp(self.snow, def.snow),
             wind: clamp(self.wind, def.wind),
             ambience: clamp(self.ambience, def.ambience),
             ui: clamp(self.ui, def.ui),
+        }
+    }
+
+    /// Both music players run outside the mountain sound mixer.
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) fn music_gain(self) -> f32 {
+        if self.master.is_finite() && self.music.is_finite() {
+            self.master.clamp(0., 1.) * self.music.clamp(0., 1.)
+        } else {
+            0.
         }
     }
 
@@ -1403,6 +1416,7 @@ mod tests {
             rumble: 9.0,
             volumes: Volumes {
                 master: -3.0,
+                music: f32::NAN,
                 ..Default::default()
             },
             drop_index: 999,
@@ -1414,6 +1428,7 @@ mod tests {
         assert!((clean.fov - 57.0).abs() < 1e-6);
         assert_eq!(clean.rumble, 1.0);
         assert_eq!(clean.volumes.master, 0.0);
+        assert_eq!(clean.volumes.music, 1.0);
         let last = firn_world::mountain(HOME).unwrap().drops.len() - 1;
         assert_eq!(clean.drop_index, last);
         assert_eq!(clean.weather_index, PRESETS);

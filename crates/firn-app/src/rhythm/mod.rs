@@ -298,7 +298,8 @@ impl Rhythm {
             return;
         };
         let playing = visible && live(game);
-        player.set_volume(playing.then_some(game.settings.volumes.master));
+        // Some(0) keeps the ridge in time when muted. None pauses the song.
+        player.set_volume(playing.then_some(game.settings.volumes.music_gain()));
         if !playing {
             if let Some(stage) = &mut self.stage {
                 stage.clear_pulse();

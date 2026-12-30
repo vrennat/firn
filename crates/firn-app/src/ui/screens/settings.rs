@@ -297,6 +297,8 @@ fn summary(ctx: &egui::Context, game: &GameSession) -> Option<String> {
             Some(format!("On snow    {}", names.join("   ·   ")))
         }
         OptionsTab::Audio if game.settings.volumes.master == 0. => Some("All sound muted".into()),
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        OptionsTab::Audio if game.settings.volumes.music == 0. => Some("Music muted".into()),
         _ => None,
     };
     if game.settings.show_fps && game.fps > 0. {

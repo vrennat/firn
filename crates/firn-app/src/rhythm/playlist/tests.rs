@@ -251,3 +251,25 @@ fn playback_and_credits_fit_beside_both_menus() {
         }
     }
 }
+
+#[test]
+fn music_fader_changes_the_song_without_turning_down_the_mountain() {
+    use crate::settings::UserSettings;
+    let mut game = session();
+    let player = Rhythm {
+        listening: true,
+        ..Default::default()
+    };
+    game.settings = UserSettings::from_ron_recover("(volumes:(master:0.5, wind:0.4))");
+    let effects = game.settings.volumes.to_mix(false);
+    assert_eq!(player.soundtrack_gain(&game, true), Some(0.16));
+    game.settings = UserSettings::from_ron_recover("(volumes:(master:0.5, music:0.25, wind:0.4))");
+    assert_eq!(player.soundtrack_gain(&game, true), Some(0.04));
+    assert_eq!(game.settings.volumes.to_mix(false), effects);
+    for level in [0., -0.1, f32::NAN, f32::INFINITY] {
+        game.settings.volumes.music = level;
+        assert_eq!(player.soundtrack_gain(&game, true), None);
+    }
+    game.settings.volumes.music = 1.5;
+    assert_eq!(player.soundtrack_gain(&game, true), Some(0.16));
+}

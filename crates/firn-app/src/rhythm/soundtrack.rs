@@ -514,9 +514,22 @@ mod tests {
             result.recv_timeout(std::time::Duration::from_secs(3)),
             Ok(Some(0))
         );
+        game.settings.volumes.music = 0.;
+        rhythm.sync_soundtrack(&mut game, true);
+        assert!(rhythm.listening);
+        assert_eq!(gain(), 0.);
+        game.settings.volumes.music = 0.25;
+        rhythm.sync_soundtrack(&mut game, true);
+        assert_eq!(gain(), 0.04);
+        let mut deck = Deck::new(0, 48_000);
+        let mut frames = [0_f32; 960];
+        deck.fill(&mut frames, 1, &shared);
+        assert!((frames[959] - 0.04).abs() < 0.00001);
         game.settings.volumes.master = 0.;
         rhythm.sync_soundtrack(&mut game, true);
         assert_eq!(gain(), 0.);
+        deck.fill(&mut frames, 1, &shared);
+        assert_eq!(frames[959], 0.);
     }
 
     #[test]

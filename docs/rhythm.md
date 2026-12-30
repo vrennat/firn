@@ -76,7 +76,10 @@ and replaces the moving timing marks with text. The posts stay visible.
 **J** cancels a load or leaves Afterglow. At the end of the track your
 score appears and the original run resumes. Menus, loss of focus and
 replay pause the music. Photo mode and replay show the underlying mountain
-run. Close them to return to the ridge. Master volume controls playback.
+run. Close them to return to the ridge.
+
+**Settings → Audio → Music** controls both Afterglow and the soundtrack.
+At zero, the ridge keeps time in silence. Master volume affects all audio.
 
 For an ordinary mountain run, start skiing first and then drop the track.
 Try the boxes and kickers at **Terrain parks → Freight Yard**. You control

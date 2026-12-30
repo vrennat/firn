@@ -105,16 +105,15 @@ impl Rhythm {
     }
 
     fn soundtrack_gain(&self, game: &GameSession, visible: bool) -> Option<f32> {
-        let master = game.settings.volumes.master;
+        let gain = game.settings.volumes.music_gain();
         (self.listening
             && visible
             && !game.note_open
             && game.photo.is_none()
             && !self.afterglow_active()
             && !game.playback.exporting()
-            && master.is_finite()
-            && master > 0.)
-            .then_some(master.min(1.) * GAIN)
+            && gain > 0.)
+            .then_some(gain * GAIN)
     }
 
     pub(crate) fn sync_soundtrack(&mut self, game: &mut GameSession, visible: bool) {
@@ -202,7 +201,7 @@ fn panel(
                 FontId::proportional(17. * s),
                 theme.text_primary(),
             );
-            let status = if game.settings.volumes.master <= 0. {
+            let status = if game.settings.volumes.music_gain() == 0. {
                 "Muted"
             } else if playing && credits.is_none() {
                 "Loading…"

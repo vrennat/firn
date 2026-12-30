@@ -87,6 +87,8 @@ impl OptionsTab {
             ],
             Self::Audio => &[
                 MasterVolume,
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                MusicVolume,
                 SnowVolume,
                 WindVolume,
                 AmbienceVolume,
@@ -131,6 +133,8 @@ pub enum OptionId {
     BuildLabel,
     ShowFps,
     MasterVolume,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    MusicVolume,
     SnowVolume,
     WindVolume,
     AmbienceVolume,
@@ -311,6 +315,8 @@ impl OptionId {
             Self::BuildLabel => "Build label",
             Self::ShowFps => "Performance overlay",
             Self::MasterVolume => "Master volume",
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::MusicVolume => "Music",
             Self::SnowVolume => "Skis & snow",
             Self::WindVolume => "Wind",
             Self::AmbienceVolume => "Mountain ambience",
@@ -370,6 +376,8 @@ impl OptionId {
             Self::ShowFps if cfg!(target_arch = "wasm32") => "Show frames per second.",
             Self::ShowFps => "Detailed adds the target, render scale and performance limits.",
             Self::MasterVolume => "Adjust all sound together. Set to zero to mute.",
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::MusicVolume => "Adjust the soundtrack and Afterglow. Set to zero to mute music.",
             Self::SnowVolume => "Edges, spray, pole pushes and impacts.",
             Self::WindVolume => "Air rushing past as you pick up speed.",
             Self::AmbienceVolume => "Distant sounds around the mountain.",
@@ -408,6 +416,8 @@ impl OptionId {
             Self::Particles => &mut s.graphics.particles,
             Self::Sharpening => &mut s.graphics.sharpening,
             Self::MasterVolume => &mut s.volumes.master,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::MusicVolume => &mut s.volumes.music,
             Self::SnowVolume => &mut s.volumes.snow,
             Self::WindVolume => &mut s.volumes.wind,
             Self::AmbienceVolume => &mut s.volumes.ambience,
@@ -498,6 +508,8 @@ impl OptionId {
                 Choice(&["Off", "FPS", "Detailed"], index)
             }
             Self::MasterVolume => amount(s.volumes.master),
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            Self::MusicVolume => amount(s.volumes.music),
             Self::SnowVolume => amount(s.volumes.snow),
             Self::WindVolume => amount(s.volumes.wind),
             Self::AmbienceVolume => amount(s.volumes.ambience),

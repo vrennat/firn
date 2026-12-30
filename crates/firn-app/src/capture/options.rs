@@ -181,6 +181,15 @@ pub(crate) fn run(
     }
     game.apply_command(Back);
     game.apply_command(SelectOptionsTab(OptionsTab::Audio));
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    {
+        let previous = game.settings.volumes.music;
+        select(game, MusicVolume, Number(0.35));
+        draw(Some("17-music"), game, Gamepad)?;
+        select(game, MusicVolume, Number(0.));
+        draw(Some("17-music-muted"), game, KeyboardMouse)?;
+        select(game, MusicVolume, Number(previous));
+    }
     select(game, MasterVolume, Number(0.));
     draw(Some("17-muted"), game, KeyboardMouse)?;
     assert_eq!(game.last_snapshot.tick, tick);

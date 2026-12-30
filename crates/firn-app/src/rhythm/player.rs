@@ -317,6 +317,33 @@ mod tests {
     }
 
     #[test]
+    fn music_fader_mutes_afterglow_without_stopping_the_ridge() {
+        let mut volumes = crate::settings::Volumes {
+            master: 0.5,
+            ..Default::default()
+        };
+        let clock = Transport::new(1.);
+        let mut tape = Tape::new(
+            Song {
+                rate: 48_000,
+                frames: vec![[16384, -16384]; 4096],
+            },
+            48_000,
+        );
+        tape.sent = tape.lead;
+        for (level, expected) in [(1., 0.25), (0.25, 0.0625), (0., 0.), (0.5, 0.125)] {
+            volumes.music = level;
+            let start = tape.sent;
+            let now = start * 1_000_000 / tape.rate;
+            clock.volume(Some(volumes.music_gain()), now);
+            let mut block = [0_f32; 1024];
+            tape.fill(&mut block, 2, &clock, now, 0);
+            assert_eq!(block[1022..], [expected, -expected]);
+            assert_eq!(tape.sent, start + 512);
+        }
+    }
+
+    #[test]
     fn a_fall_softens_the_attack_without_retiming_the_track() {
         let rate = 8000u32;
         let make = || {
