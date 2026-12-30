@@ -400,7 +400,16 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
             })
         };
         assert!(!gameplay(), "sent recording, natural end {natural}");
-        game.drop_in_sync().unwrap();
+        game.apply_command(UiCommand::Pause);
+        game.apply_command(UiCommand::RestartRun);
+        let message = net.frame(&game, 0.4);
+        assert!(message.line.contains("Choose a run"));
+        assert!(!gameplay());
+        game.apply_command(UiCommand::Pause);
+        game.apply_command(UiCommand::GoOverview);
+        assert_eq!(game.screen, Screen::Overview);
+        game.apply_command(UiCommand::DropIn);
+        assert_eq!(game.screen, Screen::Skiing);
         assert!(!game.ride.began_with_playback());
         net.frame(&game, 0.6);
         assert!(gameplay(), "fresh live run should transmit");
@@ -458,4 +467,58 @@ fn public_reused_slot_does_not_ask_for_the_previous_skiers_fit() {
     net.refresh_outfits(|i| resets.push(i));
     assert_eq!(resets, [1, 2, 1]);
     net.refresh_outfits(|_| panic!("reset a continuing skier"));
+}
+
+#[test]
+fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
+    let (mut game, _wire, mut net) = gate();
+    game.company = Some(net.frame(&game, 0.01));
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::GoOverview);
+    assert_eq!(game.screen, Screen::Overview);
+    let press = |game: &mut GameSession, actions| {
+        game.step_frame(1. / 60., InputFrame::default(), DVec2::ZERO, actions)
+    };
+    press(
+        &mut game,
+        MenuActions {
+            tab_next: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.overview_tab, crate::game::OverviewTab::Conditions);
+    let seed = game.settings.custom_weather.seed;
+    game.apply_command(UiCommand::SelectWeather(game.custom_weather_index()));
+    press(
+        &mut game,
+        MenuActions {
+            down: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.settings.weather_index, 0);
+    assert_eq!(game.settings.custom_weather.seed, seed);
+    press(
+        &mut game,
+        MenuActions {
+            back: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Pause);
+    game.apply_command(UiCommand::GoOverview);
+    game.apply_command(UiCommand::GoPlaces);
+    game.apply_command(UiCommand::DropTestHill);
+    assert_eq!(game.screen, Screen::Overview);
+    game.apply_command(UiCommand::SelectDrop(1));
+    press(
+        &mut game,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.place(), firn_world::HOME);
+    assert_eq!(game.settings.weather_index, 0);
 }

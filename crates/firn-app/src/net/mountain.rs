@@ -351,7 +351,9 @@ impl Net {
         });
         let line = match self.trouble {
             Some(reason) => reason.into(),
-            None if self.open && playback => "Playback private · Restart to share your run".into(),
+            None if self.open && playback => {
+                "Private playback · Choose a run to share again".into()
+            }
             None if !self.open || self.grounds.is_none() => self.alone.clone(),
             None => match mountain.count() {
                 0 => "Online  ·  First on Alderhorn".into(),

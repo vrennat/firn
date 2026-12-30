@@ -18,16 +18,17 @@ There is one public mountain, with space for 16 skiers. If it fills up,
 try again after someone leaves. The first skier can leave at any time.
 Each connection lasts up to an hour. If yours ends you can finish your
 run alone. Return to the title screen and choose **Ski together → Disconnect**
-to restore your solo mountain, starting point and weather. Choose **Go
-online** again to rejoin.
+to restore your solo mountain, starting point and weather. Choose **Go online**
+again to rejoin.
 
 Anyone on the shared mountain can see your skier, equipment, movements
 and new ski tracks. You cannot knock another skier over. The relay keeps
 the current group in memory. A newcomer joins the live run without
 downloading earlier tracks. The game sends no name, chat, voice, songs,
 replays, video or feedback notes to other skiers. Cloudflare relays the
-gameplay over gRPC on port 443. For a run with just one friend, use an
-invitation instead.
+gameplay over gRPC on port 443. If you play a recorded input run,
+sharing pauses until you use **Choose a run → Drop in**.
+For a run with just one friend, use an invitation instead.
 
 ## Playing online with one friend
 
@@ -231,7 +232,8 @@ only when a player hosts or joins. Local Skiers run offline.
   (version 4 of the format), and also when all tracks were cleared. `--review` skis such a
   run again bit for bit, also with pauses. Pieces in a log are at most as long and as deep as
   any skis make them, and the snow table has to make sense, or the log is refused. A log
-  ends at 1 GB. The friend is not in the log, only the tracks.
+  stops at the last complete frame that fits within 128 MiB. Only tracks from
+  other skiers are recorded, without their poses or outfits.
 - **Spray.** Worked out on this side from how the friend's skis move and how deep they
   are: 30 times a second for each ski up to 25 m from the camera, 12 times up to 70 m, and
   none beyond.
@@ -384,9 +386,7 @@ processor differs by less than the two runs do.
 - Known, and left for later: the memory for the lines of the friend's tracks (some 10 MB
   at most by the count of lines) was not measured with many squares that hold few lines.
   The pieces that wait in a pause fill up sooner than after ten minutes if somebody sends
-  as many as are let in. A log can pass 1 GB by one frame, and reading one has no limit for
-  its size or its ticks. In a damaged log, a track before a missing frame can count for the
-  next start.
+  as many as are let in.
 - What the friend throws is 0.6 to 1.4 times what the solver throws at home.
 - The number for the world covers the mountain's data and the weather settings,
   not the finished ground. Two different versions of the game with the same
