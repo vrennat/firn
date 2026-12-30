@@ -46,20 +46,21 @@ fn on_snow_cues_respond_to_sustained_actions_without_replaying_the_intro() {
     assert_eq!(advance_hints(&mut game, 12), None);
 }
 
+fn ski(game: &mut GameSession, frames: usize) {
+    for _ in 0..frames {
+        game.step_frame(
+            1. / 60.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+    }
+}
+
 #[test]
 fn only_the_stance_at_touchdown_can_trigger_face_forward() {
     let mut game = on_the_test_hill();
     game.begin_drop_in();
-    let ski = |game: &mut GameSession, frames| {
-        for _ in 0..frames {
-            game.step_frame(
-                1. / 60.,
-                InputFrame::default(),
-                DVec2::ZERO,
-                Default::default(),
-            );
-        }
-    };
     ski(&mut game, 317);
     let landing = |game: &mut GameSession| {
         let trick = Trick {
@@ -164,6 +165,36 @@ fn rotation_stays_visible_until_the_skis_settle_without_claiming_a_landing() {
         }
         assert!(!game.hints.flight.on);
     }
+}
+
+#[test]
+fn a_small_hop_cannot_announce_the_previous_landing_again() {
+    let mut game = on_the_test_hill();
+    game.begin_drop_in();
+    ski(&mut game, 30);
+    game.trick_note = Some((
+        Trick {
+            spins: 4,
+            ..Default::default()
+        },
+        Landed::Sketchy,
+        1.8,
+    ));
+    ski(&mut game, 1);
+    assert!(game.trick_note.is_some());
+    let skier = &mut game.ride.sim_mut().unwrap().skier;
+    let [left, right] = &mut skier.feet;
+    for body in [&mut skier.upper, &mut skier.pelvis, left, right] {
+        body.velocity.y += 2.4;
+    }
+    let mut airborne = false;
+    for _ in 0..64 {
+        ski(&mut game, 1);
+        airborne |= game.last_snapshot.mode == SkierMode::Airborne;
+    }
+    assert!(airborne);
+    assert_eq!(game.last_snapshot.mode, SkierMode::Skiing);
+    assert!(game.trick_note.is_none(), "old grade returned on touchdown");
 }
 
 #[test]

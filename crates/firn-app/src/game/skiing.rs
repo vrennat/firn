@@ -315,6 +315,10 @@ impl GameSession {
         }
         if restarted {
             self.hints.restart();
+        }
+        // One frame can contain both the last landing and a fresh takeoff.
+        // Keep the score, but do not show that landing again on the next bump.
+        if restarted || snap.mode == SkierMode::Airborne {
             self.trick_note = None;
         }
 
