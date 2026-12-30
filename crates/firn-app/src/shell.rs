@@ -770,6 +770,14 @@ impl Game {
                 net.refresh_outfits(|i| self.renderer.skiers.clear_visitor(i));
                 self.renderer.others = net.shown(&self.session);
                 net.follow(&mut self.session.ride);
+                if self.session.lobby.shared {
+                    self.locals.shared(
+                        &mut self.session,
+                        net.seat(),
+                        &mut self.renderer.others,
+                        |i| self.renderer.skiers.fitting(i),
+                    );
+                }
             }
         }
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]

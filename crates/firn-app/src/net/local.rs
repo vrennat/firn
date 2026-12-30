@@ -1,13 +1,15 @@
-//! Offline company on groomed runs. A local skier is another pilot of
-//! the 1 kHz game, with their own input, skis and snow. The rendered
-//! bodies come straight from that simulation. Only the cuts use LAN sampling.
+//! Company on groomed runs. Solo practice partners ski their own 1 kHz
+//! simulation. Background traffic is visual only, including every local
+//! on the shared mountain. Only the shell combines them with real players.
 
 mod guide;
+mod traffic;
 mod worker;
 use std::sync::Arc;
+use traffic::Passer;
 use worker::Worker;
 
-use super::{GameSession, Mode, Partner, Screen, Shown, spray::Spray};
+use super::{CAPACITY, GameSession, Mode, Partner, Screen, Shown, spray::Spray};
 use crate::{
     character::{draw::Fitting, look::presets},
     cuts::{Cut, Recorder, Strip},
@@ -179,6 +181,8 @@ struct Group {
     piste: Arc<Piste>,
     workers: Vec<Worker>,
     skiers: Vec<SkierSlot>,
+    traffic: Vec<Passer>,
+    terrace: bool,
     at: usize,
     from_start: bool,
     clock: u64,
@@ -186,17 +190,31 @@ struct Group {
 }
 
 impl Group {
-    fn new(ride: &Ride, drop: usize, mode: LocalSkiers, selected: bool) -> Option<Self> {
+    fn new(
+        ride: &Ride,
+        drop: usize,
+        mode: LocalSkiers,
+        selected: bool,
+        shared: bool,
+    ) -> Option<Self> {
         let piste = Arc::new(Piste::for_run(&ride.hill, drop)?);
         let at = piste.nearest(ride.snapshot().com.xz(), None);
         let spawn = ride.spawn();
         let start = glam::DVec2::new(spawn.x, spawn.z);
+        let pilots = if shared { &[][..] } else { styles(mode) };
+        let alderhorn = ride.place() == firn_world::HOME;
         Some(Self {
-            workers: Worker::for_group(styles(mode).len(), &piste),
+            workers: Worker::for_group(pilots.len(), &piste),
+            terrace: alderhorn && drop == 0,
+            traffic: if alderhorn && !cfg!(target_arch = "wasm32") {
+                Passer::group(mode, shared)
+            } else {
+                Vec::new()
+            },
             from_start: selected && ride.snapshot().com.xz().distance(start) < 6.,
             piste,
             at,
-            skiers: styles(mode).iter().copied().map(SkierSlot::new).collect(),
+            skiers: pilots.iter().copied().map(SkierSlot::new).collect(),
             clock: 0,
             last: ride.snapshot().tick,
         })
@@ -216,6 +234,9 @@ impl Group {
         self.at = self.piste.nearest(player.com.xz(), Some(self.at));
         if self.piste.distance(player.com.xz(), self.at) > 28. {
             self.at = self.piste.nearest(player.com.xz(), None);
+        }
+        if self.skiers.is_empty() {
+            return;
         }
         let mixed = self.skiers.len() > 1;
         let distance = self.piste.distance(player.com.xz(), self.at);
@@ -289,6 +310,7 @@ impl Group {
             slot.receive(piste, clock, player, passed);
         }
         for slot in &mut self.skiers {
+            // Only the existing solo pilots press the skier's snow and tape.
             ride.follow(slot.tracks.drain(..).map(|s| (s, true)));
         }
     }
@@ -298,7 +320,7 @@ impl Group {
 /// splices a guest pose from the last mountain into the new one.
 #[derive(Default)]
 pub struct Locals {
-    key: Option<(u64, u64, usize, LocalSkiers)>,
+    key: Option<(u64, u64, usize, LocalSkiers, bool)>,
     group: Option<Group>,
 }
 
@@ -317,7 +339,11 @@ impl Locals {
             return None;
         }
         let player = game.ride.snapshot().com.xz();
-        let old = self.key.map(|(_, _, i, _)| i);
+        let old = self.key.map(|(_, _, i, _, _)| i);
+        // The station and bowl exits are uphill of the first map sample.
+        if player.distance_squared(place.lines[0].1[0]) < 60. * 60. {
+            return Some(0);
+        }
         let mut nearest = None;
         let mut distance = 32. * 32.;
         let mut keep = None;
@@ -346,7 +372,55 @@ impl Locals {
     }
 
     pub fn frame(&mut self, game: &mut GameSession, fit: impl Fn(usize) -> Fitting) -> Vec<Shown> {
+        if game.lobby.shared || game.company.is_some() {
+            *self = Self::default();
+            return Vec::new();
+        }
+        self.draw(game, fit, 0)
+    }
+
+    /// Network visitors retain their exact indices (including fading holes).
+    /// Fit locals from the far end of the existing renderer budget so an
+    /// arrival never moves a neighbour or takes their clothes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shared(
+        &mut self,
+        game: &mut GameSession,
+        seat: Option<u8>,
+        visitors: &mut Vec<Shown>,
+        fit: impl Fn(usize) -> Fitting,
+    ) {
+        if !game.lobby.shared
+            || !seat.is_some_and(|n| (1..=CAPACITY).contains(&usize::from(n)))
+            || seat != game.lobby.seat
+            || game.ride.place() != firn_world::HOME
+            || game.settings.weather_index != 0
+            || game.ride.began_with_playback()
+            || visitors.len() >= CAPACITY - 1
+        {
+            *self = Self::default();
+            return;
+        }
+        let local = self.draw(game, |i| fit(CAPACITY - i), visitors.len());
+        if local.iter().any(|s| s.fade > 0.) {
+            let mut empty = local[0].clone();
+            empty.pose = Default::default();
+            empty.fade = 0.;
+            let before = CAPACITY - 1 - local.len();
+            debug_assert!(visitors.len() <= before);
+            visitors.resize(before, empty);
+            visitors.extend(local.into_iter().rev());
+        }
+    }
+
+    fn draw(
+        &mut self,
+        game: &mut GameSession,
+        fit: impl Fn(usize) -> Fitting,
+        reserved: usize,
+    ) -> Vec<Shown> {
         let mode = game.settings.local_skiers;
+        let shared = game.lobby.shared;
         let live = game.screen == Screen::Skiing && !game.scout_from_overview;
         let paused = game.screen.pauses_run();
         let enabled = mode != LocalSkiers::Off
@@ -355,10 +429,15 @@ impl Locals {
             && !game.ride.is_playing_back()
             && game.expedition.is_none()
             && game.race.on().is_none();
-        let key = enabled
-            .then(|| self.piste(game))
-            .flatten()
-            .map(|drop| (game.ride.start().0, game.ride.snow_age(), drop, mode));
+        let key = enabled.then(|| self.piste(game)).flatten().map(|drop| {
+            (
+                game.ride.start().0,
+                game.ride.snow_age(),
+                drop,
+                mode,
+                shared,
+            )
+        });
         // Hold-to-return and a pin jump travel in the input stream.
         // They leave the recording and the public start id intact.
         let jumped = self
@@ -367,12 +446,18 @@ impl Locals {
             .is_some_and(|g| g.last != game.ride.snapshot().tick)
             && game.last_snapshot.events.contains(&SimEvent::Restart);
         if self.key != key || jumped {
-            if self.group.is_some() {
-                game.ride.part();
+            if self.group.as_ref().is_some_and(|g| !g.skiers.is_empty()) {
+                game.ride.part_seat(0);
             }
             self.key = key;
-            self.group = key.and_then(|(_, _, drop, m)| {
-                Group::new(&game.ride, drop, m, game.settings.drop_index == drop)
+            self.group = key.and_then(|(_, _, drop, m, shared)| {
+                Group::new(
+                    &game.ride,
+                    drop,
+                    m,
+                    game.settings.drop_index == drop,
+                    shared,
+                )
             });
         }
         let Some(group) = &mut self.group else {
@@ -388,7 +473,8 @@ impl Locals {
             game.last_snapshot.com
         };
         let now = group.clock as f64 * 0.001;
-        group
+        let fade_arrivals = !group.traffic.is_empty();
+        let mut shown: Vec<_> = group
             .skiers
             .iter_mut()
             .enumerate()
@@ -410,15 +496,83 @@ impl Locals {
                 }
                 // Occupy a stable renderer slot even when fading behind
                 // the camera. The next skier never borrows this one's clothes.
-                p.shown(eye, own).unwrap_or_else(|| p.hidden())
+                let mut drawn = p.shown(eye, own).unwrap_or_else(|| p.hidden());
+                if fade_arrivals
+                    && let Some(skier) = &slot.skier
+                    && (skier.start > 0 || !group.from_start)
+                {
+                    drawn.fade *= (skier.sim.snapshot().tick as f32 / 600.).min(1.);
+                }
+                drawn
             })
-            .collect()
+            .collect();
+        if group.traffic.is_empty() {
+            return shown;
+        }
+
+        let player = game.ride.snapshot().com;
+        let mut occupied = Vec::with_capacity(CAPACITY + group.traffic.len());
+        if shared {
+            occupied.extend(
+                game.lobby
+                    .locations
+                    .iter()
+                    .filter(|p| p.distance_squared(player) < 155. * 155.)
+                    .map(|p| p.xz()),
+            );
+        }
+        let room = (CAPACITY - 1).saturating_sub(reserved);
+        // A real skier takes priority, with extra room for a nearby one.
+        let people = if shared {
+            game.lobby.locations.len()
+        } else {
+            0
+        };
+        let wanted = group
+            .traffic
+            .len()
+            .saturating_sub(people + occupied.len())
+            .min(room);
+        occupied.push(player.xz());
+        occupied.extend(
+            group
+                .skiers
+                .iter()
+                .filter_map(|s| s.partner.at().map(|p| p.xz())),
+        );
+        for (i, skier) in group.traffic.iter_mut().enumerate() {
+            if i >= room {
+                skier.yield_slot();
+                continue;
+            }
+            if live {
+                skier.step(
+                    game,
+                    &group.piste,
+                    group.terrace,
+                    group.at,
+                    group.clock,
+                    i < wanted,
+                    &occupied,
+                    fit(shown.len() + 1),
+                );
+            }
+            let (fade, pose) = skier.snapshot();
+            if fade > 0. {
+                occupied.push(pose.com.xz());
+            }
+            shown.push(skier.shown(eye, own));
+        }
+        shown
     }
 
     pub fn nearby(&self) -> impl Iterator<Item = (f64, &Snapshot)> {
-        self.group
-            .iter()
-            .flat_map(|g| g.skiers.iter().map(|s| s.partner.snapshot()))
+        self.group.iter().flat_map(|g| {
+            g.skiers
+                .iter()
+                .map(|s| s.partner.snapshot())
+                .chain(g.traffic.iter().map(Passer::snapshot))
+        })
     }
 
     pub fn spray(&mut self, game: &GameSession, out: &mut Vec<(f64, Thrown)>) {

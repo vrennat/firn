@@ -102,7 +102,21 @@ impl Piste {
         self.path[k] + self.direction(k).perp() * by
     }
 
-    fn available(&self, hill: &Hill, p: DVec2) -> bool {
+    /// Smooth the metre samples through a bend. The Bell House terrace
+    /// continues straight uphill from the start of Bell Run.
+    pub fn line(&self, metres: f64, lane: f64) -> DVec2 {
+        let sample = |at: f64| {
+            if at < 0. {
+                return self.offset(0, lane) + self.direction(0) * at;
+            }
+            let k = (at as usize).min(self.path.len() - 2);
+            self.offset(k, lane)
+                .lerp(self.offset(k + 1, lane), (at - k as f64).min(1.))
+        };
+        (sample(metres - 4.) + sample(metres) * 2. + sample(metres + 4.)) * 0.25
+    }
+
+    pub fn available(&self, hill: &Hill, p: DVec2) -> bool {
         !self.takeoffs.iter().any(|jump| jump.contains(p))
             && !hill.rails().iter().any(|rail| {
                 let (centre, radius) = rail.ball();

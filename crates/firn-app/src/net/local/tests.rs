@@ -74,7 +74,7 @@ fn the_hub_picks_up_skiers_arriving_from_the_summit() {
         heading: glam::DVec3::Z,
         speed: 8.,
     }));
-    assert_eq!(frame(&mut locals, &mut g).len(), 3);
+    assert_eq!(frame(&mut locals, &mut g).len(), 8);
     g.step_frame(0.03, InputFrame::default(), DVec2::ZERO, Default::default());
     frame(&mut locals, &mut g);
     let group = locals.group.as_ref().unwrap();
@@ -415,4 +415,192 @@ fn mixed_arrivals_reserve_space_and_only_retire_a_clear_pass() {
     assert!(piste.passed(180, &player, &other));
     other.com.z += 20.;
     assert!(!piste.passed(180, &player, &other));
+}
+
+fn bell_house() -> GameSession {
+    let mut settings = UserSettings::default();
+    settings.choose_place(firn_world::HOME);
+    settings.drop_index = 0;
+    settings.weather_index = 0;
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    game
+}
+
+#[test]
+fn public_traffic_yields_to_real_visitors_and_never_owns_the_session() {
+    let mut game = bell_house();
+    let mut locals = Locals::default();
+    let mut real = Partner::default().hidden();
+    real.fade = 0.9;
+    let draw = |locals: &mut Locals, g: &mut GameSession, seat, n| {
+        let mut shown = vec![real.clone(); n];
+        locals.shared(g, seat, &mut shown, |i| {
+            assert!(i > n && i < CAPACITY, "fit {i} reserved {n}");
+            Fitting::default()
+        });
+        assert!(shown.len() < CAPACITY);
+        assert!(
+            shown[..n]
+                .iter()
+                .all(|s| s.fade == real.fade && s.pose == real.pose)
+        );
+        shown[n..].iter().filter(|s| s.fade > 0.5).count()
+    };
+    game.company = Some(crate::net::Company {
+        line: "real".into(),
+        at: None,
+    });
+    // Private pair, opening stream, seat allocated but not yet accepted.
+    assert!(frame(&mut locals, &mut game).is_empty());
+    assert_eq!(draw(&mut locals, &mut game, Some(1), 1), 0);
+    game.lobby.shared = true;
+    assert_eq!(draw(&mut locals, &mut game, None, 0), 0);
+    assert_eq!(draw(&mut locals, &mut game, Some(1), 0), 0);
+    assert!(locals.group.is_none());
+    game.lobby.seat = Some(1);
+    let visitor = game.ride.snapshot().com + glam::DVec3::X * 25.;
+    game.lobby.locations.push(visitor);
+    let room = game.ride.room();
+    let mut peak = 0;
+    let mut previous = [0.; 8];
+    for _ in 0..60 {
+        game.step_frame(
+            1. / 30.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        peak = peak.max(draw(&mut locals, &mut game, Some(1), 1));
+        for (last, (fade, skier)) in previous.iter_mut().zip(locals.nearby()) {
+            assert!(fade <= *last + 0.05, "abrupt arrival {last} -> {fade}");
+            *last = fade;
+            if fade > 0. {
+                assert!(skier.velocity.z > 0.);
+                for ski in &skier.skis {
+                    let p = ski.pose.p;
+                    assert_eq!(p.y, game.ride.hill.height(p.x, p.z));
+                    assert!(ski.pose.q.is_normalized());
+                }
+            }
+        }
+        assert_eq!(game.ride.room(), room);
+        assert_eq!(game.lobby.locations, [visitor]);
+        assert_eq!(game.lobby.seat, Some(1));
+        assert_eq!(game.company.as_ref().unwrap().line, "real");
+    }
+    assert!((3..=6).contains(&peak), "{peak}");
+    let group = locals.group.as_ref().unwrap();
+    assert!(group.skiers.is_empty() && group.workers.is_empty());
+    game.lobby.locations.resize(4, visitor);
+    for _ in 0..16 {
+        game.step_frame(
+            1. / 30.,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+        );
+        draw(&mut locals, &mut game, Some(1), 4);
+    }
+    assert!(locals.nearby().all(|(fade, _)| fade == 0.));
+    for n in 1..CAPACITY {
+        draw(&mut locals, &mut game, Some(1), n);
+    }
+    assert!(locals.nearby().all(|(fade, _)| fade == 0.));
+
+    game.lobby.locations.clear();
+    for mode in [
+        LocalSkiers::Racer,
+        LocalSkiers::Learner,
+        LocalSkiers::Cruiser,
+    ] {
+        game.settings.local_skiers = mode;
+        draw(&mut locals, &mut game, Some(1), 0);
+        assert_eq!(locals.nearby().count(), 1);
+    }
+    let strip = crate::cuts::tests::line(visitor, visitor + glam::DVec3::Z)[0];
+    game.ride.follow_seat(2, [(strip, true)]);
+    game.settings.local_skiers = LocalSkiers::Off;
+    assert_eq!(draw(&mut locals, &mut game, Some(1), 1), 0);
+    assert!(locals.group.is_none());
+    assert_eq!(game.ride.room(), room - 1);
+    game.settings.local_skiers = LocalSkiers::Mixed;
+    game.ride.start_recording(None);
+    game.ride.advance(0.02, InputFrame::default());
+    let tape = game.ride.stop_recording().unwrap();
+    game.ride.start_playback(tape).unwrap();
+    assert_eq!(draw(&mut locals, &mut game, Some(1), 0), 0);
+    game.ride.advance(0.03, InputFrame::default());
+    assert!(!game.ride.is_playing_back());
+    assert_eq!(draw(&mut locals, &mut game, Some(1), 0), 0);
+    assert!(locals.group.is_none());
+}
+
+/// The first three solo slots are the original pilots. Count them in the
+/// same camera as the additional skiers. Public previously had none.
+/// Screen projection doesn't account for occlusion or GPU outfit readiness.
+#[test]
+fn bell_run_population() {
+    let mut g = bell_house();
+    for shared in [false, true] {
+        g.lobby.shared = shared;
+        g.lobby.seat = shared.then_some(1);
+        for parked in [true, false] {
+            g.drop_in_sync().unwrap();
+            let piste = Piste::for_run(&g.ride.hill, 0).unwrap();
+            let mut locals = Locals::default();
+            let mut pilot = Pilot::new(Plan::Glide, 2);
+            let mut at = 0;
+            let mut before = [0_usize; 4];
+            let mut after = [0_usize; 4];
+            let mut cost = Vec::new();
+            for i in 0..720 {
+                let input = if parked {
+                    InputFrame::from_axes(0., 0., 0., 1., Default::default())
+                } else {
+                    at = piste.nearest(g.ride.snapshot().com.xz(), Some(at));
+                    let goal = piste.line(at as f64 + 45., 0.);
+                    pilot.plan = Plan::Reach {
+                        x: goal.x,
+                        z: goal.y,
+                        speed: 17.,
+                    };
+                    pilot.drive(g.ride.sim().unwrap(), &*g.ride.hill)
+                };
+                g.step_frame(1. / 30., input, DVec2::ZERO, Default::default());
+                let start = std::time::Instant::now();
+                let shown = if shared {
+                    let mut shown = Vec::new();
+                    locals.shared(&mut g, Some(1), &mut shown, |_| Fitting::default());
+                    shown
+                } else {
+                    frame(&mut locals, &mut g)
+                };
+                cost.push(start.elapsed().as_secs_f64() * 1000.);
+                let view = g.view();
+                for (j, p) in shown.iter().enumerate() {
+                    if p.fade > 0.5
+                        && view.project_uv(p.pose.origin, 1.6).is_some_and(|(x, y)| {
+                            (0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)
+                        })
+                    {
+                        after[i / 180] += 1;
+                        if !shared && j < 3 {
+                            before[i / 180] += 1;
+                        }
+                    }
+                }
+            }
+            let mean = cost.iter().sum::<f64>() / cost.len() as f64;
+            let variance = cost.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / cost.len() as f64;
+            cost.sort_by(f64::total_cmp);
+            println!(
+                "shared {shared} parked {parked}, projected skier-frames per 180: {before:?} -> {after:?}, n=720 locals mean {mean:.3} ms sd {:.3} p95 {:.3}",
+                variance.sqrt(),
+                cost[683]
+            );
+            assert!(after.iter().sum::<usize>() > before.iter().sum::<usize>() + 720);
+            assert!(after.iter().all(|&n| n > 0));
+        }
+    }
 }
