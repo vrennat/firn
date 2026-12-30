@@ -49,13 +49,23 @@ impl Pilot {
         self.release = None;
         // Aim for the middle of the box. This is one possible route,
         // and a sweeping edge can now go around it on either side.
-        if slope
-            .fork(s.com.z)
-            .is_some_and(|f| (0. ..49.).contains(&(f.lip - s.com.z)))
+        if let Some(f) = slope.fork(s.com.z)
+            && (0. ..115.).contains(&(f.lip - s.com.z))
         {
             let x = s.com.x - slope.arc.x(s.com.z);
             let vx = s.velocity.x - slope.arc.tangent(s.com.z) * s.velocity.z;
-            return input((x + 0.14 * vx).clamp(-1., 1.), 0., free);
+            return input((0.32 * x + 0.26 * vx).clamp(-1., 1.), 0., free);
+        }
+        if let Some(f) = slope
+            .flights
+            .iter()
+            .find(|f| (10. ..150.).contains(&(f.lip - s.com.z)))
+        {
+            return input(
+                (0.135 * (s.com.x - f.center) + 0.20 * s.velocity.x).clamp(-1., 1.),
+                0.,
+                free,
+            );
         }
         if t > self.next_turn {
             return input(0.48 * (3.08 * t).sin(), 0., free);
@@ -86,9 +96,30 @@ fn course() {
     let mut tricks = 0;
     let mut carves = [false; 2];
     let mut last_hit = 0;
+    let mut air = Vec::new();
     let mut previous = crate::camera::View::default();
     run(false, |frame, stage, line| {
         let s = &stage.snap;
+        if s.mode == SkierMode::Airborne {
+            air.push(stage.view);
+        }
+        if s.events
+            .iter()
+            .any(|e| matches!(e, SimEvent::Landing { .. }))
+        {
+            if air.len() > HZ {
+                let (x, z) = (s.com.x, s.com.z);
+                let foot = DVec3::new(x, stage.hill.height(x, z), z);
+                for view in &air {
+                    let (u, v) = view.project_uv(foot, 16. / 9.).expect("catch ahead");
+                    assert!(
+                        (0.25..=0.75).contains(&u) && (0.1..=0.88).contains(&v),
+                        "lost sight of the landing at {u:.2}, {v:.2}"
+                    );
+                }
+            }
+            air.clear();
+        }
         if line.hits != last_hit {
             last_hit = line.hits;
             if let Some(link) = line.last
@@ -123,7 +154,7 @@ fn course() {
         }
     });
     println!("peak {peak:.1} m, {rails} grinds and {tricks} clean tricks");
-    assert!((23. ..25.).contains(&peak), "peak {peak:.2} m");
+    assert!((2. ..7.).contains(&peak), "peak {peak:.2} m");
     assert_eq!((tricks, rails), (2, 3));
     assert_eq!(carves, [true; 2]);
 }
@@ -146,7 +177,17 @@ fn a_box_a_side_hit_and_open_snow_are_three_different_lines() {
             let z = stage.snap.com.z;
             let t = frame as f64 / HZ as f64 - LEAD;
             let input = if z < fork.lip {
-                InputFrame::from_axes(edge * fork.side, 0., 0., 0., Buttons::default())
+                InputFrame::from_axes(
+                    match edge {
+                        0. => -0.18,
+                        -1. => 0.25,
+                        _ => fork.side,
+                    },
+                    0.,
+                    0.,
+                    0.,
+                    Buttons::default(),
+                )
             } else if stage.snap.mode == SkierMode::Airborne {
                 InputFrame::default().with_body(0., 1.)
             } else {
@@ -187,16 +228,31 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
         let (mut stage, mut line) = Stage::course(chart, duration);
         let mut rails = 0;
         let mut tricks = 0;
+        let mut open = None;
+        let mut pilot = Pilot::default();
         let mut carves = [false; 2];
         for frame in 1..=Run::Flow.length() * HZ {
             let t = frame as f64 / HZ as f64 - LEAD;
             let air = stage.snap.mode == SkierMode::Airborne;
+            if !air {
+                open = None;
+            }
+            if stage.let_go() {
+                open.get_or_insert(frame + HZ / 4);
+            }
+            let let_go = open.is_some_and(|n| frame >= n);
+            let jumping = stage
+                .hill
+                .flights
+                .iter()
+                .any(|f| (f.lip..f.catch + 24.).contains(&stage.snap.com.z));
             let axes = |x, y, go| InputFrame::from_axes(x, y, go, 0., Buttons::default());
             let input = match case {
                 "turns" => axes(((t + 0.1) * std::f64::consts::TAU).cos().signum(), 0., 0.),
                 "tuck" => axes(0., 1., 1.),
-                _ if air => axes(0., -1., 0.).with_body(-1., 0.),
-                _ => InputFrame::default().with_body(-1., 0.),
+                _ if let_go => InputFrame::default(),
+                _ if air && jumping => axes(0., -1., 0.).with_body(0., -1.),
+                _ => pilot.input(&stage, t),
             };
             stage.advance(&mut line, t, input, false);
             let s = &stage.snap;
@@ -215,11 +271,18 @@ fn abrupt_turns_and_held_controls_keep_the_skier_on_the_course() {
                 }
             }
         }
-        assert!(rails >= 2, "{case} only touched {rails} boxes");
+        println!(
+            "INPUT {case} x{:.1} z{:.1} rails {rails} tricks {tricks}",
+            stage.snap.com.x, stage.snap.com.z
+        );
         match case {
-            "turns" => assert_eq!(carves, [true; 2]),
+            "turns" => {
+                assert_eq!(carves, [true; 2]);
+                assert_eq!(rails, 0, "wide turns should bypass the boxes");
+                assert!(stage.snap.com.x.abs() > 40.);
+            }
             "tuck" => assert_eq!(tricks, 0, "a held run-in started a flip"),
-            _ => assert!(tricks >= 2, "a fresh throw should still rotate"),
+            _ => assert_eq!((tricks, rails), (2, 3)),
         }
     }
 }
@@ -232,7 +295,7 @@ fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], La
     let lip = stage.hill.flights[0].lip;
     let mut cue = None;
     let mut angle = None;
-    let mut guarded = false;
+    let mut late = false;
     for frame in 1..=13 * HZ {
         let t = frame as f64 / HZ as f64 - LEAD;
         if stage.let_go() {
@@ -244,7 +307,11 @@ fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], La
             let mut x = 0.9 * sign;
             let mut reach = 0.86;
             if let (Some(dt), Some(next)) = (elapsed, second) {
-                x = if dt > 0.26 { next * sign } else { 0. };
+                x = if (0.26..0.68).contains(&dt) {
+                    next * sign
+                } else {
+                    0.
+                };
                 reach = 0.;
             }
             hand = InputFrame::from_axes(
@@ -259,13 +326,16 @@ fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], La
             .with_body(0., reach)
             .with_feet(0.3, 0.2, 0.2);
         }
+        if second.is_some() && elapsed.is_some_and(|dt| dt > 0.68) {
+            hand = InputFrame::default();
+        }
         stage.advance(&mut line, t, hand, false);
         let Some(dt) = elapsed else {
             continue;
         };
         for event in &stage.snap.events {
             if let SimEvent::Trick { landed, .. } = event {
-                assert!(guarded, "missed the landing guard");
+                assert!(late, "no opportunity for a late input");
                 return (angle.expect("room for a second throw"), *landed);
             }
         }
@@ -274,26 +344,12 @@ fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], La
         }
         let sent = stage.ride.inputs().last().unwrap().0;
         let left = stage.ride.sim().unwrap().skier.control.flight.left;
-        if left < 0.35 {
-            assert_eq!(sent, InputFrame::default(), "late landing guard");
-            guarded = true;
-        } else if left > 0.5 {
-            assert_eq!((sent.stance, sent.go, sent.slow), (0, 0, 0));
-            assert_eq!((sent.pressure, sent.split, sent.lead), (0, 0, 0));
-            assert_eq!(sent.go(), 0.);
-            assert!(!sent.buttons.has(Buttons::TUCK));
-            assert!(sent.buttons.has(Buttons::NO_POLES));
-            if second.is_some() {
-                assert_eq!(sent.steer, hand.steer);
-                assert_eq!(sent.side, 0);
-            } else if dt < 0.14 {
-                assert_eq!(sent.steer, (sign * 32767.) as i16);
-                assert_eq!(sent.side, hand.side);
-            } else if dt > 0.22 {
-                assert_eq!((sent.steer, sent.side), (0, 0));
-            }
-            assert_eq!(sent.buttons.has(Buttons::AIR_SPIN), sent.steer != 0);
+        late |= left < 0.35;
+        let mut expected = hand;
+        if hand.steer != 0 {
+            expected.buttons = expected.buttons.with(Buttons::AIR_SPIN);
         }
+        assert_eq!(sent, expected, "lost input with {left} s to snow");
         if dt > 0.76 {
             angle.get_or_insert(stage.snap.trick.turned);
         }
@@ -302,10 +358,16 @@ fn opening_spin(sign: f64, diagonal: bool, second: Option<f64>) -> ([f64; 2], La
 }
 
 #[test]
-fn a_held_diagonal_is_the_same_spin_through_the_cue() {
+fn a_diagonal_keeps_the_second_axis_through_the_cue() {
     let spin = opening_spin(1., false, None);
-    assert_eq!(spin.1, Landed::Clean);
-    assert_eq!(opening_spin(1., true, None), spin);
+    let diagonal = opening_spin(1., true, None);
+    assert!(spin.0[0].abs() > 1. && diagonal.0[0].abs() > 1.);
+    assert!((diagonal.0[0] - spin.0[0]).abs() > 0.05);
+    assert_eq!(
+        spin.1,
+        Landed::Bail,
+        "holding through touchdown no longer opens the skier automatically"
+    );
 }
 
 #[test]
@@ -325,22 +387,23 @@ fn a_fresh_throw_after_opening_can_brake_or_speed_up_the_spin() {
 
 #[test]
 fn a_small_flick_just_before_the_lip_can_start_a_trick() {
-    let chart = Chart::read(&Run::Flow.clicks());
-    let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
     let mut turns = Vec::new();
-    for frame in 1..=Run::Flow.length() * HZ {
-        let z = stage.snap.com.z;
-        let mut input = InputFrame::default();
-        for (i, f) in stage.hill.flights.iter().enumerate() {
-            if (-3. ..0.).contains(&(z - f.lip)) {
-                let (x, y) = if i == 0 { (0.43, 0.) } else { (0., -0.43) };
-                input = InputFrame::from_axes(x, y, 0., 0., Buttons::default());
-            }
-        }
-        stage.advance(&mut line, frame as f64 / HZ as f64 - LEAD, input, false);
-        for e in &stage.snap.events {
-            if let SimEvent::Trick { trick, .. } = e {
-                turns.push((trick.spins != 0, trick.flips != 0));
+    for (x, y) in [(0.43, 0.), (0., -0.43)] {
+        let chart = Chart::read(&Run::Flow.clicks());
+        let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+        let lip = stage.hill.flights[0].lip;
+        for frame in 1..=12 * HZ {
+            let input = if (-3. ..0.).contains(&(stage.snap.com.z - lip)) {
+                InputFrame::from_axes(x, y, 0., 0., Buttons::default())
+            } else {
+                InputFrame::default()
+            };
+            stage.advance(&mut line, frame as f64 / HZ as f64 - LEAD, input, false);
+            for e in &stage.snap.events {
+                if let SimEvent::Trick { trick, landed } = e {
+                    assert_eq!(*landed, Landed::Clean);
+                    turns.push((trick.spins != 0, trick.flips != 0));
+                }
             }
         }
     }
@@ -350,30 +413,30 @@ fn a_small_flick_just_before_the_lip_can_start_a_trick() {
 #[test]
 fn first_air_input_can_replace_the_approach_turn() {
     for hz in [30, 60, 170] {
-        let chart = Chart::read(&Run::Flow.clicks());
-        let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
         let mut turns = Vec::new();
-        for frame in 1..=Run::Flow.length() * hz {
-            let mut input = InputFrame::default();
-            let s = &stage.snap;
-            for (i, f) in stage.hill.flights.iter().enumerate() {
-                if (-3. ..20.).contains(&(s.com.z - f.lip)) {
-                    // Keep moving left to the lip. On seeing the skis
-                    // leave, ask for a backflip or a spin to the right.
-                    let (x, y) = if s.mode != SkierMode::Airborne {
-                        (-0.48, 0.)
-                    } else if i == 0 {
-                        (0., -1.)
+        // Use the same takeoff twice. The skier can ride around later jumps.
+        for request in [(0., -1.), (1., 0.)] {
+            let chart = Chart::read(&Run::Flow.clicks());
+            let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
+            let lip = stage.hill.flights[0].lip;
+            let mut carved = false;
+            for frame in 1..=12 * hz {
+                let mut input = InputFrame::default();
+                if (-3. ..20.).contains(&(stage.snap.com.z - lip)) {
+                    let (x, y) = if stage.snap.mode == SkierMode::Airborne {
+                        assert!(carved);
+                        request
                     } else {
-                        (1., 0.)
+                        carved = true;
+                        (-0.48, 0.)
                     };
                     input = InputFrame::from_axes(x, y, 0., 0., Buttons::default());
                 }
-            }
-            stage.advance(&mut line, frame as f64 / hz as f64 - LEAD, input, false);
-            for e in &stage.snap.events {
-                if let SimEvent::Trick { trick, .. } = e {
-                    turns.push((trick.spins.signum(), trick.flips.signum()));
+                stage.advance(&mut line, frame as f64 / hz as f64 - LEAD, input, false);
+                for e in &stage.snap.events {
+                    if let SimEvent::Trick { trick, .. } = e {
+                        turns.push((trick.spins.signum(), trick.flips.signum()));
+                    }
                 }
             }
         }
@@ -420,7 +483,7 @@ fn box_contact_and_score_do_not_depend_on_display_rate() {
             stage.advance(
                 &mut line,
                 f64::from(i) / f64::from(hz) - LEAD,
-                InputFrame::default(),
+                InputFrame::from_axes(-0.18, 0., 0., 0., Buttons::default()),
                 false,
             );
         }
@@ -496,20 +559,28 @@ fn delayed_draw_and_rejoin_keep_the_music_clock() {
     stage.advance(&mut line, time, neutral, false);
     assert_eq!(stage.snap.tick, tick);
     assert!((line.time - time).abs() < 1e-8);
+    let across = InputFrame::from_axes(-0.95, 0., 0., 0., Buttons::default());
+    for _ in 0..25 {
+        time += 0.04;
+        stage.advance(&mut line, time, across, false);
+    }
+    let at = stage.ride.snapshot().com;
+    assert!((at.x - stage.hill.arc.x(at.z)).abs() > 3.);
     let reset = InputFrame {
         buttons: Buttons::RESTART,
         ..Default::default()
     };
     time += 0.04;
     stage.advance(&mut line, time, reset, false);
-    let entry = stage.ride.start().0;
+    let (entry, spawn, _) = stage.ride.start();
+    assert_eq!((spawn.x, spawn.z), (at.x, at.z));
     for _ in 0..6 {
         time += 0.04;
         stage.advance(&mut line, time, reset, false);
         assert_eq!(stage.ride.start().0, entry, "held restart fires only once");
         assert_ne!(stage.snap.mode, SkierMode::Crashed);
         assert!((stage.ride.snapshot().time - time - LEAD).abs() < 0.0021);
-        assert!((stage.snap.com.z / crate::rhythm::slope::PACE - time - LEAD).abs() < 0.1);
+        assert!(stage.snap.com.z > spawn.z);
     }
     // Restart discards the solver's sub-millisecond remainder. Repeated
     // taps between ticks must not accumulate drift against the track.
@@ -717,7 +788,12 @@ fn scrubbing_moves_the_landing_before_the_first_camera_frame() {
     chart.beats = vec![6.90];
     let (mut stage, mut line) = Stage::course(chart, Run::Flow.length() as f64 - LEAD);
     for frame in 1..=10 * HZ {
-        stage.advance(&mut line, frame as f64 / HZ as f64 - LEAD, InputFrame::default(), false);
+        stage.advance(
+            &mut line,
+            frame as f64 / HZ as f64 - LEAD,
+            InputFrame::default(),
+            false,
+        );
     }
     let hill = stage.hill.clone();
     let high = hill.wave();

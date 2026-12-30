@@ -101,11 +101,9 @@ impl Stage {
         // Classify new W/S presses near the lip as trick input. A
         // sustained approach key still means accelerate or brake.
         let aloft = aloft
-            || self
-                .hill
-                .flights
-                .iter()
-                .any(|f| (-7. ..5.).contains(&(f.lip - self.snap.com.z)));
+            || self.hill.flights.iter().any(|f| {
+                (-7. ..5.).contains(&(f.lip - self.snap.com.z)) && f.kicker(self.snap.com.x) > 0.25
+            });
         let skier = &self.ride.sim().unwrap().skier;
         (
             skier.tricks.in_switch(),
@@ -115,26 +113,29 @@ impl Stage {
     }
 
     fn rejoin(&mut self) {
-        let z = self.ride.snapshot().time * PACE;
-        // Rejoin alongside any box, avoiding a spawn inside its nose.
-        let x = if self
-            .hill
-            .rails()
-            .iter()
-            .any(|rail| (rail.at(0.).p.z - 20. ..rail.at(rail.length()).p.z + 2.).contains(&z))
+        // Restart on the rider's line. The clock belongs to the song,
+        // not the distance a skier should have travelled by this point.
+        let s = self.ride.snapshot();
+        let z = s.com.z;
+        let mut x = s.com.x;
+        let mut turn = (s.velocity.x / s.velocity.z.max(12.)).clamp(-0.6, 0.6);
+        if let Some(fork) = self.hill.fork(z)
+            && (fork.lip - 20. ..fork.end + 3.).contains(&z)
         {
-            3.6
-        } else {
-            0.
-        };
-        let x = x + self.hill.arc.x(z);
-        let heading = DVec3::new(self.hill.arc.tangent(z), 0., 1.);
-        let slope = self.hill.surface(x, z).dhdz;
+            let across = x - self.hill.arc.x(z);
+            if across.abs() < 3.6 {
+                x = self.hill.arc.x(z) + 3.6_f64.copysign(across);
+                turn = self.hill.arc.tangent(z);
+            }
+        }
+        let bed = self.hill.surface(x, z);
+        let heading = DVec3::new(turn, 0., 1.);
         self.ride.restart(Some(Spawn {
             x,
             z,
             heading,
-            speed: PACE * (heading.length_squared() + slope * slope).sqrt(),
+            speed: PACE
+                * (1. + (bed.dhdz + turn * bed.dhdx).powi(2) / heading.length_squared()).sqrt(),
         }));
         self.snap = self.ride.snapshot().clone();
         self.recording.rejoin(&self.snap);
@@ -272,6 +273,7 @@ fn ease(u: f64) -> f64 {
 #[derive(Default)]
 struct Chase {
     ready: bool,
+    shoulder: f64,
     yaw: f64,
     rise: f64,
     roll: f64,
@@ -284,30 +286,45 @@ impl Chase {
     fn follow(&mut self, hill: &Slope, s: &Snapshot, line: &Line, dt: f64, reduced: bool) -> View {
         let pos = s.com;
         let v = s.velocity;
-        let mut side = 0.;
-        let mut high = 0.;
+        let speed = v.z.max(8.);
+        // Follow a real flight, including off a bank. Crossing a lip's
+        // distance on the bypass shouldn't swing the camera.
+        let clearance = pos.y - hill.height(pos.x, pos.z);
+        let high = if s.mode == SkierMode::Airborne {
+            ease((clearance - 1.06) / 1.25)
+        } else {
+            0.
+        };
         let mut pull = 0.;
         let mut burst = 0.;
-        if let Some((i, f)) = hill
+        if let Some(f) = hill
             .flights
             .iter()
-            .enumerate()
-            .find(|(_, f)| pos.z >= f.lip - 70. && pos.z < f.catch + 26.)
+            .find(|f| pos.z >= f.lip - 80. && pos.z < f.catch)
         {
-            let u = (pos.z - f.lip) / (f.catch - f.lip);
-            high = ease(u * 3.1) * ease((1. - u) * 3.);
-            side = if i % 2 == 0 { 1. } else { -1. };
-            let seconds = (pos.z - f.lip) / PACE;
-            pull = ease((seconds + 1.8) / 1.4) * ease(-seconds / 0.4);
-            burst = ease((seconds + 0.32) / 0.68) * ease((1.35 - seconds) / 0.92);
+            let seconds = (pos.z - f.lip) / speed;
+            let kicker = f.kicker(pos.x - v.x * seconds.min(0.));
+            pull = kicker * ease((seconds + 1.8) / 1.4) * ease(-seconds / 0.4);
+            burst = kicker * ease((seconds + 0.32) / 0.68) * ease((1.35 - seconds) / 0.92);
         }
         let music = line.chart.light(line.time);
-        let turn = (v.x / PACE).clamp(-0.52, 0.52);
-        let grade = (v.y / PACE).clamp(-0.63, 0.34);
+        let turn = v.x.atan2(speed).clamp(-0.85, 0.85);
+        let grade = (v.y / speed).clamp(-0.63, 0.34);
         let steer = s.control.stick.clamp(-1., 1.);
         let move_camera = if reduced { 0. } else { 1. };
-        let sweep = move_camera * (side * high * 1.03 + 0.19 * s.grind.stance);
-        let yaw = turn * 0.72 + sweep;
+        // Pick a shoulder at takeoff and stay there through the trick.
+        // On a straight launch show the open snow past the skier.
+        if high == 0. || self.shoulder == 0. {
+            let across = if v.x.abs() > 1. {
+                v.x
+            } else {
+                pos.x - hill.arc.x(pos.z)
+            };
+            self.shoulder = -1_f64.copysign(across);
+        }
+        let side = self.shoulder;
+        let sweep = move_camera * (side * high * 0.39 + 0.14 * s.grind.stance);
+        let yaw = turn * 0.95 + sweep;
         let roll = move_camera * (-0.08 * steer - 0.125 * sweep);
         let boom = if reduced || s.mode == SkierMode::Crashed {
             5.45
@@ -317,17 +334,17 @@ impl Chase {
         let rise = if reduced {
             2.32
         } else {
-            1.04 - grade * boom + 0.72 * high
+            1.12 - grade * boom + 2.18 * high
         };
         let fov = if reduced {
             60.
         } else {
-            70. + f64::from(music.section) * 5. - 8. * pull + 10. * burst - 8. * high
+            70. + f64::from(music.section) * 5. - 8. * pull + 8. * burst + 2. * high
         };
         let lead = if reduced {
             0.74
         } else {
-            0.88 - 0.7 * high + 0.28 * pull
+            0.88 + 0.12 * high + 0.18 * pull
         };
         let ready = self.ready;
         let follow = |old: f64, target: f64, rate: f64| {

@@ -83,7 +83,7 @@ pub struct Flight {
     pub lip: f64,
     pub catch: f64,
     pub size: f64,
-    center: f64,
+    pub center: f64,
     bypass: [Knot; 3],
 }
 
@@ -389,6 +389,13 @@ impl Slope {
         // Short, deliberate throws work off any real lip. The solver
         // reads the player's release and estimates its own time to snow.
         let turns = &mut skier.tune.tricks;
+        // A flick released before the takeoff signal (120 ms of air)
+        // has to finish in an open posture. Later pushes can stay tucked.
+        turns.plan[1][1] = if skier.control.flight.air < 0.12 {
+            1.065
+        } else {
+            firn_sim::skier::TrickTuning::default().plan[1][1]
+        };
         turns.tap = [0.07, 0.11];
         turns.throw = 0.31;
         turns.torque = [30., 30., turns.torque[2], 15., 0.02];
