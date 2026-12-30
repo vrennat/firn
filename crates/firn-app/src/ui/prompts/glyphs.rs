@@ -105,6 +105,7 @@ impl PromptGlyph {
                 | Self::Pressure => One(Unbound),
                 Self::MountainMap => One(Key("M")),
                 Self::MapRuns => One(Arrows(Vertical)),
+                Self::MapSkier => One(Key("N")),
                 Self::Gondola => One(Key("L")),
                 Self::Stand => One(Key("E")),
                 Self::Look => Pair(Arrows(All), RightDrag),
@@ -125,6 +126,10 @@ impl PromptGlyph {
             | Self::PhotoTools => One(Face(FaceButton::West)),
             Self::ActionY | Self::SetPin | Self::FreeOrbit => One(Face(FaceButton::North)),
             Self::Pause | Self::PhotoReset => One(Menu),
+            Self::MapSkier => One(StickClick(match pad {
+                PadStyle::Xbox => "LS",
+                PadStyle::PlayStation => "L3",
+            })),
             Self::MapStart | Self::LookBehind => One(StickClick(match pad {
                 PadStyle::Xbox => "RS",
                 PadStyle::PlayStation => "R3",
@@ -760,6 +765,7 @@ mod tests {
                     Pressure,
                     MountainMap,
                     MapRuns,
+                    MapSkier,
                     MapStart,
                     MapTurn,
                     Gondola,

@@ -49,7 +49,9 @@ impl Legend<'_> {
             let row =
                 Rect::from_min_size(start + vec2(0., i as f32 * row_h), vec2(r.width(), row_h));
             let (over, click) = self.pointer(row);
-            let focus = i == index;
+            let focus = i == index
+                && (g.map.ascent.is_some()
+                    || matches!(g.map.target, Target::Run | Target::Closest));
             let fg = if focus {
                 t.accent()
             } else if over {
@@ -91,6 +93,12 @@ impl Legend<'_> {
             }
         }
         self.rule(r, foot.y + 8. * s);
+        let next = g.next_skier();
+        let panel = Rect::from_min_max(foot, r.max);
+        if g.map.ascent.is_none() && g.map.target != Target::Run {
+            let cmd = self.rider(panel, next);
+            return if cmd == UiCommand::None { action } else { cmd };
+        }
         let kind = match place.line_kinds[index] {
             LineKind::Freeride => "Freeride",
             LineKind::Groomed => "Piste",
@@ -99,12 +107,31 @@ impl Legend<'_> {
         };
         let units = g.settings.units;
         if let Some(info) = g.drop_infos.get(index).filter(|i| !i.is_test_hill) {
-            self.text(
-                foot + vec2(0., 30.) * s,
-                format!("{kind}   /   {}° at the start", info.pitch_deg),
-                15.,
-                t.text_muted(),
-            );
+            if let Some(seat) = next {
+                let label = if seat == 0 {
+                    "Find partner".to_owned()
+                } else {
+                    format!("Find skier  ·  {}", g.map_riders().count())
+                };
+                let row = Rect::from_min_size(foot + vec2(0., 12.) * s, vec2(162., 36.) * s);
+                if self.control(row, PromptGlyph::MapSkier, &label) {
+                    action = UiCommand::MapSkier(seat);
+                }
+                p.text(
+                    panel.right_top() + vec2(0., 30.) * s,
+                    Align2::RIGHT_CENTER,
+                    format!("{kind}  /  {}°", info.pitch_deg),
+                    FontId::proportional(14. * s),
+                    t.text_muted(),
+                );
+            } else {
+                self.text(
+                    foot + vec2(0., 30.) * s,
+                    format!("{kind}   /   {}° at the start", info.pitch_deg),
+                    15.,
+                    t.text_muted(),
+                );
+            }
             if let Some(profile) = &info.profile {
                 overview::summary::chart(
                     p,
@@ -135,6 +162,83 @@ impl Legend<'_> {
                 r.width(),
             );
             p.galley(foot + vec2(0., 24.) * s, about, t.text_muted());
+        }
+        action
+    }
+
+    fn rider(&self, r: Rect, next: Option<u8>) -> UiCommand {
+        let Self {
+            game: g,
+            theme: t,
+            s,
+            ..
+        } = *self;
+        let at = |x, y| r.min + vec2(x, y) * s;
+        let mut label = "Find skier";
+        let mut action = UiCommand::None;
+        if let Target::Rider(seat) = g.map.target
+            && let Some((_, pos)) = g.map_riders().find(|&(id, _)| id == seat)
+        {
+            let here = g.last_snapshot.com;
+            let distance = g
+                .settings
+                .units
+                .distance_text((pos.x - here.x).hypot(pos.z - here.z));
+            let name = if seat == 0 {
+                "Partner".to_owned()
+            } else {
+                format!("Skier {seat}")
+            };
+            self.p.circle(
+                at(9., 31.),
+                7. * s,
+                ink::ROUTE,
+                Stroke::new(2.5 * s, ink::MARK),
+            );
+            self.text(
+                at(26., 31.),
+                format!("{name}   /   {distance} away"),
+                18.,
+                t.accent(),
+            );
+            self.text(
+                at(0., 58.),
+                "Start on clear snow beside them",
+                15.,
+                t.text_muted(),
+            );
+            label = if next == Some(seat) {
+                "Recenter"
+            } else {
+                "Next skier"
+            };
+            let button = Rect::from_min_size(at(130., 80.), vec2(155., 40.) * s);
+            if self.control(button, PromptGlyph::MapStart, "Ride nearby") {
+                action = UiCommand::RideNearby(seat);
+            }
+        } else if g.map.target == Target::Closest {
+            self.text(at(0., 31.), "No clear snow nearby", 18., t.text_primary());
+            let name = &g.mapped_place().lines[g.map.selected].0;
+            let offer = if g.can_start_map_run() {
+                format!("Closest start  ·  {name}")
+            } else {
+                "Start busy  ·  Choose another run".to_owned()
+            };
+            self.text(at(0., 58.), offer, 16., t.accent());
+        } else {
+            self.text(at(0., 31.), "Skier unavailable", 18., t.text_primary());
+            self.text(
+                at(0., 58.),
+                "Select a run or a live skier",
+                15.,
+                t.text_muted(),
+            );
+        }
+        if let Some(seat) = next {
+            let row = Rect::from_min_size(at(0., 80.), vec2(126., 40.) * s);
+            if self.control(row, PromptGlyph::MapSkier, label) {
+                return UiCommand::MapSkier(seat);
+            }
         }
         action
     }

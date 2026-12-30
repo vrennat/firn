@@ -4,6 +4,28 @@
 use super::*;
 use places::{Place, places};
 
+mod nearby;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Target {
+    #[default]
+    Run,
+    Rider(u8),
+    /// Don't rebind a departed seat or let Start fall through to a run.
+    Lost,
+    Closest,
+}
+
+impl Target {
+    /// The relay can reorder visitors when a seat is vacated. Cycle in
+    /// seat order, whether using the controller or clicking a cluster.
+    pub fn next(self, seats: impl Iterator<Item = u8>) -> Option<u8> {
+        seats.min_by_key(|&id| (matches!(self, Self::Rider(last) if id <= last), id))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MountainMap {
     origin: DVec2,
@@ -14,6 +36,7 @@ pub(crate) struct MountainMap {
     /// Horizontal orbit about the mountain, zero when north is up.
     pub turn: f64,
     pub selected: usize,
+    pub target: Target,
     // A turn or tuck held while opening the map is not a navigation command.
     ignore_turn: bool,
     ignore_orbit: bool,
@@ -28,6 +51,15 @@ impl MountainMap {
         self.ignore_orbit = look.x.abs() > 0.12;
         self.ignore_turn = input.steer().abs().max(input.stance().abs()) > 0.12;
         self.ignore_zoom = input.go().max(input.slow()) > 0.12;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn check_rider(&mut self, riders: &[(u8, DVec3)]) {
+        if let Target::Rider(seat) = self.target
+            && !riders.iter().any(|&(id, _)| id == seat)
+        {
+            self.target = Target::Lost;
+        }
     }
 
     pub fn on_sheet(&self, x: f64, z: f64) -> DVec2 {
@@ -79,6 +111,7 @@ impl GameSession {
         let bounds = self.ride.hill.bounds();
         let place = self.mapped_place();
         let map = &mut self.map;
+        map.target = Target::Run;
         map.origin = DVec2::new(bounds.min_x, bounds.min_z);
         map.size = place.size;
         let p = self.last_snapshot.com;
@@ -115,6 +148,7 @@ impl GameSession {
                 .get(index)
                 .and_then(|line| line.1.first())
         {
+            self.map.target = Target::Run;
             self.map.selected = index;
             self.map.point(*start);
             self.map.zoom = 1.;
@@ -122,9 +156,7 @@ impl GameSession {
         }
     }
 
-    /// Only a named mountain drop can be a destination. A practice lane,
-    /// a waypoint or a cursor on open ground never supplies a spawn.
-    pub(crate) fn can_start_map_run(&self) -> bool {
+    fn can_travel(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.ride.is_recording() {
             return false;
@@ -133,13 +165,23 @@ impl GameSession {
             && self.confirm.is_none()
             && self.map.ascent.is_none()
             && self.expedition.is_none()
+            && !self.note_open
             && !self.ride.is_playing_back()
+            && self.ride.hill.world().is_some()
+    }
+
+    /// Only a named drop supplies a run start. A suggested alternative
+    /// also needs a free gate when accepted, even if it was clear before.
+    pub(crate) fn can_start_map_run(&self) -> bool {
+        self.can_travel()
+            && matches!(self.map.target, Target::Run | Target::Closest)
             && self.mapped_place().lines.get(self.map.selected).is_some()
             && self
                 .ride
                 .hill
                 .world()
-                .is_some_and(|world| self.departure(world, self.map.selected).is_ok())
+                .and_then(|world| self.departure(world, self.map.selected).ok())
+                .is_some_and(|start| self.map.target != Target::Closest || self.gate_free(start))
     }
 
     pub(super) fn start_map_run(&mut self) {
@@ -152,6 +194,106 @@ impl GameSession {
         }
     }
 
+    /// Only the live pose on this particular mountain can supply a search
+    /// centre. The cursor and the position at selection time are irrelevant.
+    pub(crate) fn map_riders(&self) -> impl Iterator<Item = (u8, DVec3)> + '_ {
+        let enabled = self.can_travel()
+            && self.ride.sim().is_some()
+            && self.company.as_ref().and_then(|c| c.at).is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let enabled = enabled && !self.ride.began_with_playback();
+        self.lobby.riders.iter().copied().filter(move |&(id, at)| {
+            let present = if self.lobby.shared {
+                id != 0
+                    && self.lobby.seat.is_some_and(|me| me != id)
+                    && self.lobby.locations.contains(&at)
+            } else {
+                id == 0 && self.company.as_ref().and_then(|c| c.at) == Some(at)
+            };
+            enabled && present && nearby::valid_target(&*self.ride.hill, at)
+        })
+    }
+
+    pub(crate) fn next_skier(&self) -> Option<u8> {
+        self.map.target.next(self.map_riders().map(|(id, _)| id))
+    }
+
+    pub(super) fn select_skier(&mut self, seat: u8) {
+        let selected = self.map_riders().find(|&(id, _)| id == seat);
+        if let Some((_, at)) = selected {
+            self.map.target = Target::Rider(seat);
+            self.map.point(self.map.on_sheet(at.x, at.z));
+            self.map.zoom = self.map.zoom.max(6.);
+            self.play_ui(UiSound::Move);
+        }
+    }
+
+    fn gate_free(&self, gate: firn_sim::sim::Spawn) -> bool {
+        self.ride.hill.bounds().contains(gate.x, gate.z)
+            && self
+                .other_skiers()
+                .all(|at| (gate.x - at.x).hypot(gate.z - at.z) >= 3.)
+    }
+
+    /// Include fading silhouettes for collision clearance. In shared play
+    /// Company is just the nearest of these same skiers.
+    pub(crate) fn other_skiers(&self) -> impl Iterator<Item = DVec3> + '_ {
+        let shared = self
+            .lobby
+            .locations
+            .iter()
+            .copied()
+            .filter(|_| self.lobby.shared);
+        let partner = self
+            .company
+            .as_ref()
+            .and_then(|c| c.at)
+            .filter(|_| !self.lobby.shared);
+        shared.chain(partner).filter(|at| at.is_finite())
+    }
+
+    pub(super) fn ride_nearby(&mut self, seat: u8) {
+        if self.map.target != Target::Rider(seat) || !self.can_travel() {
+            return;
+        }
+        let selected = self.map_riders().find(|&(id, _)| id == seat);
+        let Some((_, at)) = selected else {
+            self.map.target = Target::Lost;
+            return;
+        };
+        let Some(world) = self.ride.hill.world() else {
+            return;
+        };
+        let others: Vec<_> = self.other_skiers().collect();
+        if let Some(spawn) = nearby::search(world, at, &others, self.last_snapshot.time) {
+            // A one-off restart preserves the player's drop, pin and waypoint.
+            self.play_ui(UiSound::Drop);
+            self.ride.restart(Some(spawn));
+            self.finish_restart();
+            self.show_banner(
+                if seat == 0 {
+                    "Near your partner".into()
+                } else {
+                    format!("Near skier {seat}")
+                },
+                2.,
+            );
+            return;
+        }
+        // Preview, never silently redirect to a different part of the hill.
+        let closest = (0..self.mapped_place().lines.len())
+            .filter_map(|i| self.departure(world, i).ok().map(|gate| (i, gate)))
+            .filter(|(_, gate)| self.gate_free(*gate))
+            .map(|(i, gate)| (i, (gate.x - at.x).hypot(gate.z - at.z)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((index, _)) = closest {
+            self.select_map_run(index);
+            self.map.target = Target::Closest;
+        } else {
+            self.show_banner("No clear snow or open starts nearby", 3.);
+        }
+    }
+
     /// From the whole mountain go straight to the skier. From close up fit
     /// the whole mountain again. Either way, put the cursor on the skier.
     pub(super) fn centre_map(&mut self) {
@@ -159,6 +301,7 @@ impl GameSession {
             return;
         }
         let p = self.last_snapshot.com;
+        self.map.target = Target::Run;
         self.map.point(self.map.on_sheet(p.x, p.z));
         self.map.zoom = if self.map.zoom <= 1. { 5. } else { 1. };
         self.map.turn = 0.;
@@ -183,11 +326,7 @@ impl GameSession {
     ) {
         if self.map.ascent.is_some() {
             self.ride_up(dt, a, confirm);
-        } else if a.back || a.mountain_map {
-            self.apply_command(UiCommand::Back);
-        } else if a.map_start && self.can_start_map_run() {
-            self.start_map_run();
-        } else if a.pause {
+        } else if a.back || a.mountain_map || a.pause {
             self.apply_command(UiCommand::Back);
         } else if a.lift {
             self.board();
@@ -204,6 +343,16 @@ impl GameSession {
             if n != 0 {
                 let i = (self.map.selected as isize + isize::from(a.map_run)).rem_euclid(n);
                 self.select_map_run(i as usize);
+            }
+        } else if a.map_skier {
+            if let Some(seat) = self.next_skier() {
+                self.select_skier(seat);
+            }
+        } else if a.map_start {
+            if let Target::Rider(seat) = self.map.target {
+                self.ride_nearby(seat);
+            } else {
+                self.start_map_run();
             }
         } else if confirm {
             self.mark_map();

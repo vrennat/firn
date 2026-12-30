@@ -44,6 +44,7 @@ pub struct Lobby {
     pub(super) group: Option<group::Group>,
     pub(crate) seat: Option<u8>,
     pub(crate) locations: Vec<DVec3>,
+    pub(crate) riders: Vec<(u8, DVec3)>,
     solo: Option<Solo>,
     /// Focus was lost before the online start could be paused.
     #[cfg(not(target_arch = "wasm32"))]
@@ -230,6 +231,11 @@ impl Lobby {
 impl GameSession {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn shared_arrival(&mut self, net: &crate::net::Net) {
+        self.lobby.riders.clear();
+        if !self.lobby.disconnect {
+            self.lobby.riders.extend(net.map_skiers(self.ride.ground()));
+        }
+        self.map.check_rider(&self.lobby.riders);
         if !self.lobby.shared {
             return;
         }

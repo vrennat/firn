@@ -1,7 +1,10 @@
 //! In-run navigation on the place chooser's 3D model. Previewing a
 //! different route never changes the live run.
 use super::*;
-use crate::game::{map::MountainMap, places::LineKind};
+use crate::game::{
+    map::{MountainMap, Target},
+    places::LineKind,
+};
 use crate::ui::relief::{Projection, Relief};
 use egui::Painter;
 use glam::DVec2;
@@ -153,8 +156,8 @@ pub(super) fn draw(
     );
     let paint = p.with_clip_rect(room);
     view.paint(&paint, sheet.texture.id());
-    let mut cmd = if let Some(i) = ink::paint(&paint, game, &view, s) {
-        UiCommand::MapRun(i)
+    let mut cmd = if let Some(hit) = ink::paint(&paint, game, &view, s) {
+        hit
     } else if game.confirm.is_none() && game.map.ascent.is_none() {
         pointer(ctx, room, &mut game.map, &sheet.model, &view)
     } else {

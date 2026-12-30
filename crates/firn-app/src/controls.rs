@@ -108,7 +108,9 @@ pub struct MenuActions {
     pub lift: bool,
     /// Discrete route selection independent of stick movement on the map.
     pub map_run: i8,
-    /// Start the selected route. Confirm stays available for waypoints.
+    /// Cycle live skiers independently of the route list and the waypoint.
+    pub map_skier: bool,
+    /// Start a run or ride nearby. Confirm stays available for waypoints.
     pub map_start: bool,
     pub tuning_toggle: bool,
     pub ab_swap: bool,
@@ -176,6 +178,7 @@ struct PadSnapshot {
     lb: bool,
     rb: bool,
     start: bool,
+    left_click: bool,
     right_click: bool,
     select: bool,
     dpad_up: bool,
@@ -186,7 +189,7 @@ struct PadSnapshot {
 }
 
 impl PadSnapshot {
-    fn buttons(self) -> [bool; 14] {
+    fn buttons(self) -> [bool; 15] {
         [
             self.south,
             self.east,
@@ -195,6 +198,7 @@ impl PadSnapshot {
             self.lb,
             self.rb,
             self.start,
+            self.left_click,
             self.right_click,
             self.select,
             self.dpad_up,
@@ -553,6 +557,7 @@ impl Controls {
                 lb: bp(LeftTrigger),
                 rb: bp(RightTrigger),
                 start: bp(Start),
+                left_click: bp(LeftThumb),
                 right_click: bp(RightThumb),
                 select: bp(Select),
                 dpad_up: bp(DPadUp),
@@ -620,6 +625,7 @@ impl Controls {
                         rb: bp(5),
                         select: bp(8),
                         start: bp(9),
+                        left_click: bp(10),
                         right_click: bp(11),
                         dpad_up: bp(12),
                         dpad_down: bp(13),
@@ -899,6 +905,7 @@ impl Controls {
             ) - i8::from(
                 key_edge(ArrowUp) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             ),
+            map_skier: key_edge(KeyN) || pad_edge(pad.left_click, self.prev_pad.left_click),
             map_start: key_edge(KeyG) || pad_edge(pad.right_click, self.prev_pad.right_click),
             tuning_toggle: key_edge(F1),
             ab_swap: key_edge(F2),
@@ -1064,6 +1071,26 @@ mod tests {
         assert_ne!(game.screen, Screen::MountainMap);
         assert_eq!(game.settings.drop_index, index);
         assert_eq!(game.ride.start(), spawn);
+    }
+
+    #[test]
+    fn map_skier_is_a_separate_edge_from_routes_and_travel() {
+        for keyboard in [false, true] {
+            let mut controls = test_controls(HashSet::new());
+            for (down, edge) in [(true, true), (true, false), (false, false), (true, true)] {
+                if keyboard {
+                    controls.key_event(KeyN, down);
+                }
+                let pad = PadSnapshot {
+                    left_click: !keyboard && down,
+                    ..Default::default()
+                };
+                let pad = controls.select_pad(&[(1, pad)]);
+                let (_, _, a) = controls.frame_with_pad(pad, 1. / 60., InputOptions::default());
+                assert_eq!(a.map_skier, edge);
+                assert!(!a.map_start && !a.confirm && !a.camera_cycle && a.map_run == 0);
+            }
+        }
     }
 
     #[test]

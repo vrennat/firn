@@ -156,6 +156,7 @@ fn snapshot(pad: &AnyObject) -> PadSnapshot {
         lb: pressed(part!(pad, leftShoulder)),
         rb: pressed(part!(pad, rightShoulder)),
         start: pressed(part!(pad, buttonMenu)),
+        left_click: pressed(part!(pad, leftThumbstickButton)),
         right_click: pressed(part!(pad, rightThumbstickButton)),
         select: pressed(part!(pad, buttonOptions)),
         touchpad: (dualsense(pad) || has_profile(pad, c"GCDualShockGamepad"))
@@ -183,7 +184,7 @@ mod tests {
         let controller: Retained<AnyObject> =
             unsafe { msg_send![class, controllerWithExtendedGamepad] };
         let pad = part!(controller, extendedGamepad).unwrap();
-        assert_eq!(snapshot(&pad).buttons(), [false; 14]);
+        assert_eq!(snapshot(&pad).buttons(), [false; 15]);
         assert_eq!(snapshot(&pad).axes(), [0.0; 6]);
 
         let set = |part: Option<Retained<AnyObject>>, to: f32| {
@@ -217,6 +218,7 @@ mod tests {
             part!(pad, leftShoulder),
             part!(pad, rightShoulder),
             part!(pad, buttonMenu),
+            part!(pad, leftThumbstickButton),
             part!(pad, rightThumbstickButton),
             part!(pad, buttonOptions),
         ];
@@ -236,7 +238,7 @@ mod tests {
             unsafe {
                 let _: () = msg_send![&*cross, setValueForXAxis: x, yAxis: y];
             }
-            assert_eq!(snapshot(&pad).buttons(), only(9 + i), "direction {i}");
+            assert_eq!(snapshot(&pad).buttons(), only(10 + i), "direction {i}");
         }
     }
 }

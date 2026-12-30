@@ -67,11 +67,20 @@ fn map_can_start_the_selected_run_without_moving_either_pin() {
 #[test]
 fn map_travel_cannot_skip_an_expedition_or_interrupt_an_input_tape() {
     let mut g = at_village();
+    let here = g.last_snapshot.com;
+    g.company = Some(crate::net::Company {
+        line: String::new(),
+        at: Some(here),
+    });
+    g.lobby.riders = vec![(0, here)];
     let blocked = |g: &mut GameSession| {
         g.apply_command(UiCommand::EnterMountainMap);
         let start = g.ride.start();
         g.apply_command(UiCommand::MapRun(1));
         assert!(!g.can_start_map_run());
+        assert_eq!(g.next_skier(), None);
+        g.apply_command(UiCommand::MapSkier(0));
+        g.apply_command(UiCommand::RideNearby(0));
         g.apply_command(UiCommand::MapStart);
         assert_eq!(g.screen, Screen::MountainMap);
         assert_eq!(g.ride.start(), start);
@@ -238,6 +247,53 @@ fn map_honours_hidden_hints_and_leaves_boarding_available() {
     game.apply_command(UiCommand::EnterMountainMap);
     click_label(&ctx, &mut game, size, "Board lift");
     assert_eq!(game.screen, Screen::Skiing);
+}
+
+#[test]
+fn a_cluster_selects_individual_skiers_and_travel_needs_an_explicit_click() {
+    let mut g = at_village();
+    let ctx = egui::Context::default();
+    let size = vec2(960., 540.);
+    g.settings.ui_size = crate::settings::UiSize::Large;
+    g.apply_command(UiCommand::EnterMountainMap);
+    let before = g.ride.start();
+    let world = g.ride.hill.world().unwrap();
+    let (x, z) = world.mountain().route(0).nth(450).unwrap();
+    let at = DVec3::new(x, g.ride.hill.height(x, z) + 1., z);
+    g.company = Some(crate::net::Company {
+        line: String::new(),
+        at: Some(at),
+    });
+    g.lobby.shared = true;
+    g.lobby.seat = Some(1);
+    g.lobby.locations = vec![at, at];
+    g.lobby.riders = vec![(11, at), (6, at)];
+    let click = |g: &mut GameSession, label| click_label(&ctx, g, size, label);
+    click(&mut g, "×2");
+    assert_eq!(g.map.target, Target::Rider(6));
+    click(&mut g, "×2");
+    assert_eq!(g.map.target, Target::Rider(11));
+    click(&mut g, "Next skier");
+    assert_eq!(g.map.target, Target::Rider(6));
+    let labels = painted(&ctx, &mut g, size, vec![]).0;
+    assert!(labels.iter().any(|(s, _)| s.starts_with("Skier 6 ")));
+    let button = |name: &str| labels.iter().find(|(s, _)| s == name).unwrap().1;
+    assert!(button("Next skier").right() < button("Ride nearby").left());
+    click(&mut g, "Mark");
+    let mark = g.map.waypoint.unwrap();
+    click(&mut g, "North Bowl");
+    assert_eq!(g.map.target, Target::Run);
+    assert!(g.can_start_map_run());
+    click(&mut g, "Find skier  ·  2");
+    assert_eq!(g.ride.start(), before);
+    g.apply_command(UiCommand::Ask(Confirm::ClearTracks));
+    g.apply_command(UiCommand::RideNearby(6));
+    assert_eq!(g.ride.start(), before);
+    click(&mut g, "Cancel");
+    click(&mut g, "Ride nearby");
+    assert_eq!(g.screen, Screen::Skiing);
+    assert_eq!(g.map.waypoint, Some(mark));
+    assert!(g.last_snapshot.com.distance(at) < 16.);
 }
 
 #[test]

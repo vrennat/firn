@@ -344,7 +344,12 @@ fn stations(p: &Painter, game: &GameSession, view: &Projection, s: f32, avoid: &
     }
 }
 
-pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) -> Option<usize> {
+pub(super) fn paint(
+    p: &Painter,
+    game: &GameSession,
+    view: &Projection,
+    s: f32,
+) -> Option<UiCommand> {
     lines(p, game, view, s);
     lifts(p, view, game, s);
     features(p, game, view, s);
@@ -366,15 +371,13 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         avoid.push(at);
     }
     let project = |other: DVec3| view.at(map.on_sheet(other.x, other.z));
-    if game.lobby.shared {
-        let positions = game.lobby.locations.iter().copied().map(project);
-        visitors::paint(p, positions, here, s, &mut avoid);
-    } else if let Some(other) = game.company.as_ref().and_then(|c| c.at) {
-        let at = project(other);
-        p.circle(at, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
-        avoid.push(at);
-    }
-    let hit = numbers(p, game, view, s, &mut avoid);
+    let live: Vec<_> = game
+        .map_riders()
+        .map(|(id, at)| (id, project(at)))
+        .collect();
+    let positions = game.other_skiers().map(project);
+    let rider = visitors::paint(p, positions, &live, map.target, here, s, &mut avoid);
+    let run = numbers(p, game, view, s, &mut avoid);
     stations(p, game, view, s, &avoid);
     if let Some(ascent) = map.ascent {
         let start = view.at(ascent.lift.bottom);
@@ -412,12 +415,17 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         DVec2::new(body.x, body.z)
     };
     skier(p, here, view.direction(f), s);
-    if here.distance(cursor) > 3. * s && !map.on_mark() {
+    let on_rider = live
+        .iter()
+        .any(|&(id, pt)| map.target == Target::Rider(id) && pt.distance(cursor) < 14. * s);
+    if here.distance(cursor) > 3. * s && !map.on_mark() && !on_rider {
         for delta in [vec2(1., 0.), vec2(-1., 0.), vec2(0., 1.), vec2(0., -1.)] {
             let ends = [cursor + delta * 4. * s, cursor + delta * 13. * s];
             p.line_segment(ends, Stroke::new(4. * s, PAPER));
             p.line_segment(ends, Stroke::new(2. * s, INK));
         }
     }
-    hit
+    rider
+        .map(UiCommand::MapSkier)
+        .or_else(|| run.map(UiCommand::MapRun))
 }

@@ -5,6 +5,7 @@ use super::*;
 struct Marker {
     at: Pos2,
     count: usize,
+    seats: Vec<u8>,
     centre: Pos2,
     size: egui::Vec2,
 }
@@ -15,7 +16,13 @@ impl Marker {
     }
 }
 
-fn markers(positions: impl Iterator<Item = Pos2>, room: Rect, here: Pos2, s: f32) -> Vec<Marker> {
+fn markers(
+    positions: impl Iterator<Item = Pos2>,
+    live: &[(u8, Pos2)],
+    room: Rect,
+    here: Pos2,
+    s: f32,
+) -> Vec<Marker> {
     let mut waiting: Vec<_> = positions.filter(|&at| room.contains(at)).collect();
     let mut markers: Vec<Marker> = Vec::new();
     let mut group = Vec::new();
@@ -36,6 +43,10 @@ fn markers(positions: impl Iterator<Item = Pos2>, room: Rect, here: Pos2, s: f32
             });
             i += 1;
         }
+        let mut seats: Vec<_> = live
+            .iter()
+            .filter_map(|&(id, at)| group.contains(&at).then_some(id))
+            .collect();
         let mut count = group.len();
         let span = group
             .iter()
@@ -57,12 +68,14 @@ fn markers(positions: impl Iterator<Item = Pos2>, room: Rect, here: Pos2, s: f32
                 markers.push(Marker {
                     at,
                     count,
+                    seats,
                     centre,
                     size,
                 });
                 break;
             };
             let other = markers.remove(i);
+            seats.extend(other.seats);
             count += other.count;
             at = at.lerp(other.at, other.count as f32 / count as f32);
         }
@@ -103,18 +116,49 @@ fn markers(positions: impl Iterator<Item = Pos2>, room: Rect, here: Pos2, s: f32
 pub(super) fn paint(
     p: &Painter,
     positions: impl Iterator<Item = Pos2>,
+    live: &[(u8, Pos2)],
+    target: Target,
     here: Pos2,
     s: f32,
     avoid: &mut Vec<Pos2>,
-) {
-    for marker in markers(positions, p.clip_rect(), here, s) {
+) -> Option<u8> {
+    let room = p.clip_rect();
+    let mut hit = None;
+    for marker in markers(positions, live, room, here, s) {
         let rect = marker.rect();
         let Marker {
-            at, count, centre, ..
+            at,
+            count,
+            centre,
+            seats,
+            ..
         } = marker;
         if !rect.contains(at) {
             p.line_segment([at, centre], Stroke::new(3.5 * s, PAPER));
             p.line_segment([at, centre], Stroke::new(1.5 * s, ROUTE));
+        }
+        let selected = matches!(target, Target::Rider(id) if seats.contains(&id));
+        let over = !seats.is_empty()
+            && p.ctx().input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .is_some_and(|pt| room.contains(pt) && rect.expand(4. * s).contains(pt))
+            });
+        if over {
+            p.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if p.ctx().input(|i| i.pointer.primary_clicked()) {
+                hit = target.next(seats.iter().copied());
+            }
+        }
+        if selected || over {
+            let halo = rect.expand(4. * s);
+            let radius = if count == 1 { 12. } else { 9. } * s;
+            p.rect_filled(halo, radius, INK);
+            p.rect_filled(
+                halo.shrink(1.5 * s),
+                radius,
+                if selected { MARK } else { PAPER },
+            );
         }
         if count == 1 {
             p.circle(centre, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
@@ -132,6 +176,7 @@ pub(super) fn paint(
             avoid.extend([rect.left_center(), rect.right_center()]);
         }
     }
+    hit
 }
 
 #[cfg(test)]
@@ -143,7 +188,7 @@ mod tests {
         let room = Rect::from_min_max(pos2(100., 50.), pos2(500., 390.));
         for here in [room.center(), room.left_top(), room.right_bottom()] {
             for count in [1, 2, 15] {
-                let group = markers(std::iter::repeat_n(here, count), room, here, 0.85);
+                let group = markers(std::iter::repeat_n(here, count), &[], room, here, 0.85);
                 assert_eq!(group.len(), 1);
                 let marker = &group[0];
                 assert_eq!(marker.count, count);
@@ -158,7 +203,7 @@ mod tests {
         let room = Rect::from_min_max(Pos2::ZERO, pos2(400., 300.));
         let dots = [pos2(13., 52.), pos2(25., 64.), pos2(88., 62.)];
         let points = dots.into_iter().chain([pos2(-1., 53.)]);
-        let shown = markers(points, room, room.center(), 1.);
+        let shown = markers(points, &[], room, room.center(), 1.);
         assert_eq!(shown.len(), dots.len());
         for at in dots {
             assert!(shown.iter().any(|m| m.count == 1 && m.centre == at));

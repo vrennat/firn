@@ -216,6 +216,33 @@ impl Net {
         self.mountain.iter().flat_map(Mountain::positions)
     }
 
+    /// Seat zero is the single private partner. A fading or extrapolated
+    /// pose can still be drawn, but must never be a travel destination.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn map_skiers(&self, ground: u64) -> impl Iterator<Item = (u8, DVec3)> + '_ {
+        let world = self
+            .grounds
+            .as_ref()
+            .filter(|(id, ..)| *id == ground && self.seen && self.open)
+            .map(|(.., own)| own.world);
+        let private = self.mountain.is_none().then_some((0, &self.friend));
+        let shared = self
+            .mountain
+            .iter()
+            .flat_map(|m| m.visitors.iter())
+            .filter(|s| s.number != 0)
+            .map(|s| (s.number, &s.skier));
+        private
+            .into_iter()
+            .chain(shared)
+            .filter_map(move |(seat, skier)| {
+                if skier.peer.as_ref()?.away || !skier.same_world(world?) {
+                    return None;
+                }
+                Some((seat, skier.partner.whole()?.com))
+            })
+    }
+
     pub(super) fn shared_frame(
         &mut self,
         game: &GameSession,
