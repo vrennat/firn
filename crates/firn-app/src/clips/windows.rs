@@ -239,10 +239,13 @@ impl MediaFoundation {
             let mut raw = null_mut();
             (self.create_writer)(PCWSTR(name.as_ptr()), null_mut(), null_mut(), &mut raw).ok()?;
             let writer = IMFSinkWriter::from_abi(raw)?;
-            let media_type = |major: &GUID, subtype: &GUID| -> WinResult<IMFMediaType> {
+            let new_type = || {
                 let mut raw = null_mut();
                 (self.create_type)(&mut raw).ok()?;
-                let ty = IMFMediaType::from_abi(raw)?;
+                IMFMediaType::from_abi(raw)
+            };
+            let media_type = |major: &GUID, subtype: &GUID| -> WinResult<IMFMediaType> {
+                let ty = new_type()?;
                 ty.SetGUID(&MF_MT_MAJOR_TYPE, major)?;
                 ty.SetGUID(&MF_MT_SUBTYPE, subtype)?;
                 Ok(ty)
@@ -283,7 +286,15 @@ impl MediaFoundation {
             input.SetUINT32(&MF_MT_SAMPLE_SIZE, width * height * 3 / 2)?;
             let pcm = audio(&MFAudioFormat_PCM, RATE * 4)?;
             pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
-            writer.SetInputMediaType(picture, &input, None)?;
+            // With B pictures, the Windows MP4 sink can move the first video
+            // PTS one frame past the first sound. Request display order instead
+            // of shifting PCM on every machine. A blank media type is also an
+            // IMFAttributes store, so no extra DLL export is needed.
+            let options = new_type()?;
+            options.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 0)?;
+            writer
+                .SetInputMediaType(picture, &input, &options)
+                .or_else(|_| writer.SetInputMediaType(picture, &input, None))?;
             writer.SetInputMediaType(sound, &pcm, None)?;
             writer.BeginWriting()?;
             Ok((writer, [picture, sound]))
