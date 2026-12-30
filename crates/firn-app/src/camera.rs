@@ -551,6 +551,26 @@ impl Camera {
         }
     }
 
+    /// A clear view back up the track, just above the skier. Follow travel
+    /// even in switch or mid-flip. Keep the horizon level and the same lens.
+    pub(crate) fn look_behind(&self, s: &Snapshot, terrain: &dyn Terrain, forward: View) -> View {
+        let bearing = DVec3::new(self.angles.x.sin(), 0., self.angles.x.cos());
+        let back = if s.velocity.length() > 1. || s.trick.on {
+            -self.course.with_y(0.).normalize_or(bearing)
+        } else {
+            -bearing
+        };
+        let mut eye = s.com.with_y(self.height + 1.1) + back * 0.45;
+        eye.y = eye.y.max(terrain.height(eye.x, eye.z) + 0.75);
+        // Aim just below the reverse slope so a close follower stays in frame.
+        View {
+            eye,
+            direction: Self::raise(back, (-self.steep - 0.1).clamp(-0.8, 0.8)),
+            roll: 0.,
+            ..forward
+        }
+    }
+
     /// Landings, knocks and snow in the face since the last frame.
     fn feel(&mut self, s: &Snapshot, dt: f64) {
         self.trauma = (self.trauma - dt * 1.6).max(0.);
@@ -636,6 +656,12 @@ impl Camera {
             self.behind = DampedSpring1::new(0.);
             (self.shoulder, self.into) = (0., self.behind);
             self.last_velocity = s.velocity;
+        }
+        if speed > 1. {
+            // The way over the last eighth of a second. A single bump does not turn it.
+            let way = s.velocity / speed;
+            let turned = self.course.lerp(way, 1. - (-dt * 8.).exp());
+            self.course = turned.normalize_or(way);
         }
         let aloft = self.flight.share(rig.aloft);
         let climb = speed * pitch.sin();
@@ -846,12 +872,6 @@ impl Camera {
     fn hang(&mut self, s: &Snapshot, dt: f64, rig: &Rig, calm: f64) {
         let last = std::mem::replace(&mut self.last_velocity, s.velocity);
         let (change, speed) = (s.velocity - last, s.velocity.length());
-        if speed > 1. {
-            // The way over the last eighth of a second. A single bump does not turn it.
-            let way = s.velocity / speed;
-            let turned = self.course.lerp(way, 1. - (-dt * 8.).exp());
-            self.course = turned.normalize_or(way);
-        }
         if rig.trail <= 0. || calm == 0. {
             self.behind = DampedSpring1::new(0.);
         } else {
@@ -1083,6 +1103,37 @@ mod tests {
                     last = Some((v.direction, up));
                 }
                 assert!(arc > 305. && arc < 370., "{mode:?} followed {arc}°");
+            }
+        }
+    }
+
+    #[test]
+    fn look_behind_tracks_travel_through_a_spin_even_with_a_worn_camera() {
+        let ride = Ride::new(Lane::Groomed);
+        let mut s = ride.snapshot().clone();
+        s.velocity = DVec3::Z * 19.;
+        s.mode = SkierMode::Airborne;
+        s.trick.on = true;
+        s.com.y += 6.;
+        for reduced_motion in [false, true] {
+            let mut cam = Camera {
+                mode: Mode::Helmet,
+                reduced_motion,
+                ..Default::default()
+            };
+            for i in 0..=60 {
+                s.upper.q = DQuat::from_rotation_y(f64::from(i) * std::f64::consts::TAU / 60.);
+                s.pelvis.q = s.upper.q;
+                let normal = cam.update(
+                    &s,
+                    &*ride.hill,
+                    1. / 60.,
+                    InputFrame::default(),
+                    DVec2::ZERO,
+                );
+                let rear = cam.look_behind(&s, &*ride.hill, normal);
+                assert!(rear.direction.z < -0.8);
+                assert_eq!(rear.roll, 0.);
             }
         }
     }

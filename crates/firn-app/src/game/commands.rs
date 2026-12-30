@@ -16,6 +16,7 @@ impl GameSession {
     /// Start a fresh segment without erasing the mountain's snow or the
     /// line just skied. No replay frame, spray or statistics cross a lift.
     pub(super) fn finish_restart(&mut self) {
+        self.end_glance();
         self.slide = None;
         self.trick_note = None;
         self.finishes.place(&self.ride);

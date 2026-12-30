@@ -108,6 +108,7 @@ impl PromptGlyph {
                 Self::Gondola => One(Key("L")),
                 Self::Stand => One(Key("E")),
                 Self::Look => Pair(Arrows(All), RightDrag),
+                Self::LookBehind => One(Key("B")),
             };
         }
         let [lb, rb, lt, rt] = match pad {
@@ -124,7 +125,7 @@ impl PromptGlyph {
             | Self::PhotoTools => One(Face(FaceButton::West)),
             Self::ActionY | Self::SetPin | Self::FreeOrbit => One(Face(FaceButton::North)),
             Self::Pause | Self::PhotoReset => One(Menu),
-            Self::MapStart => One(StickClick(match pad {
+            Self::MapStart | Self::LookBehind => One(StickClick(match pad {
                 PadStyle::Xbox => "RS",
                 PadStyle::PlayStation => "R3",
             })),
@@ -679,6 +680,11 @@ mod tests {
         use Binding::*;
         use Button::*;
         for (pad, shoulder) in [(Xbox, "LB"), (PlayStation, "L1")] {
+            assert_eq!(LookBehind.binding(KeyboardMouse, pad), One(Key("B")));
+            assert_eq!(
+                LookBehind.binding(Gamepad, pad),
+                MapStart.binding(Gamepad, pad)
+            );
             assert_eq!(Switch.binding(KeyboardMouse, pad), One(Key("V")));
             assert_eq!(Switch.binding(Gamepad, pad), One(Dpad(Directions::Down)));
             assert_eq!(ReplayView.binding(Gamepad, pad), One(Dpad(Directions::Up)));
@@ -766,6 +772,7 @@ mod tests {
                     Slow,
                     Stand,
                     Look,
+                    LookBehind,
                 ] {
                     let width = glyph.width(device, pad, scale);
                     let mut output = ctx.run_pass(Default::default(), |ctx| {

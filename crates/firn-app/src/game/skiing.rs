@@ -19,7 +19,14 @@ impl GameSession {
         }
     }
 
+    pub(super) fn end_glance(&mut self) {
+        if let Some(forward) = self.forward_view.take() {
+            self.last_view = forward;
+        }
+    }
+
     fn remember_live_view(&mut self) {
+        self.end_glance();
         // Switching from the map to a replay is part of the same visit.
         if !matches!(self.screen, Screen::Replay | Screen::MountainMap) {
             self.live_view = self.last_view;
@@ -290,13 +297,29 @@ impl GameSession {
         self.check_expedition();
         self.step_hints(dt_clamped as f32);
 
-        self.last_view = self.camera.update(
+        let forward = self.camera.update(
             &self.last_snapshot,
             &*self.ride.hill,
             dt_clamped,
             input,
             look,
         );
+        // Cut both ways, never pan through 180 degrees or smear two opposite
+        // views together. Keep last_view in sync with world-space HUD markers.
+        let was_looking = self.forward_view.is_some();
+        let behind = !in_scout
+            && !restarted
+            && self.screen == Screen::Skiing
+            && self.last_snapshot.mode != SkierMode::Crashed
+            && (actions.look_behind || (was_looking && actions.look_behind_held));
+        self.camera_cut_needed |= behind != was_looking;
+        self.forward_view = behind.then_some(forward);
+        self.last_view = if behind {
+            self.camera
+                .look_behind(&self.last_snapshot, &*self.ride.hill, forward)
+        } else {
+            forward
+        };
     }
 
     /// In a turn or a grab with the stick still held, and now is the time to let go.

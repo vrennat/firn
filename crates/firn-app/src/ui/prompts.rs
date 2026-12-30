@@ -111,6 +111,7 @@ pub enum PromptGlyph {
     Slow,
     Stand,
     Look,
+    LookBehind,
 }
 
 impl PromptGlyph {

@@ -202,6 +202,7 @@ pub(super) fn draw_controls(
         Guide::Camera => (
             &[
                 (Look, "Look around"),
+                (LookBehind, "Hold to look behind while skiing"),
                 (Camera, "Change camera on snow"),
                 (ReplayView, "Change camera in replay"),
                 (MountainMap, "Open or close the mountain map"),
@@ -368,7 +369,11 @@ fn paint_bindings(
             (cols[1], InputDevice::KeyboardMouse),
         ] {
             let glyph = glyph.skiing(layout, d);
-            paint_badge(bg, theme, pos2(x, cy), glyph, d, style, scale);
+            // The extra rear-view row can leave less than one icon's height
+            // on a short display. Keep the arrows off the next binding.
+            let height = if glyph == PromptGlyph::Look { 32. } else { 27. };
+            let badge = scale.min(row_h / height);
+            paint_badge(bg, theme, pos2(x, cy), glyph, d, style, badge);
         }
     }
 }
@@ -466,6 +471,32 @@ fn trigger_turns_explains_both_sticks_and_fresh_trigger_spins_on_small_screens()
                 Rect::from_min_size(Pos2::ZERO, size).contains_rect(*bounds),
                 "{phrase} {bounds:?}"
             );
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn look_behind_help_pairs_the_correct_buttons_on_a_small_screen() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.ui_size = crate::settings::UiSize::Large;
+    game.guide = Guide::Camera;
+    game.transition_t = 1.;
+    let size = vec2(800., 450.);
+    for (style, button) in [(PadStyle::Xbox, "RS"), (PadStyle::PlayStation, "R3")] {
+        game.set_controller(Some("Pad"), style);
+        let ctx = egui::Context::default();
+        let (labels, _) = painted_by(&ctx, &mut game, size, vec![], |ctx, theme, g, scale| {
+            draw_controls(ctx, theme, g, InputDevice::Gamepad, scale)
+        });
+        let rect = |text| labels.iter().find(|(name, _)| name == text).unwrap().1;
+        let row = rect("Hold to look behind while skiing");
+        assert!(rect("Look around").bottom() < row.top());
+        assert!(row.bottom() < rect("Change camera on snow").top());
+        for key in [button, "B"] {
+            let badge = rect(key);
+            assert!(badge.left() > row.right() && badge.right() < size.x);
+            assert!((badge.center().y - row.center().y).abs() < 2.);
         }
     }
 }

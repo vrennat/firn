@@ -357,6 +357,8 @@ pub struct GameSession {
     pub overlay: LineOverlay,
     pub last_snapshot: Snapshot,
     pub last_view: View,
+    /// The live rig continues following the skier during a rear glance.
+    forward_view: Option<View>,
     /// In a replay, the skier's own camera. None shows the director's shots.
     pub replay_camera: Option<Camera>,
     live_view: View,
@@ -499,6 +501,7 @@ impl GameSession {
             overlay: LineOverlay::Speed,
             last_snapshot,
             last_view: View::default(),
+            forward_view: None,
             replay_camera: None,
             live_view: View::default(),
             playback_from_pause: false,
@@ -830,6 +833,7 @@ impl GameSession {
 
     fn set_screen(&mut self, next: Screen) {
         if self.screen != next {
+            self.end_glance();
             if self.screen == Screen::Pause {
                 self.removed_pin = None;
             }

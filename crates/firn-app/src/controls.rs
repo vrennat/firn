@@ -8,6 +8,8 @@ mod touchpad;
 pub(crate) use photo::PhotoInput;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod feet_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod look_behind_tests;
 
 use crate::settings::SkiControls;
 use firn_sim::input::{Buttons, InputFrame};
@@ -68,7 +70,7 @@ impl Default for InputOptions {
     }
 }
 
-/// Edge-triggered UI and camera actions produced each frame from keyboard or gamepad.
+/// UI and camera actions from keyboard or gamepad. Edges unless marked as held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuActions {
     pub up: bool,
@@ -82,6 +84,10 @@ pub struct MenuActions {
     pub tab_prev: bool,
     pub tab_next: bool,
     pub camera_cycle: bool,
+    /// Only a fresh press on snow can start a glance. Holding through a
+    /// map start, replay export or pause must not turn the camera around.
+    pub look_behind: bool,
+    pub look_behind_held: bool,
     /// The next view in a replay, where the camera button changes the shot.
     pub replay_view: bool,
     pub photo: PhotoInput,
@@ -869,6 +875,9 @@ impl Controls {
                 } else {
                     pad_edge(pad.rb, self.prev_pad.rb)
                 },
+            look_behind: options.riding
+                && (key_edge(KeyB) || pad_edge(pad.right_click, self.prev_pad.right_click)),
+            look_behind_held: options.riding && (self.held_or_tapped(KeyB) || pad.right_click),
             replay_view: key_edge(KeyC) || pad_edge(pad.dpad_up, self.prev_pad.dpad_up),
             photo: self.photo_input(pad, key_edge),
             frame_step: i8::from(later) - i8::from(earlier),
@@ -1076,9 +1085,17 @@ mod tests {
                         PadSnapshot::default()
                     };
                     let state = controls.select_pad(&[(1, state)]);
-                    let (input, look, actions) =
-                        controls.frame_with_pad(state, 1. / 60., InputOptions::default());
+                    let options = InputOptions {
+                        riding: game.wants_active_haptics(),
+                        ..Default::default()
+                    };
+                    let (input, look, actions) = controls.frame_with_pad(state, 1. / 60., options);
+                    assert!(!actions.look_behind);
                     game.step_frame(1. / 60., input, look, actions);
+                    if options.riding {
+                        let ahead = game.last_snapshot.pelvis.forward();
+                        assert!(game.view().direction.dot(ahead) > 0.);
+                    }
                 }
             };
             press(
