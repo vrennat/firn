@@ -178,9 +178,10 @@ fn scrub_photo_and_movie_use_one_ridge_clock_and_return_to_pause() {
     assert_eq!(r.stage(&g).unwrap().clock, clock);
     assert_eq!(r.stage(&g).unwrap().snap, snap);
 
-    // A map visit from Pause retains the same return destination.
+    // A stage has no lifts or routes. A map shortcut cannot abandon it.
     g.apply_command(UiCommand::EnterMountainMap);
-    assert_eq!(g.screen, Screen::MountainMap);
+    assert_eq!(g.screen, Screen::Pause);
+    assert_eq!(r.stage(&g).unwrap().clock, clock);
     g.apply_command(UiCommand::EnterReplay);
     assert_eq!(g.ride.ground(), ridge);
     g.apply_command(UiCommand::Back);

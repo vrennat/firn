@@ -746,6 +746,14 @@ fn public_conditions_are_fixed_and_back_and_drop_in_both_work() {
             ..Default::default()
         },
     );
+    assert_eq!(game.overview_tab, crate::game::OverviewTab::GearAndLight);
+    press(
+        &mut game,
+        MenuActions {
+            tab_prev: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(game.overview_tab, crate::game::OverviewTab::Conditions);
     let seed = game.settings.custom_weather.seed;
     game.apply_command(UiCommand::SelectWeather(game.custom_weather_index()));

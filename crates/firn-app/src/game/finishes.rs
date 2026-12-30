@@ -601,7 +601,7 @@ mod tests {
         world.apply_conditions(&firn_sim::weather::presets()[0], &Default::default());
         for drop in 0..world.drop_points().len() {
             let expected = match drop {
-                1 | 2 | 4 => "Bell House",
+                1 | 2 | 4 | 14 | 15 => "Bell House",
                 _ => "Village Square",
             };
             let arrival = ski_approach_and_verify(&world, drop, Some(expected));

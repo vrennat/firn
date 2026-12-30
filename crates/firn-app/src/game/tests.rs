@@ -1129,8 +1129,9 @@ fn leaving_a_run_stops_recording_before_attract_mode() {
         DVec2::ZERO,
         MenuActions::default(),
     );
-    game.apply_command(UiCommand::GoOverview);
-    game.apply_command(UiCommand::Back);
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::QuitToTitle);
+    assert_eq!(game.screen, Screen::Title);
     game.step_frame(
         0.02,
         InputFrame::default(),
