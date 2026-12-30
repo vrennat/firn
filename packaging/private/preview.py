@@ -346,6 +346,40 @@ def close(root: Path, batch: Path, why: str):
         (root / 'current').unlink()
 
 
+def soak(root):
+    """One headless hour on real h2 sockets. No relay, no scheduler or release credit."""
+    tree, target = slot(root, 'main')
+    with lock(root / 'soak.lock'):
+        head = clean(tree)
+        where = root / f'soak-{head}-{time.time_ns()}'
+        where.mkdir()
+        log = where / 'soak.log'
+        print(log, flush=True)
+        env = check.profile(where, target)
+        env.update(FIRN_COMMIT=head[:8], FIRN_PREVIEW='1', CARGO_INCREMENTAL='0')
+        # Release Cargo's cache lock before the hour begins.
+        with log.open('xb') as out:
+            result = sp.run([*check.guard(target, 10), '--exec', str(check.CARGO), 'test',
+                             '--locked', '--offline', '-p', 'firn-app', '--lib', '--features',
+                             'rhythm', '--no-run', '--message-format=json-render-diagnostics'],
+                            cwd=tree, env=env, check=True, stderr=out, stdout=sp.PIPE)
+            files = [json.loads(line) for line in result.stdout.splitlines()
+                     if line.startswith(b'{')]
+            exe, = [Path(a['executable']) for a in files if a.get('executable')
+                    and a['target']['name'] == 'firn_app' and a['profile']['test']]
+            require(exe.resolve().is_relative_to(target) and clean(tree) == head, 'source moved')
+            binary = check.digest(exe)
+            name = 'net::internet::grpc::loopback::silent_both_directions_reseat_without_moving_the_host'
+            started = time.monotonic()
+            sp.run([exe, '--exact', name, '--nocapture', '--test-threads=1'], cwd=where,
+                   env=dict(env, FIRN_PRIVATE_LOOPBACK_SOAK='1'), check=True, timeout=3650,
+                   stdout=out, stderr=sp.STDOUT)
+        elapsed = time.monotonic() - started
+        require(elapsed >= 3600 and check.tests_passed(log.read_text(), 1), 'incomplete soak')
+        store(where / 'passed.json', dict(commit=head, binary=binary, seconds=elapsed,
+                                         digest=check.digest(log)))
+
+
 def main(args):
     os.umask(0o077)
     cmd, *params = args or ['status']
@@ -362,6 +396,8 @@ def main(args):
         open_work(root, *params)
     elif cmd == 'freeze':
         freeze(root)
+    elif cmd == 'soak':
+        soak(root)
     elif cmd == 'focus':
         key, package, *filters = params
         tree, _ = slot(root,key)
@@ -408,7 +444,7 @@ def main(args):
             reason, = params
             close(root,batch,'retired: '+reason)
         else:
-            raise ValueError('commands: configure, take, focus, freeze, run, artifact, verify, finish, retire, status')
+            raise ValueError('commands: configure, take, focus, soak, freeze, run, artifact, verify, finish, retire, status')
 
 
 if __name__ == '__main__':
