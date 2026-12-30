@@ -38,6 +38,8 @@ impl GameSession {
             {
                 return;
             }
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            self.begin_ridge_capture();
             let pan = self
                 .replay_player
                 .as_ref()

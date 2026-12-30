@@ -654,7 +654,12 @@ impl Game {
             actions = MenuActions::default();
         }
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        let ridge = self.rhythm.stage(&self.session).map(|s| (&s.snap, s.clock));
+        let subject = actions
+            .feedback
+            .then(|| self.rhythm.subject(&self.session))
+            .flatten();
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        let ridge = subject.as_ref().map(|(snapshot, time)| (snapshot, *time));
         #[cfg(all(not(feature = "rhythm"), not(target_arch = "wasm32")))]
         let ridge = None;
         #[cfg(not(target_arch = "wasm32"))]
@@ -883,7 +888,7 @@ impl Game {
         let draw_t0 = now();
         #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
         let custom = self.rhythm.draw(
-            &self.session,
+            &mut self.session,
             &mut self.renderer,
             &self.gpu,
             &target,

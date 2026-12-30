@@ -347,6 +347,8 @@ pub struct GameSession {
     pub render_cfg: RenderSettings,
     pub skier_tune: SkierTuning,
     pub snow_tune: SnowTuning,
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) paused_ridge: Option<Box<crate::rhythm::Stage>>,
     pub replay_buffer: ReplayBuffer,
     pub replay_player: Option<ReplayPlayer>,
     pub(crate) playback: playback::Playback,
@@ -491,6 +493,8 @@ impl GameSession {
             render_cfg: RenderSettings::default(),
             skier_tune,
             snow_tune,
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            paused_ridge: None,
             replay_buffer: ReplayBuffer::new(&replay_cfg),
             replay_player: None,
             playback: Default::default(),
@@ -846,6 +850,8 @@ impl GameSession {
                 self.removed_pin = None;
             }
             if self.screen == Screen::Replay {
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                self.end_ridge_capture();
                 self.replay_player = None;
                 self.playback = Default::default();
                 self.replay_camera = None;

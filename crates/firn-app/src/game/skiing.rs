@@ -50,8 +50,12 @@ impl GameSession {
     /// Freezes the current replay clip (preserving the skiing approach before a
     /// crash so crash replays show the full lead-in) and enters `Screen::Replay`.
     pub fn enter_replay(&mut self) {
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.begin_ridge_capture();
         let clip = self.replay_buffer.freeze_through(self.ride.snapshot());
         if clip.is_empty() {
+            #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+            self.end_ridge_capture();
             self.show_banner("No run recorded yet", 2.0);
             return;
         }

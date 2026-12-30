@@ -21,6 +21,7 @@ const REJOIN: f64 = 1.24;
 const FADE: f64 = 0.39;
 
 pub(crate) struct Stage {
+    pub(super) recording: super::recording::Recording,
     pub ride: Ride,
     pub snap: Snapshot,
     pub view: View,
@@ -56,6 +57,7 @@ impl Stage {
         // so its first step still honours the chosen motion setting.
         let view = Chase::default().follow(&hill, ride.snapshot(), &line, 0., true);
         let stage = Self {
+            recording: super::recording::Recording::new(ride.snapshot()),
             snap: ride.snapshot().clone(),
             ride,
             hill,
@@ -129,6 +131,7 @@ impl Stage {
             speed: PACE * (heading.length_squared() + slope * slope).sqrt(),
         }));
         self.snap = self.ride.snapshot().clone();
+        self.recording.rejoin(&self.snap);
         // Restart drops Ride's sub-tick remainder. The next audio frame
         // should include that fraction, even after repeated restarts.
         self.clock = self.snap.time - LEAD;
@@ -176,6 +179,7 @@ impl Stage {
                 piece,
                 |ride| self.assist.guide(&self.hill, ride, input),
                 |snap| {
+                    self.recording.buffer.record(snap, &[], &[]);
                     line.riding(snap.time - LEAD, snap, steering);
                     due |= snap.mode == SkierMode::Airborne && snap.trick.due;
                 },
@@ -215,6 +219,10 @@ impl Stage {
         target: &wgpu::TextureView,
         size: [u32; 2],
     ) {
+        if let Some(spray) = self.recording.restore_spray.take() {
+            renderer.emit_spray(gpu, &*self.hill, true, &spray);
+            renderer.new_skier();
+        }
         if self.cut {
             renderer.camera_cut();
             renderer.new_skier();
@@ -239,12 +247,14 @@ impl Stage {
             })
         });
         renderer.afterglow.fit(ends);
+        renderer.afterglow.record(&mut self.recording);
         let (hill, _, spray) = self.ride.snow();
         let thrown = spray.drain_timed(self.snap.time).collect::<Vec<_>>();
+        self.recording.buffer.record_spray(&thrown);
         renderer.emit_spray(gpu, &**hill, self.cut, &thrown);
         self.cut = false;
         renderer.draw(gpu, target, size, &mut self.ride, &self.snap, self.view);
-        self.ride.take_replay_marks();
+        self.recording.marks(&self.ride.take_replay_marks());
     }
 }
 

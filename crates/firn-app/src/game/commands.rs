@@ -59,6 +59,10 @@ impl GameSession {
             match cmd {
                 UiCommand::Back => {
                     self.photo = None;
+                    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                    if self.screen == Screen::Pause {
+                        self.end_ridge_capture();
+                    }
                     if self.screen == Screen::Replay {
                         self.playback.wake();
                     }
