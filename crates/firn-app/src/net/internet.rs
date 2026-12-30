@@ -1,4 +1,4 @@
-//! One invitation, one peer, no retry or replacement. The game never waits
+//! Private pairs and a separate public mountain. The game never waits
 //! for a handshake or socket shutdown. The network thread keeps talking to
 //! the room while a player switches windows to send the code.
 #[cfg(all(not(feature = "grpc"), target_os = "macos"))]
@@ -12,6 +12,8 @@ use windows::Socket;
 
 #[cfg(feature = "grpc")]
 mod grpc;
+#[cfg(feature = "grpc")]
+mod mountain;
 #[cfg(feature = "grpc")]
 use grpc::Socket;
 
@@ -39,8 +41,11 @@ const MISSED: &str = "Couldn’t join. Check the code or ask for a new one.";
 const UNAVAILABLE: &str = "Can’t reach Firn online. Disconnect to try again.";
 const EXPIRED: &str = "Invite expired. Disconnect to get a new code.";
 const POLL: Duration = Duration::from_millis(3);
-/// The relay sends at most this many unacknowledged game packets.
+/// Outstanding packets on a private connection.
 const RELAY_WINDOW: usize = 256;
+/// Public room for 15 other skiers plus arrivals, leaves and PINGs.
+#[cfg(feature = "grpc")]
+const PUBLIC_WINDOW: usize = 512;
 /// Frames the game can hand off while the network thread is busy.
 const OUTBOX: usize = 64;
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -52,6 +57,10 @@ enum Packet {
 }
 
 enum Notice {
+    #[cfg(feature = "grpc")]
+    Seat(u8),
+    #[cfg(feature = "grpc")]
+    Public(Vec<u8>),
     Invitation(Invite),
     Game(Event),
 }
@@ -60,6 +69,8 @@ enum Notice {
 struct State {
     stop: AtomicBool,
     sent: AtomicU64,
+    #[cfg(feature = "grpc")]
+    public_pending: AtomicUsize,
 }
 
 pub(super) struct Room {
@@ -67,6 +78,7 @@ pub(super) struct Room {
     receive: Receiver<Notice>,
     post: SyncSender<Vec<u8>>,
     code: Option<Invite>,
+    seat: Option<u8>,
     open: bool,
 }
 
@@ -79,6 +91,27 @@ impl Drop for Worker {
 
 impl Room {
     pub(super) fn open(code: Option<Invite>) -> Result<Self, String> {
+        Self::start(RELAY_WINDOW, move |outgoing, notify, state, worker| {
+            run(code, outgoing, notify, state, worker)
+        })
+    }
+
+    #[cfg(feature = "grpc")]
+    pub(super) fn shared() -> Result<Self, String> {
+        Self::start(PUBLIC_WINDOW, mountain::run)
+    }
+
+    fn start(
+        window: usize,
+        connect: impl FnOnce(
+            &Receiver<Vec<u8>>,
+            &SyncSender<Notice>,
+            &State,
+            &Arc<Worker>,
+        ) -> &'static str
+        + Send
+        + 'static,
+    ) -> Result<Self, String> {
         // Cancellation never stalls a frame, even during DNS or a TLS handshake.
         // Bound the number of workers winding down across rapid menu actions.
         if WORKERS.fetch_add(1, Relaxed) >= 3 {
@@ -86,14 +119,14 @@ impl Room {
             return Err("Finishing your last connection. Try again shortly.".into());
         }
         let worker = Arc::new(Worker);
-        let (notify, receive) = sync_channel(RELAY_WINDOW);
+        let (notify, receive) = sync_channel(window);
         let (post, outgoing) = sync_channel(OUTBOX);
         let state = Arc::new(State::default());
         let shared = state.clone();
         thread::Builder::new()
             .name("firn-room".into())
             .spawn(move || {
-                let reason = run(code, &outgoing, &notify, &shared, &worker);
+                let reason = connect(&outgoing, &notify, &shared, &worker);
                 if !shared.stop.load(Relaxed) {
                     let _ = notify.try_send(Notice::Game(Event::Failed(reason)));
                 }
@@ -104,6 +137,7 @@ impl Room {
             receive,
             post,
             code: None,
+            seat: None,
             open: false,
         })
     }
@@ -111,6 +145,7 @@ impl Room {
     fn end(&mut self) {
         self.open = false;
         self.code = None;
+        self.seat = None;
         self.state.stop.store(true, Relaxed);
     }
 }
@@ -122,6 +157,10 @@ impl Drop for Room {
 }
 
 impl Link for Room {
+    fn seat(&self) -> Option<u8> {
+        self.seat
+    }
+
     fn invitation(&self) -> Option<&str> {
         self.code.as_ref().map(|c| c.0.as_str())
     }
@@ -129,6 +168,17 @@ impl Link for Room {
     fn next(&mut self) -> Option<Event> {
         while !self.state.stop.load(Relaxed) {
             match self.receive.try_recv() {
+                #[cfg(feature = "grpc")]
+                Ok(Notice::Seat(seat)) => {
+                    self.seat = Some(seat);
+                    self.open = true;
+                    return Some(Event::Opened);
+                }
+                #[cfg(feature = "grpc")]
+                Ok(Notice::Public(data)) => {
+                    self.state.public_pending.fetch_sub(1, Relaxed);
+                    return Some(Event::Message(data));
+                }
                 Ok(Notice::Invitation(code)) => self.code = Some(code),
                 Ok(Notice::Game(event)) => {
                     if matches!(event, Event::Opened) {
@@ -293,7 +343,10 @@ fn run(
     let mut session = Session::new(code.is_some(), Instant::now());
     let Ok(mut socket) = Socket::connect(
         HOST,
+        #[cfg(not(feature = "grpc"))]
         code.as_ref().map(|s| s.0.as_str()),
+        #[cfg(feature = "grpc")]
+        grpc::Destination::Pair(code.as_ref().map(|s| s.0.clone())),
         #[cfg(feature = "grpc")]
         Arc::clone(_worker),
     ) else {
@@ -396,6 +449,7 @@ mod tests {
             receive,
             post,
             code: None,
+            seat: None,
             open: false,
         };
         let now = Instant::now();

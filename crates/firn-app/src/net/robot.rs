@@ -3,6 +3,9 @@
 //! on the other. It skis at the pace of a real game and says how the other one
 //! came across.
 
+#[cfg(feature = "grpc")]
+pub mod mountain;
+
 use std::{
     io::{self, BufRead, IsTerminal, Write},
     thread,
@@ -229,10 +232,10 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
             (Some(at), last) => {
                 seen.frames += 1;
                 if let Some((from, then)) = last {
-                    let speed = net.partner.velocity();
+                    let speed = net.friend.partner.velocity();
                     let step = at - from - speed * (now - then);
-                    let kind = match net.partner.mode() {
-                        _ if net.partner.gliding() => 2,
+                    let kind = match net.friend.partner.mode() {
+                        _ if net.friend.partner.gliding() => 2,
                         SkierMode::Crashed => 1,
                         _ => 0,
                     };

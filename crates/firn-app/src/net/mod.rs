@@ -1,8 +1,8 @@
-//! Skiing with one other person. Each machine simulates its own skier.
+//! Skiing with a friend or on the shared mountain. Each machine simulates its own skier.
 //! The other skier arrives as poses and a separate stream of snow cuts.
 //!
 //! - [`wire`]: what is said, as bytes. Nothing in it knows how they travel.
-//! - [`Link`]: local and Tailscale TCP, or an opt-in internet invitation.
+//! - [`Link`]: local, Tailscale and opt-in internet play.
 //! - [`partner`]: the other skier as drawn here.
 //! - [`Net`]: puts them together once a frame. The other skier's tracks change the snow.
 //!
@@ -15,7 +15,11 @@
 ))]
 mod internet;
 pub mod local;
+mod mountain;
 mod partner;
+mod visitor;
+use mountain::Mountain;
+use visitor::Visitor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pretend;
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,7 +67,7 @@ pub enum Event {
     Failed(&'static str),
 }
 
-/// Carries messages to one other game and back. It finds and keeps the
+/// Carries messages between games. It finds and keeps the
 /// connection by itself, and no call ever waits. It lets go by itself of whoever
 /// does not greet in time, or not every few seconds.
 ///
@@ -77,12 +81,19 @@ pub trait Link {
     fn hang_up(&mut self);
     /// Bytes sent so far.
     fn sent(&self) -> u64;
+    /// Only the shared mountain assigns a seat, after opening the stream.
+    fn seat(&self) -> Option<u8> {
+        None
+    }
     /// Only a waiting online host has a code. Never put this in Company or a log.
     fn invitation(&self) -> Option<&str> {
         None
     }
 }
 
+/// Full means full. Never split an online group over hidden copies of the hill.
+const CAPACITY: usize = 16;
+pub const HAS_MOUNTAIN: bool = cfg!(all(feature = "grpc", not(target_arch = "wasm32")));
 pub const HAS_INTERNET: bool = cfg!(any(
     all(feature = "grpc", not(target_arch = "wasm32")),
     target_os = "macos",
@@ -96,6 +107,7 @@ pub enum Way {
     Host,
     Join(String),
     Tailscale(Role, std::net::Ipv4Addr),
+    Mountain,
     InternetHost,
     InternetJoin(Invite),
 }
@@ -190,23 +202,16 @@ pub struct Net {
     /// What to say while nobody is there.
     alone: String,
     open: bool,
-    /// When clothes and skis were last made, and which.
-    dressed: Option<(f64, SkiPreset, Look)>,
-    /// Those are the ones of whoever is there now. Nobody is seen in another's.
-    own_clothes: bool,
-    peer: Option<Peer>,
+    friend: Visitor,
+    mountain: Option<Mountain>,
     /// Why nobody can be let in.
     trouble: Option<&'static str>,
-    partner: Partner,
-    pub(crate) fitting: crate::character::draw::Fitting,
     /// Which ground of the game the grounds were worked out for, and when.
     grounds: Option<(u64, f64, Grounds)>,
     greeted: Option<(f64, Greeting)>,
     away_at: f64,
     voice: Voice,
     seen: bool,
-    tracks: Tracks,
-    spray: spray::Spray,
 }
 
 /// Turns the player's own run into moments to send.
@@ -272,6 +277,10 @@ impl Net {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(way: &Way) -> Result<Self, String> {
         Ok(match way {
+            #[cfg(feature = "grpc")]
+            Way::Mountain => Self::shared(Box::new(internet::Room::shared()?)),
+            #[cfg(not(feature = "grpc"))]
+            Way::Mountain => return Err("Shared play needs a native gRPC build.".into()),
             #[cfg(any(
                 all(feature = "grpc", not(target_arch = "wasm32")),
                 target_os = "macos",
@@ -335,49 +344,71 @@ impl Net {
             link,
             alone,
             open: false,
-            dressed: None,
-            own_clothes: false,
-            peer: None,
+            friend: Visitor::default(),
+            mountain: None,
             trouble: None,
-            partner: Partner::default(),
-            fitting: Default::default(),
             grounds: None,
             greeted: None,
             away_at: 0.,
             voice: Voice::default(),
             seen: false,
-            tracks: Tracks::default(),
-            spray: Default::default(),
         }
+    }
+
+    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    fn shared(link: Box<dyn Link>) -> Self {
+        let mut net = Self::new(link, "Joining Alderhorn…".into());
+        net.mountain = Some(Mountain::default());
+        net
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn failure(&self) -> Option<&'static str> {
+        self.trouble
+    }
+
+    pub(crate) fn seat(&self) -> Option<u8> {
+        self.link
+            .seat()
+            .filter(|_| self.open && self.mountain.is_some())
     }
 
     /// Listens, speaks and moves the other skier on. `now` is any clock, in
     /// seconds.
     pub fn frame(&mut self, game: &GameSession, now: f64) -> Company {
+        self.frame_with(game, now, |_| Default::default())
+    }
+
+    pub(crate) fn frame_with(
+        &mut self,
+        game: &GameSession,
+        now: f64,
+        fit: impl Fn(usize) -> crate::character::draw::Fitting,
+    ) -> Company {
+        self.seen = (game.screen == Screen::Skiing && !game.scout_from_overview)
+            || game.screen.pauses_run();
+        if self.mountain.is_some() {
+            return self.shared_frame(game, now, fit);
+        }
         let ground = game.ride.ground();
         let stale = |(g, at, _): &(u64, f64, Grounds)| *g != ground || now - at >= AGAIN;
         if self.grounds.as_ref().is_none_or(stale) {
             if self.grounds.as_ref().is_some_and(|(g, ..)| *g != ground) {
-                self.partner.clear();
-                self.tracks.part();
+                self.friend.partner.clear();
+                self.friend.tracks.part();
             }
             self.grounds = Some((ground, now, game.grounds()));
         }
         let jumped = game.last_snapshot.events.contains(&SimEvent::Restart);
-        self.tracks.look(&game.ride, jumped);
+        self.friend.tracks.look(&game.ride, jumped);
         self.listen(game, now);
         self.speak(game, now);
-        // Feedback freezes a ski run in place without changing which screens show a friend.
-        self.seen = (game.screen == Screen::Skiing && !game.scout_from_overview)
-            || game.screen.pauses_run();
         if self.seen {
-            self.partner.animator.fitting = self.fitting;
-            self.partner.wind(game.ride.air(), game.last_view.eye);
-            self.partner.step(now, &*game.ride.hill);
+            self.friend.step(game, now, fit(1));
         } else {
-            self.partner.clear();
+            self.friend.partner.clear();
         }
-        let at = self.partner.at().filter(|_| self.seen);
+        let at = self.friend.partner.at().filter(|_| self.seen);
         Company {
             line: self.line(game),
             at,
@@ -394,7 +425,11 @@ impl Net {
             Mode::Scout => game.last_view.eye,
             _ => game.last_snapshot.com,
         };
-        self.partner
+        if let Some(mountain) = &self.mountain {
+            return mountain.shown(game.last_view.eye, own);
+        }
+        self.friend
+            .partner
             .shown(game.last_view.eye, own)
             .into_iter()
             .collect()
@@ -407,42 +442,49 @@ impl Net {
     }
 
     fn same_world(&self) -> bool {
-        match (&self.peer, &self.grounds) {
-            (Some(peer), Some((.., own))) => peer.greeting.world == own.world,
-            _ => false,
-        }
+        self.grounds
+            .as_ref()
+            .is_some_and(|(.., own)| self.friend.same_world(own.world))
     }
 
-    pub fn nearby(&self) -> Option<(f64, &firn_sim::snapshot::Snapshot)> {
-        (self.seen && self.same_world()).then(|| self.partner.snapshot())
+    pub fn nearby(&self) -> impl Iterator<Item = (f64, &firn_sim::snapshot::Snapshot)> {
+        let pair = (self.seen && self.same_world()).then(|| self.friend.partner.snapshot());
+        pair.into_iter().chain(
+            self.mountain
+                .iter()
+                .filter(|_| self.seen)
+                .flat_map(Mountain::nearby),
+        )
     }
 
-    /// Snow that the other skier has thrown since the last picture.
+    /// Snow that other skiers have thrown since the last picture.
     pub fn spray(&mut self, game: &GameSession) -> Vec<(f64, Thrown)> {
-        let Some((peer, s)) = self.peer.as_ref().zip(self.partner.whole()) else {
+        let Some((.., own)) = &self.grounds else {
             return vec![];
         };
-        if !self.seen || !self.same_world() {
+        if !self.seen {
             return vec![];
         }
-        let Some(sim) = game.ride.sim() else {
-            return vec![];
-        };
-        let (snow, eye) = ((&*game.ride.hill, &sim.snow), game.last_view.eye);
-        let time = game.last_snapshot.time;
-        self.spray.throw(s, peer.greeting.skis, snow, eye, time)
+        if let Some(mountain) = &mut self.mountain {
+            return mountain.spray(game, own.world);
+        }
+        self.friend.spray(game, own.world)
     }
 
     /// Brings the tracks of the other skier into the snow of the player. Call after
     /// [`Net::frame`] when showing live movement. Queued cuts wait during pause.
     pub fn follow(&mut self, ride: &mut Ride) {
-        self.tracks.follow(ride, true);
+        if let Some(mountain) = &mut self.mountain {
+            mountain.follow(ride);
+        } else {
+            self.friend.tracks.follow(ride, true);
+        }
     }
 
     /// Compare the same line with and without a visible second skier in a render benchmark.
     #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn draw_for_comparison(&mut self, ride: &mut Ride) {
-        self.tracks.follow(ride, false);
+        self.friend.tracks.follow(ride, false);
     }
 
     fn listen(&mut self, game: &GameSession, now: f64) {
@@ -452,9 +494,9 @@ impl Net {
                 Event::Opened => {
                     self.forget();
                     // It may be somebody else, or a game that counts from one again.
-                    self.partner = Partner::default();
-                    self.own_clothes = false;
-                    self.tracks.meet();
+                    self.friend.partner = Partner::default();
+                    self.friend.own_clothes = false;
+                    self.friend.tracks.meet();
                     // Only a greeting shows that another version is no more.
                     self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
@@ -465,7 +507,14 @@ impl Net {
                     self.trouble = Some(why);
                 }
                 Event::Message(bytes) if self.open => match Message::read(&bytes) {
-                    Ok(message) => self.hear(message, game, now),
+                    Ok(message) => {
+                        if matches!(message, Message::Greeting(_)) {
+                            self.trouble = None;
+                        }
+                        if let Some((.., own)) = &self.grounds {
+                            self.friend.hear(message, game, now, own.world);
+                        }
+                    }
                     // The other one has to hear this too, so the link ends it.
                     Err(Bad::Version) => {
                         self.trouble = Some(OTHER_VERSION);
@@ -483,64 +532,10 @@ impl Net {
     /// Nobody is there any more. Whoever was fades out.
     fn forget(&mut self) {
         self.open = false;
-        self.peer = None;
+        self.friend.peer = None;
         self.greeted = None;
-        self.partner.leave();
-        self.tracks.part();
-    }
-
-    fn hear(&mut self, message: Message, game: &GameSession, now: f64) {
-        match (message, &mut self.peer) {
-            (Message::Greeting(greeting), peer) => {
-                self.trouble = None;
-                let new = (greeting.skis, greeting.look);
-                let made = |(_, skis, look): (f64, SkiPreset, Look)| (skis, look) == new;
-                let same = self.dressed.is_some_and(made);
-                let may = self.dressed.is_none_or(|(at, ..)| now - at >= CHANGE);
-                if !same && may {
-                    self.dressed = Some((now, new.0, new.1));
-                }
-                if (same || may) && !(same && self.own_clothes) {
-                    // Otherwise it will be said again.
-                    self.own_clothes = true;
-                    self.partner.wear(greeting.look);
-                }
-                if (peer.as_ref()).is_some_and(|p| p.greeting.world != greeting.world) {
-                    self.tracks.part();
-                }
-                let away = peer.as_ref().is_none_or(|p| p.away);
-                *peer = Some(Peer {
-                    greeting: *greeting,
-                    away,
-                });
-            }
-            // The greeting was dropped while this game did not look. It comes again.
-            (_, None) => {}
-            (Message::Away, Some(peer)) => {
-                peer.away = true;
-                self.partner.leave();
-            }
-            (Message::Have(have), Some(_)) => {
-                if self.same_world() {
-                    self.tracks.told(have, now);
-                }
-            }
-            (Message::Cuts(cuts), Some(_)) => {
-                if self.same_world() {
-                    self.tracks.hear(cuts, &*game.ride.hill, now);
-                }
-            }
-            (Message::Skier(moment), Some(peer)) => {
-                peer.away = false;
-                let skis = (self.dressed.filter(|_| self.own_clothes)).map(|(_, skis, _)| skis);
-                if let Some(skis) = skis.filter(|_| self.same_world()) {
-                    let place = Trace::new(&moment, now);
-                    if self.partner.hear(*moment, skis, now) {
-                        self.tracks.seen(place);
-                    }
-                }
-            }
-        }
+        self.friend.partner.leave();
+        self.friend.tracks.part();
     }
 
     fn speak(&mut self, game: &GameSession, now: f64) {
@@ -580,10 +575,10 @@ impl Net {
             }
         }
         if !self.same_world() {
-            self.partner.leave();
-            self.tracks.part();
+            self.friend.partner.leave();
+            self.friend.tracks.part();
         } else if let Some(sim) = game.ride.sim() {
-            let (cuts, have) = self.tracks.say(sim.setup.ski, now);
+            let (cuts, have) = self.friend.tracks.say(sim.setup.ski, now);
             let cuts = cuts.into_iter().map(Message::Cuts);
             for message in cuts.chain(have.map(Message::Have)) {
                 self.link.send(message.bytes());
@@ -592,7 +587,7 @@ impl Net {
     }
 
     fn line(&self, game: &GameSession) -> String {
-        let Some(peer) = &self.peer else {
+        let Some(peer) = &self.friend.peer else {
             return match self.trouble {
                 Some(trouble) => trouble.into(),
                 None if game.note_open => "Waiting for a friend".into(),
@@ -602,7 +597,7 @@ impl Net {
         if self.same_world() {
             return if peer.away {
                 "Your friend is in the menus".into()
-            } else if let Some((trick, landed)) = self.partner.trick() {
+            } else if let Some((trick, landed)) = self.friend.partner.trick() {
                 let how = match landed {
                     Landed::Clean => "clean",
                     Landed::Sketchy => "sketchy",

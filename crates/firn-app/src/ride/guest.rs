@@ -25,7 +25,8 @@ pub enum Change {
 #[derive(Default)]
 pub(super) struct Guest {
     /// Those that are felt change the snow, the others are only drawn.
-    waiting: VecDeque<(Strip, bool)>,
+    // The seat is local queue metadata. Only the strip enters the run log.
+    waiting: VecDeque<(Strip, bool, u8)>,
     /// Pressed in the latest frame, and before which of its ticks.
     pressed: Vec<(u32, Change)>,
     /// Ticks until the next strip.
@@ -70,15 +71,32 @@ impl Ride {
     /// into the snow, the others only drawn.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn follow(&mut self, strips: impl IntoIterator<Item = (Strip, bool)>) {
+        self.follow_seat(0, strips);
+    }
+
+    pub(crate) fn follow_seat(
+        &mut self,
+        seat: u8,
+        strips: impl IntoIterator<Item = (Strip, bool)>,
+    ) {
         let room = self.room();
-        self.guest.waiting.extend(strips.into_iter().take(room));
+        self.guest.waiting.extend(
+            strips
+                .into_iter()
+                .take(room)
+                .map(|(s, felt)| (s, felt, seat)),
+        );
+    }
+
+    pub(crate) fn part_seat(&mut self, seat: u8) {
+        self.guest.waiting.retain(|&(_, _, who)| who != seat);
     }
 
     /// Tracks that still wait are drawn, but no longer pressed into the snow.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn only_show(&mut self) {
         let waiting = self.guest.waiting.iter_mut();
-        waiting.for_each(|(_, felt)| *felt = false);
+        waiting.for_each(|(_, felt, _)| *felt = false);
     }
 
     /// Drops the tracks that still wait: whoever made them is gone.
@@ -113,7 +131,7 @@ impl Ride {
             self.guest.rest -= 1;
             return;
         }
-        let Some((strip, felt)) = self.guest.waiting.pop_front() else {
+        let Some((strip, felt, seat)) = self.guest.waiting.pop_front() else {
             return;
         };
         if !felt {
@@ -123,7 +141,7 @@ impl Ride {
         let s = self.sim.snapshot();
         if strip.under(s.com, s.velocity) {
             // The snow under one's own skis stays as it is. Its turn comes later.
-            self.guest.waiting.push_back((strip, felt));
+            self.guest.waiting.push_back((strip, felt, seat));
             return;
         }
         self.press(&strip);

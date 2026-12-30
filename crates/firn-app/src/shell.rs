@@ -749,8 +749,9 @@ impl Game {
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
-            net.fitting = self.renderer.skiers.fitting(1);
-            self.session.company = Some(net.frame(&self.session, time));
+            self.session.company =
+                Some(net.frame_with(&self.session, time, |i| self.renderer.skiers.fitting(i)));
+            self.session.shared_arrival(net);
             if self.session.lobby.invitation.as_deref() != net.invitation() {
                 self.session.lobby.invitation = net.invitation().map(str::to_owned);
                 self.session.lobby.copied = false;
@@ -758,6 +759,7 @@ impl Game {
             // Keep the connection alive, but hold the displayed partner and
             // defer incoming tracks until the scene starts moving again.
             if !hold_skiers {
+                net.refresh_outfits(|i| self.renderer.skiers.clear_visitor(i));
                 self.renderer.others = net.shown(&self.session);
                 net.follow(&mut self.session.ride);
             }
@@ -861,7 +863,7 @@ impl Game {
                 }
                 let others = self.locals.nearby();
                 #[cfg(not(target_arch = "wasm32"))]
-                let others = others.chain(self.net.as_ref().and_then(|net| net.nearby()));
+                let others = others.chain(self.net.iter().flat_map(|net| net.nearby()));
                 state.hear_skiers(s, others);
                 engine.update(s, state);
             }

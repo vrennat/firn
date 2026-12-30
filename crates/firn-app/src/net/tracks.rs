@@ -126,6 +126,11 @@ impl Tracks {
     /// Call after every frame, whether anybody is there or not. `jumped` tells that the skier was put elsewhere.
     pub fn look(&mut self, ride: &Ride, jumped: bool) {
         self.own.cuts.look(ride, jumped);
+        self.observe(ride);
+    }
+
+    /// One incoming sequence per skier. Only the sender records the local skis.
+    pub(super) fn observe(&mut self, ride: &Ride) {
         let snow = (ride.snow_age(), ride.start().0);
         if self.snow != Some(snow) {
             let cleared = self
@@ -258,6 +263,15 @@ impl Tracks {
     /// Takes cuts of the other side as far as they go on from those it has. Those
     /// that are not where the other skier was lately, or too many, are left out.
     pub fn hear(&mut self, message: Cuts, hill: &dyn Terrain, now: f64) {
+        self.receive(message, hill, now, WAITING);
+    }
+
+    /// Don't accumulate a ten-minute backlog per person while the map is open.
+    pub(super) fn live(&mut self, message: Cuts, hill: &dyn Terrain, now: f64) {
+        self.receive(message, hill, now, 256);
+    }
+
+    fn receive(&mut self, message: Cuts, hill: &dyn Terrain, now: f64, limit: usize) {
         let theirs = &mut self.theirs;
         theirs.left = (theirs.left + (now - theirs.at).max(0.) * RATE).min(BURST);
         theirs.at = now;
@@ -285,7 +299,7 @@ impl Tracks {
             {
                 self.refused += u32::from(!there);
             }
-            let full = self.strips.len() + self.waiting.len() + 2 > WAITING;
+            let full = self.strips.len() + self.waiting.len() + 2 > limit;
             if !some || !there || theirs.left < 1. || full {
                 theirs.last = None;
                 continue;
@@ -303,6 +317,17 @@ impl Tracks {
         let own = &other.own.cuts;
         let got = (self.theirs.log == own.log).then_some(self.theirs.count);
         (got.unwrap_or(0), own.end())
+    }
+
+    /// Share the fixed ride budget fairly across simultaneous senders.
+    pub(super) fn follow_seat(&mut self, seat: u8, ride: &mut Ride, budget: usize) {
+        if std::mem::take(&mut self.parted) {
+            ride.part_seat(seat);
+        }
+        self.waiting
+            .extend(self.strips.drain(..).map(|s| (s, true)));
+        let count = ride.room().min(self.waiting.len()).min(budget);
+        ride.follow_seat(seat, self.waiting.drain(..count));
     }
 
     /// Live cuts press the snow. Only the isolated comparison harness draws them alone.

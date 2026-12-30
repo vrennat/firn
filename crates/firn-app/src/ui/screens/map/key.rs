@@ -278,7 +278,7 @@ impl Legend<'_> {
         ink::skier(p, symbol("You"), vec2(0.4, -1.), 0.76 * s);
         if g.company.as_ref().and_then(|other| other.at).is_some() {
             p.circle(
-                symbol("Partner"),
+                symbol(if g.lobby.shared { "Skiers" } else { "Partner" }),
                 6. * s,
                 ink::ROUTE,
                 Stroke::new(1.5 * s, Color32::WHITE),

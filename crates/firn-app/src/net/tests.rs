@@ -288,7 +288,11 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
         }
         pair.frame();
         if frame == 7_000 / FRAME {
-            assert!(pair.sides.iter().all(|s| s.net.partner.at().is_none()));
+            assert!(
+                pair.sides
+                    .iter()
+                    .all(|s| s.net.friend.partner.at().is_none())
+            );
         }
         if frame < 8_000 / FRAME {
             continue;
@@ -303,7 +307,7 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
             history[i].push((tick as f64, side.game.ride.snapshot().com));
         }
         for (i, side) in pair.sides.iter().enumerate() {
-            let (seen, shown) = side.net.partner.snapshot();
+            let (seen, shown) = side.net.friend.partner.snapshot();
             if seen < 1. {
                 continue;
             }
@@ -326,10 +330,14 @@ fn both_have_the_same_snow_after_a_run_over_a_bad_network() {
         );
     }
     for (i, side) in pair.sides.iter().enumerate() {
-        let (got, made) = side.net.tracks.progress(&pair.sides[1 - i].net.tracks);
+        let (got, made) = side
+            .net
+            .friend
+            .tracks
+            .progress(&pair.sides[1 - i].net.friend.tracks);
         println!("side {i} has {got} of {made} cuts");
         assert!(made > 200 && got + 5 >= made, "{got} of {made}");
-        let refused = side.net.tracks.refused;
+        let refused = side.net.friend.tracks.refused;
         println!("side {i} refused {refused}");
         assert!(refused * 50 < made, "{refused} real ones refused");
     }
@@ -370,7 +378,7 @@ fn another_skiers_tracks_are_what_changes_a_run() {
         for i in 0..900 {
             if company {
                 pair.frame();
-                met += usize::from(pair.sides[0].net.partner.at().is_some());
+                met += usize::from(pair.sides[0].net.friend.partner.at().is_some());
             } else {
                 let a = &mut pair.sides[0];
                 let input = a.robot.input(&a.game, 0.016);
@@ -488,7 +496,7 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         )
     };
     frame(&mut net, vec![Event::Opened, hello(0)]);
-    let dressed = net.dressed;
+    let dressed = net.friend.dressed;
     for seed in 1..40 {
         let mut s = Snapshot {
             com: DVec3::splat(f64::from(seed as u32) * 400.),
@@ -507,8 +515,8 @@ fn a_stranger_who_talks_nonsense_or_not_at_all_is_let_go() {
         };
         let pose = Event::Message(Message::Skier(Box::new(moment)).bytes());
         frame(&mut net, vec![hello(seed), pose]);
-        assert_eq!(net.dressed, dressed);
-        let (_, s) = net.partner.snapshot();
+        assert_eq!(net.friend.dressed, dressed);
+        let (_, s) = net.friend.partner.snapshot();
         assert!(s.com.is_finite() && s.velocity.is_finite());
     }
     assert_eq!(hung_up.get(), 299);

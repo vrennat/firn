@@ -1,4 +1,4 @@
-//! One invited guest. The skier stays in view while the two games connect.
+//! Shared mountain and private groups. The skier stays in view while the two games connect.
 use super::*;
 use crate::game::lobby::{Action, HAS_INTERNET, HAS_TAILSCALE, JOIN};
 use crate::net::Role;
@@ -35,7 +35,7 @@ pub(super) fn draw(
         "Join"
     };
     let title = if online {
-        "Join online"
+        "Use invite"
     } else if entry {
         match role {
             Some(Role::Host) => "Host with Tailscale",
@@ -174,7 +174,9 @@ pub(super) fn draw(
         ));
     } else {
         let invite = g.lobby.host_invite().filter(|_| connected);
-        let intro = if HAS_INTERNET {
+        let intro = if crate::net::HAS_MOUNTAIN {
+            "Shared mountain or one friend"
+        } else if HAS_INTERNET {
             "Local network, Tailscale or Internet."
         } else if HAS_TAILSCALE {
             "Two players on a local network or Tailscale."
@@ -218,7 +220,14 @@ pub(super) fn draw(
         } else {
             112.
         };
-        let menu_height = menu.len() as f32 * if compact { 52. } else { 68. };
+        let menu_height = menu.len() as f32
+            * if menu.len() > 6 {
+                45.
+            } else if compact {
+                52.
+            } else {
+                68.
+            };
         let height = menu_height * s;
         let hint_y = top + menu_height + 10.;
         let mut focus = g.lobby.focus;
@@ -247,12 +256,29 @@ pub(super) fn draw(
                 16.,
                 t.text_muted(),
             );
+        } else if connected && g.lobby.shared {
+            let status = if g.lobby.seat.is_some() {
+                "Everyone shares Bluebird powder. Choose a run or use the map to move around Alderhorn."
+            } else {
+                "You’ll start at Bell House when connected. Back cancels."
+            };
+            text(281., status, 16., t.text_muted());
         } else if connected {
             text(
                 281.,
                 "Back lets you choose another run. Your session stays open until you disconnect or quit.",
                 16.,
                 t.text_muted(),
+            );
+        } else if menu
+            .get(focus)
+            .is_some_and(|item| item.command == UiCommand::Together(Action::Mountain))
+        {
+            text(
+                hint_y,
+                "Public for up to 16. Cloudflare shares your skier and tracks with others. No names or chat.",
+                16.,
+                t.accent(),
             );
         } else if menu
             .get(focus)
@@ -310,9 +336,10 @@ fn only_host_shows_the_network_warning_before_selection() {
             .into_iter()
             .find(|(text, _)| text == "Anyone on this network can join. Use a network you trust.")
     };
+    game.lobby.focus = usize::from(crate::net::HAS_MOUNTAIN);
     let (_, bounds) = warning(&mut game).expect("warn before starting a host");
     assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(bounds));
-    game.lobby.focus = 1;
+    game.lobby.focus += 1;
     assert!(warning(&mut game).is_none());
     game.apply_command(UiCommand::Together(Action::Address));
     assert!(game.lobby.entering);
@@ -383,7 +410,7 @@ fn pasting_a_hosts_address_replaces_partial_typing_and_waits_for_join() {
     assert_eq!(game.lobby.address, "192.0.2.29");
     assert_eq!(game.lobby.error.as_deref(), Some("Host unavailable"));
     click(&mut game, "Back");
-    assert_eq!(game.lobby.focus, 1);
+    assert_eq!(game.lobby.focus, 1 + usize::from(crate::net::HAS_MOUNTAIN));
     assert!(!game.lobby.entering);
 }
 
@@ -401,6 +428,7 @@ fn compact_tailscale_choices_and_keypad_work_for_both_input_families() {
         (2, "Host with Tailscale", "Host", Role::Host),
         (3, "Join with Tailscale", "Join", Role::Join),
     ] {
+        let i = i + usize::from(crate::net::HAS_MOUNTAIN);
         g.lobby.focus = i;
         for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
             let paint = |g: &mut GameSession| {
@@ -501,9 +529,9 @@ fn online_invites_fit_the_small_screen_and_paste_never_starts_a_connection() {
             && text.contains("Cloudflare")
             && text.contains("1 hour")));
         assert!(bounds_of("Paste or enter").bottom() < disclosure.top());
-        assert!(bounds.contains_rect(bounds_of("Host online")));
+        assert!(bounds.contains_rect(bounds_of("Create invite")));
     }
-    click_label(&ctx, &mut game, size, "Join online");
+    click_label(&ctx, &mut game, size, "Use invite");
     click_label(&ctx, &mut game, size, "a");
     painted(&ctx, &mut game, size, vec![egui::Event::Text("Be2".into())]);
     assert_eq!(game.lobby.invite_entry.as_deref(), Some("abe2"));
@@ -615,4 +643,67 @@ fn lobby_feedback_picture_excludes_invites_and_endpoints() {
     game.apply_command(UiCommand::Back);
     check(&mut game, "partner status", address);
     assert!(leaks.is_empty(), "feedback draws {leaks:?}");
+}
+
+#[cfg(all(test, feature = "grpc", not(target_arch = "wasm32")))]
+#[test]
+fn public_join_is_first_explicit_and_disclosed_on_a_small_screen() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.reduced_motion = true;
+    let ctx = egui::Context::default();
+    let size = vec2(800., 450.);
+    let bounds = Rect::from_min_size(Pos2::ZERO, size);
+    game.apply_command(UiCommand::OpenTogether);
+    assert_eq!(
+        game.friends_menu()[game.lobby.focus].command,
+        UiCommand::Together(Action::Mountain)
+    );
+    assert!(!game.lobby.update(&mut None, |_| unreachable!()));
+    for device in [InputDevice::KeyboardMouse, InputDevice::Gamepad] {
+        let paint = |g: &mut GameSession| {
+            painted_by(&ctx, g, size, vec![], |ctx, theme, g, s| {
+                draw(ctx, theme, g, device, s)
+            })
+            .0
+        };
+        paint(&mut game);
+        let words = paint(&mut game);
+        let find = |prefix: &str| {
+            words
+                .iter()
+                .find(|(s, _)| s.starts_with(prefix))
+                .unwrap_or_else(|| panic!("missing {prefix}"))
+                .1
+        };
+        let notice = find("Public for up to 16");
+        for label in [
+            "Go online",
+            "Shared Alderhorn",
+            "Create invite",
+            "Use invite",
+            "Paste or enter",
+        ] {
+            let row = find(label);
+            assert!(
+                bounds.contains_rect(row) && row.bottom() < notice.top(),
+                "{label} {row:?} {notice:?}"
+            );
+        }
+        assert!(bounds.contains_rect(notice));
+        assert!(notice.bottom() < find("Back").top());
+    }
+    click_label(&ctx, &mut game, size, "Go online");
+    let mut attempted = false;
+    game.lobby.update(&mut None, |way| {
+        attempted = true;
+        assert_eq!(*way, crate::net::Way::Mountain);
+        Err("Can’t connect. Try again.".into())
+    });
+    assert!(attempted);
+    let words = painted(&ctx, &mut game, size, vec![]).0;
+    let find = |prefix: &str| words.iter().find(|(s, _)| s.starts_with(prefix)).unwrap().1;
+    let error = find("Can’t connect.");
+    assert!(bounds.contains_rect(error));
+    assert!(find("Public for up to 16").bottom() < error.top());
+    assert!(error.bottom() < find("Back").top());
 }

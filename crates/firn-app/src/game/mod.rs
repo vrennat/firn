@@ -777,6 +777,14 @@ impl GameSession {
             } else {
                 &self.settings
             };
+            let mut offline;
+            let saved = if self.lobby.seat.is_some() {
+                offline = saved.clone();
+                self.lobby.restore_solo(&mut offline);
+                &offline
+            } else {
+                saved
+            };
             if let Err(e) = saved.save(storage) {
                 log::warn!("failed to save settings: {e}");
                 // A newer schema cannot become writable by retrying this build.

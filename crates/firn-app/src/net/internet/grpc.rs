@@ -1,4 +1,4 @@
-//! One bidirectional gRPC call for a private room, over HTTP/2 and TLS.
+//! One bidirectional gRPC call per player, over HTTP/2 and TLS.
 //!
 //! A single thread owns the connection. Bounded queues join it to the room
 //! worker, which therefore never waits on DNS, TLS or flow control. Dropping
@@ -10,11 +10,12 @@
 //!   rpc Host(stream Frame) returns (stream Frame);
 //!   rpc Join(stream Frame) returns (stream Frame);
 //! }
+//! service Mountain { rpc Ski(stream Frame) returns (stream Frame); }
 //! message Frame { oneof body { bytes game = 1; string control = 2; } }
 //! ```
 #![forbid(unsafe_code)]
 
-use super::{OUTBOX, Packet, RELAY_WINDOW};
+use super::{OUTBOX, PUBLIC_WINDOW, Packet, RELAY_WINDOW};
 use bytes::Bytes;
 use h2::{RecvStream, SendStream, client};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Version, header};
@@ -63,6 +64,12 @@ const WRITE: Duration = Duration::from_secs(2);
 /// Time to flush the cancellation after the call ends.
 const FLUSH: Duration = Duration::from_millis(250);
 
+/// The endpoint is chosen locally. Only the private Join method accepts an invite.
+pub(super) enum Destination {
+    Pair(Option<String>),
+    Mountain,
+}
+
 pub(super) struct Socket {
     outgoing: Sender<Bytes>,
     incoming: Receiver<Packet>,
@@ -72,16 +79,23 @@ impl Socket {
     // Handshake completion and failure are observed through read().
     pub(super) fn connect(
         hostname: &str,
-        code: Option<&str>,
+        destination: Destination,
         worker: Arc<super::Worker>,
     ) -> Result<Self, ()> {
+        let code = match &destination {
+            Destination::Pair(code) => code.as_deref(),
+            Destination::Mountain => None,
+        };
         if !valid(hostname, code) {
             return Err(());
         }
         let host = hostname.to_owned();
-        let code = code.map(str::to_owned);
         let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
-        let (received, incoming) = mpsc::channel(READ_QUEUE);
+        let room = match &destination {
+            Destination::Mountain => PUBLIC_WINDOW + 1,
+            Destination::Pair(_) => READ_QUEUE,
+        };
+        let (received, incoming) = mpsc::channel(room);
         thread::Builder::new()
             .name("firn-room-grpc".into())
             .spawn(move || {
@@ -90,7 +104,7 @@ impl Socket {
                 // as soon as the call ends, so neither the room nor the UI waits.
                 let _guard = worker;
                 let Ok(runtime) = runtime() else { return };
-                runtime.block_on(run(&host, code, to_send, received));
+                runtime.block_on(run(&host, destination, to_send, received));
             })
             .map_err(drop)?;
         Ok(Self { outgoing, incoming })
@@ -103,6 +117,30 @@ impl Socket {
             Err(TryRecvError::Empty) => Ok(None),
             Err(TryRecvError::Disconnected) => Err(()),
         }
+    }
+
+    /// Bundle receipts with gameplay in one write. Each delivery still has
+    /// its own ordered ACK on the wire, just like a private pair.
+    pub(super) fn mountain_write(
+        &mut self,
+        receipts: usize,
+        gameplay: Vec<Vec<u8>>,
+    ) -> Result<(), ()> {
+        if receipts > RELAY_WINDOW || gameplay.len() > 3 {
+            return Err(());
+        }
+        let mut body = if receipts == 0 {
+            Vec::new()
+        } else {
+            encode(Packet::Text("ACK".into()))?.repeat(receipts)
+        };
+        for data in gameplay {
+            body.extend_from_slice(&encode(Packet::Binary(data))?);
+        }
+        if body.is_empty() {
+            return Err(());
+        }
+        self.outgoing.try_send(body.into()).map_err(drop)
     }
 
     /// Queues one packet. A full queue means the connection has stalled.
@@ -136,12 +174,17 @@ fn runtime() -> Result<Runtime, ()> {
         .map_err(drop)
 }
 
-async fn run(host: &str, code: Option<String>, to_send: Receiver<Bytes>, received: Sender<Packet>) {
+async fn run(
+    host: &str,
+    destination: Destination,
+    to_send: Receiver<Bytes>,
+    received: Sender<Packet>,
+) {
     let mut driver = None;
     let call = async {
         let opening = async {
             let tls = dial(host).await?;
-            open(tls, host, code, &mut driver).await
+            open(tls, host, destination, &mut driver).await
         };
         let (send, body) = timeout(OPEN, opening).await.map_err(drop)??;
         exchange(send, body, to_send, &received).await
@@ -220,7 +263,7 @@ async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
 async fn open<T>(
     io: T,
     host: &str,
-    code: Option<String>,
+    destination: Destination,
     driver: &mut Option<JoinHandle<()>>,
 ) -> Result<(SendStream<Bytes>, RecvStream), ()>
 where
@@ -239,8 +282,7 @@ where
         let _ = connection.await;
     }));
     let mut client = client.ready().await.map_err(drop)?;
-    let headers = request(host, code.as_deref())?;
-    drop(code);
+    let headers = request(host, destination)?;
     let (response, mut send) = client.send_request(headers, false).map_err(drop)?;
     // The relay may hold its headers until it has a first message.
     write(&mut send, encode(Packet::Text("READY".into()))?).await?;
@@ -251,12 +293,16 @@ where
     Ok((send, response.into_body()))
 }
 
-fn request(host: &str, code: Option<&str>) -> Result<Request<()>, ()> {
-    let method = if code.is_some() { "Join" } else { "Host" };
+fn request(host: &str, destination: Destination) -> Result<Request<()>, ()> {
+    let (method, code) = match destination {
+        Destination::Mountain => ("Mountain/Ski", None),
+        Destination::Pair(None) => ("Pair/Host", None),
+        Destination::Pair(Some(code)) => ("Pair/Join", Some(code)),
+    };
     let mut request = Request::builder()
         .version(Version::HTTP_2)
         .method(Method::POST)
-        .uri(format!("https://{host}/firn.v1.Pair/{method}"))
+        .uri(format!("https://{host}/firn.v1.{method}"))
         .header(header::CONTENT_TYPE, "application/grpc")
         .header(header::TE, "trailers")
         .body(())
@@ -545,13 +591,16 @@ mod tests {
 
     #[test]
     fn only_a_join_can_have_a_bearer_header() {
-        let host = request(HOST, None).unwrap();
+        let shared = request(HOST, Destination::Mountain).unwrap();
+        assert_eq!(shared.uri().path(), "/firn.v1.Mountain/Ski");
+        assert!(!shared.headers().contains_key(header::AUTHORIZATION));
+        let host = request(HOST, Destination::Pair(None)).unwrap();
         assert_eq!(host.uri(), "https://ski.example.test/firn.v1.Pair/Host");
         assert_eq!(host.headers()[header::TE], "trailers");
         assert_eq!(host.headers().len(), 2);
 
         let code = "0123456789abcdef".repeat(2);
-        let join = request(HOST, Some(&code)).unwrap();
+        let join = request(HOST, Destination::Pair(Some(code.to_string()))).unwrap();
         assert_eq!(join.uri(), "https://ski.example.test/firn.v1.Pair/Join");
         let bearer = &join.headers()[header::AUTHORIZATION];
         assert_eq!(bearer, &format!("Bearer {code}"));
@@ -622,6 +671,35 @@ mod tests {
         fallback(&mut only);
         assert_eq!(only, [v4(1), v4(2)]);
         fallback(&mut []);
+    }
+
+    #[test]
+    fn shared_writes_keep_individual_deliveries_and_game_order() {
+        let (_received, incoming) = mpsc::channel(1);
+        let (outgoing, mut writer) = mpsc::channel(1);
+        let mut room = Socket { outgoing, incoming };
+        assert!(room.mountain_write(257, vec![]).is_err());
+        assert!(room.mountain_write(0, vec![]).is_err());
+        room.mountain_write(256, vec![vec![2; 278], vec![4; 510]])
+            .unwrap();
+        let mut bytes = writer.try_recv().unwrap();
+        let mut decoder = Decoder::default();
+        for _ in 0..256 {
+            assert_eq!(
+                decoder.take(&mut bytes),
+                Ok(Some(Packet::Text("ACK".into())))
+            );
+        }
+        assert_eq!(
+            decoder.take(&mut bytes),
+            Ok(Some(Packet::Binary(vec![2; 278])))
+        );
+        assert_eq!(
+            decoder.take(&mut bytes),
+            Ok(Some(Packet::Binary(vec![4; 510])))
+        );
+        assert!(bytes.is_empty());
+        assert!(writer.try_recv().is_err());
     }
 
     #[test]
@@ -738,7 +816,9 @@ mod tests {
             });
 
             let mut driver = None;
-            let (send, body) = open(near, HOST, None, &mut driver).await.unwrap();
+            let (send, body) = open(near, HOST, Destination::Pair(None), &mut driver)
+                .await
+                .unwrap();
             let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
             let (received, mut incoming) = mpsc::channel(READ_QUEUE);
             let call = tokio::spawn(async move { exchange(send, body, to_send, &received).await });

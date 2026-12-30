@@ -1,20 +1,43 @@
 # Multiplayer
 
-Use the same build on both computers. Each skier sees the other’s turns
-and spray, and both can ski over shared tracks. Firn connects to other players only when you
-host or join. Separately, the desktop preview downloads missing
+Use the same desktop build. Players see each other’s turns and spray
+and can ski over shared tracks. Firn connects to other players only when
+you choose a multiplayer mode. Separately, the desktop preview downloads missing
 [soundtrack recordings](../README.md#soundtrack) in the background at launch,
 even if the sound is muted.
+
+## Joining the shared mountain
+
+Choose **Ski together → Go online** on the title screen. You start skiing
+at Bell House on Alderhorn as soon as you connect. You can arrive first,
+take a lift, or meet someone already on a run. The map marks other skiers
+and the arrow points to the closest one. Everyone shares Bluebird powder.
+You choose your own gear and light.
+
+There is one public mountain, with space for 16 skiers. If it fills up,
+try again after someone leaves. The first skier can leave at any time.
+Each connection lasts up to an hour. If yours ends you can finish your
+run alone. Return to the title screen and choose **Ski together → Disconnect**
+to restore your solo mountain, starting point and weather. Choose **Go
+online** again to rejoin.
+
+Anyone on the shared mountain can see your skier, equipment, movements
+and new ski tracks. You cannot knock another skier over. The relay keeps
+the current group in memory. A newcomer joins the live run without
+downloading earlier tracks. The game sends no name, chat, voice, songs,
+replays, video or feedback notes to other skiers. Cloudflare relays the
+gameplay over gRPC on port 443. For a run with just one friend, use an
+invitation instead.
 
 ## Playing online with one friend
 
 Desktop builds from this branch support private invites on macOS, Windows
 and Linux. The 0.1.0 release predates this feature.
 
-1. In **Ski together**, choose **Host online**, then **Copy invite**.
+1. In **Ski together**, choose **Create invite**, then **Copy invite**.
 2. Send the 32-character code to your friend privately. Anyone with the
    code can take the one spot until it is claimed or two minutes pass.
-3. Your friend chooses **Join online**, pastes or types the code and
+3. Your friend chooses **Use invite**, pastes or types the code and
    selects **Join**. Both players can choose **Meet at Bell House** to
    start together on the same snow.
 
@@ -57,8 +80,8 @@ a stranger access to your private network.
 ## Design notes from 2026-12-24
 
 The following plan combines two proposals from Astra and Carbon. Public
-mountains, matchmaking and larger groups are still proposals. The current
-online room holds two invited players.
+play now uses one shared mountain. The other proposals below are historical
+design notes. Private rooms still hold two invited players.
 
 ## Decided by Playtest, 2026-12-24
 
@@ -161,6 +184,7 @@ only when a player hosts or joins. Local Skiers run offline.
 | The conversation: who speaks, when, and what the corner says | `net/mod.rs` |
 | Bytes of a message, and every check on them | `net/wire.rs` |
 | Local and Tailscale connections | `net/tcp.rs` |
+| Shared mountain and each visiting skier | `net/mountain.rs`, `net/visitor.rs` |
 | Invite handling and relay transports | `net/internet.rs`, `net/internet/` |
 | When and where the other skier is drawn | `net/partner.rs` |
 | Tracks: cut them out of the poses of the skis, press them into the snow | `cuts.rs`, `ride/guest.rs` |

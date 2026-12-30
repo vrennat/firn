@@ -363,7 +363,12 @@ pub(super) fn paint(p: &Painter, game: &GameSession, view: &Projection, s: f32) 
         flag(p, at, MARK, s);
         avoid.push(at);
     }
-    if let Some(other) = game.company.as_ref().and_then(|c| c.at) {
+    let friend = game
+        .company
+        .as_ref()
+        .and_then(|c| c.at)
+        .filter(|_| !game.lobby.shared);
+    for other in friend.iter().chain(&game.lobby.locations) {
         let at = view.at(map.on_sheet(other.x, other.z));
         p.circle(at, 7. * s, ROUTE, Stroke::new(2. * s, PAPER));
         avoid.push(at);

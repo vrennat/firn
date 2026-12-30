@@ -1,0 +1,461 @@
+use super::*;
+use crate::{
+    controls::MenuActions,
+    game::{UiCommand, lobby::Action},
+    settings::{MemoryStorage, UserSettings},
+};
+use firn_sim::{input::InputFrame, snapshot::SkierMode};
+use glam::DVec2;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+#[derive(Clone)]
+struct Wire {
+    seat: u8,
+    queue: Rc<RefCell<VecDeque<Event>>>,
+    outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
+}
+
+impl Wire {
+    fn at(seat: u8) -> Self {
+        Self {
+            seat,
+            queue: Default::default(),
+            outgoing: Default::default(),
+        }
+    }
+
+    fn receive(&self, seat: u8, data: &[u8]) {
+        let mut packet = vec![seat];
+        packet.extend(data);
+        self.queue.borrow_mut().push_back(Event::Message(packet));
+    }
+}
+
+impl Link for Wire {
+    fn next(&mut self) -> Option<Event> {
+        self.queue.borrow_mut().pop_front()
+    }
+    fn send(&mut self, bytes: Vec<u8>) {
+        assert!(bytes.len() < wire::LONGEST);
+        assert!(!matches!(Message::read(&bytes).unwrap(), Message::Have(_)));
+        self.outgoing.borrow_mut().push(bytes);
+    }
+    fn seat(&self) -> Option<u8> {
+        Some(self.seat)
+    }
+    fn sent(&self) -> u64 {
+        0
+    }
+    fn hang_up(&mut self) {
+        panic!("another skier must not hang up the shared world")
+    }
+}
+
+#[test]
+fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.settings.drop_index = 3;
+    game.settings.weather_index = 4;
+    game.apply_command(UiCommand::OpenTogether);
+    let mut net = None;
+    assert!(!game.lobby.update(&mut net, |_| unreachable!()));
+    assert_eq!(
+        game.friends_menu()[0].command,
+        UiCommand::Together(Action::Mountain)
+    );
+    game.step_frame(
+        0.016,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions {
+            confirm: true,
+            ..Default::default()
+        },
+    );
+    let wire = Wire::at(3);
+    assert!(game.lobby.update(&mut net, |way| {
+        assert_eq!(*way, Way::Mountain);
+        Ok(Net::shared(Box::new(wire.clone())))
+    }));
+    let link = net.as_mut().unwrap();
+    game.company = Some(link.frame(&game, 0.));
+    game.shared_arrival(link);
+    assert_eq!(game.screen, Screen::Together);
+    assert_eq!(
+        (game.settings.weather_index, game.settings.drop_index),
+        (4, 3)
+    );
+    assert!(wire.outgoing.borrow().is_empty());
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    game.company = Some(link.frame(&game, 0.1));
+    game.shared_arrival(link);
+    assert_eq!(
+        (game.settings.weather_index, game.settings.drop_index),
+        (0, 0)
+    );
+    assert_eq!(game.lobby.seat, Some(3));
+    assert_eq!(game.screen, Screen::Skiing);
+    game.apply_command(UiCommand::SelectWeather(2));
+    assert_eq!(game.settings.weather_index, 0);
+    let store = MemoryStorage::default();
+    game.settings_dirty = true;
+    game.flush_settings(&store);
+    let offline = UserSettings::load(&store);
+    assert_eq!((offline.weather_index, offline.drop_index), (4, 3));
+    game.screen = Screen::Together;
+    game.apply_command(UiCommand::Together(Action::Disconnect));
+    assert!(game.lobby.update(&mut net, |_| unreachable!()));
+    assert!(net.is_none() && !game.lobby.shared && game.lobby.seat.is_none());
+    assert_eq!(
+        (game.settings.weather_index, game.settings.drop_index),
+        (4, 3)
+    );
+}
+
+#[test]
+fn all_bell_house_starts_are_distinct_and_skiable() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.lobby.shared = true;
+    game.settings.weather_index = 0;
+    game.settings.drop_index = 0;
+    let mut starts = Vec::new();
+    for seat in 1..=CAPACITY as u8 {
+        game.lobby.seat = Some(seat);
+        game.drop_in_sync().unwrap();
+        let spawn = game.ride.snapshot().com;
+        assert!(
+            starts.iter().all(|p| spawn.distance(*p) > 3.),
+            "seat {seat}"
+        );
+        starts.push(spawn);
+        for _ in 0..120 {
+            game.step_frame(
+                1. / 60.,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+            assert_ne!(game.ride.snapshot().mode, SkierMode::Crashed, "seat {seat}");
+        }
+    }
+}
+
+#[test]
+fn shared_visitors_have_separate_poses_tracks_and_departures() {
+    // The receiver joins two existing skiers on Alderhorn. Include a
+    // duplicate self, invalid seat, incompatible snow and a late join.
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.lobby.shared = true;
+    game.lobby.seat = Some(3);
+    game.settings.weather_index = 0;
+    game.settings.drop_index = 0;
+    game.drop_in_sync().unwrap();
+    let wire = Wire::at(3);
+    let mut net = Net::shared(Box::new(wire.clone()));
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    net.frame(&game, 0.);
+    let hello = wire.outgoing.borrow()[0].clone();
+    let mut other = hello.clone();
+    other[7] ^= 1;
+    for id in [0, 1, 2, 3, 17] {
+        wire.receive(id, &hello);
+    }
+    wire.receive(4, &other);
+    wire.receive(5, &[255]);
+    let mut visitor = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    visitor.lobby.shared = true;
+    visitor.lobby.seat = Some(1);
+    visitor.settings.weather_index = 0;
+    visitor.settings.drop_index = 0;
+    visitor.drop_in_sync().unwrap();
+    let from = Wire::at(1);
+    let mut sender = Net::shared(Box::new(from.clone()));
+    from.queue.borrow_mut().push_back(Event::Opened);
+    let mut second = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    second.lobby.shared = true;
+    second.lobby.seat = Some(2);
+    second.settings.weather_index = 0;
+    second.settings.drop_index = 0;
+    second.drop_in_sync().unwrap();
+    let from2 = Wire::at(2);
+    let mut sender2 = Net::shared(Box::new(from2.clone()));
+    from2.queue.borrow_mut().push_back(Event::Opened);
+    let mut pressed = 0;
+    for i in 1..=270 {
+        let dt = 1. / 60.;
+        let time = f64::from(i) * dt;
+        visitor.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        game.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        second.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        sender.frame(&visitor, time);
+        sender2.frame(&second, time);
+        for data in from.outgoing.borrow_mut().drain(..) {
+            if i <= 190 {
+                wire.receive(1, &data);
+            }
+        }
+        for data in from2.outgoing.borrow_mut().drain(..) {
+            wire.receive(2, &data);
+        }
+        if i == 191 {
+            wire.receive(1, &[]);
+        }
+        let status = net.frame(&game, time);
+        net.follow(&mut game.ride);
+        pressed += game.ride.pressed().len();
+        if i == 150 {
+            assert_eq!(net.mountain_positions().count(), 2);
+            assert!(status.line.contains("3 skiers"), "{status:?}");
+            assert_eq!(net.nearby().count(), 2);
+            let positions: Vec<_> = net.mountain_positions().collect();
+            let first = visitor.ride.snapshot().com;
+            let next = second.ride.snapshot().com;
+            assert!(first.distance(next) > 1.);
+            assert!(positions[0].distance(first) < positions[0].distance(next));
+            assert!(positions[1].distance(next) < positions[1].distance(first));
+            assert_eq!(net.shown(&game).len(), 2);
+        }
+        if i >= 191 {
+            assert!(status.at.is_some());
+            assert!(status.line.contains("2 skiers"));
+        }
+    }
+    assert!(pressed > 10, "{pressed} remote strips pressed");
+    wire.receive(1, &[3]);
+    net.frame(&game, 5.);
+    assert_eq!(net.nearby().count(), 1);
+    wire.receive(1, &hello);
+    net.frame(&game, 5.1);
+    assert_eq!(net.nearby().count(), 2);
+    assert_eq!(net.mountain_positions().count(), 1);
+    assert!(net.open);
+    wire.queue
+        .borrow_mut()
+        .push_back(Event::Failed("Connection ended"));
+    let lost = net.frame(&game, 5.2);
+    assert!(lost.at.is_none() && !net.open && net.seat().is_none());
+    assert_eq!(game.screen, Screen::Skiing);
+}
+
+#[test]
+fn a_full_mountain_shows_all_fifteen_skiers_and_keeps_surviving_outfits() {
+    const FRAMES: usize = 135;
+    let mut frames: Vec<Vec<(u8, Vec<u8>)>> = (0..FRAMES).map(|_| Vec::new()).collect();
+    // Reuse one simulator to record each lane, then feed them to the last
+    // skier together. The actual pose validator sees distinct anatomies,
+    // motion and snow contact at every gate.
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.lobby.shared = true;
+    game.settings.drop_index = 0;
+    game.settings.weather_index = 0;
+    let dt = 1. / 60.;
+    for seat in 1..CAPACITY as u8 {
+        game.lobby.seat = Some(seat);
+        game.settings.look = Look::random(u64::from(seat));
+        game.drop_in_sync().unwrap();
+        let wire = Wire::at(seat);
+        wire.queue.borrow_mut().push_back(Event::Opened);
+        let mut send = Net::shared(Box::new(wire.clone()));
+        for (i, frame) in frames.iter_mut().enumerate() {
+            game.step_frame(
+                dt,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            );
+            send.frame(&game, i as f64 * dt);
+            frame.extend(
+                wire.outgoing
+                    .borrow_mut()
+                    .drain(..)
+                    .map(|bytes| (seat, bytes)),
+            );
+        }
+    }
+    game.lobby.seat = Some(16);
+    game.drop_in_sync().unwrap();
+    let wire = Wire::at(16);
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    let mut receive = Net::shared(Box::new(wire.clone()));
+    let mut pressed = 0;
+    for (i, frame) in frames.into_iter().enumerate() {
+        game.step_frame(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            MenuActions::default(),
+        );
+        for (seat, data) in frame {
+            wire.receive(seat, &data);
+        }
+        let summary = receive.frame(&game, i as f64 * dt);
+        receive.follow(&mut game.ride);
+        pressed += game.ride.pressed().len();
+        game.shared_arrival(&receive);
+        if i > 60 {
+            assert_eq!(game.lobby.locations.len(), 15, "frame {i} {summary:?}");
+            assert!(summary.line.contains("16 skiers"));
+            let here = game.last_snapshot.com;
+            let closest = game.lobby.locations.iter().min_by(|a, b| {
+                a.distance_squared(here)
+                    .total_cmp(&b.distance_squared(here))
+            });
+            assert_eq!(summary.at.as_ref(), closest);
+            assert!(wire.queue.borrow().is_empty());
+        }
+    }
+    assert!(pressed > 15, "{pressed}");
+    let shown = receive.shown(&game);
+    assert_eq!(shown.len(), 15);
+    assert!(shown.iter().any(|s| s.fade > 0.));
+    for seat in (1..16).step_by(2) {
+        wire.receive(seat, &[]);
+    }
+    let summary = receive.frame(&game, FRAMES as f64 * dt);
+    receive.follow(&mut game.ride);
+    game.shared_arrival(&receive);
+    assert!(summary.line.contains("8 skiers"));
+    assert_eq!(receive.nearby().count(), 7);
+    let survivors = &receive.mountain.as_ref().unwrap().visitors;
+    for seat in (2..=14).step_by(2) {
+        assert_eq!(survivors[seat - 1].number, seat as u8);
+        assert_eq!(
+            survivors[seat - 1]
+                .skier
+                .peer
+                .as_ref()
+                .unwrap()
+                .greeting
+                .look,
+            Look::random(seat as u64)
+        );
+    }
+}
+
+fn gate() -> (GameSession, Wire, Net) {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.lobby.shared = true;
+    game.lobby.seat = Some(3);
+    game.settings.weather_index = 0;
+    game.settings.drop_index = 0;
+    game.drop_in_sync().unwrap();
+    let wire = Wire::at(3);
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    let mut link = Net::shared(Box::new(wire.clone()));
+    link.frame(&game, 0.);
+    (game, wire, link)
+}
+
+#[test]
+fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
+    for natural in [true, false] {
+        let (mut game, wire, mut net) = gate();
+        let step = |g: &mut GameSession, dt| {
+            g.step_frame(
+                dt,
+                InputFrame::default(),
+                DVec2::ZERO,
+                MenuActions::default(),
+            )
+        };
+        game.start_recording();
+        step(&mut game, 0.05);
+        let recording = game.ride.stop_recording().unwrap();
+        game.start_playback(recording).unwrap();
+        step(&mut game, 0.04);
+        assert!(game.ride.is_playing_back());
+        net.frame(&game, 0.1);
+        wire.outgoing.borrow_mut().clear();
+        if natural {
+            step(&mut game, 0.01);
+        } else {
+            game.end_input_session();
+        }
+        assert!(!game.ride.is_playing_back());
+        assert!(game.ride.began_with_playback());
+        net.frame(&game, 0.2);
+        step(&mut game, 0.02);
+        net.frame(&game, 0.3);
+        let gameplay = || {
+            wire.outgoing.borrow().iter().any(|data| {
+                matches!(
+                    Message::read(data),
+                    Ok(Message::Skier(_) | Message::Cuts(_))
+                )
+            })
+        };
+        assert!(!gameplay(), "sent recording, natural end {natural}");
+        game.drop_in_sync().unwrap();
+        assert!(!game.ride.began_with_playback());
+        net.frame(&game, 0.6);
+        assert!(gameplay(), "fresh live run should transmit");
+    }
+}
+
+#[test]
+fn public_failed_admission_returns_to_choices_without_entering_skiing() {
+    let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Mountain));
+    let wire = Wire::at(1);
+    let mut net = None;
+    game.lobby
+        .update(&mut net, |_| Ok(Net::shared(Box::new(wire.clone()))));
+    wire.queue
+        .borrow_mut()
+        .push_back(Event::Failed("Mountain full"));
+    let link = net.as_mut().unwrap();
+    game.company = Some(link.frame(&game, 0.));
+    game.shared_arrival(link);
+    if game.lobby.update(&mut net, |_| unreachable!()) {
+        game.company = None;
+    }
+    assert_eq!(game.screen, Screen::Together);
+    assert_eq!(game.lobby.error.as_deref(), Some("Mountain full"));
+    assert_eq!(
+        game.friends_menu()[0].command,
+        UiCommand::Together(Action::Mountain)
+    );
+    assert!(net.is_none());
+    assert!(wire.outgoing.borrow().is_empty());
+}
+
+#[test]
+fn public_reused_slot_does_not_ask_for_the_previous_skiers_fit() {
+    let (game, wire, mut net) = gate();
+    let hello = wire.outgoing.borrow()[0].clone();
+    wire.receive(1, &hello);
+    wire.receive(2, &hello);
+    net.frame(&game, 0.02);
+    let mut resets = vec![];
+    net.refresh_outfits(|i| resets.push(i));
+    assert_eq!(resets, [1, 2]);
+    wire.receive(1, &[]);
+    let Message::Greeting(mut other) = Message::read(&hello).unwrap() else {
+        unreachable!()
+    };
+    other.look = Look::random(780);
+    wire.receive(4, &Message::Greeting(other).bytes());
+    net.frame_with(&game, 0.05, |i| {
+        assert_ne!(i, 1, "reused the previous skier’s fit");
+        Default::default()
+    });
+    net.refresh_outfits(|i| resets.push(i));
+    assert_eq!(resets, [1, 2, 1]);
+    net.refresh_outfits(|_| panic!("reset a continuing skier"));
+}

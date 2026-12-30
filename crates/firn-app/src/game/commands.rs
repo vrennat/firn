@@ -108,6 +108,11 @@ impl GameSession {
                 self.play_ui(UiSound::Select);
                 self.enter_place(PostLoadTarget::Title);
             }
+            UiCommand::GoPlaces | UiCommand::ChoosePlace | UiCommand::ChoosePlaceDrop(_)
+                if self.lobby.shared =>
+            {
+                self.show_banner("Disconnect in Ski together to change mountains", 3.);
+            }
             UiCommand::GoPlaces => {
                 self.play_ui(UiSound::Select);
                 let chosen = |p: &Place| p.id == self.settings.place;
@@ -185,6 +190,10 @@ impl GameSession {
             }
             #[cfg(not(target_arch = "wasm32"))]
             UiCommand::DropTestHill => {
+                if self.lobby.shared {
+                    self.show_banner("Disconnect in Ski together to change mountains", 3.);
+                    return;
+                }
                 self.settings.choose_place(TEST_HILL);
                 self.settings_dirty = true;
                 self.begin_drop_in();
@@ -379,6 +388,9 @@ impl GameSession {
                     self.scroll_to_focus = true;
                     self.play_ui(UiSound::Move);
                 }
+            }
+            UiCommand::SelectWeather(_) if self.lobby.shared => {
+                self.show_banner("Shared Alderhorn uses Bluebird powder", 3.);
             }
             UiCommand::SelectWeather(i) => {
                 self.scroll_to_focus = true;

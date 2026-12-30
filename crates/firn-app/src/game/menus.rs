@@ -342,6 +342,12 @@ impl GameSession {
     }
 
     fn step_conditions(&mut self, actions: MenuActions) {
+        if self.lobby.shared {
+            if actions.up || actions.down || actions.confirm {
+                self.show_banner("Shared Alderhorn uses Bluebird powder", 3.);
+            }
+            return;
+        }
         let custom = self.custom_weather_index();
         // Preset rows (0..custom) + Custom button + seed + 6 sliders.
         let rows = custom + 8;

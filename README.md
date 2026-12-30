@@ -23,7 +23,7 @@ want to build your own snow sports game, [start with a turn](#make-a-turn-in-cod
 ## Play the desktop preview
 
 Both skiers should use the same [Mac or Windows preview](https://github.com/vrennat/firn/releases/tag/preview).
-Choose [Ski together](#two-computers-one-mountain) to invite a friend online.
+Choose [Ski together](#ski-together) to join the shared mountain or invite a friend.
 For a solo ride, choose a song under [Afterglow](docs/rhythm.md) on the title
 screen. The preview plays the [soundtrack](#soundtrack) by default.
 
@@ -174,13 +174,19 @@ Each take has 360 frames of RGBA in `frames.rgba`, stereo game sound at
 snow run past the skier, use `--capture spray-sluff` with
 `FILM=1 EDGE_RELEASE=1.67 STEER=-0.62` and omit `RIG`. See `crates/firn-app/src/capture/spray.rs`.
 
-### Two computers, one mountain
+### Ski together
 
 Use the same build and open **Ski together** on the title screen.
 
+- **Go online** (desktop builds from this branch) — Join one public
+  Alderhorn with room for 16. You start at Bell House in Bluebird powder.
+  Everyone on the mountain can see your skier, gear and tracks. The map
+  shows other skiers, and the arrow follows the nearest one. You can
+  arrive first and keep skiing while others join. No code is needed.
+  Use **Ski together → Disconnect** to go back to solo play.
 - **Online by invitation** (desktop builds from this branch) — Choose
-  **Host online** and **Copy invite**. Send the code privately to one friend.
-  They choose **Join online**, **Paste**, then **Join**. The first person
+  **Create invite** and **Copy invite**. Send the code privately to one friend.
+  They choose **Use invite**, **Paste**, then **Join**. The first person
   to use the code gets the spot. The code expires after two minutes.
   Cloudflare relays the game for up to an hour. Neither player needs a VPN
   or an open router port. The 0.1.0 download predates online invites.
@@ -193,7 +199,7 @@ Use the same build and open **Ski together** on the title screen.
 - **On a trusted home network** — Pick **Host a run** on one computer.
   On the other, pick **Join a friend** and enter the address the host shows.
 
-Both players can then pick **Meet at Bell House** to start on Bell Run in
+In a private game, both players can pick **Meet at Bell House** to start on Bell Run in
 Bluebird powder. Each can take a different lift.
 
 For a local game at Freight Yard, run this on the first computer.
@@ -212,8 +218,8 @@ If the system asks whether the game may use the local network or accept connecti
 yes. The corner of the picture shows whether you are together, and an arrow points
 to the other skier when they are out of sight. Each of you skis, restarts and sets
 pins alone. Both skiers leave tracks you can ski across. You share the same
-mountain and weather. If one of you leaves, the other skis on. For another
-online run, disconnect and share a new invite.
+mountain and weather. If one of you leaves, the other skis on. To start another
+private online run, disconnect and share a new invite.
 
 Firn has no account or password check. In Tailscale mode it accepts only
 the specified peer address over the tunnel. In local mode, anyone on the

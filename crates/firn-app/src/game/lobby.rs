@@ -1,12 +1,13 @@
-//! Joining a friend is a deliberate action on the title screen. The
+//! Going online is a deliberate action on the title screen. The
 //! native shell owns the socket. No addresses go into saved settings.
 use super::*;
 use crate::net::{Role, Way};
 
-pub use crate::net::{HAS_INTERNET, HAS_TAILSCALE};
+pub use crate::net::{HAS_INTERNET, HAS_MOUNTAIN, HAS_TAILSCALE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Mountain,
     Host,
     Address,
     Tailscale(Role),
@@ -28,8 +29,20 @@ const HEX: &[u8; 16] = b"1234567890abcdef";
 const PASTE: usize = HEX.len() + 1;
 const CODE_JOIN: usize = PASTE + 1;
 
+/// Going online temporarily selects a common start and conditions.
+/// These choices don't replace the player's offline defaults on disk.
+struct Solo {
+    place: String,
+    drop: usize,
+    weather: usize,
+}
+
 #[derive(Default)]
 pub struct Lobby {
+    pub(crate) shared: bool,
+    pub(crate) seat: Option<u8>,
+    pub(crate) locations: Vec<DVec3>,
+    solo: Option<Solo>,
     pub entering: bool,
     pub tailscale: Option<Role>,
     pub address: String,
@@ -45,6 +58,14 @@ pub struct Lobby {
 }
 
 impl Lobby {
+    pub(super) fn restore_solo(&self, settings: &mut UserSettings) {
+        if let Some(solo) = &self.solo {
+            settings.place.clone_from(&solo.place);
+            settings.drop_index = solo.drop;
+            settings.weather_index = solo.weather;
+        }
+    }
+
     pub(crate) fn submit(&self) -> usize {
         if self.invite_entry.is_some() {
             CODE_JOIN
@@ -150,7 +171,11 @@ impl Lobby {
         open: impl FnOnce(&Way) -> Result<crate::net::Net, String>,
     ) -> bool {
         if self.disconnect {
-            *self = Self::default();
+            let error = self.error.take();
+            *self = Self {
+                error,
+                ..Self::default()
+            };
             return net.take().is_some();
         }
         let Some(way) = self.pending.take() else {
@@ -164,6 +189,7 @@ impl Lobby {
                 *net = Some(link);
                 *self = Self {
                     guest: way.guest(),
+                    shared: way == Way::Mountain,
                     ..Self::default()
                 };
                 true
@@ -177,6 +203,46 @@ impl Lobby {
 }
 
 impl GameSession {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shared_arrival(&mut self, net: &crate::net::Net) {
+        if !self.lobby.shared {
+            return;
+        }
+        if self.lobby.seat.is_none()
+            && !self.lobby.disconnect
+            && let Some(reason) = net.failure()
+        {
+            self.lobby.error = Some(reason.into());
+            self.disconnect();
+            self.company = None;
+            return;
+        }
+        self.lobby.locations.clear();
+        self.lobby.locations.extend(net.mountain_positions());
+        if self.lobby.seat.is_none()
+            && self.screen == Screen::Together
+            && !self.lobby.disconnect
+            && let Some(seat) = net.seat()
+        {
+            self.lobby.seat = Some(seat);
+            self.lobby.solo = Some(Solo {
+                place: self.settings.place.clone(),
+                drop: self.settings.drop_index,
+                weather: self.settings.weather_index,
+            });
+            self.settings.place = firn_world::HOME.into();
+            self.settings.drop_index = 0;
+            self.settings.weather_index = 0;
+            self.begin_drop_in();
+        }
+    }
+
+    fn disconnect(&mut self) {
+        self.lobby.restore_solo(&mut self.settings);
+        self.lobby.invitation = None;
+        self.lobby.disconnect = true;
+    }
+
     pub(super) fn open_together(&mut self) {
         if self.screen != Screen::Title || cfg!(target_arch = "wasm32") {
             return;
@@ -213,6 +279,9 @@ impl GameSession {
                 .position(|item| item.command == UiCommand::Together(action))
                 .unwrap_or_default();
         } else {
+            if self.lobby.shared && self.lobby.seat.is_none() {
+                self.disconnect();
+            }
             self.set_screen(Screen::Title);
         }
     }
@@ -220,6 +289,9 @@ impl GameSession {
     pub fn friends_menu(&self) -> Vec<MenuItem> {
         let item = |name, action, tone| MenuItem::new(name, UiCommand::Together(action), tone);
         if self.company.is_some() {
+            if self.lobby.shared && self.lobby.seat.is_none() {
+                return vec![item("Disconnect", Action::Disconnect, Tone::Danger)];
+            }
             let mut items = Vec::new();
             if self.lobby.host_invite().is_some() {
                 items.push(
@@ -240,6 +312,13 @@ impl GameSession {
                 item("Join a friend", Action::Address, Tone::Normal)
                     .detail("Enter your friend’s local network address"),
             ];
+            if HAS_MOUNTAIN {
+                items.insert(
+                    0,
+                    item("Go online", Action::Mountain, Tone::Warm)
+                        .detail("Shared Alderhorn   /   Start at Bell House"),
+                );
+            }
             if HAS_TAILSCALE {
                 items.extend([
                     item(
@@ -258,9 +337,9 @@ impl GameSession {
             }
             if HAS_INTERNET {
                 items.extend([
-                    item("Host online", Action::InternetHost, Tone::Warm)
-                        .detail("Create a private Internet invite for one friend"),
-                    item("Join online", Action::InternetJoin, Tone::Warm)
+                    item("Create invite", Action::InternetHost, Tone::Warm)
+                        .detail("Private online game for two"),
+                    item("Use invite", Action::InternetJoin, Tone::Warm)
                         .detail("Paste or enter your friend’s invite"),
                 ]);
             }
@@ -316,6 +395,9 @@ impl GameSession {
         let entering = self.lobby.entering && !connected;
         self.lobby.error = None;
         match action {
+            Action::Mountain if HAS_MOUNTAIN && !entering && !connected => {
+                self.lobby.pending = Some(Way::Mountain);
+            }
             Action::Host if !entering && !connected => self.lobby.pending = Some(Way::Host),
             Action::InternetHost if HAS_INTERNET && !entering && !connected => {
                 self.lobby.pending = Some(Way::InternetHost);
@@ -401,10 +483,7 @@ impl GameSession {
                 self.begin_drop_in();
                 return;
             }
-            Action::Disconnect if connected => {
-                self.lobby.invitation = None;
-                self.lobby.disconnect = true;
-            }
+            Action::Disconnect if connected => self.disconnect(),
             _ => return,
         }
         self.play_ui(UiSound::Select);
@@ -422,7 +501,7 @@ mod tests {
     fn online_join_is_explicit_and_the_pad_can_enter_and_clear_an_invite() {
         let mut game = GameSession::new_sync(UserSettings::default(), false).unwrap();
         game.apply_command(UiCommand::OpenTogether);
-        // Wrapping up lands on Join online. Paste is a separate, focused action.
+        // Wrapping up lands on Use invite. Paste is a separate, focused action.
         let up = MenuActions {
             up: true,
             ..Default::default()
@@ -618,7 +697,11 @@ mod tests {
             g.step_frame(0.016, InputFrame::default(), DVec2::ZERO, a);
         };
         for role in [Role::Host, Role::Join] {
-            for _ in 0..if role == Role::Host { 2 } else { 1 } {
+            for _ in 0..if role == Role::Host {
+                2 + usize::from(HAS_MOUNTAIN)
+            } else {
+                1
+            } {
                 nav(&mut g, |a| a.down = true);
             }
             nav(&mut g, |a| a.confirm = true);

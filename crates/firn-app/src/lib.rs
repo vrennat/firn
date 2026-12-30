@@ -183,6 +183,12 @@ fn invite_robot(args: &[String]) -> Result<Option<(net::Role, &str)>, &'static s
 pub fn run() -> Result<(), String> {
     logbook::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "grpc")]
+    if let [flag, seconds] = args.as_slice()
+        && flag == "--robot-mountain"
+    {
+        return net::robot::mountain::run(seconds);
+    }
     if let Some((role, seconds)) = invite_robot(&args)? {
         return net::robot::invite(role, seconds);
     }

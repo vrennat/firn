@@ -269,6 +269,17 @@ impl Skiers {
         }
     }
 
+    /// The old skier has left. Their mesh must not be used while the new
+    /// skier's clothes are being made. Index 0 belongs to the local player.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn clear_visitor(&mut self, i: usize) {
+        if i > 0
+            && let Some(place) = self.places.get_mut(i)
+        {
+            place.clear();
+        }
+    }
+
     pub(crate) fn fitting(&self, i: usize) -> Fitting {
         match self.places.get(i) {
             Some(p) if self.orders.is_some() => Fitting {

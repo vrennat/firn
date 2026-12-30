@@ -16,9 +16,19 @@ impl GameSession {
         drop: usize,
     ) -> Result<firn_sim::sim::Spawn, String> {
         let mut spawn = drop_spawn(world, drop)?;
-        if self.lobby.guest && world.mountain().id == firn_world::HOME && drop == 0 {
-            spawn.x += 3.5 * spawn.heading.z;
-            spawn.z -= 3.5 * spawn.heading.x;
+        if world.mountain().id == firn_world::HOME && drop == 0 {
+            // Fan out in four rows, starting with the ordinary pair of gates.
+            // Only the public relay assigns a numbered seat.
+            let (across, down) = if let Some(seat) = self.lobby.seat {
+                let i = usize::from(seat - 1);
+                ([0., 3.5, -3.5, 7.][i % 4], (i / 4) as f64 * 3.5)
+            } else if self.lobby.guest {
+                (3.5, 0.)
+            } else {
+                return Ok(spawn);
+            };
+            spawn.x += across * spawn.heading.z + down * spawn.heading.x;
+            spawn.z += down * spawn.heading.z - across * spawn.heading.x;
         }
         Ok(spawn)
     }
