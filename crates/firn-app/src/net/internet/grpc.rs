@@ -21,7 +21,8 @@ use bytes::Bytes;
 use h2::{RecvStream, SendStream, client};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Version, header};
 use std::{
-    future::poll_fn, net::SocketAddr, pin::pin, sync::Arc, task::Poll, thread, time::Duration,
+    future::poll_fn, io::ErrorKind, net::SocketAddr, pin::pin, sync::Arc, task::Poll, thread,
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -84,6 +85,28 @@ enum Call {
     Mountain,
 }
 
+#[cfg_attr(test, derive(Debug))]
+enum OpenError {
+    Interrupted,
+    Rejected,
+}
+
+impl From<()> for OpenError {
+    fn from(_: ()) -> Self {
+        Self::Rejected
+    }
+}
+
+impl From<h2::Error> for OpenError {
+    fn from(error: h2::Error) -> Self {
+        if join_reset(&error) {
+            Self::Interrupted
+        } else {
+            Self::Rejected
+        }
+    }
+}
+
 impl Destination {
     fn call(&self) -> Call {
         match self {
@@ -143,7 +166,7 @@ impl Socket {
     ) -> Result<Self, ()>
     where
         T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-        F: Future<Output = Result<T, ()>>,
+        F: Future<Output = Result<T, OpenError>>,
     {
         // KEEP and BEGIN can follow a full window of the departing guest's ACKs.
         let extra = if matches!(destination, Destination::HostGroup) {
@@ -255,7 +278,7 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     destination: Destination,
     to_send: Receiver<Bytes>,
     received: Sender<Packet>,
-    dial: impl Future<Output = Result<T, ()>>,
+    dial: impl Future<Output = Result<T, OpenError>>,
 ) {
     let mut driver = None;
     let kind = destination.call();
@@ -264,8 +287,14 @@ async fn run<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             let io = dial.await?;
             open(io, host, destination, &mut driver).await
         };
-        let (send, body) = timeout(OPEN, opening).await.map_err(drop)??;
-        exchange(send, body, to_send, &received, kind).await
+        match timeout(OPEN, opening).await {
+            Ok(Ok((send, body))) => exchange(send, body, to_send, &received, kind).await,
+            Ok(Err(OpenError::Interrupted)) | Err(_) if kind == Call::Join => {
+                let _ = received.send(Packet::Unavailable).await;
+                Err(())
+            }
+            _ => Err(()),
+        }
     };
     let dropped = async {
         received.closed().await;
@@ -302,8 +331,11 @@ fn fallback(addresses: &mut [SocketAddr]) {
     }
 }
 
-async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
-    let mut addresses: Vec<_> = lookup_host((host, 443)).await.map_err(drop)?.collect();
+async fn dial(host: &str) -> Result<TlsStream<TcpStream>, OpenError> {
+    let mut addresses: Vec<_> = lookup_host((host, 443))
+        .await
+        .map_err(|_| OpenError::Interrupted)?
+        .collect();
     fallback(&mut addresses);
     let mut tcp = None;
     for address in addresses {
@@ -312,8 +344,8 @@ async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
             break;
         }
     }
-    let tcp = tcp.ok_or(())?;
-    tcp.set_nodelay(true).map_err(drop)?;
+    let tcp = tcp.ok_or(OpenError::Interrupted)?;
+    tcp.set_nodelay(true).map_err(|_| OpenError::Interrupted)?;
 
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let provider = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider();
@@ -327,10 +359,16 @@ async fn dial(host: &str) -> Result<TlsStream<TcpStream>, ()> {
     let tls = TlsConnector::from(Arc::new(config))
         .connect(name, tcp)
         .await
-        .map_err(drop)?;
+        .map_err(|error| {
+            if interrupted_io(error.kind()) {
+                OpenError::Interrupted
+            } else {
+                OpenError::Rejected
+            }
+        })?;
     // A server without ALPN completes the handshake without choosing h2.
     if tls.get_ref().1.alpn_protocol() != Some(b"h2".as_slice()) {
-        return Err(());
+        return Err(OpenError::Rejected);
     }
     Ok(tls)
 }
@@ -342,7 +380,7 @@ async fn open<T>(
     host: &str,
     destination: Destination,
     driver: &mut Option<JoinHandle<()>>,
-) -> Result<(SendStream<Bytes>, RecvStream), ()>
+) -> Result<(SendStream<Bytes>, RecvStream), OpenError>
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -352,20 +390,19 @@ where
         .max_send_buffer_size(SEND_BUFFER)
         .max_header_list_size(16 * 1024)
         .handshake::<_, Bytes>(io)
-        .await
-        .map_err(drop)?;
+        .await?;
     *driver = Some(tokio::spawn(async move {
         // The streams report a failed connection.
         let _ = connection.await;
     }));
-    let mut client = client.ready().await.map_err(drop)?;
+    let mut client = client.ready().await?;
     let headers = request(host, destination)?;
-    let (response, mut send) = client.send_request(headers, false).map_err(drop)?;
+    let (response, mut send) = client.send_request(headers, false)?;
     // The relay may hold its headers until it has a first message.
     write(&mut send, encode(Packet::Text("READY".into()))?).await?;
-    let response = response.await.map_err(drop)?;
+    let response = response.await?;
     if !accepted(response.status(), response.headers()) {
-        return Err(());
+        return Err(OpenError::Rejected);
     }
     Ok((send, response.into_body()))
 }
@@ -424,27 +461,32 @@ async fn exchange(
 ) -> Result<(), ()> {
     let sending = async {
         while let Some(message) = to_send.recv().await {
-            timeout(WRITE, write(&mut send, message))
-                .await
-                .map_err(drop)??;
+            match timeout(WRITE, write(&mut send, message)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return join_reset(&error),
+                Err(_) => return true,
+            }
         }
-        Ok::<_, ()>(())
+        false
     };
-    let mut reading = pin!(receive(&mut body, received));
-    let end = match race(async { Some(reading.as_mut().await) }, async {
-        let _ = sending.await;
-        None
+    let mut reading = pin!(receive(&mut body, received, kind));
+    let end = match race(async { Ok(reading.as_mut().await) }, async {
+        Err(sending.await)
     })
     .await
     {
-        Some(end) => end,
-        None if kind == Call::Join => {
+        Ok(end) => end,
+        Err(interrupted) if kind == Call::Join => {
             // A write failure can be the first sign of the same reset or
             // trailer. Give the reader a bounded chance to classify it.
             to_send.close();
-            timeout(FINAL_STATUS, reading).await.unwrap_or(Err(()))
+            match timeout(FINAL_STATUS, reading).await {
+                Ok(end) => end,
+                Err(_) if interrupted => Ok(ReadEnd::Reset),
+                Err(_) => Err(()),
+            }
         }
-        None => Err(()),
+        Err(_) => Err(()),
     };
     if kind == Call::Join {
         to_send.close();
@@ -453,7 +495,7 @@ async fn exchange(
     // Status 8 after admission can instead mean the relay cleared just its seat.
     match (kind, end) {
         (Call::Mountain, Ok(ReadEnd::Unavailable | ReadEnd::Reset))
-        | (Call::Join, Ok(ReadEnd::Exhausted | ReadEnd::Reset)) => {
+        | (Call::Join, Ok(ReadEnd::NotFound | ReadEnd::Exhausted | ReadEnd::Reset)) => {
             // Keep this behind all DATA, even when the worker queue is full.
             let _ = received.send(Packet::Unavailable).await;
         }
@@ -464,25 +506,23 @@ async fn exchange(
 
 /// Never gives h2 more than the relay has made room for. Without this wait,
 /// h2 would queue everything in memory.
-async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(), ()> {
+async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(), h2::Error> {
     while !message.is_empty() {
         stream.reserve_capacity(message.len());
         while stream.capacity() == 0 {
             poll_fn(|cx| stream.poll_capacity(cx))
                 .await
-                .ok_or(())?
-                .map_err(drop)?;
+                .ok_or_else(|| h2::Error::from(h2::Reason::STREAM_CLOSED))??;
         }
         let room = stream.capacity().min(message.len());
-        stream
-            .send_data(message.split_to(room), false)
-            .map_err(drop)?;
+        stream.send_data(message.split_to(room), false)?;
     }
     Ok(())
 }
 
 enum ReadEnd {
     Reset,
+    NotFound,
     Exhausted,
     Unavailable,
 }
@@ -492,25 +532,47 @@ enum ReadEnd {
 fn transient_reset(error: &h2::Error) -> bool {
     error
         .get_io()
-        .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionReset)
+        .is_some_and(|io| io.kind() == ErrorKind::ConnectionReset)
         || (error.is_remote()
             && error.is_reset()
             && error.reason() == Some(h2::Reason::INTERNAL_ERROR))
 }
 
+fn interrupted_io(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::TimedOut
+    )
+}
+
+fn join_reset(error: &h2::Error) -> bool {
+    transient_reset(error) || error.get_io().is_some_and(|io| interrupted_io(io.kind()))
+}
+
 /// Reopens the relay's window only once the worker's queue has every packet
 /// from a chunk, so a slow worker slows the relay instead of using memory.
-async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<ReadEnd, ()> {
+async fn receive(
+    body: &mut RecvStream,
+    received: &Sender<Packet>,
+    kind: Call,
+) -> Result<ReadEnd, ()> {
     let mut decoder = Decoder::default();
+    let mut delivered = false;
     while let Some(chunk) = body.data().await {
         let mut chunk = match chunk {
             Ok(data) => data,
-            Err(e) if decoder.0.is_empty() && transient_reset(&e) => return Ok(ReadEnd::Reset),
+            Err(e)
+                if decoder.0.is_empty()
+                    && (transient_reset(&e) || kind == Call::Join && join_reset(&e)) =>
+            {
+                return Ok(ReadEnd::Reset);
+            }
             Err(_) => return Err(()),
         };
         let size = chunk.len();
         while let Some(packet) = decoder.take(&mut chunk)? {
             received.send(packet).await.map_err(drop)?;
+            delivered = true;
         }
         body.flow_control().release_capacity(size).map_err(drop)?;
     }
@@ -520,6 +582,9 @@ async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Rea
     let trailers = body.trailers().await.map_err(drop)?.ok_or(())?;
     let mut statuses = trailers.get_all("grpc-status").iter();
     match (statuses.next(), statuses.next()) {
+        // Join uses the same rejection for a missing invitation and an
+        // occupied seat. Only a guest reusing its own invite can retry it.
+        (Some(status), None) if status == "5" && !delivered => Ok(ReadEnd::NotFound),
         (Some(status), None) if status == "8" => Ok(ReadEnd::Exhausted),
         (Some(status), None) if status == "14" => Ok(ReadEnd::Unavailable),
         _ => Err(()),
@@ -962,6 +1027,21 @@ mod tests {
     }
 
     #[test]
+    fn private_write_timeout_respects_a_terminal_trailer() {
+        for status in ["0", "14", "7", "3"] {
+            assert_eq!(
+                ending_with_fault(
+                    Destination::Pair(Some("a1".repeat(16))),
+                    &[],
+                    &[],
+                    Some(Failure::StalledWrite(status)),
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn trailers_only_recover_a_complete_public_stream_with_one_status_14() {
         for statuses in [
             &[][..],
@@ -1045,6 +1125,7 @@ mod tests {
     enum Failure {
         Io(std::io::ErrorKind),
         Reset(h2::Reason),
+        StalledWrite(&'static str),
     }
 
     /// Trigger one transport error after the worker has drained the last
@@ -1107,7 +1188,11 @@ mod tests {
             );
             let inject = failure.is_some();
             let relay = tokio::spawn(async move {
-                let mut connection = h2::server::handshake(far).await.unwrap();
+                let mut connection = h2::server::Builder::new()
+                    .initial_window_size(1024)
+                    .handshake::<_, Bytes>(far)
+                    .await
+                    .unwrap();
                 let (request, mut respond) = connection.accept().await.unwrap().unwrap();
                 tokio::spawn(async move { while let Some(Ok(_)) = connection.accept().await {} });
                 let mut body = request.into_body();
@@ -1125,7 +1210,7 @@ mod tests {
                 }
                 write(&mut send, Bytes::from_static(tail)).await.unwrap();
                 if inject {
-                    return Some(send);
+                    return Some((send, body));
                 }
                 if trailers.is_empty() {
                     send.send_data(Bytes::new(), true).unwrap();
@@ -1136,7 +1221,7 @@ mod tests {
             });
             let mut driver = None;
             let (send, body) = open(near, HOST, destination, &mut driver).await.unwrap();
-            let (_outgoing, to_send) = mpsc::channel(1);
+            let (outgoing, to_send) = mpsc::channel(1);
             let (received, mut incoming) = mpsc::channel(1);
             let call =
                 tokio::spawn(async move { exchange(send, body, to_send, &received, kind).await });
@@ -1146,7 +1231,18 @@ mod tests {
             }
             match failure {
                 Some(Failure::Io(error)) => fail.send(error).unwrap(),
-                Some(Failure::Reset(reason)) => live.as_mut().unwrap().send_reset(reason),
+                Some(Failure::Reset(reason)) => live.as_mut().unwrap().0.send_reset(reason),
+                Some(Failure::StalledWrite(status)) => {
+                    // The server never replenishes the upload window. Wait
+                    // for the client to stop writing before ending the call.
+                    outgoing.send(Bytes::from(vec![0; 2048])).await.unwrap();
+                    timeout(WRITE + Duration::from_secs(1), outgoing.closed())
+                        .await
+                        .unwrap();
+                    let mut trailers = HeaderMap::new();
+                    trailers.insert("grpc-status", HeaderValue::from_static(status));
+                    live.as_mut().unwrap().0.send_trailers(trailers).unwrap();
+                }
                 None => {}
             }
             let end = timeout(Duration::from_secs(3), incoming.recv())

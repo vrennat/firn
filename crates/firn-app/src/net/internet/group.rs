@@ -10,7 +10,8 @@ const HOST_ENDED: &str = "Your invite ended. Disconnect to get a new code.";
 pub(super) struct Inbox {
     pub(super) pairing: Pairing,
     // A game that slept through reconnection still learns of the handoff
-    // before the new pairing's Opened and first greeting.
+    // before the new pairing's Opened and first greeting. The game may
+    // have slept through the first Opened too.
     pub(super) rejoining: bool,
 }
 
@@ -28,8 +29,10 @@ pub(super) enum Pairing {
 
 impl Inbox {
     pub(super) fn rejoin(&mut self) {
-        self.pairing = Pairing::Matching;
-        self.rejoining = true;
+        if !matches!(self.pairing, Pairing::Matching) {
+            self.pairing = Pairing::Matching;
+            self.rejoining = true;
+        }
     }
 
     pub(super) fn next(
@@ -320,13 +323,16 @@ mod tests {
         pair(&mut host, at(17), 2);
         assert_eq!(room.next(), Some(Event::Opened));
         assert_eq!(room.invitation(), None);
-        assert_eq!(tick(&mut host, at(62), None), Ok(vec![]));
-        assert_eq!(tick(&mut host, at(77), Some(text("VACANT"))), Ok(vec![]));
+        assert_eq!(host.session.until, at(82));
+        // The relay times out the first greeting at 60 s. Its VACANT
+        // still fits in the host's 65 s deadline with four seconds in transit.
+        assert_eq!(tick(&mut host, at(81), None), Ok(vec![]));
+        assert_eq!(tick(&mut host, at(81), Some(text("VACANT"))), Ok(vec![]));
         assert_eq!(room.next(), Some(Event::Closed));
         assert_eq!(room.next(), None);
         assert_eq!(room.invitation(), Some(code.as_str()));
         assert!(!state.stop.load(Relaxed));
-        pair(&mut host, at(78), 3);
+        pair(&mut host, at(82), 3);
         assert_eq!(room.next(), Some(Event::Opened));
         assert_eq!(
             tick(&mut host, at(123), Some(Packet::Binary(hello(3)))),
