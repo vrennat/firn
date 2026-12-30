@@ -3,6 +3,7 @@
 use super::*;
 use crate::game::trail::TrailPoint;
 
+mod routes;
 mod visitors;
 
 pub(super) const INK: Color32 = Color32::from_rgb(23, 48, 62);
@@ -97,7 +98,7 @@ fn lifts(p: &Painter, view: &Projection, game: &GameSession, s: f32) {
     }
 }
 
-fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
+fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32, projected: &[Vec<Pos2>]) {
     let place = game.mapped_place();
     let selected = game.map.preview_run();
     if let Some(world) = game.ride.hill.world() {
@@ -116,7 +117,7 @@ fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
         .filter(|i| *i != selected)
         .chain(std::iter::once(selected))
     {
-        let points: Vec<_> = place.lines[i].1.iter().map(|&v| view.at(v)).collect();
+        let points = &projected[i];
         let active = i == selected;
         let weight = if active { 3.8 } else { 1.7 } * s;
         let ink = if active {
@@ -132,29 +133,32 @@ fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
             p.add(Shape::line(points.clone(), Stroke::new(weight, ink)));
         } else {
             p.extend(Shape::dashed_line(
-                &points,
+                points,
                 Stroke::new(weight, ink),
                 6. * s,
                 3.5 * s,
             ));
         }
         if active {
-            let mut last = 0.;
-            for leg in points.windows(2) {
-                last += leg[0].distance(leg[1]);
-                if last < 84. * s {
-                    continue;
-                }
-                let tip = leg[1];
-                let axis = (tip - leg[0]).normalized() * s;
-                let base = tip - axis * 7.;
-                let side = axis.rot90() * 4.5;
-                p.add(Shape::line(
-                    vec![base - side, tip, base + side],
-                    Stroke::new(2. * s, ink),
-                ));
-                last = 0.;
-            }
+            let room = p.clip_rect().expand(10. * s);
+            routes::chevrons(
+                &place.lines[i].1,
+                points,
+                view.px,
+                s,
+                |tip, along, opacity| {
+                    if !room.contains(tip) {
+                        return;
+                    }
+                    let axis = along.normalized() * s;
+                    let base = tip - axis * 7.;
+                    let side = axis.rot90() * 4.5;
+                    p.add(Shape::line(
+                        vec![base - side, tip, base + side],
+                        Stroke::new(2. * s, ink.gamma_multiply(opacity)),
+                    ));
+                },
+            );
             if let Some(&end) = points.last() {
                 p.circle(end, 4. * s, ink, Stroke::new(1.5 * s, PAPER));
             }
@@ -255,8 +259,8 @@ fn gates(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
 
 fn numbers(
     p: &Painter,
-    game: &GameSession,
-    view: &Projection,
+    projected: &[Vec<Pos2>],
+    selected: usize,
     s: f32,
     occupied: &mut Vec<Pos2>,
 ) -> Option<usize> {
@@ -267,19 +271,9 @@ fn numbers(
             .then(|| i.pointer.interact_pos())
             .flatten()
     });
-    let place = game.mapped_place();
-    let selected = game.map.preview_run();
-    for i in std::iter::once(selected).chain((0..place.lines.len()).filter(|i| *i != selected)) {
-        let line = &place.lines[i].1;
-        let room = p.clip_rect().shrink(13. * s);
-        // Prefer a point a little way down the route, past summit furniture.
-        let skip = line.len() / 10;
-        let location = line[skip..]
-            .iter()
-            .chain(line[..skip].iter())
-            .map(|&v| view.at(v))
-            .find(|&q| room.contains(q) && occupied.iter().all(|r| r.distance(q) > 28. * s));
-        if let Some(at) = location {
+    let room = p.clip_rect().shrink(13. * s);
+    for i in std::iter::once(selected).chain((0..projected.len()).filter(|i| *i != selected)) {
+        if let Some(at) = routes::number_at(&projected[i], room, occupied, 28. * s) {
             occupied.push(at);
             if click.is_some_and(|pt| pt.distance(at) < 13. * s) {
                 hit = Some(i);
@@ -350,7 +344,13 @@ pub(super) fn paint(
     view: &Projection,
     s: f32,
 ) -> Option<UiCommand> {
-    lines(p, game, view, s);
+    let projected: Vec<_> = game
+        .mapped_place()
+        .lines
+        .iter()
+        .map(|(_, line)| line.iter().map(|&v| view.at(v)).collect())
+        .collect();
+    lines(p, game, view, s, &projected);
     lifts(p, view, game, s);
     features(p, game, view, s);
     gates(p, game, view, s);
@@ -377,7 +377,7 @@ pub(super) fn paint(
         .collect();
     let positions = game.other_skiers().map(project);
     let rider = visitors::paint(p, positions, &live, map.target, here, s, &mut avoid);
-    let run = numbers(p, game, view, s, &mut avoid);
+    let run = numbers(p, &projected, map.preview_run(), s, &mut avoid);
     stations(p, game, view, s, &avoid);
     if let Some(ascent) = map.ascent {
         let start = view.at(ascent.lift.bottom);

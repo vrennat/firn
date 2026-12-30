@@ -90,12 +90,14 @@ fn markers(
         }
         let safe = Rect::from_center_size(here, rect.size()).expand(18. * s);
         let options = [
-            pos2(safe.left(), centre.y),
-            pos2(safe.right(), centre.y),
             pos2(centre.x, safe.top()),
             pos2(centre.x, safe.bottom()),
+            pos2(safe.left(), centre.y),
+            pos2(safe.right(), centre.y),
         ];
-        let nearest = options
+        // Prefer the same side until space runs out. Choosing the shortest
+        // shift makes a group jump across the arrow as its centre passes us.
+        let placement = options
             .into_iter()
             .map(|p| Rect::from_center_size(p, rect.size()))
             .filter(|r| room.contains_rect(*r))
@@ -104,10 +106,15 @@ fn markers(
                     .iter()
                     .enumerate()
                     .any(|(j, m)| i != j && m.rect().intersects(*r));
-                (blocked, r.center().distance(centre).round() as i32)
+                let fallback = if blocked {
+                    r.center().distance(centre).round() as i32
+                } else {
+                    0
+                };
+                (blocked, fallback)
             });
-        if let Some(side) = nearest {
-            markers[i].centre = side.center();
+        if let Some(rect) = placement {
+            markers[i].centre = rect.center();
         }
     }
     markers
@@ -196,6 +203,31 @@ mod tests {
                 assert!(marker.rect().clamp(here).distance(here) >= 15. * 0.85);
             }
         }
+    }
+
+    #[test]
+    fn a_live_group_passing_under_the_arrow_keeps_its_attachment_side() {
+        let room = Rect::from_min_max(Pos2::ZERO, pos2(400., 300.));
+        let here = room.center();
+        let mut prior = None::<Pos2>;
+        let mut max_step = 0_f32;
+        for frame in 0..=120 {
+            let at = here + vec2(frame as f32 / 80., frame as f32 / 60. - 1.);
+            let seats = [(3, at), (9, at)];
+            let shown = markers([at, at].into_iter(), &seats, room, here, 1.);
+            assert_eq!(shown.len(), 1);
+            let marker = &shown[0];
+            assert_eq!(
+                (marker.at, marker.count, &marker.seats[..]),
+                (at, 2, &[3_u8, 9][..])
+            );
+            assert!(marker.centre.y < here.y && room.contains_rect(marker.rect()));
+            if let Some(prev) = prior.replace(marker.centre) {
+                max_step = max_step.max(marker.centre.distance(prev));
+            }
+        }
+        println!("120 group steps: count moved at most {max_step:.3} pt");
+        assert!(max_step < 0.02);
     }
 
     #[test]
