@@ -2,7 +2,9 @@
 //! running through the quiet parts, and no assumption of a fixed tempo.
 mod beats;
 mod sections;
+mod spectrum;
 use super::{decode::Song, energy::Energy};
+pub(super) use spectrum::Window;
 
 pub(super) const HZ: usize = 100;
 /// Even on a fast track, leave time for the skier to set another edge.
@@ -19,7 +21,9 @@ pub(super) struct Accent {
 pub(super) struct Chart {
     pub accents: Vec<Accent>,
     pub beats: Vec<f64>,
+    strokes: Vec<beats::Stroke>,
     light: Vec<Energy>,
+    spectrogram: spectrum::Spectrogram,
     sections: Vec<sections::Section>,
 }
 
@@ -48,6 +52,11 @@ impl Chart {
             rise.push(attack);
         }
         let mut light = Energy::read(&levels, &rise, floor);
+        let spectrogram = if peak > floor {
+            spectrum::measure(song, &mut light, floor, cancel)?
+        } else {
+            spectrum::Spectrogram::default()
+        };
         let mut accents = Vec::new();
         let mut first = 0;
         for (i, &amount) in rise.iter().enumerate() {
@@ -76,6 +85,7 @@ impl Chart {
         }
         cancel.check()?;
         let sections = sections::read(&levels, &rise, floor, &beats, &accents);
+        let strokes = beats::strokes(&rise, &levels);
         // Integrate velocity once on the song clock. A beat carries the
         // curtains forward instead of strobing the entire sky. Seeking
         // to the same sample always returns exactly the same shapes.
@@ -92,9 +102,53 @@ impl Chart {
         Ok(Self {
             accents,
             light,
+            spectrogram,
             sections,
+            strokes,
             beats,
         })
+    }
+
+    pub fn spectrogram(&self, seconds: f64, out: &mut Window) {
+        self.spectrogram.window(seconds, out);
+    }
+
+    /// Four strokes span the last 600 ms, including the subdivisions
+    /// too close to one another for a playable turn.
+    pub fn strokes(&self, now: f64) -> [glam::Vec4; 4] {
+        let end = self.strokes.partition_point(|s| s.at <= now);
+        let mut rows = [glam::Vec4::ZERO; 4];
+        for (row, hit) in rows.iter_mut().zip(self.strokes[..end].iter().rev()) {
+            let age = (now - hit.at) as f32;
+            if age >= 0.6 {
+                break;
+            }
+            *row = glam::Vec4::new(age, hit.strength, hit.bass, hit.bright);
+        }
+        rows
+    }
+
+    /// The broad shape follows the balance of the last second of
+    /// audio. Use song time so a seek and a slow frame agree, and
+    /// leave the individual peaks free to respond to the latest hit.
+    pub fn balance(&self, seconds: f64) -> glam::Vec4 {
+        if seconds < 0. {
+            return glam::Vec4::ZERO;
+        }
+        let end = ((seconds * HZ as f64) as usize + 1).min(self.light.len());
+        let span = &self.light[end.saturating_sub(HZ)..end];
+        let mut mix = glam::Vec4::ZERO;
+        for energy in span {
+            let [low, mid, high] = energy.spectrum;
+            let bass = 0.5 * low.x + 0.125 * low.element_sum();
+            mix += glam::Vec4::new(
+                bass,
+                0.25 * mid.element_sum(),
+                0.25 * high.element_sum(),
+                energy.pulse,
+            );
+        }
+        mix / HZ as f32
     }
 
     pub fn palette(&self, seconds: f64) -> [glam::Vec3; 2] {
@@ -147,6 +201,7 @@ impl Chart {
                 level: 0.,
                 pulse: 0.,
                 gust: 0.,
+                spectrum: Default::default(),
                 ..a
             };
         }
@@ -196,6 +251,8 @@ mod tests {
     #[test]
     fn a_takeoff_preserves_an_existing_accent_with_a_close_pickup() {
         let mut chart = Chart {
+            strokes: vec![],
+            spectrogram: Default::default(),
             accents: [4.8, 5.0]
                 .map(|at| Accent {
                     at,
@@ -225,6 +282,8 @@ mod tests {
         // A change of timbre at constant level. The two pickups
         // straddle it, close enough that either could steal the jump.
         let mut chart = Chart {
+            strokes: vec![],
+            spectrogram: Default::default(),
             accents: vec![event(5.65), event(6.35), event(11.1)],
             beats: vec![6.],
             light: vec![
@@ -247,6 +306,27 @@ mod tests {
         let times = chart.accents.iter().map(|a| a.at).collect::<Vec<_>>();
         assert_eq!(times, [6., 11.1]);
         assert_eq!(chart.accents[1].strength, 0.8);
+    }
+
+    #[test]
+    fn close_attacks_travel_across_the_snow_without_adding_scoring_windows() {
+        let mut song = Song {
+            rate: 8000,
+            frames: vec![[0; 2]; 32000],
+        };
+        for step in 0..4 {
+            song.frames[8000 + 1440 * step] = [25_000; 2];
+        }
+        let chart = Chart::read(&song);
+        let rows = chart.strokes(1.55);
+        assert!(rows.iter().all(|row| row.y > 0.));
+        assert!((rows[0].x - 0.01).abs() < 0.011);
+        assert_eq!(chart.accents.len(), 1);
+        assert_eq!(chart.strokes(0.99), [glam::Vec4::ZERO; 4]);
+        assert_eq!(chart.strokes(2.3), [glam::Vec4::ZERO; 4]);
+        assert_eq!(chart.strokes(1.55), rows);
+        assert!(chart.balance(1.55).w > 0.);
+        assert_eq!(chart.balance(0.75), glam::Vec4::ZERO);
     }
 
     #[test]
@@ -286,6 +366,9 @@ mod tests {
         let chart = Chart::read(&song);
         assert_eq!(chart.light(-0.02).pulse, 0.);
         assert_eq!(chart.light(-0.02).level, 0.);
+        assert_eq!(chart.light(-0.02).spectrum, [glam::Vec4::ZERO; 3]);
+        assert_eq!(chart.balance(-0.02), glam::Vec4::ZERO);
+        assert!(chart.balance(0.01).max_element() > 0.);
         assert!(chart.light(0.01).pulse > 0.1);
         assert_eq!(chart.light(0.4).presence, 1.);
         assert_eq!(chart.light(3.5).presence, 0.);

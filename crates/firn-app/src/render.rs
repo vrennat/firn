@@ -1269,17 +1269,20 @@ impl Renderer {
             self.particles
                 .draw_grains(&mut pass, &self.groups[0], &self.light);
         }
+        // Colour the ridge while resolved alpha still describes the skier.
+        // The powder pass reuses alpha for its optical depth and belongs
+        // in front of both the snow and the projected lights.
+        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+        self.afterglow.draw(&mut enc, t);
         {
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 timestamp_writes: self.timer.as_ref().and_then(|t| t.writes(19)),
-                color_attachments: &[attachment(hdr, None, LoadOp::Load)],
+                color_attachments: &[attachment(&t.hdr, None, LoadOp::Load)],
                 ..Default::default()
             });
             self.particles
                 .draw_puffs(&g.device, &mut pass, t, &self.groups[0], &self.light);
         }
-        #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
-        self.afterglow.draw(&mut enc, t);
         self.post.run(
             g,
             &mut enc,

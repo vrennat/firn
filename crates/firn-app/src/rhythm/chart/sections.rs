@@ -10,13 +10,14 @@ pub(super) struct Section {
 }
 
 // Matched pairs for the valley and the aurora hem, in linear light.
-// Blue ice, emerald, midnight, sea glass and the pale arctic dawn.
+// Keep the opening on blue ice. Give each return a recognisable
+// tint, from fresh spruce through violet curtains to a sunlit rim.
 const POLAR: [[Vec3; 2]; 5] = [
     [Vec3::new(0.007, 0.136, 0.94), Vec3::new(0.023, 0.94, 0.79)],
-    [Vec3::new(0.002, 0.36, 0.44), Vec3::new(0.16, 0.99, 0.095)],
-    [Vec3::new(0.058, 0.079, 0.94), Vec3::new(0.076, 0.53, 1.)],
-    [Vec3::new(0.005, 0.3, 0.78), Vec3::new(0.004, 0.99, 0.36)],
-    [Vec3::new(0.012, 0.20, 0.61), Vec3::new(0.46, 0.94, 0.99)],
+    [Vec3::new(0.002, 0.30, 0.36), Vec3::new(0.31, 1.01, 0.035)],
+    [Vec3::new(0.18, 0.037, 0.91), Vec3::new(0.044, 0.79, 1.08)],
+    [Vec3::new(0.060, 0.044, 0.83), Vec3::new(1.04, 0.29, 0.007)],
+    [Vec3::new(0.001, 0.23, 0.51), Vec3::new(0.93, 0.76, 0.018)],
 ];
 
 pub(super) fn palette(sections: &[Section], at: f64) -> [Vec3; 2] {

@@ -9,6 +9,7 @@ struct Lights {
     body: vec4f,
     along: vec4f,
     reward: vec4f,
+    touchdown: vec4f,
     lip: vec4f,
     rail: array<vec4f,2>,
     waves: array<vec4f,9>,
@@ -18,13 +19,20 @@ struct Lights {
     prism: vec4f,
     bend: vec4f,
     flight: vec4f,
-    bases: array<vec4f,4>,
     ridges: array<vec4f,28>,
     arches: array<vec4f,6>,
     gates: array<vec4f,8>,
     fork: vec4f,
+    ice: array<vec4f,4>,
+    ripple: vec4f,
     sky: array<vec4f,2>,
     snow: vec4f,
+    spectrum: array<vec4f,3>,
+    spectrogram: array<vec4u,288>, // 48 rows of 24 (body, crest) pairs
+    fans: array<vec4f,9>,
+    velocity: vec4f,
+    balance: vec4f,
+    strokes: array<vec4f,4>,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;
@@ -49,7 +57,7 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let side = vec3f(song.along.y,0.,-song.along.x)*select(1.,-1.,ski == 2u);
     let spread = 1.-exp(-elapsed*7.);
     let air = mix(song.music.w,sample.accent.z,.44);
-    let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w) +
+    let fan = spread*(.12 + .26*sample.accent.y + .24*sample.right.w + .23*song.prism.x) +
         air*(.91+.35*song.along.z)*smoothstep(.0,.26,elapsed);
     return tail + side*fan + vec3f(0.,.055*spread-air*.95*elapsed*elapsed+.17*spread*sample.accent.x,0.);
 }
@@ -63,13 +71,24 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let arches=select(0u,6u*32u*6u,song.prism.y>.5);
     let curtains=select(0u,2u*100u*6u,song.prism.y>.5);
     let wind=select(0u,12u*18u*6u,song.prism.y>.5);
-    let scenery=select(0u,icicles+arches+curtains+wind+8u*6u,song.prism.x>.5);
+    let fans=select(0u,9u*144u,song.prism.y>.5);
+    let shards=select(0u,9u*288u*5u,song.prism.y>.5);
+    let rings=select(0u,9u*12u,song.prism.y>.5);
+    let currents=select(0u,4u*200u*6u,song.prism.y>.5);
+    let scenery=select(0u,icicles+arches+curtains+wind+currents+fans+rings+shards+8u*6u+4u*24u,song.prism.x>.5);
     if i-3u<scenery {
         if i-3u<icicles {return iceBlade(i-3u);}
         if i-3u<icicles+arches {return flareWing(i-3u-icicles);}
         if i-3u<icicles+arches+curtains {return boreal(i-3u-icicles-arches);}
         if i-3u<icicles+arches+curtains+wind {return spindrift(i-3u-icicles-arches-curtains);}
-        return post(i-3u-icicles-arches-curtains-wind);
+        let rest=i-3u-icicles-arches-curtains-wind;
+        if rest<shards {return iceFan(rest);}
+        if rest<shards+currents {return current(rest-shards);}
+        let k=rest-shards-currents;
+        if k<fans {return swell(k);}
+        if k<fans+rings {return airCue(k-fans);}
+        if k<fans+rings+8u*6u {return post(k-fans-rings);}
+        return crystal(k-fans-rings-8u*6u);
     }
     let index = i-3u-scenery;
     let j = index % 6u;
@@ -89,9 +108,10 @@ fn strand(i:u32, ski:u32) -> vec3f {
         let travel = velocity + gravity*age - metal*skier;
         let axis = normalize(cross(path,travel) + vec3f(.00001));
         let t = f32(along)*2.-1.;
-        let radius=(.013+.011*chip.velocity.w)*(1.+.64*song.prism.x);
+        let gem=chip.velocity.w<0.;
+        let radius=select(.013+.011*chip.velocity.w,.009-.026*chip.velocity.w,gem)*(1.+.64*song.prism.x);
         let halfSize = mix(radius,.028+.007*t,metal);
-        let exposure=.009+metal*(.009+.009*sin(116.*chip.velocity.w));
+        let exposure=select(.009,.007,gem)+metal*(.009+.009*sin(116.*chip.velocity.w));
         let clip = onScreen(path + t*travel*exposure + u*halfSize*axis);
         return Glider(clip, vec4f(u,t,age,chip.velocity.w),3u,1.);
     }
@@ -108,7 +128,8 @@ fn strand(i:u32, ski:u32) -> vec3f {
     let chain = song.tails[n].accent.w;
     let spread = .12 + .04*song.music.w + .053*rail + .028*song.along.z + .277*light + .055*chain;
     // Grow from the ski base to full width over the first few metres.
-    let ribbon = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,.119,age))*
+    let growth = mix(.119,.148,song.prism.x);
+    let ribbon = spread*(1.-.69*saturate(age))*(.038+.962*smoothstep(0.,growth,age))*
         (1.+song.prism.x*(1.02+.94*song.music.w+.26*song.timing.w));
     // A flip can carry an older part of the trail right through the
     // lens. Bound the angle it covers without cutting the strip in two.
@@ -197,6 +218,11 @@ fn parkLight(w:vec3f, foot:f32) -> vec3f {
     return c;
 }
 
+fn ring(delta:vec2f, age:f32, size:f32, foot:f32)->f32 {
+    let dt = length(delta) - size*(1.-exp(-age*3.7));
+    return brush(dt,.166+foot*.39)+.239*brush(dt-.88,.108+foot*.36);
+}
+
 // A pulse is a contour on the visible surface, timed relative to the
 // boots. Its distance varies with travel speed and shrinks to zero on beat.
 fn contour(w:vec3f,foot:f32)->vec3f {
@@ -223,7 +249,8 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let band = brush(dy,.128+min(foot*.47,.28));
         let hair = brush(dy+.62,.041+min(foot*.33,.17));
         let wing = brush(dy,.49)*.174;
-        let paint = mix(cold,mint,smoothstep(.36,.57,a.w));
+        let hue = select(a.w,-1.-a.w,a.w<0.);
+        let paint = mix(cold,mint,smoothstep(.36,.57,hue));
         color += paint*vis*notch*(band+wing+hair*.49)*(.55+.31*a.z);
         // A new beat passes through the feet and rolls away sideways.
         // This is a moving ring on the snow, not a whole-screen flash.
@@ -238,15 +265,37 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             color+=paint*sweep*fade*(.366+.224*a.z)*(1.-song.music.w)*sides;
         }
     }
-    // Mid-air scores travel on the ski ribbons. Projecting those
-    // circles onto the catch would make them vanish on touchdown.
-    if song.along.z > 0. && song.along.w != 2. {
-        let age = song.reward.z;
-        let size = 5.+song.along.w*1.28;
-        let dt = length(w.xz-song.reward.xy) - size*(1.-exp(-age*3.7));
-        let radius = brush(dt,.166+foot*.39)+.239*brush(dt-.88,.108+foot*.36);
+    // On regular mountains, keep the landing ring at the contact point.
+    let land = song.touchdown;
+    if land.w > 0. && song.prism.x < .5 {
+        color += .56*vec3f(.61,1.,.45)*land.w*ring(w.xz-land.xy,land.z,8.84,foot);
+    }
+    // A scored gate launches two feathered wakes. The first few metres
+    // move with the boots so the chase camera can see the contact.
+    if song.along.z>0. && abs(song.body.w)>.5 {
+        let age=song.reward.z;
+        let travelled=1.-exp(-3.6*age);
+        let side=-dot(delta,across);
+        let hand=smoothstep(-1.6,1.6,side);
+        let tint=mix(cold,mint,hand);
+        let arc=3.6+travelled*10.-x*.79+1.6*sin(.76*x-5.9*age);
+        let sweep=brush(z-arc,.31+.54*foot);
+        let aura=brush(z-arc,1.62);
+        let rake=abs(fract((z-arc+x)*.51)-.5);
+        let feathers=brush(rake,.085+.21*foot)*brush(z-arc+2.3,1.83);
+        let lead=1.-smoothstep(1.3,4.7,z-arc);
+        let clear=smoothstep(.68,2.28,x)*(1.-smoothstep(10.,18.,x))*lead;
+        let flourish=.48+.53*smoothstep(-.5,.5,sign(side)*song.body.w);
+        let line=tint*(.72*sweep+.31*aura+.73*feathers)+vec3f(.15,.34,.40)*sweep;
+        color+=line*(song.along.z*flourish*clear*(1.-song.music.w));
+    }
+    // Only edges and rail contacts draw a second arc on the snow.
+    // Mid-air scores travel on the ski ribbons.
+    if song.along.z > 0. && song.along.w < 2. {
+        let delta = w.xz-song.reward.xy;
+        let radius = ring(delta,song.reward.z,5.+song.along.w*1.28,foot);
         let turn=song.body.w;
-        let side=-dot(w.xz-song.reward.xy,across)*turn;
+        let side=-dot(delta,across)*turn;
         let flare=mix(cold,mint,.5+.5*turn);
         let fill=mix(mint,vec3f(.61,1.,.45),song.along.w/3.);
         let arc=select(.56*fill,flare*smoothstep(.39,1.47,side),abs(turn)>.5);
@@ -255,7 +304,16 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     return color;
 }
 
+// The fullscreen triangle replaces a clear target. Its alpha carries
+// Firn's blur mask (zero on the skier). Only the glowing geometry over
+// that picture uses opacity, with premultiplied colour for the blend.
 @fragment fn afterglow(v:Glider) -> @location(0) vec4f {
+    let c=illuminate(v);
+    let a=saturate(c.a);
+    return select(vec4f(c.rgb*a,a),c,v.ski==0u);
+}
+
+fn illuminate(v:Glider) -> vec4f {
     let pixel = vec2i(v.pos.xy);
     let z = textureLoad(mountainDepth,pixel,0);
     let d = .06/max(z,.00001);
@@ -263,9 +321,11 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     let look = lookAlong(xy);
     let p = look*d;
     let w = p+frame.eye.xyz;
-    let dx = dpdx(w);
-    let dy = dpdy(w);
-    let foot = min(1.,length(fwidth(w.xz)));
+    // Measure the footprint in camera-relative metres to keep precision
+    // on a slope extending tens of kilometres from the start.
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let foot = min(1.,length(abs(dx.xz)+abs(dy.xz)));
     let panelPixel=clamp(.57*length(fwidth(v.uv.xy)),.002,.073);
     let mixIn = song.timing.y*(1.-song.counts.z);
     let subject = smoothstep(.91,1.35,length(w-song.body.xyz));
@@ -280,6 +340,25 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let gap=length(relative-ray*dot(ray,relative));
         let clear=smoothstep(.54,1.97,gap);
         var shade=v.uv;
+        if v.ski==13u {
+            shade=fanFacet(v.uv,v.halfWidth);
+            shade.w*=clear*smoothstep(5.,18.,1./v.pos.w);
+        }
+        if v.ski==12u {
+            shade=filaments(v.uv,panelPixel);
+            shade.w*=clear*smoothstep(8.,22.,1./v.pos.w);
+        }
+        if v.ski==11u {
+            shade.w*=smoothstep(.29,.61,gap)*smoothstep(.65,1.65,1./v.pos.w);
+        }
+        if v.ski==10u {
+            shade=sundog(v.uv,v.halfWidth);
+            shade.w*=smoothstep(.64,1.15,gap)*smoothstep(1.1,2.6,1./v.pos.w);
+        }
+        if v.ski==9u {
+            shade=crestLight(v.uv);
+            shade.w*=clear*smoothstep(5.,13.,1./v.pos.w);
+        }
         if v.ski==8u {
             shade=pennant(v.uv,panelPixel);
             shade.w*=smoothstep(.36,.83,gap)*smoothstep(.75,2.65,1./v.pos.w);
@@ -293,7 +372,7 @@ fn contour(w:vec3f,foot:f32)->vec3f {
             let sweep=brush(sin(.19*(q.y-song.prism.w)+.065*span-.76*song.timing.x),.183);
             let color=shade.rgb+heat*(rim*(.056+.17*sweep)+.008*sweep)*
                 (.235+song.timing.w*.21+song.music.x*.25);
-            shade=vec4f(color,visible);
+            shade=vec4f(clearIce(color,song.timing.y*.71),visible);
         }
         if v.ski==7u {
             let edge=abs(v.uv.x);
@@ -323,6 +402,13 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let tip = saturate(1.-dot(v.uv.xy,v.uv.xy));
         let visible = smoothstep(.0,.042,age)*(1.-smoothstep(.09,.58,age));
         let clear = (1.-smoothstep(.015,.08,1./v.pos.w-d))*smoothstep(.8,2.6,1./v.pos.w);
+        if v.uv.w < 0. {
+            let cut=abs(v.uv.x)+abs(v.uv.y)*1.15;
+            let tint=mix(vec3f(1.38,.52,.07),vec3f(.92,1.,.72),-v.uv.w);
+            let facet=select(.68,1.08,v.uv.x>0.)+.31*tip;
+            let edge=1.-smoothstep(.81,1.,cut);
+            return vec4f(tint*daylight()*facet,edge*visible*clear*mixIn*subject);
+        }
         let ice = mix(vec3f(.03,.62,1.),vec3f(.054,1.,.27),v.uv.w);
         let lime = vec3f(.51,1.,.33);
         let ink = mix(ice,lime,smoothstep(.65,.84,v.uv.w));
@@ -330,8 +416,8 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let along=1.-abs(v.uv.y);
         let streak=brush(v.uv.x,.068+.096*along)*smoothstep(0.,.51,along);
         let halo=brush(v.uv.x,.33)*along;
-        let hot=mix(vec3f(.99,.18,.008),vec3f(1.,.84,.16),smoothstep(.85,.99,v.uv.w));
-        let jet=hot*(1.04+.58*halo)+vec3f(.48,.27,.076)*streak;
+        let hot=mix(vec3f(.13,.64,1.),vec3f(.58,1.,.87),smoothstep(.85,.99,v.uv.w));
+        let jet=hot*(.91+.36*halo)+vec3f(.28,.41,.47)*streak;
         let tint=mix(ink*1.7+.22*tip,jet,metal);
         let alpha=mix(tip,min(1.,.96*streak+.22*halo),metal);
         let free=mix(subject,smoothstep(.36,.87,length(w-song.body.xyz)),metal);
@@ -340,33 +426,47 @@ fn contour(w:vec3f,foot:f32)->vec3f {
     if v.ski != 0u {
         let u = abs(v.uv.x)/max(.0001,v.halfWidth);
         let age = max(0.,v.uv.y);
-        let tail = (1.-smoothstep(.04,1.035,age))*smoothstep(.0,.067,age);
+        // Leave clean snow between the bindings and their wake.
+        // On a box the skier and the sliding edge are the whole cue.
+        let lift=saturate(song.music.w);
+        let space=mix(.044,.082,saturate(v.uv.z))-lift*.023;
+        let wake=smoothstep(space,space+mix(.088,.045,lift),age);
+        let tail = (1.-smoothstep(.14,1.035,age))*mix(smoothstep(0.,.067,age),wake,song.prism.x)
+            *(1.-.83*v.uv.z*song.prism.x);
         let hidden = 1.-smoothstep(.07,.25,1./v.pos.w-d);
-        let bright = brush(u,.128) + .51*brush(u,.395);
+        let bright = brush(u,.128) + .51*brush(u,.395) + song.prism.x*.15*brush(u,.58);
         let hot = v.uv.w;
         let flare = .081*sin(age*14.+f32(v.ski)*2.+hot*3.7)*song.prism.x;
         let echo = brush(u-.39-flare,.065)*song.reward.w;
         let lime = vec3f(.52,.97,.23);
-        let spray = mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),f32(v.ski-1u));
+        let hand=f32(v.ski-1u);
+        let spray = mix(mix(vec3f(.003,.37,1.),vec3f(.019,1.,.316),hand),
+            polarDye(hand),song.prism.x*.84);
         let ink = mix(spray,lime,v.uv.z*.82);
         let edge=select(-1.,1.,v.ski==2u);
         let lean=max(0.,song.body.w*edge);
         let c = ink*(.69+1.21*hot+(.32+.55*lean)*song.along.z) + vec3f(.22*brush(u,.068)+.44*echo);
         let a = min(.94,bright+.42*echo+.18*song.prism.x*brush(u-.41-flare,.11))*(1.-smoothstep(.67,1.,u));
-        // Keep the glow at the ski ends. Leave the body and the
-        // space it is turning through clear even against the sky.
+        // Leave the skier clear even when silhouetted against the sky.
         let body=song.body.xyz-frame.eye.xyz;
         let ray=normalize(look);
         let gap=length(body-ray*dot(body,ray));
         let near=smoothstep(.45,2.48,1./v.pos.w);
         let suit=smoothstep(.37,.88,length(w-song.body.xyz));
-        let aperture=near*suit*(.09+.91*smoothstep(.39,1.04,gap));
+        let clearFeet=smoothstep(.90,1.46,length(w-song.feet.xyz));
+        let aperture=near*suit*clearFeet*smoothstep(.34,.85,gap);
         return vec4f(c*daylight()*(1.+song.prism.x*.15),a*tail*mixIn*hidden*mix(subject,aperture,song.prism.x));
     }
-    let source = textureLoad(original,pixel,0).rgb;
+    let scene = textureLoad(original,pixel,0);
+    let source = scene.rgb;
     if song.prism.x>.5 {
-        let valleyColor=glacier(source,normalize(p),w,d,foot,cross(dx,dy));
-        return vec4f(mix(valleyColor,vec3f(.003,.009,.033)*daylight(),song.counts.z),1.);
+        // Use Firn's resolved skier coverage. A capsule around each
+        // binding also caught the snow, deck and sparkles between skis.
+        let distance=length(w-song.body.xyz);
+        let solid=1.-smoothstep(1.38,2.1,distance);
+        let rider=(1.-saturate(scene.a))*solid;
+        let valleyColor=glacier(source,normalize(p),w,d,foot,cross(dx,dy),rider);
+        return vec4f(mix(valleyColor,vec3f(.003,.009,.033)*daylight(),song.counts.z),scene.a);
     }
     let local = source*mix(vec3f(.12,.265,.58),vec3f(.052,.336,.409),song.music.x);
     let above = smoothstep(.09,.36,w.y-song.feet.y);
@@ -398,5 +498,5 @@ fn contour(w:vec3f,foot:f32)->vec3f {
         let ink = paint*.76*subject+(pool+reflected)*(1.-wearer);
         c += ink*snow*(daylight()*.73+min(linearLight(c),daylight())*.36);
     }
-    return vec4f(mix(source,c,mixIn),1.);
+    return vec4f(mix(source,c,mixIn),scene.a);
 }

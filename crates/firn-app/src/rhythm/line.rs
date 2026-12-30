@@ -60,6 +60,15 @@ pub(super) struct Link {
     pub point: DVec2,
 }
 
+/// Physical snow contact is independent of the timing verdict. Even
+/// between scoring beats the skier should feel how hard they came down.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Impact {
+    pub at: f64,
+    pub point: DVec2,
+    pub strength: f32,
+}
+
 pub(super) struct Line {
     pub chart: Chart,
     pub time: f64,
@@ -73,6 +82,7 @@ pub(super) struct Line {
     pub gates_total: usize,
     pub score: usize,
     pub last: Option<Link>,
+    pub impact: Option<Impact>,
     rail_bonus: Option<Link>,
     turns: rotations::Turns,
     next: usize,
@@ -98,6 +108,7 @@ impl Line {
             hits: 0,
             score: 0,
             last: None,
+            impact: None,
             rail_bonus: None,
             turns: Default::default(),
             next: 0,
@@ -197,6 +208,9 @@ impl Line {
     pub fn riding(&mut self, now: f64, s: &Snapshot, steering: Option<(f64, Bends)>) {
         let dt = (now - self.time).clamp(0., 0.1);
         self.time = self.time.max(now);
+        if self.impact.is_some_and(|hit| self.time - hit.at >= 0.8) {
+            self.impact = None;
+        }
         let lift = s.events.contains(&SimEvent::Takeoff);
         // Sim::notice counts the unloaded frames before confirming air.
         // Keep the cue available to that verdict only. All other actions
@@ -232,6 +246,9 @@ impl Line {
         {
             self.right = None;
             self.trace = Trace::default();
+            if s.events.contains(&SimEvent::Restart) {
+                self.impact = None;
+            }
             self.last = None;
             self.rail_bonus = None;
             self.turns = Default::default();
@@ -246,6 +263,7 @@ impl Line {
         }
         self.follow(dt, s);
         if s.velocity.length_squared() < 9. {
+            self.impact = None;
             self.turns = Default::default();
             self.trace = Trace::default();
             self.in_flight = false;
@@ -288,10 +306,11 @@ impl Line {
             } => Some(trick),
             _ => None,
         });
-        let landing = s
-            .events
-            .iter()
-            .any(|e| matches!(e, SimEvent::Landing { .. }));
+        let speed = s.events.iter().find_map(|e| match *e {
+            SimEvent::Landing { speed } => Some(speed),
+            _ => None,
+        });
+        let landing = speed.is_some();
         let pop = s.events.iter().any(|e| {
             matches!(
                 e,
@@ -305,6 +324,20 @@ impl Line {
             .events
             .iter()
             .any(|e| matches!(e, SimEvent::RailOn { .. }));
+        // Low hops touch down at 1–2 m/s along the normal, with the
+        // big gaps reaching 5–7. Ignore a skimming ski and the box.
+        if steering.is_some()
+            && let Some(speed) = speed
+            && speed > 0.65
+            && !rail
+            && !s.grind.on
+        {
+            self.impact = Some(Impact {
+                at: self.time,
+                point,
+                strength: ((speed - 0.65) / 6.0).clamp(0., 1.) as f32,
+            });
+        }
         // A display frame can contain both a dismount and a new contact.
         // Never bridge that gap, even when both snapshots show a grind.
         if rail
@@ -498,6 +531,36 @@ mod tests {
             ski.load = 360.;
         }
         s
+    }
+
+    #[test]
+    fn a_landing_between_beats_lights_the_snow_in_proportion_to_contact_speed() {
+        let mut run = line();
+        let land = |run: &mut Line, time, speed| {
+            let mut s = turn(true);
+            s.events.push(SimEvent::Landing { speed });
+            cross(run, time, 0., 0., s);
+        };
+        land(&mut run, 0.2, 0.15);
+        assert!(run.impact.is_none());
+        land(&mut run, 0.42, 2.);
+        let low = run.impact.unwrap();
+        assert!(low.strength > 0.);
+        cross(&mut run, 0.46, 0., 0., turn(true));
+        assert_eq!(low.point, run.impact.unwrap().point);
+        assert_eq!(run.score, 0);
+        land(&mut run, 0.57, 6.);
+        assert!(run.impact.unwrap().strength > low.strength * 3.);
+        land(&mut run, 0.64, 25.);
+        assert_eq!(run.impact.unwrap().strength, 1.);
+        cross(&mut run, 1.5, 0., 0., turn(true));
+        assert!(run.impact.is_none());
+        land(&mut run, 1.6, 6.);
+        assert!(run.impact.is_some());
+        let mut restart = turn(true);
+        restart.events.push(SimEvent::Restart);
+        run.step(1.7, &restart);
+        assert!(run.impact.is_none());
     }
 
     fn cross(run: &mut Line, time: f64, x: f64, stick: f64, mut s: Snapshot) {

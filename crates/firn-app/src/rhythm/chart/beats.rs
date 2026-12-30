@@ -7,6 +7,43 @@ const RADIUS: usize = 5 * HZ;
 const MIN: usize = 36;
 const MAX: usize = 84;
 
+pub(super) struct Stroke {
+    pub at: f64,
+    pub strength: f32,
+    pub bass: f32,
+    pub bright: f32,
+}
+
+/// Preserve the small syncopated hits that a steady grid misses.
+/// They only move detail on the banks. The beat and score stay put.
+pub(super) fn strokes(rise: &[f32], levels: &[[f32; 3]]) -> Vec<Stroke> {
+    let mut strokes = Vec::new();
+    let mut next = 0;
+    for (i, &peak) in rise.iter().enumerate() {
+        if i < next || peak < 0.18 {
+            continue;
+        }
+        let window = &rise[i.saturating_sub(9)..(i + 10).min(rise.len())];
+        if window.iter().any(|&v| v > peak) {
+            continue;
+        }
+        let bed = window.iter().sum::<f32>() / window.len() as f32;
+        if peak < 2. * bed {
+            continue;
+        }
+        let [bass, mid, high] = levels[i];
+        let power = (bass + mid + high).max(1e-7);
+        strokes.push(Stroke {
+            at: i as f64 / HZ as f64,
+            strength: (peak / (0.66 + bed)).min(1.),
+            bass: bass / power,
+            bright: high / power,
+        });
+        next = i + 16;
+    }
+    strokes
+}
+
 pub(super) fn read(levels: &[[f32; 3]], floor: f32) -> Vec<f64> {
     let mut onset = Vec::with_capacity(levels.len());
     for (i, now) in levels.iter().enumerate() {

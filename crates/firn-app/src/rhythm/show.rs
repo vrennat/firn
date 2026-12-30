@@ -72,7 +72,7 @@ impl Show {
         let bound = pass.bound.as_ref().unwrap();
         let mut draw = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Afterglow"),
-            color_attachments: &[attachment(&t.hdr, None, LoadOp::Clear(Color::BLACK))],
+            color_attachments: &[attachment(&t.hdr, None, LoadOp::Clear(Color::TRANSPARENT))],
             ..Default::default()
         });
         draw.set_pipeline(&pass.pipeline);
@@ -88,11 +88,13 @@ impl Pass {
             concat!(
                 include_str!("../light.wgsl"),
                 include_str!("../render/afterglow.wgsl"),
-                include_str!("../render/prism.wgsl")
+                include_str!("../render/prism.wgsl"),
+                include_str!("../render/spectrum.wgsl"),
+                include_str!("../render/frost.wgsl")
             ),
         );
         let mut state = ColorTargetState::from(HDR);
-        state.blend = Some(BlendState::ALPHA_BLENDING);
+        state.blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         Self {
             pipeline: pipeline(
                 d,

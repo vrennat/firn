@@ -2,7 +2,7 @@
 //! immediately. A change of colour across the mountain needs a sustained
 //! change in level, and can begin before it because the entire track is here.
 use super::chart::HZ;
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec4};
 
 #[derive(Clone, Copy, Default, Debug)]
 pub(super) struct Energy {
@@ -15,6 +15,8 @@ pub(super) struct Energy {
     /// Smoothed local push and its accumulated angle through the track.
     pub gust: f32,
     pub phase: f32,
+    /// Local bass, middle and high frequencies. Four bands each.
+    pub spectrum: [Vec4; 3],
 }
 
 impl Energy {
@@ -99,6 +101,7 @@ impl Energy {
             presence: mix(a.presence, b.presence),
             gust: mix(a.gust, b.gust),
             phase: mix(a.phase, b.phase),
+            spectrum: std::array::from_fn(|i| a.spectrum[i].lerp(b.spectrum[i], t)),
         }
     }
 }
