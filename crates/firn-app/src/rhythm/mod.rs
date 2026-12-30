@@ -74,7 +74,6 @@ pub(crate) struct Rhythm {
     launch: bool,
     in_run: bool,
     song: Option<(Line, Player)>,
-    quiet: bool,
     stage: Option<Box<Stage>>,
     input: InputFrame,
     was_on_stage: bool,
@@ -209,17 +208,14 @@ impl Rhythm {
     }
 
     pub fn light(&self, game: &GameSession, show: &mut Show) {
+        let line = self.song.as_ref().map(|(line, _)| line);
         if let Some(stage) = self.stage(game)
-            && let Some((line, _)) = &self.song
+            && let Some(line) = line
         {
-            show.stage(stage, line, self.quiet || game.settings.reduced_motion);
+            show.stage(stage, line, game.settings.reduced_motion);
             return;
         }
-        let paint = !self.quiet && live(game);
-        show.frame(
-            game,
-            self.song.as_ref().filter(|_| paint).map(|(line, _)| line),
-        );
+        show.frame(game, line.filter(|_| live(game)));
     }
 
     pub fn suspend(&self) {
@@ -248,21 +244,6 @@ impl Rhythm {
             {
                 self.stop();
                 message(game, "Music off");
-            }
-            KeyCode::KeyG if self.song.is_some() => {
-                if game.settings.reduced_motion {
-                    message(game, "Reduced motion keeps the lights off.");
-                } else {
-                    self.quiet = !self.quiet;
-                    message(
-                        game,
-                        if self.quiet {
-                            "Lights off"
-                        } else {
-                            "Lights on"
-                        },
-                    );
-                }
             }
             _ => {}
         }

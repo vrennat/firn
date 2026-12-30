@@ -49,16 +49,10 @@ impl Rhythm {
                 (
                     "Reading music…",
                     "You can ski while it loads.",
-                    "J   Cancel",
+                    Some("J   Cancel"),
                 )
             } else if line.is_some() {
-                let lights = if game.settings.reduced_motion {
-                    "Reduced motion"
-                } else if self.quiet {
-                    "G   Lights on"
-                } else {
-                    "G   Lights off"
-                };
+                let lights = game.settings.reduced_motion.then_some("Reduced motion");
                 let help = if title && self.stage.is_some() {
                     "Drop in to ride your track’s ridge."
                 } else {
@@ -69,7 +63,7 @@ impl Rhythm {
                 (
                     "Local music",
                     "Drop an MP3 or 16-bit WAV here.",
-                    "Build a ridge from your music.",
+                    Some("Build a ridge from your music."),
                 )
             };
             let text = |y, size, ink, words: &str| {
@@ -89,7 +83,9 @@ impl Rhythm {
                 MINT,
             );
             text(53., 16., theme.text_primary(), help);
-            text(77., 14., theme.text_muted(), keys);
+            if let Some(keys) = keys {
+                text(77., 14., theme.text_muted(), keys);
+            }
             if line.is_some() && !loading {
                 p.text(
                     at(329., 77.),

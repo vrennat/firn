@@ -48,13 +48,12 @@ Release when **LET GO** appears. The rider gets help opening up in time to
 land. A fall briefly softens the high notes. The track keeps playing at
 the same speed as you rejoin the ridge.
 
-**G** switches the light effects. The posts stay visible. **Reduced motion**
-keeps a steady chase camera, turns off animated lighting and replaces the
-moving timing marks with text. **J** cancels a load or leaves Afterglow. At the
-end of the track your score appears and the original run resumes. Menus,
-loss of focus and replay pause the music. Photo mode and replay show the
-underlying mountain run. Close them to return to the ridge. Master volume
-controls playback.
+**Reduced motion** keeps a steady chase camera, turns off animated lighting
+and replaces the moving timing marks with text. The posts stay visible.
+**J** cancels a load or leaves Afterglow. At the end of the track your
+score appears and the original run resumes. Menus, loss of focus and
+replay pause the music. Photo mode and replay show the underlying mountain
+run. Close them to return to the ridge. Master volume controls playback.
 
 For an ordinary mountain run, start skiing first and then drop the track.
 Try the boxes and kickers at **Terrain parks → Freight Yard**. You control

@@ -80,6 +80,15 @@ fn local_drop() {
     r.file(&mut g, mp3);
     wait_loading(&mut r, &mut g);
     assert!(r.stage.is_some(), "a drop on the title builds a ridge");
+    let check_g_ignored = |r: &mut Rhythm, g: &mut GameSession| {
+        let banner = g.status_banner.clone();
+        let reduced = g.settings.reduced_motion;
+        r.key(g, KeyCode::KeyG);
+        assert_eq!(g.status_banner, banner);
+        assert_eq!(g.settings.reduced_motion, reduced);
+        assert!(r.song.is_some());
+    };
+    check_g_ignored(&mut r, &mut g);
     let clock = |r: &Rhythm| r.song.as_ref().expect("output stream").1.time().unwrap();
     std::thread::sleep(Duration::from_millis(160));
     assert_eq!(clock(&r), -LEAD);
@@ -105,6 +114,7 @@ fn local_drop() {
     println!("muted stream after 2.05s {start:.3}");
     assert!(start > 0.02 && start < 0.68);
     assert!(r.stage(&g).unwrap().snap.com.z > 50.);
+    check_g_ignored(&mut r, &mut g);
     g.focus_lost();
     advance(&mut r, &mut g, 260);
     let paused = clock(&r);
@@ -117,11 +127,9 @@ fn local_drop() {
     assert_eq!(clock(&r), paused);
     assert!(g.status_banner.as_ref().unwrap().0.contains("silent"));
     g.settings.reduced_motion = true;
-    r.key(&mut g, KeyCode::KeyG);
-    assert!(!r.quiet);
+    check_g_ignored(&mut r, &mut g);
     g.settings.reduced_motion = false;
-    r.key(&mut g, KeyCode::KeyG);
-    assert!(r.quiet);
+    check_g_ignored(&mut r, &mut g);
     g.apply_command(crate::game::UiCommand::Resume);
     advance(&mut r, &mut g, 230);
     assert!(clock(&r) > paused + 0.05);
@@ -152,6 +160,7 @@ fn local_drop() {
         r.song.is_some() && r.stage.is_none(),
         "a drop while skiing uses the existing hill"
     );
+    check_g_ignored(&mut r, &mut g);
     r.frame(&mut g, true, false);
     assert!(r.song.is_none(), "joining another skier");
     r.file(&mut g, clicks.clone());
