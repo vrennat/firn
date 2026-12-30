@@ -750,7 +750,7 @@ fn hands_are_quiet_in_the_air_until_balance_is_lost() {
 /// `RUN=run.csv AT=87.8-91.6,120-122 cargo test --release flight_log -- --ignored
 /// --nocapture`: every frame of flights of a logged run, and what they come to.
 #[test]
-#[ignore = "reads a log"]
+#[ignore = "requires a recorded run in RUN and flight time ranges in AT"]
 fn flight_log() {
     let env = |name: &str| std::env::var(name).unwrap_or_default();
     let text = std::fs::read_to_string(env("RUN")).expect("RUN is a log");

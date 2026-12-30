@@ -833,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "measures 16 ticks at a time in release"]
+    #[ignore = "release timing benchmark for 30 sluff simulations in 16-tick batches"]
     fn sluff_frame_cost() {
         let hill = Plane::preset(41., ColdPowder);
         let mut costs = std::vec::Vec::new();

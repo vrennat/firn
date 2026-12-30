@@ -3,6 +3,7 @@
 use crate::run as sh;
 
 pub fn run(_args: &[String]) -> Result<(), String> {
+    crate::ignored::run(false)?;
     sh("cargo", &["fmt", "--all", "--", "--check"])?;
     sh(
         "cargo",

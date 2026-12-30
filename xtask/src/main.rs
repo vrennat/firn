@@ -4,6 +4,7 @@ mod bench;
 mod capture;
 mod ci;
 mod frames;
+mod ignored;
 mod logs;
 mod scenario;
 mod scenarios;
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci::run(rest),
+        Some("ignored") if rest.is_empty() => ignored::run(true),
         Some("frames") => frames::run(rest),
         Some("bench") => bench::run(rest),
         Some("capture") => capture::run(rest),
@@ -43,7 +45,7 @@ fn main() -> ExitCode {
         Some("web") => web::run(rest),
         Some("world") => world::run(rest),
         _ => Err(
-            "commands: ci, bench, capture, frames, logs, scenario, scenarios, serve, terrain-fit, web, world"
+            "commands: ci, bench, capture, frames, ignored, logs, scenario, scenarios, serve, terrain-fit, web, world"
                 .into(),
         ),
     };

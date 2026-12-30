@@ -1394,15 +1394,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "loads Mount Firn and bakes custom weather for each device"]
-    fn keyboard_and_gamepad_choose_a_line_on_mount_firn() {
-        exercise_picker("firn");
-    }
-
-    #[test]
-    #[ignore = "loads Alderhorn and bakes custom weather for each device"]
-    fn keyboard_and_gamepad_choose_a_line_on_alderhorn() {
-        exercise_picker(firn_world::HOME);
+    #[ignore = "loads Mount Firn and Alderhorn and bakes weather for both input devices"]
+    fn keyboard_and_gamepad_choose_a_line_on_both_mountains() {
+        for mountain in ["firn", firn_world::HOME] {
+            exercise_picker(mountain);
+        }
     }
 
     fn exercise_picker(place: &str) {
@@ -1470,6 +1466,9 @@ mod tests {
             press(&mut game, ArrowDown);
             assert_ne!(initial_run, game.map.selected);
             press(&mut game, KeyX);
+            if place != crate::settings::TEST_HILL {
+                crate::capture::menus::wait_for_place(&mut game).unwrap();
+            }
             assert_eq!(game.screen, Screen::Overview);
             let choice = game.settings.drop_index;
             assert_eq!(game.overview_tab, OverviewTab::Conditions);

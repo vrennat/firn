@@ -1467,7 +1467,7 @@ mod tests {
 
     /// `cargo test --release what_the_clothes_cost -- --ignored --nocapture`.
     #[test]
-    #[ignore = "a clock"]
+    #[ignore = "release timing benchmark for 4,000 cloth updates at each frame rate"]
     fn what_the_clothes_cost() {
         for fps in [60., 120.] {
             let mut doll = Doll::new("Shell");

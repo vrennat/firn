@@ -1429,21 +1429,15 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    #[ignore = "requires a WebGPU adapter"]
+    #[ignore = "requires a WebGPU adapter for still pipelines and live lighting transitions"]
     fn renderer_pipelines_validate_on_gpu() {
+        use crate::settings::TimeOfDay;
         let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
         let mut renderer = Renderer::new(&gpu, TextureFormat::Bgra8UnormSrgb);
         renderer.freeze(&gpu);
         renderer.thaw();
-    }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    #[ignore = "requires a WebGPU adapter"]
-    fn in_play_the_last_hour_stays_until_the_ground_is_ready_for_the_next() {
-        use crate::settings::TimeOfDay;
-        let gpu = pollster::block_on(Gpu::new(&Instance::default(), None));
-        let mut renderer = Renderer::new(&gpu, TextureFormat::Bgra8UnormSrgb);
+        // In play, keep the previous hour until the next ground lighting is ready.
         renderer.in_play();
         let ride = |name| {
             let place = crate::game::loader::tests::dummy(name, "an hour");

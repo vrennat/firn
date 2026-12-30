@@ -1510,7 +1510,7 @@ mod tests {
     /// Steadiness and framing of every camera over logged runs.
     /// `LOGS=a.csv:b.csv cargo test --release -p firn-app camera_audit -- --ignored --nocapture`
     #[test]
-    #[ignore = "reads the run logs named in LOGS"]
+    #[ignore = "requires recorded runs listed in LOGS for camera measurements"]
     fn camera_audit_metrics() {
         use firn_sim::sim::TICK;
         let logs = std::env::var("LOGS").expect("LOGS names run logs, parted by colons");
