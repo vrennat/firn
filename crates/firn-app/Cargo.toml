@@ -15,6 +15,7 @@ crate-type = ["rlib", "cdylib"]
 default = ["grpc"]
 # Native preview. With grpc, also fetch the two soundtrack recordings.
 rhythm = [
+    "dep:firn-afterglow",
     "dep:nanomp3", "dep:rustix",
     "objc2-app-kit/NSApplication",
     "objc2-app-kit/NSOpenPanel",
@@ -43,6 +44,7 @@ egui-wgpu = { version = "0.38.1", default-features = false, features = ["winit"]
 egui-winit = { version = "0.38.1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+firn-afterglow = { workspace = true, optional = true }
 pollster = "1.0.3"
 png.workspace = true
 gilrs = "0.11.2"

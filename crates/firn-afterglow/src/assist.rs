@@ -1,22 +1,21 @@
 //! Steering and stance share their axes with spins and flips. Keep a
 //! carve over a lip from turning into a trick without a fresh push.
-use super::Slope;
-use crate::ride::Ride;
+use firn_sim::sim::Sim;
 use firn_sim::{
     grind::Mode,
     input::{Buttons, InputFrame},
 };
 
 #[derive(Default)]
-pub(super) struct Assist {
+pub struct Assist {
     approach: [f64; 2],
 }
 
 impl Assist {
-    pub fn guide(&mut self, _hill: &Slope, ride: &Ride, request: InputFrame) -> InputFrame {
+    pub fn guide(&mut self, sim: Option<&Sim>, request: InputFrame) -> InputFrame {
         // Use the same contact as the trick solver. The public takeoff
         // event waits for 120 ms of air to rule out a bouncing ski.
-        let air = ride.sim().is_some_and(|sim| {
+        let air = sim.is_some_and(|sim| {
             let skier = &sim.skier;
             skier.control.flight.air > 0.
                 && skier.grind.mode != Mode::On

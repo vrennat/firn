@@ -162,7 +162,9 @@ fn a_box_a_side_hit_and_open_snow_are_three_different_lines() {
             grind |= s.grind.on;
             airborne += usize::from(s.mode == SkierMode::Airborne);
             grab |= s.trick.grab.is_some();
-            linked |= line.last.is_some_and(|a| matches!(a.action, Move::Launch | Move::Grab));
+            linked |= line
+                .last
+                .is_some_and(|a| matches!(a.action, Move::Launch | Move::Grab));
         }
         println!(
             "edge {edge} grind {grind} peak {peak} frames {airborne} grab {grab} linked {linked}"
@@ -644,7 +646,11 @@ fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
             && line.time - link.at < 1. / HZ as f64
         {
             let direction = signal.right.mean() - signal.left.mean();
-            assert!(if right { direction > 0. } else { direction < 0. });
+            assert!(if right {
+                direction > 0.
+            } else {
+                direction < 0.
+            });
             carves[usize::from(right)] = true;
         }
     });
@@ -656,4 +662,49 @@ fn a_long_glide_is_quiet_between_contacts_and_pause_clears_the_pulse() {
     assert!(longest <= HZ / 4);
     assert_eq!(carves, [true; 2]);
     assert!(stopped);
+}
+
+#[test]
+fn switch_pitch_stays_quiet_on_a_glide_and_held_carves() {
+    for edge in [0., -0.9, 0.9] {
+        let (mut stage, mut line) = Stage::course(
+            Chart::read(&Song {
+                rate: 8000,
+                frames: vec![[0; 2]; 64000],
+            }),
+            8.,
+        );
+        let mut previous = None::<[f64; 2]>;
+        let mut peak = 0_f64;
+        let mut start = 0.;
+        for frame in 1..=300 {
+            let buttons = if frame == 60 {
+                Buttons::SWITCH
+            } else {
+                Buttons::default()
+            };
+            let steer = if frame > 180 { edge } else { 0. };
+            let input = InputFrame::from_axes(steer, 0., 0., 0., buttons);
+            stage.advance(&mut line, frame as f64 / 60. - LEAD, input, false);
+            assert_ne!(stage.snap.mode, SkierMode::Crashed);
+            if frame < 180 {
+                continue;
+            }
+            assert!(stage.ride.sim().unwrap().skier.tricks.in_switch());
+            let s = &stage.snap;
+            if frame == 180 {
+                start = s.com.x;
+            }
+            if frame == 300 && edge != 0. {
+                assert!((start - s.com.x) * edge.signum() > 7.);
+            }
+            let pitch = s.skis.map(|ski| ski.pose.forward().y.asin().to_degrees());
+            if let Some(last) = previous.replace(pitch) {
+                for (a, b) in pitch.into_iter().zip(last) {
+                    peak = peak.max((a - b).abs());
+                }
+            }
+        }
+        assert!(peak < 1., "edge {edge}, pitch jumped {peak} degrees");
+    }
 }

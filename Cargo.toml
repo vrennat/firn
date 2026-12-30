@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/firn-sim", "crates/firn-world", "crates/firn-app", "xtask"]
+members = ["crates/firn-sim", "crates/firn-world", "crates/firn-afterglow", "crates/firn-app", "xtask"]
 default-members = ["crates/firn-app"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+firn-afterglow = { path = "crates/firn-afterglow" }
 firn-sim = { path = "crates/firn-sim" }
 firn-world = { path = "crates/firn-world" }
 glam = { version = "0.34.4", default-features = false, features = ["libm", "float-types", "integer-types", "serde", "bytemuck"] }

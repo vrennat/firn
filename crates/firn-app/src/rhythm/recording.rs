@@ -150,6 +150,7 @@ impl GameSession {
                 );
             }
         }
+        stage.hill.seek(stage.snap.time);
         self.last_snapshot = parked.snapshot;
         self.last_view = parked.view;
         self.race = parked.race;

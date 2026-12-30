@@ -199,7 +199,7 @@ pub(super) fn arcade(
     let scale = UiTheme::scale_for(screen, game.settings.ui_size).min(screen.width() / 810.);
     let p = painter(ctx);
     let s = &stage.snap;
-    let bright = Color32::from_rgb(243, 250, 255);
+    let bright = theme.text_primary();
     let dim = Color32::from_rgb(167, 194, 224);
     let frost = Color32::from_rgb(188, 255, 192);
     let bg = Color32::from_rgba_unmultiplied(3, 19, 39, 202);

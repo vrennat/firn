@@ -216,7 +216,7 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     let here = textureLoad(base, uv, l, 0);
     let coarse = min(9, l + 1);
     let next = textureLoad(base, parent&vec2i(127), coarse, 0);
-    let data = mix(here, next, morph);
+    var data = mix(here, next, morph);
     let xz = mix(vec2f(cell), vec2f(parent * 2), morph) * origin.z + 0.025;
     var made = dent(xz, l);
     // Exactly what the next ring draws, or the seam between them opens.
@@ -246,7 +246,18 @@ fn terrainVertex(i:u32,layer:u32)->Tile{
     let focus = frame.levels[0].xy * frame.levels[0].z + .025;
     let reliefScale = 1. - .72 * smoothstep(1., 4., length(xz - focus));
     let height = mix(made.x * reliefScale, displacement, blend);
-    let altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
+    var altitude = mix(here.x + origin.w, next.x + frame.levels[coarse].w, morph);
+    // Match rhythm/swell.rs on every ring, including the depth prepass.
+    if frame.landing.z != 0. {
+        let offset = xz - frame.landing.xy;
+        let q = min(1., dot(offset, offset) * frame.landing.w);
+        let u = 1. - q;
+        let a = frame.landing.z * u * u;
+        altitude += a * u * (1. + 3. * q);
+        let grade = -24. * a * q * frame.landing.w * offset;
+        data.y += grade.x;
+        data.z += grade.y;
+    }
     let skirt=select(0.,150.*smoothstep(49.,59.,f32(edge)),l==9);
     var p = vec3f(xz.x - frame.eye.x, altitude + height-skirt, xz.y - frame.eye.z);
     if l<=2 && (frame.skiContacts[0][0].w>0. || frame.skiContacts[1][0].w>0.) {

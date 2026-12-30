@@ -1,6 +1,6 @@
 //! Read the skier after physics. The line has no write access to the
 //! simulation, replay, progression, snow, camera or run clock.
-use super::{chart::Chart, player::LEAD, slope::Bends};
+use super::{LEAD, chart::Chart, slope::Bends};
 use firn_sim::{
     grind::Exit,
     skier::{Landed, Trick},
@@ -12,10 +12,10 @@ mod air;
 mod carve;
 mod rotations;
 
-pub(super) const WINDOW: f64 = 0.18;
+pub(crate) const WINDOW: f64 = 0.18;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Move {
+pub enum Move {
     Carve { right: bool },
     Launch,
     Grind,
@@ -43,7 +43,7 @@ impl Move {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Link {
+pub struct Link {
     pub at: f64,
     pub offset: f64,
     pub action: Move,
@@ -56,13 +56,13 @@ pub(super) struct Link {
 
 /// Snow responds at first contact, before the skier settles.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Impact {
+pub struct Impact {
     pub at: f64,
     pub point: DVec2,
     pub strength: f32,
 }
 
-pub(super) struct Line {
+pub struct Line {
     pub chart: Chart,
     pub time: f64,
     pub duration: f64,

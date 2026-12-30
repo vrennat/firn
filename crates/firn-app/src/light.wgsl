@@ -39,6 +39,7 @@ struct Frame {
     // Straight pipe at night. Lip centre and half length, downhill and
     // along/across ray slope, shadow plane normal and signed pipe width.
     moonRim: array<vec4f, 3>,
+    landing: vec4f, // centre xz, offset in metres, inverse radius squared
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -49,7 +49,14 @@ impl Stage {
             .sum::<f32>()
             .fract();
         let hill = Arc::new(hill);
-        let ride = hill.ride();
+        let mut ride = Ride::on_hill(
+            crate::ride::Hill::Descent(hill.clone()),
+            Slope::spawn(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        Slope::tune(ride.sim_mut().unwrap());
         let line = Line::new(chart, duration);
         // A replacement track can finish loading while paused. Frame the
         // start before any simulation step. Leave the playing chase fresh
@@ -176,7 +183,7 @@ impl Stage {
             // clock. A redraw can group several events or miss a cue.
             self.snap = self.ride.advance_driven(
                 piece,
-                |ride| self.assist.guide(&self.hill, ride, input),
+                |ride| self.assist.guide(ride.sim(), input),
                 |snap| {
                     self.recording.buffer.record(snap, &[], &[]);
                     line.riding(snap.time - LEAD, snap, steering);

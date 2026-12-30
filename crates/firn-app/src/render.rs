@@ -311,6 +311,7 @@ struct Frame {
     weather: Vec4,
     sea: Vec4,
     moon_rim: [Vec4; 3],
+    landing: Vec4,
 }
 use crate::{light::*, post::*, settings::Settings};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1060,6 +1061,11 @@ impl Renderer {
         let frozen = false;
         let mut frame = Frame {
             sky,
+            landing: match &*whole_hill {
+                #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+                crate::ride::Hill::Descent(hill) => hill.wave(),
+                _ => Vec4::ZERO,
+            },
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
             lens,
             look: Vec4::new(

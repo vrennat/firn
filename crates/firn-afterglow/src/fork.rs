@@ -3,10 +3,10 @@
 use super::slope::Bends;
 use firn_sim::{grind::Rail, terrain::SurfacePoint};
 
-pub(super) const LIP_HALF: f64 = 1.8;
+pub const LIP_HALF: f64 = 1.8;
 
 #[derive(Clone, Copy)]
-pub(super) struct Fork {
+pub struct Fork {
     pub lip: f64,
     pub end: f64,
     // Positive to the skier's right.

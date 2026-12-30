@@ -2,7 +2,7 @@
 //! sustained sound and the excess above its recent level. History is
 //! always taken from source time, including on the first frame of a seek.
 use super::{HZ, Song};
-use crate::rhythm::{Cancel, energy::Energy};
+use crate::{Cancel, energy::Energy};
 use glam::Vec4;
 
 const BANDS: usize = 24;
@@ -12,7 +12,7 @@ const STRIDE: usize = 4; // 40 ms between rows, 1.88 s from hem to crown.
 // Two bytes per band per 10 ms tick, at most 8.64 MB on a half-hour
 // track. Expand just the visible slice to WGSL's unpack2x16unorm format.
 type Column = [[u8; 2]; BANDS];
-pub(in crate::rhythm) type Window = [[u32; BANDS]; ROWS];
+pub type Window = [[u32; BANDS]; ROWS];
 
 #[derive(Default)]
 pub(super) struct Spectrogram(Vec<Column>);

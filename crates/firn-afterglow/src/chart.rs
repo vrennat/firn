@@ -3,21 +3,21 @@
 mod beats;
 mod sections;
 mod spectrum;
-use super::{decode::Song, energy::Energy};
-pub(super) use spectrum::Window;
+use super::{Song, energy::Energy};
+pub use spectrum::Window;
 
-pub(super) const HZ: usize = 100;
+pub const HZ: usize = 100;
 /// Even on a fast track, leave time for the skier to set another edge.
 const TURN: usize = 68;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Accent {
+pub struct Accent {
     pub at: f64,
     pub strength: f32,
     pub bright: f32,
 }
 
-pub(super) struct Chart {
+pub struct Chart {
     pub accents: Vec<Accent>,
     pub beats: Vec<f64>,
     strokes: Vec<beats::Stroke>,
@@ -27,12 +27,12 @@ pub(super) struct Chart {
 }
 
 impl Chart {
-    #[cfg(test)]
+    /// Analyse without a cancellation source.
     pub fn read(song: &Song) -> Self {
         Self::analyse(song, &super::Cancel::default()).unwrap()
     }
 
-    pub(super) fn analyse(song: &Song, cancel: &super::Cancel) -> Result<Self, &'static str> {
+    pub fn analyse(song: &Song, cancel: &super::Cancel) -> Result<Self, &'static str> {
         let levels = bands(song, cancel)?;
         let peak = levels.iter().flatten().copied().fold(0.0, f32::max);
         let floor = (peak * 0.009).max(0.0003);
@@ -153,14 +153,14 @@ impl Chart {
         sections::palette(&self.sections, seconds)
     }
 
-    pub(super) fn changes(&self) -> impl Iterator<Item = f64> + '_ {
+    pub fn changes(&self) -> impl Iterator<Item = f64> + '_ {
         self.sections.iter().skip(1).map(|s| s.at)
     }
 
     // Sometimes a section change lands on a beat without a strong
     // transient. Only promote that beat if it got an actual takeoff.
     // Replace a nearby pickup so the two scoring windows cannot overlap.
-    pub(super) fn mark_takeoff(&mut self, at: f64) {
+    pub(crate) fn mark_takeoff(&mut self, at: f64) {
         let width = 2. * super::line::WINDOW;
         let i = self.accents.partition_point(|a| a.at < at - width);
         let end = self.accents.partition_point(|a| a.at <= at + width);
@@ -243,7 +243,7 @@ fn bands(song: &Song, cancel: &super::Cancel) -> Result<Vec<[f32; 3]>, &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rhythm::{Slope, player::LEAD, slope::PACE};
+    use crate::{LEAD, Slope, slope::PACE};
 
     #[test]
     fn a_takeoff_preserves_an_existing_accent_with_a_close_pickup() {

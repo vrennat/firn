@@ -291,7 +291,7 @@ fn a_failed_drop_keeps_the_picker_ready_for_another_choice() {
         r.frame(&mut g, true, true);
     }
     assert!(!r.starting() && g.afterglow_open);
-    assert_eq!(r.picker.error, Some("Use an MP3 or a 16-bit PCM WAV."));
+    assert_eq!(r.picker.error, Some(crate::rhythm::decode::INVALID));
     r.picker.paste("https://youtu.be/aB_-1234567");
     assert!(r.picker.error.is_none());
     r.picker_input(

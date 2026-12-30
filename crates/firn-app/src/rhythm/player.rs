@@ -11,7 +11,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-pub(super) const LEAD: f64 = 1.5;
+pub(super) use firn_afterglow::LEAD;
 const NO_AUDIO: &str = "Music output unavailable. Free ski is still on.";
 const PAUSE: u32 = u32::MAX;
 

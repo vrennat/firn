@@ -1,21 +1,15 @@
 //! Afterglow. Choose an installed track, drop a file or launch directly.
 //! Music and its chart belong to the native window. Pause lends the ridge
 //! to the session so its cameras can visit the same skier and snow.
-mod assist;
-mod chart;
 mod decode;
-mod energy;
-mod fork;
 mod hud;
 mod lights;
-mod line;
 mod picker;
 mod player;
 mod playlist;
 mod pulse;
 mod recording;
 mod show;
-mod slope;
 mod soundcheck;
 mod soundtrack;
 mod stage;
@@ -23,52 +17,27 @@ mod stage;
 mod study;
 
 use crate::game::{GameSession, Screen};
-use chart::Chart;
+use firn_afterglow::{
+    Cancel, assist,
+    chart::{self, Chart},
+    line::{self, Line},
+    slope,
+};
 use firn_sim::input::InputFrame;
-use line::Line;
 use player::Player;
 pub(crate) use show::Show;
 pub(crate) use slope::Slope;
 pub(crate) use soundtrack::Soundtrack;
 pub(crate) use stage::Stage;
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-};
+use std::{path::PathBuf, thread};
 use winit::keyboard::KeyCode;
 
 type Loaded = Result<(Line, Player, Option<Box<Stage>>), &'static str>;
 
+// Keep the importer until its device and file close, even after cancellation.
 struct Import {
     task: thread::JoinHandle<Loaded>,
     slot: Option<usize>,
-}
-
-// The importer owns its file, analysis and device setup. Keep its handle
-// until it finishes so cancelling never lets two imports run at once.
-#[derive(Default, Clone)]
-struct Cancel(Arc<AtomicBool>);
-
-impl Cancel {
-    fn stop(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    fn stopped(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    fn check(&self) -> Result<(), &'static str> {
-        if self.stopped() {
-            Err("Music off")
-        } else {
-            Ok(())
-        }
-    }
 }
 
 #[derive(Default)]

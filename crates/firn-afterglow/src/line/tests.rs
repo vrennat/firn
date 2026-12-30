@@ -1,5 +1,5 @@
 use super::*;
-use crate::rhythm::decode::Song;
+use crate::Song;
 use firn_sim::{grind::Matter, skier::Grab};
 use glam::DVec3;
 

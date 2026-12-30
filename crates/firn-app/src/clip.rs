@@ -161,13 +161,23 @@ struct Begun {
     rows: Vec<Row>,
 }
 
+// Dynamic landings are drawn analytically. Baking them into some rows
+// would double their height and leave seams on the next camera move.
+fn bed(hill: &Hill, x: f64, z: f64) -> firn_sim::terrain::SurfacePoint {
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    if let Hill::Descent(slope) = hill {
+        return slope.bed(x, z);
+    }
+    crate::range::surface(&**hill, x, z)
+}
+
 impl Begun {
     fn new(hill: &Hill, level: usize, rect: Rect) -> Self {
         let middle = (rect.lo + rect.hi).as_dvec2() * 0.5 * spacing(level);
         Self {
             level,
             rect,
-            datum: hill.height(middle.x, middle.y).round(),
+            datum: bed(hill, middle.x, middle.y).height.round(),
             rows: vec![],
         }
     }
@@ -256,7 +266,7 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
                     if apron && !bounds.contains(x, z) {
                         crate::range::apron(&**hill, x, z)
                     } else {
-                        hill.surface(x, z).height
+                        bed(hill, x, z).height
                     }
                 };
                 firn_sim::terrain::SurfacePoint {
@@ -265,7 +275,7 @@ fn rows(hill: &Hill, l: usize, rect: Rect, datum: f64, late: f64, from: usize) -
                     dhdz: (at(x, z + d) - at(x, z - d)) / (2. * d),
                 }
             } else {
-                crate::range::surface(&**hill, x, z)
+                bed(hill, x, z)
             };
             let under = walls.iter().find_map(|w| w.under(x, z, spacing * 1.5));
             s.height = under.unwrap_or(s.height);

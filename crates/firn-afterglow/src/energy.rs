@@ -5,7 +5,7 @@ use super::chart::HZ;
 use glam::{Vec2, Vec3, Vec4};
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(super) struct Energy {
+pub struct Energy {
     pub level: f32,
     pub pulse: f32,
     pub section: f32,

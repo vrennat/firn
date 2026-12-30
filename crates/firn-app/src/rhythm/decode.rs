@@ -17,10 +17,7 @@ pub(super) const INVALID: &str = "Use an MP3 or a 16-bit PCM WAV.";
 const LARGE: &str = "Choose a track up to 10 minutes and 128 MiB.";
 const UNREADABLE: &str = "Couldn’t read that local file.";
 
-pub(super) struct Song {
-    pub rate: u32,
-    pub frames: Vec<[i16; 2]>,
-}
+pub(super) use firn_afterglow::Song;
 
 type Loaded = Result<Song, &'static str>;
 
