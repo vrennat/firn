@@ -10,8 +10,10 @@ const ENDED: &str = "Offline. Disconnect to join the mountain again.";
 
 // A suspended window still has to learn about every departure. Once the
 // game queue is busy we stop admitting new greetings, so only one leave
-// per announced seat plus the final error and initial Seat can follow.
-const GAME_LIMIT: usize = PUBLIC_WINDOW - (CAPACITY - 1) - 2;
+// per announced seat can follow. Reserve both seats, the handoff and
+// the terminal error even if the game sleeps through the whole retry.
+const GAME_LIMIT: usize = PUBLIC_WINDOW - (CAPACITY - 1) - 4;
+const LIFETIME: Duration = Duration::from_secs(3600);
 
 // Each sender can release 256 queued messages at once. The relay also
 // permits a window already in transit. Budget their combined arrival
@@ -85,7 +87,7 @@ impl<'a> Mountain<'a> {
         self.deadline = now + Duration::from_secs(13);
         match packet {
             Packet::Text(s) if s == "PING" => Ok(true),
-            Packet::Text(_) => Err(ENDED),
+            Packet::Text(_) | Packet::Unavailable => Err(ENDED),
             Packet::Binary(data) => {
                 let (&seat, payload) = data.split_first().ok_or(ENDED)?;
                 if seat == me || !(1..=CAPACITY as u8).contains(&seat) || data.len() > LONGEST {
@@ -130,27 +132,63 @@ pub(super) fn run(
     state: &State,
     worker: &Arc<Worker>,
 ) -> &'static str {
-    let mut session = Mountain::new(Instant::now(), state);
-    let Ok(mut socket) = Socket::connect(HOST, grpc::Destination::Mountain, Arc::clone(worker))
-    else {
-        return JOIN;
-    };
+    run_with(outgoing, notify, state, Instant::now() + LIFETIME, || {
+        Socket::connect(HOST, grpc::Destination::Mountain, Arc::clone(worker))
+    })
+}
+
+fn run_with(
+    outgoing: &Receiver<Vec<u8>>,
+    notify: &SyncSender<Notice>,
+    state: &State,
+    until: Instant,
+    mut connect: impl FnMut() -> Result<Socket, ()>,
+) -> &'static str {
+    if let Err(reason) = ski(outgoing, notify, state, until, &mut connect) {
+        return reason;
+    }
+    // A send racing this handoff still goes to the old outbox. The game
+    // switches queues only after discarding the old seat's deliveries.
+    let (post, fresh) = sync_channel(OUTBOX);
+    state.discard_until_rejoin.store(true, Relaxed);
+    if notify.try_send(Notice::Rejoining(post)).is_err() {
+        return ENDED;
+    }
+    match ski(&fresh, notify, state, until, &mut connect) {
+        Err(FULL) => FULL,
+        _ => ENDED,
+    }
+}
+
+/// Only UNAVAILABLE or a TCP reset on an admitted, still-live call permits a retry.
+fn ski(
+    outgoing: &Receiver<Vec<u8>>,
+    notify: &SyncSender<Notice>,
+    state: &State,
+    until: Instant,
+    connect: &mut impl FnMut() -> Result<Socket, ()>,
+) -> Result<(), &'static str> {
+    let start = Instant::now();
+    if state.stop.load(Relaxed) || start >= until {
+        return Err(ENDED);
+    }
+    let mut session = Mountain::new(start, state);
+    let mut socket = connect().map_err(|_| JOIN)?;
     let mut last = Instant::now();
     let mut flush = last;
     let mut receipts = 0;
     let mut greeting: Option<Vec<u8>> = None;
-    while !state.stop.load(Relaxed) && Instant::now() < session.deadline {
+    while !state.stop.load(Relaxed) && Instant::now() < session.deadline.min(until) {
         let pending = match socket.read() {
+            Ok(Some(Packet::Unavailable)) if session.seat.is_some() => return Ok(()),
             Ok(Some(packet)) => {
-                match session.accept(packet, Instant::now(), notify) {
-                    Ok(true) => receipts += 1,
-                    Ok(false) => {}
-                    Err(reason) => return reason,
+                if session.accept(packet, Instant::now(), notify)? {
+                    receipts += 1;
                 }
                 true
             }
             Ok(None) => false,
-            Err(()) => return session.failure(),
+            Err(()) => return Err(session.failure()),
         };
         if session.seat.is_some() {
             // One game frame normally produces a pose, a strip and
@@ -167,7 +205,7 @@ pub(super) fn run(
                         gameplay.push(data);
                     }
                     Ok(_) => continue,
-                    Err(TryRecvError::Disconnected) => return ENDED,
+                    Err(TryRecvError::Disconnected) => return Err(ENDED),
                     Err(TryRecvError::Empty) => break,
                 }
             }
@@ -181,10 +219,11 @@ pub(super) fn run(
             }
             if !gameplay.is_empty() || receipts >= 64 || (receipts > 0 && now >= flush) {
                 let bytes = gameplay.iter().map(Vec::len).sum::<usize>();
-                if socket.mountain_write(receipts, gameplay).is_err() {
-                    return ENDED;
-                }
-                if bytes > 0 {
+                if socket
+                    .mountain_write(receipts, gameplay)
+                    .map_err(|_| ENDED)?
+                    && bytes > 0
+                {
                     state.sent.fetch_add(bytes as u64, Relaxed);
                     last = now;
                 }
@@ -196,12 +235,156 @@ pub(super) fn run(
             thread::sleep(POLL);
         }
     }
-    session.failure()
+    Err(session.failure())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn control(line: &str) -> Packet {
+        Packet::Text(line.into())
+    }
+
+    #[test]
+    fn only_an_admitted_live_call_can_retry() {
+        let state = State::default();
+        let (_post, outgoing) = sync_channel(OUTBOX);
+        let (notify, _receive) = sync_channel(PUBLIC_WINDOW);
+        let until = Instant::now() + LIFETIME;
+        for (packets, expected) in [
+            (vec![Packet::Unavailable], JOIN),
+            (vec![control("FULL"), Packet::Unavailable], FULL),
+            (vec![control("MOUNTAIN 01"), Packet::Unavailable], JOIN),
+            (vec![control("MOUNTAIN 1")], ENDED),
+            (vec![control("MOUNTAIN 1"), control("UNAVAILABLE")], ENDED),
+            (
+                vec![
+                    control("MOUNTAIN 1"),
+                    control("DENIED"),
+                    Packet::Unavailable,
+                ],
+                ENDED,
+            ),
+            (
+                vec![
+                    control("MOUNTAIN 1"),
+                    Packet::Binary(vec![1]),
+                    Packet::Unavailable,
+                ],
+                ENDED,
+            ),
+        ] {
+            let mut first = Some(Socket::scripted(packets).0);
+            assert_eq!(
+                run_with(&outgoing, &notify, &state, until, || {
+                    Ok(first.take().expect("unexpected retry"))
+                }),
+                expected
+            );
+            assert!(first.is_none());
+        }
+        assert_eq!(
+            run_with(&outgoing, &notify, &state, Instant::now(), || panic!(
+                "expired"
+            )),
+            ENDED
+        );
+        state.stop.store(true, Relaxed);
+        assert_eq!(
+            run_with(&outgoing, &notify, &state, until, || panic!("cancelled")),
+            ENDED
+        );
+    }
+
+    #[test]
+    fn one_replacement_discards_both_backlogs_and_requires_a_new_greeting() {
+        let state = Arc::new(State::default());
+        let (notify, receive) = sync_channel(PUBLIC_WINDOW);
+        let (post, outgoing) = sync_channel(OUTBOX);
+        let hello = Message::Greeting(Box::new(crate::net::wire::tests::greeting())).bytes();
+        for _ in 0..OUTBOX {
+            post.try_send(hello.clone()).unwrap();
+        }
+        let guest = [vec![2], hello].concat();
+        // Drop the writer with a final ACK still pending. The stale seat
+        // and its guest are both waiting for the renderer.
+        let first = Socket::scripted(vec![
+            control("MOUNTAIN 3"),
+            Packet::Binary(guest.clone()),
+            Packet::Unavailable,
+        ])
+        .0;
+        let (second, mut writer) = Socket::scripted(vec![
+            control("MOUNTAIN 8"),
+            Packet::Binary(vec![2, 3]),
+            Packet::Binary(guest.clone()),
+            Packet::Unavailable,
+        ]);
+        let mut calls = [first, second].into_iter();
+        let reason = run_with(
+            &outgoing,
+            &notify,
+            &state,
+            Instant::now() + LIFETIME,
+            || Ok(calls.next().expect("third connection")),
+        );
+        assert_eq!(reason, ENDED);
+        assert!(calls.next().is_none());
+        assert!(writer.try_recv().is_ok(), "expected a receipt");
+        assert_eq!(state.sent.load(Relaxed), 0, "old greeting crossed seats");
+        assert_eq!(state.public_pending.load(Relaxed), 2);
+        notify
+            .try_send(Notice::Game(Event::Failed(reason)))
+            .ok()
+            .unwrap();
+        let mut room = Room {
+            state,
+            receive,
+            post,
+            code: None,
+            seat: None,
+            open: false,
+        };
+        assert_eq!(room.next(), Some(Event::Rejoining));
+        assert_eq!(room.seat(), None);
+        assert_eq!(room.next(), Some(Event::Opened));
+        assert_eq!(room.seat(), Some(8));
+        assert_eq!(room.next(), Some(Event::Message(guest)));
+        assert_eq!(room.state.public_pending.load(Relaxed), 0);
+        assert_eq!(room.next(), Some(Event::Failed(ENDED)));
+        assert_eq!(room.next(), None);
+    }
+
+    #[test]
+    fn replacement_must_pass_admission_again() {
+        for (second, expected) in [
+            (Err(()), ENDED),
+            (Ok(Socket::scripted(vec![control("FULL")]).0), FULL),
+            (Ok(Socket::scripted(vec![control("PAIRED")]).0), ENDED),
+            (Ok(Socket::scripted(vec![Packet::Unavailable]).0), ENDED),
+        ] {
+            let state = State::default();
+            let (_post, outgoing) = sync_channel(OUTBOX);
+            let (notify, receive) = sync_channel(PUBLIC_WINDOW);
+            let first = Socket::scripted(vec![control("MOUNTAIN 3"), Packet::Unavailable]).0;
+            let mut calls = [Ok(first), second].into_iter();
+            assert_eq!(
+                run_with(
+                    &outgoing,
+                    &notify,
+                    &state,
+                    Instant::now() + LIFETIME,
+                    || { calls.next().expect("third connection") }
+                ),
+                expected
+            );
+            assert!(calls.next().is_none());
+            assert!(matches!(receive.try_recv(), Ok(Notice::Seat(3))));
+            assert!(matches!(receive.try_recv(), Ok(Notice::Rejoining(_))));
+            assert!(receive.try_recv().is_err());
+        }
+    }
 
     #[test]
     fn shared_admission_is_explicit_and_never_an_invite() {

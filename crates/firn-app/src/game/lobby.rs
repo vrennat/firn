@@ -230,10 +230,20 @@ impl GameSession {
         }
         self.lobby.locations.clear();
         self.lobby.locations.extend(net.mountain_positions());
-        if self.lobby.seat.is_none()
-            && self.screen == Screen::Together
+        if self.lobby.disconnect {
+            return;
+        }
+        // A replacement seat changes the next start, never the current run
+        // or the solo settings captured on the first arrival.
+        if self.lobby.seat.is_some() {
+            if let Some(seat) = net.seat() {
+                self.lobby.seat = Some(seat);
+            } else {
+                // Follow is suspended during a pause or a photo.
+                self.ride.part();
+            }
+        } else if self.screen == Screen::Together
             && !self.note_open
-            && !self.lobby.disconnect
             && let Some(seat) = net.seat()
         {
             self.lobby.seat = Some(seat);

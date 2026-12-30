@@ -26,7 +26,10 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpStream, lookup_host},
     runtime::{Builder, Runtime},
-    sync::mpsc::{self, Receiver, Sender, error::TryRecvError},
+    sync::mpsc::{
+        self, Receiver, Sender,
+        error::{TryRecvError, TrySendError},
+    },
     task::JoinHandle,
     time::timeout,
 };
@@ -76,6 +79,16 @@ pub(super) struct Socket {
 }
 
 impl Socket {
+    #[cfg(test)]
+    pub(super) fn scripted(packets: Vec<Packet>) -> (Self, Receiver<Bytes>) {
+        let (received, incoming) = mpsc::channel(packets.len().max(1));
+        for packet in packets {
+            received.try_send(packet).unwrap();
+        }
+        let (outgoing, writer) = mpsc::channel(SEND_QUEUE);
+        (Self { outgoing, incoming }, writer)
+    }
+
     // Handshake completion and failure are observed through read().
     pub(super) fn connect(
         hostname: &str,
@@ -125,7 +138,7 @@ impl Socket {
         &mut self,
         receipts: usize,
         gameplay: Vec<Vec<u8>>,
-    ) -> Result<(), ()> {
+    ) -> Result<bool, ()> {
         if receipts > RELAY_WINDOW || gameplay.len() > 3 {
             return Err(());
         }
@@ -140,7 +153,13 @@ impl Socket {
         if body.is_empty() {
             return Err(());
         }
-        self.outgoing.try_send(body.into()).map_err(drop)
+        match self.outgoing.try_send(body.into()) {
+            Ok(()) => Ok(true),
+            // An ACK for buffered data can race the trailers. Keep reading
+            // through the ordered end marker, without counting a lost write.
+            Err(TrySendError::Closed(_)) => Ok(false),
+            Err(TrySendError::Full(_)) => Err(()),
+        }
     }
 
     /// Queues one packet. A full queue means the connection has stalled.
@@ -181,19 +200,19 @@ async fn run(
     received: Sender<Packet>,
 ) {
     let mut driver = None;
+    let public = matches!(destination, Destination::Mountain);
     let call = async {
         let opening = async {
             let tls = dial(host).await?;
             open(tls, host, destination, &mut driver).await
         };
         let (send, body) = timeout(OPEN, opening).await.map_err(drop)??;
-        exchange(send, body, to_send, &received).await
+        exchange(send, body, to_send, &received, public).await
     };
     let dropped = async {
         received.closed().await;
         Err(())
     };
-    // Every outcome is terminal, and the worker only sees that it ended.
     let _ = race(call, dropped).await;
     drop(received);
     // The stream handles are gone, so h2 resets an unfinished stream with
@@ -342,6 +361,7 @@ async fn exchange(
     mut body: RecvStream,
     mut to_send: Receiver<Bytes>,
     received: &Sender<Packet>,
+    public: bool,
 ) -> Result<(), ()> {
     let sending = async {
         while let Some(message) = to_send.recv().await {
@@ -351,7 +371,13 @@ async fn exchange(
         }
         Err(())
     };
-    race(receive(&mut body, received), sending).await
+    if let Ok(Unavailable) = race(receive(&mut body, received), sending).await
+        && public
+    {
+        // Keep this behind all DATA, even when the worker queue is full.
+        let _ = received.send(Packet::Unavailable).await;
+    }
+    Err(())
 }
 
 /// Never gives h2 more than the relay has made room for. Without this wait,
@@ -373,25 +399,47 @@ async fn write(stream: &mut SendStream<Bytes>, mut message: Bytes) -> Result<(),
     Ok(())
 }
 
+struct Unavailable;
+
 /// Reopens the relay's window only once the worker's queue has every packet
 /// from a chunk, so a slow worker slows the relay instead of using memory.
-async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<(), ()> {
+async fn receive(body: &mut RecvStream, received: &Sender<Packet>) -> Result<Unavailable, ()> {
     let mut decoder = Decoder::default();
     while let Some(chunk) = body.data().await {
-        let mut chunk = chunk.map_err(drop)?;
+        let mut chunk = match chunk {
+            Ok(data) => data,
+            // A peer TCP reset between complete messages is recoverable,
+            // unlike an h2 stream reset, a truncated frame or a clean EOF.
+            Err(e)
+                if decoder.0.is_empty()
+                    && e.get_io()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionReset) =>
+            {
+                return Ok(Unavailable);
+            }
+            Err(_) => return Err(()),
+        };
         let size = chunk.len();
         while let Some(packet) = decoder.take(&mut chunk)? {
             received.send(packet).await.map_err(drop)?;
         }
         body.flow_control().release_capacity(size).map_err(drop)?;
     }
-    // Only trailers can follow. Any grpc-status ends the room, even OK.
-    Err(())
+    if !decoder.0.is_empty() {
+        return Err(());
+    }
+    let trailers = body.trailers().await.map_err(drop)?.ok_or(())?;
+    let mut statuses = trailers.get_all("grpc-status").iter();
+    match (statuses.next(), statuses.next()) {
+        (Some(status), None) if status == "14" => Ok(Unavailable),
+        _ => Err(()),
+    }
 }
 
 /// One uncompressed gRPC envelope around one `Frame`.
 fn encode(packet: Packet) -> Result<Bytes, ()> {
     let (tag, data) = match packet {
+        Packet::Unavailable => return Err(()),
         Packet::Text(s) => (CONTROL, s.into_bytes()),
         Packet::Binary(b) => (GAME, b),
     };
@@ -658,6 +706,7 @@ mod tests {
         assert!(!check(200, &[("content-type", "application/grpc-web")]));
         assert!(!check(200, &[grpc, ("grpc-encoding", "gzip")]));
         assert!(!check(200, &[grpc, ("grpc-status", "7")]));
+        assert!(!check(200, &[grpc, ("grpc-status", "14")]));
     }
 
     #[test]
@@ -777,7 +826,168 @@ mod tests {
         check_backpressure(Destination::Mountain, PUBLIC_WINDOW + 1, 15 * 256);
     }
 
+    #[test]
+    fn unavailable_survives_a_full_queue_after_admission() {
+        assert_eq!(
+            ending(Destination::Mountain, &["14"], &[]),
+            Some(Packet::Unavailable)
+        );
+        assert!(encode(Packet::Unavailable).is_err());
+    }
+
+    #[test]
+    fn trailers_only_recover_a_complete_public_stream_with_one_status_14() {
+        for statuses in [
+            &[][..],
+            &["0"],
+            &["7"],
+            &["13"],
+            &["014"],
+            &["14", "14"],
+            &["14", "7"],
+        ] {
+            assert_eq!(ending(Destination::Mountain, statuses, &[]), None);
+        }
+        for tail in [
+            &[0, 0][..],
+            &[0, 0, 0, 0, 3, CONTROL, 1],
+            &[1, 0, 0, 0, 1, 0],
+        ] {
+            assert_eq!(ending(Destination::Mountain, &["14"], tail), None);
+        }
+        for code in [None, Some("a1".repeat(16))] {
+            assert_eq!(ending(Destination::Pair(code), &["14"], &[]), None);
+        }
+    }
+
+    fn ending(
+        destination: Destination,
+        statuses: &[&'static str],
+        tail: &'static [u8],
+    ) -> Option<Packet> {
+        ending_with_fault(destination, statuses, tail, None)
+    }
+
+    #[test]
+    fn an_admitted_public_stream_can_recover_a_tcp_reset() {
+        use std::io::ErrorKind::{ConnectionReset, UnexpectedEof};
+        for (destination, error, expected) in [
+            (
+                Destination::Mountain,
+                ConnectionReset,
+                Some(Packet::Unavailable),
+            ),
+            (Destination::Mountain, UnexpectedEof, None),
+            (Destination::Pair(None), ConnectionReset, None),
+        ] {
+            assert_eq!(
+                ending_with_fault(destination, &[], &[], Some(error)),
+                expected
+            );
+        }
+    }
+
+    /// Trigger one transport error after the worker has drained the last
+    /// valid message. Keep the peer alive so this is not a clean EOF/RST_STREAM.
+    struct Fault {
+        read: tokio::io::ReadHalf<tokio::io::DuplexStream>,
+        fault: Option<tokio::sync::oneshot::Receiver<std::io::ErrorKind>>,
+    }
+    impl AsyncRead for Fault {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            use std::pin::Pin;
+            if let Some(rx) = self.fault.as_mut()
+                && let Poll::Ready(r) = Pin::new(rx).poll(cx)
+            {
+                self.fault = None;
+                if let Ok(kind) = r {
+                    return Poll::Ready(Err(kind.into()));
+                }
+            }
+            Pin::new(&mut self.read).poll_read(cx, buf)
+        }
+    }
+
+    fn ending_with_fault(
+        destination: Destination,
+        statuses: &[&'static str],
+        tail: &'static [u8],
+        failure: Option<std::io::ErrorKind>,
+    ) -> Option<Packet> {
+        let public = matches!(destination, Destination::Mountain);
+        let mut trailers = HeaderMap::new();
+        for &status in statuses {
+            trailers.append("grpc-status", HeaderValue::from_static(status));
+        }
+        runtime().unwrap().block_on(async move {
+            let (near, far) = tokio::io::duplex(1024);
+            let (read, writer) = tokio::io::split(near);
+            let (fail, fault) = tokio::sync::oneshot::channel();
+            let near = tokio::io::join(
+                Fault {
+                    read,
+                    fault: Some(fault),
+                },
+                writer,
+            );
+            let relay = tokio::spawn(async move {
+                let mut connection = h2::server::handshake(far).await.unwrap();
+                let (request, mut respond) = connection.accept().await.unwrap().unwrap();
+                tokio::spawn(async move { while let Some(Ok(_)) = connection.accept().await {} });
+                let mut body = request.into_body();
+                assert_eq!(
+                    body.data().await.unwrap().unwrap(),
+                    encode(Packet::Text("READY".into())).unwrap()
+                );
+                let response = http::Response::builder()
+                    .header(header::CONTENT_TYPE, "application/grpc")
+                    .body(())
+                    .unwrap();
+                let mut send = respond.send_response(response, false).unwrap();
+                for line in ["MOUNTAIN 3", "PING"] {
+                    write(&mut send, encode(Packet::Text(line.into())).unwrap())
+                        .await
+                        .unwrap();
+                }
+                write(&mut send, Bytes::from_static(tail)).await.unwrap();
+                if failure.is_some() {
+                    return Some(send);
+                }
+                if trailers.is_empty() {
+                    send.send_data(Bytes::new(), true).unwrap();
+                } else {
+                    send.send_trailers(trailers).unwrap();
+                }
+                None
+            });
+            let mut driver = None;
+            let (send, body) = open(near, HOST, destination, &mut driver).await.unwrap();
+            let (_outgoing, to_send) = mpsc::channel(1);
+            let (received, mut incoming) = mpsc::channel(1);
+            let call =
+                tokio::spawn(async move { exchange(send, body, to_send, &received, public).await });
+            let _live = relay.await.unwrap();
+            for line in ["MOUNTAIN 3", "PING"] {
+                assert_eq!(incoming.recv().await, Some(Packet::Text(line.into())));
+            }
+            if let Some(error) = failure {
+                fail.send(error).unwrap();
+            }
+            let end = timeout(Duration::from_secs(3), incoming.recv())
+                .await
+                .unwrap();
+            assert_eq!(incoming.recv().await, None);
+            assert_eq!(call.await.unwrap(), Err(()));
+            end
+        })
+    }
+
     fn check_backpressure(destination: Destination, room: usize, packets: usize) {
+        let public = matches!(destination, Destination::Mountain);
         const SENT: usize = 40;
         // The reader stays paused until the relay has received all uploads.
         // Exceed the queue and h2 window so the relay cannot finish early
@@ -829,7 +1039,8 @@ mod tests {
             let (send, body) = open(near, HOST, destination, &mut driver).await.unwrap();
             let (outgoing, to_send) = mpsc::channel(SEND_QUEUE);
             let (received, mut incoming) = mpsc::channel(room);
-            let call = tokio::spawn(async move { exchange(send, body, to_send, &received).await });
+            let call =
+                tokio::spawn(async move { exchange(send, body, to_send, &received, public).await });
             for i in 0..SENT {
                 outgoing.send(encode(game(i)).unwrap()).await.unwrap();
             }

@@ -54,9 +54,14 @@ static WORKERS: AtomicUsize = AtomicUsize::new(0);
 enum Packet {
     Text(String),
     Binary(Vec<u8>),
+    /// Local end marker. Never decoded from a relay control string.
+    #[cfg(feature = "grpc")]
+    Unavailable,
 }
 
 enum Notice {
+    #[cfg(feature = "grpc")]
+    Rejoining(SyncSender<Vec<u8>>),
     #[cfg(feature = "grpc")]
     Seat(u8),
     #[cfg(feature = "grpc")]
@@ -71,6 +76,8 @@ struct State {
     sent: AtomicU64,
     #[cfg(feature = "grpc")]
     public_pending: AtomicUsize,
+    #[cfg(feature = "grpc")]
+    discard_until_rejoin: AtomicBool,
 }
 
 pub(super) struct Room {
@@ -169,7 +176,18 @@ impl Link for Room {
         while !self.state.stop.load(Relaxed) {
             match self.receive.try_recv() {
                 #[cfg(feature = "grpc")]
+                Ok(Notice::Rejoining(post)) => {
+                    self.state.discard_until_rejoin.store(false, Relaxed);
+                    self.post = post;
+                    self.seat = None;
+                    self.open = false;
+                    return Some(Event::Rejoining);
+                }
+                #[cfg(feature = "grpc")]
                 Ok(Notice::Seat(seat)) => {
+                    if self.state.discard_until_rejoin.load(Relaxed) {
+                        continue;
+                    }
                     self.seat = Some(seat);
                     self.open = true;
                     return Some(Event::Opened);
@@ -177,6 +195,9 @@ impl Link for Room {
                 #[cfg(feature = "grpc")]
                 Ok(Notice::Public(data)) => {
                     self.state.public_pending.fetch_sub(1, Relaxed);
+                    if self.state.discard_until_rejoin.load(Relaxed) {
+                        continue;
+                    }
                     return Some(Event::Message(data));
                 }
                 Ok(Notice::Invitation(code)) => self.code = Some(code),

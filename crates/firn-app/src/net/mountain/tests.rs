@@ -6,11 +6,15 @@ use crate::{
 };
 use firn_sim::{input::InputFrame, snapshot::SkierMode};
 use glam::DVec2;
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
 #[derive(Clone)]
 struct Wire {
-    seat: u8,
+    seat: Rc<Cell<u8>>,
     queue: Rc<RefCell<VecDeque<Event>>>,
     outgoing: Rc<RefCell<Vec<Vec<u8>>>>,
 }
@@ -18,7 +22,7 @@ struct Wire {
 impl Wire {
     fn at(seat: u8) -> Self {
         Self {
-            seat,
+            seat: Rc::new(Cell::new(seat)),
             queue: Default::default(),
             outgoing: Default::default(),
         }
@@ -41,7 +45,7 @@ impl Link for Wire {
         self.outgoing.borrow_mut().push(bytes);
     }
     fn seat(&self) -> Option<u8> {
-        Some(self.seat)
+        Some(self.seat.get())
     }
     fn sent(&self) -> u64 {
         0
@@ -95,6 +99,40 @@ fn go_online_waits_for_a_seat_and_preserves_offline_choices() {
     );
     assert_eq!(game.lobby.seat, Some(3));
     assert_eq!(game.screen, Screen::Skiing);
+    game.step_frame(
+        0.05,
+        InputFrame::default(),
+        DVec2::ZERO,
+        MenuActions::default(),
+    );
+    link.frame(&game, 0.2);
+    let before = game.ride.snapshot().clone();
+    let start = game.ride.start().0;
+    let hello = wire.outgoing.borrow()[0].clone();
+    wire.receive(8, &hello);
+    link.frame(&game, 0.21);
+    assert_eq!(link.nearby().count(), 1);
+    assert_ne!(link.mountain.as_ref().unwrap().snow.cuts.log, 0);
+    wire.outgoing.borrow_mut().clear();
+    wire.queue.borrow_mut().push_back(Event::Rejoining);
+    game.company = Some(link.frame(&game, 0.22));
+    game.shared_arrival(link);
+    assert!(link.failure().is_none() && link.seat().is_none());
+    assert_eq!(link.nearby().count(), 0);
+    assert!(wire.outgoing.borrow().is_empty());
+    assert_eq!(link.mountain.as_ref().unwrap().snow.cuts.log, 0);
+    wire.seat.set(8);
+    wire.queue.borrow_mut().push_back(Event::Opened);
+    game.company = Some(link.frame(&game, 0.23));
+    game.shared_arrival(link);
+    assert_eq!(game.lobby.seat, Some(8));
+    assert_eq!(game.screen, Screen::Skiing);
+    assert_eq!(game.ride.snapshot(), &before);
+    assert_eq!(game.ride.start().0, start);
+    assert_eq!(wire.outgoing.borrow()[0], hello);
+    assert!(
+        matches!(Message::read(&wire.outgoing.borrow()[1]), Ok(Message::Skier(m)) if m.time == 0)
+    );
     game.apply_command(UiCommand::SelectWeather(2));
     assert_eq!(game.settings.weather_index, 0);
     let store = MemoryStorage::default();
@@ -362,6 +400,41 @@ fn gate() -> (GameSession, Wire, Net) {
 }
 
 #[test]
+fn rejoining_keeps_the_photo_paused_and_failure_leaves_the_run_intact() {
+    let (mut game, wire, mut net) = gate();
+    game.apply_command(UiCommand::Pause);
+    game.apply_command(UiCommand::Photo(crate::game::photo::Command::Open));
+    let before = game.ride.snapshot().clone();
+    let room = game.ride.room();
+    let strip = crate::cuts::tests::line(DVec3::ZERO, DVec3::X)[0];
+    game.ride.follow_seat(1, [(strip, true)]);
+    assert_eq!(game.ride.room(), room - 1);
+    wire.outgoing.borrow_mut().clear();
+    wire.queue
+        .borrow_mut()
+        .extend([Event::Rejoining, Event::Opened]);
+    game.company = Some(net.frame(&game, 0.1));
+    game.shared_arrival(&net);
+    assert_eq!(game.ride.room(), room);
+    assert!(wire.outgoing.borrow().is_empty());
+    game.company = Some(net.frame(&game, 0.15));
+    game.shared_arrival(&net);
+    assert!(net.open && game.photo.is_some() && game.holds_skiers());
+    let sent = wire.outgoing.borrow();
+    assert_eq!(sent.len(), 2);
+    assert!(matches!(Message::read(&sent[0]), Ok(Message::Greeting(_))));
+    assert_eq!(sent[1], Message::Away.bytes());
+    drop(sent);
+    wire.queue.borrow_mut().push_back(Event::Failed("Offline"));
+    game.company = Some(net.frame(&game, 0.2));
+    game.shared_arrival(&net);
+    assert_eq!(net.failure(), Some("Offline"));
+    assert!(game.photo.is_some() && game.lobby.shared && game.company.is_some());
+    assert_eq!(game.screen, Screen::Pause);
+    assert_eq!(game.ride.snapshot(), &before);
+}
+
+#[test]
 fn an_interrupted_join_waits_for_the_note_and_starts_paused_after_focus_loss() {
     for before_open in [true, false] {
         let mut game = GameSession::new_sync(UserSettings::default(), true).unwrap();
@@ -567,6 +640,9 @@ fn public_tape_end_and_stop_stay_private_until_a_live_restart() {
         assert!(!game.ride.is_playing_back());
         assert!(game.start_recording().is_err());
         assert!(game.ride.began_with_playback());
+        wire.queue
+            .borrow_mut()
+            .extend([Event::Rejoining, Event::Opened]);
         net.frame(&game, 0.2);
         step(&mut game, 0.02);
         net.frame(&game, 0.3);

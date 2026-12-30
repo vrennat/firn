@@ -59,6 +59,9 @@ const BATCH: usize = 64;
 /// What a [`Link`] reports, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// The public stream ended and its one replacement is pending.
+    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    Rejoining,
     /// Somebody new is there.
     Opened,
     Message(Vec<u8>),
@@ -501,6 +504,8 @@ impl Net {
                     self.trouble = self.trouble.filter(|t| *t == OTHER_VERSION);
                     self.open = true;
                 }
+                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                Event::Rejoining => unreachable!("only public mountains rejoin"),
                 Event::Closed => self.forget(),
                 Event::Failed(why) => {
                     self.forget();

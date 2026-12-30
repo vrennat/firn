@@ -266,6 +266,18 @@ impl Net {
         for _ in 0..BATCH * 2 {
             let Some(event) = self.link.next() else { break };
             match event {
+                #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+                Event::Rejoining => {
+                    mountain.clear();
+                    self.open = false;
+                    self.greeted = None;
+                    self.voice = Voice::default();
+                    self.away_at = 0.;
+                    self.alone = "Rejoining Alderhorn…".into();
+                    // Let the ride discard the previous seat's pending strips
+                    // even if a replacement is already waiting in this batch.
+                    break;
+                }
                 Event::Opened => {
                     mountain.clear();
                     self.open = self.link.seat().is_some();
