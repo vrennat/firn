@@ -112,6 +112,9 @@ pub struct Animator {
 
     // Tall cruising baseline & bump suspension / upper-body lag state.
     cruise_base_leg_d: f64,
+    hips_forward: DampedSpring1,
+    switch_flex: DampedSpring1,
+    push_dip: DampedSpring1,
     prev_boot_mean_y: f64,
     hip_hike_roll: DampedSpring1,
     torso_y_lag: DampedSpring1,
@@ -134,6 +137,7 @@ pub struct Animator {
     // When the tips point uphill the fall line crosses the -π/π seam.
     // Carry the shoulder chosen as the skier turned, through that seam.
     shoulder: f64,
+    other_side_secs: f64,
     shoulder_turn: f64,
     head_local_q: Option<DQuat>,
     elbow_flare: DampedSpring1,
@@ -198,6 +202,9 @@ impl Animator {
             gather: Gather::default(),
             trunk: Trunk::default(),
             cruise_base_leg_d: default_leg_d,
+            hips_forward: DampedSpring1::default(),
+            switch_flex: DampedSpring1::default(),
+            push_dip: DampedSpring1::default(),
             prev_boot_mean_y: 0.0,
             hip_hike_roll: DampedSpring1::new(0.0),
             torso_y_lag: DampedSpring1::new(0.0),
@@ -215,6 +222,7 @@ impl Animator {
             shakeoff_active: false,
             shakeoff_amp: 0.0,
             shoulder: 0.,
+            other_side_secs: 0.,
             shoulder_turn: 0.,
             head_local_q: None,
             elbow_flare: DampedSpring1::default(),
@@ -430,6 +438,9 @@ impl Animator {
         let raw_boot_y = self.raw_boot_mean_local_y(snapshot);
 
         if !self.initialized || restarted {
+            self.hips_forward = DampedSpring1::default();
+            self.switch_flex = DampedSpring1::default();
+            self.push_dip = DampedSpring1::default();
             self.bends = Default::default();
             self.breath_phase = (snapshot.time * self.tuning.breathing_hz).fract();
             self.guard = Guard::default();
@@ -485,6 +496,7 @@ impl Animator {
             self.flight = Flight::default();
             self.hair = Hair::default();
             self.shoulder = 0.;
+            self.other_side_secs = 0.;
             self.shoulder_turn = 0.;
             self.head_local_q = None;
             self.elbow_flare = DampedSpring1::default();
@@ -946,10 +958,23 @@ impl Animator {
             .clamp(-0.22, 0.22);
         self.hip_hike_roll.step(target_hip_hike, 18.0, 1.0, dt);
 
+        // The shoulders load the poles first. The knees give under the
+        // push, then open through the recovery even if the stroke stops.
+        let equipped = self.has_poles();
+        let stroke = if equipped {
+            snapshot.control.stroke
+        } else {
+            0.
+        };
+        let press = smoothstep(0., 0.48, stroke) * (1. - smoothstep(0.55, 1.18, stroke));
+        self.push_dip
+            .step(press * 0.035 * self.skeleton.scale, 28., 1., dt);
+
         // Pelvis absorbs landing compression monotonically (single follow-through, zero bounce)
         // plus subtle upward bump lift when both boots rise over a bump.
         let bump_pelvis_follow = ((raw_boot_d - self.cruise_base_leg_d) * -0.18).clamp(-0.04, 0.04);
         let pelvis_y_offset = cruise_lift + bump_pelvis_follow - self.landing_dip.pos + shake_y
+            - self.push_dip.pos
             - 0.045 * tuck
             - 0.055 * carve_crouch * (1. - tuck)
             - hips_down;
@@ -980,6 +1005,35 @@ impl Animator {
         let mut pelvis_p = snapshot.pelvis.p
             + base_pelvis_q
                 * DVec3::new(shake_x, pelvis_y_offset, -0.045 * carve_crouch - hips_back);
+
+        // On a steep descent the cruise lift can leave both knees behind
+        // the cuffs. Bring the hips back over the boots along the snow,
+        // leaving room for a deliberate shift onto the tails.
+        let scale = self.skeleton.scale;
+        let forward = across.cross(snow_up);
+        let speed_along = snapshot.velocity.dot(forward);
+        let on_snow = if snapshot.mode == SkierMode::Skiing {
+            (1. - flight.aloft) * slide::upright(&snapshot.grind)
+        } else {
+            0.
+        };
+        // Use the pitch of the face, even when traversing across it.
+        let steep = smoothstep(0.91, 0.66, snow_up.y) * smoothstep(1.5, 4., speed_along);
+        let path = base_pelvis_q.conjugate() * snapshot.velocity.normalize_or_zero();
+        let backing = smoothstep(0.5, 0.85, -path.z) * smoothstep(2., 6., -speed_along);
+        // In switch allow the hips farther down the hill, but don't let
+        // both boots get so far uphill that dropping the hips can't help.
+        let back = -stance.dot(forward) / scale + 0.08 * snapshot.control.stance;
+        let shift = (back - 0.20).clamp(0., 0.15) * steep + (back - 0.40).clamp(0., 0.12) * backing;
+        self.hips_forward.step(shift * on_snow, 18., 1., dt);
+        pelvis_p += forward * (scale * self.hips_forward.pos);
+
+        // Riding switch often loads one straight leg for a whole arc.
+        // Keep about 25 degrees of flex unless asked to stand tall. A
+        // change of shoulder alone shouldn't make the knees straighten.
+        let extend = smoothstep(0.1, 0.85, -snapshot.control.draw);
+        self.switch_flex
+            .step(backing * on_snow * (1. - extend), 18., 1., dt);
 
         let hip_local = [
             self.skeleton.local_offset(Bone::Pelvis, Bone::ThighL),
@@ -1025,7 +1079,7 @@ impl Animator {
             pelvis_q,
             hip_local,
             [boot_poses[0].p, boot_poses[1].p],
-            max_leg_len,
+            max_leg_len * (1. - 0.024 * self.switch_flex.pos),
             self.tuning.leg_soft_ratio,
         );
         pelvis_p += drop_offset;
@@ -1035,7 +1089,6 @@ impl Animator {
         // shank. A shin below the shoulders needs a little more room to
         // clear the visor. Out in front the boot can come up for a grab.
         let up = pelvis_q * DVec3::Y;
-        let scale = self.skeleton.scale;
         let space = [0, 1].map(|i| {
             let ankle =
                 (pelvis_q.conjugate() * (boot_poses[i].p - pelvis_p) - hip_local[i]) / scale;
@@ -1221,31 +1274,50 @@ impl Animator {
         // Look back over one shoulder while travelling tails first. Ease
         // the chest into the look and keep the eyes free for the landing.
         const LOOK_SPEED: f64 = 1.2;
-        let path = snapshot.pelvis.q.conjugate() * snapshot.velocity.normalize_or_zero();
         if speed < LOOK_SPEED || path.z > -0.18 || snapshot.trick.on {
             self.shoulder = 0.;
         } else if self.shoulder == 0. && path.z < -0.52 {
             let looking = self.head_local_q.map_or(0., |q| (q * DVec3::Z).x);
             self.shoulder = if looking.abs() > 0.2 { looking } else { path.x }.signum();
         }
+        // Look into the turn, or downhill on a traverse. A clear sideways
+        // slide takes priority. Wait for a sustained change and let the
+        // chest finish opening before considering the other side again.
+        let toward = if path.x.abs() > 0.30 {
+            path.x
+        } else if avg_edge.abs() > 0.18 {
+            -turn
+        } else {
+            -across.y
+        };
+        if on_snow > 0.9
+            && speed > 3.
+            && path.z < -0.55
+            && self.shoulder_turn * self.shoulder > 0.7
+            && toward * self.shoulder < -0.23
+        {
+            self.other_side_secs += dt;
+            // An edge matching the steering input confirms the new turn
+            // sooner than the changing weight on a skating ski.
+            let steering = avg_edge * snapshot.control.stick > 0.12;
+            let hold = if steering { 0.18 } else { 0.36 };
+            if self.other_side_secs >= hold {
+                self.shoulder = -self.shoulder;
+                self.other_side_secs = 0.;
+            }
+        } else {
+            self.other_side_secs = 0.;
+        }
         self.shoulder = slide::over(&snapshot.grind, self.shoulder, path);
         let turn_back = self.shoulder * smoothstep(0.18, 0.9, -path.z);
-        self.shoulder_turn += (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
+        let reach = (turn_back - self.shoulder_turn) * (1. - (-dt * 9.).exp());
+        self.shoulder_turn += reach.clamp(-4. * dt, 4. * dt);
         // Open the shoulders further on snow to see past the leading
         // hip. Leave the airborne look and rail balance to their poses.
         let over_shoulder =
             self.shoulder_turn * (1. - fall) * (1. - snapshot.grind.stance) * (1. - tuck);
         let switch = over_shoulder * (1. - flight.aloft);
         let open = switch.abs();
-        // Load both poles with the chest, then open as the gloves
-        // pass the hips. The shoulders lead the wrists into the push.
-        let equipped = self.has_poles();
-        let stroke = if equipped {
-            snapshot.control.stroke
-        } else {
-            0.
-        };
-        let press = smoothstep(0., 0.48, stroke) * (1. - smoothstep(0.55, 1.18, stroke));
         // Hinge over the knees as the hands come up. The helmet view
         // already brings the gloves forward to meet the line of sight.
         let fold = tuck * (1. - flight.aloft) * (1. - self.worn);

@@ -1370,11 +1370,19 @@ fn a_push_drives_both_hands_past_the_hips() {
             for _ in 0..hz {
                 anim.update(&s, &frame);
             }
+            let mut high = 0.;
             for i in 1..=hz / 2 {
                 s.control.stroke = 2. * f64::from(i) / f64::from(hz);
                 let pose = anim.update(&s, &frame);
                 let skel = anim.skeleton();
                 let at = |bone| skel.world_bone_position(bone, pose.origin, &pose.bones);
+                let hips = at(Bone::Pelvis).y;
+                if i == 1 {
+                    high = hips;
+                } else if i == hz / 3 {
+                    let dip = high - hips;
+                    assert!((0.02..0.05).contains(&dip), "{hz} Hz, dip {dip} m");
+                }
                 for (hand, pole) in [(Bone::HandL, Bone::PoleL), (Bone::HandR, Bone::PoleR)] {
                     let ahead = at(hand).z - at(Bone::Pelvis).z;
                     if i == (hz + 6) / 12 {
@@ -1573,6 +1581,170 @@ fn a_slow_switch_start_looks_toward_the_traverse_on_either_side() {
                 worst > 0.5 && peak < 9.5,
                 "side {sign}, {hz} Hz, {speed} m/s, gaze dot travel {worst}, peak {peak} rad/s"
             );
+        }
+    }
+}
+
+#[test]
+fn steep_descents_keep_the_knees_forward_over_the_cuffs() {
+    for (pitch, speed) in [
+        (DQuat::from_rotation_x(0.85), 16.),
+        (
+            DQuat::from_rotation_z(0.65) * DQuat::from_rotation_x(0.45),
+            4.,
+        ),
+    ] {
+        let forward = pitch * DVec3::Z;
+        let mut s = on_snow(0.);
+        s.velocity = forward * speed;
+        s.pelvis.p = DVec3::new(0., 0.78, -0.35);
+        s.upper.p = s.pelvis.p + DVec3::new(0., 0.36, 0.12);
+        s.control.leg_extension = [0.4; 2];
+        bank_pose(&mut s, pitch);
+        let normal = pitch * DVec3::Y;
+        let view = AnimView {
+            ground: &|x, z| -(normal.x * x + normal.z * z) / normal.y,
+            ..flat()
+        };
+        for height in [0, 8, 15] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            anim.fit(super::look::Body {
+                height,
+                ..Default::default()
+            });
+            for frame in 0..60 {
+                s.time = f64::from(frame) * view.dt;
+                let pose = anim.update(&s, &view);
+                if frame < 30 {
+                    continue;
+                }
+                let sk = anim.skeleton();
+                let at = |b| sk.world_bone_position(b, pose.origin, &pose.bones);
+                for (i, knee, boot) in [
+                    (0, Bone::ShankL, Bone::BootL),
+                    (1, Bone::ShankR, Bone::BootR),
+                ] {
+                    let lead = (at(knee) - at(boot)).dot(forward) / sk.scale;
+                    assert!(
+                        (0.06..0.20).contains(&lead),
+                        "height {height}, knee lead {lead}"
+                    );
+                    assert!(at(boot).distance(s.boots[i].p) < 0.001);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_steep_switch_run_keeps_the_boots_in_reach() {
+    let mut s = on_snow(0.);
+    let slope = DQuat::from_rotation_x(-0.52);
+    bank_pose(&mut s, slope);
+    s.velocity = slope * DVec3::NEG_Z * 30.;
+    // With the body far downhill of the boots, sinking straight down
+    // leaves the ankles out of reach as the knees run out of room.
+    s.pelvis = Pose::new(DVec3::new(0., 0.58, -0.95), DQuat::from_rotation_x(0.16));
+    s.upper.p = s.pelvis.p + DVec3::new(0., 0.35, 0.14);
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let view = AnimView {
+        ground: &|_, z| z * 0.52f64.tan(),
+        ..flat()
+    };
+    for frame in 0..60 {
+        s.time = f64::from(frame) * view.dt;
+        let pose = anim.update(&s, &view);
+        if frame >= 30 {
+            let sk = anim.skeleton();
+            for (i, foot) in [Bone::BootL, Bone::BootR].into_iter().enumerate() {
+                let ankle = sk.world_bone_position(foot, pose.origin, &pose.bones);
+                assert!(
+                    ankle.distance(s.boots[i].p) < 0.001,
+                    "{foot:?} at {ankle:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn switch_keeps_the_knees_soft_until_asked_to_stand_tall() {
+    let mut s = on_snow(0.);
+    s.velocity = DVec3::NEG_Z * 22.;
+    s.pelvis.p.y = 1.08;
+    s.control.leg_extension = [1.; 2];
+    let mut anim = Animator::new(&CharacterTuning::default());
+    let mut relaxed = 0.;
+    for frame in 0..120 {
+        s.time = f64::from(frame) / 60.;
+        s.control.draw = if frame < 60 { 0. } else { -1. };
+        let pose = anim.update(&s, &flat());
+        let rot = |b| anim.skeleton().world_bone_rotation(b, &pose.bones);
+        let knee = rot(Bone::ThighL)
+            .angle_between(rot(Bone::ShankL))
+            .to_degrees();
+        if frame == 59 {
+            relaxed = knee;
+            assert!((23.0..40.0).contains(&knee), "knee {knee}");
+        }
+        if frame == 119 {
+            assert!(relaxed - knee > 8.0, "relaxed {relaxed}, extended {knee}");
+        }
+    }
+}
+
+#[test]
+fn switch_follows_a_committed_turn_or_the_downhill_side_of_a_traverse() {
+    for hz in [30, 60, 240] {
+        let view = AnimView {
+            dt: 1. / f64::from(hz),
+            ..flat()
+        };
+        for traverse in [false, true] {
+            let mut anim = Animator::new(&CharacterTuning::default());
+            let mut last = None;
+            let mut peak = 0_f64;
+            let mut crosses = 0;
+            let mut side = 0.;
+            for frame in 0..hz * 4 {
+                let t = f64::from(frame) * view.dt;
+                // Reverse briefly, then make two real changes of direction.
+                let sign = if (1.0..1.1).contains(&t) || (1.4..2.7).contains(&t) {
+                    -1.
+                } else {
+                    1.
+                };
+                let mut s = on_snow(0.);
+                s.time = t;
+                s.velocity = DVec3::NEG_Z * 22.;
+                s.control.stick = if traverse { 0. } else { -sign };
+                for ski in &mut s.skis {
+                    ski.pose.q = DQuat::from_rotation_z(-sign * 0.48);
+                    ski.edge_angle = if traverse { 0. } else { -sign * 0.48 };
+                }
+                let pose = anim.update(&s, &view);
+                let rot = |b| anim.skeleton().world_bone_rotation(b, &pose.bones);
+                let head = rot(Bone::Head);
+                if let Some(previous) = last.replace(head) {
+                    peak = peak.max(head.angle_between(previous) / view.dt);
+                }
+                let gaze = (head * DVec3::Z).x;
+                if gaze.abs() > 0.5 && side != gaze.signum() {
+                    if side != 0. {
+                        crosses += 1;
+                    }
+                    side = gaze.signum();
+                }
+                if (0.9..1.4).contains(&t) || (2.45..2.7).contains(&t) || t >= 3.75 {
+                    let expected = if t < 1.4 { 1. } else { sign };
+                    assert!(
+                        gaze * expected > 0.6 && (rot(Bone::Spine3) * DVec3::Z).x * expected > 0.4,
+                        "{hz} Hz traverse {traverse} at {t}, gaze {gaze}"
+                    );
+                }
+            }
+            assert_eq!(crosses, 2);
+            assert!(peak < 9.5, "{hz} Hz traverse {traverse}, peak {peak} rad/s");
         }
     }
 }
