@@ -1,0 +1,445 @@
+//! One invitation, one peer, no retry or replacement. The game never waits
+//! for a handshake or socket shutdown. The network thread keeps talking to
+//! the room while a player switches windows to send the code.
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "macos")]
+use macos::Socket;
+#[cfg(target_os = "windows")]
+use windows::Socket;
+
+use super::{
+    Event, Invite, Link, OTHER_VERSION,
+    wire::{LONGEST, Message, Word},
+};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+// Only the publisher chooses a server. The invitation cannot name one.
+const HOST: &str = match option_env!("FIRN_RELAY_HOST") {
+    Some(host) => host,
+    None => "firn-play.vrennat.com",
+};
+const LOST: &str = "Online run ended. Disconnect to start a new one.";
+const MISSED: &str = "Couldn’t join. Check the code or ask for a new one.";
+const UNAVAILABLE: &str = "Can’t reach Firn online. Disconnect to try again.";
+const EXPIRED: &str = "Invite expired. Disconnect to get a new code.";
+const POLL: Duration = Duration::from_millis(3);
+static WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+enum Packet {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
+enum Notice {
+    Invitation(Invite),
+    Game(Event),
+}
+
+#[derive(Default)]
+struct State {
+    stop: AtomicBool,
+    sent: AtomicU64,
+}
+
+pub(super) struct Room {
+    state: Arc<State>,
+    receive: Receiver<Notice>,
+    post: SyncSender<Vec<u8>>,
+    code: Option<Invite>,
+    open: bool,
+}
+
+struct Worker;
+impl Drop for Worker {
+    fn drop(&mut self) {
+        WORKERS.fetch_sub(1, Relaxed);
+    }
+}
+
+impl Room {
+    pub(super) fn open(code: Option<Invite>) -> Result<Self, String> {
+        // Cancellation never stalls a frame, even during DNS or a TLS handshake.
+        // Bound the number of workers winding down across rapid menu actions.
+        if WORKERS.fetch_add(1, Relaxed) >= 3 {
+            WORKERS.fetch_sub(1, Relaxed);
+            return Err("Finishing your last connection. Try again shortly.".into());
+        }
+        let worker = Worker;
+        let (notify, receive) = sync_channel(256);
+        let (post, outgoing) = sync_channel(64);
+        let state = Arc::new(State::default());
+        let shared = state.clone();
+        thread::Builder::new()
+            .name("firn-room".into())
+            .spawn(move || {
+                let _guard = worker;
+                let reason = run(code, &outgoing, &notify, &shared);
+                if !shared.stop.load(Relaxed) {
+                    let _ = notify.try_send(Notice::Game(Event::Failed(reason)));
+                }
+            })
+            .map_err(|_| UNAVAILABLE.to_owned())?;
+        Ok(Self {
+            state,
+            receive,
+            post,
+            code: None,
+            open: false,
+        })
+    }
+
+    fn end(&mut self) {
+        self.open = false;
+        self.code = None;
+        self.state.stop.store(true, Relaxed);
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+impl Link for Room {
+    fn invitation(&self) -> Option<&str> {
+        self.code.as_ref().map(|c| c.0.as_str())
+    }
+
+    fn next(&mut self) -> Option<Event> {
+        while !self.state.stop.load(Relaxed) {
+            match self.receive.try_recv() {
+                Ok(Notice::Invitation(code)) => self.code = Some(code),
+                Ok(Notice::Game(event)) => {
+                    if matches!(event, Event::Opened) {
+                        self.open = true;
+                        self.code = None;
+                    } else if matches!(event, Event::Failed(_) | Event::Closed) {
+                        self.end();
+                    }
+                    return Some(event);
+                }
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    self.end();
+                    return Some(Event::Failed(LOST));
+                }
+            }
+        }
+        None
+    }
+
+    fn send(&mut self, message: Vec<u8>) {
+        if self.open && message.len() <= LONGEST {
+            let _ = self.post.try_send(message);
+        }
+    }
+
+    fn hang_up(&mut self) {
+        self.end();
+    }
+    fn sent(&self) -> u64 {
+        self.state.sent.load(Relaxed)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Host,
+    Waiting,
+    Joining,
+    Paired,
+}
+
+struct Session {
+    phase: Phase,
+    until: Instant,
+    heard: Instant,
+    greeting: Option<Instant>,
+    allowance: f64,
+}
+
+impl Session {
+    fn new(join: bool, now: Instant) -> Self {
+        Self {
+            phase: if join { Phase::Joining } else { Phase::Host },
+            until: now + Duration::from_secs(15),
+            heard: now,
+            greeting: None,
+            allowance: 600.,
+        }
+    }
+
+    fn failure(&self) -> &'static str {
+        match self.phase {
+            Phase::Host => UNAVAILABLE,
+            Phase::Joining => MISSED,
+            Phase::Waiting => EXPIRED,
+            Phase::Paired => LOST,
+        }
+    }
+
+    fn accepts(&self, now: Instant) -> bool {
+        now < self.until
+            && self.greeting.is_none_or(|t| {
+                now.duration_since(t) < Duration::from_secs(18)
+                    && now.duration_since(self.heard) < Duration::from_secs(13)
+            })
+    }
+
+    // Acknowledge exactly once, after validation and bounded queue admission.
+    fn accept(
+        &mut self,
+        packet: Packet,
+        now: Instant,
+        notify: &SyncSender<Notice>,
+    ) -> Result<bool, &'static str> {
+        if !self.accepts(now) {
+            return Err(self.failure());
+        }
+        let mut ack = false;
+        let notice = match (self.phase, packet) {
+            (Phase::Host, Packet::Text(s)) => {
+                let raw = s.strip_prefix("INVITE ").ok_or(UNAVAILABLE)?;
+                let code = Invite::parse(raw).map_err(|_| UNAVAILABLE)?;
+                if code.0 != raw {
+                    return Err(UNAVAILABLE);
+                }
+                self.phase = Phase::Waiting;
+                self.until = now + Duration::from_secs(120);
+                Notice::Invitation(code)
+            }
+            (Phase::Joining | Phase::Waiting, Packet::Text(s)) if s == "PAIRED" => {
+                self.phase = Phase::Paired;
+                self.until = now + Duration::from_secs(65);
+                self.heard = now;
+                Notice::Game(Event::Opened)
+            }
+            (Phase::Paired, Packet::Binary(data)) if data.len() <= LONGEST => {
+                self.allowance = (self.allowance
+                    + 200. * now.duration_since(self.heard).as_secs_f64())
+                .min(600.)
+                    - 1.;
+                if self.allowance < 0. {
+                    return Err(LOST);
+                }
+                self.heard = now;
+                match Word::of(&data) {
+                    Word::Greeting => {
+                        if self.greeting.is_none() {
+                            self.until = now + Duration::from_secs(3600);
+                        }
+                        self.greeting = Some(now);
+                    }
+                    Word::Other if self.greeting.is_some() => {}
+                    Word::Version => return Err(OTHER_VERSION),
+                    _ => return Err(LOST),
+                }
+                ack = true;
+                Notice::Game(Event::Message(data))
+            }
+            _ => return Err(self.failure()),
+        };
+        notify.try_send(notice).map_err(|_| LOST)?;
+        Ok(ack)
+    }
+}
+
+fn run(
+    code: Option<Invite>,
+    outgoing: &Receiver<Vec<u8>>,
+    notify: &SyncSender<Notice>,
+    state: &State,
+) -> &'static str {
+    let mut session = Session::new(code.is_some(), Instant::now());
+    let Ok(mut socket) = Socket::connect(HOST, code.as_ref().map(|s| s.0.as_str())) else {
+        return session.failure();
+    };
+    drop(code);
+    let mut last = Instant::now();
+    let mut greeting: Option<Vec<u8>> = None;
+    while !state.stop.load(Relaxed) && session.accepts(Instant::now()) {
+        let pending = match socket.read() {
+            Ok(Some(packet)) => {
+                match session.accept(packet, Instant::now(), notify) {
+                    Ok(true) => {
+                        if socket.send(Packet::Text("ACK".into())).is_err() {
+                            return LOST;
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(reason) => return reason,
+                }
+                true
+            }
+            Ok(None) => false,
+            Err(()) => return session.failure(),
+        };
+        if session.phase == Phase::Paired {
+            let mut write = |data: Vec<u8>| {
+                let size = data.len() as u64;
+                socket.send(Packet::Binary(data))?;
+                state.sent.fetch_add(size, Relaxed);
+                Ok::<_, ()>(())
+            };
+            match outgoing.try_recv() {
+                Ok(bytes) => {
+                    match Word::of(&bytes) {
+                        Word::Greeting => greeting = Some(bytes.clone()),
+                        Word::Other if greeting.is_some() => {}
+                        _ => continue,
+                    }
+                    if write(bytes).is_err() {
+                        return LOST;
+                    }
+                    last = Instant::now();
+                    continue;
+                }
+                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => {}
+            }
+            // The window may be completely covered while sharing the invite.
+            // Stop drawing us on the other side, but preserve this pairing.
+            if last.elapsed() >= Duration::from_secs(3)
+                && let Some(hello) = &greeting
+            {
+                if write(hello.clone()).is_err() || write(Message::Away.bytes()).is_err() {
+                    return LOST;
+                }
+                last = Instant::now();
+            }
+        }
+        if !pending {
+            thread::sleep(POLL);
+        }
+    }
+    session.failure()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::{Way, wire};
+
+    fn hello() -> Vec<u8> {
+        Message::Greeting(Box::new(wire::tests::greeting())).bytes()
+    }
+
+    #[test]
+    fn code_is_bearer_metadata_only() {
+        let code = "a1".repeat(16);
+        let way = Way::internet_join(&format!(" {}\r\n", code.to_uppercase())).unwrap();
+        assert!(way.guest());
+        assert!(!format!("{way:?}").contains(&code));
+        assert_eq!(Way::internet_join(&code), Ok(way));
+        for bad in [
+            "",
+            &code[..31],
+            "https://example.org/room",
+            &format!("{code}\r\nx:1"),
+            &"g".repeat(32),
+        ] {
+            assert!(Way::internet_join(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn invite_clears_on_pair_and_closure_cannot_reconnect() {
+        let (notify, receive) = sync_channel(8);
+        let (post, _outgoing) = sync_channel(4);
+        let mut room = Room {
+            state: Arc::default(),
+            receive,
+            post,
+            code: None,
+            open: false,
+        };
+        let now = Instant::now();
+        let mut session = Session::new(false, now);
+        let code = "b1".repeat(16);
+        assert_eq!(
+            session.accept(Packet::Text(format!("INVITE {code}")), now, &notify),
+            Ok(false)
+        );
+        assert_eq!(room.next(), None);
+        assert_eq!(room.invitation(), Some(code.as_str()));
+        assert!(!session.accepts(now + Duration::from_secs(120)));
+        assert_eq!(
+            session.accept(Packet::Text("PAIRED".into()), now, &notify),
+            Ok(false)
+        );
+        assert_eq!(room.next(), Some(Event::Opened));
+        assert_eq!(room.invitation(), None);
+        // While the host is switching back from a chat app the network still runs.
+        let later = now + Duration::from_secs(45);
+        assert_eq!(
+            session.accept(Packet::Binary(hello()), later, &notify),
+            Ok(true)
+        );
+        assert_eq!(room.next(), Some(Event::Message(hello())));
+        assert!(session.accepts(later + Duration::from_secs(2)));
+        assert!(!session.accepts(later + Duration::from_secs(13)));
+        notify
+            .try_send(Notice::Game(Event::Failed(LOST)))
+            .ok()
+            .unwrap();
+        notify.try_send(Notice::Game(Event::Opened)).ok().unwrap();
+        assert_eq!(room.next(), Some(Event::Failed(LOST)));
+        assert_eq!(room.next(), None);
+        assert!(!room.open);
+    }
+
+    #[test]
+    fn online_needs_pair_then_greeting_before_acknowledging_poses() {
+        let now = Instant::now();
+        let (notify, receive) = sync_channel(1);
+        let mut s = Session::new(true, now);
+        assert!(s.accept(Packet::Binary(hello()), now, &notify).is_err());
+        assert!(
+            s.accept(
+                Packet::Text(format!("INVITE {}", "c".repeat(32))),
+                now,
+                &notify
+            )
+            .is_err()
+        );
+        assert_eq!(
+            s.accept(Packet::Text("PAIRED".into()), now, &notify),
+            Ok(false)
+        );
+        assert!(matches!(
+            receive.try_recv(),
+            Ok(Notice::Game(Event::Opened))
+        ));
+        assert!(
+            s.accept(Packet::Binary(Message::Away.bytes()), now, &notify)
+                .is_err()
+        );
+        let mut old = wire::version();
+        old[5] = old[5].wrapping_sub(1);
+        assert_eq!(
+            s.accept(Packet::Binary(old), now, &notify),
+            Err(OTHER_VERSION)
+        );
+        assert!(
+            s.accept(Packet::Binary(vec![0; 513]), now, &notify)
+                .is_err()
+        );
+        assert_eq!(s.accept(Packet::Binary(hello()), now, &notify), Ok(true));
+        assert_eq!(
+            s.accept(Packet::Binary(Message::Away.bytes()), now, &notify),
+            Err(LOST)
+        );
+    }
+}

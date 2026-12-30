@@ -748,6 +748,10 @@ impl Game {
         if let Some(net) = &mut self.net {
             net.fitting = self.renderer.skiers.fitting(1);
             self.session.company = Some(net.frame(&self.session, time));
+            if self.session.lobby.invitation.as_deref() != net.invitation() {
+                self.session.lobby.invitation = net.invitation().map(str::to_owned);
+                self.session.lobby.copied = false;
+            }
             // Keep the connection alive, but hold the displayed partner and
             // defer incoming tracks until the scene starts moving again.
             if !hold_skiers {

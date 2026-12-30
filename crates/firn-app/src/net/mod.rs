@@ -2,13 +2,14 @@
 //! The other skier arrives as poses and a separate stream of snow cuts.
 //!
 //! - [`wire`]: what is said, as bytes. Nothing in it knows how they travel.
-//! - [`Link`]: what carries them. [`tcp`] carries local and private Tailscale sessions, and
-//!   another for browsers and a server is to come.
+//! - [`Link`]: local and Tailscale TCP, or an opt-in internet invitation.
 //! - [`partner`]: the other skier as drawn here.
 //! - [`Net`]: puts them together once a frame. The other skier's tracks change the snow.
 //!
 //! See `docs/multiplayer.md`.
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod internet;
 pub mod local;
 mod partner;
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,8 +73,13 @@ pub trait Link {
     fn hang_up(&mut self);
     /// Bytes sent so far.
     fn sent(&self) -> u64;
+    /// Only a waiting online host has a code. Never put this in Company or a log.
+    fn invitation(&self) -> Option<&str> {
+        None
+    }
 }
 
+pub const HAS_INTERNET: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 pub const HAS_TAILSCALE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// How to find the other game from the title screen or command line.
@@ -82,6 +88,28 @@ pub enum Way {
     Host,
     Join(String),
     Tailscale(Role, std::net::Ipv4Addr),
+    InternetHost,
+    InternetJoin(Invite),
+}
+
+/// Single-use bearer metadata, never an address or a URL.
+#[derive(Clone, PartialEq)]
+pub struct Invite(String);
+
+impl std::fmt::Debug for Invite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[private invitation]")
+    }
+}
+
+impl Invite {
+    fn parse(input: &str) -> Result<Self, &'static str> {
+        let code = input.trim();
+        if code.len() != 32 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Use all 32 characters of your friend’s code.");
+        }
+        Ok(Self(code.to_ascii_lowercase()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +120,14 @@ pub enum Role {
 
 impl Way {
     pub fn guest(&self) -> bool {
-        matches!(self, Self::Join(_) | Self::Tailscale(Role::Join, _))
+        matches!(
+            self,
+            Self::Join(_) | Self::Tailscale(Role::Join, _) | Self::InternetJoin(_)
+        )
+    }
+
+    pub fn internet_join(code: &str) -> Result<Self, &'static str> {
+        Invite::parse(code).map(Self::InternetJoin)
     }
 
     pub fn tailscale(role: Role, address: &str) -> Result<Self, &'static str> {
@@ -229,6 +264,19 @@ impl Net {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(way: &Way) -> Result<Self, String> {
         Ok(match way {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            Way::InternetHost | Way::InternetJoin(_) => {
+                let (code, line) = match way {
+                    Way::InternetJoin(code) => (Some(code.clone()), "Joining your friend online…"),
+                    _ => (None, "Waiting for your friend online"),
+                };
+                let link = internet::Room::open(code)?;
+                Self::new(Box::new(link), line.into())
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            Way::InternetHost | Way::InternetJoin(_) => {
+                return Err("Internet play needs macOS or Windows.".into());
+            }
             Way::Host => {
                 let (link, at) = tcp::Tcp::host(tcp::PORT)?;
                 println!(
@@ -259,6 +307,11 @@ impl Net {
                 Self::new(Box::new(link), status.into())
             }
         })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn invitation(&self) -> Option<&str> {
+        self.link.invitation()
     }
 
     pub fn new(link: Box<dyn Link>, alone: String) -> Self {
