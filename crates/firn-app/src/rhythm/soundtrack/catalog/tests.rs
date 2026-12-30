@@ -115,6 +115,8 @@ fn cache_never_walks_links_or_escapes_its_checked_directory() {
         assert!(fs::rename(dir.join("cache"), dir.join("moved")).is_err());
     }
     drop(cache);
+    #[cfg(windows)]
+    fs::rename(dir.join("cache"), dir.join("moved")).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
 

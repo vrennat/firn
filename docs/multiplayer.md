@@ -1,8 +1,10 @@
 # Multiplayer
 
 Use the same build on both computers. Each skier sees the other’s turns
-and spray, and both can ski over shared tracks. The game connects only
-when you ask to host or join.
+and spray, and both can ski over shared tracks. Firn connects to other players only when you
+host or join. Separately, the desktop preview downloads missing
+[soundtrack recordings](../README.md#soundtrack) in the background at launch,
+even if the sound is muted.
 
 ## Playing online with one friend
 
@@ -150,8 +152,8 @@ they stay inside the $5 plan if nothing else on the account uses the allowance.
 
 Two native clients can use **Ski together** on the title screen. One hosts,
 the other enters the host's address, then both choose **Meet at Bell House**.
-The command-line equivalents are `--host` and `--join ADDRESS`. The game
-connects only when a player hosts or joins. Local Skiers run offline.
+The command-line equivalents are `--host` and `--join ADDRESS`. Multiplayer starts
+only when a player hosts or joins. Local Skiers run offline.
 
 | Part | Where in `crates/firn-app/src` |
 | --- | --- |

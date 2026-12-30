@@ -120,8 +120,8 @@ impl Cache {
     fn walk(path: &Path) -> Option<Self> {
         use std::{fs, os::windows::fs::OpenOptionsExt, path::Prefix};
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
         };
         if !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
         {
@@ -137,11 +137,11 @@ impl Cache {
             if name.to_str()?.contains(':') || name.to_str()?.ends_with([' ', '.']) {
                 return None;
             }
-            // Deny delete and write sharing while operating beneath this
-            // component. A parent cannot be swapped for a junction mid-walk.
+            // An attributes-only handle does not participate in Windows share
+            // checks. Open for listing so denying delete pins each directory.
             let open = || {
                 File::options()
-                    .access_mode(FILE_READ_ATTRIBUTES)
+                    .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
                     .share_mode(FILE_SHARE_READ)
                     .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
                     .open(&directory)
