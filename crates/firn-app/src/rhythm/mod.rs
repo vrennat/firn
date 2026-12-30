@@ -264,7 +264,7 @@ impl Rhythm {
         {
             let start = game.ride.start().0;
             if self.mountain.as_ref().is_none_or(|(id, _)| *id != start) {
-                let duration = crate::replay::ReplayConfig::default().duration_s;
+                let duration = game.replay_buffer.history_seconds();
                 self.mountain = Some((start, recording::Exposures::new(duration)));
             }
             show.mountain(game, line, &mut self.mountain.as_mut().unwrap().1);

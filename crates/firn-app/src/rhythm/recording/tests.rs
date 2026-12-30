@@ -194,7 +194,7 @@ fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
     let mut g = GameSession::new_sync(Default::default(), false).unwrap();
     g.apply_command(UiCommand::DropTestHill);
     g.settings.reduced_motion = false;
-    let mut frames = Exposures::new(20.);
+    let mut frames = Exposures::new(g.replay_buffer.history_seconds());
     let mut show = Show::default();
     let chart = Chart::read(&Song {
         rate: 8000,
@@ -230,4 +230,23 @@ fn mountain_lighting_begins_at_import_and_follows_the_replay_clock() {
     g.settings.reduced_motion = true;
     show.mountain(&g, &line, &mut frames);
     assert!(show.exposure().is_none());
+}
+
+#[test]
+fn the_oldest_pose_of_a_full_minute_still_has_its_lighting() {
+    let mut pose = Snapshot::default();
+    let mut recording = Recording::new(&pose);
+    let (_, rhythm) = run();
+    let stage = rhythm.stage.as_ref().unwrap();
+    let lights = stage.recording.lights.earliest().unwrap();
+    for i in 1..=3720 {
+        pose.time = f64::from(i) / 60.;
+        pose.tick = (pose.time * 1000.).round() as u64;
+        recording.buffer.record(&pose, &[], &[]);
+        recording.lights.expose(pose.time, lights);
+    }
+    let (first, last) = recording.buffer.time_range().unwrap();
+    assert!((last - first - 60.).abs() < 0.04, "{first}..{last}");
+    assert!(recording.lights.at(first).is_some());
+    assert!(recording.lights.at(1.).is_none());
 }

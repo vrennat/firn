@@ -387,6 +387,11 @@ impl ReplayBuffer {
         }
     }
 
+    #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
+    pub(crate) fn history_seconds(&self) -> f64 {
+        self.duration_s
+    }
+
     #[cfg(test)]
     pub fn memory_usage(&self) -> BufferMemory {
         let snapshot_bytes = self.snapshots.capacity() * size_of::<SnapshotSlot>();

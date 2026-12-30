@@ -1,4 +1,4 @@
-//! The ordinary camera, shutter and silent movie path all read GameSession.
+//! The ordinary camera, shutter and movie path all read GameSession.
 //! Lend them the ridge for one modal visit. The mountain stays parked even
 //! when the director seeks, the photographer moves, or an export is cancelled.
 use super::{GameSession, Screen, lights::Lights};
@@ -27,13 +27,13 @@ pub(super) struct Recording {
 impl Recording {
     pub fn new(start: &Snapshot) -> Self {
         let config = ReplayConfig::from_ron(DEFAULT_REPLAY_RON).unwrap_or_default();
-        let mut buffer = ReplayBuffer::new(&config);
+        let mut buffer = ReplayBuffer::for_skiing(&config);
         buffer.record(start, &[], &[]);
         Self {
+            lights: Exposures::new(buffer.history_seconds()),
             buffer,
             marks_from: 0.,
             restore_spray: None,
-            lights: Exposures::new(config.duration_s),
             parked: None,
         }
     }
