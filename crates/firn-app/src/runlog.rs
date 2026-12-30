@@ -192,11 +192,13 @@ pub struct Start {
 
 impl Start {
     fn restore(self, ride: &mut Ride) {
-        if let Some(sim) = ride.sim_mut() {
-            sim.set_run_start(self.run_start.unwrap_or(self.spawn));
-            if self.run_start.is_some() {
-                sim.set_pin(self.pin);
-            }
+        // A legacy retry can be a one-off teleport. Its spawn says nothing
+        // about which gate or pin the skier selected.
+        if let Some(gate) = self.run_start
+            && let Some(sim) = ride.sim_mut()
+        {
+            sim.set_run_start(gate);
+            sim.set_pin(self.pin);
         }
     }
 }
@@ -1289,6 +1291,67 @@ mod tests {
         assert!(firn_world::mountain(home.recording_place()).is_none());
         let gone = header("place:\"atlantis\",");
         assert!(gone.mountain().err().unwrap().contains("atlantis"));
+    }
+
+    #[test]
+    fn a_nearby_restart_keeps_the_gate_unless_the_log_records_a_change() {
+        let first = crate::net::tests::start(0.);
+        let nearby = Spawn {
+            z: first.z + 80.,
+            ..first
+        };
+        let held = Buttons::RESTART.with(Buttons::RUN_START).0;
+        for (version, gate) in [(4, first), (5, first), (5, nearby)] {
+            let mut csv = String::new();
+            comment(
+                &mut csv,
+                &Header {
+                    version,
+                    place: TEST_HILL.into(),
+                    mountain: None,
+                    drop_index: 0,
+                    setup: Setup::default(),
+                    skier: SkierTuning::default(),
+                    snow: SnowTuning::default(),
+                    gets_up: true,
+                    picture: None,
+                },
+            );
+            // Ride Nearby moves the skier without changing the selected start.
+            // A lift can instead explicitly select the new gate in v5.
+            for (spawn, again, selected) in [(first, false, first), (nearby, true, gate)] {
+                let where_to = if version == 4 {
+                    String::new()
+                } else {
+                    format!(
+                        ",run_start:Some({}),pin:None",
+                        ron::to_string(&selected).unwrap()
+                    )
+                };
+                writeln!(
+                    csv,
+                    "# (spawn:{},again:{again}{where_to})",
+                    ron::to_string(&spawn).unwrap()
+                )
+                .unwrap();
+                csv.push_str("1,0.001,1*0/0/0/0/0/0/0\n");
+            }
+            writeln!(csv, "402,0.402,400*0/0/0/0/{held}/0/0").unwrap();
+            let run = Run::parse(&csv).unwrap();
+            let mut ride = run.ride(&run.header.skier).unwrap();
+            let tape = run.tape();
+            for tick in 0..tape.inputs.len() {
+                tape.step(&mut ride, tick);
+            }
+            let taped = ride.snapshot().com.z;
+            ski_again(&run, &mut ride, &run.header.skier, |_| {});
+            let replayed = ride.snapshot().com.z;
+            assert!(
+                (taped - gate.z).abs() < 1. && (replayed - gate.z).abs() < 1.,
+                "v{version} gate {}, tape {taped}, ski_again {replayed}",
+                gate.z
+            );
+        }
     }
 
     #[test]
