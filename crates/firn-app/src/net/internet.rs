@@ -54,6 +54,16 @@ const PUBLIC_WINDOW: usize = 512;
 const OUTBOX: usize = 64;
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+/// Only the headless host owns the entire process. After dropping its room,
+/// let the worker send END and flush before the CLI exits. Never wait in Drop.
+#[cfg(feature = "grpc")]
+pub(super) fn drain_robot_host() {
+    let until = Instant::now() + Duration::from_secs(3);
+    while WORKERS.load(Relaxed) != 0 && Instant::now() < until {
+        thread::sleep(POLL);
+    }
+}
+
 #[cfg_attr(test, derive(Debug, PartialEq))]
 enum Packet {
     Text(String),
@@ -103,13 +113,15 @@ impl Drop for Worker {
 }
 
 impl Room {
+    #[cfg(feature = "grpc")]
+    pub(super) fn join(code: Invite) -> Result<Self, String> {
+        Self::start(1, move |_, _, state, worker| {
+            guest::run(&code, state, worker)
+        })
+    }
+
+    #[cfg(not(feature = "grpc"))]
     pub(super) fn open(code: Option<Invite>) -> Result<Self, String> {
-        #[cfg(feature = "grpc")]
-        if let Some(code) = code {
-            return Self::start(1, move |_, _, state, worker| {
-                guest::run(&code, state, worker)
-            });
-        }
         Self::start(RELAY_WINDOW, move |outgoing, notify, state, worker| {
             run(code, outgoing, notify, state, worker)
         })
@@ -332,6 +344,7 @@ impl Session {
         }
         let mut ack = false;
         let notice = match (self.phase, packet) {
+            #[cfg(not(feature = "grpc"))]
             (Phase::Host, Packet::Text(s)) => {
                 let raw = s.strip_prefix("INVITE ").ok_or(UNAVAILABLE)?;
                 let code = issued(raw)?;
@@ -441,6 +454,7 @@ impl Outbox {
     }
 }
 
+#[cfg(not(feature = "grpc"))]
 fn run(
     code: Option<Invite>,
     outgoing: &Receiver<Vec<u8>>,
@@ -449,15 +463,7 @@ fn run(
     _worker: &Arc<Worker>,
 ) -> &'static str {
     let mut session = Session::new(code.is_some(), Instant::now());
-    let Ok(mut socket) = Socket::connect(
-        HOST,
-        #[cfg(not(feature = "grpc"))]
-        code.as_ref().map(|s| s.0.as_str()),
-        #[cfg(feature = "grpc")]
-        grpc::Destination::Pair(code.as_ref().map(|s| s.0.clone())),
-        #[cfg(feature = "grpc")]
-        Arc::clone(_worker),
-    ) else {
+    let Ok(mut socket) = Socket::connect(HOST, code.as_ref().map(|s| s.0.as_str())) else {
         return session.failure();
     };
     drop(code);
@@ -522,6 +528,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "grpc"))]
     #[test]
     fn invite_clears_on_pair_and_closure_cannot_reconnect() {
         let (notify, receive) = sync_channel(8);

@@ -766,7 +766,7 @@ impl Game {
             if self
                 .session
                 .lobby
-                .update(&mut self.net, crate::net::Net::open_lobby)
+                .update(&mut self.net, crate::net::Net::open)
             {
                 self.session.ride.part();
                 self.session.company = None;
@@ -784,18 +784,13 @@ impl Game {
         let sim_ms = (now() - sim_t0) * 1000.0;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(net) = &mut self.net {
-            self.session.company =
-                Some(net.frame_with(&self.session, time, |i| self.renderer.skiers.fitting(i)));
-            self.session.shared_arrival(net);
             let can_drop = self.focused
                 && !self.cursor.occluded
                 && !self.cursor.suspended
                 && !self.tuning_open;
-            self.session.group_arrival(net, can_drop);
-            if self.session.lobby.invitation.as_deref() != net.invitation() {
-                self.session.lobby.invitation = net.invitation().map(str::to_owned);
-                self.session.lobby.copied = false;
-            }
+            net.play_frame(&mut self.session, time, can_drop, |i| {
+                self.renderer.skiers.fitting(i)
+            });
             // Keep the connection alive, but hold the displayed partner and
             // defer incoming tracks until the scene starts moving again.
             if !hold_skiers {

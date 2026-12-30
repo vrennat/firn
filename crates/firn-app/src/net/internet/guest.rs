@@ -21,7 +21,7 @@ pub(super) fn run(code: &Invite, state: &State, worker: &Arc<Worker>) -> &'stati
     run_connecting(code, state, |code| {
         Socket::connect(
             HOST,
-            grpc::Destination::Pair(Some(code.0.clone())),
+            grpc::Destination::Join(code.0.clone()),
             worker.clone(),
         )
     })

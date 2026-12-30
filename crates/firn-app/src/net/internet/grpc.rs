@@ -7,7 +7,6 @@
 //! ```proto
 //! package firn.v1;
 //! service Pair {
-//!   rpc Host(stream Frame) returns (stream Frame);
 //!   rpc HostGroup(stream Frame) returns (stream Frame);
 //!   rpc ResumeHostGroup(stream Frame) returns (stream Frame);
 //!   rpc Join(stream Frame) returns (stream Frame);
@@ -61,7 +60,7 @@ const CONTROL: u8 = (2 << 3) | 2;
 // If the writer is briefly descheduled, the room can acknowledge a whole
 // delivery window, empty the game outbox and send a greeting and Away.
 const SEND_QUEUE: usize = RELAY_WINDOW + OUTBOX + 2;
-// The host can also receive INVITE and PAIRED before the room next runs.
+// The host can also receive GROUP and MATCH before the room next runs.
 const READ_QUEUE: usize = RELAY_WINDOW + 2;
 /// Bytes the relay may send before we hand its earlier ones to the worker.
 const READ_WINDOW: u32 = 16 * 1024;
@@ -81,7 +80,7 @@ const FLUSH: Duration = Duration::from_millis(250);
 
 /// The endpoint is chosen locally. Host resume requires a separate private ticket.
 pub(super) enum Destination {
-    Pair(Option<String>),
+    Join(String),
     HostGroup,
     ResumeHostGroup { code: String, ticket: HostTicket },
     Mountain,
@@ -89,7 +88,6 @@ pub(super) enum Destination {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
-    Host,
     HostGroup,
     Join,
     Mountain,
@@ -126,8 +124,7 @@ impl From<h2::Error> for OpenError {
 impl Destination {
     fn call(&self) -> Call {
         match self {
-            Self::Pair(Some(_)) => Call::Join,
-            Self::Pair(None) => Call::Host,
+            Self::Join(_) => Call::Join,
             Self::HostGroup | Self::ResumeHostGroup { .. } => Call::HostGroup,
             Self::Mountain => Call::Mountain,
         }
@@ -183,8 +180,9 @@ impl Socket {
         worker: Arc<super::Worker>,
     ) -> Result<Self, ()> {
         let code = match &destination {
-            Destination::Pair(code) => code.as_deref(),
-            Destination::ResumeHostGroup { code, .. } => Some(code.as_str()),
+            Destination::Join(code) | Destination::ResumeHostGroup { code, .. } => {
+                Some(code.as_str())
+            }
             Destination::Mountain | Destination::HostGroup => None,
         };
         if !valid(hostname, code) {
@@ -297,6 +295,7 @@ impl Socket {
     }
 
     /// Queues one packet. A full queue means the connection has stalled.
+    #[cfg(test)]
     pub(super) fn send(&mut self, packet: Packet) -> Result<(), ()> {
         self.join_send(packet)?.then_some(()).ok_or(())
     }
@@ -481,13 +480,12 @@ fn request(host: &str, destination: Destination) -> Result<Request<()>, ()> {
     let offer_resume = matches!(destination, Destination::HostGroup);
     let (method, code) = match destination {
         Destination::Mountain => ("Mountain/Ski", None),
-        Destination::Pair(None) => ("Pair/Host", None),
         Destination::HostGroup => ("Pair/HostGroup", None),
         Destination::ResumeHostGroup { code, ticket } => (
             "Pair/ResumeHostGroup",
             Some(format!("{code}.{}", ticket.as_str())),
         ),
-        Destination::Pair(Some(code)) => ("Pair/Join", Some(code)),
+        Destination::Join(code) => ("Pair/Join", Some(code)),
     };
     let mut request = Request::builder()
         .version(Version::HTTP_2)
@@ -916,17 +914,18 @@ mod tests {
         let shared = request(HOST, Destination::Mountain).unwrap();
         assert_eq!(shared.uri().path(), "/firn.v1.Mountain/Ski");
         assert!(!shared.headers().contains_key(header::AUTHORIZATION));
-        let host = request(HOST, Destination::Pair(None)).unwrap();
-        assert_eq!(host.uri(), "https://ski.example.test/firn.v1.Pair/Host");
-        assert_eq!(host.headers()[header::TE], "trailers");
-        assert_eq!(host.headers().len(), 2);
         let group = request(HOST, Destination::HostGroup).unwrap();
-        assert_eq!(group.uri().path(), "/firn.v1.Pair/HostGroup");
+        assert_eq!(
+            group.uri(),
+            "https://ski.example.test/firn.v1.Pair/HostGroup"
+        );
+        assert_eq!(group.headers()[header::TE], "trailers");
+        assert_eq!(group.headers().len(), 3);
         assert_eq!(group.headers()["x-firn-resume"], "1");
         assert!(!group.headers().contains_key(header::AUTHORIZATION));
 
         let code = "0123456789abcdef".repeat(2);
-        let join = request(HOST, Destination::Pair(Some(code.to_string()))).unwrap();
+        let join = request(HOST, Destination::Join(code.to_string())).unwrap();
         assert_eq!(join.uri(), "https://ski.example.test/firn.v1.Pair/Join");
         let bearer = &join.headers()[header::AUTHORIZATION];
         let ticket = "fedcba9876543210".repeat(2);
@@ -1122,7 +1121,7 @@ mod tests {
     #[test]
     fn both_directions_respect_flow_control() {
         let packets = 3 * (READ_QUEUE + READ_WINDOW as usize / LIMIT);
-        check_backpressure(Destination::Pair(None), READ_QUEUE, packets);
+        check_backpressure(Destination::HostGroup, READ_QUEUE, packets);
     }
 
     #[test]
@@ -1141,16 +1140,18 @@ mod tests {
 
     #[test]
     fn private_resource_exhaustion_is_ordered_after_complete_gameplay() {
-        let guest = || Destination::Pair(Some("a1".repeat(16)));
+        let guest = || Destination::Join("a1".repeat(16));
         assert_eq!(ending(guest(), &["8"], &[]), Some(Packet::Unavailable));
         assert_eq!(ending(guest(), &["8"], &[0, 0]), None);
         assert_eq!(ending(guest(), &["8", "8"], &[]), None);
         for status in ["0", "1", "3", "4", "5", "7", "9", "12", "14"] {
             assert_eq!(ending(guest(), &[status], &[]), None);
         }
-        for destination in [Destination::Mountain, Destination::Pair(None)] {
-            assert_eq!(ending(destination, &["8"], &[]), None);
-        }
+        assert_eq!(ending(Destination::Mountain, &["8"], &[]), None);
+        assert_eq!(
+            ending(Destination::HostGroup, &["8"], &[]),
+            Some(Packet::Unavailable)
+        );
     }
 
     #[test]
@@ -1158,7 +1159,7 @@ mod tests {
         use h2::Reason;
         let reset = |reason| {
             ending_with_fault(
-                Destination::Pair(Some("a1".repeat(16))),
+                Destination::Join("a1".repeat(16)),
                 &[],
                 &[],
                 Some(Failure::Reset(reason)),
@@ -1173,7 +1174,7 @@ mod tests {
         for status in ["0", "14", "7", "3"] {
             assert_eq!(
                 ending_with_fault(
-                    Destination::Pair(Some("a1".repeat(16))),
+                    Destination::Join("a1".repeat(16)),
                     &[],
                     &[],
                     Some(Failure::StalledWrite(status)),
@@ -1203,9 +1204,14 @@ mod tests {
         ] {
             assert_eq!(ending(Destination::Mountain, &["14"], tail), None);
         }
-        for code in [None, Some("a1".repeat(16))] {
-            assert_eq!(ending(Destination::Pair(code), &["14"], &[]), None);
-        }
+        assert_eq!(
+            ending(Destination::Join("a1".repeat(16)), &["14"], &[]),
+            None
+        );
+        assert_eq!(
+            ending(Destination::HostGroup, &["14"], &[]),
+            Some(Packet::Unavailable)
+        );
     }
 
     fn ending(
@@ -1226,7 +1232,11 @@ mod tests {
                 Some(Packet::Unavailable),
             ),
             (Destination::Mountain, UnexpectedEof, None),
-            (Destination::Pair(None), ConnectionReset, None),
+            (
+                Destination::HostGroup,
+                ConnectionReset,
+                Some(Packet::Unavailable),
+            ),
         ] {
             assert_eq!(
                 ending_with_fault(destination, &[], &[], Some(Failure::Io(error))),
@@ -1255,10 +1265,6 @@ mod tests {
         ] {
             assert_eq!(reset(Destination::Mountain, &[], reason), None);
         }
-        assert_eq!(
-            reset(Destination::Pair(None), &[], Reason::INTERNAL_ERROR),
-            None
-        );
         assert_eq!(
             reset(Destination::HostGroup, &[], Reason::INTERNAL_ERROR),
             Some(Packet::Unavailable)
@@ -1313,7 +1319,7 @@ mod tests {
                 Packet::Text("PING".into()),
             ],
             Call::Join => [Packet::Text("PAIRED".into()), Packet::Binary(vec![1; 32])],
-            Call::Host | Call::HostGroup => [
+            Call::HostGroup => [
                 Packet::Text(format!("GROUP {}", "a1".repeat(16))),
                 Packet::Text("MATCH 1".into()),
             ],

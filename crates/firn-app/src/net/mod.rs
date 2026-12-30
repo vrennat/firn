@@ -280,18 +280,11 @@ impl Knocks {
 }
 
 impl Net {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn open_lobby(way: &Way) -> Result<Self, String> {
-        #[cfg(feature = "grpc")]
-        if *way == Way::InternetHost {
-            let mut net = Self::new(
-                Box::new(internet::Room::group()?),
-                "Waiting for a friend".into(),
-            );
-            net.repeat_host = true;
-            return Ok(net);
-        }
-        Self::open(way)
+    #[cfg(all(feature = "grpc", not(target_arch = "wasm32")))]
+    fn hosting(link: Box<dyn Link>) -> Self {
+        let mut net = Self::new(link, "Waiting for a friend".into());
+        net.repeat_host = true;
+        net
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -301,11 +294,14 @@ impl Net {
             Way::Mountain => Self::shared(Box::new(internet::Room::shared()?)),
             #[cfg(not(feature = "grpc"))]
             Way::Mountain => return Err("Shared play needs a native gRPC build.".into()),
-            #[cfg(any(
-                all(feature = "grpc", not(target_arch = "wasm32")),
-                target_os = "macos",
-                target_os = "windows"
-            ))]
+            #[cfg(feature = "grpc")]
+            Way::InternetHost => Self::hosting(Box::new(internet::Room::group()?)),
+            #[cfg(feature = "grpc")]
+            Way::InternetJoin(code) => Self::new(
+                Box::new(internet::Room::join(code.clone())?),
+                "Joining your friend online…".into(),
+            ),
+            #[cfg(all(not(feature = "grpc"), any(target_os = "macos", target_os = "windows")))]
             Way::InternetHost | Way::InternetJoin(_) => {
                 let (code, line) = match way {
                     Way::InternetJoin(code) => (Some(code.clone()), "Joining your friend online…"),
@@ -314,11 +310,7 @@ impl Net {
                 let link = internet::Room::open(code)?;
                 Self::new(Box::new(link), line.into())
             }
-            #[cfg(not(any(
-                all(feature = "grpc", not(target_arch = "wasm32")),
-                target_os = "macos",
-                target_os = "windows"
-            )))]
+            #[cfg(not(any(feature = "grpc", target_os = "macos", target_os = "windows")))]
             Way::InternetHost | Way::InternetJoin(_) => {
                 return Err("Internet play is unavailable in this build.".into());
             }
@@ -414,6 +406,24 @@ impl Net {
     /// seconds.
     pub fn frame(&mut self, game: &GameSession, now: f64) -> Company {
         self.frame_with(game, now, |_| Default::default())
+    }
+
+    /// Apply arrivals after reading the latest poses, before following tracks.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn play_frame(
+        &mut self,
+        game: &mut GameSession,
+        now: f64,
+        can_drop: bool,
+        fit: impl Fn(usize) -> crate::character::draw::Fitting,
+    ) {
+        game.company = Some(self.frame_with(game, now, fit));
+        game.shared_arrival(self);
+        game.group_arrival(self, can_drop);
+        if game.lobby.invitation.as_deref() != self.invitation() {
+            game.lobby.invitation = self.invitation().map(str::to_owned);
+            game.lobby.copied = false;
+        }
     }
 
     pub(crate) fn frame_with(

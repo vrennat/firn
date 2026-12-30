@@ -579,12 +579,12 @@ fn loopback(fault: Fault, soak: bool) {
                 if matches!(fault, Fault::Dial) && dials == 2 {
                     return Socket::start(
                         HOST.into(),
-                        Destination::Pair(Some(code.0.clone())),
+                        Destination::Join(code.0.clone()),
                         worker.clone(),
                         || async { Err::<TcpStream, _>(OpenError::Interrupted) },
                     );
                 }
-                connect(addr, Destination::Pair(Some(code.0.clone())), worker)
+                connect(addr, Destination::Join(code.0.clone()), worker)
             })
         })
         .unwrap(),
@@ -765,7 +765,7 @@ fn pair_with_host(host: &mut Skier, relay: &Server) -> Skier {
     let mut guest = Skier::new(
         Room::start(1, move |_, _, state, worker| {
             guest::run_connecting(&invite, state, |code| {
-                connect(addr, Destination::Pair(Some(code.0.clone())), worker)
+                connect(addr, Destination::Join(code.0.clone()), worker)
             })
         })
         .unwrap(),
@@ -880,6 +880,17 @@ fn a_quiet_guest_does_not_spend_host_retries_or_end_an_exhausted_host() {
         (1, 2, 2)
     );
     assert!(state.alive >= 2 && !state.ended);
+}
+
+#[test]
+fn a_finished_host_robot_drains_end_before_process_exit() {
+    let _test = TEST.lock().unwrap_or_else(|p| p.into_inner());
+    let relay = Server::start(true);
+    drop(vacant_host(&relay));
+    super::super::drain_robot_host();
+    let state = relay.state.lock().unwrap();
+    assert_eq!(state.end_controls, 1);
+    assert!(state.ended);
 }
 
 #[test]

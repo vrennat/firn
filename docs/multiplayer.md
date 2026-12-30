@@ -75,6 +75,15 @@ Windows developers can build with `--no-default-features` to test the
 older WebSocket transport. Both transports can share a room. The game
 never switches transports automatically.
 
+### Testing an invite without a window
+
+In a default desktop build, `--robot-invite-host SECONDS` and
+`--robot-invite-join SECONDS` open the same connections as **Create invite**
+and **Use invite**. Read the host’s first line (`INVITE <code>`) from a pipe.
+Send only the code and a newline to each guest’s stdin pipe. Keep the code
+out of logs. Keep the host running while guests take turns. Wait for the
+guest spot to clear before starting the next guest with the same code.
+
 ## Direct connections
 
 Local play uses a trusted home network. For an existing Tailscale network
