@@ -18,7 +18,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
-        mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+        mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -36,6 +36,7 @@ const EXPIRED: &str = "Invite expired. Disconnect to get a new code.";
 const POLL: Duration = Duration::from_millis(3);
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum Packet {
     Text(String),
     Binary(Vec<u8>),
@@ -168,6 +169,7 @@ struct Session {
     heard: Instant,
     greeting: Option<Instant>,
     allowance: f64,
+    resync: bool,
 }
 
 impl Session {
@@ -178,6 +180,7 @@ impl Session {
             heard: now,
             greeting: None,
             allowance: 600.,
+            resync: false,
         }
     }
 
@@ -198,7 +201,8 @@ impl Session {
             })
     }
 
-    // Acknowledge exactly once, after validation and bounded queue admission.
+    // ACK means the network worker validated a delivery. The game can skip
+    // frames, including while its window is completely covered.
     fn accept(
         &mut self,
         packet: Packet,
@@ -241,8 +245,15 @@ impl Session {
                             self.until = now + Duration::from_secs(3600);
                         }
                         self.greeting = Some(now);
+                        self.resync = false;
                     }
-                    Word::Other if self.greeting.is_some() => {}
+                    Word::Other if self.greeting.is_some() => {
+                        // Do not play a different world's poses or tracks against
+                        // the previous greeting when the window reappears.
+                        if self.resync {
+                            return Ok(true);
+                        }
+                    }
                     Word::Version => return Err(OTHER_VERSION),
                     _ => return Err(LOST),
                 }
@@ -251,8 +262,16 @@ impl Session {
             }
             _ => return Err(self.failure()),
         };
-        notify.try_send(notice).map_err(|_| LOST)?;
-        Ok(ack)
+        match notify.try_send(notice) {
+            Ok(()) => Ok(ack),
+            Err(TrySendError::Full(Notice::Game(Event::Message(_)))) => {
+                // Only gameplay is lossy. A fresh greeting comes every two
+                // seconds and restores the correct context for later frames.
+                self.resync = true;
+                Ok(true)
+            }
+            Err(_) => Err(LOST),
+        }
     }
 }
 
@@ -439,7 +458,53 @@ mod tests {
         assert_eq!(s.accept(Packet::Binary(hello()), now, &notify), Ok(true));
         assert_eq!(
             s.accept(Packet::Binary(Message::Away.bytes()), now, &notify),
-            Err(LOST)
+            Ok(true)
         );
+        assert_eq!(s.accept(Packet::Binary(vec![255]), now, &notify), Err(LOST));
+        assert!(matches!(receive.try_recv(), Ok(Notice::Game(Event::Message(b))) if b == hello()));
+    }
+
+    #[test]
+    fn covered_window_stays_paired_and_resumes_at_a_fresh_greeting() {
+        let now = Instant::now();
+        let (notify, receive) = sync_channel(256);
+        let mut s = Session::new(true, now);
+        assert_eq!(
+            s.accept(Packet::Text("PAIRED".into()), now, &notify),
+            Ok(false)
+        );
+        // No game frames for 45 s. The peer keeps sending at 20 Hz.
+        for i in 0..900 {
+            let bytes = if i % 40 == 0 {
+                hello()
+            } else {
+                Message::Away.bytes()
+            };
+            let at = now + Duration::from_millis(50 * i);
+            assert_eq!(
+                s.accept(Packet::Binary(bytes), at, &notify),
+                Ok(true),
+                "packet {i}"
+            );
+        }
+        assert!(matches!(
+            receive.try_recv(),
+            Ok(Notice::Game(Event::Opened))
+        ));
+        assert_eq!(receive.try_iter().count(), 255);
+        let later = now + Duration::from_secs(45);
+        assert_eq!(
+            s.accept(Packet::Binary(Message::Away.bytes()), later, &notify),
+            Ok(true)
+        );
+        assert!(matches!(receive.try_recv(), Err(TryRecvError::Empty)));
+        assert_eq!(s.accept(Packet::Binary(hello()), later, &notify), Ok(true));
+        assert_eq!(
+            s.accept(Packet::Binary(Message::Away.bytes()), later, &notify),
+            Ok(true)
+        );
+        assert_eq!(receive.try_iter().count(), 2);
+        drop(receive);
+        assert_eq!(s.accept(Packet::Binary(hello()), later, &notify), Err(LOST));
     }
 }
