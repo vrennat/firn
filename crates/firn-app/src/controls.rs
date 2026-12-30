@@ -945,10 +945,13 @@ impl Controls {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tests::test_controls;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
-    pub(super) fn test_controls(keys: HashSet<KeyCode>) -> Controls {
+    pub(crate) fn test_controls(keys: HashSet<KeyCode>) -> Controls {
         Controls {
             feet: feet::Footwork::default(),
             keys,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    controls::{Controls, MenuActions},
+    controls::{MenuActions, test_controls},
     game::UiCommand,
     pace::{Goal, Report},
     settings::{FrameRate, UserSettings},
@@ -73,7 +73,7 @@ fn note_keeps_the_press_blocks_keys_and_survives_an_unclean_end() {
         MenuActions::default(),
     );
     let frozen = game.ride.snapshot().clone();
-    let mut controls = Controls::new();
+    let mut controls = test_controls(Default::default());
     let ctx = egui::Context::default();
     let theme = UiTheme::default();
     let clicks = std::cell::Cell::new(0);
@@ -341,7 +341,7 @@ fn offscreen_errors_are_fatal() {
 #[test]
 fn ridge_feedback_uses_the_skier_on_screen_without_linking_the_previous_run() {
     let (root, mut game, mut book) = trial("ridge-note");
-    let controls = Controls::new();
+    let controls = test_controls(Default::default());
     let size = [1280, 720];
     for screen in [Screen::Skiing, Screen::Pause] {
         game.screen = screen;
@@ -632,7 +632,7 @@ fn check_tape_exit(paused: bool) {
 fn lobby_feedback_cannot_take_a_hex_digit_or_a_pad_press_from_the_keypad() {
     use crate::game::lobby::{Action, HAS_INTERNET};
     let (root, mut game, mut book) = trial("lobby-feedback");
-    let mut controls = Controls::new();
+    let mut controls = test_controls(Default::default());
     let size = [960, 540];
     game.apply_command(UiCommand::OpenTogether);
     if HAS_INTERNET {
