@@ -16,7 +16,8 @@ pub(super) fn paint(
     top: f32,
 ) {
     // The sheet marks the actual position instead of projecting through the ski camera.
-    if matches!(session.screen, Screen::MountainMap | Screen::Together) {
+    // The last network update can still carry the host's LAN address.
+    if session.note_open || matches!(session.screen, Screen::MountainMap | Screen::Together) {
         return;
     }
     let Some(company) = &session.company else {

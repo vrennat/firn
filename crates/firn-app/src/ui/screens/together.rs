@@ -10,6 +10,11 @@ pub(super) fn draw(
     device: InputDevice,
     scale: f32,
 ) -> UiCommand {
+    // The first pass with Feedback open is the saved picture. Don't
+    // paint credentials or let this keypad read the note editor's events.
+    if g.note_open {
+        return UiCommand::None;
+    }
     let room = ctx.content_rect();
     let s = scale.min(room.height() / 605.).min(room.width() / 930.);
     let (panel, bg) = paint_left_scrim(ctx, "together_scrim", 448. * s);
@@ -561,4 +566,53 @@ fn online_invites_fit_the_small_screen_and_paste_never_starts_a_connection() {
     assert_eq!(copy(&mut game), UiCommand::None);
     let words = painted(&ctx, &mut game, size, vec![]).0;
     assert!(!words.iter().any(|(s, _)| s == &code || s == "Copy invite"));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn lobby_feedback_picture_excludes_invites_and_endpoints() {
+    let mut game = GameSession::new_sync(Default::default(), false).unwrap();
+    game.settings.reduced_motion = true;
+    let ctx = egui::Context::default();
+    let mut leaks = Vec::new();
+    let mut check = |game: &mut GameSession, source, secret: &str| {
+        let visible = |g: &mut GameSession| {
+            painted(&ctx, g, vec2(960., 540.), vec![])
+                .0
+                .iter()
+                .any(|(text, _)| text.contains(secret))
+        };
+        assert!(visible(game), "missing live {source}");
+        game.note_open = true;
+        if visible(game) {
+            leaks.push(source);
+        }
+        game.note_open = false;
+        assert!(visible(game), "lost live {source}");
+    };
+    let address = "192.0.2.77";
+    let code = "102abcdf".repeat(4);
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Address));
+    game.lobby.type_address(address);
+    check(&mut game, "address", address);
+    game.apply_command(UiCommand::Back);
+    if HAS_INTERNET {
+        game.apply_command(UiCommand::Together(Action::InternetJoin));
+        game.lobby.enter_invite(&code, true);
+        check(&mut game, "guest", &code);
+        game.apply_command(UiCommand::Back);
+    }
+    game.company = Some(crate::net::Company {
+        line: format!("Waiting at {address}"),
+        at: None,
+    });
+    check(&mut game, "lobby status", address);
+    if HAS_INTERNET {
+        game.lobby.invitation = Some(code.clone());
+        check(&mut game, "host", &code);
+    }
+    game.apply_command(UiCommand::Back);
+    check(&mut game, "partner status", address);
+    assert!(leaks.is_empty(), "feedback draws {leaks:?}");
 }

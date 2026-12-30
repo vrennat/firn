@@ -150,6 +150,13 @@ impl Logbook {
         size: [u32; 2],
         ridge: Ridge<'_>,
     ) -> MenuActions {
+        // The lobby keypads consume egui text without holding TextEdit
+        // focus. F is a hex digit there. Defer failed saves as well, so
+        // the next characters cannot end up in a reopened draft.
+        if self.note.is_none() && game.screen == Screen::Together && game.lobby.entering {
+            actions.feedback = false;
+            return MenuActions::default();
+        }
         // Only acknowledge notes that have reached notes.log, even if a picture takes longer.
         if self.note.is_none()
             && let Some((_, rx)) = self.saved.front()

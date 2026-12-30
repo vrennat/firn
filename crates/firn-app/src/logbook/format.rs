@@ -27,7 +27,17 @@ pub fn private_text(text: &str) -> String {
                 .split('/')
                 .next()
                 .unwrap_or("");
-            if addr.parse::<std::net::IpAddr>().is_ok()
+            // A pasted invite or LAN address can be embedded in prose,
+            // e.g. after a label or before sentence punctuation.
+            let invite = word
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .any(|part| part.len() >= 32);
+            let lan = word
+                .split(|c: char| !c.is_ascii_digit() && c != '.')
+                .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
+            if invite
+                || lan
+                || addr.parse::<std::net::IpAddr>().is_ok()
                 || addr.parse::<std::net::SocketAddr>().is_ok()
                 || (addr != "@" && addr.contains('@'))
                 || addr.contains(".local")

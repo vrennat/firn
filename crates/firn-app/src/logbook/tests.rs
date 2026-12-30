@@ -627,3 +627,87 @@ fn check_tape_exit(paused: bool) {
         lines[2]
     );
 }
+
+#[test]
+fn lobby_feedback_cannot_take_a_hex_digit_or_a_pad_press_from_the_keypad() {
+    use crate::game::lobby::{Action, HAS_INTERNET};
+    let (root, mut game, mut book) = trial("lobby-feedback");
+    let mut controls = Controls::new();
+    let size = [960, 540];
+    game.apply_command(UiCommand::OpenTogether);
+    if HAS_INTERNET {
+        game.apply_command(UiCommand::Together(Action::InternetJoin));
+        controls.key_event(KeyF, true);
+        let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
+        assert!(actions.feedback);
+        book.input(&mut game, &controls, &mut actions, size, None);
+        assert!(!game.note_open && book.note.is_none(), "F opened Feedback");
+        game.step_frame(0.016, Default::default(), Default::default(), actions);
+        // The same physical key is also delivered to egui as text.
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_pass(
+            egui::RawInput {
+                events: vec![
+                    egui::Event::Text("F".into()),
+                    egui::Event::Text("eDaBcF0123456789".into()),
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                crate::ui::screens::draw_screen(
+                    ctx,
+                    &UiTheme::default(),
+                    &mut game,
+                    crate::controls::InputDevice::KeyboardMouse,
+                    1.,
+                );
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(
+            game.lobby.invite_entry.as_deref(),
+            Some("fedabcf0123456789")
+        );
+        controls.key_event(KeyF, false);
+        game.apply_command(UiCommand::Back);
+    }
+    game.apply_command(UiCommand::Together(Action::Address));
+    let mut actions = MenuActions {
+        feedback: true,
+        back: true,
+        ..Default::default()
+    };
+    book.input(&mut game, &controls, &mut actions, size, None);
+    assert!(!game.note_open && actions.back);
+    game.step_frame(0.016, Default::default(), Default::default(), actions);
+    assert!(!game.lobby.entering);
+    game.apply_command(UiCommand::Back);
+    controls.key_event(KeyF, true);
+    let (_, _, mut actions) = controls.poll_frame(0.016, Default::default());
+    book.input(&mut game, &controls, &mut actions, size, None);
+    assert!(game.note_open && book.note.is_some());
+
+    // A late save failure may restore an earlier draft, but not until
+    // the keypad has finished consuming all of the player's text.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let draft = book.note.take().unwrap();
+    book.saved.push_back((draft, rx));
+    game.note_open = false;
+    game.apply_command(UiCommand::OpenTogether);
+    game.apply_command(UiCommand::Together(Action::Address));
+    tx.send(false).unwrap();
+    book.input(&mut game, &controls, &mut actions, size, None);
+    assert!(!game.note_open && book.note.is_none());
+    game.apply_command(UiCommand::Back);
+    book.input(&mut game, &controls, &mut actions, size, None);
+    assert!(game.note_open && book.note.is_some());
+    book.shutdown();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lobby_feedback_scrubs_pasted_codes_and_endpoints_from_note_text() {
+    let code = "a2B3CdfF".repeat(4);
+    let text = format!("invite=({code}) LAN:192.0.2.77:5555. near ice");
+    assert_eq!(format::private_text(&text), "[private] [private] near ice");
+}
