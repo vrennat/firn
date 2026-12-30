@@ -182,6 +182,39 @@ pub fn invite(role: Role, seconds: &str) -> Result<(), String> {
     ski(&choice, seconds, Some(role))
 }
 
+fn connect(
+    game: &mut GameSession,
+    way: &Way,
+    open: impl FnOnce(&Way) -> Result<Net, String>,
+) -> Result<Net, String> {
+    use crate::game::{UiCommand, lobby::Action};
+
+    // Keep the explicit address and drop options for direct connections.
+    if !matches!(way, Way::InternetHost | Way::InternetJoin(_)) {
+        game.lobby.guest = way.guest();
+        game.drop_in_sync()?;
+        return open(way);
+    }
+
+    game.apply_command(UiCommand::OpenTogether);
+    if let Way::InternetJoin(code) = way {
+        game.apply_command(UiCommand::Together(Action::InternetJoin));
+        game.lobby.enter_invite(&code.0, true);
+        game.apply_command(UiCommand::Together(Action::Join));
+    } else {
+        game.apply_command(UiCommand::Together(Action::InternetHost));
+    }
+    let mut link = None;
+    game.lobby.update(&mut link, open);
+    let mut net = link.ok_or("Could not open the internet robot.")?;
+    net.play_frame(game, 0., true, |_| Default::default());
+    if !game.lobby.guest {
+        // A guest drops automatically when the host starts skiing.
+        game.apply_command(UiCommand::Together(Action::Meet));
+    }
+    Ok(net)
+}
+
 fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(), String> {
     let way = choice
         .way
@@ -191,16 +224,8 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
     choice.apply(&mut settings);
     let mountain = settings.mountain().is_some();
     let mut game = GameSession::new_sync(settings, mountain)?;
-    game.lobby.guest = way.guest();
-    game.drop_in_sync()?;
     // Finish loading before the relay starts its first-greeting deadline.
-    let mut net = Net::open(way).map_err(|error| {
-        if invite.is_some() {
-            "Could not open the internet robot.".into()
-        } else {
-            error
-        }
-    })?;
+    let mut net = connect(&mut game, way, Net::open)?;
     let mut waiting = invite == Some(Role::Host);
     let mut delivery = None;
     let plan = Plan::Links {
@@ -222,7 +247,8 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
         let input = robot.input(&game, FRAME);
         game.step_frame(FRAME, input, DVec2::ZERO, MenuActions::default());
         let began = Instant::now();
-        let company = net.frame(&game, now);
+        net.play_frame(&mut game, now, true, |_| Default::default());
+        let company = game.company.as_ref().expect("network frame");
         net.follow(&mut game.ride);
         let took = began.elapsed().as_secs_f64() * 1e3;
         slowest = slowest.max(took);
@@ -322,11 +348,55 @@ fn ski(choice: &crate::Choice, seconds: f64, invite: Option<Role>) -> Result<(),
         at(1.),
         work / f64::from(frames.max(1)),
     );
+    #[cfg(feature = "grpc")]
+    if invite == Some(Role::Host) {
+        drop(net);
+        super::internet::drain_robot_host();
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "grpc")]
+    #[test]
+    fn invite_robots_join_the_hosts_run_and_weather() {
+        use super::*;
+        use crate::{
+            game::{Screen, UiCommand},
+            net::pretend,
+            settings::TEST_HILL,
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        let mut settings = UserSettings::default();
+        settings.choose_place(TEST_HILL);
+        let mut host = GameSession::new_sync(settings.clone(), false).unwrap();
+        let mut guest = GameSession::new_sync(settings, false).unwrap();
+        host.apply_command(UiCommand::SelectWeather(2));
+        let delay: pretend::Delay = Rc::new(|_| 0.);
+        let [a, b] = pretend::pair(&Rc::new(Cell::new(0.)), &delay);
+        let mut send = connect(&mut host, &Way::InternetHost, |_| {
+            Ok(Net::hosting(Box::new(a)))
+        })
+        .unwrap();
+        let way = Way::internet_join(&"a".repeat(32)).unwrap();
+        let mut receive = connect(&mut guest, &way, |requested| {
+            assert_eq!(requested, &way);
+            Ok(Net::new(Box::new(b), "Waiting".into()))
+        })
+        .unwrap();
+        assert!(host.lobby.invited() && guest.lobby.group_guest());
+        assert_eq!(guest.screen, Screen::Together);
+        assert_ne!(guest.settings.weather_index, host.settings.weather_index);
+        for now in [0.10, 0.16, 0.22] {
+            send.play_frame(&mut host, now, true, |_| Default::default());
+            receive.play_frame(&mut guest, now, true, |_| Default::default());
+        }
+        assert_eq!(guest.screen, Screen::Skiing);
+        assert_eq!(guest.grounds(), host.grounds());
+    }
+
     #[test]
     fn one_bounded_code_line_only() {
         let code = "a".repeat(32);

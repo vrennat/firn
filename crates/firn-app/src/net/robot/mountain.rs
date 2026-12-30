@@ -1,7 +1,7 @@
 //! The ordinary public join path with a simulated skier, no window or sound.
 //! Use a clean, disposable user directory, as with the other network robots.
 use super::*;
-use crate::game::{Screen, UiCommand, lobby::Action};
+use crate::game::{Screen, UiCommand};
 
 pub fn run(seconds: &str) -> Result<(), String> {
     let seconds = duration(seconds)?;
@@ -10,8 +10,7 @@ pub fn run(seconds: &str) -> Result<(), String> {
     settings.drop_index = 0;
     settings.weather_index = 0;
     let mut game = GameSession::new_sync(settings, true)?;
-    game.apply_command(UiCommand::OpenTogether);
-    game.apply_command(UiCommand::Together(Action::Mountain));
+    game.apply_command(UiCommand::RideOnline);
     let mut link = None;
     game.lobby.update(&mut link, Net::open);
     let mut net = link.ok_or_else(|| {
@@ -23,8 +22,7 @@ pub fn run(seconds: &str) -> Result<(), String> {
     let start = Instant::now();
     let seat = loop {
         let now = start.elapsed().as_secs_f64();
-        game.company = Some(net.frame(&game, now));
-        game.shared_arrival(&net);
+        net.play_frame(&mut game, now, true, |_| Default::default());
         if let Some(seat) = net.seat() {
             break seat;
         }
@@ -52,8 +50,9 @@ pub fn run(seconds: &str) -> Result<(), String> {
         game.step_frame(FRAME, input, DVec2::ZERO, MenuActions::default());
         pressed += game.ride.pressed().len();
         let before = Instant::now();
-        game.company = Some(net.frame(&game, start.elapsed().as_secs_f64()));
-        game.shared_arrival(&net);
+        net.play_frame(&mut game, start.elapsed().as_secs_f64(), true, |_| {
+            Default::default()
+        });
         if net.seat() != Some(seat) {
             return Err(net.trouble.unwrap_or("Seat lost on the mountain").into());
         }

@@ -418,10 +418,14 @@ struct Alone {
 
 impl Alone {
     fn new() -> Self {
+        Self::with_link(|link| Net::new(link, "alone".into()))
+    }
+
+    fn with_link(connect: impl FnOnce(Box<dyn Link>) -> Net) -> Self {
         let clock = Rc::new(Cell::new(0.));
         let [link, other] = pretend::pair(&clock, &even());
         Self {
-            net: Net::new(Box::new(link), "alone".into()),
+            net: connect(Box::new(link)),
             game: game(start(8.)),
             clock,
             other,
@@ -610,10 +614,10 @@ fn matching_world_changes_require_a_new_pose() {
     assert!(a.game.ride.pressed().is_empty());
 }
 
+#[cfg(feature = "grpc")]
 #[test]
 fn changing_guests_in_one_frame_resets_the_visitor_and_not_the_host() {
-    let mut a = Alone::new();
-    a.net.repeat_host = true;
+    let mut a = Alone::with_link(Net::hosting);
     let start = a.game.ride.start();
     let hello = a.hello(SkiPreset::AllMountain, 1);
     a.frame([hello, pose_at(20., 100), one_cut(20, 45)]);
@@ -629,9 +633,11 @@ fn changing_guests_in_one_frame_resets_the_visitor_and_not_the_host() {
     assert!(a.net.friend.partner.at().is_none());
     assert!(a.net.friend.peer.as_ref().unwrap().away);
     assert!(!a.net.group_departed());
-    assert_eq!(a.frame([Event::Closed]), "alone");
+    assert_eq!(a.frame([Event::Closed]), "Waiting for a friend");
     assert!(!a.net.group_departed());
     assert!(!a.net.voice.on && a.net.friend.peer.is_none());
+    a.frame([Event::Opened, a.hello(SkiPreset::AllMountain, 3)]);
+    assert!(a.net.friend.peer.is_some());
     assert_eq!(a.frame([Event::Failed("Expired")]), "Expired");
     assert!(a.net.group_departed());
 }
