@@ -738,7 +738,7 @@ fn every_home_line_has_a_lift_connection_on_the_same_snow() {
     let here = g.grounds();
     assert_eq!(here.place, firn_world::HOME);
     assert_eq!(g.settings.drop_index, 0);
-    assert_eq!(g.drop_infos.len(), 14);
+    assert_eq!(g.drop_infos.len(), g.mapped_place().lines.len());
     assert_eq!(g.drop_infos[13].name, "Big Air");
     g.settings.reduced_motion = true;
     // Arrive from the bowl or the village. Pick each of the routes

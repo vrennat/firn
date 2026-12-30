@@ -138,23 +138,30 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
             assert!(!rect.intersects(*area), "{label} overlaps {other}");
         }
     }
-    let routes: Vec<_> = game
-        .mapped_place()
-        .lines
-        .iter()
-        .map(|(name, _)| {
-            plan.iter()
-                .find(|(s, r)| s == name && r.left() < size.x / 3.)
-                .unwrap()
-                .1
-        })
-        .collect();
-    assert_eq!(routes.len(), 14);
-    assert!(
-        routes
-            .windows(2)
-            .all(|rows| rows[1].center().y - rows[0].center().y >= 20.)
-    );
+    // At the smallest size the list scrolls. Each run must still get a
+    // full-height row and stay under the pointer as it becomes selected.
+    let count = game.mapped_place().lines.len();
+    for i in 0..count {
+        game.apply_command(UiCommand::MapRun(i));
+        let rows = labels(&mut game);
+        let lines = &game.mapped_place().lines;
+        let routes: Vec<_> = lines
+            .iter()
+            .filter_map(|(name, _)| {
+                rows.iter()
+                    .find(|(s, r)| s == name && r.left() < size.x / 3.)
+            })
+            .collect();
+        assert!(routes.iter().any(|(name, _)| name == &lines[i].0));
+        assert!(
+            routes.len() >= 2
+                && routes
+                    .windows(2)
+                    .all(|pair| pair[1].1.center().y - pair[0].1.center().y >= 20.)
+        );
+    }
+    game.apply_command(UiCommand::MapRun(1));
+    labels(&mut game);
     click(&mut game, "Overlay");
     assert_eq!(game.overlay, crate::game::trail::LineOverlay::Load);
     click(&mut game, "Board lift");
