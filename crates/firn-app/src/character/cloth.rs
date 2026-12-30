@@ -129,6 +129,8 @@ struct Body {
     head: Vec3,
     /// Where a scarf and a hood are sewn on, and the way they lie at rest.
     scarf: [Vec3; SCARF],
+    shoulders: [Vec3; 2],
+    back: Vec3,
     hood: [Vec3; 2],
     /// Lower and upper end of a pack.
     pack: [Vec3; 2],
@@ -149,6 +151,8 @@ pub(super) struct Cloth {
     /// Top and lower edge of it on the 1.80 m skier.
     span: [f32; 2],
     has_scarf: bool,
+    scarf_clearance: [f32; SCARF - 1],
+    scarf_exit: f32,
     pub(super) pack: bool,
     /// So far off that nobody sees the skirt swing or a sleeve ripple.
     far: bool,
@@ -171,11 +175,20 @@ impl Body {
         let rings = self.rings.iter_mut().flatten();
         let trunk = [&mut self.hips, &mut self.neck, &mut self.head];
         let more = (self.scarf.iter_mut())
+            .chain(&mut self.shoulders)
             .chain(&mut self.hood)
             .chain(&mut self.pack)
             .chain(&mut self.parts);
         rings.chain(trunk).chain(more).for_each(|p| *p -= by);
         self
+    }
+
+    fn upper_sleeves(&self) -> [[Vec3; 2]; 2] {
+        let [left, right] = self.shoulders;
+        [
+            [left, self.parts[Bone::UpperArmL.idx()]],
+            [right, self.parts[Bone::UpperArmR.idx()]],
+        ]
     }
 }
 
@@ -195,6 +208,11 @@ impl Cloth {
         let of =
             |all: &BTreeMap<String, Fabric>, part| *all.get(name(part)).unwrap_or(&all["Shell"]);
         let (skirt, span) = people::skirt(look).unzip();
+        let size = look.body.scale();
+        // Upper sleeve radius, with the same girth and extra loft as the coat.
+        let sleeve = 0.071 * (1. + 0.17 * look.body.girth())
+            + people::sleeve_room(look.part(Part::Jacket).style) as f32
+            + 0.006;
         Self {
             fabrics: [
                 of(&FABRICS.jackets, Part::Jacket),
@@ -203,6 +221,10 @@ impl Cloth {
             span: span.unwrap_or([1., 0.99]),
             skirt,
             has_scarf: scarf(look),
+            // The two tails widen as they leave the knot.
+            scarf_clearance: [0.034, 0.055, 0.067, 0.067].map(|tail| (sleeve + tail) * size),
+            // The first link leaves the collar before the tails widen.
+            scarf_exit: 0.055 * size,
             pack: name(Part::Pack) != "None",
             far: false,
             last: None,
@@ -299,6 +321,8 @@ impl Cloth {
             neck: place(world[Bone::Neck.idx()].p),
             head: place(world[Bone::Head.idx()].point(DVec3::Y * 0.09)),
             scarf: [tail[0], tail[1], tail[2], tail[3], end].map(place),
+            shoulders: [Bone::UpperArmL, Bone::UpperArmR].map(|arm| place(world[arm.idx()].p)),
+            back: (chest.q * DVec3::NEG_Z).as_vec3(),
             hood: [
                 hood,
                 hood + chest.q * DVec3::new(0., -0.08, -0.08) * skel.scale,
@@ -634,13 +658,52 @@ impl Cloth {
                 self.scarf.at[i - 1] -= off * 0.35 * f32::from(u8::from(i > 2));
             }
         }
+        let old_sleeves = a.body.upper_sleeves();
+        let sleeves = b.body.upper_sleeves();
+        let sleeves = std::array::from_fn(|side| {
+            std::array::from_fn(|end| mix(old_sleeves[side][end], sleeves[side][end]))
+        });
+        let back = mix(a.body.back, b.body.back).normalize_or(b.body.back);
         for i in 1..SCARF {
-            // Exact in the end, from the knot on.
+            // Exact in the end, from the knot on. Test the whole link against
+            // the upper sleeve before committing its length.
             let from = self.scarf.at[i - 1];
-            self.scarf.at[i] = from + (self.scarf.at[i] - from).normalize_or(way) * links[i];
+            let rest = home[i] - home[i - 1];
+            let link = (self.scarf.at[i] - from).normalize_or(rest.normalize()) * links[i];
+            self.scarf.at[i] = from + self.clear_scarf_link(i - 1, from, link, sleeves, back);
             let v = (self.scarf.at[i] - old[i]) / H;
             self.scarf.speed[i] = v.clamp_length_max(30.);
         }
+    }
+
+    fn clear_scarf_link(
+        &self,
+        i: usize,
+        from: Vec3,
+        link: Vec3,
+        sleeves: [[Vec3; 2]; 2],
+        back: Vec3,
+    ) -> Vec3 {
+        let long = link.length();
+        let mut way = link / long;
+        if i == 0 {
+            // Peel away from the back of the collar before the wind can turn
+            // the tails across the jacket's shoulder panel.
+            way = outside_plane(way, back, self.scarf_exit / long, Vec3::Y);
+        }
+        let radius = self.scarf_clearance[i];
+        for sleeve in sleeves {
+            let off = from - on_segment(from, sleeve);
+            let gap = off.length();
+            if gap < radius + long {
+                // A plane tangent to the capsule keeps the length solve from
+                // driving the middle of the link through the shoulder. At the
+                // knot the padding can overlap, so bring the free end out first.
+                let normal = off.normalize_or(back);
+                way = outside_plane(way, normal, (radius - gap) / long, back);
+            }
+        }
+        way * long
     }
 
     /// Turns the bones of scarf and hood the way their cloth lies.
@@ -662,11 +725,16 @@ impl Cloth {
         };
         let mut at = com + body.scarf[0].as_dvec3();
         let mut frame = chest;
+        let sleeves = body.upper_sleeves();
         for (i, &bone) in SCARF_BONES.iter().enumerate() {
             let rest = body.scarf[i + 1] - body.scarf[i];
             let rest = ((frame * chest.conjugate()) * rest.as_dvec3()).as_vec3();
             let now = self.scarf.shown(i + 1, t) - self.scarf.shown(i, t);
             if self.has_scarf {
+                // Two clear cloth steps can interpolate into the sleeve, and
+                // the shoulder itself can move between them.
+                let link = now.normalize_or(rest.normalize()) * rest.length();
+                let now = self.clear_scarf_link(i, (at - com).as_vec3(), link, sleeves, body.back);
                 frame = turned(frame, rest, now);
             }
             world[bone.idx()] = RigidTransform::new(at, frame);
@@ -851,6 +919,25 @@ fn outside(facing: f32) -> f32 {
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+fn on_segment(p: Vec3, [from, to]: [Vec3; 2]) -> Vec3 {
+    let line = to - from;
+    let t = (p - from).dot(line) / line.length_squared().max(1e-8);
+    from + line * t.clamp(0., 1.)
+}
+
+/// Rotate a unit direction until the link's free end clears a plane.
+fn outside_plane(way: Vec3, normal: Vec3, minimum: f32, fallback: Vec3) -> Vec3 {
+    let along = way.dot(normal);
+    if along >= minimum {
+        return way;
+    }
+    let minimum = minimum.min(1.);
+    let tangent = (way - normal * along).try_normalize().unwrap_or_else(|| {
+        (fallback - normal * fallback.dot(normal)).normalize_or(normal.any_orthonormal_vector())
+    });
+    normal * minimum + tangent * (1. - minimum * minimum).sqrt()
 }
 
 /// `p`, or the nearest place at a distance `r` from `from`.
@@ -1258,6 +1345,96 @@ mod tests {
         for fps in [30., 60., 120., 480.] {
             let far = farthest(&best, &at(1. / fps));
             assert!(far < 0.012, "{far} at {fps}");
+        }
+    }
+
+    #[test]
+    fn a_crosswind_cannot_thread_the_scarf_through_a_shoulder() {
+        use crate::character::look::Body as Fit;
+
+        for (height, build, shape) in [(0, 0, 0), (8, 7, 8), (15, 15, 15)] {
+            let mut look = Look {
+                body: Fit {
+                    height,
+                    build,
+                    shape,
+                },
+                ..Look::default()
+            };
+            for (part, name) in [
+                (Part::Jacket, "Puffer"),
+                (Part::Scarf, "Long"),
+                (Part::Pack, "None"),
+            ] {
+                look.part_mut(part).style =
+                    part.styles().iter().position(|s| s.name == name).unwrap() as u8;
+            }
+            let size = look.body.scale();
+            let skel = Skeleton::fitted([-0.88, 0.88], look.body);
+            let mut cloth = Cloth::new(&look);
+            let mut snapshot = Snapshot::default();
+            let (mut nearest, mut exit, mut stretch) = (f32::MAX, f32::MAX, 0_f32);
+            let mut tips = [0.; 2];
+            // Between cloth steps, with the shoulders turning through changing wind.
+            for frame in 0_usize..180 {
+                let phase = frame / 90;
+                let t = (frame as f64 + 0.1) / 60.;
+                let turn = DQuat::from_rotation_y(0.3 * t.sin());
+                let mut world = skel
+                    .bind
+                    .map(|b| RigidTransform::new(turn * b.p, turn * b.q));
+                let body = cloth.body(&skel, &world, snapshot.com);
+                let sleeves = [
+                    (Bone::UpperArmL, Bone::ForearmL),
+                    (Bone::UpperArmR, Bone::ForearmR),
+                ]
+                .map(|(shoulder, elbow)| {
+                    let axis = world[elbow.idx()].p - world[shoulder.idx()].p;
+                    let start = world[shoulder.idx()].p - snapshot.com;
+                    (start.as_vec3(), (0.5 * axis).as_vec3())
+                });
+                let air = Air {
+                    mean: turn * DVec3::new([25., -25.][phase], 0., 6.),
+                    ..Air::default()
+                };
+                snapshot.time = t;
+                cloth.step(&skel, &mut world, &snapshot, &air, &|_, _| -99.);
+
+                let mut drawn = body.scarf;
+                for (i, bone) in SCARF_BONES.into_iter().enumerate() {
+                    drawn[i] = (world[bone.idx()].p - snapshot.com).as_vec3();
+                }
+                let tip = world[Bone::Scarf3.idx()];
+                let end = skel.local_offset(Bone::Scarf2, Bone::Scarf3);
+                drawn[4] = (tip.point(end) - snapshot.com).as_vec3();
+                tips[phase] = (turn.conjugate() * (drawn[4] - drawn[0]).as_dvec3()).x;
+
+                for chain in [cloth.scarf.at, drawn] {
+                    assert!(chain.iter().all(|point| point.is_finite()));
+                    exit = exit.min((chain[1] - chain[0]).dot(body.back));
+                    for i in 1..SCARF {
+                        let length = chain[i].distance(chain[i - 1]);
+                        let rest = body.scarf[i].distance(body.scarf[i - 1]);
+                        stretch = stretch.max((length - rest).abs());
+                        for sample in 0..=8 {
+                            let p = chain[i - 1].lerp(chain[i], sample as f32 / 8.);
+                            for (start, axis) in sleeves {
+                                let f = (p - start).dot(axis) / axis.length_squared();
+                                let axis_point = start + axis * f.clamp(0., 1.);
+                                nearest = nearest.min(p.distance(axis_point));
+                            }
+                        }
+                    }
+                }
+            }
+            eprintln!("{height}/{build}/{shape}: {nearest:.4} m from the sleeve, {exit:.4} m back");
+            assert!(nearest >= 0.080 * size, "{nearest} m for height {height}");
+            assert!(exit >= 0.050 * size, "first link only went {exit} m back");
+            assert!(stretch < 1e-5, "stretched {stretch} m");
+            assert!(
+                tips[0] > 0.15 && tips[1] < -0.15,
+                "wind left tips at {tips:?}"
+            );
         }
     }
 
