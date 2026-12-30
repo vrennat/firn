@@ -1,6 +1,6 @@
 //! A box shares its musical phrase with a side hit and an open snow line.
 //! All three are parts of the same surface. Edge choice is continuous.
-use super::slope::{Bends, PACE};
+use super::slope::Bends;
 use firn_sim::{grind::Rail, terrain::SurfacePoint};
 
 pub(super) const LIP_HALF: f64 = 1.8;
@@ -9,7 +9,7 @@ pub(super) const LIP_HALF: f64 = 1.8;
 pub(super) struct Fork {
     pub lip: f64,
     pub end: f64,
-    // Positive to the skier's right, as for the slalom.
+    // Positive to the skier's right.
     pub side: f64,
 }
 
@@ -40,35 +40,6 @@ impl Fork {
         point.height += height * h * side;
         point.dhdx += dx;
         point.dhdz += height * dz * side - arc.tangent(z) * dx;
-    }
-
-    // A small updraft only over the crest. Riders on open snow
-    // keep contact and those over the rail still use its real lip.
-    pub fn lift(&self, z: f64, x: f64) -> f64 {
-        let along = z - self.lip;
-        let (side, _) = ramp((-x * self.side - 3.6) / 2.3, 2.3);
-        10. * side * ((along - 2.) / 2.).clamp(0., 1.) * ((16. - along) / 2.).clamp(0., 1.)
-    }
-
-    /// Round the nose with the line the player has chosen. An outside
-    /// ski can still carve all the way up the bank, but a fast reversal
-    /// cannot catch the vertical side of a box halfway down its length.
-    pub fn divide(&self, z: f64, x: f64, vx: f64, speed: f64) -> f64 {
-        let ease =
-            ((z - self.lip + 21.) / 6.).clamp(0., 1.) * ((self.end + 7. - z) / 5.).clamp(0., 1.);
-        let ahead = x + 0.14 * vx;
-        // An edge already carrying us out can still clear the lip.
-        // Count only outward travel, reserving the last
-        // quarter second to round the nose or square up on the box.
-        let room = ((self.lip - z) / PACE - 0.25).clamp(0., 0.3);
-        let clearance = ahead.abs() + room * (speed * ahead.signum()).clamp(0., 3.);
-        let safe = if clearance < LIP_HALF {
-            (-x * 6.4).clamp(-8., 8.)
-        } else {
-            let sign = ahead.signum();
-            sign * (speed * sign).max((4.2 - x * sign) * 4.).min(9.)
-        };
-        speed + (safe - speed) * ease
     }
 }
 

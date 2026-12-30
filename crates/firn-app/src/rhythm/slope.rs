@@ -1,6 +1,6 @@
 //! A run cut to the track. The same continuous snow underlies the contact
 //! solver, the view and the light projected onto the course.
-use super::{assist::FULL_EDGE, chart::Chart, fork::Fork, player::LEAD};
+use super::{chart::Chart, fork::Fork, player::LEAD};
 use firn_sim::{
     grind::{Leg, LipPlan, Plan, Rail, Style},
     input::InputFrame,
@@ -17,7 +17,6 @@ const RUN_IN: f64 = 111.;
 // Keep room for a carve and an edge change before a box. A shorter
 // flight gives this snow back to the runout.
 const RECOVERY: f64 = 125.;
-pub(super) const THROW: f64 = 0.31;
 
 // At course speed the snow and drag put the skis down within a fraction
 // of a beat of these times. Size zero still has room for one rotation.
@@ -99,9 +98,6 @@ impl Bends {
     }
     pub fn tangent(self, z: f64) -> f64 {
         self.width * self.frequency * (z * self.frequency).sin()
-    }
-    fn bend(self, z: f64) -> f64 {
-        self.width * self.frequency.powi(2) * (z * self.frequency).cos()
     }
 }
 
@@ -372,208 +368,52 @@ impl Slope {
         self.rails.get(i)
     }
 
-    /// Turn response ramps up over the approach and eases out past the
-    /// last post. Only times are available here. The skier chooses a side.
-    fn slalom(&self, time: f64) -> (f64, f64) {
-        let i = self.turns.partition_point(|&at| at < time);
-        let lead = self
-            .turns
-            .get(i)
-            .map_or(0., |at| ((time - at + 1.16) / 0.32).clamp(0., 1.));
-        let after = i.checked_sub(1).map_or(10., |j| time - self.turns[j]);
-        // Ease out of the traverse, then settle the skis before a box.
-        let input = lead.max(((0.33 - after) / 0.25).clamp(0., 1.));
-        let support = lead.max(((1.60 - after) / 0.48).clamp(0., 1.));
-        (input, support)
-    }
-
-    pub(crate) fn drive(&self, sim: &mut Sim, mut input: InputFrame) -> InputFrame {
-        // Tailwind moves all four masses equally. It can't rotate the
-        // skier, change the snow normal, or prescribe an airborne pose.
+    pub(crate) fn drive(&self, sim: &mut Sim, input: InputFrame) -> InputFrame {
         let s = sim.snapshot();
         if s.mode == firn_sim::snapshot::SkierMode::Crashed {
             return InputFrame::default();
         }
-        let v = s.velocity;
-        let error = PACE * s.time - s.com.z;
-        let loaded = s.skis.iter().any(|ski| ski.load > 20.) && !s.grind.on;
-        // The brake checks the run-up. Give the skier a couple of metres
-        // of speed control while the tailwind draws them back to tempo.
-        let trim = if loaded {
-            let effort = input.go() - input.slow();
-            input.slow = (input.slow() * 0.17 * 65535.) as u16;
-            input.side = (input.side() * 0.18 * 32767.) as i16;
-            effort * 1.45
-        } else {
-            0.
-        };
-        let acceleration = ((PACE + trim - v.z) * 4. + error.clamp(-6., 6.) * 1.8).clamp(-12., 14.);
-        let grade = if loaded || s.grind.on {
+        let loaded = !s.grind.on && s.skis.iter().any(|ski| ski.load > 20.);
+        let grade = if loaded {
             self.surface(s.com.x, s.com.z).dhdz
         } else {
             0.
         };
-        let jump = self
-            .flights
-            .iter()
-            .find(|f| (f.lip - 2. ..f.catch + 14.).contains(&s.com.z));
-        let dx = s.com.x - self.arc.x(s.com.z);
-        let fork = self.fork(s.com.z).filter(|f| f.lip - s.com.z < 21.);
-        let lift = jump
-            .filter(|flight| (0.5..0.5 + PACE * PUSH).contains(&(s.com.z - flight.lip)))
-            .map_or_else(
-                || fork.map_or(0., |f| f.lift(s.com.z, dx)),
-                |flight| kick(flight.size),
-            );
-        // A tucked grab keeps the legs drawn in. On the largest jumps
-        // it needs an earlier cue than an ungrabbed flick.
-        let warning = if s.trick.grab.is_some() {
-            0.20 + jump.map_or(0., |f| 0.36 * (f.size - 0.55).max(0.))
-        } else {
-            0.20
-        };
-        let side = v.x - v.z * self.arc.tangent(s.com.z);
-        // Matching the arc at speed needs lateral acceleration x″(z)·v_z².
-        let bend = self.arc.bend(s.com.z) * v.z * v.z;
-        let bank = bend * 0.095;
-        let tether = if loaded {
-            let (sweep, support) = self.slalom(s.time);
-            // A little more purchase at light pressure, with room to
-            // tighten the turn all the way to the end of stick travel.
-            let edge = (input.steer() / FULL_EDGE).clamp(-1., 1.);
-            let push = edge * (1.5 - 0.5 * edge.abs());
-            let leaving = (push.abs() * 3.).min(1.);
-            // Holding the outside line bypasses the gates. Pulling
-            // across a held edge here can fold both legs on the run-in.
-            let staying = ((-dx * push.signum() - 3.1) / 1.45).clamp(0., 1.) * leaving;
-            let run_in = self
-                .flights
-                .iter()
-                .find(|f| f.lip >= s.com.z - 2.)
-                .map_or(0., |f| ((37. - (f.lip - s.com.z)) / 14.).clamp(0., 1.));
-            let support = (support - (support - sweep) * leaving * (1. - run_in)) * (1. - staying);
-            let sweep = sweep * (1. - staying);
-            // Steer a traverse through the opening. Ease the outward
-            // speed past the inner pole, leaving the full return edge
-            // available. Releasing a tap should only gently drift back.
-            let outward = ((-dx * push.signum() - super::slalom::INNER) / 1.55).clamp(0., 1.);
-            let gate_speed = (-push * sweep * (10.5 - 7.5 * outward) - dx * 0.9).clamp(-9.8, 9.8);
-            let open_speed = (-9.6 * push - dx * 0.38).clamp((-8.2 - dx) * 3.6, (8.2 - dx) * 3.6);
-            let free = 1. - support.max(sweep);
-            let banked = (push.abs() * 4.).max((dx.abs() - 0.8) * 1.3).clamp(0., 1.);
-            // Set both skis for a square takeoff. Carry a wide line
-            // over the lip without accelerating into the shoulder.
-            let speed = gate_speed * support + open_speed * free * (1. - run_in);
-            let speed = fork.map_or(speed, |f| f.divide(s.com.z, dx, side, speed));
-            let mix = if fork.is_some() {
-                1.
-            } else {
-                support + free * banked
-            };
-            let across = ((speed - side) * (8. + 5. * support)).clamp(-42., 42.);
-            let weight = self
-                .flights
-                .iter()
-                .find(|f| f.lip > s.com.z - 1.)
-                .map_or(1., |f| {
-                    0.18 + 0.82 * ((f.lip - s.com.z - 102.) / 36.).clamp(0., 1.)
-                });
-            let guide = (dx * 0.077 + side * 0.142 - bank).clamp(-0.94, 0.94);
-            // Give both skis time to settle on impact. Only soften the
-            // approach once the fork starts guiding the skis past the nose.
-            let near_box = fork.is_some_and(|f| f.lip - s.com.z > -4.25 && dx.abs() < 3.);
-            let catch = self
-                .flights
-                .iter()
-                .any(|f| (-16. ..28.).contains(&(s.com.z - f.catch)));
-            let guide = if near_box {
-                (dx * 0.22 + side * 0.19 - bank).clamp(-0.45, 0.45)
-            } else {
-                guide
-            };
-            let shoulder = ((-dx * push.signum() - 6.) / 2.).clamp(0., 1.);
-            let steer = input.steer()
-                * (1. - shoulder * 0.87)
-                * (0.73 - 0.23 * input.steer().abs())
-                * if near_box {
-                    0.28
-                } else if catch {
-                    0.18
-                } else {
-                    1.
-                };
-            // The traverse already follows the bend. Feeding its lateral
-            // velocity back through the stick can put the skis onto the
-            // opposite edge even while the player is holding the turn.
-            let hand = if near_box || catch {
-                0.
-            } else {
-                leaving * (1. - shoulder) * (1. - run_in)
-            };
-            let aim = steer + guide * (1. - 0.8 * mix) * (1. - hand);
-            input.steer = (32767.
-                * (weight * aim + sweep * steer * (1. - weight)).clamp(-0.66, 0.66))
-            .round() as i16;
-            mix * (across + bend)
-        } else if jump.is_some() {
-            (bend - dx * 0.65 - side * 1.3).clamp(-6., 6.)
-        } else if !s.grind.on {
-            (bend - dx * 0.36 - side * 1.65).clamp(-7., 7.)
-        } else {
-            0.
-        };
-        // A compressed stance coming out of a hard traverse can bottom
-        // out on the curved run-in. Ease that load with the same updraft
-        // only while the skis are planted on the rising part of the lip.
-        let cushion = if loaded && grade > 0. {
-            let gap = s.com.y - self.height(s.com.x, s.com.z);
-            ((0.64 - gap) * 38.).clamp(0., 6.) * (grade / 0.08).min(1.)
-        } else {
-            0.
-        };
-        let dv = TICK * DVec3::new(tether, grade * acceleration + lift + cushion, acceleration);
-        let jumping = jump.filter(|_| !loaded && !s.grind.on);
-        let spread = release(
-            s.trick.turned[1],
-            s.trick.rate[1],
-            sim.skier.control.flight.left,
-            input.stance().abs() < 0.18,
-            jumping.map(|f| f.size),
-        );
-        if loaded && s.mode == firn_sim::snapshot::SkierMode::Skiing {
-            damp_switch_pitch(&mut sim.skier);
-        }
-        let skier = &mut sim.skier;
-        catch_edge(skier, if loaded { grade } else { 0. });
-        wind_up(&mut skier.tune.tricks, jumping.is_some());
-        skier.tune.tricks.thumb = warning;
-        skier.tune.tricks.opens[1] = spread;
-        skier.upper.velocity += dv;
-        skier.pelvis.velocity += dv;
-        for boot in &mut skier.feet {
-            boot.velocity += dv;
-        }
-        input
-    }
-}
 
-// A fresh flick has already passed the gesture filter. Spend less of the
-// jump deciding whether it is a trick and more of it carrying momentum.
-// Only change how the skier throws, never a pose or the landing tolerance.
-fn wind_up(turns: &mut firn_sim::skier::TrickTuning, jumping: bool) {
-    let stock = firn_sim::skier::TrickTuning::default();
-    if jumping {
+        let skier = &mut sim.skier;
+        // Race posture in a glide, lower still in a tuck. Opening a
+        // wedge exposes the full standing area again. Gravity, snow and
+        // quadratic drag set the speed, including after a brake check.
+        skier.tune.drag_area = [0.24 + 0.41 * skier.control.wedge, 0.15];
+
+        // More bite across the path, with the solver's usual roll-in,
+        // weight transfer and low-speed turn rate. Never aim at a line.
+        skier.tune.steady.bend[0] = 1.1;
+        skier.tune.steady.bend[2] = 0.4;
+
+        // A curved box can support a turn under load. Don't pull either
+        // ski towards it during the approach or a hop. Only prepare the
+        // rail stance for a trajectory over the actual width of the box.
+        skier.grind.tune.reach[1] = 0.;
+        skier.tune.rail_guide = skier.grind.tune.blend[0];
+        skier.grind.tune.pull = if skier.grind.touching() {
+            firn_sim::grind::GrindTuning::default().pull
+        } else {
+            [0.; 2]
+        };
+
+        // Short, deliberate throws work off any real lip. The solver
+        // reads the player's release and estimates its own time to snow.
+        let turns = &mut skier.tune.tricks;
         turns.tap = [0.07, 0.11];
-        turns.plan[0][2] = 7.;
-        turns.plan[1][2] = 5.25;
-        turns.plan[2][2] = 4.8;
-        turns.throw = THROW;
-        turns.torque = [30., 30., stock.torque[2], 15., 0.02];
-    } else {
-        turns.tap = stock.tap;
-        turns.plan = stock.plan;
-        turns.throw = stock.throw;
-        turns.torque = stock.torque;
+        turns.throw = 0.31;
+        turns.torque = [30., 30., turns.torque[2], 15., 0.02];
+
+        if loaded {
+            damp_switch_pitch(skier);
+        }
+        catch_edge(skier, grade);
+        input
     }
 }
 
@@ -600,42 +440,6 @@ fn damp_switch_pitch(skier: &mut firn_sim::skier::Skier) {
             boot.spin -= axis * change.clamp(-rate.abs(), rate.abs());
         }
     }
-}
-
-/// How far to spread on release, as a multiplier of inertia. Use
-/// the skier's actual angular speed and the solver's time to snow.
-/// Coming up short calls for staying compact. A fast backflip needs
-/// room to slow down after the skis pass overhead. Give the rider
-/// normal inertia again once committed to a second rotation.
-fn release(angle: f64, rate: f64, left: f64, released: bool, size: Option<f64>) -> f64 {
-    use std::f64::consts::TAU;
-    let back = -angle / TAU;
-    let single = ((1.35 - back.abs()) / 0.20).clamp(0., 1.);
-    // Keep the release cue stable while the stick is held.
-    if !released || single == 0. {
-        return 1.20 + 0.27 * single;
-    }
-    // A flick can now open before the cue. Keep the knees drawn in
-    // on a short jump. Stretch earlier on a long backflip and ease
-    // the extra extension away before a second rotation.
-    let early = size.map_or(0., |size| {
-        let first = ((1. - back.abs()) / 0.3).clamp(0., 1.);
-        let extend = 0.8 * (2. * size - 1.).max(0.) * (back / 0.10).clamp(0., 1.);
-        let compact = 0.28 * (1. - size / 0.4).max(0.);
-        first * (extend - compact)
-    });
-    if back <= 0.20 {
-        return (1.20 + 0.27 * single + early).max(1.);
-    }
-    let end = back - rate / TAU * left;
-    // The inverted skier slows briefly even on a good arc. Leave a
-    // band for that slowdown before drawing the knees back in. Spread
-    // through the inversion so the skis can still reach for the slope.
-    let fast = ((end - 0.90) / 0.14).clamp(0., 1.);
-    let slow = ((0.84 - end) / 0.12).clamp(0., 1.);
-    let open = ((back - 0.42) / 0.18).clamp(0., 1.);
-    let compact = ((back - 0.20) / 0.28).clamp(0., 1.);
-    (1.20 + (0.27 + 0.47 * fast * open - 0.22 * slow * compact) * single + early).max(1.)
 }
 
 // In the steep runout a compressed skier can fold over the tips or
@@ -713,8 +517,11 @@ impl Terrain for Slope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rhythm::decode::Song;
-    use firn_sim::snapshot::{SimEvent, SkierMode};
+    use crate::rhythm::{assist::Assist, decode::Song};
+    use firn_sim::{
+        input::Buttons,
+        snapshot::{SimEvent, SkierMode},
+    };
     use std::sync::Arc;
 
     fn accents(seconds: usize, times: &[f64]) -> Chart {
@@ -728,103 +535,117 @@ mod tests {
     }
 
     #[test]
-    fn leading_a_gate_keeps_taps_holds_and_reversals_distinct() {
-        use crate::rhythm::assist::Assist;
-        use firn_sim::input::Buttons;
-
-        let mut hill = Slope::new(&mut accents(4, &[]), 4.);
-        hill.turns = vec![2., 2.8];
-        let hill = Arc::new(hill);
-        // Start from the same glide 750 ms before the post. Measure
-        // across the actual bend, positive to the player's right.
-        let trace = |edge: f64, frames: usize| {
-            let mut ride = hill.ride();
-            let mut assist = Assist::default();
-            let mut offsets = [0.; 3];
-            for frame in 0..672 {
-                let x = match frame {
-                    0..300 => 0.,
-                    300..480 if frame < 300 + frames => edge,
-                    480.. if frames == 180 => -edge,
-                    _ => 0.,
-                };
-                let input = InputFrame::from_axes(x, 0., 0., 0., Buttons::default());
-                ride.advance_driven(1. / 240., |r| assist.guide(&hill, r, input), |_| {});
-                let s = ride.snapshot();
-                assert_ne!(s.mode, SkierMode::Crashed);
-                if let Some(i) = [420, 480, 672].iter().position(|&f| f == frame + 1) {
-                    offsets[i] = hill.arc.x(s.com.z) - s.com.x;
-                }
-            }
-            offsets
-        };
-        let neutral = trace(0., 0);
-        for side in [-1., 1.] {
-            let tap = trace(0.75 * side, 24);
-            let light = trace(0.305 * side, 180);
-            let hard = trace(0.94 * side, 180);
-            println!("{side}: neutral {neutral:?}, tap {tap:?}, light {light:?}, hard {hard:?}");
-            assert!((tap[0] - neutral[0]) * side > 0.3);
-            assert!((light[1] - neutral[1]) * side > 1.25);
-            assert!((hard[1] - light[1]) * side > 0.35);
-            assert!(hard[2] * side < -1.25);
-        }
-    }
-
-    #[test]
-    fn a_light_edge_can_pass_either_side_of_a_box() {
-        use crate::rhythm::assist::Assist;
-        use firn_sim::input::Buttons;
-
+    fn the_box_approach_keeps_both_sticks_triggers_and_independent_feet() {
         let hill = Arc::new(Slope::cut(&[], 6., &accents(6, &[1., 2., 3.])));
         let lip = hill.forks[0].lip;
-        for edge in [-0.305, 0., 0.305] {
-            let mut ride = hill.ride();
-            let mut assist = Assist::default();
-            let mut offset = None;
-            let mut grind = false;
-            for _ in 0..960 {
-                let remaining = lip - ride.snapshot().com.z;
-                let turn = if (0. ..1.2 * PACE).contains(&remaining) {
-                    edge
-                } else {
-                    0.
-                };
-                let input = InputFrame::from_axes(turn, 0., 0., 0., Buttons::default());
-                ride.advance_driven(1. / 240., |r| assist.guide(&hill, r, input), |_| {});
-                let s = ride.snapshot();
-                assert_ne!(s.mode, SkierMode::Crashed);
-                grind |= s.grind.on;
-                if s.com.z >= lip {
-                    offset.get_or_insert(hill.arc.x(s.com.z) - s.com.x);
-                }
-            }
-            let x = offset.unwrap();
-            println!("edge {edge}: offset {x:.2} m at lip, grind {grind}");
-            assert_eq!(grind, edge == 0.);
-            if edge != 0. {
-                assert!(x * edge.signum() > 2.6);
-            }
+        let mut ride = hill.ride();
+        ride.restart(Some(Spawn {
+            x: hill.arc.x(lip) + 0.8,
+            z: lip - 12.,
+            ..Slope::spawn()
+        }));
+        ride.advance(0.05, InputFrame::default());
+        assert!(ride.snapshot().skis.iter().any(|ski| ski.load > 20.));
+
+        let mut assist = Assist::default();
+        let input = InputFrame::from_axes(1., -0.7, 1., 1., Buttons::SLIDE)
+            .with_body(-1., 0.8)
+            .with_feet(-1., 0.6, 0.5);
+        for hand in [input, input.mirrored(), InputFrame::default()] {
+            let guided = assist.guide(&hill, &ride, hand);
+            let sim = ride.sim_mut().unwrap();
+            let v = sim.skier.velocity();
+            assert_eq!(hill.drive(sim, guided), hand);
+            assert_eq!(sim.skier.grind.tune.pull, [0.; 2]);
+            assert!(sim.skier.velocity().distance(v) < 1e-10);
         }
     }
 
     #[test]
-    fn a_slow_backflip_opens_less_and_a_fast_one_more() {
-        use std::f64::consts::TAU;
-        let opening = |turn, speed| release(-TAU * turn, -TAU * speed, 1., true, None);
-        let ready = opening(0.70, 0.17);
-        assert!(opening(0.70, 0.08) < ready);
-        assert!(opening(0.70, 0.42) > ready);
-        assert_eq!(opening(0., 0.), ready);
-        assert_eq!(release(-TAU * 0.70, -TAU * 0.42, 1., false, None), ready);
-        assert_eq!(opening(-0.70, -0.42), ready);
-        assert_eq!(opening(1.50, 0.48), 1.20);
+    fn a_carve_carries_wide_on_release_and_takes_weight_to_reverse() {
+        let hill = Arc::new(Slope::cut(&[], 8., &accents(8, &[])));
+        for side in [-1., 1.] {
+            let mut ride = hill.ride();
+            let mut assist = Assist::default();
+            let mut ski = |turn: f64, frames| {
+                let hand = InputFrame::from_axes(side * turn, 0., 0., 0., Buttons::default());
+                for _ in 0..frames {
+                    ride.advance_driven(1. / 60., |r| assist.guide(&hill, r, hand), |_| {});
+                    assert_ne!(ride.snapshot().mode, SkierMode::Crashed);
+                }
+                let s = ride.snapshot();
+                println!(
+                    "t={:.2} x={:.2} z={:.2} vx={:.2}",
+                    s.time, s.com.x, s.com.z, s.velocity.x
+                );
+                (-side * s.com.x, -side * s.velocity.x)
+            };
+            ski(0., 30);
+            let (edge, speed) = ski(1., 150);
+            let (free, coast) = ski(0., 60);
+            let (_, first) = ski(-1., 6);
+            let (_, later) = ski(-1., 90);
+            assert!(speed > 8. && free > 25. && free > edge + 5.);
+            assert!(first > 0. && later < coast - 4.);
+        }
+    }
+
+    #[test]
+    fn speed_changes_arrival_time_and_neutral_keeps_the_chosen_line() {
+        let hill = Arc::new(Slope::cut(&[], 9., &accents(9, &[])));
+        let run = |x, vz, go, slow| {
+            let mut ride = hill.ride();
+            ride.restart(Some(Spawn {
+                x,
+                speed: vz * (1. + GRADE * GRADE).sqrt(),
+                ..Slope::spawn()
+            }));
+            let mut assist = Assist::default();
+            let mut arrival = None;
+            let mut release = 0.;
+            for frame in 0..420 {
+                let hand = if frame < 120 {
+                    InputFrame::from_axes(0., 0., go, slow, Buttons::default())
+                } else {
+                    InputFrame::default()
+                };
+                ride.advance_driven(
+                    1. / 60.,
+                    |r| assist.guide(&hill, r, hand),
+                    |s| {
+                        if s.com.z >= 180. {
+                            arrival.get_or_insert(s.time);
+                        }
+                    },
+                );
+                let s = ride.snapshot();
+                assert_ne!(s.mode, SkierMode::Crashed);
+                if frame == 119 {
+                    release = s.velocity.z;
+                }
+            }
+            let s = ride.snapshot();
+            assert!((s.com.x - x).abs() < 1.);
+            let offset = arrival.expect("crossed 180 m") - 180. / PACE;
+            println!(
+                "vz={vz} go={go} brake={slow}: at 2s {release:.2} m/s, 180m {offset:+.3}s, at 7s x={:.2} z={:.2} vz={:.2}",
+                s.com.x, s.com.z, s.velocity.z
+            );
+            (offset, release, s.velocity.z)
+        };
+        let (late, _, _) = run(-45., 28., 0., 0.);
+        let (early, _, _) = run(45., 42., 0., 0.);
+        assert!(late > 0.5 && early < -0.4);
+        let (glide, _, _) = run(0., PACE, 0., 0.);
+        let (tuck, _, _) = run(0., PACE, 1., 0.);
+        let (brake, checked, recovered) = run(0., PACE, 0., 1.);
+        assert!(tuck < glide - 0.04 && brake > glide + 0.2);
+        assert!(checked < PACE - 2. && recovered > checked + 1.);
     }
 
     #[test]
     fn switch_pitch_stays_quiet_on_a_glide_and_held_carves() {
         use crate::rhythm::Stage;
-        use firn_sim::input::Buttons;
         for edge in [0., -0.9, 0.9] {
             let (mut stage, mut line) = Stage::course(accents(8, &[]), 8.);
             let mut previous = None::<[f64; 2]>;
@@ -845,12 +666,11 @@ mod tests {
                 }
                 assert!(stage.ride.sim().unwrap().skier.tricks.in_switch());
                 let s = &stage.snap;
-                let offset = s.com.x - stage.hill.arc.x(s.com.z);
                 if frame == 180 {
-                    start = offset;
+                    start = s.com.x;
                 }
                 if frame == 300 && edge != 0. {
-                    assert!((start - offset) * edge.signum() > 7.);
+                    assert!((start - s.com.x) * edge.signum() > 7.);
                 }
                 let pitch = s.skis.map(|ski| ski.pose.forward().y.asin().to_degrees());
                 if let Some(last) = previous.replace(pitch) {
@@ -865,7 +685,6 @@ mod tests {
 
     #[test]
     fn switch_pitch_damping_only_touches_a_loaded_ski_on_snow() {
-        use firn_sim::input::Buttons;
         let hill = Arc::new(Slope::new(&mut accents(6, &[]), 6.));
         let mut ride = hill.ride();
         for frame in 1..=180 {
@@ -1031,138 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_second_to_release_grabbed_singles_and_doubles() {
-        use crate::rhythm::{Stage, chart::Accent};
-        use firn_sim::{input::Buttons, skier::Landed};
-        for (hz, span, flips) in [
-            (30_usize, 3.60, -2),
-            (60, 3.60, -2),
-            (120, 3.60, -2),
-            (30, 2.25, -1),
-            (60, 2.94, -1),
-            (120, 3.00, -1),
-            (170, 2.88, -1),
-        ] {
-            // Save the highest-ranked lift for later so we can vary the
-            // first single all the way up to the second-flip threshold.
-            let (mut stage, mut line) = if flips == -2 {
-                Stage::course(accents(12, &[5.5, 9.1]), 12.)
-            } else {
-                let mut chart = accents(26, &[]);
-                chart.accents = [(5.5, 0.96), (5.5 + span, 0.5), (19., 1.)]
-                    .map(|(at, strength)| Accent {
-                        at,
-                        strength,
-                        bright: 0.4,
-                        gate: None,
-                    })
-                    .to_vec();
-                let (stage, line) = Stage::course(chart, 26.);
-                let planned = SHORT + stage.hill.flights[0].size * (LONG - SHORT);
-                assert!((planned - span).abs() < 0.01);
-                (stage, line)
-            };
-            let mut open = None;
-            let mut clean = false;
-            for frame in 1..=13 * hz {
-                let t = frame as f64 / hz as f64 - LEAD;
-                let s = &stage.snap;
-                if stage.let_go() {
-                    open.get_or_insert(frame + hz.div_ceil(4));
-                }
-                // The first prompt was visible on the previous draw.
-                if open.is_some_and(|at| frame < at) {
-                    assert!(stage.let_go(), "cue ended early at {hz} Hz, t={t:.3}");
-                }
-                let input = if s.mode == SkierMode::Airborne
-                    && open.is_none_or(|after| frame < after)
-                {
-                    InputFrame::from_axes(0., -1., 0., 0., Buttons::default()).with_body(0., -1.)
-                } else {
-                    InputFrame::default()
-                };
-                stage.advance(&mut line, t, input, false);
-                if open.is_some_and(|at| frame >= at) {
-                    assert!(!stage.let_go(), "cue after release at {hz} Hz");
-                }
-                assert_ne!(stage.snap.mode, SkierMode::Crashed, "t={t:.3}");
-                clean |= stage.snap.events.iter().any(|event| {
-                    matches!(event, SimEvent::Trick { trick, landed: Landed::Clean }
-                    if trick.flips == flips && trick.grab.is_some())
-                });
-            }
-            assert!(open.is_some() && clean, "{hz} Hz, {span} s");
-        }
-    }
-
-    #[test]
-    fn opening_a_grabbed_backflip_early_turns_a_double_into_a_clean_single() {
-        use crate::rhythm::assist::Assist;
-        use firn_sim::{input::Buttons, skier::Landed};
-
-        // Same first press on every jump. On the summit only the held
-        // tuck should go round twice. Observe the real contacts at 1 kHz.
-        for (size, release, expected, rise) in [
-            (0., 0.35, -1, 1.4..1.9),
-            (0.5, 0.35, -1, 3.1..3.6),
-            (1., 0.35, -1, 5.3..5.8),
-            (1., 1.95, -2, 5.3..5.8),
-        ] {
-            let hill = Arc::new(Slope::cut(&[(5.5, size)], 14., &accents(14, &[])));
-            let flight = hill.flights[0];
-            let mut ride = hill.ride();
-            let mut assist = Assist::default();
-            let mut launch = None;
-            let mut top = 0.0_f64;
-            let mut touch = None;
-            let mut verdict = None;
-            let mut quarter = None;
-            for frame in 0..720 {
-                let t = frame as f64 / 60. - LEAD - 5.5;
-                let hand = if (0.15..release).contains(&t) {
-                    InputFrame::from_axes(0., -1., 0., 0., Buttons::default()).with_body(0., -1.)
-                } else {
-                    InputFrame::default()
-                };
-                ride.advance_driven(
-                    1. / 60.,
-                    |ride| assist.guide(&hill, ride, hand),
-                    |s| {
-                        let t = s.time - LEAD - 5.5;
-                        assert_ne!(s.mode, SkierMode::Crashed, "size {size}, t={t}");
-                        if s.com.z > flight.lip && touch.is_none() {
-                            let y = *launch.get_or_insert(s.com.y);
-                            top = top.max(s.com.y - y);
-                            if s.trick.turned[1] < -std::f64::consts::FRAC_PI_2 {
-                                quarter.get_or_insert(t);
-                            }
-                        }
-                        for event in &s.events {
-                            match event {
-                                SimEvent::Landing { speed } => {
-                                    assert!((1. ..7.).contains(speed));
-                                    touch.get_or_insert(t);
-                                }
-                                SimEvent::Trick { trick, landed } if trick.grab.is_some() => {
-                                    verdict = Some((trick.flips, *landed));
-                                }
-                                _ => {}
-                            }
-                        }
-                    },
-                );
-            }
-            assert!(rise.contains(&top), "size {size}, rose {top} m");
-            assert!(quarter.unwrap() < 0.83);
-            assert!((touch.unwrap() - (SHORT + (LONG - SHORT) * size)).abs() < 0.15);
-            assert_eq!(verdict, Some((expected, Landed::Clean)), "size {size}");
-        }
-    }
-
-    #[test]
     fn switch_can_unwind_a_carve_on_the_ramp_and_ride_out() {
-        use crate::rhythm::assist::Assist;
-        use firn_sim::input::Buttons;
         let hill = Arc::new(Slope::cut(&[(5., 0.5)], 14., &accents(14, &[])));
         let mut ride = hill.ride();
         let mut assist = Assist::default();
@@ -1194,29 +882,38 @@ mod tests {
     }
 
     #[test]
-    fn neutral_sticks_clear_the_largest_gap_at_the_music_clock() {
-        let mut chart = accents(14, &[0.5, 1.8, 2.6, 6., 9.6]);
-        let slope = Arc::new(Slope::new(&mut chart, 14.));
-        let mut ride = slope.ride();
-        let mut peak = 0_f64;
-        let mut rail = false;
+    fn the_lip_adds_no_impulse_and_a_fresh_spin_turns_in_flight() {
+        let hill = Arc::new(Slope::cut(&[(5.5, 1.)], 14., &accents(14, &[])));
+        let mut ride = hill.ride();
+        let mut assist = Assist::default();
         let mut takeoff = None;
-        let mut landing = None;
-        for _ in 0..900 {
-            let s = ride.advance(1. / 60., InputFrame::default());
-            peak = peak.max(s.com.y - slope.height(s.com.x, s.com.z));
-            assert_ne!(s.mode, SkierMode::Crashed);
-            rail |= s.grind.on;
-            for e in s.events {
-                match e {
-                    SimEvent::Takeoff if s.time - LEAD > 5. => takeoff = Some(s.time - LEAD - 0.12),
-                    SimEvent::Landing { .. } if s.time - LEAD > 8. => landing = Some(s.time - LEAD),
-                    _ => {}
+        for _ in 0..10_000 {
+            let s = ride.snapshot();
+            let hand = if s.mode == SkierMode::Airborne {
+                let t = *takeoff.get_or_insert_with(|| {
+                    println!(
+                        "takeoff event at {:.3}s, position {:?}, velocity {:?}",
+                        s.time, s.com, s.velocity
+                    );
+                    s.time
+                });
+                if s.time - t > 0.6 {
+                    assert!(s.trick.turned[0].abs() > 0.8);
+                    return;
                 }
-            }
+                InputFrame::from_axes(1., 0., 0., 0., Buttons::default())
+            } else {
+                InputFrame::default()
+            };
+            // Include the first unloaded ticks, before Takeoff is announced.
+            let guided = assist.guide(&hill, &ride, hand);
+            let sim = ride.sim_mut().unwrap();
+            let v = sim.skier.velocity();
+            let sent = hill.drive(sim, guided);
+            assert_eq!(sim.skier.velocity(), v);
+            sim.step(&*hill, &sent);
+            assert_ne!(sim.snapshot().mode, SkierMode::Crashed);
         }
-        assert!(rail && (23. ..25.).contains(&peak), "{rail} {peak}");
-        assert!((takeoff.unwrap() - 6.).abs() < 0.08);
-        assert!((landing.unwrap() - 9.6).abs() < 0.16);
+        panic!("missed the jump");
     }
 }
