@@ -1,6 +1,42 @@
 //! Only the macOS target needs the AVFoundation and URLSession bridges. Other
 //! platforms, including cross builds from a Mac, do not need an Apple SDK.
-use std::{env, path::PathBuf, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+// The Windows test binary travels to a machine without a source checkout.
+// Embed the same complete, sorted inventory on every test platform. The game
+// only includes the shaders its renderer uses.
+fn shader_inventory(out: &Path) {
+    fn collect(dir: &Path, shaders: &mut Vec<PathBuf>) {
+        for item in fs::read_dir(dir).unwrap() {
+            let item = item.unwrap();
+            let kind = item.file_type().unwrap();
+            let path = item.path();
+            if kind.is_dir() {
+                collect(&path, shaders);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "wgsl") {
+                shaders.push(path);
+            }
+        }
+    }
+    println!("cargo:rerun-if-changed=src");
+    let mut shaders = Vec::new();
+    collect(Path::new("src"), &mut shaders);
+    shaders.sort();
+    let mut entries = String::from("&[\n");
+    for path in shaders {
+        let name = path.to_str().unwrap().replace('\\', "/");
+        entries.push_str(&format!(
+            r#"({name:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", {name:?}))),
+"#
+        ));
+    }
+    entries.push_str("]\n");
+    fs::write(out.join("shader_inventory.rs"), entries).unwrap();
+}
 
 fn main() {
     const BRIDGES: &[(&str, &str)] = &[
@@ -10,13 +46,11 @@ fn main() {
         #[cfg(not(feature = "grpc"))]
         ("src/net/internet/room.m", "room.o"),
     ];
-    for (source, _) in BRIDGES {
-        println!("cargo:rerun-if-changed={source}");
-    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    shader_inventory(&out);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
         "aarch64" => "arm64",
         "x86_64" => "x86_64",

@@ -22,6 +22,8 @@ mod gates;
 mod groundwork;
 mod photos;
 mod render;
+#[cfg(test)]
+const SHADERS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/shader_inventory.rs"));
 #[cfg(all(feature = "rhythm", not(target_arch = "wasm32")))]
 mod rhythm;
 mod ride;

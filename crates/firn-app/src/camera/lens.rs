@@ -123,32 +123,16 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn every_shader_draws_through_the_lens() {
-        fn scan(dir: &std::path::Path, found: &mut Vec<String>) -> usize {
-            let mut files = 0;
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    files += scan(&path, found);
-                } else if path.extension().is_some_and(|e| e == "wgsl") {
-                    files += 1;
-                    for (i, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
-                        let plain = line.replace(' ', "");
-                        if plain.contains("frame.vp*") {
-                            found.push(format!(
-                                "{}:{}",
-                                path.file_name().unwrap().display(),
-                                i + 1
-                            ));
-                        }
-                    }
+        let mut found = Vec::new();
+        for &(path, shader) in crate::SHADERS {
+            for (i, line) in shader.lines().enumerate() {
+                if line.replace(' ', "").contains("frame.vp*") {
+                    found.push((path, i + 1));
                 }
             }
-            files
         }
-        let mut found = Vec::new();
-        let files = scan(std::path::Path::new("src"), &mut found);
-        assert!(files > 8);
+        assert!(crate::SHADERS.len() > 8);
         assert_eq!(found.len(), 1, "write onScreen(p) instead: {found:?}");
-        assert!(found[0].starts_with("light.wgsl"));
+        assert_eq!(found[0].0, "src/light.wgsl");
     }
 }

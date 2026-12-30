@@ -116,16 +116,8 @@ fn a_browser_finds_brackets_where_it_wants_them() {
     ] {
         assert_eq!(unclear(bad), [bad]);
     }
-    // Cargo runs tests in the crate root. Packaged test builds must not
-    // embed or depend on an absolute build-machine source directory.
-    let files = ["src", "src/render"].map(|dir| std::fs::read_dir(dir).unwrap());
-    let mut shaders = 0;
-    for file in files.into_iter().flatten().map(|f| f.unwrap().path()) {
-        if file.extension().is_some_and(|e| e == "wgsl") {
-            shaders += 1;
-            let source = std::fs::read_to_string(&file).unwrap();
-            assert_eq!(unclear(&source), [""; 0], "{}", file.display());
-        }
+    assert!(crate::SHADERS.len() > 15);
+    for &(path, source) in crate::SHADERS {
+        assert_eq!(unclear(source), [""; 0], "{path}");
     }
-    assert!(shaders > 15);
 }
