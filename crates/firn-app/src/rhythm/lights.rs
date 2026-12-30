@@ -58,6 +58,8 @@ pub(super) struct Lights {
     sky: [Vec4; 2],
     // Snow gradient, height and strength of the last physical contact.
     snow: Vec4,
+    // Actual displaced bank (xz, height and inverse radius squared).
+    swell: Vec4,
     spectrum: [Vec4; 3],
     spectrogram: super::chart::Window,
     // World anchors for the northern lights beyond the ridge.
@@ -281,6 +283,7 @@ impl History {
             cue: Vec4::ZERO,
             sky: [Vec4::ZERO; 2],
             snow: Vec4::ZERO,
+            swell: Vec4::ZERO,
             spectrum: [Vec4::ZERO; 3],
             spectrogram: bytemuck::Zeroable::zeroed(),
             fans: [Vec4::ZERO; WAVES],
@@ -366,11 +369,16 @@ impl Lights {
             self.balance = line.chart.balance(line.time);
             self.strokes = line.chart.strokes(line.time);
         }
-        // Anchor the scenery to the hill. The sound ripples out
-        // from the rider's current position.
+        self.swell = if quiet { Vec4::ZERO } else { hill.wave() };
+        // Let a phrase approach at the rider's downhill speed. Behind
+        // the bindings, that same row carries the sound just played.
+        let ahead = |at| {
+            line.chart
+                .light(line.time + (at - z) / stage.snap.velocity.z.max(12.))
+        };
         for (i, row) in self.ridges.iter_mut().enumerate() {
             let at = ((z / 19.).floor() + 22. - i as f64) * 19.;
-            let light = line.chart.light(line.time - (at - z).abs() / 290.);
+            let light = ahead(at);
             *row = Vec4::new(
                 at as f32,
                 hill.height(hill.arc.x(at), at) as f32,
@@ -384,7 +392,7 @@ impl Lights {
             for (i, (wave, fan)) in self.waves.iter_mut().zip(&mut self.fans).enumerate() {
                 let at = ((z / 38.).floor() + WAVES as f64 - i as f64) * 38.;
                 let x = hill.arc.x(at);
-                let light = line.chart.light(line.time - (at - z) / 290.);
+                let light = ahead(at);
                 *wave = Vec4::new((at - z) as f32, light.level, light.pulse, light.bright);
                 *fan = Vec4::new(x as f32, hill.height(x, at) as f32, at as f32, 0.);
             }
@@ -463,6 +471,7 @@ mod tests {
         assert_eq!(*span as usize, size_of::<Lights>());
         for (name, offset) in [
             ("cue", offset_of!(Lights, cue)),
+            ("swell", offset_of!(Lights, swell)),
             ("fans", offset_of!(Lights, fans)),
             ("spectrogram", offset_of!(Lights, spectrogram)),
             ("strokes", offset_of!(Lights, strokes)),
@@ -535,6 +544,36 @@ mod tests {
             assert_eq!(lights.touchdown, Vec4::ZERO);
             assert_eq!(lights.snow.w, 0.);
         }
+    }
+
+    #[test]
+    fn downhill_light_previews_the_sound_at_arrival_and_does_not_echo_behind() {
+        let mut song = Song {
+            rate: 8000,
+            frames: vec![[0; 2]; 8000 * 5],
+        };
+        song.frames[3 * 8000] = [32000, -32000];
+        let (mut stage, mut line) = Stage::course(Chart::read(&song), 5.);
+        stage.snap.com.z = 38.;
+        stage.snap.velocity.z = 19.;
+        let mut history = History::default();
+        line.time = 2.02;
+        let mut lights = history.next(&stage.ride, &stage.snap, &line);
+        lights.course(&stage, &line, false);
+        let ahead = lights.ridges.iter().find(|r| r.x == 57.).unwrap().w;
+        let behind = lights.ridges.iter().find(|r| r.x == 19.).unwrap().w;
+        assert!(
+            ahead > behind && ahead == line.chart.light(3.02).pulse,
+            "{ahead} {behind}"
+        );
+        stage.snap.velocity.z = 38.;
+        lights.course(&stage, &line, false);
+        assert_eq!(
+            lights.ridges.iter().find(|r| r.x == 57.).unwrap().w,
+            line.chart.light(2.52).pulse
+        );
+        lights.course(&stage, &line, true);
+        assert!(lights.ridges.iter().all(|r| r.w == 0.));
     }
 
     #[test]

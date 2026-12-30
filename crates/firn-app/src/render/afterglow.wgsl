@@ -22,6 +22,7 @@ struct Lights {
     cue: vec4f, // glass, rims, panels, curtains
     sky: array<vec4f,2>,
     snow: vec4f,
+    swell: vec4f,
     spectrum: array<vec4f,3>,
     spectrogram: array<vec4u,288>, // 48 rows of 24 (body, crest) pairs
     fans: array<vec4f,9>,

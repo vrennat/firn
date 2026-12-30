@@ -82,18 +82,40 @@ fn dispersion(hue:f32) -> vec3f {
 // ridges and the grain of the snow visible right up to the crest.
 fn tide(w:vec3f, offset:f32, d:f32, ray:vec3f) -> vec3f {
     let x=abs(offset);
-    let flank=smoothstep(9.,37.,x);
+    let flank=.16+.84*smoothstep(1.4,31.,x);
     let near=(1.-smoothstep(82.,158.,d))*song.timing.y;
     if flank*near<.001 {return vec3f(0.);}
-    let side=sign(offset);
+    let side=smoothstep(-7.,7.,offset)*2.-1.;
     let bow=sin(.032*w.z+side*1.6+song.prism.z*7.);
     let ripple=sin(w.z*.21+w.x*1.75+bow);
     let mirror=reflect(ray,driftNormal(w));
     let gleam=brush(mirror.y+.065+.051*ripple,.34);
     let tint=polarDye(.5+side*(.21+.16*bow));
     let wash=mix(tint,vec3f(1.,.082,.19),.46*song.cue.z);
-    let tintLevel=.033+(.067+.055*song.cue.x)*gleam+.022*song.timing.w;
-    return wash*flank*near*tintLevel*(.82+.18*ripple);
+    let row=clamp((song.ridges[0].x-w.z)/19.,0.,26.);
+    let hit=mix(song.ridges[u32(row)].w,song.ridges[u32(row)+1u].w,fract(row));
+    let runnel=sin(w.x*.33+w.z*.1+2.3*bow);
+    let tintLevel=.042+(.082+.062*song.cue.x)*gleam+.12*hit+.048*song.timing.w;
+    return wash*flank*near*tintLevel*(.76+.18*ripple+.24*runnel);
+}
+
+// Trace the shoulder of the same compact bank the solver displaces.
+// A broad sheen climbs a rise or sinks into a hollow. No route markers.
+fn catchLight(p:vec2f,foot:f32) -> vec3f {
+    let b=song.swell;
+    let delta=p-b.xy;
+    let q=dot(delta,delta)*b.w;
+    if abs(b.z)<.001 || q>=1. {return vec3f(0.);}
+    let u=1.-q;
+    let rise=smoothstep(.0,.68,abs(b.z));
+    let slope=24.*q*u*u*sqrt(q*b.w)*abs(b.z);
+    let shear=delta*sqrt(b.w);
+    let wind=.5+.5*sin(12.*shear.x+5.*shear.y);
+    let lit=.48+.52*saturate(.5-sign(b.z)*shear.y+.43*shear.x);
+    let contour=brush(q-.42-.03*wind,.036+min(.09,foot*sqrt(b.w)));
+    let hue=select(vec3f(.066,.59,1.55),vec3f(1.3,.49,.18),b.z>0.);
+    let wash=mix(hue,prismMint(),.32);
+    return lit*rise*(wash*(.12*u*u*u*(1.+3.*q)+slope*1.74)+hue*contour*.27);
 }
 
 // Two slivers part along the actual path away from the impact.

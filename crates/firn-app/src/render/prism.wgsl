@@ -35,20 +35,23 @@ fn strata(q:f32, k:f32) -> vec2f {
 
 // Two low, slightly offset ellipses through the blue haze. Convert
 // radial error to angular distance to keep the ends as fine as the arcs.
-fn rimDistance(p:vec2f, radius:vec2f) -> f32 {
-    let q=p/radius;
-    return abs(dot(q,q)-1.)/max(.01,2.*length(q/radius));
-}
-
-fn blueRims(x:f32,y:f32) -> vec3f {
-    let p=vec2f(x,y-.039);
-    let a=rimDistance(p,vec2f(.57,.106));
-    let b=rimDistance(p-vec2f(0.,.009),vec2f(.46,.063));
-    let gap=min(a,b);
-    let core=brush(gap,.0022);
-    let haze=brush(gap,.016)+.41*brush(gap,.083);
-    let glow=vec3f(.029,.27,1.)*haze*(.26+.17*song.music.x);
-    return glow+vec3f(.65,1.04,1.46)*core;
+// The edge of the sound rolls along a folded aurora. Thin rays
+// sample the upper spectrum, with the low end in the wider veil.
+fn aurora(x:f32,y:f32) -> vec3f {
+    let phase=song.sky[0].w*.24+song.prism.z*6.;
+    let arc=sin(x*4.8+phase);
+    let fold=.052*arc+.024*sin(9.4*x-1.7*phase)+.011*sin(28.*x+phase);
+    let h=y-.034-fold;
+    let u=x+.48*h+.012*sin(9.*x+3.*phase);
+    let band=.5+.5*sin(u*4.1+song.prism.z);
+    let signal=radianceAt(band,clamp(h*3.,.01,.98));
+    let streaks=.5+.31*sin(338.*u)+.19*cos(537.*u+phase);
+    let curtain=smoothstep(-.016,.036,h)*brush(h,.115+.14*signal.x);
+    let tint=mix(vec3f(.054,.57,1.12),vec3f(.023,1.64,.68),band);
+    let cap=mix(tint,vec3f(.83,.044,1.61),smoothstep(.03,.176,h));
+    let bottom=brush(h,.006)*(.22+.79*signal.y)+brush(h,.027)*.29;
+    return (tint*bottom+cap*curtain*(.24+.72*signal.x)*(.28+.72*streaks))
+        *(.59+.41*brush(x,.68));
 }
 
 // Open three windows onto one bank of sunset. The centre rises first,
@@ -108,6 +111,7 @@ fn glacierSky(ray:vec3f) -> vec3f {
     // The same bands graze the snowcaps under each shaft of light.
     let spill=radianceAt(.5+.495*sin(2.*x),.051+.36*flank);
     let gleam=mix(ice,mint,.32+.58*spill.x)*(.33*spill.x+.46*spill.y);
+    if cue.y>0. {c+=aurora(x,y)*cue.y*2.2;}
     // Three irregular saw-toothed cirques. The nearer walls travel past
     // faster, exposing the trough beneath the skier on a sideways look.
     for(var i=0u;i<3u;i++){
@@ -144,7 +148,6 @@ fn glacierSky(ray:vec3f) -> vec3f {
     }
     c=mix(c,vec3f(.005,.014,.079)+ice*.053,smoothstep(.31,.91,-y));
     c*=.184+.175*smoothstep(.27,1.01,linearLight(c));
-    if cue.y>0. {c+=blueRims(x,y)*cue.y;}
     return c;
 }
 
@@ -170,7 +173,9 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f,rider:f32) -> v
     let offset=w.x-axisX(z);
     let x=abs(offset);
     let bank=ridgeWidth(z)-x;
-    let ridge=smoothstep(-.025-foot*.24,.025+foot*.24,bank)*(1.-smoothstep(115.,225.,d));
+    // Keep the rider and the nearby slope solid under a long replay lens.
+    let fogDistance=min(d,length(w-song.body.xyz)+42.);
+    let ridge=max(rider,smoothstep(-.025-foot*.24,.025+foot*.24,bank)*(1.-smoothstep(115.,225.,fogDistance)));
     var c=vec3f(0.);
     if ridge < .999 {
         c=glacierSky(ray);
@@ -210,7 +215,8 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f,rider:f32) -> v
         snow += flatness*(.042*shoulder*facing + .069*takeoff*vec3f(.52,.88,1.));
         if amt>.5 {
             snow*=mix(1.,.78,song.timing.y);
-            snow+=tide(w,offset,d,ray)*flatness*(.48+.51*snowLight);
+            snow+=tide(w,offset,fogDistance,ray)*flatness*(.48+.51*snowLight);
+            snow+=catchLight(w.xz,foot)*flatness*song.timing.y;
         }
         let repeatZ=fract(z/20.);
         let r=song.rail[0];
@@ -231,7 +237,7 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,d:f32,foot:f32,n:vec3f,rider:f32) -> v
         if song.prism.y>.5 && d<95. {
             snow*=1.-skiShadow(delta.xz,flatness,song.feet.y-floorHeight);
         }
-        snow=mix(snow,ice*.18+mint*.1,smoothstep(69.,190.,d));
+        snow=mix(snow,ice*.18+mint*.1,smoothstep(69.,190.,fogDistance));
         let suit=source/sun*1.09+ice*(.07+.16*pulse)*pow(saturate(1.-abs(dot(ray,n/max(length(n),1.e-7)))),3.);
         c=mix(c,mix(snow,suit,rider),ridge);
     }
