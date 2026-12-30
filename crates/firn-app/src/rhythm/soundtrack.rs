@@ -420,8 +420,10 @@ mod tests {
         deck.fill(&mut frames, 4, &ui.shared);
         assert!(
             frames
-                .chunks_exact(4)
-                .all(|f| f[0] == f[1] && f[2..] == [0.; 2])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|[left, right, a, b]| left == right && *a == 0. && *b == 0.)
         );
         let paused_at = deck.position;
         assert!((paused_at - 960.).abs() < 1e-6);
@@ -454,10 +456,12 @@ mod tests {
 
     #[test]
     fn only_local_regular_bounded_pairs_are_playable() {
-        let dir = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("firn-deck-{}", std::process::id()));
+        let tmp = std::env::temp_dir();
+        // Resolve /var on macOS. Windows canonicalization adds a verbatim
+        // prefix that is intentionally refused for local player files.
+        #[cfg(unix)]
+        let tmp = tmp.canonicalize().unwrap();
+        let dir = tmp.join(format!("firn-deck-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let file = dir.join("02.wav");
         let info = dir.join("02.txt");
@@ -511,10 +515,12 @@ mod tests {
     #[test]
     fn discovery_only_opens_files_until_play_and_a_bad_pair_stays_silent() {
         use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("firn-discovery-{}", std::process::id()));
+        let tmp = std::env::temp_dir();
+        // Resolve /var on macOS. Windows canonicalization adds a verbatim
+        // prefix that is intentionally refused for local player files.
+        #[cfg(unix)]
+        let tmp = tmp.canonicalize().unwrap();
+        let dir = tmp.join(format!("firn-discovery-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         // This pair is invalid throughout. The worker must exit before
         // touching the host's audio output, even when asked to play it.

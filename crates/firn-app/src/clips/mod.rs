@@ -109,6 +109,8 @@ impl Clips {
     ) {
         if session.screen != Screen::Replay {
             self.job = None;
+            session.playback.clip = ClipState::Idle;
+            session.playback.show_clip = false;
             return;
         }
         if std::mem::take(&mut session.playback.show_clip)
@@ -133,6 +135,10 @@ impl Clips {
                 let Some(job) = &mut self.job else {
                     return self.finish(session, ClipState::Failed("Clip interrupted".into()));
                 };
+                if format != job.format {
+                    return self
+                        .finish(session, ClipState::Failed("Display format changed".into()));
+                }
                 if let Some(result) = job.worker.poll(job.sent, job.count) {
                     let result = match result.and_then(file::Movie::publish) {
                         Ok(name) => {
@@ -144,7 +150,8 @@ impl Clips {
                     self.finish(session, result);
                     return;
                 }
-                session.playback.clip = ClipState::Saving(job.sent as f32 / job.count as f32);
+                session.playback.clip =
+                    ClipState::Saving((job.sent as f32 / job.count as f32).min(0.99));
                 if !job.draw && job.sent < job.count && job.worker.ready(job.sent) {
                     session.step_movie(1. / f64::from(FPS));
                     job.draw = true;

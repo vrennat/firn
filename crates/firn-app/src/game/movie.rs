@@ -29,6 +29,8 @@ impl Bookmark {
         }
         session.reset_replay_snow_state();
         session.replay_spray_cursor = None;
+        session.pending_spray.clear();
+        session.clear_spray_needed = true;
         session.present_replay(0.);
         Some(saved)
     }

@@ -15,10 +15,10 @@
 @implementation FirnMovie
 @end
 
-void *firn_movie_open(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
+static void *openMovie(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
-        AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+        AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:NULL];
         if (!writer) return NULL;
         NSDictionary *settings = @{
             AVVideoCodecKey: AVVideoCodecTypeH264,
@@ -57,10 +57,11 @@ void *firn_movie_open(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
     }
 }
 
-bool firn_movie_frame(void *handle, const uint8_t *rgba, size_t length) {
+static bool writeFrame(void *handle, const uint8_t *rgba, size_t length) {
     @autoreleasepool {
         FirnMovie *movie = (__bridge FirnMovie *)handle;
-        if (length != 4 * movie.width * movie.height) return false;
+        size_t w = movie.width, h = movie.height;
+        if (length != 4 * w * h || movie.count >= 12 * movie.rate) return false;
         double deadline = NSProcessInfo.processInfo.systemUptime + 4;
         while (!movie.track.readyForMoreMediaData) {
             if (movie.writer.status != AVAssetWriterStatusWriting ||
@@ -71,36 +72,36 @@ bool firn_movie_frame(void *handle, const uint8_t *rgba, size_t length) {
         CVPixelBufferRef frame = NULL;
         if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &frame) != kCVReturnSuccess)
             return false;
-        if (CVPixelBufferLockBaseAddress(frame, 0) != kCVReturnSuccess) {
-            CVPixelBufferRelease(frame);
-            return false;
-        }
-        size_t stride = CVPixelBufferGetBytesPerRow(frame);
-        uint8_t *base = CVPixelBufferGetBaseAddress(frame);
-        bool valid = base && stride >= movie.width * 4 && CVPixelBufferGetHeight(frame) == movie.height;
-        if (valid) {
-            size_t w = movie.width, h = movie.height;
-            for (size_t y = 0; y < h; ++y) {
-                uint8_t *dst = base + stride * y;
-                for (size_t x = 0; x < w; ++x, dst += 4, rgba += 4) {
-                    dst[0] = rgba[2];
-                    dst[1] = rgba[1];
-                    dst[2] = rgba[0];
-                    dst[3] = 255;
+        bool ok;
+        @try {
+            if (CVPixelBufferLockBaseAddress(frame, 0) != kCVReturnSuccess) return false;
+            size_t stride = CVPixelBufferGetBytesPerRow(frame);
+            uint8_t *base = CVPixelBufferGetBaseAddress(frame);
+            bool valid = base && stride >= w * 4 && CVPixelBufferGetHeight(frame) == h;
+            if (valid) {
+                for (size_t y = 0; y < h; ++y) {
+                    uint8_t *dst = base + stride * y;
+                    for (size_t x = 0; x < w; ++x, dst += 4, rgba += 4) {
+                        dst[0] = rgba[2];
+                        dst[1] = rgba[1];
+                        dst[2] = rgba[0];
+                        dst[3] = 255;
+                    }
                 }
             }
+            CVPixelBufferUnlockBaseAddress(frame, 0);
+            CMTime time = CMTimeMake(movie.count, movie.rate);
+            ok = valid && [movie.pixels appendPixelBuffer:frame withPresentationTime:time];
+        } @finally {
+            CVPixelBufferRelease(frame);
         }
-        CVPixelBufferUnlockBaseAddress(frame, 0);
-        CMTime time = CMTimeMake(movie.count, movie.rate);
-        bool ok = valid && [movie.pixels appendPixelBuffer:frame withPresentationTime:time];
-        CVPixelBufferRelease(frame);
         if (ok) movie.count++;
         return ok;
     }
 }
 
 // Consumes the retained object on finish or cancellation.
-bool firn_movie_close(void *handle, bool finish) {
+static bool closeMovie(void *handle, bool finish) {
     @autoreleasepool {
         FirnMovie *movie = (__bridge_transfer FirnMovie *)handle;
         if (!finish || !movie.count || movie.writer.status != AVAssetWriterStatusWriting) {
@@ -111,10 +112,38 @@ bool firn_movie_close(void *handle, bool finish) {
         [movie.writer endSessionAtSourceTime:CMTimeMake(movie.count, movie.rate)];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [movie.writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC))) {
-            [movie.writer cancelWriting];
-            return false;
-        }
+        // Never cancel or unlink the staging file during finish. The UI
+        // times out independently and only the UI can publish a result.
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
         return movie.writer.status == AVAssetWriterStatusCompleted;
+    }
+}
+
+// No Objective-C exception may unwind through the Rust call site.
+void *firn_movie_open(const char *path, uint32_t w, uint32_t h, uint32_t fps) {
+    if (!path || path[0] != '/' || w < 2 || w > 1920 || h < 2 || h > 1080 ||
+        w % 2 || h % 2 || (fps != 30 && fps != 60)) return NULL;
+    @try {
+        return openMovie(path, w, h, fps);
+    } @catch (NSException *exception) {
+        return NULL;
+    }
+}
+
+bool firn_movie_frame(void *handle, const uint8_t *rgba, size_t length) {
+    if (!handle || !rgba) return false;
+    @try {
+        return writeFrame(handle, rgba, length);
+    } @catch (NSException *exception) {
+        return false;
+    }
+}
+
+bool firn_movie_close(void *handle, bool finish) {
+    if (!handle) return false;
+    @try {
+        return closeMovie(handle, finish);
+    } @catch (NSException *exception) {
+        return false;
     }
 }

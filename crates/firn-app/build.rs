@@ -25,6 +25,7 @@ fn main() {
             "-arch",
             arch,
             "-fobjc-arc",
+            "-fobjc-arc-exceptions",
             "-fblocks",
             "-O2",
             "-Wall",

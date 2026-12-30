@@ -219,6 +219,13 @@ fn export_jump() {
             assert_eq!(frames, 720);
         }
     }
+    // A forced screen transition can occur between a request and advance.
+    game.playback.clip = ClipState::Requested;
+    game.playback.show_clip = true;
+    game.screen = Screen::Title;
+    clips.advance(&gpu, &mut game, format, screen);
+    assert!(!game.playback.exporting());
+    assert!(!game.playback.show_clip);
     let entries = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().path())
