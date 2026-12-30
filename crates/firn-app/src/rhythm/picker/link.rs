@@ -134,10 +134,11 @@ mod tests {
 
     #[test]
     fn matching_requires_one_complete_regular_recording() {
-        let folder = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("firn-link-{}", std::process::id()));
+        let tmp = std::env::temp_dir();
+        // Resolve /var on macOS. Windows discovery requires a plain drive path.
+        #[cfg(unix)]
+        let tmp = tmp.canonicalize().unwrap();
+        let folder = tmp.join(format!("firn-link-{}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
         let link = Link::parse("https://youtu.be/aB_-1234567").unwrap();
         let cancel = Cancel::default();
@@ -158,7 +159,13 @@ mod tests {
         assert_eq!(link.local(&folder, &cancel), None);
         let good = folder.join("Test [aB_-1234567].WAV");
         std::fs::write(&good, soundtrack::wav()).unwrap();
+        let chosen = good.canonicalize().unwrap();
         assert_eq!(link.local(&folder, &cancel), Some(good));
+        // An explicit file selection can use an extended drive path even
+        // though automatic library discovery refuses that namespace.
+        #[cfg(windows)]
+        assert_eq!(link.local(chosen.parent().unwrap(), &cancel), None);
+        assert_eq!(decode::open(&chosen).unwrap().frames, [[1, 2], [3, 4]]);
         std::fs::write(folder.join("Other [aB_-1234567].mp3"), []).unwrap();
         assert_eq!(link.local(&folder, &cancel), None);
         std::fs::remove_dir_all(folder).unwrap();

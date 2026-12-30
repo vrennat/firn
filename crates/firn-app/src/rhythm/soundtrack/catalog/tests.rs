@@ -79,13 +79,17 @@ fn cache_never_walks_links_or_escapes_its_checked_directory() {
     let dir = temporary("paths");
     assert!(Cache::open(Path::new("relative")).is_none());
     assert!(Cache::open(&dir.join("../other")).is_none());
-    let cache = Cache::open(&dir.join("cache")).unwrap();
+    // Plant the existing link before Cache pins the directory. Windows
+    // can deny hard-link creation itself while the directory is held.
     let [name, recovery] = SAMPLE.names();
-    assert!(cache.save(&format!("../{name}"), b"outside").is_none());
-    assert!(!dir.join(&name).exists());
     let original = dir.join("original");
     fs::write(&original, silence()).unwrap();
+    fs::create_dir(dir.join("cache")).unwrap();
     fs::hard_link(&original, dir.join("cache").join(&name)).unwrap();
+
+    let cache = Cache::open(&dir.join("cache")).unwrap();
+    assert!(cache.save(&format!("../{name}"), b"outside").is_none());
+    assert!(!dir.join(&name).exists());
     assert!(cache.save(&name, b"damage").is_none());
     assert_eq!(fs::read(&original).unwrap(), silence());
 
