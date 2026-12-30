@@ -72,9 +72,9 @@ impl Swell {
         let snap = sim.snapshot();
         let flight = sim.skier.control.flight;
         let mut water = self.water.write().unwrap();
-        if snap.mode != SkierMode::Airborne || flight.air < 0.16 {
+        if snap.mode != SkierMode::Airborne || flight.air < 0.22 {
             water.decided = false;
-        } else if !water.decided && flight.left <= 1.45 {
+        } else if !water.decided && flight.left <= 1.12 {
             water.decided = true;
             if let Some(wave) = self.bank(hill, sim, water.current) {
                 water.waves.push(wave);
@@ -93,7 +93,7 @@ impl Swell {
         let left = flight.left + flight.later;
         let v = s.velocity;
         let ground_speed = v.xz().length();
-        if left < 0.86 || ground_speed < 12. || v.z < 6. {
+        if left < 0.54 || ground_speed < 12. || v.z < 6. {
             return None;
         }
         let contact = s.time + left;
@@ -104,7 +104,7 @@ impl Swell {
             .min_by(|a, b| (a - contact).abs().total_cmp(&(b - contact).abs()))?;
         let dt = beat - contact;
         // Don't chase a distant hit across a break or a quiet passage.
-        if dt.abs() > 0.28 || beat - s.time < 0.72 {
+        if dt.abs() > 0.28 || beat - s.time < 0.44 {
             return None;
         }
         let here = s.com.xz();
@@ -120,26 +120,35 @@ impl Swell {
         let p = here + v.xz() * (t * (1. - 0.025 * t));
         let bed = hill.bed(p.x, p.y);
         let closing = bed.dhdx * v.x + bed.dhdz * v.z - v.y + 9.81 * left;
-        if closing < 3. {
+        if closing < 1.85 {
             return None;
         }
         let radius = (1.8 * ground_speed).clamp(30., 85.);
         // A steel box and its takeoff are solid. Leave their foundations alone.
         if hill.rails().iter().any(|rail| {
-            p.y + radius >= rail.lip().top.z - 24.
+            p.y + 1.54 * radius >= rail.lip().top.z - 24.
                 && p.y - radius <= rail.at(rail.length()).p.z + 5.
                 && (p.x - hill.arc.x(p.y)).abs() < radius + 12.
         }) {
             return None;
         }
+        // When delaying a touch, use the uphill flank of the depression.
+        // The extra slope absorbs the speed accumulated during the delay.
+        let shift: f64 = if dt > 0. {
+            (0.59 - closing * 0.012).clamp(0.38, 0.54)
+        } else {
+            0.
+        };
+        let q = shift * shift;
+        let scale = (1. - q).powi(3) * (1. + 3. * q);
         let limit = (radius * 0.05).min(3.4);
-        let height = (-dt * (closing + 4.905 * dt)).clamp(-limit, limit);
+        let height = (-dt * (closing + 4.905 * dt) / scale).clamp(-limit, limit);
         Some(Wave {
             start: s.time,
             set: s.time + (t.min(left) - 0.45).clamp(0.22, 0.88),
             crest: Vec4::new(
                 p.x as f32,
-                p.y as f32,
+                (p.y + radius * shift) as f32,
                 height as f32,
                 radius.powi(-2) as f32,
             ),
