@@ -460,7 +460,11 @@ fn ground(
     if place.id.starts_with("expedition-") {
         return World::build_telling(place, &|done| tell(done, "Raising the ridge..."));
     }
-    let cache = dir.join(format!("{}.bin", place.id));
+    let cache = if place.id == firn_world::HOME && place.size == 3328 {
+        dir.join("alderhorn-3328.bin")
+    } else {
+        dir.join(format!("{}.bin", place.id))
+    };
     if let Ok(bytes) = std::fs::read(&cache) {
         match World::from_bytes(place, &bytes) {
             Ok(world) => return Ok(world),

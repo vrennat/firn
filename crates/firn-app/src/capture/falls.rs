@@ -18,7 +18,7 @@
 use super::{Camera, Gpu, Renderer, Ride, read_pixels, skier::Sheet};
 use crate::{
     camera::{Mode, View},
-    game::{WeatherKey, loader::load_or_build},
+    game::WeatherKey,
     ride::place_of,
     runlog::Run,
 };
@@ -78,7 +78,7 @@ impl Fall {
         };
         let place = place_of(&self.place, true);
         let place = crate::runlog::recorded_place(place).ok_or("unknown place")?;
-        let world = load_or_build(&place, &key.preset(), &snow)?;
+        let world = key.recorded_world(&place)?;
         Ok(Ride::real_mountain(world, spawn, setup, skier, snow))
     }
 }
@@ -106,10 +106,11 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
         let name = name.to_string_lossy();
         let name = &name[name.len().saturating_sub(7)..];
         let mut lead: VecDeque<Snapshot> = VecDeque::new();
-        for (start, inputs) in &run.legs {
-            ride.reset_sim(start.spawn, h.setup, skier.clone(), h.snow.clone());
+        for (leg, (start, inputs)) in run.legs.iter().enumerate() {
+            run.begin_leg(&mut ride, &skier, start);
             lead.clear();
-            for input in inputs {
+            for (tick, input) in inputs.iter().enumerate() {
+                run.apply_changes(&mut ride, leg, tick);
                 ride.advance(TICK, *input);
                 let s = ride.snapshot();
                 let fell = |e: &SimEvent| matches!(e, SimEvent::Crash { .. });
@@ -117,7 +118,7 @@ pub(super) fn collect(out: &Path) -> Result<(), String> {
                     let time = s.time;
                     let sim = ride.sim().ok_or("no simulation")?;
                     let fall = Fall {
-                        place: h.place.clone(),
+                        place: h.recording_place().into(),
                         weather: h.mountain()?.map(|(_, key)| key.clone()),
                         setup: h.setup,
                         skier: skier.clone(),

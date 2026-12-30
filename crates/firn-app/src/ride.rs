@@ -197,6 +197,9 @@ pub struct Ride {
     // retries stay incomplete until the next fresh simulation.
     #[cfg(not(target_arch = "wasm32"))]
     began_with_playback: bool,
+    /// A menu can remove a pin between frames, outside the recorded inputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pin_before_frame: Option<Spawn>,
     /// Input of each tick in the latest frame, and how many ticks it lasted.
     inputs: Vec<(InputFrame, u32)>,
     /// Counts how often the skier was put on the snow, across all rides.
@@ -269,6 +272,8 @@ impl Ride {
             last_recording: None,
             playback: None,
             began_with_playback: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_before_frame: None,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -323,6 +328,8 @@ impl Ride {
             last_recording: None,
             playback: None,
             began_with_playback: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_before_frame: None,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -368,6 +375,8 @@ impl Ride {
             playback: None,
             #[cfg(not(target_arch = "wasm32"))]
             began_with_playback: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_before_frame: None,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -434,6 +443,8 @@ impl Ride {
             playback: None,
             #[cfg(not(target_arch = "wasm32"))]
             began_with_playback: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pin_before_frame: None,
             inputs: Vec::new(),
             start: next_start(),
             ground: next_ground(),
@@ -485,6 +496,15 @@ impl Ride {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn inputs(&self) -> &[(InputFrame, u32)] {
         &self.inputs
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pin_at_frame_start(&self) -> Option<Spawn> {
+        if self.inputs.is_empty() {
+            self.pin()
+        } else {
+            self.pin_before_frame
+        }
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -705,6 +725,16 @@ impl Ride {
     // ---- Exact input recording & playback (SPEC 5.4, 14) ----
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn recording_place(&self) -> &str {
+        let place = self.place();
+        if place == firn_world::HOME && self.hill.world().is_some_and(|w| w.mountain().size == 3328)
+        {
+            return place;
+        }
+        crate::settings::saved_place(place)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_recording(&mut self, mountain: Option<(u64, crate::game::WeatherKey)>) {
         let Some(sim) = self.sim() else { return };
         let spawn = sim.here();
@@ -717,7 +747,7 @@ impl Ride {
             sim.set_pin(pin);
         }
         self.recording = Some(RecordedRun {
-            place: self.place().into(),
+            place: self.recording_place().into(),
             pin,
             recording: Recording::new(spawn, setup),
             skier: tune,
@@ -751,6 +781,9 @@ impl Ride {
     /// to the recording's exact `spawn` and `setup`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_playback(&mut self, run: RecordedRun) -> Result<(), &'static str> {
+        if place_of(&run.place, run.mountain.is_some()) != self.recording_place() {
+            return Err("Input recording belongs to another mountain");
+        }
         let recording = &run.recording;
         // A tiny RON run count can otherwise expand to billions of ticks.
         const MAX_TICKS: usize = 3_600_000;
@@ -906,6 +939,10 @@ impl Ride {
         mut drive: impl FnMut(&Self) -> InputFrame,
         mut after_tick: impl FnMut(&Snapshot),
     ) -> Snapshot {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pin_before_frame = self.pin();
+        }
         self.inputs.clear();
         self.guest.begin_frame();
         self.frame = next_start();

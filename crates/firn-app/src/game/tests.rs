@@ -610,6 +610,11 @@ fn a_spillway_restart_never_goes_back_to_pendulum() {
         heading: DVec3::Z,
     };
     game.settings.pins.insert(firn_world::HOME.to_owned(), pin);
+    let pin = firn_sim::sim::Spawn {
+        x: pin.x + 1024.,
+        z: pin.z + 2048.,
+        ..pin
+    };
     let drop = |game: &mut GameSession, index| {
         game.settings.drop_index = index;
         game.drop_in_sync().unwrap();
@@ -619,7 +624,7 @@ fn a_spillway_restart_never_goes_back_to_pendulum() {
     drop(&mut game, 8);
     assert_eq!(game.ride.pin(), None);
     game.apply_command(UiCommand::RestartRun);
-    assert!((game.ride.snapshot().com.x - 1982.).abs() < 1.);
+    assert!((game.ride.snapshot().com.x - 3006.).abs() < 1.);
     game.step_frame(
         0.01,
         InputFrame {
@@ -630,7 +635,7 @@ fn a_spillway_restart_never_goes_back_to_pendulum() {
         MenuActions::default(),
     );
     let pipe = game.ride.pin().unwrap();
-    assert!((pipe.x - 1982.).abs() < 1.);
+    assert!((pipe.x - 3006.).abs() < 1.);
     let store = MemoryStorage::default();
     game.flush_settings(&store);
     game.settings = UserSettings::load(&store);
