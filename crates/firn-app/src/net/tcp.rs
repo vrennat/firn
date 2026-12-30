@@ -20,7 +20,10 @@ use std::{
     },
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicU64,
+            Ordering::{Acquire, Relaxed, Release},
+        },
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
@@ -96,6 +99,11 @@ fn from_here_to(at: SocketAddrV4) -> Option<Ipv4Addr> {
 #[derive(Default)]
 struct Shared {
     tunnel: Option<Route>,
+    /// Either worker can revoke this pairing. Never cleared, even if the
+    /// route returns before the other worker sees the socket close.
+    route_lost: AtomicBool,
+    #[cfg(test)]
+    writer_probe: std::sync::OnceLock<usize>,
     /// The game is gone.
     over: AtomicBool,
     /// What happened, and in which conversation.
@@ -163,8 +171,43 @@ impl Shared {
         inbox.push_back(event);
     }
 
+    fn lost(&self) -> bool {
+        self.route_lost.load(Acquire)
+    }
+
+    // Only the network workers probe a live session. The game thread
+    // continues to post messages without doing any interface lookups.
     fn current(&self) -> bool {
-        self.tunnel.is_none_or(Route::current)
+        let Some(route) = self.tunnel else {
+            return true;
+        };
+        if self.lost() {
+            return false;
+        }
+        if !route.current() {
+            self.route_lost.store(true, Release);
+        }
+        !self.lost()
+    }
+
+    fn note_unavailable(&self, error: &std::io::Error) {
+        if self.tunnel.is_some() && error.kind() == ErrorKind::AddrNotAvailable {
+            self.route_lost.store(true, Release);
+        }
+    }
+
+    fn socket_error(&self, error: &std::io::Error) -> Failure {
+        self.note_unavailable(error);
+        if self.current() {
+            Failure::Setup
+        } else {
+            Failure::RouteLost
+        }
+    }
+
+    fn end_pairing(&self, number: u64) {
+        self.route_lost.store(true, Release);
+        self.tell(number, Event::Failed(tailscale::LOST));
     }
 
     fn over(&self) -> bool {
@@ -176,8 +219,12 @@ impl Shared {
         let mut line = hold(&self.line);
         let ends = |l: &mut Line| talk.is_none_or(|t| t == l.talk);
         let line = line.take_if(ends);
-        if let Some(line) = line {
-            let _ = line.stream.shutdown(Shutdown::Both);
+        if let Some(line) = line
+            && let Err(e) = line.stream.shutdown(Shutdown::Both)
+        {
+            // The reader checks the route on exit. Do not enumerate
+            // interfaces here on the game thread.
+            self.note_unavailable(&e);
         }
     }
 
@@ -221,7 +268,13 @@ impl Tcp {
         own: Ipv4Addr,
         tunnel: Option<Route>,
     ) -> Result<(Self, SocketAddr), String> {
-        let cannot = |e| format!("cannot configure the game listener: {e}");
+        let cannot = |e| {
+            if tunnel.is_some_and(|route| route.binding_lost(&e)) {
+                tailscale::LOST.to_owned()
+            } else {
+                format!("cannot configure the game listener: {e}")
+            }
+        };
         listener.set_nonblocking(true).map_err(cannot)?;
         // Callers behind a router get no answer, not even to their call.
         listener.set_ttl(HOPS).map_err(cannot)?;
@@ -270,7 +323,13 @@ impl Tcp {
         let worker = thread::Builder::new()
             .name("network".into())
             .spawn(move || work(&own))
-            .map_err(|e| format!("cannot start the network: {e}"))?;
+            .map_err(|e| {
+                if tunnel.is_some_and(|route| route.binding_lost(&e)) {
+                    tailscale::LOST.to_owned()
+                } else {
+                    format!("cannot start the network: {e}")
+                }
+            })?;
         Ok(Self {
             shared,
             worker: Some(worker),
@@ -353,19 +412,29 @@ impl Caller {
         self.since.elapsed() > FIRST
     }
 
-    fn hear(&mut self) -> Said {
+    fn hear(&mut self, shared: &Shared) -> Said {
+        if shared.lost() {
+            return Said::End;
+        }
         if self.late() {
+            shared.current();
             return Said::End;
         }
         let mut some = [0; 2 * LONGEST];
         while self.held.len() < some.len() {
             match self.stream.read(&mut some) {
-                Ok(0) => return Said::End,
+                Ok(0) => {
+                    shared.current();
+                    return Said::End;
+                }
                 Ok(count) => self.held.extend_from_slice(&some[..count]),
                 Err(e) => match e.kind() {
                     ErrorKind::WouldBlock => break,
                     ErrorKind::Interrupted => {}
-                    _ => return Said::End,
+                    _ => {
+                        shared.socket_error(&e);
+                        return Said::End;
+                    }
                 },
             }
         }
@@ -384,27 +453,34 @@ impl Caller {
             }
             Ok(())
         });
-        if whole.is_err() {
-            return Said::End;
-        }
-        match word {
-            Some(Word::Greeting) => Said::Hello,
-            Some(Word::Version) => Said::OtherVersion,
-            Some(_) => Said::End,
-            None => Said::Nothing,
+        match (whole, word) {
+            (Ok(()), Some(Word::Greeting)) => Said::Hello,
+            (Ok(()), Some(Word::Version)) => Said::OtherVersion,
+            (Ok(()), None) => Said::Nothing,
+            _ => {
+                shared.current();
+                Said::End
+            }
         }
     }
 
     /// Tells a game of another version which one this is. It stays until it hangs
     /// up or is late, because closing at once could take the answer away again.
-    fn turn_down(&mut self) {
+    fn turn_down(&mut self, shared: &Shared) {
+        if !shared.current() {
+            return;
+        }
         self.told = true;
         let answer = version();
         let mut bytes = (answer.len() as u16).to_le_bytes().to_vec();
         bytes.extend(answer);
         // It does not wait, and a new connection has room for a few bytes.
-        let _ = self.stream.write_all(&bytes);
-        let _ = self.stream.shutdown(Shutdown::Write);
+        if let Err(e) = self.stream.write_all(&bytes) {
+            shared.socket_error(&e);
+        }
+        if let Err(e) = self.stream.shutdown(Shutdown::Write) {
+            shared.socket_error(&e);
+        }
     }
 }
 
@@ -416,23 +492,27 @@ enum Failure {
     Setup,
 }
 
-impl From<std::io::Error> for Failure {
-    fn from(_: std::io::Error) -> Self {
-        Self::Setup
-    }
-}
-
 const CLOSED: &str = "Nobody can connect to this computer";
 
 /// All who call now. It ends even if they never stop.
-fn knocks(
-    listener: &TcpListener,
-) -> impl Iterator<Item = std::io::Result<(TcpStream, SocketAddr)>> {
+fn knocks<'a>(
+    listener: &'a TcpListener,
+    shared: &'a Shared,
+) -> impl Iterator<Item = std::io::Result<(TcpStream, SocketAddr)>> + 'a {
     let end = Instant::now() + KNOCKS;
     std::iter::from_fn(move || {
+        if shared.lost() || Instant::now() >= end {
+            return None;
+        }
         let next = listener.accept();
-        let none = matches!(&next, Err(e) if e.kind() == ErrorKind::WouldBlock);
-        (!none && Instant::now() < end).then_some(next)
+        if let Err(e) = &next {
+            if e.kind() == ErrorKind::WouldBlock {
+                return None;
+            }
+            // This also runs while an active host turns away extra callers.
+            shared.socket_error(e);
+        }
+        Some(next)
     })
 }
 
@@ -445,13 +525,13 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
     while !shared.over() {
         if checked.elapsed() >= BEAT {
             if !shared.current() {
-                shared.tell(number, Event::Failed(tailscale::LOST));
+                shared.end_pairing(number);
                 return;
             }
             checked = Instant::now();
         }
         let mut trouble = None;
-        for knock in knocks(listener) {
+        for knock in knocks(listener, shared) {
             let (stream, from) = match knock {
                 Ok((stream, SocketAddr::V4(from))) => (stream, *from.ip()),
                 Ok(_) => continue,
@@ -464,18 +544,32 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                 },
             };
             // Check the exact tunnel pair before reading even a greeting.
-            let allowed = match shared.tunnel {
-                None => near(own, from),
-                Some(route) => route.permits(own, from) && route.matches(&stream),
-            };
-            if !allowed {
+            if let Some(route) = shared.tunnel {
+                if !route.permits(own, from) {
+                    continue;
+                }
+                if !shared.current() {
+                    shared.end_pairing(number);
+                    return;
+                }
+                match route.matches(&stream) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        shared.current();
+                        continue;
+                    }
+                    Err(e) => {
+                        // A peer can already have hung up. Recheck the route
+                        // without mistaking every such hangup for loss.
+                        shared.socket_error(&e);
+                        continue;
+                    }
+                }
+            } else if !near(own, from) {
                 continue;
             }
-            if !shared.current() {
-                shared.tell(number, Event::Failed(tailscale::LOST));
-                return;
-            }
-            if stream.set_nonblocking(true).is_err() {
+            if let Err(e) = stream.set_nonblocking(true) {
+                shared.socket_error(&e);
                 continue;
             }
             let mut caller = Caller {
@@ -486,11 +580,11 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                 told: false,
             };
             // Some are gone already, and take no place from anybody.
-            match caller.hear() {
+            match caller.hear(shared) {
                 Said::End => continue,
                 Said::OtherVersion => {
                     trouble = Some(OTHER_VERSION);
-                    caller.turn_down();
+                    caller.turn_down(shared);
                 }
                 Said::Nothing | Said::Hello => {}
             }
@@ -505,20 +599,24 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
         }
         let mut guest = None;
         waiting = (waiting.into_iter())
-            .filter_map(|mut caller| match caller.hear() {
+            .filter_map(|mut caller| match caller.hear(shared) {
                 Said::Hello if guest.is_none() => {
                     guest = Some(caller);
                     None
                 }
                 Said::OtherVersion => {
                     trouble = Some(OTHER_VERSION);
-                    caller.turn_down();
+                    caller.turn_down(shared);
                     Some(caller)
                 }
                 Said::End => None,
                 Said::Hello | Said::Nothing => Some(caller),
             })
             .collect();
+        if shared.lost() {
+            shared.end_pairing(number);
+            return;
+        }
         if let Some(why) = trouble.filter(|_| trouble != told) {
             shared.tell(number, Event::Failed(why));
             told = trouble;
@@ -531,7 +629,9 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
             // nothing about who is there.
             let mut turn_away = || {
                 waiting.retain(|c| !c.late());
-                knocks(listener).take_while(Result::is_ok).for_each(drop);
+                knocks(listener, shared)
+                    .take_while(Result::is_ok)
+                    .for_each(drop);
             };
             let done = talk(
                 &guest.stream,
@@ -543,7 +643,7 @@ fn listen(listener: &TcpListener, own: Ipv4Addr, shared: &Shared) {
                 shared,
             );
             if matches!(done, Err(Failure::RouteLost)) {
-                shared.tell(number, Event::Failed(tailscale::LOST));
+                shared.end_pairing(number);
                 return;
             }
             told = done.is_err().then_some(CLOSED);
@@ -575,7 +675,7 @@ fn call(connect: impl Fn() -> Result<TcpStream, Failure>, shared: &Shared) {
         let trouble = match result {
             Ok(()) => None,
             Err(Failure::RouteLost) => {
-                shared.tell(number, Event::Failed(tailscale::LOST));
+                shared.end_pairing(number);
                 return;
             }
             Err(Failure::Setup) => Some("The connection to your friend could not be set up"),
@@ -625,17 +725,21 @@ fn talk(
     if !shared.current() {
         return Err(Failure::RouteLost);
     }
-    stream.set_nonblocking(false)?;
-    stream.set_nodelay(true)?;
-    stream.set_ttl(HOPS)?;
-    stream.set_read_timeout(Some(GLANCE))?;
-    stream.set_write_timeout(Some(SILENCE))?;
-    let closing = stream.try_clone()?;
+    let configure = || -> std::io::Result<_> {
+        stream.set_nonblocking(false)?;
+        stream.set_nodelay(true)?;
+        stream.set_ttl(HOPS)?;
+        stream.set_read_timeout(Some(GLANCE))?;
+        stream.set_write_timeout(Some(SILENCE))?;
+        stream.try_clone()
+    };
+    let closing = configure().map_err(|e| shared.socket_error(&e))?;
     let (line, unsent) = sync_channel(UNSENT);
-    thread::scope(|threads| {
+    let result = thread::scope(|threads| {
         thread::Builder::new()
             .name("network writer".into())
-            .spawn_scoped(threads, move || write(stream, &unsent, shared))?;
+            .spawn_scoped(threads, move || write(stream, &unsent, shared))
+            .map_err(|e| shared.socket_error(&e))?;
         *hold(&shared.line) = Some(Line {
             talk: number,
             unsent: line,
@@ -644,19 +748,32 @@ fn talk(
         // The game may have ended in between, with nobody left to hang up.
         let result = if !shared.over() {
             shared.tell(number, Event::Opened);
-            read(stream, number, held, first, patience, meanwhile, shared)
-                .map(|end| shared.tell(number, end))
+            read(stream, number, held, first, patience, meanwhile, shared).map(Some)
         } else {
-            Ok(())
+            Ok(None)
         };
-        // The writer notices either of these, and nothing goes on before it has.
-        let _ = stream.shutdown(Shutdown::Both);
+        // No early return between starting the writer and releasing both
+        // its socket and channel. Join before deciding which event to send.
+        if let Err(e) = stream.shutdown(Shutdown::Both) {
+            shared.socket_error(&e);
+        }
         hold(&shared.line).take();
         result
-    })
+    });
+    if shared.lost() {
+        return Err(Failure::RouteLost);
+    }
+    if let Some(end) = result? {
+        shared.tell(number, end);
+    }
+    Ok(())
 }
 
 fn write(mut stream: &TcpStream, unsent: &Receiver<Vec<u8>>, shared: &Shared) {
+    #[cfg(test)]
+    if shared.tunnel == Some(Route::loopback()) {
+        Route::fail_once(shared.writer_probe.get().copied().unwrap_or(usize::MAX));
+    }
     loop {
         let message = match unsent.recv_timeout(BEAT) {
             Ok(message) => message,
@@ -665,12 +782,20 @@ fn write(mut stream: &TcpStream, unsent: &Receiver<Vec<u8>>, shared: &Shared) {
         };
         let mut bytes = (message.len() as u16).to_le_bytes().to_vec();
         bytes.extend(message);
-        if stream.write_all(&bytes).is_err() {
+        if !shared.current() {
+            break;
+        }
+        if let Err(e) = stream.write_all(&bytes) {
+            // Revoke before shutdown wakes the reader, even if a subsequent
+            // lookup on that thread would already see a healthy tunnel.
+            shared.socket_error(&e);
             break;
         }
         shared.sent.fetch_add(bytes.len() as u64, Relaxed);
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    if let Err(e) = stream.shutdown(Shutdown::Both) {
+        shared.socket_error(&e);
+    }
 }
 
 /// Listens until the end and says how it came. That they have another version is
@@ -718,7 +843,7 @@ fn read(
         held.clear();
         let now = Instant::now();
         if whole.is_err() || shared.over() || now > until || now - heard > SILENCE {
-            return Ok(end);
+            break;
         }
         if now - checked >= BEAT {
             if !shared.current() {
@@ -730,18 +855,32 @@ fn read(
             glanced = now;
             meanwhile();
         }
+        if shared.lost() {
+            return Err(Failure::RouteLost);
+        }
         match stream.read(&mut some) {
-            Ok(0) => return Ok(end),
+            Ok(0) => break,
             Ok(count) => {
+                if !shared.current() {
+                    return Err(Failure::RouteLost);
+                }
                 held.extend_from_slice(&some[..count]);
                 heard = Instant::now();
             }
             Err(e) => match e.kind() {
                 ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {}
-                _ => return Ok(end),
+                _ => {
+                    shared.socket_error(&e);
+                    break;
+                }
             },
         }
     }
+    // EOF, an invalid greeting and timeouts can all beat the heartbeat.
+    if !shared.over() && !shared.current() {
+        return Err(Failure::RouteLost);
+    }
+    Ok(end)
 }
 
 /// Cuts a stream of bytes into messages. Holds one unfinished message at most.
@@ -897,6 +1036,188 @@ mod tests {
             })
             .unwrap();
             assert_lost(tcp);
+        }
+    }
+
+    // Keep the other socket alive. An EOF or a failed write before the first
+    // heartbeat must end the worker even if the next probe would succeed.
+    fn active_tunnel(host: bool, writer: Option<usize>) -> (Tcp, TcpStream) {
+        let listener = TcpListener::bind((HERE, 0)).unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let inject = move |shared: &Shared, probes_before_eof| {
+            if let Some(after) = writer {
+                shared.writer_probe.set(after).unwrap();
+                Route::fail_once(usize::MAX);
+            } else {
+                Route::fail_once(probes_before_eof);
+            }
+        };
+        let mut link = if host {
+            listener.set_nonblocking(true).unwrap();
+            peer.write_all(&framed(&hello())).unwrap();
+            Tcp::start(Some(Route::loopback()), move |shared| {
+                inject(shared, 2);
+                listen(&listener, HERE, shared);
+            })
+            .unwrap()
+        } else {
+            let (other, _) = listener.accept().unwrap();
+            let stream = std::mem::replace(&mut peer, other);
+            Tcp::start(Some(Route::loopback()), move |shared| {
+                inject(shared, 1);
+                call(|| Ok(stream.try_clone().unwrap()), shared);
+            })
+            .unwrap()
+        };
+        wait(&mut link, "active tunnel", |e| *e == Event::Opened);
+        (link, peer)
+    }
+
+    fn early_break(host: bool, writer: Option<usize>) {
+        let (mut tcp, peer) = active_tunnel(host, writer);
+        if let Some(after) = writer {
+            if after == 1 {
+                let line = hold(&tcp.shared.line);
+                line.as_ref()
+                    .unwrap()
+                    .stream
+                    .shutdown(Shutdown::Write)
+                    .unwrap();
+            }
+            tcp.send(hello());
+        } else {
+            peer.shutdown(Shutdown::Write).unwrap();
+        }
+        let deadline = Instant::now() + BEAT / 2;
+        while !tcp.worker.as_ref().unwrap().is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let mut last = None;
+        while let Some(e) = tcp.next() {
+            last = Some(e);
+        }
+        assert_eq!(last, Some(Event::Failed(tailscale::LOST)));
+        assert!(tcp.worker.as_ref().unwrap().is_finished());
+        assert!(hold(&tcp.shared.line).is_none());
+        assert_eq!(tcp.sent(), 0);
+    }
+
+    #[test]
+    fn early_tunnel_eof_ends_host() {
+        early_break(true, None);
+    }
+
+    #[test]
+    fn early_tunnel_eof_ends_joiner() {
+        early_break(false, None);
+    }
+
+    #[test]
+    fn early_tunnel_write_error_ends_host() {
+        early_break(true, Some(1));
+    }
+
+    #[test]
+    fn early_tunnel_write_error_ends_joiner() {
+        early_break(false, Some(1));
+    }
+
+    #[test]
+    fn early_tunnel_loss_prevents_a_send() {
+        early_break(true, Some(0));
+    }
+
+    #[test]
+    fn a_socket_error_revokes_only_a_changed_tunnel() {
+        let setup = || Shared {
+            tunnel: Some(Route::loopback()),
+            ..Shared::default()
+        };
+        for kind in [
+            ErrorKind::ConnectionAborted,
+            ErrorKind::ConnectionReset,
+            ErrorKind::NetworkDown,
+            ErrorKind::Other,
+        ] {
+            let active = setup();
+            Route::fail_once(usize::MAX);
+            assert!(matches!(active.socket_error(&kind.into()), Failure::Setup));
+            assert!(active.current());
+            Route::fail_once(0);
+            assert!(matches!(
+                active.socket_error(&kind.into()),
+                Failure::RouteLost
+            ));
+            assert!(Route::loopback().current(), "the next probe recovers");
+            assert!(!active.current(), "the old pairing stays revoked");
+        }
+        let unavailable = ErrorKind::AddrNotAvailable.into();
+        assert!(matches!(
+            setup().socket_error(&unavailable),
+            Failure::RouteLost
+        ));
+        assert!(matches!(
+            Shared::default().socket_error(&unavailable),
+            Failure::Setup
+        ));
+    }
+
+    #[test]
+    fn a_greeting_timeout_checks_the_tunnel_before_retrying() {
+        let listener = TcpListener::bind((HERE, 0)).unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_other, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(GLANCE)).unwrap();
+        let shared = Shared {
+            tunnel: Some(Route::loopback()),
+            ..Shared::default()
+        };
+        Route::fail_once(0);
+        let end = read(
+            &stream,
+            1,
+            vec![],
+            Duration::ZERO,
+            &mut Patience::new(),
+            &mut || {},
+            &shared,
+        );
+        assert!(matches!(end, Err(Failure::RouteLost)));
+        assert!(shared.lost());
+    }
+
+    #[test]
+    fn a_trusted_tunnel_reconnects_after_an_ordinary_hangup() {
+        let listener = TcpListener::bind((HERE, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let at = listener.local_addr().unwrap();
+        let route = Route::loopback();
+        let mut host = Tcp::start(Some(route), move |shared| {
+            Route::fail_once(usize::MAX);
+            listen(&listener, HERE, shared);
+        })
+        .unwrap();
+        let mut guest = Tcp::start(Some(route), move |shared| {
+            Route::fail_once(usize::MAX);
+            call(
+                || route.dial(|| TcpStream::connect_timeout(&at, ANSWER)),
+                shared,
+            );
+        })
+        .unwrap();
+        for round in 1..=2 {
+            wait(&mut guest, "host", |e| *e == Event::Opened);
+            guest.send(hello());
+            wait(&mut host, "guest", |e| *e == Event::Opened);
+            host.send(word(round));
+            wait(&mut guest, "reply", |e| *e == Event::Message(word(round)));
+            if round == 1 {
+                guest.hang_up();
+                for link in [&mut guest, &mut host] {
+                    wait(link, "ordinary close", |e| *e == Event::Closed);
+                    assert!(!link.shared.lost());
+                }
+            }
         }
     }
 

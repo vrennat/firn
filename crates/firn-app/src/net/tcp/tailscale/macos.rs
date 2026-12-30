@@ -309,12 +309,12 @@ mod tests {
                 Err(e) => panic!("loopback accept failed: {e}"),
             }
         };
-        assert!(route.matches(&client) && route.matches(&server));
+        assert!(route.matches(&client).unwrap() && route.matches(&server).unwrap());
         let wrong = Route {
             peer: Ipv4Addr::new(100, 74, 1, 2),
             ..route
         };
-        assert!(!wrong.matches(&server));
+        assert!(!wrong.matches(&server).unwrap());
         assert!(
             listen(
                 Route {

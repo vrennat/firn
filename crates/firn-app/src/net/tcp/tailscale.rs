@@ -97,9 +97,8 @@ impl Route {
         local == self.local && from == self.peer
     }
 
-    pub(super) fn matches(self, stream: &TcpStream) -> bool {
-        stream.local_addr().is_ok_and(|at| at.ip() == self.local)
-            && stream.peer_addr().is_ok_and(|at| at.ip() == self.peer)
+    pub(super) fn matches(self, stream: &TcpStream) -> std::io::Result<bool> {
+        Ok(stream.local_addr()?.ip() == self.local && stream.peer_addr()?.ip() == self.peer)
     }
 
     pub(super) fn dial(
@@ -110,8 +109,14 @@ impl Route {
             return Err(Failure::RouteLost);
         }
         // A failed dial can itself be the first sign of a route change.
-        match connect() {
-            Ok(stream) if self.matches(&stream) && self.current() => Ok(stream),
+        // The peer can also hang up before peer_addr succeeds. Check that
+        // error against the actual route like any other setup failure.
+        let checked = connect().and_then(|stream| {
+            let matched = self.matches(&stream)?;
+            Ok((stream, matched))
+        });
+        match checked {
+            Ok((stream, true)) if self.current() => Ok(stream),
             Ok(_) => Err(Failure::RouteLost),
             Err(e) if self.binding_lost(&e) => Err(Failure::RouteLost),
             Err(_) => Err(Failure::Retry(
@@ -120,7 +125,7 @@ impl Route {
         }
     }
 
-    fn binding_lost(self, error: &std::io::Error) -> bool {
+    pub(super) fn binding_lost(self, error: &std::io::Error) -> bool {
         // Windows also checks the interface inside bind. Honor that failure
         // even if a fresh route lookup would already succeed again.
         error.kind() == std::io::ErrorKind::AddrNotAvailable || !self.current()
