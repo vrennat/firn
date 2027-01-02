@@ -49,6 +49,7 @@ impl Show {
         }
         let mut lights = self.history.next(&stage.ride, &stage.snap, line);
         lights.course(stage, line, quiet);
+        self.history.signs(stage, line, &mut lights);
         self.lights = Some(lights);
         self.won = false;
     }
@@ -205,6 +206,7 @@ impl Pass {
                 include_str!("../render/afterglow.wgsl"),
                 include_str!("../render/arch.wgsl"),
                 include_str!("../render/prism.wgsl"),
+                include_str!("../render/signs.wgsl"),
                 include_str!("../render/spectrum.wgsl"),
                 include_str!("../render/frost.wgsl")
             ),

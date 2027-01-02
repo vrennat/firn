@@ -679,18 +679,32 @@ fn pad(w: &Wearer, side: f32, out: &mut Piece) {
 /// Flat webbing from the pads under the chin, with its buckle.
 fn webbing(w: &Wearer, out: &mut Piece) {
     let covered = !face::free(w);
-    let half = [
+    const HALF: [Vec3; 5] = [
         Vec3::new(75., 6., -4.),
         Vec3::new(64., -14., 7.),
         Vec3::new(50., -31., 21.),
         Vec3::new(30., -50., 45.),
         Vec3::new(0., -57., 61.),
-    ]
-    .map(w.form.face_point());
-    let whole: Vec<Vec3> = (half.iter().copied())
-        .chain(half[..4].iter().rev().map(|&p| p * Vec3::new(-1., 1., 1.)))
+    ];
+    let count = if w.detail == Detail::Close { 19 } else { 13 };
+    let along = |half: [Vec3; 5]| {
+        let whole: Vec<Vec3> = (half.iter().copied())
+            .chain(half[..4].iter().rev().map(|&p| p * Vec3::new(-1., 1., 1.)))
+            .collect();
+        path(&whole, count)
+    };
+    // It follows an edited face all the way, not only at the points above: the edge of a
+    // jaw stands out between them.
+    let (skull, face_point) = (w.form.skull(), w.form.face_point());
+    let line: Vec<Vec3> = (along(HALF.map(|p| skull.moved(p))).into_iter())
+        .zip(along(HALF))
+        .map(|(p, middle)| {
+            let half = Vec3::new(middle.x.abs(), middle.y, middle.z);
+            let by = face_point(half) - skull.moved(half);
+            p + by * Vec3::new(if middle.x < 0. { -1. } else { 1. }, 1., 1.)
+        })
         .collect();
-    let line = path(&whole, if w.detail == Detail::Close { 19 } else { 13 });
+    let room = 0.0004 * (w.form.face.edge - skull.edge).max(0.);
     let mut stops = vec![];
     for &p in &line {
         let mut p = head::at(p);
@@ -701,6 +715,8 @@ fn webbing(w: &Wearer, out: &mut Piece) {
         let q = mm(p);
         // Away from the neck and the jaw.
         let up = Vec3::new(q.x, (q.y - 10.) * 0.8, 34.).normalize();
+        // A sharp edge would hide the upper border of the webbing from above.
+        p += up * (room * step(4., -12., q.y));
         stops.push((p, up, 0.0085));
     }
     out.lock(&stops, 0.16, |p, n, at| {

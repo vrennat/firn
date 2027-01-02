@@ -173,6 +173,15 @@ fn tailscale_address(ip: std::net::Ipv4Addr) -> bool {
 
 pub(crate) const OTHER_VERSION: &str = "Your friend has another version of Firn";
 
+// Version 3 combines the mountain and snow in one number. It has no
+// separate build number, so the only build we can show is our own.
+static OTHER_WORLD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "Different versions or snow settings.\nUse the same Firn build. Yours is {}.",
+        *crate::version::SCREEN_LABEL
+    )
+});
+
 #[derive(Clone, Copy)]
 pub(crate) struct Landing {
     pub trick: firn_sim::skier::Trick,
@@ -734,8 +743,10 @@ impl Net {
                         && firn_world::mountain(&hello.place).is_none()
                     {
                         "Your host’s mountain is missing. Use the same Firn build."
-                    } else {
+                    } else if usize::from(hello.weather) >= game.weather_presets.len() {
                         "Use the same Firn build, a weather preset and default snow."
+                    } else {
+                        OTHER_WORLD.as_str()
                     },
                 );
                 return;
@@ -889,7 +900,7 @@ impl Net {
         let theirs = &peer.greeting;
         let own = self.grounds.as_ref().map(|(.., g)| g);
         if own.is_some_and(|g| g.place == theirs.place && g.weather == theirs.weather) {
-            return "Your friend has other snow settings, so you cannot meet".into();
+            return OTHER_WORLD.clone();
         }
         // Only names this game knows are shown, never what was sent.
         let Some(place) = firn_world::mountain(&theirs.place) else {

@@ -339,7 +339,7 @@ fn later_landmarks_stay_at_home_and_a_face_without_them_is_as_it_was() {
         }
         for to in [-31, -1, 0, 1, 31] {
             let mut look = before;
-            for i in [14, 15] {
+            for i in 14..23 {
                 look.sculpt.set_place(i, to);
                 assert_eq!(look.sculpt.place(i), Some(to));
             }
@@ -349,7 +349,7 @@ fn later_landmarks_stay_at_home_and_a_face_without_them_is_as_it_was() {
             assert_eq!(ron::from_str::<Look>(&saved).unwrap(), look);
             // What friends get, whatever build they have.
             assert_eq!(look.close_match(), before.close_match());
-            for i in [14, 15] {
+            for i in 14..23 {
                 look.sculpt.inherit(i);
             }
             assert_eq!(look, before);

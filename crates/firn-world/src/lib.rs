@@ -63,6 +63,7 @@ mod cache;
 mod maps;
 mod snow;
 mod water;
+mod widths;
 pub use cache::{WorldDecode, is_current};
 use firn_sim::{
     grind::Rail,

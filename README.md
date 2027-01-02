@@ -23,7 +23,7 @@ want to build your own snow sports game, [start with a turn](#make-a-turn-in-cod
 ## Play the desktop preview
 
 Both skiers should use the same [Mac or Windows preview](https://github.com/vrennat/firn/releases/tag/preview).
-Compare the eight characters after **Preview** on both title screens. GitHub
+Compare the version and the eight characters after it on both title screens. GitHub
 dates the page from its first publication. The ZIPs can be newer.
 See [Ski together](#ski-together) to join the shared mountain or invite a friend.
 For a solo ride, choose a song under [Afterglow](docs/rhythm.md) on the title
@@ -40,19 +40,22 @@ The simulation updates at 1,000 Hz. Each ski flexes and cuts into a layered
 snowpack shaped by the weather and previous runs. The renderer uses wgpu
 with Metal on macOS, Vulkan on Windows and Linux, and WebGPU in browsers.
 
-In the 0.1.1 source build, **Ride solo** starts your first lap on Bell Run
+**Ride solo** starts your first lap on Bell Run
 at Alderhorn's mid-mountain lodge. Open **Mountain map** to preview the
 26 starts. Pick a number and choose **Drop in**. Try **Top to Town** for
 a continuous descent from North Bowl past Bell House to Village Square.
 Cross the divide to explore the far side from North Star. The lifts take
 you back up on the same snow.
 
-**Settings → Gameplay → Local Skiers** sets the crowd for solo runs and parks.
-Pick Off, Quiet, Mixed or Busy, or choose one partner with Learner, Cruiser
-or Racer. On groomed runs practice partners cut tracks you can feel on
-your next turn. Park skiers give jumps and rails room. Everyone on the
-public mountain shares the same timetable. Online, this setting only hides
-local skiers for you. Off hides them all. Real players stay visible.
+**Settings → Interface → Crowd** sets how busy solo runs and parks feel.
+Choose Off, Quiet, Mixed or Busy. To ski with one computer skier, set
+**Practice partner** to Learner, Cruiser or Racer. On groomed runs their
+tracks change the snow under your skis. Park skiers give jumps and rails room.
+
+On the public mountain everyone shares the same timetable. Off hides all
+computer skiers. Quiet shows up to two, Mixed five and Busy eight. Choosing
+a practice partner shows only that computer skier. Hidden skiers cannot bump
+into you. Other players stay visible. Invited rides have no computer skiers.
 
 Warm up on low boxes in **Juniper Park**, ride the superpipe at **Spillway**,
 or choose a line of jumps or rails at **Freight Yard**. For three long jumps
@@ -188,7 +191,7 @@ snow run past the skier, use `--capture spray-sluff` with
 
 ### Ski together
 
-Use the same build. On the 0.1.1 title screen, choose **Ride with others**
+Use the same build. On the title screen, choose **Ride with others**
 for the shared mountain or **Private group** to meet a friend.
 Leave room for turns. Brushing shoulders can move you off line, and a hard
 collision can send both skiers tumbling. A late network update can make a
@@ -590,8 +593,8 @@ Open **Skier** from the title or pause menu. Use `Q` / `E` or the bumpers
 to move between **Looks**, **Body**, **Face**, **Clothing** and **Gear**.
 Try **First Chair** for loose trousers, a colour-blocked shell and lifted
 goggles. To make your own skier, set height, build and shape in **Body**.
-Under **Face**, use the top row to switch between **Shape**, **Eyes**,
-**Nose**, **Mouth** and **Skin**. Press Down to edit. Once you customize a
+Under **Face**, use the top row to switch between **Shape**, **Jaw**,
+**Brows**, **Eyes**, **Nose**, **Mouth** and **Skin**. Press Down to edit. Once you customize a
 person, you can try other kits without replacing the face, body or hair.
 
 From the title, open **Skier → Gear → Skis** to try the pairs you've

@@ -76,6 +76,10 @@ impl Game {
         }
         let real = time - self.previous;
         self.previous = time;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.session.pilot_wait = self.locals.take_wait();
+        }
         // Changing the frame budget changes flake and spray counts. Hold
         // the selected picture steady, and keep stills out of the budget.
         if !held_detail {
@@ -581,8 +585,13 @@ impl Game {
             // Movie playback keeps the aspect it started with across window resizes.
             self.session
                 .set_replay_viewport([self.cfg.width, self.cfg.height]);
-            self.session
-                .step_frame(dt, asked.ski, asked.look, asked.actions);
+            self.session.step_with_skiers(
+                dt,
+                asked.ski,
+                asked.look,
+                asked.actions,
+                Some(&mut self.locals),
+            );
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.clips.advance(

@@ -825,8 +825,11 @@ mod tests {
             assert!(!reason.contains("unlisted"));
             assert!(reason.contains(if place == "unlisted" {
                 "mountain is missing"
-            } else {
+            } else if weather == 255 {
                 "default snow"
+            } else {
+                assert!(reason.contains(crate::version::release()));
+                "versions or snow settings"
             }));
         }
         hello(TEST_HILL, 3, target.world);

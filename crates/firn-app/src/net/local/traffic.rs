@@ -154,6 +154,12 @@ impl Passer {
             .collect()
     }
 
+    // The chutes open onto narrower groomed lanes on Horseshoe.
+    pub fn narrow_line(&mut self) {
+        self.line.lane *= 0.5;
+        self.line.width *= 0.6;
+    }
+
     fn new(line: Line, jacket: usize) -> Self {
         let partner =
             Partner::with_animator(crate::character::Animator::traffic_outfits()[jacket].clone());
@@ -286,7 +292,7 @@ impl Passer {
         let line = self.line;
         let start = if terrace { -40. } else { 0. };
         let here = at as f64;
-        let Some(laps) = &piste.laps else {
+        let Some(laps) = piste.traffic_laps() else {
             self.fade = 0.;
             return;
         };

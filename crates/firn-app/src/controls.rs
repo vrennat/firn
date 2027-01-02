@@ -1894,6 +1894,10 @@ mod tests {
         press(game, KeyY);
         assert_eq!(game.settings.look, before_roll);
         press(game, ArrowRight);
+        assert_eq!(focus(game), (Tab::Sculpt(FacePage::Jaw), Row::Piece));
+        press(game, ArrowRight);
+        assert_eq!(focus(game), (Tab::Sculpt(FacePage::Brows), Row::Piece));
+        press(game, ArrowRight);
         press(game, Enter);
         assert_eq!(
             focus(game),

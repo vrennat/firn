@@ -1,6 +1,7 @@
 //! A bump between the marked jumps can throw the skier too short a way for a
 //! whole spin. A pop still asks for a trick. Without one a firm sideways
 //! push can aim for switch, while ordinary steering bends and comes back.
+//! Where even half a turn takes too long, every push does no more than that.
 use super::Slope;
 use firn_sim::{
     grind::Mode,
@@ -16,6 +17,15 @@ const RELEASE: f64 = 0.25;
 const BEND: f64 = 0.3;
 /// Time left at which they begin to come back, and are straight again, s.
 const BACK: [f64; 2] = [0.8, 0.4];
+/// The least time left for half a turn, s.
+const HALF: f64 = 0.42;
+/// How long it takes until the length of the flight shows, s. A throw begins
+/// no earlier, and up to then every push bends.
+const SHOWS: f64 = 0.12;
+/// With less a push bends the skier a little further, rad, and they come back
+/// later. Landing some degrees off is safe, and less would not be seen.
+const LOW_BEND: f64 = 0.35;
+const LOW_BACK: [f64; 2] = [0.2, 0.];
 /// A take-off this far before or past a lip belongs to the marked jump, m.
 const MARKED: [f64; 2] = [11., 12.];
 
@@ -44,10 +54,22 @@ impl Slope {
         // sideways push restores the steering limits before the throw.
         if air < 1.5 * TICK || skier.grind.mode != Mode::Free {
             skier.tricks.short_hop = short;
+            skier.tricks.side_hop = false;
         }
+        // Who only steers never asks for a turn, and keeps the old bend.
+        let sideways = input.buttons.has(Buttons::SIDE_SPIN) && input.steer().abs() > turns.push[0];
+        skier.tricks.side_hop |= sideways && air > 0.;
+        let early = air < SHOWS;
+        let low = short
+            && if early {
+                air + left < SHOWS + HALF
+            } else {
+                left < HALF
+            };
+        skier.tricks.low_hop = low && skier.tricks.side_hop;
         // A deliberate sideways push may end in switch or a fall. Restore
         // both normal limits together before the trick solver sees it.
-        let attempt = input.buttons.has(Buttons::SIDE_SPIN) && input.steer().abs() > turns.push[0];
+        let attempt = sideways && !low && !early;
         if !short || attempt {
             turns.bends[0] = normal.bends[0];
             turns.steer_grace = normal.steer_grace;
@@ -55,8 +77,12 @@ impl Slope {
         }
         // A carve held over the lip never gets here, so a push counts at once.
         turns.steer_grace = 0.;
-        let [from, to] = BACK;
-        turns.bends[0] = BEND * ((left - to) / (from - to)).clamp(0., 1.);
+        let (bend, [from, to]) = if skier.tricks.low_hop {
+            (LOW_BEND, LOW_BACK)
+        } else {
+            (BEND, BACK)
+        };
+        turns.bends[0] = bend * ((left - to) / (from - to)).clamp(0., 1.);
 
         // Just under what counts as a push for a trick. A stance that is the
         // weaker part of it shrinks as well, or it would become a flip.

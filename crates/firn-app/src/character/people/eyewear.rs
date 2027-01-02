@@ -247,9 +247,10 @@ fn goggles(w: &Wearer, kind: &Make) -> Piece {
             out.corners.iter_mut().for_each(|c| c.p -= ahead * deep);
         }
     } else if w.style(Part::Eyewear) == SHIELD && face::free(w) {
-        // The shallow notch rests on the bridge. Seat the frame and glass
+        // The shallow notch rests on the bridge, or on a very long nose. Seat the frame and glass
         // together before attaching the strap to the hinges.
-        let rise = 0.0045 * w.form.sculpt.offset(7).max(0.);
+        let long = (4. * w.form.sculpt.offset(14) - 3.).max(0.);
+        let rise = 0.0045 * w.form.sculpt.offset(7).max(0.) + 0.006 * long;
         for c in &mut out.corners {
             c.p.z += rise;
         }

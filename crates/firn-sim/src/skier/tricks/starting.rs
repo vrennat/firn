@@ -229,7 +229,7 @@ impl Tricks {
             let want = self.wants(s, air, sticks, i);
             if sticks.free
                 && !self.on
-                && (want.trims && air.time + air.left > t.hop
+                && (want.trims && (air.time + air.left > t.hop || i == 0 && self.low_hop)
                     || i == 0 && sticks.side_spin && want.start)
             {
                 self.begin(s, air);
@@ -297,7 +297,10 @@ impl Tricks {
         let trims = air.wall.is_none()
             && s.grind.mode == Mode::Free
             && self.pressed[i] > 0.0
-            && (self.pressed[i] + grace < air.time || over[i] && self.meant);
+            && (self.pressed[i] + grace < air.time
+                || over[i] && self.meant
+                // What only steers over the lip has no spin of its own.
+                || i == 0 && self.low_hop && sticks.apart);
         Want {
             start,
             trims,

@@ -117,6 +117,7 @@ pub(in crate::character) fn head_and_hand_scale(scale: f32) -> f32 {
 }
 
 /// Measures of one skier at the size of 1.80 m.
+#[derive(Clone)]
 pub struct Form {
     /// From -1, slight, to 1, heavy.
     pub girth: f32,

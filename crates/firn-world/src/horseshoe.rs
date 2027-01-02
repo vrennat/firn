@@ -7,6 +7,7 @@ use crate::{
 use firn_sim::math::{hypot, lerp, smoothstep as ease};
 use std::sync::{Arc, LazyLock};
 
+mod bowline;
 pub(crate) mod link;
 mod talus;
 mod twins;
@@ -27,6 +28,7 @@ pub fn places() -> &'static [Arc<Mountain>] {
             .iter()
             .chain(include_bytes!("horseshoe/twins.rs"))
             .chain(include_bytes!("horseshoe/link.rs"))
+            .chain(include_bytes!("horseshoe/bowline.rs"))
             .chain(include_bytes!("horseshoe/talus.rs"))
             .chain(include_bytes!("horseshoe/west.rs"))
             .chain(include_bytes!("water.rs"))
@@ -383,6 +385,7 @@ pub fn finish(side: &mut Mountainside) {
     link::connect(side);
     talus::pack(side);
     west::connect(side);
+    bowline::shape(side);
 }
 
 // Keep a 24 m wide forecourt level under the building. Ease out across

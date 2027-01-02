@@ -112,6 +112,7 @@ impl GameSession {
         look: DVec2,
         actions: MenuActions,
         camera_confirm: bool,
+        mut locals: Option<&mut crate::net::local::Locals>,
     ) {
         // Scout launched from overview: Back returns to overview, Confirm drops in!
         if self.scout_from_overview && self.camera.mode == CamMode::Scout {
@@ -220,6 +221,9 @@ impl GameSession {
         let in_water = self.ride.sim().is_some_and(|s| s.ashore_in().is_some());
         // The water setting the skier ashore is a cut in the replay and not its end.
         let by_hand = !in_water || sim_input.buttons.has(Buttons::RESTART);
+        if let Some(group) = locals.as_deref_mut() {
+            group.begin_glide(&self.ride, dt_clamped);
+        }
         let snap = self.ride.advance_observed(dt_clamped, sim_input, |tick| {
             if by_hand && tick.events.contains(&SimEvent::Restart) {
                 self.history
@@ -261,6 +265,9 @@ impl GameSession {
                 self.segment.score.bank();
             }
         });
+        if let Some(group) = locals {
+            group.end_glide();
+        }
         if let Some(slide) = &mut self.segment.slide
             && slide.rail.is_none()
         {

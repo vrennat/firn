@@ -603,7 +603,16 @@ fn each_landing_and_fall_writes_one_line_of_numbers() {
     assert_eq!(count("afterglow_landing "), landings, "{lines:#?}");
     assert_eq!(count("afterglow_fall "), falls, "{lines:#?}");
     assert_eq!(count("afterglow_hill "), 1);
-    assert_eq!(lines.len(), 1 + landings + falls);
+    let sticks = count("afterglow_sticks ");
+    assert!((falls..=landings + falls).contains(&sticks), "{lines:#?}");
+    assert_eq!(lines.len(), 1 + landings + falls + sticks);
+    let (sticks, lines): (Vec<_>, Vec<_>) =
+        (lines.iter()).partition(|l| l.starts_with("afterglow_sticks "));
+    // The flip was held into the snow.
+    assert!(
+        sticks.iter().any(|l| l.contains(":0/-100/0/0")),
+        "{sticks:#?}"
+    );
     assert!(lines.iter().all(|l| l.contains(" seed=16 ")), "{lines:#?}");
     for field in lines.iter().flat_map(|l| l.split(' ').skip(1)) {
         let (key, value) = field.split_once('=').unwrap();

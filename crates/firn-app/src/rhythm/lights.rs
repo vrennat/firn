@@ -12,6 +12,7 @@ use glam::{DVec2, Vec3Swizzles, Vec4};
 use std::collections::VecDeque;
 
 mod shards;
+mod signs;
 const N: usize = 72;
 const WAVES: usize = 9;
 
@@ -80,6 +81,8 @@ pub(super) struct Lights {
     gates: [[Vec4; 3]; Gate::CAPACITY],
     // Walls, crystals, moon and mood of this hill. See scenery.rs.
     scene: [Vec4; 4],
+    // The lines at the lip and the landing ahead.
+    signs: [signs::Sign; 2],
 }
 
 // Keep the whole light show in one portable uniform binding.
@@ -89,6 +92,7 @@ const _: () = assert!(size_of::<Lights>() <= 16 * 1024);
 pub(super) struct History {
     samples: VecDeque<Pair>,
     spray: shards::Spray,
+    signs: signs::Signs,
     rail: f32,
     air: f32,
     time: f32,
@@ -217,6 +221,10 @@ impl History {
         result
     }
 
+    pub fn signs(&mut self, stage: &super::Stage, line: &Line, lights: &mut Lights) {
+        lights.signs = self.signs.next(stage, line);
+    }
+
     pub fn fit(&mut self, lights: &mut Lights, skis: [[glam::Vec3; 2]; 2]) {
         lights.attach(skis);
         let sample = lights.tails[0];
@@ -320,6 +328,7 @@ impl History {
             snare: Vec4::ZERO,
             gates: Default::default(),
             scene: [Vec4::ONE; 4],
+            signs: Default::default(),
         }
     }
 }
@@ -662,6 +671,7 @@ mod tests {
             include_str!("../render/afterglow.wgsl"),
             include_str!("../render/arch.wgsl"),
             include_str!("../render/prism.wgsl"),
+            include_str!("../render/signs.wgsl"),
             include_str!("../render/spectrum.wgsl"),
             include_str!("../render/frost.wgsl")
         );

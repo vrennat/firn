@@ -7,6 +7,7 @@ mod expedition;
 mod help;
 mod hud;
 mod map;
+pub(crate) use map::Charts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use map::prepare_chart;
 mod name;
@@ -786,7 +787,9 @@ fn draw_pause(
     }
 
     if let Some(results) = &session.results {
-        super::results::paint(&bg, theme, results, screen, scale);
+        // The picture of a note can be sent, and the names of songs stay here.
+        let named = !session.note_open;
+        super::results::paint(&bg, theme, results, named, screen, scale);
     } else if !session.on_ridge() && !session.choosing_replay() {
         paint_run_card(&bg, theme, session, screen, scale);
     }
@@ -1053,7 +1056,11 @@ fn painted_by(
         .filter_map(|s| match &s.shape {
             Shape::Text(t) => Some((
                 t.galley.text().to_owned(),
-                Rect::from_min_size(t.pos, t.galley.size()),
+                if t.angle == 0. {
+                    Rect::from_min_size(t.pos, t.galley.size())
+                } else {
+                    t.visual_bounding_rect()
+                },
             )),
             _ => None,
         })

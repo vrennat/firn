@@ -8,7 +8,7 @@ even if the sound is muted.
 
 ## Joining the shared mountain
 
-Choose **Ride with others** on the 0.1.1 title screen. You start skiing
+Choose **Ride with others** on the title screen. You start skiing
 at Bell House on Alderhorn as soon as you connect. You can arrive first,
 take a lift, or meet someone already on a run. The map marks other skiers
 and the arrow points to the closest one. Everyone skis the same powder under a shared sky. A day takes 40 minutes,

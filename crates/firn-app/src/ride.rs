@@ -978,6 +978,12 @@ impl Ride {
         playback_finished
     }
 
+    /// Count ticks for the same clamped interval on the player and pilot
+    /// threads. Round only sub-picosecond errors at whole tick boundaries.
+    pub(crate) fn frame_ticks(&self, clamped: f64) -> usize {
+        ((self.remainder + clamped + 1e-13) / TICK).floor() as usize
+    }
+
     pub(crate) fn clear_pending_buttons(&mut self) {
         self.pending_buttons = Default::default();
     }
@@ -1024,9 +1030,8 @@ impl Ride {
             s.events.clear();
             return s;
         }
+        let ticks = self.frame_ticks(clamped);
         self.remainder += clamped;
-        // Round only sub-picosecond errors at whole tick boundaries.
-        let ticks = ((self.remainder + 1e-13) / TICK).floor() as usize;
         self.remainder = (self.remainder - ticks as f64 * TICK).max(0.0);
         if ticks == 0 && self.playback.is_none() {
             let buttons = drive(self).buttons;

@@ -135,6 +135,22 @@ impl super::Rhythm {
     pub(crate) fn listed(&self) -> usize {
         self.queue.len()
     }
+
+    /// The song that is on. Without an artist it is a file of the player's own.
+    pub(crate) fn plays(&mut self, title: &str, artist: &str) {
+        self.track = Some(if artist.is_empty() {
+            super::recent::Track::File {
+                path: format!("music/{title}.mp3").into(),
+                video: None,
+            }
+        } else {
+            super::recent::Track::Installed {
+                slot: 1,
+                title: title.into(),
+                artist: artist.into(),
+            }
+        });
+    }
 }
 
 /// The next song has just finished loading.

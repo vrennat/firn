@@ -291,7 +291,7 @@ impl Stage {
                     self.recording.buffer.record(snap, &[], &[]);
                     line.riding(snap.time - LEAD, snap, steering);
                     line.read_gates(snap, &self.hill);
-                    self.journal.tick(&self.hill, snap);
+                    self.journal.tick(&self.hill, snap, input);
                     due |= snap.mode == SkierMode::Airborne && snap.trick.due;
                 },
             );

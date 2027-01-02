@@ -194,7 +194,14 @@ pub fn skin(w: &Wearer) -> Piece {
     if closed && eyewear::sealed(w) && !face::free(w) {
         return Piece::default();
     }
-    let form = w.form;
+    let bearded = w.style(Part::Face) == face::BEARD;
+    let mut form = w.form.clone();
+    if bearded {
+        // The hairs stand straight out of the skin and would part over a sharper edge.
+        // They hide it anyway.
+        form.face.edge = form.face.edge.min(2.4);
+    }
+    let form = &form;
     let mut cage = Cage::default();
     let face_point = form.face_point();
     // `lip` is a distance into the red, `lash` into dark hair, mm.
@@ -335,7 +342,6 @@ pub fn skin(w: &Wearer) -> Piece {
     // second pass back to size leaves long facets over the cheeks and jaw.
     // A full beard needs the finer grid to grow its edge from.
     let bare = hair::bare_scalp(w);
-    let bearded = w.style(Part::Face) == face::BEARD;
     let (rounds, target) = match w.detail {
         Detail::Close if !bearded => (1, 4300),
         Detail::Close if bare => (2, 4300),
@@ -400,7 +406,7 @@ pub fn skin(w: &Wearer) -> Piece {
         c.p -= c.n * (deep * behind.max(step(158., 172., p.y)) + 0.0045 * ear);
     }
     let beard = if bearded {
-        grown(w.detail, &mut out)
+        grown(w.detail, &mut out, form.sculpt.offset(18).max(0.))
     } else {
         Piece::default()
     };
@@ -455,7 +461,8 @@ pub fn skin(w: &Wearer) -> Piece {
 }
 
 /// A full beard: the skin of the jaw once more, as far out as the hair is long.
-fn grown(detail: Detail, skin: &mut Piece) -> Piece {
+/// `full` is how far the cheeks are filled by hand, 0 to 1.
+fn grown(detail: Detail, skin: &mut Piece, full: f32) -> Piece {
     let mut out = skin.clone();
     let inside: Vec<f32> = (out.corners.iter_mut())
         .map(|c| {
@@ -534,8 +541,9 @@ fn grown(detail: Detail, skin: &mut Piece) -> Piece {
         });
         out.tris.push(turned);
     }
-    // The skin gives way under it, more under a coarse one.
-    let deep = if detail.small() { 0.004 } else { 0.010 };
+    // The skin gives way under it, more under a coarse one and where round cheeks
+    // would come through its flat places.
+    let deep = if detail.small() { 0.004 } else { 0.010 } + 0.005 * full;
     for (c, inside) in skin.corners.iter_mut().zip(inside) {
         c.p -= c.n * deep * step(4., 9., inside);
     }

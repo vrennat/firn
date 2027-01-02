@@ -12,6 +12,8 @@ use glam::{DVec3, Vec3};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FacePage {
     Shape,
+    Jaw,
+    Brows,
     Eyes,
     Nose,
     Mouth,
@@ -20,11 +22,21 @@ pub enum FacePage {
 
 impl FacePage {
     #[cfg(not(target_arch = "wasm32"))]
-    pub const ALL: [Self; 5] = [Self::Shape, Self::Eyes, Self::Nose, Self::Mouth, Self::Skin];
+    pub const ALL: [Self; 7] = [
+        Self::Shape,
+        Self::Jaw,
+        Self::Brows,
+        Self::Eyes,
+        Self::Nose,
+        Self::Mouth,
+        Self::Skin,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Shape => "Shape",
+            Self::Jaw => "Jaw",
+            Self::Brows => "Brows",
             Self::Eyes => "Eyes",
             Self::Nose => "Nose",
             Self::Mouth => "Mouth",
@@ -40,17 +52,25 @@ impl FacePage {
                 Piece,
                 Face,
                 Sculpt(Balance),
-                Sculpt(Jaw),
-                Sculpt(Chin),
+                Sculpt(FaceLength),
                 Sculpt(Cheeks),
+                Sculpt(CheekFullness),
             ],
-            Self::Eyes => &[
+            Self::Jaw => &[
                 Piece,
-                Sculpt(Spacing),
-                Sculpt(Opening),
-                Sculpt(Brows),
-                Sculpt(Iris),
+                Sculpt(Jaw),
+                Sculpt(ChinWidth),
+                Sculpt(Chin),
+                Sculpt(JawEdge),
             ],
+            Self::Brows => &[
+                Piece,
+                Sculpt(Brows),
+                Sculpt(BrowArch),
+                Sculpt(BrowThickness),
+                Sculpt(BrowRidge),
+            ],
+            Self::Eyes => &[Piece, Sculpt(Spacing), Sculpt(Opening), Sculpt(Iris)],
             Self::Nose => &[
                 Piece,
                 Sculpt(Nose),
@@ -84,6 +104,13 @@ pub enum Feature {
     Balance = 13,
     NoseLength = 14,
     NoseTip = 15,
+    ChinWidth = 16,
+    FaceLength = 17,
+    CheekFullness = 18,
+    JawEdge = 19,
+    BrowRidge = 20,
+    BrowThickness = 21,
+    BrowArch = 22,
 }
 
 impl Feature {
@@ -105,6 +132,13 @@ impl Feature {
             Self::Balance => "Face balance",
             Self::NoseLength => "Nose length",
             Self::NoseTip => "Nose tip",
+            Self::ChinWidth => "Chin width",
+            Self::FaceLength => "Face length",
+            Self::CheekFullness => "Cheek fullness",
+            Self::JawEdge => "Jaw edge",
+            Self::BrowRidge => "Brow ridge",
+            Self::BrowThickness => "Brow thickness",
+            Self::BrowArch => "Brow arch",
         }
     }
 

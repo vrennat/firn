@@ -389,24 +389,33 @@ fn lenses_and_coverings_clear_edited_faces() {
     let mut closet = Closet::default();
     let high = [7, 7, 7, 1, 7, 1, 7, 7, 7, 7, 7, 7, 7, 1];
     let mixed = [1, 1, 1, 7, 7, 7, 1, 1, 1, 1, 1, 1, 1, 7];
-    for (face, steps, nose) in [
-        (0, high, [0, 0]),
-        (1, high, [0, 0]),
-        (1, [7; 14], [0, 0]),
-        (2, [1; 14], [0, 0]),
-        (2, mixed, [0, 0]),
-        (2, high, [0, 0]),
-        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7], [0, 0]),
-        (0, high, [31, 31]),
-        (1, high, [31, -31]),
-        (2, [4; 14], [-31, 31]),
-        (2, high, [31, 31]),
-        (3, mixed, [-31, -31]),
+    for (face, steps, later) in [
+        (0, high, [0; 9]),
+        (1, high, [0; 9]),
+        (1, [7; 14], [0; 9]),
+        (2, [1; 14], [0; 9]),
+        (2, mixed, [0; 9]),
+        (2, high, [0; 9]),
+        (3, [1, 1, 1, 7, 1, 7, 1, 1, 1, 1, 1, 1, 1, 7], [0; 9]),
+        (0, high, [31, 31, 0, 0, 0, 0, 0, 0, 0]),
+        (1, high, [31, -31, 0, 0, 0, 0, 0, 0, 0]),
+        (2, [4; 14], [-31, 31, 0, 0, 0, 0, 0, 0, 0]),
+        (2, high, [31, 31, 0, 0, 0, 0, 0, 0, 0]),
+        (3, mixed, [-31, -31, 0, 0, 0, 0, 0, 0, 0]),
+        (0, high, [0, 0, 31, 31, 31, 0, 0, 0, 0]),
+        (1, high, [31, 0, 31, -31, 31, 0, 0, 0, 0]),
+        (2, mixed, [0, 0, -31, 31, -31, 0, 0, 0, 0]),
+        (3, high, [0, 31, 31, 31, 31, 0, 0, 0, 0]),
+        (3, mixed, [0, 0, -31, -31, 31, 0, 0, 0, 0]),
+        (0, high, [0, 0, 0, 0, 0, 31, 31, 31, 31]),
+        (1, mixed, [0, 0, 0, 0, 0, -31, -31, -31, -31]),
+        (2, high, [31, 31, 31, 31, 31, 31, 31, 31, 31]),
+        (3, mixed, [-31, 31, 31, 0, 31, 31, 31, -31, 31]),
     ] {
         let mut look = bare(Look::default());
         look.set_features(face);
         look.sculpt = Sculpt::of(steps);
-        for (i, to) in nose.into_iter().enumerate() {
+        for (i, to) in later.into_iter().enumerate() {
             look.sculpt.set_place(Sculpt::FIRST_LATER + i, to);
         }
         let form = Form::of(look.body, face, look.sculpt);
@@ -443,6 +452,84 @@ fn lenses_and_coverings_clear_edited_faces() {
 }
 
 #[test]
+fn chin_length_and_cheeks_move_what_they_name_and_never_fold_the_skin() {
+    for face in 0..FACES.len() {
+        let of = |edits: [(usize, i8); 4]| {
+            let mut sculpt = Sculpt::default();
+            for (i, to) in edits {
+                sculpt.set_place(i, to);
+            }
+            traits::Traits::sculpted(face, 0.5, 0., sculpt)
+        };
+        let alone = |i: usize, to: i8, p: Vec3| of([(i, to); 4]).moved(p);
+        let chin = Vec3::new(14., -38., 85.);
+        let cheek = Vec3::new(46., 20., 60.);
+        for (i, p, way) in [
+            (16, chin, Vec3::X),
+            (17, chin, Vec3::NEG_Y),
+            (18, cheek, Vec3::X),
+        ] {
+            let at = |to| alone(i, to, p).dot(way);
+            assert!(
+                at(31) > at(0) + 1. && at(-31) < at(0) - 1.,
+                "face {face}: {i}"
+            );
+        }
+        for ends in 0..16 {
+            let end = |i: u32, most: i8| if ends >> i & 1 == 0 { -most } else { most };
+            let t = of([
+                (16, end(0, 31)),
+                (17, end(1, 31)),
+                (18, end(2, 31)),
+                (0, end(3, 20)),
+            ]);
+            for x in (0..80).step_by(2) {
+                for y in (-72..68).step_by(2) {
+                    for z in [30., 60., 84., 98.] {
+                        let p = Vec3::new(x as f32 + 0.5, y as f32, z);
+                        let by = |d: Vec3| (t.moved(p + d) - t.moved(p - d)) / 0.2;
+                        let [a, b, c] = [Vec3::X, Vec3::Y, Vec3::Z].map(|d| by(d * 0.1));
+                        let room = a.cross(b).dot(c);
+                        // A narrow jaw on a round face takes most of this by itself.
+                        assert!(room > 0.15, "face {face} ends {ends:04b} at {p}: {room}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_sharp_jaw_and_a_strong_brow_never_fold_the_skin() {
+    for face in 0..FACES.len() {
+        for ends in 0..16 {
+            let end = |i: u32, most: i8| if ends >> i & 1 == 0 { -most } else { most };
+            let mut sculpt = Sculpt::default();
+            for (i, to) in [
+                (19, end(0, 31)),
+                (20, end(1, 31)),
+                (0, end(2, 20)),
+                (18, end(3, 31)),
+            ] {
+                sculpt.set_place(i, to);
+            }
+            let t = traits::Traits::sculpted(face, 0.5, 0., sculpt);
+            for x in (0..80).step_by(2) {
+                for y in (-60..120).step_by(2) {
+                    for z in [0., 30., 60., 84., 98.] {
+                        let p = Vec3::new(x as f32 + 0.5, y as f32, z);
+                        let by = |d: Vec3| (t.moved(p + d) - t.moved(p - d)) / 0.2;
+                        let [a, b, c] = [Vec3::X, Vec3::Y, Vec3::Z].map(|d| by(d * 0.1));
+                        let room = a.cross(b).dot(c);
+                        assert!(room > 0.15, "face {face} ends {ends:04b} at {p}: {room}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_temple_and_the_top_of_the_chin_strap_stay_on_the_skull() {
     let pad = Vec3::new(75., 6., -4.);
     let temple = Vec3::new(71.5, 60., 35.);
@@ -458,6 +545,63 @@ fn the_temple_and_the_top_of_the_chin_strap_stay_on_the_skull() {
             assert_eq!(fit(pad), base.face.moved(pad));
             assert_eq!(fit(temple), base.face.moved(temple));
             assert!(fit(cheek).distance(base.face.moved(cheek)) > 2.);
+        }
+    }
+}
+
+#[test]
+fn the_chin_strap_lies_on_a_jaw_of_any_shape() {
+    const LINE: [[f32; 3]; 4] = [
+        [64., -14., 7.],
+        [50., -31., 21.],
+        [30., -50., 45.],
+        [0., -57., 61.],
+    ];
+    let mut closet = Closet::default();
+    for face in 0..FACES.len() {
+        for (edge, length, chin) in [
+            (0, 0, 0),
+            (-31, 0, 0),
+            (31, 0, 0),
+            (31, 31, 0),
+            (31, -31, 31),
+            (0, 31, 0),
+            (0, 31, 31),
+            (31, 31, 31),
+        ] {
+            let mut look = bare(Look::default());
+            look.set_features(face);
+            look.part_mut(Part::Headwear).style = 0;
+            for (i, to) in [(19, edge), (17, length), (16, chin)] {
+                look.sculpt.set_place(i, to);
+            }
+            let form = Form::of(look.body, face, look.sculpt);
+            let fit = form.face_point();
+            let mesh = closet.parts(&look, Detail::Close, &[Part::Face, Part::Headwear]);
+            let strap = Cloth::new(&mesh, &[Slot::HeadTrim]);
+            let skin = Cloth::new(&mesh, &[Slot::Skin]);
+            let middle = form.sized_head(head::at(Vec3::new(0., 0., 20.)));
+            let mut seen = 0;
+            for side in [-1., 1.] {
+                for (i, off) in (0..=24).flat_map(|i| [-6., 0., 6.].map(|off| (i, off))) {
+                    let t = i as f32 / 8.;
+                    let n = (t as usize).min(2);
+                    let p = Vec3::from(LINE[n]).lerp(LINE[n + 1].into(), t - n as f32);
+                    // Its borders as well as its middle.
+                    let p = (fit(p) + Vec3::Y * off) * Vec3::new(side, 1., 1.);
+                    let way = (form.sized_head(head::at(p)) - middle).normalize();
+                    let (over, under) = (strap.farthest(middle, way), skin.farthest(middle, way));
+                    if over > 0. {
+                        seen += 1;
+                        let gap = (over - under) * 1000.;
+                        assert!(
+                            gap > 3.,
+                            "face {face} edge {edge} length {length} chin {chin} at {p}: {gap} mm"
+                        );
+                    }
+                }
+            }
+            assert!(seen > 90, "only {seen} on face {face}, edge {edge}");
         }
     }
 }

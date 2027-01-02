@@ -2,6 +2,7 @@
 //! close to the viewer, and five coarser ones hold the same tracks as clean
 //! lines further out. World coordinates wrap modulo the side of a map. Only
 //! newly exposed texels are cleared, and the old tracks there printed again.
+mod coverage;
 use crate::{
     bands::{Band, Bands, LIMB, POLE, RUNNEL, aside, limb, single, wipes},
     poles::FIRST as POLES,
@@ -22,6 +23,7 @@ const PAUSE: u32 = 8;
 type InstanceData = [Vec4; 5];
 
 struct Map {
+    coverage: coverage::Coverage,
     view: TextureView,
     texture: Texture,
     layer: u32,
@@ -70,6 +72,7 @@ impl Map {
             1,
         );
         Self {
+            coverage: coverage::Coverage::empty(),
             view: texture.create_view(&TextureViewDescriptor {
                 dimension: Some(TextureViewDimension::D2),
                 base_array_layer: layer,
@@ -100,6 +103,7 @@ impl Map {
         Vec4::new(c.x, c.y, self.side(), 1. / self.rate as f32)
     }
     fn clear(&mut self, q: &Queue, axis: usize, mut start: i32, mut count: i32) {
+        self.coverage.clear(axis, start, count);
         while count > 0 {
             let at = start.rem_euclid(N);
             let len = count.min(N - at);
@@ -290,6 +294,10 @@ pub struct Grooves {
     pub others: Vec<Band>,
 }
 impl Grooves {
+    pub fn coverage(&self) -> [[[u32; 4]; 24]; 5] {
+        self.lines.each_ref().map(|map| map.coverage.padded())
+    }
+
     pub fn new(d: &Device) -> Self {
         let make = |label, layers, format| {
             let read = if cfg!(test) {
@@ -445,6 +453,10 @@ impl Grooves {
                     map.lay(band, &mut data);
                 }
             }
+            if wipe {
+                map.coverage = coverage::Coverage::empty();
+            }
+            map.coverage.add(&data);
             map.print(g, enc, &data, wipe, None);
         }
         if due {

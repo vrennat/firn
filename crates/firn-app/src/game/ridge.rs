@@ -122,8 +122,11 @@ impl GameSession {
         let normal = |label, command| MenuItem::new(label, command, Tone::Normal);
         let mut items = Vec::with_capacity(8);
         if let Some(next) = &results.next {
-            let detail = match results.countdown {
-                Some(left) => format!("In {:.0} s   ·   {next}", left.ceil().max(1.)),
+            let left = results.countdown.map(|left| left.ceil().max(1.));
+            let detail = match left {
+                // The picture of a note can be sent, and the names of songs stay here.
+                _ if self.note_open => left.map_or_else(String::new, |s| format!("In {s:.0} s")),
+                Some(left) => format!("In {left:.0} s   ·   {next}"),
                 None => next.clone(),
             };
             items.push(normal("Next song", UiCommand::Encore(Encore::Next)).detail(detail));

@@ -26,6 +26,10 @@ impl Route {
             let flick = if remaining > 0.18 { -1. } else { 1. };
             return input(turn, 0., free).with_body(flick, 0.);
         }
+        // Let the pop finish before steering towards the jumps.
+        if self.rail_start.is_some() && z < 74. {
+            return input(0., 0., free);
+        }
         if s.mode == SkierMode::Airborne {
             // Open the left 180 over the hip just before halfway. The skier
             // carries the rest of the turn onto the angled landing.
@@ -43,9 +47,13 @@ impl Route {
             };
         }
         self.release = false;
+        // Wind up at the hip lip. Reach for the ski only once clear.
+        if (315. ..320.).contains(&z) {
+            return input(-1., 0., Buttons::AIR_SPIN);
+        }
         let mut turn = 0.;
         // Approach the Loading Dock, cross to the kickers after popping
-        // off, then trim the line between jumps. Leave the lips alone.
+        // off, then trim the line between jumps.
         if t > 0.4 && (z < 190. || (226. ..306.).contains(&z) || (368. ..444.).contains(&z)) {
             let (x, end, look) = if z < 60. {
                 (-14., 58., 1.4)

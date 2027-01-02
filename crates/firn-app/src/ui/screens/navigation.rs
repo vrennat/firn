@@ -729,7 +729,17 @@ fn sculpt_controls_fit_their_clip_rect_and_leave_the_action_bar_clear() {
     game.transition_t = 1.;
     let look = &mut game.settings.look;
     look.sculpt.0.fill(1);
-    for later in [Feature::NoseLength, Feature::NoseTip] {
+    for later in [
+        Feature::NoseLength,
+        Feature::NoseTip,
+        Feature::ChinWidth,
+        Feature::FaceLength,
+        Feature::CheekFullness,
+        Feature::JawEdge,
+        Feature::BrowRidge,
+        Feature::BrowThickness,
+        Feature::BrowArch,
+    ] {
         later.set(look, 1);
     }
     for (size, ui_size) in [
@@ -864,6 +874,7 @@ fn random_face_is_clickable_on_entry_and_keeps_reset_for_edits() {
     click(&mut game, "Random face");
     click(&mut game, "Undo");
     assert_eq!(game.settings.look, rolled);
+    click(&mut game, "Jaw");
     click(&mut game, "Wide");
     click(&mut game, "Reset");
     assert_eq!(game.settings.look.features(), rolled.features());
@@ -884,6 +895,7 @@ fn sculpt_drag_reaches_every_jaw_position_and_undo_restores_inheritance() {
     let screen = Rect::from_min_size(Pos2::ZERO, size);
     click_label(&ctx, &mut game, size, "Skier");
     click_label(&ctx, &mut game, size, "Face");
+    click_label(&ctx, &mut game, size, "Jaw");
     click_label(&ctx, &mut game, size, "Jaw width");
     let before = game.settings.look;
     let shapes = wardrobe_shapes(&ctx, screen, &mut game, InputDevice::KeyboardMouse);
@@ -942,6 +954,7 @@ fn sculpt_pointer_steps_and_resets_the_focused_feature() {
     let click = |game: &mut GameSession, text| click_label(&ctx, game, size, text);
     click(&mut game, "Skier");
     click(&mut game, "Face");
+    click(&mut game, "Jaw");
     click(&mut game, "Wide");
     let room = game.wardrobe.as_ref().unwrap();
     assert_eq!(room.tab.rows()[room.row], Row::Sculpt(Feature::Jaw));
@@ -991,19 +1004,15 @@ fn mountain_map_route_buttons_and_mark_obey_the_dialog() {
     let ctx = egui::Context::default();
     let size = vec2(960., 540.);
     let click = |game: &mut GameSession, label| click_label(&ctx, game, size, label);
-    // The map number and the route entry both preview the run.
+    // The map uses the full name where it fits and a number otherwise.
     let drop = game.settings.run.drop_index;
-    let badges: Vec<_> = painted(&ctx, &mut game, size, vec![])
-        .0
-        .into_iter()
-        .filter(|(t, _)| t == "3")
-        .collect();
-    assert_eq!(badges.len(), 2);
-    let at = badges
-        .iter()
-        .map(|(_, r)| r.center())
-        .max_by(|a, b| a.x.total_cmp(&b.x))
-        .unwrap();
+    let name = game.mapped_place().lines[2].0.clone();
+    let labels = painted(&ctx, &mut game, size, vec![]).0;
+    let mut on_map = labels.iter().filter(|(t, r)| {
+        (t == "3" || t == &name) && (size.x * 0.3..size.x * 0.76).contains(&r.center().x)
+    });
+    let at = on_map.next().expect("route on map").1.center();
+    assert!(on_map.next().is_none());
     let cmd = click_at(&ctx, &mut game, size, at);
     assert_eq!(cmd, UiCommand::MapRun(2));
     game.apply_command(cmd);

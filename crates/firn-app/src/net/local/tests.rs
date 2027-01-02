@@ -389,16 +389,40 @@ fn serial_and_parallel_pilots_see_the_same_hill_and_press_the_same_snow() {
     frame(&mut parallel, &mut b);
     serial.group.as_mut().unwrap().workers.clear();
     let mut samples = 0;
-    for _ in 0..65 {
-        for g in [&mut a, &mut b] {
-            g.step_frame(0.05, InputFrame::default(), DVec2::ZERO, Default::default());
-        }
+    let mut overlapped = false;
+    for i in 0..150 {
+        let dt = [0.05, 1. / 120., 1. / 80., 0.0002, 0.05][i % 5];
+        a.step_frame(dt, InputFrame::default(), DVec2::ZERO, Default::default());
+        b.step_with_skiers(
+            dt,
+            InputFrame::default(),
+            DVec2::ZERO,
+            Default::default(),
+            Some(&mut parallel),
+        );
+        overlapped |= parallel
+            .group
+            .as_ref()
+            .unwrap()
+            .skiers
+            .iter()
+            .any(|s| s.before_glide.is_some());
         let x = frame(&mut serial, &mut a);
         let y = frame(&mut parallel, &mut b);
         let Hill::Fixture(hill) = &mut b.ride.hill else {
             unreachable!()
         };
         assert!(Arc::get_mut(hill).is_some(), "weather update would be lost");
+        assert_eq!(x.len(), y.len());
+        let left = serial.group.as_ref().unwrap();
+        let right = parallel.group.as_ref().unwrap();
+        assert_eq!(left.clock, right.clock);
+        for (a, b) in left.skiers.iter().zip(&right.skiers) {
+            assert_eq!(
+                a.skier.as_ref().map(|s| s.sim.snapshot()),
+                b.skier.as_ref().map(|s| s.sim.snapshot())
+            );
+        }
         assert_eq!(a.ride.pressed(), b.ride.pressed());
         assert_eq!(a.ride.snapshot(), b.ride.snapshot());
         if y.iter().all(|p| p.fade > 0.) {
@@ -407,6 +431,14 @@ fn serial_and_parallel_pilots_see_the_same_hill_and_press_the_same_snow() {
         for (a, b) in x.iter().zip(y) {
             assert_eq!(a.pose.origin, b.pose.origin);
             assert_eq!(a.fade, b.fade);
+        }
+    }
+    if !parallel.group.as_ref().unwrap().workers.is_empty() {
+        assert!(overlapped);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert!(parallel.take_wait() > 0.);
+            assert_eq!(parallel.take_wait(), 0.);
         }
     }
     assert!(samples > 0);
@@ -952,10 +984,12 @@ fn parks_have_passing_skiers_clear_of_the_features() {
 
 #[test]
 fn shared_park_uses_one_clock_and_roster_across_solo_preferences() {
-    let mut g = alderhorn(7);
-    g.lobby.shared = true;
-    g.lobby.seat = Some(1);
-    let mut sample = |mode| {
+    // Keep the observer on the same turns as well as replaying the
+    // same three seconds of the mountain clock.
+    let sample = |mode| {
+        let mut g = alderhorn(7);
+        g.lobby.shared = true;
+        g.lobby.seat = Some(1);
         g.settings.local_skiers = mode;
         let mut locals = Locals::default();
         for i in 0..90 {
@@ -973,25 +1007,35 @@ fn shared_park_uses_one_clock_and_roster_across_solo_preferences() {
                 |_| Fitting::default(),
             );
         }
+        if let Some(group) = &locals.group {
+            assert_eq!(group.traffic.len(), 8);
+            for skier in &group.traffic {
+                if !skier.visible {
+                    assert_eq!(skier.shown(g.last_view.eye, g.last_snapshot.com).fade, 0.);
+                }
+            }
+        }
         locals
             .nearby()
             .map(|(fade, s)| (fade, s.com, s.velocity))
             .collect::<Vec<_>>()
     };
-    let a = sample(LocalSkiers::Mixed);
-    let b = sample(LocalSkiers::Busy);
-    assert_eq!(a.len(), 5);
-    assert_eq!(b.len(), 8);
-    assert_eq!(sample(LocalSkiers::Quiet).len(), 2);
+    let all = sample(LocalSkiers::Busy);
+    assert_eq!(all.len(), 8);
+    assert!(all[..5].iter().any(|(fade, _, _)| *fade > 0.));
+    assert_eq!(sample(LocalSkiers::Mixed), all[..5]);
+    assert_eq!(sample(LocalSkiers::Quiet), all[..2]);
     assert!(sample(LocalSkiers::Off).is_empty());
-    let mut common = 0;
-    for ((fa, p, v), (fb, q, w)) in a.into_iter().zip(b) {
-        if fa > 0. && fb > 0. {
-            assert_eq!((p, v), (q, w));
-            common += 1;
-        }
+    for (i, mode) in [
+        LocalSkiers::Learner,
+        LocalSkiers::Cruiser,
+        LocalSkiers::Racer,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(sample(mode), [all[5 + i]]);
     }
-    assert!(common > 0);
 }
 
 #[test]
@@ -1187,4 +1231,68 @@ fn a_passing_skier_goes_around_a_stopped_player() {
         }
     }
     assert!(nearest > 1.5, "passing at {nearest} m");
+}
+
+#[test]
+fn horseshoe_groomers_get_timetabled_traffic_but_jump_landings_stay_clear() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    let mut game = GameSession::new_sync(settings, true).unwrap();
+    game.drop_in_sync().unwrap();
+    let mountain = firn_world::mountain("horseshoe").unwrap();
+    let mut covered = Vec::new();
+    for (i, start) in mountain.drops.iter().enumerate() {
+        if !start.is_groomed() && !start.freestyle {
+            continue;
+        }
+        let mut group = Group::new(&game.ride, i, LocalSkiers::Quiet, true, false).unwrap();
+        if start.freestyle {
+            assert!(group.traffic.is_empty() && group.skiers.is_empty());
+            continue;
+        }
+        assert_eq!(group.traffic.len(), 2);
+        let piste = &group.piste;
+        assert!(piste.traffic_laps().is_some(), "{}", start.name);
+        // Follow the groomed centre until another skier really comes into view.
+        let mut seen = false;
+        for frame in 0..600 {
+            let at = frame * 2;
+            let t = at as f64 / 18.;
+            let p = piste.line(at as f64, 0., 0.);
+            let dir = piste.line(at as f64 + 1., 0., 0.) - p;
+            game.ride.restart(Some(Spawn {
+                x: p.x,
+                z: p.y,
+                heading: glam::DVec3::new(dir.x, 0., dir.y),
+                speed: 18.,
+            }));
+            let mut budget = 24;
+            for skier in &mut group.traffic {
+                *skier.settle_budget() = budget;
+                skier.step(
+                    &game,
+                    piste,
+                    false,
+                    at,
+                    (t * 1000.) as u64,
+                    t,
+                    true,
+                    &[],
+                    Fitting::default(),
+                );
+                budget = *skier.settle_budget();
+                let (alpha, s) = skier.snapshot();
+                if alpha > 0.5 && s.com.distance(game.ride.snapshot().com) < 140. {
+                    assert!(piste.available(&game.ride.hill, s.com.xz()));
+                    seen = true;
+                }
+            }
+            if seen {
+                break;
+            }
+        }
+        assert!(seen, "{}", start.name);
+        covered.push(i);
+    }
+    assert!(covered.contains(&2) && covered.contains(&6) && covered.contains(&7));
 }

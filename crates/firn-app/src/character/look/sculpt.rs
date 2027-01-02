@@ -25,7 +25,8 @@ impl Sculpt {
     /// Room for landmarks that came later.
     pub const LATER: usize = 16;
     /// The first of them follows the fourteen of F2. All are counted on from there:
-    /// length of the nose and its tip.
+    /// length of the nose and its tip, width of the chin, length of the face, fullness
+    /// of the cheeks, edge of the jaw, then ridge, thickness and arch of the brows.
     pub const FIRST_LATER: usize = 14;
     /// Places between the middle and an end of a later landmark.
     const LATER_END: i8 = 31;

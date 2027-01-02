@@ -536,7 +536,7 @@ impl GameSession {
     }
 }
 
-fn build_drop_infos(world: &World) -> Vec<DropInfo> {
+pub(crate) fn build_drop_infos(world: &World) -> Vec<DropInfo> {
     let mountain = world.mountain();
     let about = |(i, dp): (usize, &firn_world::DropPoint)| {
         // A course ends at its finish, any other drop where its line ends.

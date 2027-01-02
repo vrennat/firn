@@ -60,7 +60,15 @@ impl OptionsTab {
         use OptionId::*;
         match self {
             Self::Interface => {
-                const BASIC: &[OptionId] = &[UiSize, Units, Hud, Minimap, ButtonHints, LocalSkiers];
+                const BASIC: &[OptionId] = &[
+                    UiSize,
+                    Units,
+                    Hud,
+                    Minimap,
+                    ButtonHints,
+                    LocalSkiers,
+                    PracticePartner,
+                ];
                 #[cfg(target_arch = "wasm32")]
                 return BASIC;
                 #[cfg(not(target_arch = "wasm32"))]
@@ -73,6 +81,7 @@ impl OptionsTab {
                         Minimap,
                         ButtonHints,
                         LocalSkiers,
+                        PracticePartner,
                         ShareReports,
                     ],
                     (true, false) => &[
@@ -82,6 +91,7 @@ impl OptionsTab {
                         Minimap,
                         ButtonHints,
                         LocalSkiers,
+                        PracticePartner,
                         CheckUpdates,
                     ],
                     (true, true) => &[
@@ -91,6 +101,7 @@ impl OptionsTab {
                         Minimap,
                         ButtonHints,
                         LocalSkiers,
+                        PracticePartner,
                         CheckUpdates,
                         ShareReports,
                     ],
@@ -176,6 +187,7 @@ pub enum OptionId {
     #[cfg(not(target_arch = "wasm32"))]
     ShareReports,
     LocalSkiers,
+    PracticePartner,
     #[cfg(not(target_arch = "wasm32"))]
     CheckUpdates,
     SkiLayout,
@@ -224,7 +236,14 @@ pub struct Slider {
     pub min: f32,
     pub max: f32,
     pub step: f32,
-    degrees: bool,
+    format: Scale,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Scale {
+    Percent,
+    Degrees,
+    Crowd,
 }
 
 impl Slider {
@@ -234,7 +253,7 @@ impl Slider {
             min,
             max,
             step,
-            degrees: false,
+            format: Scale::Percent,
         }
     }
 
@@ -248,7 +267,10 @@ impl Slider {
     }
 
     pub fn text(self) -> String {
-        if self.degrees {
+        if self.format == Scale::Crowd {
+            return ["Off", "Quiet", "Mixed", "Busy"][self.snap(self.value) as usize].to_owned();
+        }
+        if self.format == Scale::Degrees {
             let offset = self.value - crate::camera::PLAIN_FOV as f32;
             if offset.abs() < 0.5 {
                 "0°".into()
@@ -291,11 +313,14 @@ fn index_of<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 const UNITS: [Units; 2] = [Units::Metric, Units::Imperial];
-const SKIERS: [LocalSkiers; 7] = [
+const PARTNERS: [LocalSkiers; 4] = [
     LocalSkiers::Off,
     LocalSkiers::Learner,
     LocalSkiers::Cruiser,
     LocalSkiers::Racer,
+];
+const CROWD: [LocalSkiers; 4] = [
+    LocalSkiers::Off,
     LocalSkiers::Quiet,
     LocalSkiers::Mixed,
     LocalSkiers::Busy,
@@ -367,7 +392,8 @@ impl OptionId {
             Self::LensCurve => "Lens curvature",
             Self::LensSnow => "Snow on lens",
             Self::ReducedMotion => "Reduced motion",
-            Self::LocalSkiers => "Local skiers",
+            Self::LocalSkiers => "Crowd",
+            Self::PracticePartner => "Practice partner",
             Self::SkiLayout => "Ski controls",
             #[cfg(any(target_os = "macos", target_os = "windows", target_arch = "wasm32"))]
             Self::AdaptiveTriggers => "Adaptive triggers",
@@ -430,7 +456,10 @@ impl OptionId {
             Self::LensSnow => "Set how much spray and falling snow can stick to the lens.",
             Self::Fullscreen => "Switch between a window and borderless fullscreen.",
             Self::LocalSkiers => {
-                "Pick a partner or a crowd. Online, this only changes who you see. Off hides all local skiers."
+                "On public runs, see up to 2, 5 or 8 local skiers. Off hides them all. Hidden skiers can’t hit you."
+            }
+            Self::PracticePartner => {
+                "Ski with one partner instead of a crowd. On public runs, only that local skier is visible."
             }
             Self::SkiLayout => {
                 "Classic uses the right stick to shift your weight. Advanced uses it to slide."
@@ -543,11 +572,16 @@ impl OptionId {
                 ))
             }
             Self::Units => Choice(&["Metric", "Imperial"], index_of(&UNITS, s.ui.units)),
-            Self::LocalSkiers => Choice(
-                &[
-                    "Off", "Learner", "Cruiser", "Racer", "Quiet", "Mixed", "Busy",
-                ],
-                index_of(&SKIERS, s.local_skiers),
+            Self::LocalSkiers => Range(Slider {
+                value: index_of(&CROWD, s.local_skiers) as f32,
+                min: 0.,
+                max: 3.,
+                step: 1.,
+                format: Scale::Crowd,
+            }),
+            Self::PracticePartner => Choice(
+                &["Off", "Learner", "Cruiser", "Racer"],
+                index_of(&PARTNERS, s.local_skiers),
             ),
             Self::SkiLayout => Choice(
                 &["Classic", "Advanced"],
@@ -580,7 +614,7 @@ impl OptionId {
                 min: 42.,
                 max: 95.,
                 step: 1.,
-                degrees: true,
+                format: Scale::Degrees,
             }),
             Self::CameraShake => amount(s.view.camera_shake),
             Self::MotionBlur => amount(s.view.motion_blur),
@@ -683,6 +717,7 @@ impl OptionId {
         match value {
             Value::Auto => s.picture.resolution = Resolution::Automatic,
             Value::Number(v) => match self {
+                Self::LocalSkiers => s.local_skiers = CROWD[v as usize],
                 Self::Resolution => {
                     s.picture.resolution = Resolution::Percent((v * 100.).round() as u8)
                 }
@@ -692,7 +727,7 @@ impl OptionId {
             },
             Value::Index(i) => match self {
                 Self::Units => s.ui.units = UNITS[i],
-                Self::LocalSkiers => s.local_skiers = SKIERS[i],
+                Self::PracticePartner => s.local_skiers = PARTNERS[i],
                 Self::SkiLayout => s.controls.ski_controls = LAYOUTS[i],
                 Self::Hud => s.ui.hud = HUDS[i],
                 Self::Camera => s.view.camera = CameraPreset::ALL[i],
@@ -751,6 +786,11 @@ impl OptionId {
         if self == Self::ShareReports {
             return;
         }
+        // Both solo controls describe one saved choice.
+        if matches!(self, Self::LocalSkiers | Self::PracticePartner) {
+            s.local_skiers = defaults.local_skiers;
+            return;
+        }
         let value = match self.control(defaults, None) {
             Control::Choice(_, i) => Value::Index(i),
             Control::Rates(..) => {
@@ -773,6 +813,59 @@ impl OptionId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crowd_and_partner_share_one_saved_setting() {
+        let mut settings = UserSettings::default();
+        for mode in CROWD.into_iter().chain(PARTNERS) {
+            settings.local_skiers = mode;
+            let loaded = UserSettings::from_ron_recover(&settings.to_ron().unwrap());
+            assert_eq!(loaded.local_skiers, mode);
+            let Control::Slider(level) = OptionId::LocalSkiers.control(&loaded, None) else {
+                panic!()
+            };
+            let Control::Choice(_, partner) = OptionId::PracticePartner.control(&loaded, None)
+            else {
+                panic!()
+            };
+            assert_eq!(
+                if partner == 0 {
+                    CROWD[level.value as usize]
+                } else {
+                    PARTNERS[partner]
+                },
+                mode
+            );
+        }
+        // When practising, the crowd is already Off. Leave practice by
+        // turning the partner off, or by choosing a crowd.
+        assert_eq!(settings.local_skiers, LocalSkiers::Racer);
+        assert!(!OptionId::LocalSkiers.set(&mut settings, Value::Number(0.), None));
+        assert_eq!(settings.local_skiers, LocalSkiers::Racer);
+        assert!(OptionId::PracticePartner.set(&mut settings, Value::Index(0), None));
+        assert_eq!(settings.local_skiers, LocalSkiers::Off);
+        assert!(OptionId::LocalSkiers.adjust(&mut settings, 1, None));
+        for (i, label) in ["Off", "Quiet", "Mixed", "Busy"].into_iter().enumerate() {
+            let id = OptionId::LocalSkiers;
+            let Control::Slider(s) = id.control(&settings, None) else {
+                panic!()
+            };
+            id.set(
+                &mut settings,
+                Value::Number(s.at_fraction(i as f32 / 3.)),
+                None,
+            );
+            assert_eq!(settings.local_skiers, CROWD[i]);
+            let Control::Slider(v) = id.control(&settings, None) else {
+                panic!()
+            };
+            assert_eq!(v.text(), label);
+        }
+        assert!(OptionId::PracticePartner.adjust(&mut settings, 1, None));
+        assert_eq!(settings.local_skiers, LocalSkiers::Learner);
+        assert!(OptionId::LocalSkiers.adjust(&mut settings, 1, None));
+        assert_eq!(settings.local_skiers, LocalSkiers::Quiet);
+    }
 
     #[test]
     fn ski_layouts_round_trip_and_removed_ones_load_as_advanced() {

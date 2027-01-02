@@ -17,7 +17,7 @@ struct Arm {
     feet: [(f64, f64); 2],
 }
 
-pub(super) fn directions(d: &Device, world: &firn_world::World) -> [BuiltPortal; 6] {
+pub(super) fn directions(d: &Device, world: &firn_world::World) -> [BuiltPortal; 5] {
     [
         rib(d, world),
         east_bowl(d, world),
@@ -87,27 +87,6 @@ pub(super) fn directions(d: &Device, world: &firn_world::World) -> [BuiltPortal;
                     arrow: 1.,
                     color: WEST,
                     feet: [(2955., 551.), (2941., 561.)],
-                },
-            ],
-            false,
-        ),
-        junction(
-            d,
-            world,
-            (3399., 716.),
-            (-0.79, 0.61),
-            &[
-                Arm {
-                    name: "ANCHOR",
-                    arrow: 0.,
-                    color: EAST,
-                    feet: [(3455., 839.), (3478., 834.)],
-                },
-                Arm {
-                    name: "BOWLINE",
-                    arrow: 1.,
-                    color: WEST,
-                    feet: [(3434., 804.), (3447., 816.)],
                 },
             ],
             false,

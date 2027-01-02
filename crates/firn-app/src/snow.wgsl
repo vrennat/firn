@@ -502,6 +502,15 @@ fn foot(p: vec2f) -> Foot {
     return Foot(clamp(abs(x.x * y.y - x.y * y.x) / size, size * .02, size), long, size);
 }
 
+// Coverage includes a one-tile margin around every stamp. A pixel reaching
+// farther than that uses the full filter even over an empty centre.
+fn hasLine(p: vec2f, layer: i32) -> bool {
+    let tile = vec2u(fract(p / frame.lines[layer].z) * 48.) % 48u;
+    let pair = frame.lineTiles[layer][tile.y >> 1u];
+    let row = pair[(tile.y & 1u) * 2u + (tile.x >> 5u)];
+    return (row & (1u << (tile.x & 31u))) != 0u;
+}
+
 // The tracks as lines, from the finest map that reaches this far.
 fn line(p: vec2f, f: Foot) -> f32 {
     let reach = length(p - frame.eye.xz);
@@ -515,6 +524,9 @@ fn line(p: vec2f, f: Foot) -> f32 {
     let level = clamp(log2(max(max(reach / 15., gap / .025), 1.)), 0., 4.);
     let l = min(i32(level), 3);
     let k = smoothstep(.55, 1., level - f32(l));
+    if f.length * 48. < frame.lines[l].z && !hasLine(p,l) && (k == 0. || !hasLine(p,l+1)) {
+        return 0.;
+    }
     var sum = 0.;
     for (var i = 0.; i < taps; i += 1.) {
         let q = spread(p, f, i, taps);
@@ -825,6 +837,7 @@ fn cliffUp(p: vec2f, up: f32) -> f32 {
 // Vary both the centre and the density of the spray in snow coordinates.
 fn gateDye(p: vec2f) -> vec3f {
     let pixel = fwidth(p);
+    if any(p < frame.dyeBounds.xy) || any(p > frame.dyeBounds.zw) {return vec3f(1.);}
     for (var row = 0u; row < 4u; row++) {
         let bounds = frame.dye[row].bounds;
         if any(p < bounds.xy) || any(p > bounds.zw) {continue;}

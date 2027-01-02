@@ -42,6 +42,7 @@ pub use skiing::TURNED_OVER;
 mod stats;
 pub mod wardrobe;
 use attract::AttractPilot;
+pub(crate) use runs::build_drop_infos;
 use runs::fallback_drop_infos;
 use stats::Slide;
 pub mod trail;
@@ -388,6 +389,8 @@ pub struct GameSession {
     pub note_open: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub pacing: Option<crate::pace::Report>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pilot_wait: f64,
     /// What to say about the other player. None without `--host` or `--join`.
     pub company: Option<crate::net::Company>,
     pub lobby: lobby::Lobby,
@@ -502,6 +505,8 @@ impl GameSession {
             note_open: false,
             #[cfg(not(target_arch = "wasm32"))]
             pacing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pilot_wait: 0.,
             company: None,
             lobby: Default::default(),
             preparing: false,
@@ -937,6 +942,17 @@ impl GameSession {
     /// opened from Pause), zero simulation ticks run and `Ride` remainder is
     /// completely untouched.
     pub fn step_frame(&mut self, dt: f64, input: InputFrame, look: DVec2, actions: MenuActions) {
+        self.step_with_skiers(dt, input, look, actions, None);
+    }
+
+    pub(crate) fn step_with_skiers(
+        &mut self,
+        dt: f64,
+        input: InputFrame,
+        look: DVec2,
+        actions: MenuActions,
+        locals: Option<&mut crate::net::local::Locals>,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.archive.is_some() || self.asks_to_share() {
             return;
@@ -994,7 +1010,9 @@ impl GameSession {
             Screen::Title => self.step_title(dt_clamped, actions),
             Screen::Together => self.step_together(actions),
             Screen::Overview => self.step_overview(dt_clamped, look, actions),
-            Screen::Skiing => self.step_skiing(dt_clamped, input, look, actions, camera_confirm),
+            Screen::Skiing => {
+                self.step_skiing(dt_clamped, input, look, actions, camera_confirm, locals)
+            }
             Screen::MountainMap => self.step_map(dt_clamped, input, look, actions, camera_confirm),
             Screen::Pause | Screen::Replay
                 if !self.replay.playback.exporting()

@@ -1723,6 +1723,15 @@ mod tests {
                 ][..],
             ),
             (FacePage::Mouth, &[Feature::Mouth, Feature::Lips]),
+            (
+                FacePage::Jaw,
+                &[
+                    Feature::Jaw,
+                    Feature::ChinWidth,
+                    Feature::Chin,
+                    Feature::JawEdge,
+                ],
+            ),
         ] {
             let mut game = open();
             game.wardrobe.as_mut().unwrap().seed = 123;
@@ -1855,7 +1864,7 @@ mod tests {
         let history = game.settings.outfits.clone();
         press(&mut game, |a| a.outfit_next = true);
         let room = game.wardrobe.as_ref().unwrap();
-        assert_eq!(room.tab, Tab::Sculpt(FacePage::Eyes));
+        assert_eq!(room.tab, Tab::Sculpt(FacePage::Jaw));
         assert_eq!(room.row, 1);
         press(&mut game, |a| a.outfit_prev = true);
         press(&mut game, |a| a.up = true);
@@ -1881,8 +1890,8 @@ mod tests {
         let restored = UserSettings::from_ron_recover(&game.settings.to_ron().unwrap());
         assert_eq!(restored.look, shared);
         assert_eq!(restored.outfits, game.settings.outfits);
-        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
-        game.dress(Dress::Focus(3));
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Jaw)));
+        game.dress(Dress::Focus(1));
         let shown = shared.sculpt.place(Feature::Jaw as usize).unwrap();
         for (right, expected) in [(false, shown - 1), (true, shown + 1)] {
             press(&mut game, |a| {
@@ -1917,7 +1926,7 @@ mod tests {
     fn sculpting_each_feature_keeps_the_skier_and_undoes_one_gesture_at_a_time() {
         let mut game = open();
         let start = game.settings.look;
-        let mut covered = [false; 16];
+        let mut covered = [false; 23];
         for page in FacePage::ALL {
             let tab = Tab::Sculpt(page);
             game.dress(Dress::Tab(tab));
@@ -1980,8 +1989,8 @@ mod tests {
         for height in [0, Body::STEPS - 1] {
             game.settings.look.body.height = height;
             for (page, field, local, profile) in [
-                (FacePage::Shape, Feature::Jaw, [0., -0.035, 0.09], false),
-                (FacePage::Shape, Feature::Chin, [0., -0.035, 0.09], true),
+                (FacePage::Jaw, Feature::Jaw, [0., -0.035, 0.09], false),
+                (FacePage::Jaw, Feature::Chin, [0., -0.035, 0.09], true),
                 (FacePage::Eyes, Feature::Spacing, [0., 0.07, 0.09], false),
                 (FacePage::Nose, Feature::Bridge, [0., 0.06, 0.11], true),
                 (FacePage::Mouth, Feature::Mouth, [0., 0.01, 0.1], false),
@@ -2256,8 +2265,8 @@ mod tests {
         let text = game.settings.to_ron().unwrap();
         game.settings = UserSettings::from_ron_recover(&text);
         assert_eq!(game.settings.look.body.places()[0], 33);
-        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Shape)));
-        game.dress(Dress::Focus(3));
+        game.dress(Dress::Tab(Tab::Sculpt(FacePage::Jaw)));
+        game.dress(Dress::Focus(1));
         press(&mut game, |a| a.right = true);
         assert_eq!(game.settings.look.sculpt.place(jaw), Some(8));
     }

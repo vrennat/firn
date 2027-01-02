@@ -406,8 +406,9 @@ fn columns(out: &mut String) {
 /// The last columns say how the picture before this one came about: the real time it
 /// stood, which `time` evens out, the work of the processor and the graphics chip, the
 /// time the game stood still until a picture was free to draw into, the time there was,
-/// all in ms, and its size as a share of the width of the window.
-const FRAMES: &str = ",frame_ms,cpu_ms,gpu_ms,wait_ms,room_ms,size";
+/// all in ms, its size as a share of the width of the window, and the
+/// portion of CPU time spent waiting for local skiers, in ms.
+const FRAMES: &str = ",frame_ms,cpu_ms,gpu_ms,wait_ms,room_ms,size,pilot_wait_ms";
 
 fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     let s = &game.last_snapshot;
@@ -514,7 +515,12 @@ fn row(out: &mut String, game: &GameSession, at: impl Fn(Bone) -> DVec3) {
     for t in times {
         let _ = write!(out, ",{:.2}", t * 1e3);
     }
-    let _ = write!(out, ",{:.3}", p.map_or(1.0, |p| p.size));
+    let _ = write!(
+        out,
+        ",{:.3},{:.3}",
+        p.map_or(1.0, |p| p.size),
+        game.pilot_wait * 1e3
+    );
     out.push('\n');
 }
 
@@ -1162,6 +1168,7 @@ mod tests {
         game.apply_command(UiCommand::DropTestHill);
         let mut log = RunLog::new(dir.clone());
         let mut ends = Vec::new();
+        game.pilot_wait = 0.00125;
         for i in 0..400 {
             if i == 220 {
                 ends.push(game.ride.snapshot().com);
@@ -1209,6 +1216,8 @@ mod tests {
         let text = std::fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         copies_for_a_report(&text);
+        assert!(text.lines().any(|line| line.ends_with(",pilot_wait_ms")));
+        assert!(text.lines().any(|line| line.ends_with(",1.250")));
         let widths: std::collections::HashSet<_> = text
             .lines()
             .filter(|l| !l.starts_with('#'))

@@ -146,6 +146,9 @@ impl Skier {
 }
 
 struct SkierSlot {
+    // A pilot that skied while the player advanced must still signal its
+    // starting position to arrivals and the pilots making decisions now.
+    before_glide: Option<Neighbour>,
     style: Style,
     skier: Option<Box<Skier>>,
     next: u64,
@@ -161,6 +164,7 @@ impl SkierSlot {
         let mut partner = Partner::default();
         partner.wear(presets()[style.look].look);
         Self {
+            before_glide: None,
             style,
             skier: None,
             next: style.delay,
@@ -297,14 +301,21 @@ impl Group {
             styles(mode)
         };
         let alderhorn = ride.place() == firn_world::HOME;
+        // On Horseshoe there is no safe side lane through the jump fields.
+        let horseshoe = ride.place() == "horseshoe" && !shared && !piste.park;
+        let mut traffic = Vec::new();
+        if (alderhorn || horseshoe) && !cfg!(target_arch = "wasm32") {
+            traffic = Passer::group(mode, shared, piste.park, piste.traffic_laps());
+            if horseshoe {
+                for skier in &mut traffic {
+                    skier.narrow_line();
+                }
+            }
+        }
         Some(Self {
             workers: Worker::for_group(pilots.len(), &piste),
             terrace: alderhorn && drop == 0,
-            traffic: if alderhorn && !cfg!(target_arch = "wasm32") {
-                Passer::group(mode, shared, piste.park, piste.laps.as_ref())
-            } else {
-                Vec::new()
-            },
+            traffic,
             from_start: selected && ride.snapshot().com.xz().distance(start) < 6.,
             piste,
             at,
@@ -358,7 +369,10 @@ impl Group {
                     &occupied,
                 );
                 if let (Some(place), Some(skier)) = (occupied.get_mut(i), &slot.skier) {
-                    *place = Some(skier.sim.snapshot().com.xz());
+                    *place = Some(
+                        slot.before_glide
+                            .map_or_else(|| skier.sim.snapshot().com.xz(), |n| n.at),
+                    );
                 }
             }
         }
@@ -366,16 +380,27 @@ impl Group {
         // next position of whoever happens to ski first in this frame.
         let mut heads = [None; 3];
         for (place, slot) in heads.iter_mut().zip(&self.skiers) {
-            *place = slot
-                .skier
-                .as_ref()
-                .map(|b| b.guide.signal(b.sim.snapshot()));
+            *place = slot.before_glide.or_else(|| {
+                slot.skier
+                    .as_ref()
+                    .map(|b| b.guide.signal(b.sim.snapshot()))
+            });
         }
         let hill = &ride.hill;
         let piste = &self.piste;
         let clock = self.clock;
         let own = Neighbour::from(player);
         for (i, slot) in self.skiers.iter_mut().enumerate() {
+            // A pause can put off this meeting until a later frame.
+            // In that case there are more ticks left to ski.
+            if slot.before_glide.take().is_some()
+                && slot
+                    .skier
+                    .as_ref()
+                    .is_some_and(|s| s.start + s.sim.snapshot().tick == clock)
+            {
+                continue;
+            }
             let mut traffic = [own; 3];
             let mut count = 1;
             for (j, head) in heads.iter().enumerate() {
@@ -430,6 +455,72 @@ pub struct Locals {
 }
 
 impl Locals {
+    /// Both joins belong to the frame just drawn, as does its CPU time.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_wait(&mut self) -> f64 {
+        let Some(group) = &mut self.group else {
+            return 0.;
+        };
+        group
+            .workers
+            .iter_mut()
+            .map(|w| std::mem::take(&mut w.waited).as_secs_f64())
+            .sum()
+    }
+
+    /// Between two steering decisions a pilot already knows every input.
+    /// Do just those intervals alongside the player, never predict an input
+    /// or advance into the following frame. A decision still uses the new
+    /// player position and all other pilots' old positions in Group::step.
+    pub(crate) fn begin_glide(&mut self, ride: &Ride, dt: f64) {
+        let Some(group) = &mut self.group else {
+            return;
+        };
+        let Some((ground, age, _, mode, false)) = self.key else {
+            return;
+        };
+        let current = if ride.hill.world().is_some() && mode.has_traffic() {
+            ride.ground()
+        } else {
+            ride.start().0
+        };
+        if group.workers.is_empty()
+            || ride.is_playing_back()
+            || group.last != ride.snapshot().tick
+            || ground != current
+            || age != ride.snow_age()
+        {
+            return;
+        }
+        let ticks = ride.frame_ticks(dt) as u64;
+        if ticks == 0 {
+            return;
+        }
+        let through = group.clock + ticks;
+        for (worker, slot) in group.workers.iter_mut().zip(&mut group.skiers) {
+            let Some(skier) = &slot.skier else {
+                continue;
+            };
+            if skier.start + skier.guide.next < through {
+                continue;
+            }
+            let head = skier.guide.signal(skier.sim.snapshot());
+            worker.begin(slot, &ride.hill, through, [Neighbour::default(); 3], 0);
+            if slot.skier.is_none() {
+                slot.before_glide = Some(head);
+            }
+        }
+    }
+
+    /// Return all hill references before the session can change the snow.
+    pub(crate) fn end_glide(&mut self) {
+        if let Some(group) = &mut self.group {
+            for (worker, slot) in group.workers.iter_mut().zip(&mut group.skiers) {
+                worker.finish(slot);
+            }
+        }
+    }
+
     // A summit skier can reach Bell House or cut onto Copper Road without
     // selecting another drop. Use the sparse map paths for discovery. The
     // pilots still follow the metre-spaced line on the actual snow.

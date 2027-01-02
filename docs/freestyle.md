@@ -2,7 +2,7 @@
 
 ## First run
 
-Open **Mountain map** on the 0.1.1 title screen and choose a numbered
+Open **Mountain map** on the title screen and choose a numbered
 start. All four are on Alderhorn, so you can ride from one area into
 another on the same snow.
 Try the Twin tip skis for switch landings. All-mountain works too.

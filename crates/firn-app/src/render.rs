@@ -356,6 +356,9 @@ struct Frame {
     landing: Vec4,
     sight: Vec4,
     dye: [DyeLane; 4],
+    line_tiles: [[[u32; 4]; 24]; 5],
+    lamp_tiles: [[u32; 4]; 32],
+    dye_bounds: Vec4,
 }
 
 #[repr(C)]
@@ -364,6 +367,37 @@ struct DyeLane {
     bounds: Vec4,
     lips: [Vec4; 3],
     bands: [Vec4; 3],
+}
+
+// Camera-relative 12.5 m strips. The intersection of the three masks
+// keeps the original nearest-first order and conservative sphere test.
+fn lamp_tiles(lamps: &[Vec4; 16]) -> [[u32; 4]; 32] {
+    let mut tiles = [[0; 4]; 32];
+    let bin = |v: f32| ((v * 0.08 + 16.).clamp(0., 31.)) as usize;
+    for (i, lamp) in lamps.iter().enumerate() {
+        if lamp.w == 0. {
+            break;
+        }
+        let reach = if lamp.w < 0. { 48. } else { 11. + 13. * lamp.w } + 0.01;
+        for axis in 0..3 {
+            for tile in &mut tiles[bin(lamp[axis] - reach)..=bin(lamp[axis] + reach)] {
+                tile[axis] |= 1 << i;
+            }
+        }
+    }
+    tiles
+}
+
+fn dye_bounds(lanes: &[DyeLane; 4]) -> Vec4 {
+    let mut lo = Vec2::splat(f32::MAX);
+    let mut hi = Vec2::splat(f32::MIN);
+    for lane in lanes {
+        if lane.bands[0].x > 0. {
+            lo = lo.min(Vec2::new(lane.bounds.x, lane.bounds.y));
+            hi = hi.max(Vec2::new(lane.bounds.z, lane.bounds.w));
+        }
+    }
+    Vec4::new(lo.x, lo.y, hi.x, hi.y)
 }
 
 // The lips follow the same survey as the flags. Cache the local axes and
@@ -1227,6 +1261,12 @@ impl Renderer {
             ),
             _ => previous,
         };
+        let lamps = self.objects.scenery.nearest_lamps(
+            view.eye,
+            storm,
+            night,
+            &self.objects.finishes.lamps(),
+        );
         let mut frame = Frame {
             sky,
             landing: match whole_hill {
@@ -1234,6 +1274,7 @@ impl Renderer {
                 _ => Vec4::ZERO,
             },
             dye: self.dye,
+            line_tiles: self.grooves.coverage(),
             sight: rider_sight(vp, lens, s.com - view.eye),
             ski_contacts: contact::channels(s, view.eye, &self.animator, &self.pose),
             lens,
@@ -1243,12 +1284,9 @@ impl Renderer {
                 air.mean.z as f32,
                 self.light.trees,
             ),
-            lamps: self.objects.scenery.nearest_lamps(
-                view.eye,
-                storm,
-                night,
-                &self.objects.finishes.lamps(),
-            ),
+            lamps,
+            lamp_tiles: lamp_tiles(&lamps),
+            dye_bounds: dye_bounds(&self.dye),
             head,
             beam,
             moon_rim: hill
@@ -1602,6 +1640,32 @@ mod wgsl_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lamp_strips_keep_the_edges_of_the_light_cones() {
+        let mut lamps = [Vec4::ZERO; 16];
+        lamps[0] = Vec4::new(12.5, 0., -12.5, 1.);
+        lamps[1] = Vec4::new(-50., 25., 50., -0.3);
+        let strips = lamp_tiles(&lamps);
+        let mask = |x: usize, y: usize, z: usize| strips[x][0] & strips[y][1] & strips[z][2];
+        // A 24 m radius lantern, and a 48 m flood even at partial brightness.
+        assert_eq!(mask(18, 16, 15), 1);
+        assert_eq!(mask(8, 18, 20), 2);
+        assert_eq!(mask(16, 16, 0), 0);
+        assert_eq!(mask(17, 16, 20), 0);
+    }
+
+    #[test]
+    fn dye_bounds_exclude_an_empty_mountain_and_include_each_lane() {
+        let mut lanes = [DyeLane::default(); 4];
+        let none = dye_bounds(&lanes);
+        assert!(none.x > none.z && none.y > none.w);
+        for (i, x) in [(1, 140.), (3, 436.)] {
+            lanes[i].bounds = Vec4::new(x - 12., 1200., x + 12., 1800.);
+            lanes[i].bands[0].x = 10.;
+        }
+        assert_eq!(dye_bounds(&lanes), Vec4::new(128., 1200., 448., 1800.));
+    }
 
     #[test]
     fn chase_sight_tracks_an_off_centre_rider_through_the_lens() {

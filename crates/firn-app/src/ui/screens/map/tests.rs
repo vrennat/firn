@@ -189,13 +189,18 @@ fn map_keeps_the_destination_through_a_change_and_both_rides() {
         game.apply_command(UiCommand::MapRun(i));
         let rows = labels(&mut game);
         let lines = &game.mapped_place().lines;
-        let routes: Vec<_> = lines
+        let routes: Vec<_> = rows
             .iter()
-            .filter_map(|(name, _)| {
-                rows.iter()
-                    .find(|(s, r)| s == name && r.left() < size.x / 3.)
-            })
+            .filter(|(name, r)| r.right() < size.x * 0.29 && lines.iter().any(|(n, _)| n == name))
             .collect();
+        let first = i.saturating_sub(4).min(count - 9);
+        assert_eq!(
+            routes.iter().map(|row| &row.0).collect::<Vec<_>>(),
+            lines[first..first + 9]
+                .iter()
+                .map(|row| &row.0)
+                .collect::<Vec<_>>()
+        );
         assert!(routes.iter().any(|(name, _)| name == &lines[i].0));
         assert!(
             routes.len() >= 2
@@ -433,9 +438,14 @@ fn the_park_pill_identifies_big_air_without_replacing_the_written_key() {
                 marked.push(row.0.as_str());
             }
         }
-        let expected = ["Freight Yard", "Spillway", "Juniper Park", "Big Air"]
-            .into_iter()
-            .filter(|park| rows.iter().any(|(name, _)| name == park))
+        let expected = rows
+            .iter()
+            .filter(|(name, r)| {
+                r.right() < size.x * 0.29
+                    && ["Freight Yard", "Spillway", "Juniper Park", "Big Air"]
+                        .contains(&name.as_str())
+            })
+            .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>();
         assert!(expected.contains(&"Big Air"));
         assert_eq!(marked, expected);
@@ -620,6 +630,67 @@ fn horseshoe_keeps_the_runs_and_stations_clear_when_reopening_and_turning_the_ma
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn every_painted_trail_name_selects_its_own_run_even_after_turning() {
+    for mountain in ["alderhorn", "horseshoe"] {
+        let mut settings = crate::settings::UserSettings::default();
+        settings.choose_place(mountain);
+        settings.ui.ui_size = crate::settings::UiSize::Large;
+        let mut game = GameSession::new_sync(settings, true).unwrap();
+        game.drop_in_sync().unwrap();
+        game.apply_command(UiCommand::EnterMountainMap);
+        game.transition_t = 1.;
+        let ctx = egui::Context::default();
+        let size = vec2(960., 540.);
+        let theme = UiTheme::load_embedded();
+        for turn in [0., 90., 202.5] {
+            game.map.turn = f64::to_radians(turn);
+            let mut out = ctx.run_pass(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let scale = UiTheme::scale_for(ctx.content_rect(), game.settings.ui.ui_size);
+                    theme.apply_to_ctx(ctx, scale);
+                    draw(ctx, &theme, &mut game, InputDevice::KeyboardMouse, scale);
+                },
+            );
+            out.textures_delta.clear();
+            let mut checked = 0;
+            for item in &out.shapes {
+                // Exclude the list and station plates. The Perch names
+                // both a ridge and a descent.
+                let Shape::Text(t) = &item.shape else {
+                    continue;
+                };
+                if item.clip_rect.width() >= size.x
+                    || !matches!(t.galley.job.sections[0].format.color, ink::INK | ink::ROUTE)
+                {
+                    continue;
+                }
+                let title = t.galley.text();
+                let Some(index) = game
+                    .mapped_place()
+                    .lines
+                    .iter()
+                    .position(|(n, _)| n == title)
+                else {
+                    continue;
+                };
+                let at = t.visual_bounding_rect().center();
+                assert_eq!(
+                    click_at(&ctx, &mut game, size, at),
+                    UiCommand::MapRun(index),
+                    "{mountain} {turn}° {title} at {at:?}"
+                );
+                checked += 1;
+            }
+            assert!(checked > 0, "{mountain} {turn}°");
         }
     }
 }

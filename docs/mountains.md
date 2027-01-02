@@ -18,7 +18,10 @@ the fork to East Dock. Keep Keel at 0, Sounding at 1 and The Perch at 2.
 Append new starts to preserve the indices of saved pins.
 
 Bowline, Anchor and East Rim leave The Crown toward the North Comb
-and finish at East Dock. East Notch cuts from Anchor to Bowline. Both
+and finish at East Dock. Bowline follows the rock rib to the right at
+the first fork. Its points must progress south because the ground follows
+the line as a function of z. Keep the three exits descending together
+above the split. The ridge separates Anchor from Bowline. Both
 docks have a direct lift to The Crown. The west line has 24 towers and
 the east line has 28, each between two 26 m leads. Check their spacing
 and the clearance under both cabin tracks on the settled snow after

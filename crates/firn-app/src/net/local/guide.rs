@@ -21,6 +21,7 @@ pub(super) const DEPARTURE: f64 = 460.;
 pub(super) struct Piste {
     pub park: bool,
     pub laps: Option<super::laps::Laps>,
+    approach: Option<super::laps::Laps>,
     path: Vec<DVec2>,
     directions: Vec<DVec2>,
     takeoffs: Vec<Takeoff>,
@@ -94,14 +95,25 @@ impl Piste {
         let laps = hill
             .world()
             .and_then(|world| super::laps::Laps::new(world, path[0], *path.last()?));
+        // A mid-mountain gate may be reached by skiing down from a
+        // higher lift. Use those departures only for timetable traffic.
+        let approach = hill
+            .world()
+            .filter(|w| laps.is_none() && !park && w.mountain().id == "horseshoe")
+            .and_then(|w| super::laps::Laps::from_above(w, path[0], *path.last()?));
         Some(Self {
             park,
+            approach,
             laps,
             path,
             directions,
             takeoffs,
             bypass,
         })
+    }
+
+    pub fn traffic_laps(&self) -> Option<&super::laps::Laps> {
+        self.laps.as_ref().or(self.approach.as_ref())
     }
 
     pub fn nearest(&self, at: DVec2, last: Option<usize>) -> usize {
@@ -408,7 +420,7 @@ pub(super) fn styles(mode: LocalSkiers) -> &'static [Style] {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Neighbour {
-    at: DVec2,
+    pub(super) at: DVec2,
     velocity: DVec2,
     // Other local pilots can signal the line they intend to hold.
     aim: Option<f64>,
@@ -428,7 +440,7 @@ pub(super) struct Guide {
     pub style: Style,
     pub position: usize,
     pilot: Pilot,
-    next: u64,
+    pub(super) next: u64,
     held: InputFrame,
     pass: Option<f64>,
     clear_at: u64,

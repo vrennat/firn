@@ -203,7 +203,12 @@ impl Tricks {
             1.0,
         );
         let way = stick.signum();
-        let stays = smoothstep(t.holds[0], t.holds[1], self.pressed[i]);
+        let pressed = if i == 0 && self.low_hop {
+            fmin(self.pressed[0], air.time)
+        } else {
+            self.pressed[i]
+        };
+        let stays = smoothstep(t.holds[0], t.holds[1], pressed);
         let with = self.asked[i] && way * rate > 0.0;
         let part = if with { fmax(self.opened[i], 0.0) } else { 1.0 };
         // It takes a moment to end.
@@ -343,7 +348,9 @@ impl Tricks {
         let ends = |rate: f64| flung * self.angle[i] + rate * bare / wide * air.left;
         let most = ends(fmin(going + torque[0] * self.thrown[i], fast));
         let half = free && j == 0 && !self.late && ends(going) < PI && most > 0.75 * PI;
-        let on = push.share == 0.0 && self.thrown[i] > 0.0 && (i == 1 || half);
+        // A turn that began on a short hop is not carried on once the stick is let go.
+        let back = self.half && self.side_hop && i == 0 && j == 0 && free && push.share == 0.0;
+        let on = push.share == 0.0 && self.thrown[i] > 0.0 && (i == 1 || half) && !back;
         if on {
             (push.share, push.way) = (1.0, flung);
         }
@@ -388,7 +395,14 @@ impl Tricks {
             self.due |= self.lets_go(s, air, b, &push, &shape, fast, torque[i], i);
         }
         let (more, good) = self.land(s, air, b, &push, &shape, i, dt);
-        if self.thrown[i] == 0.0 {
+        if back {
+            help = clamp(
+                self.straighten(air.left, torque[0]) + b.carried.dot(b.axes[0]),
+                -torque[0],
+                torque[0],
+            );
+            self.kept[0] = rate * now;
+        } else if self.thrown[i] == 0.0 {
             help += more;
             self.kept[i] += more * now * dt;
         }
@@ -410,6 +424,33 @@ impl Tricks {
             held,
             tuck: ball * held * (1.0 - ready),
         }
+    }
+
+    /// Brings a turn that was let go on a short hop to rest with the skis straight, forward
+    /// or backward, by `most` at most, rad/s². It goes where they can still get in the time
+    /// that is left, and if that is both, where it takes less effort. That may be the way
+    /// back: the push has shown by then, and the swing ends as softly as it can.
+    fn straighten(&self, left: f64, most: f64) -> f64 {
+        // A little early, for the snow may come sooner than the boots say.
+        let time = fmax(left - 0.06, 0.1);
+        let (angle, rate) = (self.angle[0], self.rate[0]);
+        let try_for = |to: f64| {
+            let far = to - angle;
+            let short = fmax(fabs(far - rate * time) - 0.5 * most * time * time, 0.0);
+            // The least effort over the whole way begins and ends with these.
+            let pull = 6.0 * far / (time * time);
+            let first = pull - 4.0 * rate / time;
+            let last = 2.0 * rate / time - pull;
+            (short, fmax(fabs(first), fabs(last)), first)
+        };
+        let back = libm::floor(angle / PI) * PI;
+        let (a, b) = (try_for(back), try_for(back + PI));
+        let nearer = if fabs(a.0 - b.0) > 0.05 {
+            a.0 < b.0
+        } else {
+            a.1 <= b.1
+        };
+        if nearer { a.2 } else { b.2 }
     }
 
     /// Draws the body into a turn that is held, and opens it out of one that is not.
@@ -581,6 +622,37 @@ impl Tricks {
                 _ => t.wall_flip,
             };
             (most, aim, 1.0 - smoothstep(full, none, fabs(ends - aim)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_let_go_on_a_short_hop_ends_straight_and_softly() {
+        for (degrees, rate, time) in [
+            (15., 2., 0.35),
+            (40., 3., 0.5),
+            (70., 4.5, 0.6),
+            (-110., -4., 0.5),
+        ] {
+            let mut tricks = Tricks::default();
+            (tricks.angle[0], tricks.rate[0]) = (f64::to_radians(degrees), rate);
+            let (mut left, mut most, dt) = (time, 0_f64, 0.002);
+            while left > 0.0 {
+                let help = tricks.straighten(left, 60.0);
+                most = most.max(help.abs());
+                tricks.rate[0] += help * dt;
+                tricks.angle[0] += tricks.rate[0] * dt;
+                left -= dt;
+            }
+            let off = tricks.angle[0] / PI;
+            let off = (off - libm::round(off)) * 180.0;
+            assert!(off.abs() < 5.0, "{degrees} {rate} {time}: {off}");
+            assert!(tricks.rate[0].abs() < 0.6, "{degrees} {}", tricks.rate[0]);
+            assert!(most < 60.0, "{degrees} {most}");
         }
     }
 }

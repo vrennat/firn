@@ -1,8 +1,11 @@
 //! A forward view of the next turn, using the same routes and grades as the full map.
 use super::*;
-use key::grade::Grade;
+
 use std::sync::Arc;
+mod bands;
 mod compass;
+pub(super) use bands::Bands;
+pub(super) mod forks;
 
 const OFFSET: f64 = 0.42;
 const PAPER: Color32 = Color32::from_rgb(243, 249, 250);
@@ -25,10 +28,9 @@ impl Disc {
         self.at + self.axes(d) * (100. * self.scale / self.radius as f32)
     }
 
-    // Sample the full map texture directly. Only the footprint rotates,
+    // Sample the relief texture directly. Only the footprint rotates,
     // so neither the relief mesh nor the contours need rebuilding here.
-    fn ground(&self, p: &Painter, game: &GameSession) {
-        let chart = relief::sheet(p.ctx(), game);
+    fn ground(&self, p: &Painter, game: &GameSession, chart: &relief::Sheet) {
         let extent = game.mapped_place().size;
         let key = egui::Id::unique("near relief");
         let mesh = p.ctx().data_mut(|d| {
@@ -208,30 +210,15 @@ struct Lines {
 }
 
 impl Lines {
-    fn add(
-        &mut self,
-        disc: &Disc,
-        line: impl Iterator<Item = DVec2>,
-        feather: f32,
-        width: f32,
-        edge: bool,
-        color: impl Fn() -> Color32,
-    ) {
+    fn lift(&mut self, disc: &Disc, line: impl Iterator<Item = DVec2>, feather: f32) {
         let flush = |lines: &mut Self| {
             if lines.points.len() >= 2 {
                 lines.path.clear();
                 lines.path.add_open_points(&lines.points);
                 let mesh = Arc::make_mut(&mut lines.mesh);
-                if edge {
-                    lines.path.stroke_open(
-                        feather,
-                        &Stroke::new((width + 1.4) * disc.scale, PAPER).into(),
-                        mesh,
-                    );
-                }
                 lines.path.stroke_open(
                     feather,
-                    &Stroke::new(width * disc.scale, color()).into(),
+                    &Stroke::new(1.05 * disc.scale, ink::LIFT).into(),
                     mesh,
                 );
             }
@@ -284,7 +271,9 @@ pub(in crate::ui::screens) fn draw(p: &Painter, game: &GameSession, scale: f32) 
         scale: s,
     };
     p.circle_filled(at, 104. * s, BASE);
-    disc.ground(p, game);
+    p.circle_filled(at, 100. * s, relief::PAPER);
+    let chart = relief::disc(p.ctx(), game);
+    disc.ground(p, game, &chart);
     let active = game.settings.run.drop_index;
     let feather = 1. / p.pixels_per_point();
     let mesh = p.ctx().data_mut(|data| {
@@ -292,54 +281,25 @@ pub(in crate::ui::screens) fn draw(p: &Painter, game: &GameSession, scale: f32) 
         let mesh = Arc::make_mut(&mut lines.mesh);
         mesh.vertices.clear();
         mesh.indices.clear();
+        chart.details.bands.draw(mesh, &disc, game, active, feather);
         if let Some(world) = game.ride.hill.world() {
             for lift in world.ropes() {
-                lines.add(
-                    &disc,
-                    lift.posts.iter().copied().map(flat),
-                    feather,
-                    1.5,
-                    false,
-                    || ink::LIFT,
-                );
+                lines.lift(&disc, lift.posts.iter().copied().map(flat), feather);
             }
         }
-        let place = game.mapped_place();
-        for (i, (_, line)) in place.lines.iter().enumerate() {
-            if i == active {
-                continue;
-            }
-            lines.add(
-                &disc,
-                line.iter().copied(),
-                feather,
-                2.2,
-                true,
-                || match game
-                    .drop_infos
-                    .get(i)
-                    .and_then(|info| Grade::of(info, place.line_kinds[i]))
-                {
-                    Some(Grade::Green) => Color32::from_rgb(20, 124, 67),
-                    Some(Grade::Blue) => Color32::from_rgb(26, 92, 177),
-                    Some(Grade::Black | Grade::Double) => ink::INK,
-                    None if place.line_kinds[i] == LineKind::Park => {
-                        Color32::from_rgb(231, 109, 26)
-                    }
-                    None => Color32::from_gray(125),
-                },
-            );
-        }
-        if let Some((_, line)) = place.lines.get(active) {
-            lines.add(&disc, line.iter().copied(), feather, 4., true, || {
-                ink::ROUTE
-            });
-        }
-
         Arc::clone(&lines.mesh)
     });
     p.add(Shape::Mesh(mesh));
 
+    p.circle_stroke(at, 102. * s, Stroke::new(4. * s, BASE));
+    chart.details.draw(
+        p,
+        |at| disc.project(at - disc.centre),
+        |at| disc.marker(at).is_some(),
+        s,
+        Some(disc.project(here - disc.centre)),
+    );
+    forks::draw(p, game, &disc, here, &chart.details.forks);
     let skier = disc.project(here - disc.centre);
     let finish = game
         .finishes
@@ -561,7 +521,7 @@ mod tests {
             output.textures_delta.clear();
             let ground = output.shapes.iter().any(|s| {
                 matches!(&s.shape, Shape::Mesh(m) if m.vertices.len() == 65 &&
-                    m.texture_id == relief::sheet(&ctx, g).texture.id())
+                    m.texture_id == relief::disc(&ctx, g).texture.id())
             });
             let strip = output.shapes.iter().any(|s| {
                 matches!(&s.shape, Shape::Text(t) if t.pos.y < 35. &&

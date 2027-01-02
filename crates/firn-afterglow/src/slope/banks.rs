@@ -192,7 +192,7 @@ impl Flight {
     }
 
     /// The middle of its copy nearest to `x`.
-    pub(crate) fn near(&self, x: f64) -> f64 {
+    pub fn near(&self, x: f64) -> f64 {
         x - off(x, self.center)
     }
 

@@ -385,6 +385,10 @@ pub struct Tricks {
     due: bool,
     /// The course identified a short, unmarked hop at takeoff.
     pub short_hop: bool,
+    /// And one without the time for half a turn.
+    pub low_hop: bool,
+    /// The player has pushed sideways on it, and not only steered.
+    pub side_hop: bool,
     /// On a short hop the first release cue is for landing switch.
     half: bool,
     /// This spin began that way.

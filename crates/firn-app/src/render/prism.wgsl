@@ -245,10 +245,12 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,foot:f32,n:vec3f,rider:f32) -> vec3f {
         let takeoff = smoothstep(-.07,.21,-slope.z);
         let facing = mix(ice,mint,.5+.45*slope.x);
         snow += flatness*(.042*shoulder*facing + .069*takeoff*vec3f(.52,.88,1.));
+        let sign=jumpSigns(w.xz,foot);
+        let calm=1.-.7*sign.w;
         if amt>.5 {
             snow*=mix(1.,.78,song.timing.y);
-            snow+=tide(w,across,fogDistance,ray)*flatness*(.48+.51*snowLight);
-            snow+=lightWings(offset,w.xz,foot)*flatness;
+            snow+=tide(w,across,fogDistance,ray)*flatness*(.48+.51*snowLight)*calm;
+            snow+=lightWings(offset,w.xz,foot)*flatness*calm;
             snow+=catchLight(w.xz,foot)*flatness*song.timing.y;
         }
         let repeatZ=fract(z/20.);
@@ -276,11 +278,12 @@ fn glacier(source:vec3f,ray:vec3f,w:vec3f,foot:f32,n:vec3f,rider:f32) -> vec3f {
                 snow+=tint*stroke*(1.-smoothstep(-.15,.02,edge))*(.53+.45*song.gates[i][1].z);
             }
         }
+        snow+=sign.rgb*flatness;
         if song.reward.w>0. {
             snow+=gateStrike(w.xz,foot,song.reward)*flatness;
         }
         if song.snare.y>0. {
-            snow+=snareInk()*snareSnow(w.xz,foot)*flatness;
+            snow+=snareInk()*snareSnow(w.xz,foot)*flatness*calm;
         }
         if song.touchdown.w>0. {
             snow+=cutLight(w.xz,foot,song.touchdown,song.snow.w,vec3f(.35,.81,1.))*flatness;

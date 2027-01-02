@@ -22,6 +22,7 @@ pub(super) struct Laps {
     ascent: f64,
     /// Gate times for the parties from the uphill cabins, in cable order.
     gates: Vec<f64>,
+    approach: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -54,7 +55,26 @@ impl Laps {
             lift,
             ascent,
             gates,
+            approach: 0.,
         })
+    }
+
+    pub fn from_above(world: &World, gate: DVec2, finish: DVec2) -> Option<Self> {
+        let m = world.mountain();
+        for (i, start) in m.drops.iter().enumerate() {
+            if DVec2::from(start.at) == gate
+                || start.line.last().copied().map(DVec2::from) != Some(finish)
+            {
+                continue;
+            }
+            if let Some(metres) = m.route(i).position(|p| DVec2::from(p).distance(gate) < 8.)
+                && let Some(mut laps) = Self::new(world, start.at.into(), finish)
+            {
+                laps.approach = metres as f64;
+                return Some(laps);
+            }
+        }
+        None
     }
 
     /// What the skier with this place in the timetable wears: the clothes of somebody
@@ -89,7 +109,7 @@ impl Laps {
                     || (self.ascent - (self.gates[party] - gate)) * speed >= 196.
             })
             .map(|gate| {
-                let gate = gate + wait;
+                let gate = gate + wait + self.approach / speed;
                 let lap = ((near - gate) / self.ascent).round();
                 let start = gate + lap * self.ascent;
                 Descent {
@@ -107,6 +127,7 @@ fn a_slow_rider_finishes_passing_before_the_next_trip() {
         lift: 0,
         ascent: 42.,
         gates: vec![0., -14., -28.],
+        approach: 0.,
     };
     let look = PARTIES[0][0];
     // The two departures at 1 and 15 s are only 112 m apart at 8 m/s.

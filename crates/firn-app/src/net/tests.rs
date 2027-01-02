@@ -1130,7 +1130,10 @@ fn friends_on_different_mountains_get_the_mountain_before_the_weather() {
         let both = tell(&mut a, to, 1);
         assert!(both.contains(name) && both.contains(&weather));
         assert!(tell(&mut a, from, 1).contains(&weather));
-        assert!(tell(&mut a, from, 0).contains("other snow settings"));
+        let mismatch = tell(&mut a, from, 0);
+        assert!(mismatch.contains("versions or snow settings"));
+        assert!(mismatch.contains("same Firn build"));
+        assert!(mismatch.contains(&format!("v{}", crate::version::release())));
         assert!(!tell(&mut a, "unlisted", 0).contains("unlisted"));
     }
 }

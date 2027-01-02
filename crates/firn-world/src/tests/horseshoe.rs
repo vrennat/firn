@@ -28,8 +28,9 @@ fn crown_descents_keep_their_elevation_through_both_dock_approaches() {
     // snowfall both depend on the outlet below Icehouse.
     assert_eq!(w.mountain().heights, (1624., 3986.));
     for (x, z, elevation) in [
-        (2688, 384, 3780.748),
-        (2742, 492, 3690.604),
+        // The shared gate tips into Bowline above the fork.
+        (2688, 384, 3781.400),
+        (2742, 492, 3686.862),
         (2656, 1272, 2904.),
         (2656, 1312, 2883.200),
         (2616, 1278, 2900.880),
@@ -41,6 +42,26 @@ fn crown_descents_keep_their_elevation_through_both_dock_approaches() {
     ] {
         let y = f64::from(w.ground()[z / 2 * w.posts() + x / 2]);
         assert!((y - elevation).abs() < 0.01, "at {x}, {z}: {y} m");
+    }
+}
+
+#[test]
+fn bowline_descends_south_and_the_western_gully_drains() {
+    let w = snow();
+    let path = &w.mountain().drops[3];
+    assert_eq!(path.name, "Bowline");
+    // The shoulder interpolates easting between successive z coordinates.
+    let mut z = path.at.1;
+    for &(_, south) in &path.line {
+        assert!(south > z);
+        z = south;
+    }
+    // Snow against the western spur needs a way onto the fan below it.
+    for x in (2626_usize..=2642).step_by(2) {
+        for z in (1796..=1832).step_by(2) {
+            let at = |j: usize| w.ground()[j / 2 * w.posts() + x / 2];
+            assert!(at(z) > at(z + 4), "gully closes at {x}, {z}");
+        }
     }
 }
 

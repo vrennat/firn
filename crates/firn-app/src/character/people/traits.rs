@@ -13,12 +13,17 @@ pub struct Traits {
     pub chin: f32,
     /// Extra width at the sides and under the mouth, independent of the lips.
     jaw_width: f32,
+    /// Share by which the chin is wider by hand, out to the sides of the jaw.
+    chin_width: f32,
     /// How much farther down and ahead the chin is.
     pub chin_at: [f32; 2],
     /// Extra reach of the whole chin, including its underside.
     projection: f32,
     /// Share by which all below the eyes is longer.
     pub long: f32,
+    /// How much farther down the whole chin is. The face between it and the eyes takes
+    /// the stretch, so the chin stays as round as it was.
+    drop: f32,
     /// How sharp the edge of the jaw is from the ear to the chin.
     pub edge: f32,
     /// Fullness of the cheeks, and how far the cheekbones stand out.
@@ -31,9 +36,10 @@ pub struct Traits {
     /// Nose: share by which it is wider, longer by, higher bridge by, tip up by, and share
     /// by which it stands out less.
     pub nose: [f32; 5],
-    /// How much longer the nose and how much higher its tip is made by hand. It shifts
-    /// the lip and the bridge with it, where a preset only moves the nose.
-    reach: [f32; 2],
+    /// How much longer the nose, how much higher its tip and how much farther out all of
+    /// it is made by hand. It shifts the lip and the bridge with it, where a preset only
+    /// moves the nose.
+    reach: [f32; 3],
     /// Shares by which the lips are fuller and the mouth is wider.
     pub lips: f32,
     pub mouth: f32,
@@ -61,16 +67,18 @@ const MIDDLE: Traits = Traits {
     jaw: 0.,
     chin: 0.,
     jaw_width: 0.,
+    chin_width: 0.,
     chin_at: [0.; 2],
     projection: 0.,
     long: 0.,
+    drop: 0.,
     edge: 1.2,
     cheek: 0.,
     bone: 0.,
     broad_arch: 0.,
     ridge: 0.,
     nose: [0.; 5],
-    reach: [0.; 2],
+    reach: [0.; 3],
     lips: 0.,
     mouth: 0.,
     stretch: 0.,
@@ -285,7 +293,38 @@ impl Traits {
         t.brows[1] += 4.5 * sculpt.offset(5) + end(5, -6., 12.);
         t.nose[0] += 0.18 * sculpt.offset(6);
         t.nose[2] += 4.5 * sculpt.offset(7);
-        t.reach = [3.6 * sculpt.offset(14), 3.2 * sculpt.offset(15)];
+        // Later landmarks go evenly for three quarters of the way and far in the last one:
+        // by `low` and `high` more at their ends.
+        let far = |i: usize, even: f32, low: f32, high: f32| {
+            let at = sculpt.offset(i);
+            let last = ((at.abs() - 0.75) / 0.25).max(0.);
+            even * at + last * last * if at < 0. { -low } else { high }
+        };
+        t.reach = [
+            far(14, 3.6, 1.4, 1.5),
+            far(15, 3.2, 0.8, 2.4),
+            far(14, 0., 6., 13.),
+        ];
+        // A long nose with its tip down as well would run into the lip.
+        let down = t.reach[0] - t.reach[1];
+        if down > 5.6 {
+            t.reach[0] *= 5.6 / down;
+            t.reach[1] *= 5.6 / down;
+        }
+        // A narrow jaw leaves less room to widen the chin.
+        let room = 1. + sculpt.offset(0).clamp(-1., 0.);
+        t.chin_width = far(16, 0.20, 0.16, 0.30);
+        t.chin_width *= if t.chin_width > 0. { room } else { 1. };
+        // A very long face tapers on, down to a chin that would look pinched.
+        t.chin_width += 0.007 * far(17, 0., 0., 16.);
+        t.long += far(17, 0.05, 0.045, 0.);
+        t.drop = far(17, 0., 0., 16.);
+        t.cheek += far(18, 4., 3., 10.);
+        t.edge += far(19, 1.8, 0.8, 5.);
+        t.ridge += far(20, 2.6, 2., 5.5);
+        // Never so thin that nothing of them is left.
+        t.brows[0] += far(21, 1.5, 0.5, 4.).max(0.9 - t.brows[0]);
+        t.brows[2] += far(22, 1.6, 1.2, 3.);
         t.mouth += 0.14 * sculpt.offset(8);
         t.lips += 0.48 * sculpt.offset(9);
         t.stretch = end(8, -0.36, 0.36);
@@ -309,6 +348,9 @@ impl Traits {
         let jaw = step(48., -5., p.y) * step(-75., -40., p.y) * step(-50., -10., p.z);
         let chin = step(4., -22., p.y) * step(-70., -46., p.y) * step(36., 58., p.z);
         q.x *= 1. + self.jaw * jaw + (self.chin - 0.5 * self.jaw) * chin * step(40., 10., p.x);
+        if self.chin_width != 0. {
+            q.x *= 1. + self.chin_width * chin * step(78., 14., p.x);
+        }
         // The preset can shape the whole lower face. A jaw edit alone
         // fades out at the corners of the mouth and below the lower lip.
         let sides = step(27., 49., p.x).max(step(-3., -24., p.y));
@@ -355,13 +397,15 @@ impl Traits {
         let out = (p.z - 92.).max(0.) * step(20., 14., p.x);
         q.z -= flat * out * step(25., 32., p.y) * step(92., 66., p.y);
         q.y += up * bridge * step(33., 42., p.y) * step(60., 46., p.y);
-        if self.reach != [0.; 2] {
-            let [long, up] = self.reach;
-            let foot = step(30., 15., p.x) * front * step(5., 35., p.y) * step(78., 44., p.y);
+        if self.reach != [0.; 3] {
+            let [long, up, out] = self.reach;
+            let foot = step(30., 15., p.x) * front * step(-6., 35., p.y) * step(90., 44., p.y);
             q.y -= long * foot;
             q.z += 0.4 * long * foot * step(18., 4., p.x) * step(22., 33., p.y);
-            let tip = step(19., 5., p.x) * front * step(26., 42., p.y) * step(78., 46., p.y);
+            let tip = step(19., 5., p.x) * front * step(10., 42., p.y) * step(92., 46., p.y);
             q.y += up * tip;
+            let whole = step(24., 5., p.x) * front * step(15., 36., p.y) * step(62., 40., p.y);
+            q.z += out * whole;
         }
         // The mouth.
         let mouth = step(34., 25., p.x) * step(-9., 0., p.y) * step(25., 18., p.y) * front;
@@ -385,7 +429,7 @@ impl Traits {
         }
         // All below the eyes, down to the foot of the neck.
         let low = (68. - p.y).max(0.);
-        q.y -= self.long * low * step(-112., -50., p.y);
+        q.y -= (self.long * low + self.drop * step(70., -22., p.y)) * step(-112., -50., p.y);
         // The neck, around its middle.
         let thin = self.neck * step(-36., -66., p.y);
         q.x *= 1. - thin;

@@ -6,11 +6,11 @@ identifies the commit in the game and ships with a SHA-256 checksum alongside it
 For a source archive without Git metadata, set `FIRN_COMMIT` to the first eight
 hexadecimal digits of the source commit before building.
 
-## Preview builds
+## Version
 
-Set `FIRN_PREVIEW=1` throughout packaging and notarization to show **Preview**
-beside the version and commit. Leave it unset for a standard build.
-Both include [Afterglow](../docs/rhythm.md) and the decoder notices.
+Every installed build has a number of its own, in `Cargo.toml`, `Cargo.lock` and
+`macos/Info.plist`. Only the last part goes up, and no number is used twice.
+Builds include [Afterglow](../docs/rhythm.md) and the decoder notices.
 Keep the [Seafarer recordings](../README.md#soundtrack) out of the packages.
 The desktop game checks for local copies and caches missing tracks at runtime.
 

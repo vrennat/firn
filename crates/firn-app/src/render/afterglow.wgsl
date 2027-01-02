@@ -35,6 +35,9 @@ struct Lights {
     crystals: vec4f, // size, share left and right, grouping
     moon: vec4f, // across, height, radius, flat summits
     mood: vec4f, // tint
+    // Lip and landing: place (xz), seconds left and strength, then half the
+    // length and how unsure the place is.
+    signs: array<array<vec4f,2>,2>,
 }
 @group(0) @binding(1) var original: texture_2d<f32>;
 @group(0) @binding(2) var mountainDepth: texture_depth_multisampled_2d;

@@ -311,7 +311,7 @@ struct Tile {
 const TILE: usize = 24;
 
 /// Cuts a grid of `n` by `n` vertices into tiles.
-fn tiles(vertices: &[[f32; 6]], n: usize) -> (Vec<u32>, Vec<Tile>) {
+fn tiles(vertices: &[[f32; 6]], n: usize, contours: bool) -> (Vec<u32>, Vec<Tile>) {
     let mut indices = Vec::with_capacity(6 * n * n);
     let mut tiles = vec![];
     let starts = || (0..n - 1).step_by(TILE);
@@ -322,7 +322,18 @@ fn tiles(vertices: &[[f32; 6]], n: usize) -> (Vec<u32>, Vec<Tile>) {
             for i in x..(x + TILE).min(n - 1) {
                 let a = (j * n + i) as u32;
                 let b = a + n as u32;
-                for k in [a, b, a + 1, a + 1, b, b + 1] {
+                // Both diagonals span the same distance in plan. Join the
+                // closer heights so a snowy lip follows the contour instead
+                // of projecting one triangle down the wall in every cell.
+                let height = |k: u32| vertices[k as usize][1];
+                let corners = if contours
+                    && (height(a) - height(b + 1)).abs() < (height(b) - height(a + 1)).abs()
+                {
+                    [a, b, b + 1, a, b + 1, a + 1]
+                } else {
+                    [a, b, a + 1, a + 1, b, b + 1]
+                };
+                for k in corners {
                     let p = Vec3::from_slice(&vertices[k as usize]);
                     (low, high) = (low.min(p), high.max(p));
                     indices.push(k);
@@ -630,7 +641,7 @@ pub struct Far {
 impl Far {
     pub fn new(hill: &Hill) -> Self {
         let (vertices, axis) = grid(hill);
-        let (indices, tiles) = tiles(&vertices, axis.len());
+        let (indices, tiles) = tiles(&vertices, axis.len(), hill.world().is_some());
         let (map, heights) = hill.world().map(baked).unzip();
         let heights = heights.unwrap_or_default();
         Self {
@@ -1165,15 +1176,27 @@ mod tests {
     #[test]
     fn tiles_hold_every_triangle_once() {
         let n = 2 * TILE + 8;
-        let at = |i: usize| [(i % n) as f32 * 20., (i % 7) as f32, (i / n) as f32 * 20.];
+        let at = |i: usize| {
+            let (x, z) = (i % n, i / n);
+            [x as f32 * 20., (x.abs_diff(z) % 7) as f32, z as f32 * 20.]
+        };
         let vertices: Vec<[f32; 6]> = (0..n * n)
             .map(|i| std::array::from_fn(|k| at(i).get(k).copied().unwrap_or(0.)))
             .collect();
-        let (indices, tiles) = tiles(&vertices, n);
+        let (indices, tiles) = tiles(&vertices, n, true);
         assert_eq!(tiles.len(), 9);
         let faces: std::collections::HashSet<_> = indices.as_chunks::<3>().0.iter().collect();
         assert_eq!(faces.len(), 2 * (n - 1) * (n - 1));
         assert_eq!(indices.len(), 3 * faces.len());
+        let mut turned = 0;
+        for &[a, b, c] in faces {
+            if c == a + n as u32 + 1 {
+                turned += 1;
+            }
+            let edge = |i: u32| Vec3::from(at(i as usize)) - Vec3::from(at(a as usize));
+            assert!(edge(b).cross(edge(c)).y > 0.);
+        }
+        assert!(turned > 0 && turned < (n - 1).pow(2));
         for tile in &tiles {
             for &i in &indices[tile.indices.start as usize..tile.indices.end as usize] {
                 assert!(tile.middle.distance(Vec3::from(at(i as usize))) <= tile.radius - 180.);

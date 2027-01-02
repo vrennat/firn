@@ -48,18 +48,19 @@ pub fn recorded_by(other: Option<&str>) -> Option<String> {
     ))
 }
 
-fn label(commit: Option<&str>, preview: bool) -> String {
-    let id = id(commit);
-    let channel = if preview { "Preview " } else { "" };
-    format!("{channel}v{} · {id}", release())
+/// Our own builds carry the number of the next public release. This mark keeps
+/// them from being taken for it.
+const OWN: &str = if cfg!(feature = "private-tuning") {
+    " dev"
+} else {
+    ""
+};
+
+fn label(commit: Option<&str>) -> String {
+    format!("v{}{OWN} · {}", release(), id(commit))
 }
 
-pub static SCREEN_LABEL: LazyLock<String> = LazyLock::new(|| {
-    label(
-        option_env!("FIRN_COMMIT"),
-        option_env!("FIRN_PREVIEW") == Some("1"),
-    )
-});
+pub static SCREEN_LABEL: LazyLock<String> = LazyLock::new(|| label(option_env!("FIRN_COMMIT")));
 
 #[test]
 fn packaged_version_has_three_numbers() {
@@ -71,21 +72,14 @@ fn packaged_version_has_three_numbers() {
 
 #[test]
 fn screenshot_labels_distinguish_builds_of_the_same_release() {
-    let version = release();
+    let version = format!("{}{OWN}", release());
+    assert_eq!(label(Some("bc590e3")), format!("v{version} · bc590e3"));
     assert_eq!(
-        label(Some("1234abcd"), true),
-        format!("Preview v{version} · 1234abcd")
-    );
-    assert_eq!(
-        label(Some("bc590e3"), false),
-        format!("v{version} · bc590e3")
-    );
-    assert_eq!(
-        label(Some("1234abcd5678"), false),
+        label(Some("1234abcd5678")),
         format!("v{version} · 1234abcd")
     );
-    assert_eq!(label(None, false), format!("v{version} · dev"));
-    assert_eq!(label(Some("no stamp"), false), label(None, false));
+    assert_eq!(label(None), format!("v{version} · dev"));
+    assert_eq!(label(Some("no stamp")), label(None));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

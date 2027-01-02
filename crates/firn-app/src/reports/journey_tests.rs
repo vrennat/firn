@@ -248,3 +248,219 @@ fn a_yes_taken_back_deletes_what_still_waits() {
     }
     quiet(&receiver);
 }
+
+/// Every file below a folder.
+fn files(root: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(root).unwrap().map(|e| e.unwrap().path());
+    entries
+        .flat_map(|p| if p.is_dir() { files(&p) } else { vec![p] })
+        .collect()
+}
+
+/// The moments around a song at which a note can be written.
+#[derive(Clone, Copy, Debug)]
+enum Moment {
+    Paused,
+    JustOver,
+    CountingDown,
+    Results,
+    Unreadable,
+}
+
+/// A real note at that moment, with songs of these names, from the key to the
+/// report at the receiver. Returns the screen as the player sees it, the
+/// picture that arrived and everything in words that was kept or sent.
+fn note_at(moment: Moment, [song, artist, next]: [&str; 3]) -> (Vec<u8>, Vec<u8>, String) {
+    use crate::{controls::InputDevice, rhythm::song_at_its_end, ui::UiOverlay};
+    let receiver = Receiver::open();
+    let mut player = Player::new(&format!("titles-{moment:?}"));
+    let mut reporter = player.start(receiver.post());
+    let (game, mut rhythm) = song_at_its_end(&[&format!("music/{next}.mp3")]);
+    rhythm.plays(song, artist);
+    player.game = game;
+    player.game.settings.reports.share_reports = Some(true);
+    player.play(&mut reporter, vec![]);
+    let mut book = crate::logbook::Logbook::open(player.root.clone(), &player.game, String::new());
+    book.sends = reporter.sharing();
+    assert!(book.sends);
+
+    let game = &mut player.game;
+    match moment {
+        Moment::Paused => game.focus_lost(),
+        Moment::Unreadable => {
+            game.focus_lost();
+            rhythm.file(game, format!("music/{song}.mp3").into());
+            let until = Instant::now() + Duration::from_secs(5);
+            while game.status_banner.is_none() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(1));
+                rhythm.frame(game, true, true);
+            }
+        }
+        _ => {
+            rhythm.frame(game, true, true);
+            let results = game.results.as_mut().unwrap();
+            assert!(results.title == song && results.next.as_deref() == Some(next));
+            assert!(artist.is_empty() || results.artist == artist);
+            // Just over, they are only half faded in.
+            let half = matches!(moment, Moment::JustOver);
+            while results.shown() < if half { 0.5 } else { 1. } {
+                results.wait -= 0.01;
+            }
+            if !half {
+                results.wait = 0.;
+            }
+            if matches!(moment, Moment::Results) {
+                results.countdown = None;
+            }
+            game.transition_t = 1.;
+        }
+    }
+    let mut words = format!("{:?}\n", game.status_banner);
+
+    let gpu = pollster::block_on(crate::render::Gpu::new(&wgpu::Instance::default(), None));
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let size = [1280, 720];
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: size[0],
+        height: size[1],
+        present_mode: wgpu::PresentMode::Fifo,
+        desired_maximum_frame_latency: 2,
+        alpha_mode: wgpu::CompositeAlphaMode::Auto,
+        view_formats: vec![],
+        color_space: Default::default(),
+    };
+    let keyboard = InputDevice::KeyboardMouse;
+    let mut ui = UiOverlay::new_headless(&gpu, format);
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+    let seen = crate::render::texture(&gpu.device, "seen", size[0], size[1], 1, format, 1, usage);
+    let view = seen.create_view(&Default::default());
+    ui.draw_headless(&gpu, &view, size, 1., game, keyboard);
+    let seen = crate::capture::read_pixels(&gpu, &seen, seen.size());
+
+    book.begin_note(game, size, None);
+    let view = book.target(&gpu, &config).unwrap();
+    ui.draw_headless(&gpu, &view, size, 1., game, keyboard);
+    let ctx = egui::Context::default();
+    for events in [
+        vec![],
+        vec![egui::Event::Text("here".into())],
+        vec![enter()],
+    ] {
+        let raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let theme = crate::ui::theme::UiTheme::default();
+        let mut out = ctx.run_pass(raw, |ctx| {
+            book.show(ctx, &theme, game, keyboard, Default::default(), None);
+        });
+        out.textures_delta.clear();
+    }
+    assert!(!game.note_open);
+    let controls = crate::controls::test_controls(Default::default());
+    let until = Instant::now() + Duration::from_secs(5);
+    while book.noted.is_empty() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+        book.input(game, &controls, &mut Default::default(), size, None);
+    }
+    // The picture is ready when the next frames are drawn.
+    while !(files(&player.root.join("marks")).iter())
+        .any(|f| f.extension().is_some_and(|e| e == "png"))
+    {
+        assert!(Instant::now() < until);
+        gpu.device.poll(wgpu::PollType::Poll).unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let noted = std::mem::take(&mut book.noted);
+    words += &format!("{:?}\n", game.status_banner);
+    player.play(&mut reporter, noted);
+    let body = receiver.take(1).remove(0);
+    reporter.close(&player.game, vec![]);
+    book.shutdown();
+
+    for file in files(&player.root) {
+        words += &format!("{}\n", file.display());
+        if file.extension().is_none_or(|e| e != "png") {
+            words += &String::from_utf8_lossy(&std::fs::read(&file).unwrap());
+        }
+    }
+    let (head, parts) = body.split_at(body.iter().position(|&b| b == b'\n').unwrap() + 1);
+    let head = String::from_utf8(head.to_vec()).unwrap();
+    let lengths = head.split_whitespace().skip(6);
+    let lengths: Vec<usize> = lengths.map(|n| n.parse().unwrap()).collect();
+    let (text, picture) = parts.split_at(parts.len() - lengths[4]);
+    words += &(head + &String::from_utf8_lossy(text));
+    assert!(words.contains("FIRN1 note ") && lengths[3] == 0, "{words}");
+    assert!(!picture.is_empty(), "{words}");
+    assert!(words.contains("here"));
+    if let Some(out) = std::env::var_os("FIRN_NOTE_OUT") {
+        std::fs::write(
+            Path::new(&out).join(format!("{moment:?}-{song}-{artist}-{next}.png")),
+            picture,
+        )
+        .unwrap();
+    }
+    (seen, picture.to_vec(), words)
+}
+
+fn pixels(png: &[u8]) -> Vec<u8> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
+    let mut reader = decoder.read_info().unwrap();
+    let mut out = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut out).unwrap();
+    out
+}
+
+/// The most that one colour of one pixel differs, of 255.
+fn furthest(a: &[u8], b: &[u8]) -> u8 {
+    assert_eq!(a.len(), b.len());
+    (a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max()).unwrap_or(0)
+}
+
+fn enter() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    }
+}
+
+#[test]
+fn the_names_of_songs_stay_out_of_a_note_and_its_report() {
+    use Moment::*;
+    let (title, artist, next) = ("ZEBRA-TITLE", "ZEBRA-ARTIST", "ZEBRA-NEXT");
+    for (moment, artist) in [
+        (Paused, ""),
+        (Paused, artist),
+        (JustOver, ""),
+        (JustOver, artist),
+        (CountingDown, artist),
+        (Results, artist),
+        (Unreadable, ""),
+    ] {
+        let (seen, picture, words) = note_at(moment, [title, artist, next]);
+        assert!(!words.contains("ZEBRA"), "{moment:?}: {words}");
+        // Other names have to give the same picture but for some rounding,
+        // far too little to read. On the screen itself the results do name
+        // the song, and there they stand out.
+        let mut others = vec![["QUAIL", artist, next], [title, artist, "QUAIL"]];
+        if !artist.is_empty() {
+            others.push([title, "QUAIL", next]);
+        }
+        for names in others {
+            let (other, sent, _) = note_at(moment, names);
+            let strays = furthest(&pixels(&picture), &pixels(&sent));
+            assert!(strays <= 2, "{moment:?} {names:?}: {strays}");
+            let named = !matches!(moment, Paused | Unreadable);
+            let strays = furthest(&seen, &other);
+            let fits = if named { strays > 40 } else { strays <= 2 };
+            assert!(fits, "{moment:?} {names:?}: {strays} on screen");
+        }
+    }
+}

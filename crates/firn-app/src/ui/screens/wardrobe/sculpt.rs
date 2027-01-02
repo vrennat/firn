@@ -16,15 +16,19 @@ const IRIS: [(&str, [u8; 3]); 7] = [
 fn limits(feature: Feature) -> (&'static str, &'static str) {
     use Feature::*;
     match feature {
-        Jaw | Nose | Mouth => ("Narrow", "Wide"),
+        Jaw | ChinWidth | Nose | Mouth => ("Narrow", "Wide"),
         Chin => ("Recessed", "Forward"),
         Cheeks => ("Subtle", "Defined"),
         Spacing => ("Close", "Wide"),
         Opening => ("Narrow", "Open"),
         Brows | Bridge => ("Low", "High"),
-        NoseLength => ("Short", "Long"),
+        NoseLength | FaceLength => ("Short", "Long"),
         NoseTip => ("Down", "Up"),
-        Lips => ("Thin", "Full"),
+        Lips | CheekFullness => ("Thin", "Full"),
+        JawEdge => ("Soft", "Sharp"),
+        BrowRidge => ("Flat", "Strong"),
+        BrowThickness => ("Thin", "Thick"),
+        BrowArch => ("Straight", "Arched"),
         Lines | Freckles => ("None", "Full"),
         Balance => ("Masculine", "Feminine"),
         Iris => ("", ""),

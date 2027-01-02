@@ -11,9 +11,12 @@ use glam::DVec2;
 
 mod ink;
 mod near;
+mod park;
+mod trails;
 pub(super) use near::draw as minimap;
 mod key;
 mod relief;
+pub(crate) use relief::Charts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use relief::prepare_chart;
 mod stretch;
@@ -159,6 +162,7 @@ pub(super) fn draw(
         .map_or((game.map.centre, game.map.zoom), |ride| ride.framing());
     let view = Projection::fit(room, &sheet.model, centre, zoom, game.map.turn);
     let paint = p.with_clip_rect(room);
+    paint.rect_filled(room, 0., relief::PAPER);
     view.paint(&paint, sheet.texture.id());
     let mut cmd = if let Some(hit) = ink::paint(&paint, game, &view, s, theme.accent_warm()) {
         hit

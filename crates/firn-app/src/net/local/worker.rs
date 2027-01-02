@@ -1,4 +1,4 @@
-//! At most two extra physics threads for a mixed group. A pilot never
+//! At most three extra physics threads for a mixed group. A pilot never
 //! runs ahead of the player's clock. Keep just one frame in flight and
 //! give the hill back before the main thread can change the weather.
 
@@ -21,6 +21,7 @@ pub(super) struct Worker {
     send: mpsc::SyncSender<Step>,
     done: mpsc::Receiver<Box<Skier>>,
     running: bool,
+    pub waited: std::time::Duration,
 }
 
 impl Worker {
@@ -29,7 +30,7 @@ impl Worker {
             return vec![];
         }
         let cores = thread::available_parallelism().map_or(1, |n| n.get());
-        (1..cores.min(count))
+        (1..=cores.saturating_sub(1).min(count))
             .filter_map(|_| Self::start(Arc::clone(piste)))
             .collect()
     }
@@ -63,6 +64,7 @@ impl Worker {
             send,
             done,
             running: false,
+            waited: Default::default(),
         })
     }
 
@@ -92,7 +94,9 @@ impl Worker {
 
     pub fn finish(&mut self, slot: &mut SkierSlot) {
         if std::mem::take(&mut self.running) {
+            let start = std::time::Instant::now();
             slot.skier = self.done.recv().ok();
+            self.waited += start.elapsed();
             if slot.skier.is_none() {
                 slot.partner.leave();
             }

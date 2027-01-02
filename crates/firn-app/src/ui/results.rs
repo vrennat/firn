@@ -3,7 +3,14 @@ use super::theme::UiTheme;
 use crate::game::Results;
 use egui::{Align2, FontId, Painter, Rect, vec2};
 
-pub(super) fn paint(p: &Painter, theme: &UiTheme, results: &Results, screen: Rect, s: f32) {
+pub(super) fn paint(
+    p: &Painter,
+    theme: &UiTheme,
+    results: &Results,
+    named: bool,
+    screen: Rect,
+    s: f32,
+) {
     let size = vec2(368., 226.) * s;
     let card = Rect::from_min_size(screen.right_bottom() - size - vec2(28., 66.) * s, size);
     p.rect_filled(card, 7., theme.panel_bg());
@@ -20,8 +27,10 @@ pub(super) fn paint(p: &Painter, theme: &UiTheme, results: &Results, screen: Rec
         let at = card.min + vec2(x, y) * s - vec2(0., line.size().y * 0.5);
         p.galley(at, line, color);
     };
-    text(22., 26., 18., theme.text_primary(), &results.title);
-    text(22., 48., 13.5, theme.accent(), &results.artist);
+    if named {
+        text(22., 26., 18., theme.text_primary(), &results.title);
+        text(22., 48., 13.5, theme.accent(), &results.artist);
+    }
     text(22., 81., 13., theme.text_muted(), "Score");
     p.text(
         card.min + vec2(22., 112.) * s,

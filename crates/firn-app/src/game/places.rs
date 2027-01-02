@@ -52,7 +52,7 @@ pub struct Place {
     pub lines_are: &'static str,
     /// None until `cargo xtask world` has made its miniature.
     pub relief: Option<Arc<Relief>>,
-    pub(crate) chart: std::sync::OnceLock<Arc<egui::ColorImage>>,
+    pub(crate) chart: std::sync::OnceLock<crate::ui::screens::Charts>,
 }
 
 /// The home mountain, other ski areas and finally the Test Hill.

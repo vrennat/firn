@@ -21,7 +21,7 @@
     // A small wide camera on a pole behind the skier's shoulder.
     action: (
         worn: false, back: 3.75, up: 1.54, side: 0.0, ahead: 3.6, tilt: 0.0, level: 0.22,
-        lens: (fov: 76.0, widen: 30.0, bend: 0.48),
+        lens: (fov: 64.0, widen: 30.0, bend: 0.88),
         closer: 1.5, lower: 0.47, dip: 11.0,
         spring: 7.4, carry: 7.0, trail: 2.5, flex: 0.0028,
         roll: 0.064, inside: 0.80, glance: 0.26, beside: 0.80, aloft: 1.00,

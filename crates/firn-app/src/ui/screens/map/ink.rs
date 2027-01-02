@@ -3,6 +3,7 @@
 use super::*;
 use crate::game::trail::TrailPoint;
 
+mod names;
 mod routes;
 mod visitors;
 
@@ -162,15 +163,18 @@ fn lines(p: &Painter, game: &GameSession, view: &Projection, s: f32, projected: 
             // Lay the selected route over the lift cables at crossings.
             cables(p, view, game, s);
         }
-        let weight = if active { 3.8 } else { 1.7 } * s;
+        let zoom = (view.px / s / 0.36).clamp(0., 1.);
+        let weight = if active { 3.35 - zoom } else { 2.35 - zoom } * s;
         let ink = if active {
             ROUTE
         } else {
-            Color32::from_rgb(63, 89, 109)
+            game.drop_infos
+                .get(i)
+                .map_or(INK, |info| trails::colour(info, place.line_kinds[i]))
         };
         p.add(Shape::line(
             points.clone(),
-            Stroke::new(weight + 1.9 * s, PAPER),
+            Stroke::new(weight + 1.1 * s, PAPER),
         ));
         if active || place.line_kinds[i] != LineKind::Freeride {
             p.add(Shape::line(points.clone(), Stroke::new(weight, ink)));
@@ -240,29 +244,6 @@ fn trail(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
     p.extend(colour);
 }
 
-/// At ski scale the planned jump lips, rails and boxes matter. Keep them
-/// off the smaller sheet, where a run may be only a few pixels wide.
-fn features(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
-    if view.px < 1.3 * s {
-        return;
-    }
-    let lip = |ends| {
-        p.line_segment(ends, Stroke::new(3.7 * s, PAPER));
-        p.line_segment(ends, Stroke::new(1.9 * s, ROUTE));
-    };
-    for jump in &game.mapped_place().lips {
-        lip(jump.map(|pt| view.at(pt)));
-    }
-    let spot = |v: DVec3| view.at(DVec2::new(v.x, v.z));
-    for rail in game.ride.hill.rails() {
-        let pts: Vec<_> = (0..=8)
-            .map(|i| spot(rail.at(f64::from(i) * rail.length() / 8.).p))
-            .collect();
-        p.add(Shape::line(pts.clone(), Stroke::new(4. * s, PAPER)));
-        p.add(Shape::line(pts, Stroke::new(2. * s, INK)));
-    }
-}
-
 fn gates(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
     if let Some(e) = &game.expedition {
         for (i, [a, b]) in e.flags.iter().enumerate() {
@@ -291,12 +272,15 @@ fn gates(p: &Painter, game: &GameSession, view: &Projection, s: f32) {
 fn numbers(
     p: &Painter,
     projected: &[Vec<Pos2>],
-    selected: usize,
+    game: &GameSession,
     motion: Option<egui::Id>,
     s: f32,
     occupied: &mut Vec<Pos2>,
+    (mut labels, gates): (Vec<Rect>, Vec<Option<Pos2>>),
 ) -> Option<usize> {
-    let mut hit = None;
+    let selected = game.map.preview_run();
+    let mut name_hit = None;
+    let mut badge_hit = None;
     let (now, hover, click) = p.ctx().input(|i| {
         let click = i
             .pointer
@@ -307,10 +291,28 @@ fn numbers(
     });
     let room = p.clip_rect().shrink(13. * s);
     for i in std::iter::once(selected).chain((0..projected.len()).filter(|i| *i != selected)) {
-        if let Some(at) = routes::number_at(&projected[i], room, occupied, 28. * s) {
+        let active = i == selected;
+        let title = &game.mapped_place().lines[i].0;
+        if let Some(label) = names::place(p, projected, i, title, s, active, &labels) {
+            if click.is_some_and(|pt| label.contains(pt)) {
+                name_hit = Some(i);
+            }
+            labels.push(label.bounds);
+            label.reserve(s, occupied);
+            continue;
+        }
+        let gate = gates[i];
+        if let Some(up) = gate {
+            let leader = [up, projected[i][0]];
+            p.line_segment(leader, Stroke::new(2. * s, PAPER));
+            p.line_segment(leader, Stroke::new(s, INK));
+        }
+        if let Some(at) = gate.or_else(|| routes::number_at(&projected[i], room, occupied, 28. * s))
+        {
             occupied.push(at);
+            labels.push(Rect::from_center_size(at, vec2(25., 25.) * s));
             if click.is_some_and(|pt| pt.distance(at) < 13. * s) {
-                hit = Some(i);
+                badge_hit = Some(i);
             }
             let (fg, bg) = if i == selected {
                 (PAPER, ROUTE)
@@ -338,7 +340,7 @@ fn numbers(
             );
         }
     }
-    hit
+    name_hit.or(badge_hit)
 }
 
 /// A meeting place can have sending and receiving platforms on either
@@ -351,9 +353,9 @@ fn stations(
     avoid: &[Pos2],
     routes: &[Vec<Pos2>],
     lake: Option<Rect>,
-) {
+) -> Vec<Rect> {
     let Some(world) = game.ride.hill.world() else {
-        return;
+        return Vec::new();
     };
     let room = p.clip_rect().shrink(4. * s);
     let run = game.map.preview_run();
@@ -476,10 +478,12 @@ fn stations(
         labels.push((rect, fill, name));
     }
     // Turning the mountain can bring a later leader across an earlier name.
+    let areas = labels.iter().map(|(r, _, _)| *r).collect();
     for (rect, fill, name) in labels {
         p.rect_filled(rect, 4., fill);
         p.galley(rect.center() - name.size() * 0.5, name, PAPER);
     }
+    areas
 }
 
 pub(super) fn paint(
@@ -497,7 +501,16 @@ pub(super) fn paint(
         .collect();
     lines(p, game, view, s, &projected);
     let lake = landmarks(p, view, game, s);
-    features(p, game, view, s);
+    if view.px > 0.21 * s {
+        let room = p.clip_rect().expand(32. * s);
+        relief::sheet(p.ctx(), game).details.draw(
+            p,
+            |at| view.at(at),
+            |at| room.contains(view.at(at)),
+            s,
+            None,
+        );
+    }
     gates(p, game, view, s);
     trail(p, game, view, s);
 
@@ -542,8 +555,32 @@ pub(super) fn paint(
     let rider = visitors::paint(p, positions, &live, map.target, here, s, &mut avoid);
     let motion = (!game.settings.ui.reduced_motion)
         .then(|| egui::Id::unique(("route numbers", &game.mapped_place().id)));
-    let run = numbers(p, &projected, map.preview_run(), motion, s, &mut avoid);
-    stations(p, game, view, s, &avoid, &projected, lake);
+    let gates = names::gates(
+        &projected,
+        &game.mapped_place().line_kinds,
+        p.clip_rect().shrink(13. * s),
+        s,
+        &mut avoid,
+    );
+    let mut labels = stations(p, game, view, s, &avoid, &projected, lake);
+    labels.extend(lake);
+    for &r in &labels {
+        names::reserve(r, s, &mut avoid);
+    }
+    if view.px > 0.21 * s {
+        avoid.extend(
+            game.mapped_place()
+                .lips
+                .iter()
+                .map(|[a, b]| view.at((*a + *b) * 0.5)),
+        );
+    }
+    labels.extend(
+        avoid
+            .iter()
+            .map(|&pt| Rect::from_center_size(pt, vec2(19., 19.) * s)),
+    );
+    let run = numbers(p, &projected, game, motion, s, &mut avoid, (labels, gates));
     if let Some(ascent) = map.ascent {
         let (a, b, t) = ascent.span(game);
         let grip = view.at(a).lerp(view.at(b), t);

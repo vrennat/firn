@@ -1592,7 +1592,7 @@ fn sideways_short_hop_survives_the_push_but_ends_on_snow() {
     sim.skier.control.flight.air = firn_sim::sim::TICK;
     sim.skier.control.flight.left = 0.8;
     hill.hop(sim, InputFrame::default());
-    for air in [0.1, 0.2] {
+    for air in [0.15, 0.2] {
         sim.skier.control.flight.air = air;
         assert_eq!(hill.hop(sim, push), push);
         assert!(sim.skier.tricks.short_hop);
@@ -1600,6 +1600,24 @@ fn sideways_short_hop_survives_the_push_but_ends_on_snow() {
     sim.skier.control.flight.air = 0.;
     hill.hop(sim, InputFrame::default());
     assert!(!sim.skier.tricks.short_hop);
+}
+
+#[test]
+fn a_tap_without_time_for_half_a_turn_bends_and_comes_back() {
+    let hill = Slope::cut(&[], 13., &drift_chart(), SEED);
+    let mut ride = hill.ride();
+    let sim = &mut ride.sim;
+    let push = InputFrame::from_axes(1., 0., 0., 0., Buttons::SIDE_SPIN);
+    sim.skier.control.flight.air = firn_sim::sim::TICK;
+    sim.skier.control.flight.left = 0.45;
+    let start = hill.hop(sim, push);
+    // It shows at once, but is no throw.
+    assert!(start.steer() > 0.3 && start.steer() < sim.skier.tune.tricks.push[0]);
+    assert!(sim.skier.tune.tricks.bends[0] > 0.25);
+    sim.skier.control.flight.air = 0.35;
+    sim.skier.control.flight.left = 0.02;
+    hill.hop(sim, InputFrame::default());
+    assert!(sim.skier.tune.tricks.bends[0] < 0.05);
 }
 
 #[test]

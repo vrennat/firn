@@ -51,6 +51,9 @@ struct Frame {
     landing: vec4f, // centre xz, offset in metres, inverse radius squared
     sight: vec4f, // skier uv, view depth and picture height there (m), zero outside chase range
     dye: array<DyeLane, 4>,
+    lineTiles: array<array<vec4u, 24>, 5>,
+    lampTiles: array<vec4u, 32>,
+    dyeBounds: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -317,13 +320,14 @@ fn warmLamps(p: vec3f, n: vec3f, gloss: f32) -> vec3f {
     if frame.lamps[0].w == 0. {
         return total;
     }
+    let bin = vec3u(clamp(p * .08 + 16., vec3f(0.), vec3f(31.)));
+    var lights = frame.lampTiles[bin.x].x & frame.lampTiles[bin.y].y & frame.lampTiles[bin.z].z;
     let away = length(p);
     let v = -p / max(away,.01);
-    for (var i = 0; i < 16; i++) {
+    while lights != 0u {
+        let i = firstTrailingBit(lights);
+        lights &= lights - 1u;
         let lamp = frame.lamps[i];
-        if lamp.w == 0. {
-            break;
-        }
         let flood = lamp.w<0.;
         let reach = select(11.+13.*lamp.w,48.,flood);
         // They come by distance: the rest are out of reach too.

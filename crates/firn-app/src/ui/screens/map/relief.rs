@@ -7,15 +7,39 @@ use egui::{ColorImage, TextureHandle, TextureOptions};
 use glam::Vec3;
 use std::sync::Arc;
 
+/// Both textures and the matching ground geometry are built at load.
+pub(crate) struct Charts {
+    full: Arc<ColorImage>,
+    disc: Arc<ColorImage>,
+    details: Arc<park::Details>,
+}
+
 #[derive(Clone)]
 pub(super) struct Sheet {
     id: &'static str,
     pub model: Arc<Relief>,
     pub texture: TextureHandle,
+    pub details: Arc<park::Details>,
 }
 
 pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
-    let key = egui::Id::unique("mountain_sheet");
+    cached(ctx, game, egui::Id::unique("mountain_sheet"), |images| {
+        &images.full
+    })
+}
+
+pub(super) fn disc(ctx: &egui::Context, game: &GameSession) -> Sheet {
+    cached(ctx, game, egui::Id::unique("disc_sheet"), |images| {
+        &images.disc
+    })
+}
+
+fn cached(
+    ctx: &egui::Context,
+    game: &GameSession,
+    key: egui::Id,
+    select: fn(&Charts) -> &Arc<ColorImage>,
+) -> Sheet {
     let id = game.ride.place();
     if let Some(sheet) = ctx.data(|data| data.get_temp::<Sheet>(key))
         && sheet.id == id
@@ -23,7 +47,7 @@ pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
         return sheet;
     }
     let place = game.mapped_place();
-    let image = chart(place, &game.ride.hill);
+    let image = select(chart(place, &game.ride.hill)).clone();
     let texture = ctx.load_texture(
         "mountain relief",
         egui::ImageData::Color(image),
@@ -33,6 +57,7 @@ pub(super) fn sheet(ctx: &egui::Context, game: &GameSession) -> Sheet {
     let sheet = Sheet {
         id: &place.id,
         texture,
+        details: chart(place, &game.ride.hill).details.clone(),
         model: game
             .mapped_place()
             .relief
@@ -102,7 +127,7 @@ fn lake(depth: f32) -> Vec3 {
     shallows.lerp(deep, (depth / 24.).clamp(0., 1.).sqrt())
 }
 
-// Both maps use the same contour texture. Bake it once on the loading
+// Both maps use the same terrain samples. Bake them together on the loading
 // thread so dropping in does not start a million terrain samples.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn prepare_chart(hill: &Hill) {
@@ -115,14 +140,13 @@ pub(crate) fn prepare_chart(hill: &Hill) {
     }
 }
 
-fn chart(place: &Place, hill: &Hill) -> Arc<ColorImage> {
-    place
-        .chart
-        .get_or_init(|| Arc::new(raster(place, hill)))
-        .clone()
+fn chart<'a>(place: &'a Place, hill: &Hill) -> &'a Charts {
+    place.chart.get_or_init(|| raster(place, hill))
 }
 
-fn raster(place: &Place, hill: &Hill) -> ColorImage {
+pub(super) const PAPER: Color32 = Color32::from_rgb(244, 240, 223);
+
+fn raster(place: &Place, hill: &Hill) -> Charts {
     let size = place.size.as_vec2();
     let world = hill.world();
     let shapes = hill.shapes();
@@ -158,9 +182,11 @@ fn raster(place: &Place, hill: &Hill) -> ColorImage {
             heights.push(y);
         }
     }
+    let floors = world.map(|world| trails::paint(place, world, w, h, step));
     let spacing = spacing(place);
     let horseshoe = place.id == "horseshoe";
     let mut pixels = Vec::with_capacity(w * h);
+    let mut disc = Vec::with_capacity(w * h);
     // Low northwesterly light. A second, coarser normal makes the large
     // folds readable even when individual rolls are smaller than a pixel.
     let mut horizon = vec![f32::NEG_INFINITY; w];
@@ -192,7 +218,7 @@ fn raster(place: &Place, hill: &Hill) -> ColorImage {
                 (l.tree_density.min(1.), l.rock)
             });
             let lit = (light * 0.85 + 0.36 - cast * 0.17).clamp(0., 1.);
-            let snow = Vec3::new(104., 139., 171.).lerp(Vec3::new(255., 253., 243.), lit);
+            let snow = Vec3::new(111., 143., 168.).lerp(Vec3::new(240., 241., 229.), lit);
             let crag = Vec3::new(56., 77., 104.).lerp(Vec3::new(184., 185., 182.), lit);
             let glade = Vec3::new(48., 90., 99.).lerp(Vec3::new(154., 188., 167.), lit);
             let color = snow
@@ -208,17 +234,41 @@ fn raster(place: &Place, hill: &Hill) -> ColorImage {
                 * ink
                 * (rise / 0.10).min(1.)
                 * (spacing / (rise * 3.).max(0.01)).min(1.);
-            let c = color.lerp(Vec3::new(38., 68., 87.), contour);
-            let c = if horseshoe
+            let c = color.lerp(Vec3::new(38., 68., 87.), contour * 0.65);
+            let c = if let Some(floors) = &floors {
+                floors[j * w + i].shade(c, lit, contour)
+            } else {
+                c
+            };
+            // Preserve the landforms without letting outcrops and contour
+            // ticks compete with the paths at riding speed.
+            let small = Vec3::new(164., 186., 202.)
+                .lerp(Vec3::new(249., 249., 241.), lit)
+                .lerp(crag, rock * 0.33)
+                .lerp(glade, trees.sqrt() * 0.69)
+                .lerp(Vec3::new(38., 68., 87.), contour * 0.3);
+            let (c, small) = if horseshoe
                 && let Some(m) = world
                 && let Some(water) = firn_sim::terrain::Terrain::water(
                     m,
                     (i as f64 + 0.5) * f64::from(step),
                     (j as f64 + 0.5) * f64::from(step),
                 ) {
-                lake(water.depth as f32)
+                let water = lake(water.depth as f32);
+                (water, water)
             } else {
-                c
+                (c, small)
+            };
+            disc.push(Color32::from_rgb(
+                small.x as u8,
+                small.y as u8,
+                small.z as u8,
+            ));
+            let edge = i.min(w - 1 - i).min(j.min(h - j));
+            let c = if edge < 3 {
+                Vec3::new(88., 112., 122.)
+            } else {
+                Vec3::new(244., 240., 223.).lerp(c, ((edge - 3) as f32 / 32.).min(1.))
             };
             pixels.push(Color32::from_rgb(c.x as u8, c.y as u8, c.z as u8));
         }
@@ -231,12 +281,53 @@ fn raster(place: &Place, hill: &Hill) -> ColorImage {
             let z = (tree.position.z / f64::from(step)) as usize;
             if x + 1 < w && z + 1 < h {
                 let k = z * w + x;
+                disc[k] = disc[k].gamma_multiply(0.91).to_opaque();
                 pixels[k] = pixels[k].gamma_multiply(0.94).to_opaque();
-                pixels[k + 1 + w] = Color32::from_rgb(72, 115, 117);
+                pixels[k + 1 + w] = Color32::from_rgb(72, 115, 100);
+                if x > 5 && z > 6 && x + 6 < w && (x + z * 9).is_multiple_of(7) {
+                    for (row, half) in [0, 1, 1, 2, 1, 2, 3].into_iter().enumerate() {
+                        for i in -half..=half {
+                            pixels[(z + row - 6) * w + x.wrapping_add_signed(i)] = if i < 0 {
+                                Color32::from_rgb(71, 119, 102)
+                            } else {
+                                Color32::from_rgb(30, 75, 69)
+                            };
+                        }
+                    }
+                }
             }
         }
     }
-    ColorImage::new([w, h], pixels)
+    drop(floors);
+    // Ease the gridded boundary of clearings before inking the banks.
+    let mut row = vec![Color32::TRANSPARENT; w];
+    for j in 1..h - 1 {
+        let mut prev = disc[j * w];
+        for (i, above) in row.iter_mut().enumerate().take(w - 1).skip(1) {
+            let k = j * w + i;
+            let c = disc[k];
+            let neighbours = [
+                prev,
+                disc[k + 1],
+                if j == 1 { disc[i] } else { *above },
+                disc[k + w],
+            ];
+            let smooth = |ch: fn(Color32) -> u8| {
+                let n: u16 = neighbours.map(|v| u16::from(ch(v))).iter().sum();
+                ((n + u16::from(ch(c)) * 4) / 8) as u8
+            };
+            *above = c;
+            prev = c;
+            disc[k] = Color32::from_rgb(smooth(|c| c.r()), smooth(|c| c.g()), smooth(|c| c.b()));
+        }
+    }
+    let details = Arc::new(park::Details::new(place, hill));
+    details.bands.bake(place, hill, &mut disc, w, step);
+    Charts {
+        details,
+        full: Arc::new(ColorImage::new([w, h], pixels)),
+        disc: Arc::new(ColorImage::new([w, h], disc)),
+    }
 }
 
 #[test]
