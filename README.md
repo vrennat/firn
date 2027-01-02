@@ -6,9 +6,9 @@ Alderhorn, three terrain parks, offline skiers and two-player skiing.
 
 https://github.com/user-attachments/assets/79ad134e-5807-4bd7-8346-f835b7413a5d
 
-## Play Firn 0.1.0
+## Play Firn 0.1.2
 
-[Download for Apple silicon](https://github.com/vrennat/firn/releases/download/v0.1.0/Firn-Mac-arm64.zip) · [Download for Windows x64](https://github.com/vrennat/firn/releases/download/v0.1.0/Firn-Windows-x86_64.zip) · [Release notes and checksums](https://github.com/vrennat/firn/releases/tag/v0.1.0)
+[Download for Apple silicon](https://github.com/vrennat/firn/releases/download/v0.1.2/Firn-Mac-arm64.zip) · [Download for Windows x64](https://github.com/vrennat/firn/releases/download/v0.1.2/Firn-Windows-x86_64.zip) · [Release notes and checksums](https://github.com/vrennat/firn/releases/tag/v0.1.2)
 
 - **Mac** — Unzip, move `Firn.app` to Applications and open it. The app is
   signed and notarized.
@@ -16,13 +16,13 @@ https://github.com/user-attachments/assets/79ad134e-5807-4bd7-8346-f835b7413a5d
   run `Firn.exe`. You'll need a Vulkan driver. Windows may warn you because
   the executable is unsigned.
 
-The first public build is free. Create a skier, pick a pair of skis and go
-anywhere on Alderhorn. [Earn more gear](#earning-gear) as you ski. If you
+Firn is free. Create a skier, pick a pair of skis and go anywhere on
+Alderhorn or Horseshoe. [Earn more gear](#earning-gear) as you ski. If you
 want to build your own snow sports game, [start with a turn](#make-a-turn-in-code).
 
 ## Play the desktop preview
 
-Both skiers should use the same [Mac or Windows preview](https://github.com/vrennat/firn/releases/tag/preview).
+To try what comes next, both skiers should use the same [Mac or Windows preview](https://github.com/vrennat/firn/releases/tag/preview).
 Choose [Ski together](#two-computers-one-mountain) to invite a friend online.
 For a solo ride, choose a song under [Afterglow](docs/rhythm.md) on the title
 screen. The preview plays the [soundtrack](#soundtrack) by default.
@@ -178,12 +178,12 @@ snow run past the skier, use `--capture spray-sluff` with
 
 Use the same build and open **Ski together** on the title screen.
 
-- **Online by invitation** (desktop builds from this branch) — Choose
+- **Online by invitation** (desktop) — Choose
   **Host online** and **Copy invite**. Send the code privately to one friend.
   They choose **Join online**, **Paste**, then **Join**. The first person
   to use the code gets the spot. The code expires after two minutes.
   Cloudflare relays the game for up to an hour. Neither player needs a VPN
-  or an open router port. The 0.1.0 download predates online invites.
+  or an open router port.
 - **With Tailscale on Mac or Windows** — Both computers need to be
   on the same trusted Tailscale network and able to reach each other on
   TCP port 47811. Pick **Host with Tailscale** on one computer and **Join
