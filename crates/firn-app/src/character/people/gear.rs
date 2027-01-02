@@ -402,10 +402,6 @@ fn poles(w: &Wearer) -> Piece {
             (y(length), 0.0020),
         ];
         out.cord(&tip, cols, look(Slot::PoleShaft, -0.2, 0.2));
-        if w.detail == Detail::Far {
-            continue;
-        }
-        // The basket: a hub and a dish with arms.
         let deep = length - crate::poles::BASKET as f32;
         let dish = [
             (0.024, 0.0095),
@@ -417,6 +413,18 @@ fn poles(w: &Wearer) -> Piece {
             (-0.008, 0.0100),
         ];
         let wide = (basket_radius(style) / 0.053) as f32;
+        if w.detail == Detail::Far {
+            // Only its outline is left from here.
+            let rows = [(0.004, 0.0115), (-0.002, 0.053 * wide), (-0.008, 0.0100)];
+            let rows = rows.map(|(up, r)| (y(deep - up), r));
+            out.cord(&rows, 6, |p, n, q| {
+                let mut c = look(Slot::Basket, -0.2, -0.2)(p, n, q);
+                (c.snow, c.open) = (0.8, 0.9);
+                c
+            });
+            continue;
+        }
+        // A hub and a dish with arms.
         let rows = dish.map(|(up, r)| (y(deep - up), if r > 0.012 { r * wide } else { r }));
         out.cord(&rows, if near { 14 } else { 9 }, |p, n, q| {
             let mut c = look(Slot::Basket, -0.2, -0.2)(p, n, q);

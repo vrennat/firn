@@ -8,8 +8,10 @@ hexadecimal digits of the source commit before building.
 
 ## Version
 
-Every installed build has a number of its own, in `Cargo.toml`, `Cargo.lock` and
-`macos/Info.plist`. Only the last part goes up, and no number is used twice.
+The number in `Cargo.toml`, `Cargo.lock` and `macos/Info.plist` goes up only when
+a release is published. Set `FIRN_NIGHTLY=1` while building a public nightly. It
+then shows **nightly** between the number and the commit. Leave it unset for a
+release.
 Builds include [Afterglow](../docs/rhythm.md) and the decoder notices.
 Keep the [Seafarer recordings](../README.md#soundtrack) out of the packages.
 The desktop game checks for local copies and caches missing tracks at runtime.

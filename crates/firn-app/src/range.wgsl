@@ -56,20 +56,44 @@ fn stormBank(p:vec3f,c:vec3f,d:f32)->vec3f{
     let wisps=field(q*vec2f(.00132,.00311)+roll.yz*1.6).x;
     let squall=smoothstep(.0004,.0055,frame.weather.y);
     let base=2050.+350.*squall+470.*(roll.x-.5)+85.*(wisps-.5);
+    // In driving snow the deck and a fully obscured ridge have one colour.
+    // Only the shoulders above gaps in the bank still show through.
+    let storm=smoothstep(.002,.005,frame.weather.y)*smoothstep(.55,.8,frame.sun.w);
+    var glimpse=c;
+    if storm>0. {
+        let deck=mix(overcastDeck(p/d),vec3f(.011,.019,.036),frame.head.w);
+        let height=frame.eye.y+p.y-frame.baked.x;
+        let high=smoothstep(-230.,430.,height-base+400.*(wisps-.5));
+        let gap=smoothstep(.08,.82,roll.w+.54*(wisps-.5));
+        let exposed=smoothstep(2490.,2950.,height);
+        let reach=1.-smoothstep(5400.,10200.,d);
+        glimpse=mix(deck,min(c,deck),.41*high*gap*reach*exposed);
+        if storm>=1. {return glimpse;}
+    }
     let low=frame.eye.y+min(0.,p.y)-frame.baked.x-base;
     let rise=max(abs(p.y),1.);
     let bank=saturate((bankColumn(low+rise)-bankColumn(low))/rise);
     let extinction=.00010+.00020*squall+bank*(.00024+.00036*squall)*(.55+.72*roll.x);
     let mist=bankLight(p/d)*(.90+.09*roll.x);
     // Falling snow hides the far peaks as it hides the slope in front of them.
-    return mix(mist,c,exp(-d*(extinction+curtain(p))));
+    return mix(mix(mist,c,exp(-d*(extinction+curtain(p)))),glimpse,storm);
 }
 
 fn rangeColor(s:Summit,geom:vec3f)->vec4f{
+    let dx=dpdx(s.p);
+    let dy=dpdy(s.p);
     let w=s.p+frame.eye.xyz;
     let half=.5*frame.baked.y;
     let edge=abs(w.xz-half)-half;
     let outside=max(edge.x,edge.y);
+    // At 1400 m even the thinnest sheet of heavy snow transmits
+    // less than .001. Only high shoulders beyond the apron can emerge.
+    let whiteout=frame.weather.y>=.005 && frame.sun.w>=.8 && frame.sea.y==0. && dot(s.p,s.p)>=1400.*1400.;
+    var deck=vec3f(0.);
+    if whiteout {
+        deck=mix(overcastDeck(normalize(s.p)),vec3f(.011,.019,.036),frame.head.w);
+        if dot(s.p,s.p)<=2300.*2300. || outside<=1400. || w.y-frame.baked.x<=2490. || frame.baked.z<=0. {return vec4f(deck,1.);}
+    }
     // Follow the same skylight and shadows as the snow on the clipmap.
     // As the dense grid grows past its original half-width (Grid in
     // range.rs), move the lighting transition out onto the apron too.
@@ -107,7 +131,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
     // rock, or snow appears there at once. Further off more and more rock shows.
     let afar=smoothstep(1400.,2700.,rangeRadius(w.xz));
     let rock=mix(steep(n.y),1.,afar);
-    let c=alpineFace(w,n,sun,snow,rock,afar*(.045-.18*sheltered),dpdx(s.p),dpdy(s.p));
+    let c=alpineFace(w,n,sun,snow,rock,afar*(.045-.18*sheltered),dx,dy);
     // Fog and snow form banks over the outer divide. Blend out the
     // skier's local visibility as the ray enters that part of the range.
     var bank=0.;
@@ -122,6 +146,7 @@ fn rangeColor(s:Summit,geom:vec3f)->vec4f{
             if bank>=1. {return vec4f(veiledRange,1.);}
         }
     }
+    if whiteout {return vec4f(mix(deck,veiledRange,bank),1.);}
     return vec4f(mix(rangeAir(s.p,c,n,land.xyz),veiledRange,bank),1.);
 }
 

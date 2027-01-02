@@ -26,6 +26,9 @@ pub fn fixtures(world: &World, mut add: impl FnMut(Fixture)) {
     for course in &world.mountain().courses {
         let site = Site { world, course };
         site.start(&mut add);
+        if course.id == "horseshoe/fall-line" {
+            site.hut(&mut add);
+        }
         site.nets(&mut add);
         site.finish(&mut add);
     }
@@ -120,6 +123,44 @@ impl Site<'_> {
         }
         self.banner(add, s, half + 0.3, (2.75, 3.4), 0);
     }
+    // Open uphill so the chair path leads straight between the push rails.
+    // The ridge of the snow roof follows the pitch of the start ramp.
+    fn hut(&self, add: &mut impl FnMut(Fixture)) {
+        let s = self.course.start;
+        let roof = |at, u: f64| {
+            self.at(at, 0., 4.45 - 0.37 * u.abs())
+                + (self.at(s, u, 0.) - self.at(s, 0., 0.)).with_y(0.)
+        };
+        for side in [-1., 1.] {
+            let u = side * super::WAND;
+            for at in [s - 6., s - 3., s] {
+                bar(add, self.at(at, u, -0.3), roof(at, u), 0.11, Wood);
+                bar(add, roof(at, 0.), roof(at, side * 2.15), 0.13, Wood);
+            }
+            for h in [0., 0.32, 0.64, 0.96] {
+                let row = |up| [self.at(s - 6., u, up), self.at(s, u, up)];
+                let [a, b] = row(h - 0.28);
+                let [c, d] = row(h);
+                panel(add, [a, b, c, d], Wood);
+            }
+            let edge = side * 2.25;
+            for at in [s - 6.4, s + 0.5] {
+                bar(add, roof(at, 0.), roof(at, edge), 0.14, Wood);
+            }
+            bar(add, roof(s - 6.4, edge), roof(s + 0.5, edge), 0.14, Wood);
+            let sheet = |h| {
+                [
+                    roof(s - 6.4, 0.),
+                    roof(s + 0.5, 0.),
+                    roof(s - 6.4, edge),
+                    roof(s + 0.5, edge),
+                ]
+                .map(|p| p + DVec3::Y * h)
+            };
+            panel(add, sheet(0.), Wood);
+            panel(add, sheet(0.14), White);
+        }
+    }
     /// Low nets along both edges of the piste.
     fn nets(&self, add: &mut impl FnMut(Fixture)) {
         let half = self.course.plan.half + 4.;
@@ -151,6 +192,10 @@ impl Site<'_> {
             bar(add, self.at(s, u, -0.5), self.at(s, u, 5.6), 0.32, color);
         }
         self.banner(add, s, half, (4.3, 5.5), 24);
+        if self.course.id == "horseshoe/fall-line" {
+            self.bowl_nets(add);
+            return;
+        }
         // Net the sides past the clock. The run leads on to the village, so
         // neither the drawn panels nor their colliders close it.
         let half = self.course.plan.half + 5.;
@@ -174,6 +219,47 @@ impl Site<'_> {
                 ],
                 color,
             );
+        }
+    }
+    // Measure from the finish axis, not the path bending off to the lift.
+    // Leave the far bank open and end the inside net before the chair exit.
+    fn bowl_nets(&self, add: &mut impl FnMut(Fixture)) {
+        let s = self.course.finish;
+        let (x, z) = self.course.way.at(s, 0.);
+        let (u, v) = self.course.way.along(s);
+        for side in [-1., 1.] {
+            let end = if side > 0. { 144. } else { 208. };
+            let at = |i: usize, up: f64| {
+                let t = i as f64 / 24.;
+                let along = 5. + (end - 5.) * t;
+                let off =
+                    side * (34. + (if side > 0. { 49. } else { 56. }) * t * t * (4. - 3.3 * t));
+                let (x, z) = (x + along * u + off * v, z + along * v - off * u);
+                DVec3::new(x, self.world.height(x, z) + up, z)
+            };
+            // Keep the coloured tape on the top cord. Intermediate
+            // uprights keep the lower strands off the snow on the bends.
+            for i in 0..=24 {
+                bar(add, at(i, -0.32), at(i, 1.48), 0.078, Post);
+                if i == 24 {
+                    break;
+                }
+                let mid = |up| (at(i, up) + at(i + 1, up)) * 0.5;
+                bar(add, mid(-0.3), mid(1.27), 0.045, Post);
+                let tape = if (i / 3) % 2 == 0 { Red } else { Blue };
+                for (low, high, colour) in [
+                    (0.13, 0.20, Net),
+                    (0.42, 0.48, Net),
+                    (0.71, 0.77, Net),
+                    (0.98, 1.20, tape),
+                ] {
+                    panel(
+                        add,
+                        [at(i, low), at(i + 1, low), at(i, high), at(i + 1, high)],
+                        colour,
+                    );
+                }
+            }
         }
     }
 }

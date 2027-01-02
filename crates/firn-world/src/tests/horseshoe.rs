@@ -86,6 +86,7 @@ fn all_lines_reach_their_station_through_clear_snow() {
         "The Yard",
         "The Yard",
         "Outrun",
+        "Corral",
     ]
     .into_iter()
     .enumerate()
@@ -121,6 +122,66 @@ fn all_lines_reach_their_station_through_clear_snow() {
             assert!((50.0..60.0).contains(&peak), "chute {i} peaks at {peak}");
         }
     }
+}
+
+#[test]
+fn fall_line_keeps_the_rolls_between_gates_and_both_chair_trails_open() {
+    let w = snow();
+    let m = w.mountain();
+    let c = m
+        .courses
+        .iter()
+        .find(|c| c.id == "horseshoe/fall-line")
+        .unwrap();
+    assert_eq!(c.plan.drop, 15);
+    assert_eq!(c.gates.len(), 40);
+    assert_eq!(m.floor_half_width(15, 640.), Some(29.));
+    assert_eq!(m.floor_half_width(15, 1400.), Some(18.));
+    let y = |s| {
+        let (x, z) = c.way.at(c.start + s, 0.);
+        w.height(x, z)
+    };
+    assert!((409.0..412.).contains(&(y(0.) - y(c.finish - c.start))));
+    for (gate, roll) in [(8, 211.), (25, 642.)] {
+        assert!(c.gates[gate - 1].end < c.start + roll - 8.);
+        assert!(c.gates[gate].at > c.start + roll + 35.);
+        assert!(y(roll) - y(roll + 12.) > y(roll - 12.) - y(roll) + 2.);
+    }
+    for i in [9, 26] {
+        assert_eq!(c.gates[i].side[0].abs(), 0.35);
+    }
+    for start in [(1824., 4312.), (1884., 4856.), (911., 3705.)] {
+        let path = m.connections().find(|line| line[0] == start).unwrap();
+        let heights: Vec<_> = crate::mountain::metres(start, &path[1..])
+            .map(|(x, z)| {
+                assert!(w.water(x, z).is_none(), "wet at {x} {z}");
+                w.obstacles(x, z, 3., &mut |_| panic!("blocked at {x} {z}"));
+                w.height(x, z)
+            })
+            .collect();
+        for (k, segment) in heights.windows(25).enumerate() {
+            assert!(segment[0] > segment[24], "climb from {start:?} at {k}");
+        }
+    }
+}
+
+#[test]
+fn fall_line_has_a_clear_braking_lane_up_the_far_bank() {
+    let w = snow();
+    let race = &w.mountain().courses[0];
+    let (x, z) = race.way.at(race.finish, 0.);
+    let (u, v) = race.way.along(race.finish);
+    let at = |d: f64, r: f64| (x + u * d + v * r, z + v * d - u * r);
+    // Follow a straight skier through the arch, not the trail to Corral.
+    for d in (0..=336).step_by(2) {
+        for r in [-6., 0., 6.] {
+            let (a, b) = at(f64::from(d), r);
+            assert!(w.groomed(a, b), "loose snow at {a} {b}");
+            w.obstacles(a, b, 1., &mut |_| panic!("blocked at {a} {b}"));
+        }
+    }
+    let (a, b) = at(336., 0.);
+    assert!(w.height(a, b) > w.height(x, z) + 20.);
 }
 
 #[test]
@@ -172,6 +233,7 @@ fn lifts_have_room_for_every_mast_and_both_cabins() {
         ((348., 2070.), (348., 1100.), 14, Terminal::Station),
         ((540., 2206.), (122., 2206.), 6, Terminal::Station),
         ((1030., 2470.), (160., 2438.), 13, Terminal::Station),
+        ((1940., 4820.), (922., 3704.), 23, Terminal::Station),
     ] {
         let lift = w
             .mountain()

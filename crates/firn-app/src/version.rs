@@ -48,10 +48,12 @@ pub fn recorded_by(other: Option<&str>) -> Option<String> {
     ))
 }
 
-/// Our own builds carry the number of the next public release. This mark keeps
-/// them from being taken for it.
+/// Our own builds and the public nightly carry the number of a release. This
+/// mark keeps them from being taken for it.
 const OWN: &str = if cfg!(feature = "private-tuning") {
     " dev"
+} else if option_env!("FIRN_NIGHTLY").is_some() {
+    " nightly"
 } else {
     ""
 };

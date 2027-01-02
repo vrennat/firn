@@ -969,13 +969,24 @@ struct Shade {
         let stretch = select(vec3f(1.), vec3f(1.52, 1., .67), top);
         let driftCell = grain(s * stretch * 19. + vec3f(1.3, .7, 4.1));
         let lumps = grain(s * stretch * 58. + vec3f(driftCell * 1.8, .0, 5.3));
-        let grit = mix(.5, grain(s * 126. + vec3f(lumps, 3.7, 1.9)), crumbs);
-        let flecks = mix(.5, grain(s * 315. + 11.), crystals);
-        let ridges = mix(.5, grain(s * stretch * 173. + 23.), crumbs);
+        // What is too small to be seen from here is not worked out.
+        var grit = .5;
+        var flecks = .5;
+        var ridges = .5;
+        if crumbs > 0. {
+            grit = mix(.5, grain(s * 126. + vec3f(lumps, 3.7, 1.9)), crumbs);
+            ridges = mix(.5, grain(s * stretch * 173. + 23.), crumbs);
+        }
+        if crystals > 0. {
+            flecks = mix(.5, grain(s * 315. + 11.), crystals);
+        }
         // From inside the helmet a sleeve is half a metre away. Break the
         // crumbs on cloth into powder there.
         let close = select(1. - smoothstep(.0011, .0024, pixel), 0., top);
-        let fine = mix(.5, .6 * grain(s * 430. + 31.) + .4 * grain(s * 990. + 7.), close);
+        var fine = .5;
+        if close > 0. {
+            fine = mix(.5, .6 * grain(s * 430. + 31.) + .4 * grain(s * 990. + 7.), close);
+        }
         // Cloth pulled long over a bent wrist sheds its snow. The pattern
         // would smear along it.
         let taut = select(smoothstep(.34, .74, 1. / stretched(sewn[0], sewn[1], dx, dy)), 1., top);
@@ -1091,7 +1102,9 @@ struct Shade {
         let glare = pow(aligned, exponent) * (14. * (exponent + 1.) / 901.) + pow(aligned, 60.) * .55;
         seen += frame.direct.rgb * glare * lit * mix(vec3f(1.), coat, .3) + lampLight * .85;
         var c = m.main * .10 * (fill + frame.direct.rgb * saturate(ndl) * lit + lampLight) + seen * glass * (.55 + .45 * open) * 1.45;
-        c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+        if snow > 0. {
+            c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+        }
         return Shade(vec4f(air(t.p, c), 0.), veil(t, outside));
     }
 
@@ -1167,6 +1180,8 @@ struct Shade {
     let fuzz_exp = select(3.2, 2.4, weave == KNIT || weave == FLEECE);
     let fuzz = m.sheen * pow(1. - ndv, fuzz_exp);
     c += mix(dye, vec3f(.58, .72, .94), .32) * fuzz * (fill + .30 * frame.direct.rgb * lit * saturate(ndl + .4) + .25 * lampLight);
-    c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+    if snow > 0. {
+        c = mix(c, snowLight * clinging(snowN, v, t.bind, lit, open * svf, thick, crystals) + vec3f(.88, .94, 1.) * lampLight * .6, snow);
+    }
     return Shade(vec4f(air(t.p, c), 0.), veil(t, outside));
 }

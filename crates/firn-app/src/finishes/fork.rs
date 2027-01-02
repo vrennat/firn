@@ -244,7 +244,7 @@ fn crowbar_gap(d: &Device, world: &firn_world::World) -> BuiltPortal {
 
 // The pace is for the first lip. The two longer landings take the
 // extra speed carried through the bottom of each transition.
-pub(super) fn park_boards(d: &Device, world: &firn_world::World) -> [BuiltPortal; 9] {
+pub(super) fn park_boards(d: &Device, world: &firn_world::World) -> [BuiltPortal; 11] {
     let board = |(x, z), right: DVec3, rows: &[(f64, &str, Option<f64>, Colour)]| {
         let base = DVec3::new(x, world.height(x, z), z);
         let right = right.normalize();
@@ -272,6 +272,23 @@ pub(super) fn park_boards(d: &Device, world: &firn_world::World) -> [BuiltPortal
         )
     };
     [
+        // The Corral chair branches right off the green at the lone pine.
+        board(
+            (1818., 4266.),
+            DVec3::new(-0.89, 0., 0.46),
+            &[
+                (5.7, "FALL LINE", Some(1.), EAST),
+                (3.1, "ICEHOUSE", Some(0.), RIM),
+            ],
+        ),
+        board(
+            (1840., 4877.),
+            DVec3::new(0., 0., 1.),
+            &[
+                (5.7, "CHAIR", Some(-1.), EAST),
+                (3.1, "ICEHOUSE", Some(0.), RIM),
+            ],
+        ),
         crowbar_gap(d, world),
         board(
             (540., 1125.),

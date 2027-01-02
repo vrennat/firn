@@ -222,11 +222,27 @@ const REACH: f32 = 1.9;
 /// Farther skiers cast no shadow, m.
 const SHADOW: f32 = 85.;
 /// Distances at which the simpler meshes take over, m, for a lens of 45
-/// degrees. The skier is then about 1300, 330 and 100 pixels high in a window
-/// of 2000.
+/// degrees and a picture of [`LINES`]. The skier is then about 1300, 330 and 100
+/// pixels high.
 const SIMPLER: [f32; 3] = [3.4, 13., 42.];
+/// Height of the picture that [`SIMPLER`] is for, before it is enlarged. In a lower one
+/// the simplest mesh takes over sooner, at the same size in pixels. The others wait for
+/// their distance: straps and buckles that they leave out would still be missed.
+const LINES: f32 = 2000.;
+/// How much nearer a skier has to be than where a mesh took over until it goes again,
+/// so that a picture whose size changes all the time does not swap them back and forth.
+const KEEP: f32 = 1.08;
 /// Who has nothing on for so long gets what a new player has, s.
 const BARE: f64 = 1.;
+
+/// The mesh for a skier so far away, for a lens of 45 degrees, who is drawn with `now`.
+fn level(far: f32, lines: f32, now: usize) -> usize {
+    let lower = (LINES / lines.max(1.)).clamp(1., 2.5);
+    let [near, middle, last] = SIMPLER;
+    let from = [near, middle, last / lower];
+    let at = |far: f32| from.iter().filter(|&&d| far > d).count();
+    now.clamp(at(far), at(far * KEEP))
+}
 
 impl Skiers {
     pub fn new(g: &Gpu, scene: &BindGroupLayout, light: &Light) -> Self {
@@ -338,13 +354,15 @@ impl Skiers {
     }
 
     /// Takes the skiers of the next picture. Whoever keeps the place in the
-    /// list keeps the clothes; new ones are made when a look changes.
+    /// list keeps the clothes; new ones are made when a look changes. The picture has
+    /// so many `lines` before it is enlarged.
     pub fn place<'a>(
         &mut self,
         g: &Gpu,
         eye: DVec3,
         vp: Mat4,
         sun: Vec3,
+        lines: f32,
         shown: impl IntoIterator<Item = &'a Shown>,
     ) {
         // Left, right, bottom and top of the view.
@@ -391,7 +409,7 @@ impl Skiers {
             let level = if self.parade {
                 i.saturating_sub(1).min(3)
             } else {
-                SIMPLER.iter().filter(|&&d| far > d).count()
+                level(far, lines, place.detail as usize)
             };
             let detail = Detail::ALL[level];
             place.on_plinth = skier.on_plinth;

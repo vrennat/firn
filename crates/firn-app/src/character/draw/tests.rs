@@ -36,6 +36,28 @@ fn contact_snow_and_the_bones_after_it_match_the_shader() {
     }
 }
 
+/// The same size in pixels gets the simplest mesh, and a picture whose height goes up and
+/// down a little keeps the one it has.
+#[test]
+fn a_lower_picture_takes_the_simplest_mesh_sooner() {
+    for (i, far) in SIMPLER.into_iter().enumerate() {
+        for lines in [900., 1080., 1440., 2000.] {
+            let edge = if i == 2 { far * lines / LINES } else { far };
+            assert_eq!(level(edge * 0.99 / KEEP, lines, 0), i, "{lines} lines");
+            assert_eq!(level(edge * 0.99 / KEEP, lines, 3), i, "{lines} lines");
+            assert_eq!(level(edge * 1.01, lines, 0), i + 1, "{lines} lines");
+            for held in [i, i + 1] {
+                for jitter in [0.97, 1., 0.98_f32] {
+                    assert_eq!(level(edge * 0.96, lines * jitter, held), held);
+                }
+            }
+        }
+        // A taller one is as it always was.
+        assert_eq!(level(far * 0.9, 4000., 0), i);
+        assert_eq!(level(far * 1.01, 4000., 0), i + 1);
+    }
+}
+
 /// Skis of another length change only when their mesh is there. Until then those on the
 /// feet stay stiff: they are no measure for how others bend.
 #[test]

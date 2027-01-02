@@ -1234,7 +1234,7 @@ fn a_passing_skier_goes_around_a_stopped_player() {
 }
 
 #[test]
-fn horseshoe_groomers_get_timetabled_traffic_but_jump_landings_stay_clear() {
+fn horseshoe_groomers_get_traffic_but_race_and_jump_lines_stay_clear() {
     let mut settings = UserSettings::default();
     settings.choose_place("horseshoe");
     let mut game = GameSession::new_sync(settings, true).unwrap();
@@ -1242,6 +1242,10 @@ fn horseshoe_groomers_get_timetabled_traffic_but_jump_landings_stay_clear() {
     let mountain = firn_world::mountain("horseshoe").unwrap();
     let mut covered = Vec::new();
     for (i, start) in mountain.drops.iter().enumerate() {
+        if mountain.courses.iter().any(|c| c.plan.drop == i) {
+            assert!(Group::new(&game.ride, i, LocalSkiers::Quiet, true, false).is_none());
+            continue;
+        }
         if !start.is_groomed() && !start.freestyle {
             continue;
         }

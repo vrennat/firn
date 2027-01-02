@@ -1060,6 +1060,33 @@ fn horseshoe_both_docks_board_the_crown() {
 }
 
 #[test]
+fn horseshoe_corral_chair_returns_to_the_fall_line_wand() {
+    let mut settings = UserSettings::default();
+    settings.choose_place("horseshoe");
+    settings.ui.reduced_motion = true;
+    let mut g = GameSession::new_sync(settings, true).unwrap();
+    g.drop_in_sync().unwrap();
+    let course = firn_world::mountain("horseshoe")
+        .unwrap()
+        .courses
+        .iter()
+        .find(|c| c.id == "horseshoe/fall-line")
+        .unwrap();
+    let drop = course.plan.drop;
+    g.apply_command(UiCommand::EnterMountainMap);
+    g.apply_command(UiCommand::MapRun(drop));
+    g.apply_command(UiCommand::MapStart);
+    assert_eq!(g.ride.spawn(), course.spawn());
+    arrive(&mut g, drop);
+    let lift = g.nearby_lift().unwrap();
+    assert_eq!(lift.drop, drop);
+    assert!(lift.bottom.distance((1940., 4820.).into()) < 0.01);
+    press(&mut g, |a| a.lift = true);
+    assert_eq!(g.ride.spawn(), course.spawn());
+    assert_eq!(g.settings.run.drop_index, drop);
+}
+
+#[test]
 fn every_home_line_has_a_lift_connection_on_the_same_snow() {
     let mut g = GameSession::new_sync(UserSettings::default(), true).unwrap();
     g.drop_in_sync().unwrap();

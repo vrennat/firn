@@ -294,7 +294,14 @@ mod tests {
                 let shown = std::array::from_fn::<_, 3, _>(|i| {
                     models[i].show(skiers.fitting(i), &wants[i], 0.016, DVec3::ZERO, 0.)
                 });
-                skiers.place(&g, eye, Mat4::IDENTITY, Vec3::Y, &shown[..n]);
+                skiers.place(
+                    &g,
+                    eye,
+                    Mat4::IDENTITY,
+                    Vec3::Y,
+                    crate::character::draw::LINES,
+                    &shown[..n],
+                );
                 for (i, place) in skiers.places[..n].iter().enumerate() {
                     let Some((shape, worn)) = place.made else {
                         assert_eq!(before[i], None);
@@ -328,7 +335,14 @@ mod tests {
         let mut play = |look: &Look, away: f64, done: &dyn Fn(&Skiers) -> bool| {
             wait(|| {
                 let shown = model.show(skiers.fitting(0), look, 0.016, DVec3::ZERO, 0.);
-                skiers.place(&g, DVec3::Z * away, Mat4::IDENTITY, Vec3::Y, [&shown]);
+                skiers.place(
+                    &g,
+                    DVec3::Z * away,
+                    Mat4::IDENTITY,
+                    Vec3::Y,
+                    crate::character::draw::LINES,
+                    [&shown],
+                );
                 let place = &skiers.places[0];
                 let there = place.seen && place.meshes[place.detail as usize].is_some();
                 assert!(there || !dressed);

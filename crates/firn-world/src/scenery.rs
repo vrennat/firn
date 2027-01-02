@@ -553,6 +553,9 @@ pub struct Lift {
     pub cabins: (f64, f64),
     /// Height of the rope at a tower, m.
     pub height: f64,
+    /// First and last mast (one-based), and extra metres above a hollow.
+    #[serde(default)]
+    pub raised: Option<(usize, usize, f64)>,
     /// Minimum distance from marked lines to the centre of a tower, m.
     /// By default follow the clearing requested by each piste.
     #[serde(default)]
@@ -1337,7 +1340,15 @@ impl Props {
         for (k, along) in std::iter::once(0.).chain(sites).chain([long]).enumerate() {
             let ends = k == 0 || k == last;
             let at = a + up * along;
-            let top = if ends { 4.6 } else { lift.height };
+            let top = if ends {
+                4.6
+            } else if let Some((first, last, extra)) = lift.raised
+                && (first..=last).contains(&k)
+            {
+                lift.height + extra
+            } else {
+                lift.height
+            };
             tops.push(top);
             posts.push(DVec3::new(at.x, height(at.x, at.y) + top, at.y));
         }

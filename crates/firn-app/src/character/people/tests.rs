@@ -1418,10 +1418,18 @@ fn putting_the_poles_away_keeps_both_gloves_and_reaches_the_code() {
             animator.on_hill(sample.snapshot(), &hill, 1. / 60.);
             let mesh = build(&look, SkiPreset::AllMountain, detail, &mut closet);
             let has = |slot: Slot| mesh.vertices.iter().any(|v| v.slot[0] == slot as u8);
-            assert!(has(Slot::Gloves));
+            for side in [-1., 1.] {
+                let glove = |v: &&crate::mesh::SkinVertex| v.slot[0] == Slot::Gloves as u8;
+                let mut gloves = mesh.vertices.iter().filter(glove);
+                assert!(
+                    gloves.any(|v| v.position[0] * side > 0.1),
+                    "{detail:?}, {side}"
+                );
+            }
             assert_eq!(has(Slot::PoleShaft), look != none);
             assert_eq!(has(Slot::PoleGrip), look != none);
-            assert_eq!(has(Slot::Basket), look != none && detail != Detail::Far);
+            // From every distance: a pole without one is missed on the snow.
+            assert_eq!(has(Slot::Basket), look != none, "{detail:?}");
             if look == none {
                 continue;
             }

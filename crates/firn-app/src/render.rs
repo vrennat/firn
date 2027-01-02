@@ -1126,7 +1126,8 @@ impl Renderer {
         let near_shadow = if own.on_plinth { 4.8 } else { 11. };
         let shown = std::iter::once(&own).chain(&self.others);
         self.skiers.worn = view.shot.worn > 0.;
-        self.skiers.place(g, view.eye, seen, sun, shown);
+        self.skiers
+            .place(g, view.eye, seen, sun, size[1] as f32, shown);
         self.pipes.look(view);
         let frame_units = self.history.map_or(1.0, |(_, _, last)| {
             ((s.time - last).clamp(0., 0.05) * 60.0) as f32

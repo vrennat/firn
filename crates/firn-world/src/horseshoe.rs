@@ -8,11 +8,12 @@ use firn_sim::math::{hypot, lerp, smoothstep as ease};
 use std::sync::{Arc, LazyLock};
 
 mod bowline;
+mod fall_line;
 pub(crate) mod link;
 mod talus;
 mod twins;
 pub(crate) mod west;
-pub(crate) use twins::{BASINS, groves};
+pub(crate) use twins::BASINS;
 pub const ID: &str = "horseshoe";
 
 pub fn places() -> &'static [Arc<Mountain>] {
@@ -29,6 +30,7 @@ pub fn places() -> &'static [Arc<Mountain>] {
             .chain(include_bytes!("horseshoe/twins.rs"))
             .chain(include_bytes!("horseshoe/link.rs"))
             .chain(include_bytes!("horseshoe/bowline.rs"))
+            .chain(include_bytes!("horseshoe/fall_line.rs"))
             .chain(include_bytes!("horseshoe/talus.rs"))
             .chain(include_bytes!("horseshoe/west.rs"))
             .chain(include_bytes!("water.rs"))
@@ -40,6 +42,11 @@ pub fn places() -> &'static [Arc<Mountain>] {
         [Arc::new(m)]
     });
     &*HILLS
+}
+
+pub(crate) fn groves(side: &Mountainside, land: &mut [crate::Land]) {
+    twins::groves(side, land);
+    fall_line::groves(side, land);
 }
 
 pub fn finish(side: &mut Mountainside) {
@@ -386,6 +393,7 @@ pub fn finish(side: &mut Mountainside) {
     talus::pack(side);
     west::connect(side);
     bowline::shape(side);
+    fall_line::shape(side);
 }
 
 // Keep a 24 m wide forecourt level under the building. Ease out across
